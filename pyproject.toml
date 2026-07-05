@@ -47,6 +47,7 @@ dev = [
     "pytest-asyncio",
     "pytest-cov",
     "testcontainers>=4.14.2",
+    "import-linter>=2.13",
 ]
 
 [tool.ruff]
@@ -78,6 +79,87 @@ exclude = ["packages/frontend/", "packages/widget/", "packages/plugin-sdk/"]
 [[tool.mypy.overrides]]
 module = ["testcontainers.*"]
 ignore_missing_imports = true
+
+# §20.2 Open/Closed rule set — CI-enforced via `uv run lint-imports`.
+# Rule 6 (cross-domain table writes / schema-inventory) is enforced at the
+# Postgres GRANT layer + a CI schema check, not here.
+[tool.importlinter]
+root_packages = [
+    "tamtree_sdk",
+    "tamtree_engine",
+    "tamtree_server",
+    "tamtree_ai",
+    "tamtree_guardrails",
+    "tamtree_evals",
+    "tamtree_nodes",
+    "tamtree_runner",
+]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Rule 1: dependency direction server -> engine|ai|nodes|guardrails|evals|runner -> sdk"
+type = "layers"
+layers = [
+    "tamtree_server",
+    "tamtree_engine | tamtree_ai | tamtree_nodes | tamtree_guardrails | tamtree_evals | tamtree_runner",
+    "tamtree_sdk",
+]
+
+[[tool.importlinter.contracts]]
+name = "Rule 2: nothing in packages/ imports ee/"
+type = "forbidden"
+source_modules = [
+    "tamtree_sdk",
+    "tamtree_engine",
+    "tamtree_server",
+    "tamtree_ai",
+    "tamtree_guardrails",
+    "tamtree_evals",
+    "tamtree_nodes",
+    "tamtree_runner",
+]
+forbidden_modules = ["tamtree_ee"]
+ignore_uninstalled = true
+
+[[tool.importlinter.contracts]]
+name = "Rule 3: deepagents/langchain only inside packages/ai"
+type = "forbidden"
+source_modules = [
+    "tamtree_sdk",
+    "tamtree_engine",
+    "tamtree_server",
+    "tamtree_guardrails",
+    "tamtree_evals",
+    "tamtree_nodes",
+    "tamtree_runner",
+]
+forbidden_modules = ["deepagents", "langchain", "langchain_core", "langgraph"]
+ignore_uninstalled = true
+
+[[tool.importlinter.contracts]]
+name = "Rule 4: engine/ai reach extension families only through the sdk registry"
+type = "forbidden"
+source_modules = ["tamtree_engine", "tamtree_ai"]
+forbidden_modules = [
+    "tamtree_guardrails",
+    "tamtree_evals",
+    "tamtree_nodes",
+    "tamtree_runner",
+]
+
+[[tool.importlinter.contracts]]
+name = "Rule 5: sdk imports no other Tamtree package"
+type = "forbidden"
+source_modules = ["tamtree_sdk"]
+forbidden_modules = [
+    "tamtree_engine",
+    "tamtree_server",
+    "tamtree_ai",
+    "tamtree_guardrails",
+    "tamtree_evals",
+    "tamtree_nodes",
+    "tamtree_runner",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["packages"]

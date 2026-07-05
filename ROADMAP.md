@@ -28,7 +28,7 @@
 - [x] P0.5 Multi-tenancy baseline → §7, §10.3
   - Build: migration 0001 — `workspaces`, `users`, `workspace_memberships`, `workspace_keys`; RLS template applied (`ENABLE`+`FORCE`, `tenant_isolation` policy); `tamtree_app` DB role (non-owner, NOBYPASSRLS); session listener issuing `SET LOCAL app.workspace_id`; default-workspace bootstrap on first start
   - Accept: RLS smoke test — two workspaces, cross-workspace SELECT/UPDATE returns 0 rows even as `tamtree_app`; missing `app.workspace_id` ⇒ 0 rows (not error)
-- [ ] P0.6 Plugin registry + `ee/` seam (D10) → §17.8, §8, §20.2
+- [x] P0.6 Plugin registry + `ee/` seam (D10) → §17.8, §8, §20.2
   - Build: `PluginRegistry` in `packages/sdk` — discovers all §17.8 entry-point groups, validates `tamtree-plugin.toml` manifests (**contract-semver mismatch ⇒ refused at boot with a clear error**), enforces declared capabilities (`network`/`secrets`/`filesystem` — undeclared use refused), typed lookups (`registry.guardrails()` …); OSS default impls of `AuthProvider`/`WorkspaceResolver`/`EntitlementGate`/`AuditSink` registered via `tamtree.plugins` (last registration wins); **full §20.2 import-linter rule set** — dependency direction, `packages/* ↛ ee`, `deepagents`/`langchain` only inside `packages/ai`, engine/ai reach extension families only through the sdk registry (never a concrete class), sdk imports no other Tamtree package
   - Accept: test plugin overrides `EntitlementGate` via entry point; manifest tests — semver-mismatched and undeclared-capability plugins are refused at boot; each §20.2 rule demonstrably fires on a deliberate violation (scratch branch, then removed)
 - [ ] P0.7 Dev Compose + product-loop scaffolding (D15) → §18.1, WS8 *Local development shapes*

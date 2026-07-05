@@ -1,0 +1,261 @@
+"""§17.8 `PluginRegistry` — the only code that imports plugin modules.
+
+Discovery walks the standardized entry-point groups, resolves each entry
+point's distribution manifest (`tamtree-plugin.toml` inside the root import
+package), and fails fast: contract-semver mismatch, undeclared capability,
+unknown/reserved group, or an allowlist miss refuses the plugin at boot with
+a clear error — never a runtime surprise. Core packages resolve every
+extension through the typed lookups here (never a concrete import — §20.2).
+"""
+
+import importlib.metadata
+import importlib.resources
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from typing import Literal, cast
+
+from tamtree_sdk._version import CONTRACTS_VERSION
+from tamtree_sdk.context import Node
+from tamtree_sdk.extensions import (
+    CredentialProvider,
+    EvalJudge,
+    GuardrailDetector,
+    KnowledgeSource,
+    MemoryStore,
+    SkillSource,
+)
+from tamtree_sdk.groups import (
+    ENTRY_POINT_GROUPS,
+    GROUP_CREDENTIAL_PROVIDERS,
+    GROUP_EVAL_JUDGES,
+    GROUP_GUARDRAILS,
+    GROUP_KNOWLEDGE_SOURCES,
+    GROUP_MEMORY_STORES,
+    GROUP_NODES,
+    GROUP_PLUGINS,
+    GROUP_SKILL_SOURCES,
+    GROUP_TOOLS,
+    GROUP_VECTOR_STORES,
+    RESERVED_ENTRY_POINT_GROUPS,
+)
+from tamtree_sdk.hooks import AuditSink, AuthProvider, EntitlementGate, WorkspaceResolver
+from tamtree_sdk.plugin_manifest import (
+    KIND_BY_GROUP,
+    PluginManifest,
+    PluginManifestError,
+)
+from tamtree_sdk.semver import satisfies
+from tamtree_sdk.vectorstore import VectorStoreAdapter
+
+HookName = Literal["auth_provider", "workspace_resolver", "entitlement_gate", "audit_sink"]
+
+_HOOK_PROTOCOLS: dict[str, type] = {
+    "auth_provider": AuthProvider,
+    "workspace_resolver": WorkspaceResolver,
+    "entitlement_gate": EntitlementGate,
+    "audit_sink": AuditSink,
+}
+
+_FAMILY_PROTOCOLS: dict[str, type] = {
+    GROUP_NODES: Node,
+    GROUP_GUARDRAILS: GuardrailDetector,
+    GROUP_EVAL_JUDGES: EvalJudge,
+    GROUP_MEMORY_STORES: MemoryStore,
+    GROUP_SKILL_SOURCES: SkillSource,
+    GROUP_KNOWLEDGE_SOURCES: KnowledgeSource,
+    GROUP_VECTOR_STORES: VectorStoreAdapter,
+    GROUP_CREDENTIAL_PROVIDERS: CredentialProvider,
+}
+
+_GROUPS_REQUIRING_SECRETS = frozenset({GROUP_CREDENTIAL_PROVIDERS})
+
+
+class PluginError(Exception):
+    pass
+
+
+class PluginRefusedError(PluginError):
+    """Raised at boot when a plugin fails validation — the boot must not proceed."""
+
+
+@dataclass
+class LoadedPlugin:
+    manifest: PluginManifest
+    groups: list[str] = field(default_factory=list)
+
+
+def _default_entry_point_provider() -> Iterable[importlib.metadata.EntryPoint]:
+    all_eps = importlib.metadata.entry_points()
+    for group in sorted(ENTRY_POINT_GROUPS):
+        yield from all_eps.select(group=group)
+
+
+def _load_manifest(root_package: str) -> PluginManifest:
+    try:
+        resource = importlib.resources.files(root_package) / "tamtree-plugin.toml"
+        text = resource.read_text(encoding="utf-8")
+    except (ModuleNotFoundError, FileNotFoundError, OSError) as exc:
+        raise PluginRefusedError(
+            f"plugin package {root_package!r} does not ship a tamtree-plugin.toml "
+            f"in its root package — refused ({exc})"
+        ) from exc
+    return PluginManifest.from_toml(text, source=f"{root_package}/tamtree-plugin.toml")
+
+
+class PluginRegistry:
+    """Discovers, validates, and exposes every extension family (§17.8)."""
+
+    def __init__(
+        self,
+        *,
+        contracts_version: str = CONTRACTS_VERSION,
+        allowed_plugins: frozenset[str] | None = None,
+    ) -> None:
+        self._contracts_version = contracts_version
+        self._allowed_plugins = allowed_plugins
+        self._families: dict[str, dict[str, object]] = {g: {} for g in ENTRY_POINT_GROUPS}
+        self._hooks: dict[str, object] = {}
+        self._plugins: dict[str, LoadedPlugin] = {}
+
+    # -- discovery ---------------------------------------------------------
+
+    def discover(
+        self,
+        provider: Callable[[], Iterable[importlib.metadata.EntryPoint]] | None = None,
+    ) -> None:
+        entry_points = list((provider or _default_entry_point_provider)())
+        # Deterministic order; tamtree-sdk's OSS defaults first so any other
+        # registration wins (last registration wins, §17.7).
+        entry_points.sort(
+            key=lambda ep: (ep.module.split(".")[0] != "tamtree_sdk", ep.group, ep.name)
+        )
+        for entry_point in entry_points:
+            self._load_entry_point(entry_point)
+
+    def _load_entry_point(self, entry_point: importlib.metadata.EntryPoint) -> None:
+        group = entry_point.group
+        root_package = entry_point.module.split(".")[0]
+        try:
+            manifest = _load_manifest(root_package)
+        except PluginManifestError as exc:
+            raise PluginRefusedError(str(exc)) from exc
+        self._validate(manifest, group)
+
+        loaded = self._plugins.setdefault(manifest.name, LoadedPlugin(manifest=manifest))
+        loaded.groups.append(group)
+
+        target = entry_point.load()
+        if group == GROUP_PLUGINS:
+            if not callable(target):
+                raise PluginRefusedError(
+                    f"plugin {manifest.name!r}: {GROUP_PLUGINS} entry point must be a "
+                    f"callable register(registry), got {type(target)!r}"
+                )
+            target(self)
+            return
+
+        implementations = target if isinstance(target, list | tuple) else [target]
+        for implementation in implementations:
+            instance = implementation() if isinstance(implementation, type) else implementation
+            name = str(getattr(instance, "name", entry_point.name))
+            self.register(group, name, instance, plugin=manifest.name)
+
+    def _validate(self, manifest: PluginManifest, group: str) -> None:
+        if self._allowed_plugins is not None and manifest.name not in self._allowed_plugins:
+            raise PluginRefusedError(
+                f"plugin {manifest.name!r} is not in TAMTREE_PLUGINS_ALLOWED — refused at boot"
+            )
+        if group not in ENTRY_POINT_GROUPS:
+            raise PluginRefusedError(
+                f"plugin {manifest.name!r} registers unknown entry-point group {group!r}"
+            )
+        if group in RESERVED_ENTRY_POINT_GROUPS:
+            raise PluginRefusedError(
+                f"plugin {manifest.name!r}: group {group!r} is reserved and not "
+                "implemented in v1 (D9)"
+            )
+        if not satisfies(self._contracts_version, manifest.contracts.sdk):
+            raise PluginRefusedError(
+                f"plugin {manifest.name!r} was built against SDK contracts "
+                f"{manifest.contracts.sdk!r} but this instance provides "
+                f"{self._contracts_version!r} — refused at boot (§20.3)"
+            )
+        kind = KIND_BY_GROUP[group]
+        if kind not in manifest.kinds:
+            raise PluginRefusedError(
+                f"plugin {manifest.name!r} registers into {group!r} but does not declare "
+                f"kind {kind!r} in its manifest — undeclared capability, refused"
+            )
+        if group in _GROUPS_REQUIRING_SECRETS and "secrets" not in (
+            manifest.capabilities.permissions
+        ):
+            raise PluginRefusedError(
+                f"plugin {manifest.name!r} registers a credential provider without "
+                "declaring the 'secrets' permission — undeclared capability, refused"
+            )
+
+    # -- registration ------------------------------------------------------
+
+    def register(self, group: str, name: str, implementation: object, *, plugin: str) -> None:
+        if group not in ENTRY_POINT_GROUPS:
+            raise PluginRefusedError(f"unknown entry-point group {group!r}")
+        protocol = _FAMILY_PROTOCOLS.get(group)
+        if protocol is not None and not isinstance(implementation, protocol):
+            raise PluginRefusedError(
+                f"plugin {plugin!r}: {name!r} does not satisfy the "
+                f"{protocol.__name__} contract for group {group!r}"
+            )
+        self._families[group][name] = implementation
+
+    def register_hook(self, hook: HookName, implementation: object) -> None:
+        protocol = _HOOK_PROTOCOLS[hook]
+        if not isinstance(implementation, protocol):
+            raise PluginRefusedError(
+                f"hook {hook!r}: {type(implementation).__name__} does not satisfy "
+                f"the {protocol.__name__} contract"
+            )
+        self._hooks[hook] = implementation
+
+    # -- typed lookups (§17.8) ----------------------------------------------
+
+    def plugins(self) -> dict[str, LoadedPlugin]:
+        return dict(self._plugins)
+
+    def nodes(self) -> dict[str, Node]:
+        return cast(dict[str, Node], dict(self._families[GROUP_NODES]))
+
+    def tools(self) -> dict[str, object]:
+        return dict(self._families[GROUP_TOOLS])
+
+    def guardrails(self) -> dict[str, GuardrailDetector]:
+        return cast(dict[str, GuardrailDetector], dict(self._families[GROUP_GUARDRAILS]))
+
+    def judges(self) -> dict[str, EvalJudge]:
+        return cast(dict[str, EvalJudge], dict(self._families[GROUP_EVAL_JUDGES]))
+
+    def memory_stores(self) -> dict[str, MemoryStore]:
+        return cast(dict[str, MemoryStore], dict(self._families[GROUP_MEMORY_STORES]))
+
+    def skill_sources(self) -> dict[str, SkillSource]:
+        return cast(dict[str, SkillSource], dict(self._families[GROUP_SKILL_SOURCES]))
+
+    def knowledge_sources(self) -> dict[str, KnowledgeSource]:
+        return cast(dict[str, KnowledgeSource], dict(self._families[GROUP_KNOWLEDGE_SOURCES]))
+
+    def vector_stores(self) -> dict[str, VectorStoreAdapter]:
+        return cast(dict[str, VectorStoreAdapter], dict(self._families[GROUP_VECTOR_STORES]))
+
+    def credential_providers(self) -> dict[str, CredentialProvider]:
+        return cast(dict[str, CredentialProvider], dict(self._families[GROUP_CREDENTIAL_PROVIDERS]))
+
+    def auth_provider(self) -> AuthProvider:
+        return cast(AuthProvider, self._hooks["auth_provider"])
+
+    def workspace_resolver(self) -> WorkspaceResolver:
+        return cast(WorkspaceResolver, self._hooks["workspace_resolver"])
+
+    def entitlement_gate(self) -> EntitlementGate:
+        return cast(EntitlementGate, self._hooks["entitlement_gate"])
+
+    def audit_sink(self) -> AuditSink:
+        return cast(AuditSink, self._hooks["audit_sink"])

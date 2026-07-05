@@ -10,6 +10,9 @@ dependencies = [
     "fastapi",
 ]
 
+[project.entry-points."tamtree.plugins"]
+oss-defaults = "tamtree_sdk.defaults:register"
+
 [project.optional-dependencies]
 testing = [
     "pytest",

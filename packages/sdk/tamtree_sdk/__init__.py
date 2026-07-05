@@ -4,8 +4,7 @@
 in `tamtree-plugin.toml`, §17.8); append-only within a major (§20.3).
 """
 
-from typing import Final
-
+from tamtree_sdk._version import CONTRACTS_VERSION
 from tamtree_sdk.context import ExecutionContext, Node
 from tamtree_sdk.events import (
     ActEvent,
@@ -60,6 +59,18 @@ from tamtree_sdk.manifest import (
     ParamOption,
     PortSpec,
 )
+from tamtree_sdk.plugin_manifest import (
+    PluginCapabilities,
+    PluginContracts,
+    PluginManifest,
+    PluginManifestError,
+)
+from tamtree_sdk.registry import (
+    LoadedPlugin,
+    PluginError,
+    PluginRefusedError,
+    PluginRegistry,
+)
 from tamtree_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
 from tamtree_sdk.vectorstore import (
     RRF_K,
@@ -72,8 +83,6 @@ from tamtree_sdk.vectorstore import (
 )
 
 __version__ = "0.1.0.dev0"
-
-CONTRACTS_VERSION: Final = "1.0.0"
 
 __all__ = [
     "CONTRACTS_VERSION",
@@ -104,6 +113,7 @@ __all__ = [
     "Item",
     "JudgeScore",
     "KnowledgeSource",
+    "LoadedPlugin",
     "MemoryRecord",
     "MemoryStore",
     "Node",
@@ -111,6 +121,13 @@ __all__ = [
     "ObserveEvent",
     "ParamField",
     "ParamOption",
+    "PluginCapabilities",
+    "PluginContracts",
+    "PluginError",
+    "PluginManifest",
+    "PluginManifestError",
+    "PluginRefusedError",
+    "PluginRegistry",
     "PortSpec",
     "RunCompleteEvent",
     "RunEvent",

@@ -9,6 +9,7 @@
 > - `main` is always green. Accept lines are the *minimum* test set, not the ceiling.
 > - When the spec is silent: contracts §17 → nearest existing pattern → simplest implementation, recorded under **Deviations** in Session notes. Genuinely blocked on a product decision → stop and ask.
 > - Prohibitions (§19.4): no telemetry, no n8n code/packages, no copyleft deps, no payloads through Temporal history, no table without `workspace_id`+RLS (except `users`), no `packages/`→`ee/` imports, no core import of a concrete extension class (registry lookups only, §20), no secret material in template packages.
+> - **Checkpoint every few tasks**: after roughly 2–3 tasks (or sooner at a phase boundary / product-shaping decision), once gates are green and commits have landed, **stop and ask the user** — *proceed with the next batch, or stop and hand over?* On "stop": update Session notes, commit, push. Don't ask between every single task. (Full protocol in `CLAUDE.md`.)
 > - **To resume work** (human or AI): read this file → run the gates to confirm green → start the first unchecked task. Update **Session notes** (bottom) at every stopping point.
 
 ## P0 — Scaffold & contracts

@@ -25,6 +25,28 @@ pnpm lint && pnpm typecheck && pnpm test && pnpm build   # when JS is touched
 - **Do not add `Co-Authored-By`, `Generated with`, or any other AI-attribution
   trailers to commit messages or PR bodies.**
 
+## Checkpoint protocol (do not skip)
+
+Work is delivered in batches with an explicit go/no-go from the user between
+batches — frequent enough that they can steer, not so frequent that every
+task needs a click.
+
+1. **Batch** = roughly **2–3 roadmap tasks** (`Px.y`), stopping early at any
+   natural boundary (end of a phase, a risky or product-shaping task ahead,
+   or anything needing a product decision). Do **not** ask between every
+   single task.
+2. **After finishing a batch**: gates green, each task committed, then
+   **stop and ask** (use the AskUserQuestion tool when available) with
+   exactly two choices:
+   - **Proceed** — continue with the next batch of roadmap tasks.
+   - **Stop & hand over** — update Session notes in ROADMAP.md, commit,
+     push, end the session.
+3. When asking, summarize what the batch delivered and name the next few
+   tasks (e.g. "P1.3–P1.5 done, gates green. Next batch: P1.6–P1.8.
+   Proceed or hand over?").
+4. If the user is unresponsive or the session must end, default to
+   **Stop & hand over** — never start a new batch on an assumption.
+
 ## Local development
 
 `make bootstrap` then `make dev` (see CONTRIBUTING.md). Infra runs in

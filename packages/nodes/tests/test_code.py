@@ -1,0 +1,101 @@
+"""P1.7 acceptance: the Code node kills on timeout and blocks network by
+default; the SubprocessToolRuntime passes the §17.6 contract base."""
+
+import time
+
+import pytest
+from tamtree_nodes import CodeNode, SubprocessToolRuntime
+from tamtree_nodes.testing import NodeTestContext
+from tamtree_sdk import Item, ToolLimits, ToolSpec
+from tamtree_sdk.testing import ToolRuntimeContract
+
+
+def _ctx(
+    code: str, *, items: list[dict[str, object]] | None = None, **params: object
+) -> NodeTestContext:
+    return NodeTestContext(
+        inputs={"main": [Item.model_validate(item) for item in (items or [])]},
+        params={"language": "python", "code": code, **params},
+    )
+
+
+async def test_code_transforms_items() -> None:
+    code = "items = [{'json': {'n': item['json']['n'] * 2}} for item in items]"
+    ctx = _ctx(code, items=[{"json": {"n": 2}}, {"json": {"n": 5}}])
+    outputs = await CodeNode().execute(ctx)
+    assert [item.json_ for item in outputs["main"]] == [{"n": 4}, {"n": 10}]
+
+
+async def test_code_plain_dicts_are_wrapped_as_json() -> None:
+    outputs = await CodeNode().execute(_ctx("items = [{'greeting': 'hi'}]"))
+    assert [item.json_ for item in outputs["main"]] == [{"greeting": "hi"}]
+
+
+async def test_code_user_prints_do_not_corrupt_the_result() -> None:
+    code = "print('debug noise')\nitems = [{'ok': True}]"
+    outputs = await CodeNode().execute(_ctx(code))
+    assert [item.json_ for item in outputs["main"]] == [{"ok": True}]
+
+
+async def test_code_kills_on_timeout() -> None:
+    started = time.monotonic()
+    with pytest.raises(RuntimeError, match="timed out after 1s and was killed"):
+        await CodeNode().execute(_ctx("import time\ntime.sleep(60)", timeout_s=1))
+    assert time.monotonic() - started < 10  # killed, not run to completion
+
+
+async def test_code_blocks_network_by_default() -> None:
+    code = "import socket\nsocket.create_connection(('127.0.0.1', 9), timeout=1)"
+    with pytest.raises(RuntimeError, match="network access is disabled"):
+        await CodeNode().execute(_ctx(code))
+
+
+async def test_code_allow_network_lifts_the_block() -> None:
+    # Same connection attempt: with the flag on it reaches the socket layer
+    # (refused/unreachable), not the sandbox's PermissionError.
+    code = "import socket\nsocket.create_connection(('127.0.0.1', 9), timeout=1)"
+    with pytest.raises(RuntimeError) as excinfo:
+        await CodeNode().execute(_ctx(code, allow_network=True))
+    assert "network access is disabled" not in str(excinfo.value)
+
+
+async def test_code_exception_surfaces_last_stderr_line() -> None:
+    with pytest.raises(RuntimeError, match="ValueError: nope"):
+        await CodeNode().execute(_ctx("raise ValueError('nope')"))
+
+
+async def test_code_must_leave_items_a_list() -> None:
+    with pytest.raises(RuntimeError, match="list of objects"):
+        await CodeNode().execute(_ctx("items = 42"))
+
+
+async def test_javascript_is_refused_until_sec_d1() -> None:
+    runtime = SubprocessToolRuntime()
+    result = await runtime.execute(
+        ToolSpec(id="code:x", kind="code"),
+        {"language": "javascript", "code": "return items", "items": []},
+        workspace_id="ws",
+        idempotency_key=None,
+        limits=ToolLimits(),
+    )
+    assert result.ok is False
+    assert result.error is not None and "SEC-D1" in result.error
+
+
+async def test_non_code_kind_is_refused_in_v0() -> None:
+    runtime = SubprocessToolRuntime()
+    result = await runtime.execute(
+        ToolSpec(id="native:x", kind="native", entrypoint="echo"),
+        {},
+        workspace_id="ws",
+        idempotency_key=None,
+        limits=ToolLimits(),
+    )
+    assert result.ok is False
+
+
+class TestSubprocessRuntimeContract(ToolRuntimeContract):
+    """§17.6 normative refusal + dedup semantics."""
+
+    def make_runtime(self) -> SubprocessToolRuntime:
+        return SubprocessToolRuntime()

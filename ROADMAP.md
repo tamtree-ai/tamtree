@@ -62,7 +62,7 @@
 - [x] P1.6 Run persistence + events → §6.2, §6.10, §17.4
   - Build: `runs`/`run_steps` lifecycle (worker = single status writer), Redis pub/sub publisher with per-run monotonic `seq`, replay buffer (512 events / 900 s TTL)
   - Accept: status transition tests reject illegal jumps; `Last-Event-ID` replay returns exactly the missed events then live
-- [ ] P1.7 Utility nodes → WS2, §6.6
+- [x] P1.7 Utility nodes → WS2, §6.6
   - Build: Set/Edit Fields, If, Switch, Merge, Filter, Code (via `SubprocessToolRuntime` v0: stdin/stdout JSON, CPU/mem/time limits, no network), HTTP Request, NoOp, Manual Trigger, Wait
   - Accept: per-node tests incl. port routing (If/Switch prune untaken branches); Code node kills on timeout and blocks network by default
 - [ ] P1.8 Minimal REST + CLI → §11

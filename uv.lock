@@ -1246,11 +1246,15 @@ name = "tamtree-nodes"
 version = "0.1.0.dev0"
 source = { editable = "packages/nodes" }
 dependencies = [
+    { name = "httpx" },
     { name = "tamtree-sdk" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "tamtree-sdk", editable = "packages/sdk" }]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.28" },
+    { name = "tamtree-sdk", editable = "packages/sdk" },
+]
 
 [[package]]
 name = "tamtree-runner"

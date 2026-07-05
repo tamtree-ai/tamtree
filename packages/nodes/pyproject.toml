@@ -4,7 +4,13 @@ version = "0.1.0.dev0"
 description = "Tamtree connector framework and built-in nodes (first-party plugin)"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-dependencies = ["tamtree-sdk"]
+dependencies = ["httpx>=0.28", "tamtree-sdk"]
+
+[project.entry-points."tamtree.nodes"]
+utility = "tamtree_nodes:UTILITY_NODES"
+
+[project.entry-points."tamtree.tools"]
+subprocess = "tamtree_nodes.code:SubprocessToolRuntime"
 
 [tool.uv.sources]
 tamtree-sdk = { workspace = true }

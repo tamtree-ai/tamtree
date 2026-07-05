@@ -1,3 +1,61 @@
-"""Tamtree connector framework and built-in nodes (first-party plugin)."""
+"""Tamtree built-in nodes (WS2) — a first-party plugin: everything here
+registers through the same `tamtree.nodes` / `tamtree.tools` entry points
+any third-party plugin would use (D10)."""
+
+from tamtree_nodes.code import CodeNode, SubprocessToolRuntime
+from tamtree_nodes.http import HttpRequestNode
+from tamtree_nodes.utility import (
+    FilterNode,
+    IfNode,
+    ManualTriggerNode,
+    MergeNode,
+    NoOpNode,
+    SetNode,
+    SwitchNode,
+    WaitNode,
+)
 
 __version__ = "0.1.0.dev0"
+
+UtilityNode = (
+    ManualTriggerNode
+    | NoOpNode
+    | SetNode
+    | IfNode
+    | SwitchNode
+    | MergeNode
+    | FilterNode
+    | WaitNode
+    | CodeNode
+    | HttpRequestNode
+)
+
+# `tamtree.nodes` entry-point target: the registry registers each instance
+# under its `name` attribute.
+UTILITY_NODES: list[UtilityNode] = [
+    ManualTriggerNode(),
+    NoOpNode(),
+    SetNode(),
+    IfNode(),
+    SwitchNode(),
+    MergeNode(),
+    FilterNode(),
+    WaitNode(),
+    CodeNode(),
+    HttpRequestNode(),
+]
+
+__all__ = [
+    "UTILITY_NODES",
+    "CodeNode",
+    "FilterNode",
+    "HttpRequestNode",
+    "IfNode",
+    "ManualTriggerNode",
+    "MergeNode",
+    "NoOpNode",
+    "SetNode",
+    "SubprocessToolRuntime",
+    "SwitchNode",
+    "WaitNode",
+]

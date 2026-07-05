@@ -1,0 +1,211 @@
+"""WS2 core utility nodes (§6.6 semantics, P1.7).
+
+Programmatic nodes over the §17.3 `ExecutionContext`: parameters resolve
+their `{{ }}` expressions per item via `ctx.param(name, item=...)`; routing
+nodes emit on named ports and downstream branches prune on un-emitted ports
+(§6.3). Wait's behavior lives in the workflow (durable timer + item
+pass-through, §6.3); its `execute()` mirrors the pass-through so the node
+also behaves sanely outside a workflow.
+"""
+
+from typing import Any, ClassVar
+
+from tamtree_sdk import ExecutionContext, Item, NodeManifest
+
+__all__ = [
+    "FilterNode",
+    "IfNode",
+    "ManualTriggerNode",
+    "MergeNode",
+    "NoOpNode",
+    "SetNode",
+    "SwitchNode",
+    "WaitNode",
+]
+
+SWITCH_PORTS = 4  # §6.6: Switch routes to named ports "0".."3"
+
+
+def _manifest(**overrides: Any) -> NodeManifest:
+    base: dict[str, Any] = {
+        "display_name": "",
+        "description": "",
+        "category": "Core",
+        "kind": "action",
+        "inputs": [{"name": "main"}],
+        "outputs": [{"name": "main"}],
+        "params": [],
+    }
+    return NodeManifest.model_validate(base | overrides)
+
+
+def _item(json: dict[str, Any], source: Item | None = None) -> Item:
+    return Item.model_validate({"json": json, "binary": source.binary if source else None})
+
+
+class ManualTriggerNode:
+    name: ClassVar[str] = "tamtree.manual_trigger"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.manual_trigger",
+        display_name="Manual Trigger",
+        description="Starts the flow when you run it from the editor or CLI.",
+        kind="trigger",
+        inputs=[],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        return {"main": [Item()]}
+
+
+class NoOpNode:
+    name: ClassVar[str] = "tamtree.noop"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.noop",
+        display_name="No Operation",
+        description="Passes items through unchanged.",
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        return {"main": ctx.input_items()}
+
+
+class SetNode:
+    name: ClassVar[str] = "tamtree.set"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.set",
+        display_name="Set Fields",
+        description="Sets or edits fields on every item; values may use expressions.",
+        params=[
+            {
+                "name": "fields",
+                "label": "Fields",
+                "type": "json",
+                "default": {},
+                "description": "Object of field name to value; values may use {{ }}.",
+            },
+            {
+                "name": "keep_only_set",
+                "label": "Keep only set fields",
+                "type": "boolean",
+                "default": False,
+            },
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        keep_only_set = bool(ctx.param("keep_only_set"))
+        outputs: list[Item] = []
+        for item in ctx.input_items():
+            fields = ctx.param("fields", item=item) or {}
+            if not isinstance(fields, dict):
+                raise ValueError("'fields' must resolve to an object of name -> value")
+            json_ = {} if keep_only_set else dict(item.json_)
+            json_.update(fields)
+            outputs.append(_item(json_, item))
+        return {"main": outputs}
+
+
+class IfNode:
+    name: ClassVar[str] = "tamtree.if"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.if",
+        display_name="If",
+        description="Routes each item to the true or false branch.",
+        outputs=[{"name": "true"}, {"name": "false"}],
+        params=[{"name": "condition", "label": "Condition", "type": "string", "required": True}],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        routed: dict[str, list[Item]] = {"true": [], "false": []}
+        for item in ctx.input_items():
+            port = "true" if ctx.param("condition", item=item) else "false"
+            routed[port].append(item)
+        return {port: items for port, items in routed.items() if items}
+
+
+class SwitchNode:
+    name: ClassVar[str] = "tamtree.switch"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.switch",
+        display_name="Switch",
+        description=(
+            "Routes each item to the output whose case matches the value; "
+            "items matching no case are dropped."
+        ),
+        outputs=[{"name": str(index)} for index in range(SWITCH_PORTS)],
+        params=[
+            {"name": "value", "label": "Value", "type": "string", "required": True},
+            {
+                "name": "cases",
+                "label": "Cases",
+                "type": "json",
+                "default": [],
+                "description": f"Up to {SWITCH_PORTS} values matched by equality, in port order.",
+            },
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        routed: dict[str, list[Item]] = {}
+        for item in ctx.input_items():
+            cases = ctx.param("cases", item=item) or []
+            if not isinstance(cases, list):
+                raise ValueError("'cases' must resolve to a list")
+            value = ctx.param("value", item=item)
+            for index, case in enumerate(cases[:SWITCH_PORTS]):
+                if value == case:
+                    routed.setdefault(str(index), []).append(item)
+                    break
+        return routed
+
+
+class MergeNode:
+    name: ClassVar[str] = "tamtree.merge"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.merge",
+        display_name="Merge",
+        description="Combines two branches into one stream of items.",
+        inputs=[{"name": "main"}, {"name": "secondary"}],
+        params=[
+            {
+                "name": "mode",
+                "label": "Mode",
+                "type": "options",
+                "default": "append",
+                "options": [{"value": "append", "label": "Append"}],
+            }
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        return {"main": ctx.input_items("main") + ctx.input_items("secondary")}
+
+
+class FilterNode:
+    name: ClassVar[str] = "tamtree.filter"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.filter",
+        display_name="Filter",
+        description="Keeps only the items whose condition is true.",
+        params=[{"name": "condition", "label": "Condition", "type": "string", "required": True}],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        kept = [item for item in ctx.input_items() if ctx.param("condition", item=item)]
+        return {"main": kept}
+
+
+class WaitNode:
+    """Registered as `tamtree.wait` — the reserved type the engine turns
+    into a durable `workflow.sleep` timer (§6.3); items pass through."""
+
+    name: ClassVar[str] = "tamtree.wait"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.wait",
+        display_name="Wait",
+        description="Pauses the flow for a duration, then passes items through.",
+        params=[{"name": "seconds", "label": "Seconds", "type": "number", "default": 0}],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        return {"main": ctx.input_items()}

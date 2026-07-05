@@ -1,0 +1,128 @@
+"""P1.7 acceptance: per-node tests for the data/routing utility nodes,
+including If/Switch port routing (untaken branches emit nothing, so the
+engine prunes them per §6.3)."""
+
+from typing import Any
+
+from tamtree_nodes import (
+    UTILITY_NODES,
+    FilterNode,
+    IfNode,
+    ManualTriggerNode,
+    MergeNode,
+    NoOpNode,
+    SetNode,
+    SwitchNode,
+    WaitNode,
+)
+from tamtree_nodes.testing import NodeTestContext
+from tamtree_sdk import Item
+
+
+def _items(*jsons: dict[str, Any]) -> list[Item]:
+    return [Item.model_validate({"json": json}) for json in jsons]
+
+
+async def test_manual_trigger_emits_one_empty_item() -> None:
+    outputs = await ManualTriggerNode().execute(NodeTestContext())
+    assert [item.json_ for item in outputs["main"]] == [{}]
+
+
+async def test_noop_passes_items_through() -> None:
+    items = _items({"a": 1}, {"b": 2})
+    ctx = NodeTestContext(inputs={"main": items})
+    outputs = await NoOpNode().execute(ctx)
+    assert outputs == {"main": items}
+
+
+async def test_wait_passes_items_through_and_is_the_reserved_type() -> None:
+    items = _items({"a": 1})
+    outputs = await WaitNode().execute(NodeTestContext(inputs={"main": items}))
+    assert outputs == {"main": items}
+    assert WaitNode.manifest.name == "tamtree.wait"  # engine durable-timer contract (P1.5)
+
+
+async def test_set_merges_fields_and_preserves_binary() -> None:
+    ctx = NodeTestContext(
+        inputs={"main": _items({"keep": 1, "old": "x"})},
+        params={"fields": {"added": True, "old": "y"}, "keep_only_set": False},
+    )
+    outputs = await SetNode().execute(ctx)
+    assert [item.json_ for item in outputs["main"]] == [{"keep": 1, "old": "y", "added": True}]
+
+
+async def test_set_keep_only_set_drops_other_fields() -> None:
+    ctx = NodeTestContext(
+        inputs={"main": _items({"old": 1})},
+        params={"fields": {"fresh": 2}, "keep_only_set": True},
+    )
+    outputs = await SetNode().execute(ctx)
+    assert [item.json_ for item in outputs["main"]] == [{"fresh": 2}]
+
+
+async def test_if_routes_per_item_and_untaken_port_is_not_emitted() -> None:
+    ctx = NodeTestContext(
+        inputs={"main": _items({"x": 5}, {"x": 1})},
+        params={"condition": lambda item: item is not None and item.json_["x"] > 3},
+    )
+    outputs = await IfNode().execute(ctx)
+    assert [item.json_ for item in outputs["true"]] == [{"x": 5}]
+    assert [item.json_ for item in outputs["false"]] == [{"x": 1}]
+
+    all_true = NodeTestContext(
+        inputs={"main": _items({"x": 5})},
+        params={"condition": lambda item: True},
+    )
+    outputs = await IfNode().execute(all_true)
+    assert "false" not in outputs  # un-emitted port -> downstream branch prunes
+
+
+async def test_switch_routes_by_case_index_and_drops_unmatched() -> None:
+    ctx = NodeTestContext(
+        inputs={"main": _items({"k": "b"}, {"k": "a"}, {"k": "zzz"})},
+        params={
+            "value": lambda item: item.json_["k"] if item else None,
+            "cases": ["a", "b", "c"],
+        },
+    )
+    outputs = await SwitchNode().execute(ctx)
+    assert [item.json_ for item in outputs["0"]] == [{"k": "a"}]
+    assert [item.json_ for item in outputs["1"]] == [{"k": "b"}]
+    assert "2" not in outputs  # no item matched case "c"
+    assert "3" not in outputs  # unmatched items are dropped
+
+
+async def test_merge_appends_both_inputs_in_order() -> None:
+    ctx = NodeTestContext(
+        inputs={"main": _items({"a": 1}), "secondary": _items({"b": 2})},
+        params={"mode": "append"},
+    )
+    outputs = await MergeNode().execute(ctx)
+    assert [item.json_ for item in outputs["main"]] == [{"a": 1}, {"b": 2}]
+
+
+async def test_filter_keeps_only_matching_items() -> None:
+    ctx = NodeTestContext(
+        inputs={"main": _items({"n": 1}, {"n": 2}, {"n": 3})},
+        params={"condition": lambda item: item is not None and item.json_["n"] % 2 == 1},
+    )
+    outputs = await FilterNode().execute(ctx)
+    assert [item.json_ for item in outputs["main"]] == [{"n": 1}, {"n": 3}]
+
+
+def test_every_utility_node_declares_a_valid_manifest() -> None:
+    names = {node.manifest.name for node in UTILITY_NODES}
+    assert names == {
+        "tamtree.manual_trigger",
+        "tamtree.noop",
+        "tamtree.set",
+        "tamtree.if",
+        "tamtree.switch",
+        "tamtree.merge",
+        "tamtree.filter",
+        "tamtree.wait",
+        "tamtree.code",
+        "tamtree.http_request",
+    }
+    for node in UTILITY_NODES:
+        assert node.name == node.manifest.name  # registry registers by this attr

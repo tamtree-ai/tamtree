@@ -220,6 +220,8 @@ class PipelineActivities:
             )
             await self._publish(_step_complete_event(inp, "failed", duration_ms, output_ref=None))
             raise
+        finally:
+            await exec_ctx.aclose()
         activity.heartbeat()
         ref = step_output_key(inp.run.workspace_id, inp.run.run_id, inp.node_id)
         await self._store().put_json(
@@ -397,8 +399,8 @@ class PipelineActivities:
 class _NodeExecutionContext:
     """§17.3 context bound to one `run_node` invocation. `ctx.param` resolves
     `{{ }}` expressions (§6.7) against the first input item, or per-item when
-    one is given (§6.6). Credentials (P3) and the SafeHttpClient (SEC-C1) are
-    not wired yet and fail loudly rather than silently."""
+    one is given (§6.6). Credentials (P3) are not wired yet and fail loudly;
+    `http()` hands out a plain bounded client until SafeHttpClient (SEC-C1)."""
 
     def __init__(
         self,
@@ -419,6 +421,7 @@ class _NodeExecutionContext:
         self._inputs = inputs
         self._node_items = node_items
         self._store = store
+        self._http: httpx.AsyncClient | None = None
 
     def input_items(self, port: str = "main") -> list[Item]:
         return list(self._inputs.get(port, []))
@@ -445,7 +448,16 @@ class _NodeExecutionContext:
         raise NotImplementedError("credential store lands at P3.1")
 
     def http(self) -> httpx.AsyncClient:
-        raise NotImplementedError("SafeHttpClient (SEC-C1) lands with the HTTP Request node")
+        # Plain client with a bounded timeout; the SSRF/egress-policy
+        # SafeHttpClient (SEC-C1, §7.1.C) replaces this construction.
+        if self._http is None:
+            self._http = httpx.AsyncClient(timeout=30.0, follow_redirects=True)
+        return self._http
+
+    async def aclose(self) -> None:
+        if self._http is not None:
+            await self._http.aclose()
+            self._http = None
 
     async def put_binary(
         self, data: bytes, mime_type: str, file_name: str | None = None

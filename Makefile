@@ -14,7 +14,8 @@ bootstrap: ## deps + infra + migrations (grows `tamtree seed --dev` at P2.9)
 	uv run tamtree db upgrade
 
 infra: ## start Postgres+pgvector, Redis, Temporal (+UI), MailPit
-	$(COMPOSE) up -d --wait
+	$(COMPOSE) up -d --wait postgres redis temporal temporal-ui mailpit
+	$(COMPOSE) up temporal-namespaces
 
 infra-down:
 	$(COMPOSE) down

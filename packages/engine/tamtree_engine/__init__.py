@@ -1,5 +1,12 @@
 """Tamtree kernel: workflows, activities, graph model, expressions."""
 
+from tamtree_engine.expressions import (
+    ExpressionError,
+    ExpressionScope,
+    evaluate,
+    resolve,
+    resolve_string,
+)
 from tamtree_engine.graph import (
     ExecutionPlan,
     FlowValidationError,
@@ -30,10 +37,15 @@ __all__ = [
     "TQ_IO",
     "EngineSettings",
     "ExecutionPlan",
+    "ExpressionError",
+    "ExpressionScope",
     "FlowValidationError",
     "RuntimeContext",
     "StepOutcome",
     "ValidationIssue",
     "compute_execution_order",
+    "evaluate",
+    "resolve",
+    "resolve_string",
     "validate_flow",
 ]

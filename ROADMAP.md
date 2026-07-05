@@ -53,7 +53,7 @@
 - [x] P1.3 Temporal bootstrap → §6.5, §18.2
   - Build: `tamtree worker` CLI (namespaces, queues `tq-default|heavy|io`), Pydantic payload converter, `temporalio.testing.WorkflowEnvironment` wiring for tests; **`RuntimeContext` DI at the activity boundary** (§6.5) — registry lookups + object store + settings constructed once at worker boot, injected into class-based activities; activities resolve every extension-family implementation only via `RuntimeContext.registry`
   - Accept: hello-world workflow runs against dev Compose; time-skipping test harness works in CI without Docker; an activity resolves a dummy extension through the registry with no concrete import (lint-enforced per P0.6)
-- [ ] P1.4 Expression evaluator → §6.7 (implement **exactly**)
+- [x] P1.4 Expression evaluator → §6.7 (implement **exactly**)
   - Build: `engine/expressions/` — `{{ }}` tokenizer + interpolation, `ast.parse(mode="eval")` allowlist walker, wrapper objects for `$json $binary $item $node $now $today $env $workflow $execution $params`
   - Accept: escape suite (dunders, import, lambda, comprehension, walrus, builtins reach-through, unknown names → `ExpressionError`); whole-string type preservation; missing keys → `None`; whitelist functions/methods exactly per §6.7
 - [ ] P1.5 `PipelineWorkflow` + activities → §6.3, §6.5, §6.6

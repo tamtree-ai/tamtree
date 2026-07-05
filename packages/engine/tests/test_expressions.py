@@ -1,0 +1,414 @@
+"""P1.4 acceptance: escape suite (dunders, import, lambda, comprehension,
+walrus, builtins reach-through, unknown names -> ExpressionError);
+whole-string type preservation; missing keys -> None; whitelist
+functions/methods exactly per §6.7."""
+
+import dataclasses
+from datetime import UTC, date, datetime
+from typing import Any
+
+import pytest
+from tamtree_engine.expressions import (
+    ExpressionError,
+    ExpressionScope,
+    evaluate,
+    resolve,
+    resolve_string,
+)
+from tamtree_sdk import BinaryRef, Item
+
+NOW = datetime(2026, 7, 5, 12, 30, 0, tzinfo=UTC)
+
+BASE_SCOPE = ExpressionScope(
+    item=Item.model_validate(
+        {
+            "json": {
+                "name": "Ada",
+                "age": 36,
+                "flag": True,
+                "tags": ["b", "a", "b"],
+                "nums": [1, 2, 3],
+                "address": {"city": "Colombo", "zip": "00300"},
+            },
+            "binary": {
+                "file": {
+                    "id": "bin-1",
+                    "mime_type": "application/pdf",
+                    "size_bytes": 2048,
+                    "storage_key": "ws/ws-1/binary/bin-1",
+                }
+            },
+        }
+    ),
+    item_index=2,
+    node_items={
+        "Fetch": [
+            Item.model_validate({"json": {"id": 1, "ok": True}}),
+            Item.model_validate({"json": {"id": 2, "ok": False}}),
+        ],
+        "Empty": [],
+    },
+    workflow_id="wf-1",
+    workflow_name="My Flow",
+    execution_id="run-1",
+    params={"channel": "#general", "limit": 10},
+    env={"API_BASE": "https://api.example.com", "SECRET_TOKEN": "hush"},
+    env_allowlist=frozenset({"API_BASE", "UNSET_BUT_ALLOWED"}),
+    now=NOW,
+)
+
+
+def scope(**overrides: Any) -> ExpressionScope:
+    return dataclasses.replace(BASE_SCOPE, **overrides)
+
+
+def raises_expr_error(expression: str) -> ExpressionError:
+    with pytest.raises(ExpressionError) as excinfo:
+        evaluate(expression, scope())
+    return excinfo.value
+
+
+class TestEscapeSuite:
+    """Every §6.7 forbidden construct must raise ExpressionError."""
+
+    @pytest.mark.parametrize(
+        "expression",
+        [
+            # dunder access, direct and via whitelisted surfaces
+            '$json["name"].__class__',
+            '"".__class__',
+            '"".__class__.__mro__',
+            "str.__subclasses__()",
+            '"".join.__globals__',
+            "len.__globals__",
+            "$json.get.__self__",
+            # import machinery
+            '__import__("os")',
+            '__import__("os").system("true")',
+            # lambdas / comprehensions / generators
+            "(lambda: 1)()",
+            "[x for x in [1, 2]]",
+            "{x for x in [1]}",
+            "{x: 1 for x in [1]}",
+            "(x for x in [1])",
+            # walrus / assignment
+            "(x := 5)",
+            # f-strings inside expressions
+            'f"{1}"',
+            # builtins reach-through by name
+            'open("/etc/passwd")',
+            'eval("1")',
+            'exec("x = 1")',
+            'getattr($json, "keys")',
+            "globals()",
+            "type(1)",
+            "any([True])",
+            # unknown names
+            "os",
+            "unknown_name",
+            "$secrets",
+            # container literals & forbidden operators
+            "[1, 2]",
+            "(1, 2)",
+            '{"a": 1}',
+            "{1, 2}",
+            "1 | 2",
+            "1 << 8",
+            "~1",
+            # attribute access outside wrappers (datetime is not a wrapper)
+            "$now.year",
+            "$now.isoformat()",
+            # non-whitelisted methods on whitelisted types
+            '"x".zfill(3)',
+            '$json.pop("name")',
+            '$json["tags"].append(1)',
+            '"abc".encode()',
+            # argument unpacking
+            "max(*$json['tags'])",
+            "dict(**$json['address'])",
+            # reserved mangle prefix must not be reachable from source text
+            "_TT_DOLLAR_json",
+        ],
+    )
+    def test_forbidden(self, expression: str) -> None:
+        raises_expr_error(expression)
+
+    def test_error_carries_expression_and_code(self) -> None:
+        error = raises_expr_error("(lambda: 1)()")
+        assert error.code == "EXPR_ERROR"
+        assert error.expression == "(lambda: 1)()"
+        node_error = error.as_node_error()
+        assert node_error["code"] == "EXPR_ERROR"
+        assert node_error["expression"] == "(lambda: 1)()"
+        assert node_error["message"]
+
+    def test_unknown_dollar_variable_named_in_message(self) -> None:
+        error = raises_expr_error("$bogus")
+        assert "$bogus" in error.message
+
+    def test_dollar_inside_string_literal_is_data(self) -> None:
+        assert evaluate('"$json"', scope()) == "$json"
+
+
+class TestTypePreservation:
+    """Whole-string single expressions keep their native type."""
+
+    def test_int(self) -> None:
+        assert resolve_string("{{ 1 + 1 }}", scope()) == 2
+
+    def test_bool(self) -> None:
+        assert resolve_string('{{ $json["flag"] }}', scope()) is True
+
+    def test_list(self) -> None:
+        assert resolve_string('{{ $json["tags"] }}', scope()) == ["b", "a", "b"]
+
+    def test_dict(self) -> None:
+        assert resolve_string('{{ $json["address"] }}', scope()) == {
+            "city": "Colombo",
+            "zip": "00300",
+        }
+
+    def test_none(self) -> None:
+        assert resolve_string('{{ $json["missing"] }}', scope()) is None
+
+    def test_datetime(self) -> None:
+        assert resolve_string("{{ $now }}", scope()) == NOW
+
+    def test_interpolation_stringifies(self) -> None:
+        assert resolve_string("n={{ 1 + 1 }}!", scope()) == "n=2!"
+
+    def test_surrounding_whitespace_means_interpolation(self) -> None:
+        assert resolve_string(" {{ 1 + 1 }} ", scope()) == " 2 "
+
+
+class TestVariables:
+    def test_json_subscript(self) -> None:
+        assert evaluate('$json["name"]', scope()) == "Ada"
+
+    def test_json_nested(self) -> None:
+        assert evaluate('$json["address"]["city"]', scope()) == "Colombo"
+
+    def test_missing_key_is_none(self) -> None:
+        assert evaluate('$json["nope"]', scope()) is None
+
+    def test_missing_nested_key_is_none(self) -> None:
+        assert evaluate('$json["address"]["nope"]', scope()) is None
+
+    def test_binary_refs(self) -> None:
+        assert evaluate('$binary["file"]["mime_type"]', scope()) == "application/pdf"
+        assert evaluate('$binary["file"]["size_bytes"]', scope()) == 2048
+
+    def test_item_index(self) -> None:
+        assert evaluate("$item", scope()) == 2
+
+    def test_node_json_is_first_item(self) -> None:
+        assert evaluate('$node("Fetch").json["id"]', scope()) == 1
+
+    def test_node_items_all(self) -> None:
+        assert evaluate('len($node("Fetch").items)', scope()) == 2
+        assert evaluate('$node("Fetch").items[1].json["id"]', scope()) == 2
+
+    def test_node_empty_output_json_is_none(self) -> None:
+        assert evaluate('$node("Empty").json', scope()) is None
+
+    def test_node_unknown_raises(self) -> None:
+        raises_expr_error('$node("Nope").json')
+
+    def test_now_and_today(self) -> None:
+        assert evaluate("$now", scope()) == NOW
+        assert evaluate("$today", scope()) == date(2026, 7, 5)
+
+    def test_now_defaults_to_utc_wall_clock(self) -> None:
+        value = evaluate("$now", ExpressionScope())
+        assert isinstance(value, datetime)
+        assert value.tzinfo is UTC
+
+    def test_env_allowlisted(self) -> None:
+        assert evaluate('$env("API_BASE")', scope()) == "https://api.example.com"
+
+    def test_env_not_allowlisted_raises(self) -> None:
+        error = raises_expr_error('$env("SECRET_TOKEN")')
+        assert "TAMTREE_EXPR_ENV_ALLOWLIST" in error.message
+
+    def test_env_allowlisted_but_unset_is_none(self) -> None:
+        assert evaluate('$env("UNSET_BUT_ALLOWED")', scope()) is None
+
+    def test_workflow_and_execution(self) -> None:
+        assert evaluate("$workflow.id", scope()) == "wf-1"
+        assert evaluate("$workflow.name", scope()) == "My Flow"
+        assert evaluate("$execution.id", scope()) == "run-1"
+
+    def test_params(self) -> None:
+        assert evaluate('$params["channel"]', scope()) == "#general"
+        assert evaluate('$params.get("nope")', scope()) is None
+
+
+class TestWhitelistedFunctions:
+    @pytest.mark.parametrize(
+        ("expression", "expected"),
+        [
+            ('len($json["tags"])', 3),
+            ("min(3, 1, 2)", 1),
+            ("max(3, 1, 2)", 3),
+            ('sum($json["nums"])', 6),
+            ("abs(-4)", 4),
+            ("round(1.567, 2)", 1.57),
+            ('sorted($json["tags"])', ["a", "b", "b"]),
+            ("str(42)", "42"),
+            ('int("7")', 7),
+            ('float("1.5")', 1.5),
+            ("bool(0)", False),
+            ('list($json["tags"])', ["b", "a", "b"]),
+            ('dict($json["address"])', {"city": "Colombo", "zip": "00300"}),
+        ],
+    )
+    def test_functions(self, expression: str, expected: object) -> None:
+        assert evaluate(expression, scope()) == expected
+
+    def test_sorted_with_key_function(self) -> None:
+        # a whitelisted function passed by name as a key= value is allowed
+        assert evaluate('sorted($json["tags"], key=len)', scope()) == ["b", "a", "b"]
+
+    def test_sorted_reverse_keyword(self) -> None:
+        assert evaluate('sorted($json["tags"], reverse=True)', scope()) == ["b", "b", "a"]
+
+
+class TestWhitelistedMethods:
+    @pytest.mark.parametrize(
+        ("expression", "expected"),
+        [
+            ('"abc".upper()', "ABC"),
+            ('"ABC".lower()', "abc"),
+            ('" x ".strip()', "x"),
+            ('"a,b".split(",")', ["a", "b"]),
+            ('"-".join($json["tags"])', "b-a-b"),
+            ('"abc".replace("a", "z")', "zbc"),
+            ('"abc".startswith("ab")', True),
+            ('"abc".endswith("bc")', True),
+            ('"war and peace".title()', "War And Peace"),
+            ('$json.get("name")', "Ada"),
+            ('$json.get("nope", "fallback")', "fallback"),
+            ('"name" in $json.keys()', True),
+            ('"Colombo" in $json["address"].values()', True),
+            ("len($json.items())", 6),
+            ('$json["tags"].index("a")', 1),
+            ('$json["tags"].count("b")', 2),
+        ],
+    )
+    def test_methods(self, expression: str, expected: object) -> None:
+        assert evaluate(expression, scope()) == expected
+
+    def test_methods_chain_across_plain_results(self) -> None:
+        # split() returns a plain list; its §6.7 list methods stay available
+        assert evaluate('"a b a".split(" ").count("a")', scope()) == 2
+        assert evaluate('dict($json["address"]).get("city")', scope()) == "Colombo"
+        assert evaluate('" x ".strip().upper()', scope()) == "X"
+
+
+class TestOperators:
+    @pytest.mark.parametrize(
+        ("expression", "expected"),
+        [
+            ("2 ** 10", 1024),
+            ("7 // 2", 3),
+            ("7 % 2", 1),
+            ("-$item", -2),
+            ("+$item", 2),
+            ("not $json['flag']", False),
+            ("1 < $item < 5", True),
+            ("$item == 2 and $json['flag']", True),
+            ("$item == 3 or $json['flag']", True),
+            ('"a" in $json["tags"]', True),
+            ('"z" not in $json["tags"]', True),
+            ('$json["missing"] is None', True),
+            ('$json["name"] is not None', True),
+            ('"yes" if $json["flag"] else "no"', "yes"),
+            ('$json["tags"][0]', "b"),
+            ('$json["tags"][1:]', ["a", "b"]),
+            ('"hello"[0]', "h"),
+        ],
+    )
+    def test_operators(self, expression: str, expected: object) -> None:
+        assert evaluate(expression, scope()) == expected
+
+    def test_and_short_circuits(self) -> None:
+        # $node("Nope") raises when evaluated; short-circuit must skip it
+        assert evaluate('False and $node("Nope").json', scope()) is False
+        assert evaluate('True or $node("Nope").json', scope()) is True
+
+    def test_division_by_zero_is_expression_error(self) -> None:
+        raises_expr_error("1 / 0")
+
+    def test_list_index_out_of_range_is_expression_error(self) -> None:
+        raises_expr_error('$json["tags"][99]')
+
+    def test_type_mismatch_is_expression_error(self) -> None:
+        raises_expr_error('1 + "a"')
+
+
+class TestInterpolation:
+    def test_multiple_expressions(self) -> None:
+        text = 'Hi {{ $json["name"] }}, you have {{ 1 + 2 }} tasks'
+        assert resolve_string(text, scope()) == "Hi Ada, you have 3 tasks"
+
+    def test_none_renders_empty(self) -> None:
+        assert resolve_string('[{{ $json["missing"] }}]', scope()) == "[]"
+
+    def test_plain_text_untouched(self) -> None:
+        assert resolve_string("no expressions here", scope()) == "no expressions here"
+
+    def test_unmatched_open_stays_literal(self) -> None:
+        assert resolve_string("a {{ not closed", scope()) == "a {{ not closed"
+
+    def test_close_braces_inside_string_constant(self) -> None:
+        assert resolve_string('{{ "}}" }}', scope()) == "}}"
+
+    def test_empty_expression_raises(self) -> None:
+        with pytest.raises(ExpressionError):
+            resolve_string("{{ }}", scope())
+
+    def test_resolve_recurses_containers(self) -> None:
+        params = {
+            "text": "Hello {{ $json['name'] }}",
+            "count": "{{ 1 + 1 }}",
+            "nested": {"tags": ["{{ $json['tags'][0] }}", "literal"]},
+            "number": 7,
+        }
+        assert resolve(params, scope()) == {
+            "text": "Hello Ada",
+            "count": 2,
+            "nested": {"tags": ["b", "literal"]},
+            "number": 7,
+        }
+
+    def test_resolve_passes_non_strings_through(self) -> None:
+        assert resolve(42, scope()) == 42
+        assert resolve(None, scope()) is None
+
+
+class TestDeterminismAndScope:
+    def test_same_expression_same_result(self) -> None:
+        for _ in range(3):
+            assert evaluate('sorted($json["tags"])', scope()) == ["a", "b", "b"]
+
+    def test_default_scope_is_empty_but_valid(self) -> None:
+        assert evaluate('$json["anything"]') is None
+        assert evaluate("$item") == 0
+        assert evaluate("$workflow.id") == ""
+
+    def test_binary_defaults_to_empty(self) -> None:
+        assert evaluate('$binary.get("file")') is None
+
+    def test_binary_ref_model_roundtrip(self) -> None:
+        item = Item(
+            binary={
+                "doc": BinaryRef(
+                    id="b1",
+                    mime_type="text/plain",
+                    size_bytes=1,
+                    storage_key="ws/w/binary/b1",
+                )
+            }
+        )
+        value = evaluate('$binary["doc"]["storage_key"]', scope(item=item))
+        assert value == "ws/w/binary/b1"

@@ -1,0 +1,134 @@
+"""P1.3 Temporal bootstrap: Pydantic payload converter, client factory,
+worker factory, and the hello-world workflow that proves the wiring
+(pydantic models through history, durable timer, class-based activity
+resolving an extension family via `RuntimeContext.registry`).
+
+`PipelineWorkflow`/`CrewWorkflow` and the §6.5 activity catalog land at
+P1.5+ and register on the same worker factory.
+"""
+
+import asyncio
+from collections.abc import Callable, Mapping
+from datetime import timedelta
+
+from temporalio import activity, workflow
+
+# The workflow sandbox re-imports this module per workflow run; these imports
+# are deterministic from workflow code, so pass them through instead of
+# letting the sandbox re-validate their whole transitive import graph.
+with workflow.unsafe.imports_passed_through():
+    from pydantic import BaseModel
+    from temporalio.client import Client
+    from temporalio.contrib.pydantic import pydantic_data_converter
+    from temporalio.worker import Worker
+    from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner, SandboxRestrictions
+
+    from tamtree_engine.runtime import RuntimeContext
+
+# tamtree packages are deterministic from workflow code (the kernel does no
+# I/O at import time); without this the sandbox re-validates their whole
+# transitive import graph (pydantic -> httpx -> urllib) and refuses to boot.
+_WORKFLOW_RUNNER = SandboxedWorkflowRunner(
+    restrictions=SandboxRestrictions.default.with_passthrough_modules(
+        "tamtree_engine", "tamtree_sdk"
+    )
+)
+
+
+class ResolveExtensionInput(BaseModel):
+    family: str  # typed-lookup name, e.g. "guardrails"
+    name: str  # registered implementation name
+
+
+class ResolveExtensionOutput(BaseModel):
+    family: str
+    name: str
+    implementation: str  # qualified class name of the resolved implementation
+
+
+class HelloInput(BaseModel):
+    extension: ResolveExtensionInput
+    wait_seconds: float = 0.0
+
+
+class SystemActivities:
+    """Class-based activities receiving the RuntimeContext (§6.5)."""
+
+    def __init__(self, ctx: RuntimeContext) -> None:
+        self._ctx = ctx
+
+    @activity.defn
+    async def resolve_extension(self, inp: ResolveExtensionInput) -> ResolveExtensionOutput:
+        """Resolve an extension-family implementation through the registry —
+        never a concrete import (§20.2 rule 4)."""
+        registry = self._ctx.registry
+        lookups: dict[str, Callable[[], Mapping[str, object]]] = {
+            "nodes": registry.nodes,
+            "guardrails": registry.guardrails,
+            "judges": registry.judges,
+            "memory_stores": registry.memory_stores,
+            "skill_sources": registry.skill_sources,
+            "knowledge_sources": registry.knowledge_sources,
+            "vector_stores": registry.vector_stores,
+            "credential_providers": registry.credential_providers,
+        }
+        if inp.family not in lookups:
+            raise ValueError(f"unknown extension family {inp.family!r}")
+        implementations = lookups[inp.family]()
+        if inp.name not in implementations:
+            raise KeyError(f"no {inp.family} implementation named {inp.name!r}")
+        implementation = implementations[inp.name]
+        return ResolveExtensionOutput(
+            family=inp.family,
+            name=inp.name,
+            implementation=type(implementation).__qualname__,
+        )
+
+
+@workflow.defn
+class HelloWorkflow:
+    """Hello-world: a durable timer plus one activity round-trip, with
+    Pydantic models through history via the pydantic payload converter."""
+
+    @workflow.run
+    async def run(self, inp: HelloInput) -> ResolveExtensionOutput:
+        if inp.wait_seconds > 0:
+            await workflow.sleep(inp.wait_seconds)
+        return await workflow.execute_activity_method(
+            SystemActivities.resolve_extension,
+            inp.extension,
+            start_to_close_timeout=timedelta(seconds=30),
+        )
+
+
+WORKFLOWS: list[type] = [HelloWorkflow]
+
+
+async def connect(address: str, namespace: str) -> Client:
+    """Client with the Pydantic payload converter — every payload through
+    history is a Pydantic model (§6.5)."""
+    return await Client.connect(
+        address, namespace=namespace, data_converter=pydantic_data_converter
+    )
+
+
+def create_worker(client: Client, ctx: RuntimeContext, task_queue: str) -> Worker:
+    """One worker per task queue; activities share the boot-time context."""
+    activities = SystemActivities(ctx)
+    return Worker(
+        client,
+        task_queue=task_queue,
+        workflows=WORKFLOWS,
+        activities=[activities.resolve_extension],
+        workflow_runner=_WORKFLOW_RUNNER,
+    )
+
+
+async def run_worker(ctx: RuntimeContext) -> None:
+    """`tamtree worker` entry: serve every configured task queue until
+    cancelled."""
+    client = await connect(ctx.settings.temporal_address, ctx.settings.namespace)
+    workers = [create_worker(client, ctx, queue) for queue in ctx.settings.task_queues]
+    async with asyncio.TaskGroup() as group:
+        for worker in workers:
+            group.create_task(worker.run())

@@ -4,7 +4,10 @@ version = "0.1.0.dev0"
 description = "Tamtree kernel: workflows, activities, graph model, expressions"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-dependencies = ["tamtree-sdk"]
+dependencies = [
+    "tamtree-sdk",
+    "temporalio==1.30.0",
+]
 
 [tool.uv.sources]
 tamtree-sdk = { workspace = true }

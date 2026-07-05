@@ -1,10 +1,16 @@
-"""`tamtree` CLI (§18.2). P0.7 subset: `tamtree api [--reload]`, `tamtree db upgrade`.
+"""`tamtree` CLI (§18.2): `tamtree api [--reload]`, `tamtree db upgrade`,
+`tamtree worker [--queues ...] [--namespace ...]` (P1.3).
 
-Worker/webhook/orchestrator roles land at P1.3+; `seed --dev` at P2.9.
+Webhook/orchestrator/batch service roles land with their features (§18.2);
+`seed --dev` at P2.9.
 """
 
 import argparse
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from tamtree_engine import RuntimeContext
 
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
 
@@ -27,6 +33,38 @@ def _run_api(host: str, port: int, reload: bool) -> None:
     uvicorn.run("tamtree_server.app:app", host=host, port=port, reload=reload)
 
 
+def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeContext":
+    """Boot-time composition (§6.5): discover plugins once, snapshot settings."""
+    from tamtree_engine import ALL_TASK_QUEUES, EngineSettings, RuntimeContext
+    from tamtree_sdk import PluginRegistry
+
+    from tamtree_server.settings import Settings
+
+    settings = Settings()
+    for queue in queues:
+        if queue not in ALL_TASK_QUEUES:
+            raise SystemExit(f"unknown task queue {queue!r}; expected one of {ALL_TASK_QUEUES}")
+    registry = PluginRegistry()
+    registry.discover()
+    return RuntimeContext(
+        registry=registry,
+        settings=EngineSettings(
+            temporal_address=settings.temporal_address,
+            namespace=namespace or settings.temporal_namespace_runs,
+            task_queues=tuple(queues) or ALL_TASK_QUEUES,
+            ws_max_concurrent_heavy=settings.ws_max_concurrent_heavy,
+        ),
+    )
+
+
+def _run_worker(queues: list[str], namespace: str | None) -> None:
+    import asyncio
+
+    from tamtree_engine.temporal import run_worker
+
+    asyncio.run(run_worker(build_runtime_context(queues, namespace)))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="tamtree")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -40,11 +78,21 @@ def main(argv: list[str] | None = None) -> int:
     db_sub = db.add_subparsers(dest="db_command", required=True)
     db_sub.add_parser("upgrade", help="apply Alembic migrations to head")
 
+    worker = subparsers.add_parser("worker", help="run a Temporal worker (P1.3)")
+    worker.add_argument(
+        "--queues",
+        default="tq-default,tq-heavy,tq-io",
+        help="comma-separated task queues to serve",
+    )
+    worker.add_argument("--namespace", default=None, help="Temporal namespace override")
+
     args = parser.parse_args(argv)
     if args.command == "api":
         _run_api(args.host, args.port, args.reload)
     elif args.command == "db" and args.db_command == "upgrade":
         _db_upgrade()
+    elif args.command == "worker":
+        _run_worker([q.strip() for q in args.queues.split(",") if q.strip()], args.namespace)
     return 0
 
 

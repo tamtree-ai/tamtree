@@ -13,3 +13,15 @@ class Settings(BaseSettings):
     )
     env: str = Field(default="dev", validation_alias="TAMTREE_ENV")
     log_level: str = Field(default="info", validation_alias="TAMTREE_LOG_LEVEL")
+    temporal_address: str = Field(
+        default="localhost:7233", validation_alias="TAMTREE_TEMPORAL_ADDRESS"
+    )
+    temporal_namespace_runs: str = Field(
+        default="tamtree-runs", validation_alias="TAMTREE_TEMPORAL_NAMESPACE_RUNS"
+    )
+    temporal_namespace_system: str = Field(
+        default="tamtree-system", validation_alias="TAMTREE_TEMPORAL_NAMESPACE_SYSTEM"
+    )
+    ws_max_concurrent_heavy: int = Field(
+        default=4, validation_alias="TAMTREE_WS_MAX_CONCURRENT_HEAVY"
+    )

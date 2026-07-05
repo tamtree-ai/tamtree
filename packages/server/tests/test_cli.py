@@ -25,3 +25,8 @@ async def test_db_upgrade_stamped_head(migrated_db: str) -> None:
         "script_location", str(Path(tamtree_server.__file__).parent / "migrations")
     )
     assert version == ScriptDirectory.from_config(config).get_current_head()
+
+
+def test_worker_rejects_unknown_queue() -> None:
+    with pytest.raises(SystemExit, match="unknown task queue 'tq-bogus'"):
+        main(["worker", "--queues", "tq-bogus"])

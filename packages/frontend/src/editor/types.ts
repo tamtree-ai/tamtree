@@ -1,0 +1,101 @@
+/**
+ * TS mirrors of the canonical schemas the editor speaks: §17.2 NodeManifest
+ * (served by /api/node-types) and §17.10 FlowDefinition (what the editor
+ * writes). Keep field names identical to the Python models — the JSON is
+ * the contract, never a parallel format.
+ */
+
+export type PortType =
+  | 'main'
+  | 'error'
+  | 'ai_model'
+  | 'ai_tool'
+  | 'ai_memory'
+  | 'ai_knowledge'
+  | 'ai_persona'
+  | 'ai_skill'
+  | 'ai_guardrail';
+
+export interface PortSpec {
+  name: string;
+  type: PortType;
+  required: boolean;
+  max_connections?: number | null;
+}
+
+export interface ParamOption {
+  value: string;
+  label: string;
+}
+
+export interface ParamField {
+  name: string;
+  label: string;
+  type:
+    | 'string'
+    | 'number'
+    | 'boolean'
+    | 'options'
+    | 'multi_options'
+    | 'json'
+    | 'code'
+    | 'credential'
+    | 'notice'
+    | 'collection';
+  default?: unknown;
+  required?: boolean;
+  description?: string | null;
+  options?: ParamOption[] | null;
+}
+
+export interface NodeManifest {
+  name: string;
+  display_name: string;
+  description: string;
+  category: string;
+  kind: 'action' | 'trigger' | 'ai_root' | 'ai_sub';
+  inputs: PortSpec[];
+  outputs: PortSpec[];
+  params: ParamField[];
+}
+
+export interface NodeSettings {
+  retry_on_fail: boolean;
+  max_retries: number;
+  on_error: 'stop' | 'continue' | 'error_output';
+  timeout_s: number | null;
+}
+
+export interface NodeInstance {
+  id: string;
+  type: string;
+  type_version: number;
+  params: Record<string, unknown>;
+  position: [number, number];
+  settings: NodeSettings;
+  credentials: Record<string, string>;
+}
+
+export interface Connection {
+  from_node: string;
+  from_port: string;
+  to_node: string;
+  to_port: string;
+}
+
+export interface FlowDefinition {
+  api_version: 'tamtree.dev/v1';
+  flow_type: 'pipeline' | 'crew';
+  nodes: NodeInstance[];
+  connections: Connection[];
+  nodes_in_order: string[];
+}
+
+export type RunStatus = 'idle' | 'running' | 'succeeded' | 'failed';
+
+export const DEFAULT_NODE_SETTINGS: NodeSettings = {
+  retry_on_fail: false,
+  max_retries: 3,
+  on_error: 'stop',
+  timeout_s: null,
+};

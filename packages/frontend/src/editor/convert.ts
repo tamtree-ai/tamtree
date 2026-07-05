@@ -1,0 +1,160 @@
+/**
+ * Graph ↔ flow conversion (P2.8 unit-test target). The canvas edits React
+ * Flow nodes/edges; saving converts back to the canonical §17.10
+ * FlowDefinition with `nodes_in_order` computed here at save time by
+ * topological sort over data edges — never derived at run time (§6.3).
+ */
+
+import type { Edge, Node } from '@xyflow/react';
+
+import type {
+  Connection,
+  FlowDefinition,
+  NodeInstance,
+  NodeManifest,
+  RunStatus,
+} from './types';
+import { DEFAULT_NODE_SETTINGS } from './types';
+
+export interface TamtreeNodeData {
+  instance: NodeInstance;
+  manifest: NodeManifest | undefined;
+  runStatus: RunStatus;
+  [key: string]: unknown;
+}
+
+export type CanvasNode = Node<TamtreeNodeData, 'tamtree'>;
+
+export function edgeId(connection: Connection): string {
+  const { from_node, from_port, to_node, to_port } = connection;
+  return `${from_node}.${from_port}->${to_node}.${to_port}`;
+}
+
+export function flowToGraph(
+  definition: FlowDefinition,
+  manifests: Map<string, NodeManifest>,
+): { nodes: CanvasNode[]; edges: Edge[] } {
+  const nodes: CanvasNode[] = definition.nodes.map((instance) => ({
+    id: instance.id,
+    type: 'tamtree',
+    position: { x: instance.position[0], y: instance.position[1] },
+    data: { instance, manifest: manifests.get(instance.type), runStatus: 'idle' },
+  }));
+  const edges: Edge[] = definition.connections.map((connection) => ({
+    id: edgeId(connection),
+    source: connection.from_node,
+    sourceHandle: `out-${connection.from_port}`,
+    target: connection.to_node,
+    targetHandle: `in-${connection.to_port}`,
+  }));
+  return { nodes, edges };
+}
+
+function handlePort(handle: string | null | undefined, prefix: string): string {
+  if (!handle) return 'main';
+  return handle.startsWith(prefix) ? handle.slice(prefix.length) : handle;
+}
+
+export function graphToConnections(edges: Edge[]): Connection[] {
+  return edges.map((edge) => ({
+    from_node: edge.source,
+    from_port: handlePort(edge.sourceHandle, 'out-'),
+    to_node: edge.target,
+    to_port: handlePort(edge.targetHandle, 'in-'),
+  }));
+}
+
+const DATA_PORT_PREFIX_TYPES = new Set(['main', 'error']);
+
+function isDataEdge(
+  connection: Connection,
+  nodesById: Map<string, CanvasNode>,
+): boolean {
+  const source = nodesById.get(connection.from_node);
+  const spec = source?.data.manifest?.outputs.find((port) => port.name === connection.from_port);
+  return spec === undefined || DATA_PORT_PREFIX_TYPES.has(spec.type);
+}
+
+/**
+ * Deterministic Kahn's over data edges, ties broken by the previous stored
+ * order then node id — the same definition always serializes identically.
+ * Throws on cycles (the canvas rejects them before save).
+ */
+export function computeNodesInOrder(
+  nodes: CanvasNode[],
+  edges: Edge[],
+  previousOrder: string[] = [],
+): string[] {
+  const nodesById = new Map(nodes.map((node) => [node.id, node]));
+  const rank = new Map(previousOrder.map((id, index) => [id, index]));
+  const byStableOrder = (a: string, b: string) =>
+    (rank.get(a) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b) ?? Number.MAX_SAFE_INTEGER) ||
+    a.localeCompare(b);
+
+  const indegree = new Map<string, number>(nodes.map((node) => [node.id, 0]));
+  const outgoing = new Map<string, string[]>(nodes.map((node) => [node.id, []]));
+  for (const connection of graphToConnections(edges)) {
+    if (!nodesById.has(connection.from_node) || !nodesById.has(connection.to_node)) continue;
+    if (!isDataEdge(connection, nodesById)) continue;
+    outgoing.get(connection.from_node)?.push(connection.to_node);
+    indegree.set(connection.to_node, (indegree.get(connection.to_node) ?? 0) + 1);
+  }
+
+  const order: string[] = [];
+  const remaining = nodes.map((node) => node.id).sort(byStableOrder);
+  while (remaining.length > 0) {
+    const readyIndex = remaining.findIndex((id) => (indegree.get(id) ?? 0) === 0);
+    if (readyIndex === -1) {
+      throw new Error(`cycle through main ports involving nodes ${remaining.sort().join(', ')}`);
+    }
+    const [ready] = remaining.splice(readyIndex, 1);
+    order.push(ready);
+    for (const successor of outgoing.get(ready) ?? []) {
+      indegree.set(successor, (indegree.get(successor) ?? 0) - 1);
+    }
+  }
+  return order;
+}
+
+export function graphToFlow(
+  nodes: CanvasNode[],
+  edges: Edge[],
+  previous: FlowDefinition,
+): FlowDefinition {
+  return {
+    api_version: 'tamtree.dev/v1',
+    flow_type: previous.flow_type,
+    nodes: nodes.map((node) => ({
+      ...node.data.instance,
+      position: [node.position.x, node.position.y],
+    })),
+    connections: graphToConnections(edges),
+    nodes_in_order: computeNodesInOrder(nodes, edges, previous.nodes_in_order),
+  };
+}
+
+let counter = 0;
+
+/** A fresh NodeInstance for a palette drop; ids are stable across edits. */
+export function newNodeInstance(
+  manifest: NodeManifest,
+  position: { x: number; y: number },
+  existingIds: ReadonlySet<string>,
+): NodeInstance {
+  const base = manifest.name.split('.').pop() ?? 'node';
+  let id = `${base}_${++counter}`;
+  while (existingIds.has(id)) id = `${base}_${++counter}`;
+  const params: Record<string, unknown> = {};
+  for (const param of manifest.params) {
+    if (param.default !== undefined && param.default !== null) params[param.name] = param.default;
+  }
+  return {
+    id,
+    type: manifest.name,
+    type_version: 1,
+    params,
+    position: [position.x, position.y],
+    settings: { ...DEFAULT_NODE_SETTINGS },
+    credentials: {},
+  };
+}

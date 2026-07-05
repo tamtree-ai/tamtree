@@ -1,0 +1,29 @@
+/**
+ * §17.2 port-type rules, mirroring the engine's `graph._check_connection`
+ * exactly: data ports (`main`/`error`) may feed `main` inputs; `ai_*` ports
+ * are cluster attachments and connect only to their own type.
+ */
+
+import type { PortType } from './types';
+
+const DATA_PORT_TYPES: ReadonlySet<PortType> = new Set(['main', 'error']);
+
+export function arePortsCompatible(fromType: PortType, toType: PortType): boolean {
+  if (DATA_PORT_TYPES.has(fromType) || DATA_PORT_TYPES.has(toType)) {
+    return DATA_PORT_TYPES.has(fromType) && toType === 'main';
+  }
+  return fromType === toType;
+}
+
+/** Handle accent per port type — status colors stay reserved for state. */
+export const PORT_COLORS: Record<PortType, string> = {
+  main: 'var(--ink-3)',
+  error: 'var(--critical)',
+  ai_model: 'var(--brand)',
+  ai_tool: 'var(--brand)',
+  ai_memory: 'var(--brand)',
+  ai_knowledge: 'var(--brand)',
+  ai_persona: 'var(--brand)',
+  ai_skill: 'var(--brand)',
+  ai_guardrail: 'var(--brand)',
+};

@@ -27,7 +27,24 @@ Pre-v0.1 scaffold. Progress is tracked task-by-task in
 
 ## Name availability ("Tamtree", D11 pre-release gate)
 
-_To be recorded at P0.2._
+Checked 2026-07-05 (P0.2). **Verdict: usable as the working name; NOT cleared
+for public release** — legal review required before the D11 gate passes.
+
+| Check | Result | Detail |
+|---|---|---|
+| PyPI `tamtree` | ✅ available | 404 on `pypi.org/pypi/tamtree/json` |
+| PyPI `tamtree-sdk` / `tamtree-plugin-sdk` | ✅ available | both 404 |
+| npm `tamtree` | ✅ available | 404 on the npm registry |
+| GitHub `tamtree` | ❌ taken | personal user account (since 2018, 2 public repos, active Dec 2025). Repo lives at `checkolo/tamtree`; the org name would need negotiation or a variant |
+| Domain `tamtree.com` | ❌ registered | since 2011-06-27, GoDaddy, expires 2027-06-27 |
+| Domain `tamtree.dev` | ✅ available | RDAP 404 |
+| Domain `tamtree.io` | ✅ available | RDAP 404 |
+| Domain `tamtree.ai` | ✅ available | RDAP 404 |
+| Trademark (informal search) | ⚠️ **conflict risk** | No registered mark found in a quick search, but **"Tamtree Pvt Limited" (tamtreellc.com)** and **"TAMTREE INDIA PRIVATE LIMITED"** (Chennai, inc. 2023, active) operate as an IT/AI-services company — same industry as this product. A formal USPTO/EUIPO/India clearance search is required before release |
+
+Action before any public release: formal trademark clearance (the existing
+Tamtree IT/AI company is a real conflict risk), register `tamtree.dev`
+(or pick a variant name), decide on the GitHub org.
 
 ## Development
 

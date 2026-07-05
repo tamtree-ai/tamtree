@@ -18,7 +18,7 @@
 - [x] P0.1 Fresh repo bootstrap (D8) → §12
   - Build: `git init` new repo `tamtree/`; copy UNIFIED-ARCHITECTURE.md → `docs/architecture.md` and this file → `ROADMAP.md`; `LICENSE` (Apache-2.0), `ee/LICENSE` placeholder (commercial, pending legal), README, `.gitignore`, directory skeleton per §12
   - Accept: first commit contains docs + licenses + layout; nothing from the planning repo's history
-- [ ] P0.2 Name availability checks for "Tamtree" (trademark, domain, PyPI, npm, GitHub — D11 pre-release gate) recorded in README
+- [x] P0.2 Name availability checks for "Tamtree" (trademark, domain, PyPI, npm, GitHub — D11 pre-release gate) recorded in README
 - [ ] P0.3 Workspaces & toolchain → §5, §12
   - Build: `uv` workspace — root `pyproject.toml` + 8 packages (engine, server, ai, guardrails, evals, nodes, sdk, runner) with ruff / mypy `--strict` / pytest config; `pnpm` workspace — frontend (Vite+React) + widget (Vite lib) stubs with eslint/tsc/vitest; resolve + record dependency versions (§5 version policy) in Session notes
   - Accept: `uv run pytest` and `pnpm test` green on stubs; mypy strict clean; lockfiles committed

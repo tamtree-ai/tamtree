@@ -1,0 +1,47 @@
+# Contributing to Tamtree
+
+> Stub (P0.7). The full contributor quickstart lands with the docs site
+> (P10.6). Architecture: [docs/architecture.md](docs/architecture.md);
+> task tracker: [ROADMAP.md](ROADMAP.md).
+
+## Prerequisites
+
+- [uv](https://docs.astral.sh/uv/) (manages Python 3.12 automatically)
+- Node 20+ with corepack (`corepack enable` gives you the pinned pnpm)
+- Docker (for the infra Compose stack and testcontainers-based suites)
+
+## The product loop
+
+```sh
+make bootstrap   # uv sync + pnpm install + infra up + tamtree db upgrade
+make dev         # API with hot reload on :8000 + Vite dev server on :5173
+```
+
+`make dev` runs everything from source: edit Python under `packages/` and
+uvicorn reloads; edit the frontend and Vite hot-reloads. The Vite dev server
+proxies `/api` to the API. Backing services (Postgres+pgvector, Redis,
+Temporal + UI on :8233, MailPit on :8025) run in Docker via
+`deploy/docker/docker-compose.dev.yml`; the product itself does not.
+
+## Gates — run before every commit
+
+```sh
+uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest
+uv run lint-imports                                  # §20.2 Open/Closed rules
+pnpm lint && pnpm typecheck && pnpm test && pnpm build   # when JS is touched
+```
+
+Or `make gates`. `main` is always green; every task ticks its ROADMAP
+checkbox in the same commit (executor protocol, §19).
+
+## Rules that are enforced mechanically
+
+- Coverage gates (§13): engine ≥ 90 %, ai/guardrails/evals/sdk ≥ 85 %,
+  server/nodes ≥ 80 %, frontend ≥ 70 % (from P0.8 CI).
+- Import boundaries (§20.2): `uv run lint-imports` — e.g. nothing imports
+  `ee/`, only `packages/ai` touches deepagents/langchain, the kernel never
+  imports a concrete extension.
+- License policy (§18.3): MIT/Apache-2.0/BSD/ISC/PSF-family only; GPL/LGPL/
+  AGPL/SSPL/BUSL/fair-code are refused in CI.
+- No telemetry, no n8n code or packages, no payloads through Temporal
+  history, no table without `workspace_id`+RLS except `users` (§19.4).

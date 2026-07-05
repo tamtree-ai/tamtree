@@ -1,0 +1,43 @@
+# Product loop (WS8 "Local development shapes", D15):
+#   make bootstrap   one-time setup: deps + infra + migrations
+#   make dev         api --reload + Vite dev server (workers join at P1.3)
+#   make gates       every gate CI runs
+
+COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
+
+.PHONY: bootstrap infra infra-down dev gates test lint clean
+
+bootstrap: ## deps + infra + migrations (grows `tamtree seed --dev` at P2.9)
+	uv sync --all-extras
+	pnpm install
+	$(MAKE) infra
+	uv run tamtree db upgrade
+
+infra: ## start Postgres+pgvector, Redis, Temporal (+UI), MailPit
+	$(COMPOSE) up -d --wait
+
+infra-down:
+	$(COMPOSE) down
+
+dev: ## run the API (hot reload) and the Vite dev server (proxies /api)
+	@trap 'kill 0' EXIT; \
+	uv run tamtree api --reload & \
+	pnpm --filter @tamtree/frontend dev & \
+	wait
+
+gates: lint test
+
+lint:
+	uv run ruff check .
+	uv run ruff format --check .
+	uv run mypy
+	uv run lint-imports
+	pnpm lint
+	pnpm typecheck
+
+test:
+	uv run pytest
+	pnpm test
+
+clean:
+	$(COMPOSE) down -v

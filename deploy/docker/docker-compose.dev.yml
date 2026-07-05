@@ -1,0 +1,100 @@
+# Infra-only dev Compose (WS8 "Local development shapes", D15).
+# The product itself runs from source via `make dev`; only backing
+# services live here. Prod Compose (app containers) lands at P10.2.
+
+name: tamtree-dev
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: tamtree
+      POSTGRES_PASSWORD: tamtree
+      POSTGRES_DB: tamtree
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tamtree -d tamtree"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  temporal:
+    image: temporalio/auto-setup:latest
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB: postgres12
+      DB_PORT: "5432"
+      POSTGRES_USER: tamtree
+      POSTGRES_PWD: tamtree
+      POSTGRES_SEEDS: postgres
+      DBNAME: temporal
+      VISIBILITY_DBNAME: temporal_visibility
+    ports:
+      - "7233:7233"
+    healthcheck:
+      # auto-setup binds the frontend on the container IP, not loopback
+      test:
+        - CMD-SHELL
+        - >
+          temporal operator cluster health --address $$(hostname -i):7233 ||
+          tctl --address $$(hostname -i):7233 cluster health
+      interval: 10s
+      timeout: 10s
+      retries: 18
+      start_period: 30s
+
+  temporal-namespaces:
+    image: temporalio/admin-tools:latest
+    depends_on:
+      temporal:
+        condition: service_healthy
+    restart: "no"
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        for ns in tamtree-runs tamtree-system; do
+          temporal operator namespace describe "$$ns" >/dev/null 2>&1 ||
+          temporal operator namespace create --retention 72h "$$ns";
+        done
+
+  temporal-ui:
+    image: temporalio/ui:latest
+    depends_on:
+      temporal:
+        condition: service_healthy
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_CORS_ORIGINS: http://localhost:3000
+    ports:
+      - "8233:8080"
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "8025:8025"
+      - "1025:1025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  pgdata:

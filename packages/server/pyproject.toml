@@ -7,10 +7,15 @@ license = "Apache-2.0"
 dependencies = [
     "alembic>=1.18.5",
     "asyncpg>=0.31.0",
+    "fastapi>=0.139.0",
     "pydantic-settings>=2.14.2",
     "sqlalchemy[asyncio]>=2.0.51",
     "tamtree-sdk",
+    "uvicorn>=0.50.0",
 ]
+
+[project.scripts]
+tamtree = "tamtree_server.cli:main"
 
 [tool.uv.sources]
 tamtree-sdk = { workspace = true }
@@ -18,9 +23,6 @@ tamtree-sdk = { workspace = true }
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
-
-[dependency-groups]
-dev = []
 
 [tool.hatch.build.targets.wheel]
 packages = ["tamtree_server"]

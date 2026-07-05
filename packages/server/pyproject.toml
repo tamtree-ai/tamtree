@@ -1,0 +1,17 @@
+[project]
+name = "tamtree-server"
+version = "0.1.0.dev0"
+description = "Tamtree FastAPI app: REST, auth, webhook role, SSE, template import/export"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = ["tamtree-sdk"]
+
+[tool.uv.sources]
+tamtree-sdk = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["tamtree_server"]

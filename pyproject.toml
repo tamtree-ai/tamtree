@@ -1,0 +1,80 @@
+[project]
+name = "tamtree"
+version = "0.1.0.dev0"
+description = "Tamtree monorepo root (not published)"
+requires-python = ">=3.12"
+dependencies = [
+    "tamtree-engine",
+    "tamtree-sdk",
+    "tamtree-server",
+    "tamtree-ai",
+    "tamtree-guardrails",
+    "tamtree-evals",
+    "tamtree-nodes",
+    "tamtree-runner",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = [
+    "packages/engine",
+    "packages/sdk",
+    "packages/server",
+    "packages/ai",
+    "packages/guardrails",
+    "packages/evals",
+    "packages/nodes",
+    "packages/runner",
+]
+
+[tool.uv.sources]
+tamtree-engine = { workspace = true }
+tamtree-sdk = { workspace = true }
+tamtree-server = { workspace = true }
+tamtree-ai = { workspace = true }
+tamtree-guardrails = { workspace = true }
+tamtree-evals = { workspace = true }
+tamtree-nodes = { workspace = true }
+tamtree-runner = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "ruff",
+    "mypy",
+    "pytest",
+    "pytest-asyncio",
+    "pytest-cov",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["docs", "demo"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+files = ["packages"]
+mypy_path = [
+    "packages/engine",
+    "packages/sdk",
+    "packages/server",
+    "packages/ai",
+    "packages/guardrails",
+    "packages/evals",
+    "packages/nodes",
+    "packages/runner",
+]
+explicit_package_bases = true
+namespace_packages = true
+exclude = ["packages/frontend/", "packages/widget/", "packages/plugin-sdk/"]
+
+[tool.pytest.ini_options]
+testpaths = ["packages"]
+addopts = ["--import-mode=importlib"]
+asyncio_mode = "auto"

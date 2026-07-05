@@ -19,7 +19,7 @@
   - Build: `git init` new repo `tamtree/`; copy UNIFIED-ARCHITECTURE.md → `docs/architecture.md` and this file → `ROADMAP.md`; `LICENSE` (Apache-2.0), `ee/LICENSE` placeholder (commercial, pending legal), README, `.gitignore`, directory skeleton per §12
   - Accept: first commit contains docs + licenses + layout; nothing from the planning repo's history
 - [x] P0.2 Name availability checks for "Tamtree" (trademark, domain, PyPI, npm, GitHub — D11 pre-release gate) recorded in README
-- [ ] P0.3 Workspaces & toolchain → §5, §12
+- [x] P0.3 Workspaces & toolchain → §5, §12
   - Build: `uv` workspace — root `pyproject.toml` + 8 packages (engine, server, ai, guardrails, evals, nodes, sdk, runner) with ruff / mypy `--strict` / pytest config; `pnpm` workspace — frontend (Vite+React) + widget (Vite lib) stubs with eslint/tsc/vitest; resolve + record dependency versions (§5 version policy) in Session notes
   - Accept: `uv run pytest` and `pnpm test` green on stubs; mypy strict clean; lockfiles committed
 - [ ] P0.4 Core contracts in `packages/sdk` → §17 (implement **exactly**)
@@ -237,6 +237,11 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ## Session notes
 
 > Newest first. 3–5 lines per stopping point: what's in flight, loose ends, exact next action. Record spec deviations under a **Deviations:** line.
+
+**2026-07-05 — P0.1–P0.3 landed (fresh repo, name checks, workspaces).** Repo bootstrapped at `checkolo/tamtree`; D11 name checks in README (flag: existing "Tamtree" IT/AI companies ⇒ formal trademark clearance required pre-release). uv workspace (8 packages, hatchling, mypy `--strict`, ruff, pytest) and pnpm workspace (frontend React+Vite, widget Preact+Vite lib) green on all gates; lockfiles committed.
+Resolved §5 dependency versions (recorded now, added at first-use task): temporalio 1.30.0 · langgraph 1.2.7 · langgraph-checkpoint-postgres 3.1.0 · langchain-core 1.4.8 · deepagents 0.6.12 · litellm 1.91.0 · fastapi 0.139.0 · sqlalchemy 2.0.51 · pydantic 2.13.4 (installed) · alembic 1.18.5 · asyncpg 0.31.0 · redis 8.0.1 · httpx 0.28.1. JS: react 19.2.7 · vite 8.1.3 · vitest 4.1.9 · typescript 6.0.3 · eslint 10.6.0 · typescript-eslint 8.62.1 · preact 10.29.4 · pnpm 11.10.0.
+Deviations: Python import names are flat `tamtree_<pkg>` (not a `tamtree.*` namespace package) — simplest layout that keeps the §20.2 import-linter rules unambiguous; dist names stay `tamtree-<pkg>`.
+Next action: **P0.4** — §17 contracts in `packages/sdk`.
 
 **2026-07-04 — Roadmap synced to architecture v1.6 (DX hardening, D15).** Two local development loops are now normative (WS8 *Local development shapes*): the product loop (infra-only dev Compose + `make bootstrap`/`make dev` from source, P0.7) and the builder loop (unchanged D3/WS9/§18.2). Added `tamtree seed --dev` + product-loop E2E (new P2.9; P2 exit renumbered to P2.10), MailPit + `Makefile` + `CONTRIBUTING.md` stub (P0.7), `TAMTREE_DEV_PLUGINS_DIR` plugin live-dev with prod boot-refusal (P9.8), contributor quickstart in the docs site (P10.6). Architecture doc gained §19.5 step 10 (contributor-loop drill).
 Next action: **P0.1** — bootstrap the fresh repo and copy these docs into it.

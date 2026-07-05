@@ -34,7 +34,7 @@
 - [x] P0.7 Dev Compose + product-loop scaffolding (D15) → §18.1, WS8 *Local development shapes*
   - Build: `deploy/docker/docker-compose.dev.yml` — Postgres 16+pgvector, Redis 7, `temporalio/auto-setup` (own DB on the shared PG instance), MailPit; `.env.example` covering every §18.1 variable; `Makefile` with `bootstrap` (`uv sync` + `pnpm install` + `tamtree db upgrade`; grows `tamtree seed --dev` at P2.9) and `dev` (api `--reload` + worker roles under a file-watcher + Vite dev server proxying `/api`) targets; `CONTRIBUTING.md` stub documenting the loop + gates
   - Accept: `docker compose up` → all healthchecks pass; Temporal UI reachable; namespaces `tamtree-runs`/`tamtree-system` registered; from a clean checkout `make bootstrap && make dev` serves a stub `GET /api/health` 200 from source and picks up a source edit without manual restart
-- [ ] P0.8 CI skeleton → §18.3, §13, §20.1
+- [x] P0.8 CI skeleton → §18.3, §13, §20.1
   - Build: GitHub Actions — gates matrix (per package), coverage gates (§13), license audit (`pip-licenses` + JS checker vs §18.3 allowlist), `ee/` commercial-header check, n8n-package grep; **`tamtree-kernel-smoke` job scaffold** (§20.1: boot API + worker with zero plugins, run `Set → Wait → Set`, assert success — lands expected-fail until the engine exists, flips to release-blocking at P1.9)
   - Accept: CI green on the repo; audit demonstrably fails on an injected GPL dep and an injected core→ee import (verified in a scratch branch, then removed)
 - [ ] P0.9 P0 exit verified (all above green in CI from a clean checkout)

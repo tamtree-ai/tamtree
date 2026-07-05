@@ -48,6 +48,7 @@ dev = [
     "pytest-cov",
     "testcontainers>=4.14.2",
     "import-linter>=2.13",
+    "pip-licenses>=5.5.5",
 ]
 
 [tool.ruff]

@@ -74,7 +74,7 @@
 
 *Exit: Playwright builds → runs → inspects a flow entirely in the browser.*
 
-- [ ] P2.1 App shell → WS5 route map
+- [x] P2.1 App shell → WS5 route map
   - Build: React Router routes per WS5, TanStack Query client, Tailwind + shadcn/ui, login/register pages
 - [ ] P2.2 Auth backend → §11.1, §7
   - Build: email/password (argon2 or scrypt), `tamtree_session` JWT cookie (24 h, claims `{sub, ws, role}`, HttpOnly+SameSite), `WorkspaceResolver` middleware on every route, `/api/node-types` manifest endpoint

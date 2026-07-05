@@ -1,0 +1,80 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { App } from './App';
+
+function renderAt(path: string) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[path]}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('App', () => {
+  it('renders the login page at /login', () => {
+    renderAt('/login');
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Email')).toBeInTheDocument();
+  });
+
+  it('redirects a signed-out visitor to /login', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({ error: { code: 'unauthorized', message: 'Sign in required' } }),
+            { status: 401, headers: { 'Content-Type': 'application/json' } },
+          ),
+      ),
+    );
+    renderAt('/dashboard');
+    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+  });
+
+  it('shows the studio shell with the WS5 nav when signed in', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              id: 'u1',
+              email: 'ada@example.com',
+              name: 'Ada',
+              workspace_id: 'ws1',
+              role: 'owner',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+      ),
+    );
+    renderAt('/dashboard');
+    for (const label of [
+      'Workflows',
+      'Agents',
+      'Skills',
+      'Knowledge',
+      'Runs',
+      'Evaluations',
+      'Guardrails',
+      'Policies',
+      'Tools & MCP',
+      'Models',
+      'Settings',
+    ]) {
+      expect(await screen.findByRole('link', { name: label })).toBeInTheDocument();
+    }
+    expect(screen.getByText('ada@example.com')).toBeInTheDocument();
+  });
+});

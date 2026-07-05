@@ -1,0 +1,99 @@
+/* Tamtree Studio — Tailwind v4 theme over the Design System v2.0 tokens
+   (demo/v2.0/assets/tamtree.css in the planning repo): warm-neutral chrome,
+   deep-green brand, status colors reserved for state. Light + dark via
+   prefers-color-scheme. */
+
+@import 'tailwindcss';
+
+:root {
+  --page: #f4f4f1;
+  --surface: #fcfcfb;
+  --surface-2: #f6f6f3;
+  --ink: #1c1b19;
+  --ink-2: #52514e;
+  --ink-3: #898781;
+  --hairline: #e5e4dd;
+  --hairline-2: #d8d7cf;
+
+  --brand: #1e7a52;
+  --brand-ink: #14603f;
+  --brand-soft: #e3f2ea;
+  --brand-soft-2: #cfe9dc;
+
+  --good: #0ca30c;
+  --good-soft: #e4f4e4;
+  --good-ink: #006300;
+  --warning: #fab219;
+  --warning-soft: #fdf1d7;
+  --warning-ink: #8a5b00;
+  --critical: #d03b3b;
+  --critical-soft: #fbe5e5;
+  --critical-ink: #a12626;
+  --running: #2a78d6;
+  --running-soft: #e4eefb;
+  --running-ink: #1c5cab;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #131312;
+    --surface: #1c1c1a;
+    --surface-2: #232321;
+    --ink: #f2f1ec;
+    --ink-2: #c3c2b7;
+    --ink-3: #8f8d86;
+    --hairline: #2d2d2a;
+    --hairline-2: #3a3936;
+
+    --brand: #2c9c6d;
+    --brand-ink: #4fbf90;
+    --brand-soft: #163527;
+    --brand-soft-2: #1d4634;
+
+    --good-soft: #143014;
+    --good-ink: #4fc24f;
+    --warning-soft: #3a2d0d;
+    --warning-ink: #f0bc4e;
+    --critical-soft: #3d1414;
+    --critical-ink: #e06a6a;
+    --running-soft: #12263d;
+    --running-ink: #6aa5e8;
+  }
+}
+
+@theme inline {
+  --color-page: var(--page);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-hairline: var(--hairline);
+  --color-hairline-2: var(--hairline-2);
+  --color-brand: var(--brand);
+  --color-brand-ink: var(--brand-ink);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-soft-2: var(--brand-soft-2);
+  --color-good: var(--good);
+  --color-good-soft: var(--good-soft);
+  --color-good-ink: var(--good-ink);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-ink: var(--warning-ink);
+  --color-critical: var(--critical);
+  --color-critical-soft: var(--critical-soft);
+  --color-critical-ink: var(--critical-ink);
+  --color-running: var(--running);
+  --color-running-soft: var(--running-soft);
+  --color-running-ink: var(--running-ink);
+
+  --radius-DEFAULT: 10px;
+  --radius-sm: 7px;
+  --font-sans:
+    system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+body {
+  @apply bg-page text-ink font-sans antialiased;
+}

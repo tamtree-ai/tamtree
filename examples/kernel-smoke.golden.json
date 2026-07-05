@@ -1,0 +1,34 @@
+{
+  "node_outputs": {
+    "farewell": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "farewell": "bye",
+            "greeting": "hello"
+          }
+        }
+      ]
+    },
+    "greet": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "greeting": "hello"
+          }
+        }
+      ]
+    },
+    "start": {
+      "main": [
+        {
+          "binary": null,
+          "json": {}
+        }
+      ]
+    }
+  },
+  "status": "succeeded"
+}

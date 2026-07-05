@@ -1,0 +1,40 @@
+{
+  "node_outputs": {
+    "explode": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "error": {
+              "code": "EXPR_ERROR",
+              "message": "'NoneType' object is not subscriptable"
+            }
+          }
+        }
+      ]
+    },
+    "handled": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "error": {
+              "code": "EXPR_ERROR",
+              "message": "'NoneType' object is not subscriptable"
+            },
+            "handled": "yes"
+          }
+        }
+      ]
+    },
+    "start": {
+      "main": [
+        {
+          "binary": null,
+          "json": {}
+        }
+      ]
+    }
+  },
+  "status": "succeeded"
+}

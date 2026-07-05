@@ -1,0 +1,131 @@
+{
+  "node_outputs": {
+    "combine": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "n": 2,
+            "parity": "even"
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "n": 4,
+            "parity": "even"
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "n": 1,
+            "parity": "odd"
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "n": 3,
+            "parity": "odd"
+          }
+        }
+      ]
+    },
+    "even": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "n": 2,
+            "parity": "even"
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "n": 4,
+            "parity": "even"
+          }
+        }
+      ]
+    },
+    "generate": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "n": 1
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "n": 2
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "n": 3
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "n": 4
+          }
+        }
+      ]
+    },
+    "odd": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "n": 1,
+            "parity": "odd"
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "n": 3,
+            "parity": "odd"
+          }
+        }
+      ]
+    },
+    "parity": {
+      "false": [
+        {
+          "binary": null,
+          "json": {
+            "n": 1
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "n": 3
+          }
+        }
+      ],
+      "true": [
+        {
+          "binary": null,
+          "json": {
+            "n": 2
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "n": 4
+          }
+        }
+      ]
+    }
+  },
+  "status": "succeeded"
+}

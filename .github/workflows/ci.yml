@@ -82,12 +82,11 @@ jobs:
             packages/*/pyproject.toml packages/*/package.json
 
   kernel-smoke:
-    name: tamtree-kernel-smoke (expected-fail until P1.9, §20.1)
+    name: tamtree-kernel-smoke (release-blocking, §20.1)
     runs-on: ubuntu-latest
-    # P1.9 removes continue-on-error — the smoke becomes release-blocking.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - run: uv sync --all-extras
-      - run: uv run python scripts/kernel_smoke.py
+      # Kernel-only env (sdk + engine + server, zero plugin packages) +
+      # the smoke itself — the microkernel claim, falsifiable.
+      - run: make kernel-smoke

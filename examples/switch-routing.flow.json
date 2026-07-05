@@ -1,0 +1,38 @@
+{
+  "api_version": "tamtree.dev/v1",
+  "flow_type": "pipeline",
+  "nodes": [
+    {
+      "id": "generate",
+      "type": "tamtree.code",
+      "position": [0.0, 0.0],
+      "params": {
+        "code": "items = [{\"json\": {\"color\": c}} for c in [\"red\", \"green\", \"blue\", \"red\"]]"
+      }
+    },
+    {
+      "id": "route",
+      "type": "tamtree.switch",
+      "position": [200.0, 0.0],
+      "params": {"value": "{{ $json['color'] }}", "cases": ["red", "green"]}
+    },
+    {
+      "id": "reds",
+      "type": "tamtree.set",
+      "position": [400.0, -100.0],
+      "params": {"fields": {"bucket": "warm"}}
+    },
+    {
+      "id": "greens",
+      "type": "tamtree.set",
+      "position": [400.0, 100.0],
+      "params": {"fields": {"bucket": "cool"}}
+    }
+  ],
+  "connections": [
+    {"from_node": "generate", "to_node": "route"},
+    {"from_node": "route", "from_port": "0", "to_node": "reds"},
+    {"from_node": "route", "from_port": "1", "to_node": "greens"}
+  ],
+  "nodes_in_order": ["generate", "route", "reds", "greens"]
+}

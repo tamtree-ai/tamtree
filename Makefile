@@ -5,7 +5,7 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: bootstrap infra infra-down dev gates test lint clean
+.PHONY: bootstrap infra infra-down dev gates test lint kernel-smoke clean
 
 bootstrap: ## deps + infra + migrations (grows `tamtree seed --dev` at P2.9)
 	uv sync --all-extras
@@ -27,6 +27,10 @@ dev: ## run the API (hot reload) and the Vite dev server (proxies /api)
 	wait
 
 gates: lint test
+
+kernel-smoke: ## §20.1 release gate: boot API + worker with zero plugins
+	UV_PROJECT_ENVIRONMENT=.venv-kernel uv sync --package tamtree-server
+	UV_PROJECT_ENVIRONMENT=.venv-kernel uv run --no-sync python scripts/kernel_smoke.py
 
 lint:
 	uv run ruff check .

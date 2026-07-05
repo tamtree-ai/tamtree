@@ -1,0 +1,37 @@
+{
+  "node_outputs": {
+    "label": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "label": "Ada scored 42",
+            "name": "Ada",
+            "score": 42,
+            "via_node_ref": "Ada"
+          }
+        }
+      ]
+    },
+    "seed": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "name": "Ada",
+            "score": 42
+          }
+        }
+      ]
+    },
+    "start": {
+      "main": [
+        {
+          "binary": null,
+          "json": {}
+        }
+      ]
+    }
+  },
+  "status": "succeeded"
+}

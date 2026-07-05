@@ -1,0 +1,86 @@
+{
+  "node_outputs": {
+    "generate": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "color": "red"
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "color": "green"
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "color": "blue"
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "color": "red"
+          }
+        }
+      ]
+    },
+    "greens": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "bucket": "cool",
+            "color": "green"
+          }
+        }
+      ]
+    },
+    "reds": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "bucket": "warm",
+            "color": "red"
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "bucket": "warm",
+            "color": "red"
+          }
+        }
+      ]
+    },
+    "route": {
+      "0": [
+        {
+          "binary": null,
+          "json": {
+            "color": "red"
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "color": "red"
+          }
+        }
+      ],
+      "1": [
+        {
+          "binary": null,
+          "json": {
+            "color": "green"
+          }
+        }
+      ]
+    }
+  },
+  "status": "succeeded"
+}

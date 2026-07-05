@@ -47,7 +47,7 @@
 - [x] P1.1 Core schema migration 0002 → §10.2
   - Build: `flows`, `flow_versions`, `triggers`, `conversations`, `runs`, `run_steps`, `credentials`, `api_keys`, `model_profiles`, `model_pricing`, `webhooks`, `tags`, `folders`, `projects` — enums, indexes, RLS on every table
   - Accept: upgrade/downgrade round-trip; introspection test asserts every new table has `workspace_id` + FORCE RLS; `UNIQUE(workspace_id, idempotency_key)` on runs
-- [ ] P1.2 Graph model → WS1
+- [x] P1.2 Graph model → WS1
   - Build: parse/validate flow `definition` JSONB (nodes[], connections[]), port-type compatibility, cycle detection, stored deterministic `execution_order`, branch-reachability (`plan.should_run` input data)
   - Accept: fixture suite of valid/invalid graphs; order is stable across repeated parses; helpful validation errors (node id + reason)
 - [ ] P1.3 Temporal bootstrap → §6.5, §18.2

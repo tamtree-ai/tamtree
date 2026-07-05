@@ -1,0 +1,9 @@
+{
+  "expect_errors": [{"node_id": "set", "contains": "param 'bogus' is not declared"}],
+  "definition": {
+    "flow_type": "pipeline",
+    "nodes": [{"id": "set", "type": "test.set", "params": {"bogus": 1}, "position": [0, 0]}],
+    "connections": [],
+    "nodes_in_order": ["set"]
+  }
+}

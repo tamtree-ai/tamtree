@@ -1,0 +1,12 @@
+{
+  "expect_errors": [{"node_id": "route", "contains": "output port 'maybe' is not declared"}],
+  "definition": {
+    "flow_type": "pipeline",
+    "nodes": [
+      {"id": "route", "type": "test.if", "position": [0, 0]},
+      {"id": "next", "type": "test.set", "position": [220, 0]}
+    ],
+    "connections": [{"from_node": "route", "from_port": "maybe", "to_node": "next"}],
+    "nodes_in_order": ["route", "next"]
+  }
+}

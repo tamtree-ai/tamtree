@@ -38,6 +38,12 @@ from tamtree_sdk.extensions import (
     SkillSource,
     SourceDocument,
 )
+from tamtree_sdk.flowdef import (
+    Connection,
+    FlowDefinition,
+    NodeInstance,
+    NodeSettings,
+)
 from tamtree_sdk.groups import (
     ENTRY_POINT_GROUPS,
     RESERVED_ENTRY_POINT_GROUPS,
@@ -98,12 +104,14 @@ __all__ = [
     "AwaitingHumanEvent",
     "BinaryRef",
     "Chunk",
+    "Connection",
     "CredentialProvider",
     "CredentialRequirement",
     "DetectorVerdict",
     "EntitlementGate",
     "EvalJudge",
     "ExecutionContext",
+    "FlowDefinition",
     "GuardrailContext",
     "GuardrailDetector",
     "GuardrailEvent",
@@ -118,7 +126,9 @@ __all__ = [
     "MemoryRecord",
     "MemoryStore",
     "Node",
+    "NodeInstance",
     "NodeManifest",
+    "NodeSettings",
     "ObserveEvent",
     "ParamField",
     "ParamOption",

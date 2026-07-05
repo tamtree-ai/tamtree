@@ -1,0 +1,153 @@
+"""P1.2 acceptance: fixture suite of valid/invalid graphs; order stable
+across repeated parses; errors carry node id + reason; branch pruning."""
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from tamtree_engine import (
+    ExecutionPlan,
+    FlowValidationError,
+    StepOutcome,
+    compute_execution_order,
+    validate_flow,
+)
+from tamtree_sdk import FlowDefinition, NodeManifest
+
+GRAPHS_DIR = Path(__file__).parent / "data" / "graphs"
+
+
+def _manifest(**overrides: Any) -> NodeManifest:
+    base: dict[str, Any] = {
+        "display_name": "Test",
+        "description": "test node",
+        "category": "test",
+        "kind": "action",
+        "inputs": [{"name": "main"}],
+        "outputs": [{"name": "main"}],
+        "params": [],
+    }
+    return NodeManifest.model_validate(base | overrides)
+
+
+MANIFESTS = {
+    "test.trigger": _manifest(name="test.trigger", kind="trigger", inputs=[]),
+    "test.set": _manifest(
+        name="test.set",
+        params=[{"name": "value", "label": "Value", "type": "string"}],
+    ),
+    "test.if": _manifest(
+        name="test.if",
+        params=[{"name": "condition", "label": "Condition", "type": "string"}],
+        outputs=[{"name": "true"}, {"name": "false"}],
+    ),
+    "test.slack": _manifest(
+        name="test.slack",
+        params=[
+            {"name": "channel", "label": "Channel", "type": "string"},
+            {"name": "text", "label": "Text", "type": "string"},
+        ],
+        credentials=[{"type": "slack_api"}],
+    ),
+    "test.agent_root": _manifest(
+        name="test.agent_root",
+        kind="ai_root",
+        inputs=[{"name": "main"}, {"name": "ai_model", "type": "ai_model"}],
+    ),
+    "test.model": _manifest(
+        name="test.model",
+        kind="ai_sub",
+        inputs=[],
+        outputs=[{"name": "ai_model", "type": "ai_model"}],
+    ),
+}
+
+FIXTURES = sorted(GRAPHS_DIR.glob("*.json"))
+
+
+def _load(path: Path) -> tuple[dict[str, Any], FlowDefinition]:
+    fixture = json.loads(path.read_text())
+    return fixture, FlowDefinition.model_validate(fixture["definition"])
+
+
+@pytest.mark.parametrize("path", FIXTURES, ids=lambda p: p.stem)
+def test_fixture(path: Path) -> None:
+    fixture, definition = _load(path)
+    if fixture.get("expect") == "valid":
+        validate_flow(definition, MANIFESTS)
+        return
+    with pytest.raises(FlowValidationError) as excinfo:
+        validate_flow(definition, MANIFESTS)
+    issues = excinfo.value.issues
+    for expected in fixture["expect_errors"]:
+        matches = [
+            issue
+            for issue in issues
+            if expected["contains"] in issue.message and issue.node_id == expected.get("node_id")
+        ]
+        assert matches, f"{path.stem}: no issue matching {expected}; got {issues}"
+
+
+def test_fixture_suite_covers_both_outcomes() -> None:
+    names = [path.stem for path in FIXTURES]
+    assert sum(name.startswith("valid") for name in names) >= 3
+    assert sum(name.startswith("invalid") for name in names) >= 8
+
+
+def test_execution_order_is_stable_across_repeated_parses() -> None:
+    path = GRAPHS_DIR / "valid_branch.json"
+    orders = set()
+    for _ in range(5):
+        _, definition = _load(path)
+        orders.add(tuple(compute_execution_order(definition, MANIFESTS)))
+    assert len(orders) == 1
+
+
+def test_execution_order_ignores_connection_listing_order() -> None:
+    fixture, definition = _load(GRAPHS_DIR / "valid_branch.json")
+    baseline = compute_execution_order(definition, MANIFESTS)
+
+    shuffled = fixture["definition"] | {
+        "connections": list(reversed(fixture["definition"]["connections"]))
+    }
+    assert compute_execution_order(FlowDefinition.model_validate(shuffled), MANIFESTS) == baseline
+
+
+def test_validation_error_message_carries_node_id_and_reason() -> None:
+    _, definition = _load(GRAPHS_DIR / "invalid_missing_credential.json")
+    with pytest.raises(FlowValidationError, match=r"node 'notify'.*slack_api"):
+        validate_flow(definition, MANIFESTS)
+
+
+def test_branch_pruning_via_should_run() -> None:
+    _, definition = _load(GRAPHS_DIR / "valid_branch.json")
+    plan = ExecutionPlan(definition, MANIFESTS)
+
+    results = {
+        "trigger": StepOutcome(status="succeeded", emitted_ports=frozenset({"main"})),
+        "route": StepOutcome(status="succeeded", emitted_ports=frozenset({"true"})),
+    }
+    assert plan.should_run("yes", results)
+    assert not plan.should_run("no", results)
+
+    # The join runs as soon as any taken branch emitted on its inbound port.
+    results["yes"] = StepOutcome(status="succeeded", emitted_ports=frozenset({"main"}))
+    assert plan.should_run("join", results)
+
+
+def test_source_nodes_always_run_and_on_error_reads_settings() -> None:
+    _, definition = _load(GRAPHS_DIR / "valid_linear.json")
+    plan = ExecutionPlan(definition, MANIFESTS)
+    assert plan.should_run("trigger", {})
+    assert plan.on_error("set") == "stop"
+    assert plan.error_outcome().emitted_ports == frozenset({"error"})
+    assert [node.id for node in plan.nodes_in_order] == ["trigger", "set", "notify"]
+
+
+def test_pruned_upstream_blocks_downstream() -> None:
+    _, definition = _load(GRAPHS_DIR / "valid_linear.json")
+    plan = ExecutionPlan(definition, MANIFESTS)
+    # `set` never ran (absent from results) -> notify must not run.
+    results = {"trigger": StepOutcome(status="succeeded", emitted_ports=frozenset({"main"}))}
+    assert not plan.should_run("notify", results)

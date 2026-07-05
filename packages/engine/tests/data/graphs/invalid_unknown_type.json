@@ -1,0 +1,9 @@
+{
+  "expect_errors": [{"node_id": "mystery", "contains": "unknown node type 'test.nope'"}],
+  "definition": {
+    "flow_type": "pipeline",
+    "nodes": [{"id": "mystery", "type": "test.nope", "position": [0, 0]}],
+    "connections": [],
+    "nodes_in_order": ["mystery"]
+  }
+}

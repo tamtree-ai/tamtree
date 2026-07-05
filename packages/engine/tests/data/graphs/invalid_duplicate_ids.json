@@ -1,0 +1,12 @@
+{
+  "expect_errors": [{"node_id": "twin", "contains": "duplicate node id"}],
+  "definition": {
+    "flow_type": "pipeline",
+    "nodes": [
+      {"id": "twin", "type": "test.set", "position": [0, 0]},
+      {"id": "twin", "type": "test.set", "position": [220, 0]}
+    ],
+    "connections": [],
+    "nodes_in_order": ["twin", "twin"]
+  }
+}

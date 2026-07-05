@@ -3,30 +3,12 @@ missed events then live; `seq` is monotonic per run; token deltas ride
 pub/sub only (never the replayable stream); terminal events start the TTL."""
 
 import asyncio
-from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime
 
 import pytest
 from redis.asyncio import Redis
 from tamtree_sdk.events import RunCompleteEvent, RunEvent, StepStartEvent, TokenEvent
 from tamtree_server.events import RedisRunEventStream
-from testcontainers.redis import RedisContainer
-
-
-@pytest.fixture(scope="module")
-def redis_container() -> Iterator[RedisContainer]:
-    with RedisContainer("redis:7-alpine") as container:
-        yield container
-
-
-@pytest.fixture
-async def redis_client(redis_container: RedisContainer) -> AsyncIterator[Redis]:
-    client: Redis = Redis(
-        host=redis_container.get_container_host_ip(),
-        port=int(redis_container.get_exposed_port(6379)),
-    )
-    yield client
-    await client.aclose()
 
 
 @pytest.fixture

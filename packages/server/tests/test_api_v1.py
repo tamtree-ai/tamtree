@@ -1,0 +1,238 @@
+"""P1.8 acceptance: TestClient suite over the /v1 surface — flows CRUD with
+the §11.1 error envelope and cursor pagination, sync run (200) vs accepted
+(202), idempotent replay returning the original run, and the committed
+OpenAPI snapshot. Runs execute for real: API -> Postgres -> Temporal
+(time-skipping) -> worker with the tamtree-nodes plugin -> Redis events."""
+
+import asyncio
+import json
+import os
+import uuid
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from redis.asyncio import Redis
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine import TQ_DEFAULT, EngineSettings, InMemoryObjectStore, RuntimeContext
+from tamtree_engine.temporal import create_worker
+from tamtree_sdk import PluginRegistry
+from tamtree_server.app import create_app
+from tamtree_server.events import RedisRunEventStream
+from tamtree_server.flowprovider import PostgresFlowProvider
+from tamtree_server.runstore import PostgresRunStore
+from tamtree_server.v1 import V1Deps
+from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.testing import WorkflowEnvironment
+
+SNAPSHOT_PATH = Path(__file__).parent / "data" / "openapi_v1.json"
+
+FLOW_DEFINITION: dict[str, Any] = {
+    "flow_type": "pipeline",
+    "nodes": [
+        {"id": "start", "type": "tamtree.manual_trigger", "position": [0.0, 0.0]},
+        {
+            "id": "greet",
+            "type": "tamtree.set",
+            "position": [1.0, 0.0],
+            "params": {"fields": {"greeting": "hello"}},
+        },
+    ],
+    "connections": [{"from_node": "start", "to_node": "greet"}],
+    "nodes_in_order": ["start", "greet"],
+}
+
+
+@pytest.fixture(scope="module")
+async def temporal_env() -> AsyncIterator[WorkflowEnvironment]:
+    environment = await WorkflowEnvironment.start_time_skipping(
+        data_converter=pydantic_data_converter
+    )
+    try:
+        yield environment
+    finally:
+        await environment.shutdown()
+
+
+@pytest.fixture(scope="module")
+def registry() -> PluginRegistry:
+    reg = PluginRegistry()
+    reg.discover()  # real tamtree-nodes plugin via entry points
+    return reg
+
+
+@pytest.fixture
+async def workspace_id(admin_engine: AsyncEngine) -> str:
+    ws_id = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :slug, :slug)"),
+            {"id": ws_id, "slug": f"api-{ws_id[:8]}"},
+        )
+    return ws_id
+
+
+@pytest.fixture
+async def stack(
+    temporal_env: WorkflowEnvironment,
+    registry: PluginRegistry,
+    engine_role_engine: AsyncEngine,
+    redis_client: Redis,
+    workspace_id: str,
+) -> AsyncIterator[tuple[FastAPI, str]]:
+    """The full P1.8 vertical: an app wired to real deps and a live worker."""
+    worker_ctx = RuntimeContext(
+        registry=registry,
+        settings=EngineSettings(),
+        object_store=InMemoryObjectStore(),
+        flows=PostgresFlowProvider(engine_role_engine),
+        runs=PostgresRunStore(engine_role_engine),
+        events=RedisRunEventStream(redis_client),
+    )
+    app = create_app(
+        V1Deps(
+            db=engine_role_engine,
+            registry=registry,
+            workspace_id=workspace_id,
+            temporal=temporal_env.client,
+            events=RedisRunEventStream(redis_client),
+        )
+    )
+    async with create_worker(temporal_env.client, worker_ctx, TQ_DEFAULT):
+        yield app, workspace_id
+
+
+@pytest.fixture
+async def api(stack: tuple[FastAPI, str]) -> AsyncIterator[httpx.AsyncClient]:
+    app, _ = stack
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        yield client
+
+
+async def _create_flow(api: httpx.AsyncClient, name: str = "greeter") -> dict[str, Any]:
+    response = await api.post("/v1/flows", json={"name": name, "definition": FLOW_DEFINITION})
+    assert response.status_code == 201, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+async def test_flow_crud_roundtrip(api: httpx.AsyncClient) -> None:
+    flow = await _create_flow(api)
+    assert flow["version"] == 1
+    assert flow["flow_type"] == "pipeline"
+
+    got = (await api.get(f"/v1/flows/{flow['id']}")).json()
+    assert got == flow
+
+    updated = await api.put(
+        f"/v1/flows/{flow['id']}",
+        json={"name": "greeter v2", "definition": FLOW_DEFINITION},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["name"] == "greeter v2"
+    assert updated.json()["version"] == 2  # definition change publishes a new version
+
+    deleted = await api.delete(f"/v1/flows/{flow['id']}")
+    assert deleted.status_code == 204
+    assert (await api.get(f"/v1/flows/{flow['id']}")).status_code == 404
+
+
+async def test_invalid_definition_gets_error_envelope(api: httpx.AsyncClient) -> None:
+    definition = {
+        "flow_type": "pipeline",
+        "nodes": [{"id": "x", "type": "no.such_node", "position": [0.0, 0.0]}],
+        "connections": [],
+        "nodes_in_order": ["x"],
+    }
+    response = await api.post("/v1/flows", json={"name": "bad", "definition": definition})
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == "validation_error"
+    assert any("no.such_node" in issue for issue in error["detail"])
+
+
+async def test_not_found_envelope(api: httpx.AsyncClient) -> None:
+    response = await api.get(f"/v1/flows/{uuid.uuid4()}")
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "not_found"
+    response = await api.get(f"/v1/runs/{uuid.uuid4()}")
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "not_found"
+
+
+async def test_cursor_pagination(api: httpx.AsyncClient) -> None:
+    for index in range(3):
+        await _create_flow(api, name=f"flow-{index}")
+    first = (await api.get("/v1/flows", params={"limit": 2})).json()
+    assert len(first["items"]) == 2
+    assert first["next_cursor"] == first["items"][-1]["id"]
+    second = (
+        await api.get("/v1/flows", params={"limit": 2, "cursor": first["next_cursor"]})
+    ).json()
+    assert len(second["items"]) == 1
+    assert second["next_cursor"] is None
+    assert (await api.get("/v1/flows", params={"cursor": "not-a-uuid"})).status_code == 422
+
+
+async def test_sync_run_returns_terminal_result_with_steps(api: httpx.AsyncClient) -> None:
+    flow = await _create_flow(api)
+    response = await api.post(f"/v1/flows/{flow['id']}/run")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["run"]["status"] == "succeeded"
+    assert body["run"]["flow_version"] == 1
+    steps = {step["node_id"]: step for step in body["steps"]}
+    assert steps["start"]["status"] == "succeeded"
+    assert steps["greet"]["status"] == "succeeded"
+    assert steps["greet"]["output_ref"]  # refs, never payloads (§6.2)
+
+    listed = (await api.get("/v1/runs")).json()
+    assert body["run"]["id"] in {run["id"] for run in listed["items"]}
+    step_page = (await api.get(f"/v1/runs/{body['run']['id']}/steps")).json()
+    assert len(step_page["items"]) == 2
+
+
+async def test_idempotent_replay_returns_the_original_run(api: httpx.AsyncClient) -> None:
+    flow = await _create_flow(api)
+    headers = {"Idempotency-Key": f"key-{uuid.uuid4()}"}
+    first = (await api.post(f"/v1/flows/{flow['id']}/run", headers=headers)).json()
+    second = (await api.post(f"/v1/flows/{flow['id']}/run", headers=headers)).json()
+    assert second["run"]["id"] == first["run"]["id"]
+    runs = (await api.get("/v1/runs")).json()["items"]
+    matching = [run for run in runs if run["id"] == first["run"]["id"]]
+    assert len(matching) == 1
+
+
+async def test_zero_sync_timeout_returns_202_then_completes(
+    api: httpx.AsyncClient, stack: tuple[FastAPI, str], admin_engine: AsyncEngine
+) -> None:
+    flow = await _create_flow(api)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE flows SET sync_timeout_ms = 0 WHERE id = :id"), {"id": flow["id"]}
+        )
+    response = await api.post(f"/v1/flows/{flow['id']}/run")
+    assert response.status_code == 202
+    run_id = response.json()["run"]["id"]
+    for _ in range(100):  # the worker finishes it moments later
+        run = (await api.get(f"/v1/runs/{run_id}")).json()
+        if run["status"] in {"succeeded", "failed", "cancelled"}:
+            break
+        await asyncio.sleep(0.1)
+    assert run["status"] == "succeeded"
+
+
+async def test_openapi_v1_snapshot_is_committed(api: httpx.AsyncClient) -> None:
+    response = await api.get("/v1/openapi.json")
+    assert response.status_code == 200
+    schema = response.json()
+    assert all(path.startswith("/v1") for path in schema["paths"])
+    if os.environ.get("UPDATE_SNAPSHOTS"):
+        SNAPSHOT_PATH.write_text(json.dumps(schema, indent=2, sort_keys=True) + "\n")
+    committed = json.loads(SNAPSHOT_PATH.read_text())
+    assert schema == committed, "OpenAPI changed: rerun with UPDATE_SNAPSHOTS=1 and review"

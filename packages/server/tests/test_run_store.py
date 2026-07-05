@@ -2,44 +2,13 @@
 jumps at the row; step writes are idempotent per (run_id, node_id); the
 store operates as the non-owner `tamtree_engine` role under FORCE RLS."""
 
-import asyncio
 import uuid
-from collections.abc import AsyncIterator
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import IllegalRunTransition, StepRecord
-from tamtree_server.db import create_engine
 from tamtree_server.runstore import PostgresRunStore
-from testcontainers.postgres import PostgresContainer
-
-ENGINE_ROLE_PASSWORD = "engine-test-password"  # test-container-only
-
-
-@pytest.fixture(scope="session")
-def engine_url(pg_container: PostgresContainer, migrated_db: str) -> str:
-    """Login URL for the non-owner, NOBYPASSRLS tamtree_engine role (§10.1)."""
-
-    async def enable_login() -> None:
-        engine = create_engine(migrated_db)
-        async with engine.begin() as conn:
-            await conn.execute(
-                text(f"ALTER ROLE tamtree_engine WITH LOGIN PASSWORD '{ENGINE_ROLE_PASSWORD}'")
-            )
-        await engine.dispose()
-
-    asyncio.run(enable_login())
-    host = pg_container.get_container_host_ip()
-    port = pg_container.get_exposed_port(5432)
-    return f"postgresql+asyncpg://tamtree_engine:{ENGINE_ROLE_PASSWORD}@{host}:{port}/test"
-
-
-@pytest.fixture
-async def engine_role_engine(engine_url: str) -> AsyncIterator[AsyncEngine]:
-    engine = create_engine(engine_url)
-    yield engine
-    await engine.dispose()
 
 
 @pytest.fixture

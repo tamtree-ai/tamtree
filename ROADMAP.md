@@ -65,7 +65,7 @@
 - [x] P1.7 Utility nodes → WS2, §6.6
   - Build: Set/Edit Fields, If, Switch, Merge, Filter, Code (via `SubprocessToolRuntime` v0: stdin/stdout JSON, CPU/mem/time limits, no network), HTTP Request, NoOp, Manual Trigger, Wait
   - Accept: per-node tests incl. port routing (If/Switch prune untaken branches); Code node kills on timeout and blocks network by default
-- [ ] P1.8 Minimal REST + CLI → §11
+- [x] P1.8 Minimal REST + CLI → §11
   - Build: CRUD flows, `POST /v1/flows/{id}/run` (sync ≤ `sync_timeout_ms` → else 202; `Idempotency-Key` honored), executions list/detail; error envelope + cursor pagination per §11.1; `tamtree run <flow.json>`, `tamtree db upgrade`
   - Accept: TestClient suite incl. idempotent-replay returns the original run; `/v1/openapi.json` snapshot committed
 - [ ] P1.9 P1 exit: golden-file corpus (≥5 flows in `examples/`, `UPDATE_GOLDENS=1` regen) + hypothesis DAG properties (terminates, no item loss/dup, topological order) + Temporal replay/patching/idempotent-retry tests all green; **`tamtree-kernel-smoke` (P0.8) green and flipped to release-blocking** (§20.1)

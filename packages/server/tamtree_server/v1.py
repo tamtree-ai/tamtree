@@ -1,0 +1,544 @@
+"""§11 `/v1` API — P1.8 minimal surface: flows CRUD, `POST /flows/{id}/run`
+(sync ≤ `sync_timeout_ms` else 202, `Idempotency-Key` honored), executions
+list/detail, plus the committed OpenAPI snapshot endpoint.
+
+§11.1 conventions implemented now: the error envelope, cursor pagination
+(`?limit&cursor` → `{"items", "next_cursor"}`), idempotent run replay, and
+the §6.10 sync wait (Redis Streams replay from 0 makes subscribe-then-check
+race-free by construction). API-key auth + scopes (SEC-A5) land at P2.2;
+until then every request operates in the bootstrap default workspace.
+"""
+
+import asyncio
+import contextlib
+import json
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, Request, Response
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from tamtree_engine import (
+    TERMINAL_STATUSES,
+    FlowValidationError,
+    PipelineWorkflow,
+    RunInput,
+    validate_flow,
+)
+from tamtree_sdk import FlowDefinition, PluginRegistry
+from tamtree_sdk.ids import uuid7
+from temporalio.client import Client as TemporalClient
+from temporalio.exceptions import WorkflowAlreadyStartedError
+
+from tamtree_server.events import TERMINAL_EVENTS, RedisRunEventStream
+
+__all__ = ["ApiError", "V1Deps", "router"]
+
+router = APIRouter(prefix="/v1")
+
+DEFAULT_PAGE_LIMIT = 50
+MAX_PAGE_LIMIT = 200
+
+
+class ApiError(Exception):
+    """§11.1 error envelope: {"error": {code, message, detail}}."""
+
+    def __init__(self, status: int, code: str, message: str, detail: Any = None) -> None:
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.message = message
+        self.detail = detail
+
+    def response(self) -> JSONResponse:
+        return JSONResponse(
+            {"error": {"code": self.code, "message": self.message, "detail": self.detail}},
+            status_code=self.status,
+        )
+
+
+@dataclass
+class V1Deps:
+    """Composed at boot (lifespan) or injected by tests. `db` must connect
+    as a role holding the §10.1 grants these routes need (flows/runs)."""
+
+    db: AsyncEngine
+    registry: PluginRegistry
+    workspace_id: str
+    temporal: TemporalClient | None = None
+    events: RedisRunEventStream | None = None
+
+
+def _deps(request: Request) -> V1Deps:
+    deps = getattr(request.app.state, "v1", None)
+    if not isinstance(deps, V1Deps):
+        raise ApiError(500, "internal", "v1 API dependencies are not initialized")
+    return deps
+
+
+DepsDep = Annotated[V1Deps, Depends(_deps)]
+
+
+@asynccontextmanager
+async def _tx(deps: V1Deps) -> AsyncIterator[AsyncConnection]:
+    """One transaction carrying the RLS tenant context (§10.3)."""
+    async with deps.db.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
+            {"workspace_id": deps.workspace_id},
+        )
+        yield conn
+
+
+# -- schemas ----------------------------------------------------------------
+
+
+class FlowCreate(BaseModel):
+    name: str
+    definition: FlowDefinition
+
+
+class FlowUpdate(BaseModel):
+    name: str | None = None
+    definition: FlowDefinition | None = None
+
+
+class FlowOut(BaseModel):
+    id: str
+    name: str
+    flow_type: str
+    version: int
+    task_queue: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class FlowPage(BaseModel):
+    items: list[FlowOut]
+    next_cursor: str | None
+
+
+class RunOut(BaseModel):
+    id: str
+    flow_id: str
+    flow_version: int
+    status: str
+    error: dict[str, Any] | None
+    created_at: datetime
+    started_at: datetime | None
+    completed_at: datetime | None
+
+
+class RunPage(BaseModel):
+    items: list[RunOut]
+    next_cursor: str | None
+
+
+class StepOut(BaseModel):
+    step_index: int
+    node_id: str | None
+    node_type: str
+    status: str
+    output_ref: str | None
+    duration_ms: int | None
+    error: dict[str, Any] | None
+
+
+class StepPage(BaseModel):
+    items: list[StepOut]
+    next_cursor: str | None
+
+
+class RunDetail(BaseModel):
+    run: RunOut
+    steps: list[StepOut]
+
+
+# -- helpers ----------------------------------------------------------------
+
+
+def _validate_definition(definition: FlowDefinition, registry: PluginRegistry) -> None:
+    manifests = {name: impl.manifest for name, impl in registry.nodes().items()}
+    try:
+        validate_flow(definition, manifests)
+    except FlowValidationError as error:
+        raise ApiError(
+            422,
+            "validation_error",
+            "flow definition is invalid",
+            detail=[str(issue) for issue in error.issues],
+        ) from error
+
+
+def _page_query(limit: int, cursor: str | None) -> tuple[int, str | None]:
+    limit = max(1, min(limit, MAX_PAGE_LIMIT))
+    if cursor is not None:
+        try:
+            uuid.UUID(cursor)
+        except ValueError as error:
+            raise ApiError(422, "validation_error", "invalid cursor") from error
+    return limit, cursor
+
+
+def _flow_out(row: Any) -> FlowOut:
+    return FlowOut(
+        id=str(row.id),
+        name=row.name,
+        flow_type=row.flow_type,
+        version=row.version,
+        task_queue=row.task_queue,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+def _run_out(row: Any) -> RunOut:
+    return RunOut(
+        id=str(row.id),
+        flow_id=str(row.flow_id),
+        flow_version=row.flow_version,
+        status=row.status,
+        error=row.error,
+        created_at=row.created_at,
+        started_at=row.started_at,
+        completed_at=row.completed_at,
+    )
+
+
+_FLOW_SELECT = (
+    "SELECT f.id, f.name, f.flow_type, f.task_queue, f.created_at, f.updated_at,"
+    " COALESCE(v.version, 0) AS version"
+    " FROM flows f LEFT JOIN flow_versions v ON v.id = f.active_version_id"
+)
+
+_RUN_SELECT = (
+    "SELECT id, flow_id, flow_version, status, error, created_at, started_at, completed_at"
+    " FROM runs"
+)
+
+
+async def _fetch_flow(conn: AsyncConnection, flow_id: str) -> Any:
+    row = (await conn.execute(text(f"{_FLOW_SELECT} WHERE f.id = :id"), {"id": flow_id})).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"flow {flow_id} not found")
+    return row
+
+
+async def _fetch_run_detail(deps: V1Deps, run_id: str) -> RunDetail:
+    async with _tx(deps) as conn:
+        row = (await conn.execute(text(f"{_RUN_SELECT} WHERE id = :id"), {"id": run_id})).first()
+        if row is None:
+            raise ApiError(404, "not_found", f"run {run_id} not found")
+        steps = (
+            await conn.execute(
+                text(
+                    "SELECT step_index, node_id, node_type, status, output_ref,"
+                    " duration_ms, error FROM run_steps WHERE run_id = :id"
+                    " ORDER BY step_index"
+                ),
+                {"id": run_id},
+            )
+        ).all()
+    return RunDetail(
+        run=_run_out(row),
+        steps=[StepOut(**dict(step._mapping)) for step in steps],
+    )
+
+
+async def _insert_version(
+    conn: AsyncConnection,
+    *,
+    workspace_id: str,
+    flow_id: str,
+    version: int,
+    definition: FlowDefinition,
+) -> str:
+    version_id = str(uuid7())
+    await conn.execute(
+        text(
+            "INSERT INTO flow_versions (id, workspace_id, flow_id, version, definition)"
+            " VALUES (:id, :workspace_id, :flow_id, :version, CAST(:definition AS jsonb))"
+        ),
+        {
+            "id": version_id,
+            "workspace_id": workspace_id,
+            "flow_id": flow_id,
+            "version": version,
+            "definition": json.dumps(definition.model_dump(mode="json", by_alias=True)),
+        },
+    )
+    await conn.execute(
+        text(
+            "UPDATE flows SET active_version_id = :version_id, is_active = true,"
+            " draft_definition = CAST(:definition AS jsonb), updated_at = now()"
+            " WHERE id = :flow_id"
+        ),
+        {
+            "version_id": version_id,
+            "flow_id": flow_id,
+            "definition": json.dumps(definition.model_dump(mode="json", by_alias=True)),
+        },
+    )
+    return version_id
+
+
+# -- flows ------------------------------------------------------------------
+
+
+@router.post("/flows", status_code=201)
+async def create_flow(body: FlowCreate, deps: DepsDep) -> FlowOut:
+    """Create a flow. P1.8: the definition is versioned immediately (the
+    WS4 promotion gate takes over publishing later)."""
+    _validate_definition(body.definition, deps.registry)
+    flow_id = str(uuid7())
+    async with _tx(deps) as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO flows (id, workspace_id, name, flow_type, draft_definition)"
+                " VALUES (:id, :workspace_id, :name, :flow_type, CAST(:definition AS jsonb))"
+            ),
+            {
+                "id": flow_id,
+                "workspace_id": deps.workspace_id,
+                "name": body.name,
+                "flow_type": body.definition.flow_type,
+                "definition": json.dumps(body.definition.model_dump(mode="json", by_alias=True)),
+            },
+        )
+        await _insert_version(
+            conn,
+            workspace_id=deps.workspace_id,
+            flow_id=flow_id,
+            version=1,
+            definition=body.definition,
+        )
+        row = await _fetch_flow(conn, flow_id)
+    return _flow_out(row)
+
+
+@router.get("/flows")
+async def list_flows(
+    deps: DepsDep, limit: int = DEFAULT_PAGE_LIMIT, cursor: str | None = None
+) -> FlowPage:
+    limit, cursor = _page_query(limit, cursor)
+    where = " WHERE f.id > :cursor" if cursor else ""
+    async with _tx(deps) as conn:
+        rows = (
+            await conn.execute(
+                text(f"{_FLOW_SELECT}{where} ORDER BY f.id LIMIT :limit"),
+                {"limit": limit} | ({"cursor": cursor} if cursor else {}),
+            )
+        ).all()
+    return FlowPage(
+        items=[_flow_out(row) for row in rows],
+        next_cursor=str(rows[-1].id) if len(rows) == limit else None,
+    )
+
+
+@router.get("/flows/{flow_id}")
+async def get_flow(flow_id: str, deps: DepsDep) -> FlowOut:
+    async with _tx(deps) as conn:
+        row = await _fetch_flow(conn, flow_id)
+    return _flow_out(row)
+
+
+@router.put("/flows/{flow_id}")
+async def update_flow(flow_id: str, body: FlowUpdate, deps: DepsDep) -> FlowOut:
+    if body.definition is not None:
+        _validate_definition(body.definition, deps.registry)
+    async with _tx(deps) as conn:
+        await _fetch_flow(conn, flow_id)
+        if body.name is not None:
+            await conn.execute(
+                text("UPDATE flows SET name = :name, updated_at = now() WHERE id = :id"),
+                {"name": body.name, "id": flow_id},
+            )
+        if body.definition is not None:
+            latest = (
+                await conn.execute(
+                    text(
+                        "SELECT COALESCE(MAX(version), 0) AS version FROM flow_versions"
+                        " WHERE flow_id = :id"
+                    ),
+                    {"id": flow_id},
+                )
+            ).scalar_one()
+            await _insert_version(
+                conn,
+                workspace_id=deps.workspace_id,
+                flow_id=flow_id,
+                version=int(latest) + 1,
+                definition=body.definition,
+            )
+        row = await _fetch_flow(conn, flow_id)
+    return _flow_out(row)
+
+
+@router.delete("/flows/{flow_id}", status_code=204)
+async def delete_flow(flow_id: str, deps: DepsDep) -> Response:
+    async with _tx(deps) as conn:
+        await conn.execute(
+            text("UPDATE flows SET active_version_id = NULL WHERE id = :id"), {"id": flow_id}
+        )
+        result = await conn.execute(text("DELETE FROM flows WHERE id = :id"), {"id": flow_id})
+    if result.rowcount == 0:
+        raise ApiError(404, "not_found", f"flow {flow_id} not found")
+    return Response(status_code=204)
+
+
+# -- runs ---------------------------------------------------------------------
+
+
+async def _run_status(deps: V1Deps, run_id: str) -> str:
+    async with _tx(deps) as conn:
+        status = (
+            await conn.execute(text("SELECT status FROM runs WHERE id = :id"), {"id": run_id})
+        ).scalar_one()
+    return str(status)
+
+
+async def _wait_terminal(deps: V1Deps, run_id: str, timeout_ms: int) -> bool:
+    """§6.10 sync wait: check terminal in Postgres, then follow the event
+    stream (its replay-from-0 closes the subscribe race by construction)."""
+    if timeout_ms <= 0 or deps.events is None:
+        return False
+    try:
+        async with asyncio.timeout(timeout_ms / 1000):
+            if await _run_status(deps, run_id) in TERMINAL_STATUSES:
+                return True
+            async for _entry_id, event in deps.events.subscribe(run_id):
+                if event.event in TERMINAL_EVENTS:
+                    return True
+    except TimeoutError:
+        return False
+    return await _run_status(deps, run_id) in TERMINAL_STATUSES
+
+
+@router.post("/flows/{flow_id}/run")
+async def run_flow(flow_id: str, request: Request, response: Response, deps: DepsDep) -> RunDetail:
+    """Start a run. Waits up to the flow's `sync_timeout_ms` for a terminal
+    status (200), else returns the accepted run (202). An `Idempotency-Key`
+    replay returns the original run without starting a new one."""
+    idempotency_key = request.headers.get("Idempotency-Key")
+    async with _tx(deps) as conn:
+        flow = (
+            await conn.execute(
+                text(
+                    "SELECT f.id, f.task_queue, f.sync_timeout_ms, v.version"
+                    " FROM flows f LEFT JOIN flow_versions v ON v.id = f.active_version_id"
+                    " WHERE f.id = :id"
+                ),
+                {"id": flow_id},
+            )
+        ).first()
+        if flow is None:
+            raise ApiError(404, "not_found", f"flow {flow_id} not found")
+        if flow.version is None:
+            raise ApiError(409, "conflict", f"flow {flow_id} has no published version")
+        if idempotency_key is not None:
+            existing = (
+                await conn.execute(
+                    text("SELECT id FROM runs WHERE idempotency_key = :key"),
+                    {"key": idempotency_key},
+                )
+            ).first()
+            if existing is not None:  # replay returns the original run (§11.1)
+                return await _fetch_run_detail(deps, str(existing.id))
+    run_id = str(uuid7())
+    try:
+        async with _tx(deps) as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
+                    " trigger_type, idempotency_key)"
+                    " VALUES (:id, :workspace_id, :flow_id, :version, 'queued', 'api', :key)"
+                ),
+                {
+                    "id": run_id,
+                    "workspace_id": deps.workspace_id,
+                    "flow_id": flow_id,
+                    "version": flow.version,
+                    "key": idempotency_key,
+                },
+            )
+    except IntegrityError as error:  # lost the (workspace, key) race: replay
+        if idempotency_key is None:
+            raise ApiError(409, "conflict", "run conflicts with an existing run") from error
+        async with _tx(deps) as conn:
+            existing = (
+                await conn.execute(
+                    text("SELECT id FROM runs WHERE idempotency_key = :key"),
+                    {"key": idempotency_key},
+                )
+            ).first()
+        if existing is None:
+            raise ApiError(409, "conflict", "run conflicts with an existing run") from error
+        return await _fetch_run_detail(deps, str(existing.id))
+
+    if deps.temporal is None:
+        raise ApiError(500, "internal", "temporal is unavailable")
+    with contextlib.suppress(WorkflowAlreadyStartedError):  # idempotent retry
+        await deps.temporal.start_workflow(
+            PipelineWorkflow.run,
+            RunInput(
+                run_id=run_id,
+                flow_id=flow_id,
+                flow_version=int(flow.version),
+                workspace_id=deps.workspace_id,
+            ),
+            id=f"run-{run_id}",
+            task_queue=flow.task_queue,
+        )
+
+    finished = await _wait_terminal(deps, run_id, int(flow.sync_timeout_ms))
+    if not finished:
+        response.status_code = 202
+    return await _fetch_run_detail(deps, run_id)
+
+
+@router.get("/runs")
+async def list_runs(
+    deps: DepsDep, limit: int = DEFAULT_PAGE_LIMIT, cursor: str | None = None
+) -> RunPage:
+    limit, cursor = _page_query(limit, cursor)
+    where = " WHERE id > :cursor" if cursor else ""
+    async with _tx(deps) as conn:
+        rows = (
+            await conn.execute(
+                text(f"{_RUN_SELECT}{where} ORDER BY id LIMIT :limit"),
+                {"limit": limit} | ({"cursor": cursor} if cursor else {}),
+            )
+        ).all()
+    return RunPage(
+        items=[_run_out(row) for row in rows],
+        next_cursor=str(rows[-1].id) if len(rows) == limit else None,
+    )
+
+
+@router.get("/runs/{run_id}")
+async def get_run(run_id: str, deps: DepsDep) -> RunOut:
+    detail = await _fetch_run_detail(deps, run_id)
+    return detail.run
+
+
+@router.get("/runs/{run_id}/steps")
+async def get_run_steps(run_id: str, deps: DepsDep) -> StepPage:
+    detail = await _fetch_run_detail(deps, run_id)
+    return StepPage(items=detail.steps, next_cursor=None)
+
+
+@router.get("/openapi.json", include_in_schema=False)
+async def openapi_v1(request: Request) -> JSONResponse:
+    """The §11.1 committed-snapshot schema: `/v1` paths only."""
+    schema = dict(request.app.openapi())
+    schema["paths"] = {
+        path: spec for path, spec in schema["paths"].items() if path.startswith("/v1")
+    }
+    return JSONResponse(schema)

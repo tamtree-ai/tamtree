@@ -48,9 +48,10 @@ class ObjectStore(Protocol):
 
 @runtime_checkable
 class FlowProvider(Protocol):
-    """Where `load_execution_plan` gets the flow snapshot (§6.5)."""
+    """Where `load_execution_plan` gets the flow snapshot (§6.5). Takes the
+    workspace so DB-backed providers read under the RLS tenant context."""
 
-    async def load(self, flow_id: str, flow_version: int) -> FlowDefinition: ...
+    async def load(self, workspace_id: str, flow_id: str, flow_version: int) -> FlowDefinition: ...
 
 
 @runtime_checkable
@@ -91,6 +92,19 @@ class EventPublisher(Protocol):
     async def publish_token(self, event: "TokenEvent") -> None: ...
 
     async def close_run(self, run_id: str) -> None: ...  # start the 24 h post-terminal TTL
+
+
+class InMemoryFlowProvider:
+    """Static flow source for tests, the CLI local runner, and goldens."""
+
+    def __init__(self, flows: dict[tuple[str, int], FlowDefinition] | None = None) -> None:
+        self.flows = dict(flows or {})
+
+    async def load(self, workspace_id: str, flow_id: str, flow_version: int) -> FlowDefinition:
+        try:
+            return self.flows[(flow_id, flow_version)]
+        except KeyError as error:
+            raise LookupError(f"no flow {flow_id!r} version {flow_version}") from error
 
 
 class InMemoryObjectStore:

@@ -113,7 +113,7 @@ class PipelineActivities:
         return {name: impl.manifest for name, impl in self._ctx.registry.nodes().items()}
 
     async def _definition(self, run: RunInput) -> FlowDefinition:
-        return await self._flows().load(run.flow_id, run.flow_version)
+        return await self._flows().load(run.workspace_id, run.flow_id, run.flow_version)
 
     async def _record_step(self, record: StepRecord) -> None:
         if self._ctx.runs is not None:

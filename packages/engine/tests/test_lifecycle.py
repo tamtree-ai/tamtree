@@ -139,7 +139,7 @@ class StaticFlowProvider:
     def __init__(self, definition: FlowDefinition) -> None:
         self._definition = definition
 
-    async def load(self, flow_id: str, flow_version: int) -> FlowDefinition:
+    async def load(self, workspace_id: str, flow_id: str, flow_version: int) -> FlowDefinition:
         return self._definition
 
 

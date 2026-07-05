@@ -6,13 +6,16 @@ import pytest
 import tamtree_server
 from alembic import command
 from alembic.config import Config
+from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_server.db import create_engine
 from testcontainers.postgres import PostgresContainer
+from testcontainers.redis import RedisContainer
 
 MIGRATIONS_DIR = Path(tamtree_server.__file__).parent / "migrations"
 APP_ROLE_PASSWORD = "app-test-password"  # test-container-only
+ENGINE_ROLE_PASSWORD = "engine-test-password"  # test-container-only
 
 
 @pytest.fixture(scope="session")
@@ -72,3 +75,42 @@ async def app_engine(app_url: str) -> AsyncIterator[AsyncEngine]:
     engine = create_engine(app_url)
     yield engine
     await engine.dispose()
+
+
+@pytest.fixture(scope="session")
+def engine_url(pg_container: PostgresContainer, migrated_db: str) -> str:
+    """Login URL for the non-owner, NOBYPASSRLS tamtree_engine role (§10.1)."""
+
+    async def enable_login() -> None:
+        engine = create_engine(migrated_db)
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(f"ALTER ROLE tamtree_engine WITH LOGIN PASSWORD '{ENGINE_ROLE_PASSWORD}'")
+            )
+        await engine.dispose()
+
+    asyncio.run(enable_login())
+    return _url(pg_container, "tamtree_engine", ENGINE_ROLE_PASSWORD)
+
+
+@pytest.fixture
+async def engine_role_engine(engine_url: str) -> AsyncIterator[AsyncEngine]:
+    engine = create_engine(engine_url)
+    yield engine
+    await engine.dispose()
+
+
+@pytest.fixture(scope="session")
+def redis_container() -> Iterator[RedisContainer]:
+    with RedisContainer("redis:7-alpine") as container:
+        yield container
+
+
+@pytest.fixture
+async def redis_client(redis_container: RedisContainer) -> AsyncIterator[Redis]:
+    client: Redis = Redis(
+        host=redis_container.get_container_host_ip(),
+        port=int(redis_container.get_exposed_port(6379)),
+    )
+    yield client
+    await client.aclose()

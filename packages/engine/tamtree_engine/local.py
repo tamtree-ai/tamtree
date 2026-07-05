@@ -1,0 +1,69 @@
+"""Run one `FlowDefinition` end-to-end on an ephemeral in-process worker —
+the `tamtree run <flow.json>` CLI path and the P1.9 golden-corpus harness.
+Uses a private task queue and in-memory stores; the Temporal server (dev
+Compose or a test environment) provides the durability."""
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from tamtree_sdk import FlowDefinition, PluginRegistry
+from tamtree_sdk.ids import uuid7
+from temporalio.client import Client
+
+from tamtree_engine.models import RunInput, RunOutput
+from tamtree_engine.runtime import EngineSettings, RuntimeContext
+from tamtree_engine.stores import InMemoryFlowProvider, InMemoryObjectStore, step_output_key
+from tamtree_engine.temporal import create_worker
+from tamtree_engine.workflows import PipelineWorkflow
+
+__all__ = ["LocalRunResult", "run_flow_locally"]
+
+LOCAL_FLOW_ID = "local-flow"
+LOCAL_WORKSPACE_ID = "ws-local"
+
+
+@dataclass
+class LocalRunResult:
+    output: RunOutput
+    # node id -> {port: [item dicts]} for every node that produced output
+    node_outputs: dict[str, dict[str, list[dict[str, Any]]]] = field(default_factory=dict)
+
+
+async def run_flow_locally(
+    client: Client,
+    definition: FlowDefinition,
+    *,
+    registry: PluginRegistry | None = None,
+    run_id: str | None = None,
+) -> LocalRunResult:
+    """Execute `definition` once and collect every node's output doc."""
+    if registry is None:
+        registry = PluginRegistry()
+        registry.discover()
+    run_id = run_id or str(uuid7())
+    store = InMemoryObjectStore()
+    ctx = RuntimeContext(
+        registry=registry,
+        settings=EngineSettings(),
+        object_store=store,
+        flows=InMemoryFlowProvider({(LOCAL_FLOW_ID, 1): definition}),
+    )
+    task_queue = f"tq-local-{run_id}"
+    async with create_worker(client, ctx, task_queue):
+        output = await client.execute_workflow(
+            PipelineWorkflow.run,
+            RunInput(
+                run_id=run_id,
+                flow_id=LOCAL_FLOW_ID,
+                flow_version=1,
+                workspace_id=LOCAL_WORKSPACE_ID,
+            ),
+            id=f"local-{run_id}",
+            task_queue=task_queue,
+        )
+    result = LocalRunResult(output=output)
+    for node in definition.nodes:
+        doc = await store.get_json(step_output_key(LOCAL_WORKSPACE_ID, run_id, node.id))
+        if doc is not None:
+            result.node_outputs[node.id] = doc
+    return result

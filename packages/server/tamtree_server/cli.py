@@ -1,5 +1,6 @@
 """`tamtree` CLI (§18.2): `tamtree api [--reload]`, `tamtree db upgrade`,
-`tamtree worker [--queues ...] [--namespace ...]` (P1.3).
+`tamtree worker [--queues ...] [--namespace ...]` (P1.3),
+`tamtree run <flow.json>` (P1.8).
 
 Webhook/orchestrator/batch service roles land with their features (§18.2);
 `seed --dev` at P2.9.
@@ -42,6 +43,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
 
     from tamtree_server.db import create_engine
     from tamtree_server.events import RedisRunEventStream
+    from tamtree_server.flowprovider import PostgresFlowProvider
     from tamtree_server.runstore import PostgresRunStore
     from tamtree_server.settings import Settings
 
@@ -51,6 +53,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
             raise SystemExit(f"unknown task queue {queue!r}; expected one of {ALL_TASK_QUEUES}")
     registry = PluginRegistry()
     registry.discover()
+    db_engine = create_engine(settings.database_url)
     return RuntimeContext(
         registry=registry,
         settings=EngineSettings(
@@ -59,7 +62,8 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
             task_queues=tuple(queues) or ALL_TASK_QUEUES,
             ws_max_concurrent_heavy=settings.ws_max_concurrent_heavy,
         ),
-        runs=PostgresRunStore(create_engine(settings.database_url)),
+        flows=PostgresFlowProvider(db_engine),
+        runs=PostgresRunStore(db_engine),
         events=RedisRunEventStream(Redis.from_url(settings.redis_url)),
     )
 
@@ -70,6 +74,39 @@ def _run_worker(queues: list[str], namespace: str | None) -> None:
     from tamtree_engine.temporal import run_worker
 
     asyncio.run(run_worker(build_runtime_context(queues, namespace)))
+
+
+def _run_flow_file(path: str) -> int:
+    """`tamtree run <flow.json>` (§11): execute one flow definition on an
+    ephemeral in-process worker against the configured Temporal server."""
+    import asyncio
+    import json
+
+    from tamtree_engine.local import run_flow_locally
+    from tamtree_engine.temporal import connect
+    from tamtree_sdk import FlowDefinition
+
+    from tamtree_server.settings import Settings
+
+    definition = FlowDefinition.model_validate(json.loads(Path(path).read_text()))
+    settings = Settings()
+
+    async def _execute() -> int:
+        client = await connect(settings.temporal_address, settings.temporal_namespace_runs)
+        result = await run_flow_locally(client, definition)
+        print(
+            json.dumps(
+                {
+                    "run_id": result.output.run_id,
+                    "status": result.output.status,
+                    "outputs": result.node_outputs,
+                },
+                indent=2,
+            )
+        )
+        return 0 if result.output.status == "succeeded" else 1
+
+    return asyncio.run(_execute())
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -93,6 +130,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     worker.add_argument("--namespace", default=None, help="Temporal namespace override")
 
+    run = subparsers.add_parser("run", help="execute a flow definition file (P1.8)")
+    run.add_argument("flow", help="path to a flow definition JSON file")
+
     args = parser.parse_args(argv)
     if args.command == "api":
         _run_api(args.host, args.port, args.reload)
@@ -100,6 +140,8 @@ def main(argv: list[str] | None = None) -> int:
         _db_upgrade()
     elif args.command == "worker":
         _run_worker([q.strip() for q in args.queues.split(",") if q.strip()], args.namespace)
+    elif args.command == "run":
+        return _run_flow_file(args.flow)
     return 0
 
 

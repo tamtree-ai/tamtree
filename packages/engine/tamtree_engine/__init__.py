@@ -24,6 +24,7 @@ from tamtree_engine.lifecycle import (
     RunLifecycleStatus,
     validate_transition,
 )
+from tamtree_engine.local import LocalRunResult, run_flow_locally
 from tamtree_engine.models import (
     EmitOutputInput,
     FinalizeRunInput,
@@ -50,6 +51,7 @@ from tamtree_engine.runtime import (
 from tamtree_engine.stores import (
     EventPublisher,
     FlowProvider,
+    InMemoryFlowProvider,
     InMemoryObjectStore,
     ObjectStore,
     OutputDeliverer,
@@ -79,7 +81,9 @@ __all__ = [
     "FlowProvider",
     "FlowValidationError",
     "IllegalRunTransition",
+    "InMemoryFlowProvider",
     "InMemoryObjectStore",
+    "LocalRunResult",
     "NodeStepInput",
     "ObjectStore",
     "OutputDeliverer",
@@ -103,6 +107,7 @@ __all__ = [
     "evaluate",
     "resolve",
     "resolve_string",
+    "run_flow_locally",
     "step_output_key",
     "validate_flow",
     "validate_transition",

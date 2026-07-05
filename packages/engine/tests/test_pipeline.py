@@ -119,7 +119,7 @@ class StaticFlowProvider:
     def __init__(self) -> None:
         self.flows: dict[tuple[str, int], FlowDefinition] = {}
 
-    async def load(self, flow_id: str, flow_version: int) -> FlowDefinition:
+    async def load(self, workspace_id: str, flow_id: str, flow_version: int) -> FlowDefinition:
         return self.flows[(flow_id, flow_version)]
 
 

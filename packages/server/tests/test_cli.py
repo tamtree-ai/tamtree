@@ -1,4 +1,9 @@
+from pathlib import Path
+
 import pytest
+import tamtree_server
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import text
 from tamtree_server.cli import main
 from tamtree_server.db import create_engine
@@ -14,4 +19,9 @@ async def test_db_upgrade_stamped_head(migrated_db: str) -> None:
     async with engine.connect() as conn:
         version = (await conn.execute(text("SELECT version_num FROM alembic_version"))).scalar_one()
     await engine.dispose()
-    assert version == "0001"
+
+    config = Config()
+    config.set_main_option(
+        "script_location", str(Path(tamtree_server.__file__).parent / "migrations")
+    )
+    assert version == ScriptDirectory.from_config(config).get_current_head()

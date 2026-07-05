@@ -44,7 +44,7 @@
 
 *Exit: a flow JSON executes via CLI/API; Temporal replay/determinism tests pass.*
 
-- [ ] P1.1 Core schema migration 0002 → §10.2
+- [x] P1.1 Core schema migration 0002 → §10.2
   - Build: `flows`, `flow_versions`, `triggers`, `conversations`, `runs`, `run_steps`, `credentials`, `api_keys`, `model_profiles`, `model_pricing`, `webhooks`, `tags`, `folders`, `projects` — enums, indexes, RLS on every table
   - Accept: upgrade/downgrade round-trip; introspection test asserts every new table has `workspace_id` + FORCE RLS; `UNIQUE(workspace_id, idempotency_key)` on runs
 - [ ] P1.2 Graph model → WS1

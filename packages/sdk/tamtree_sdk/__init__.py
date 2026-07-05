@@ -50,6 +50,7 @@ from tamtree_sdk.hooks import (
     WorkspaceContext,
     WorkspaceResolver,
 )
+from tamtree_sdk.ids import uuid7
 from tamtree_sdk.items import BinaryRef, Item
 from tamtree_sdk.manifest import (
     CredentialRequirement,
@@ -151,4 +152,5 @@ __all__ = [
     "WorkspaceResolver",
     "rrf_fuse",
     "run_event_adapter",
+    "uuid7",
 ]

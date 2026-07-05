@@ -1,0 +1,130 @@
+"""§6.3 `PipelineWorkflow` — the normative pseudocode, implemented exactly.
+
+Workflow code is deterministic: it walks the stored order, branches only on
+`StepResult` fields, sleeps durable timers for Wait nodes, and delegates
+every side effect to the §6.5 activities. Crew-as-node runs as a child
+workflow from P4.9; until then it fails the run explicitly.
+"""
+
+from datetime import timedelta
+
+from temporalio import workflow
+from temporalio.common import RetryPolicy
+from temporalio.exceptions import ActivityError, ApplicationError
+
+with workflow.unsafe.imports_passed_through():
+    from tamtree_engine.activities.pipeline import PipelineActivities
+    from tamtree_engine.models import (
+        FinalizeRunInput,
+        NodeStepInput,
+        PersistErrorOutputInput,
+        PlanNode,
+        RunInput,
+        RunOutput,
+        StepResult,
+    )
+
+__all__ = ["PipelineWorkflow"]
+
+_HOUSEKEEPING_TIMEOUT = timedelta(seconds=30)
+_HOUSEKEEPING_RETRY = RetryPolicy(maximum_attempts=5)
+
+
+def _retry_policy_for(node: PlanNode) -> RetryPolicy:
+    """§6.6: `retry_on_fail` maps to the activity RetryPolicy — up to
+    `max_retries` (≤ 5) retries, exponential backoff base 2 s."""
+    if not node.retry_on_fail:
+        return RetryPolicy(maximum_attempts=1)
+    return RetryPolicy(
+        initial_interval=timedelta(seconds=2),
+        backoff_coefficient=2.0,
+        maximum_attempts=node.max_retries + 1,
+    )
+
+
+def _error_code(error: ActivityError) -> str:
+    """Surface the §6.7 EXPR_ERROR code; other causes keep their type name."""
+    cause = error.cause
+    if isinstance(cause, ApplicationError) and cause.type:
+        return "EXPR_ERROR" if cause.type == "ExpressionError" else cause.type
+    return "NODE_ERROR"
+
+
+def _error_message(error: ActivityError) -> str:
+    cause = error.cause
+    return str(cause.message) if isinstance(cause, ApplicationError) else str(cause or error)
+
+
+@workflow.defn
+class PipelineWorkflow:
+    @workflow.run
+    async def run(self, inp: RunInput) -> RunOutput:
+        plan = await workflow.execute_activity_method(
+            PipelineActivities.load_execution_plan,
+            inp,
+            start_to_close_timeout=timedelta(seconds=30),
+            retry_policy=RetryPolicy(maximum_attempts=5),
+        )
+        results: dict[str, StepResult] = {}
+        for node in plan.nodes:  # explicit, stored order — deterministic (§6.3)
+            if not plan.should_run(node.id, results):
+                continue  # branch pruning from If/Switch port routing
+            if node.role == "wait":
+                if node.wait_seconds > 0:
+                    await workflow.sleep(node.wait_seconds)  # durable timer (§6.6)
+                # Wait passes items through; downstream input loading resolves
+                # its edges transitively (activities), so it "emits" on main.
+                results[node.id] = StepResult(
+                    step_id=node.id, status="succeeded", emitted_ports=["main"]
+                )
+                continue
+            if node.role == "crew":  # crew-as-node child workflow lands P4.9
+                raise ApplicationError(
+                    "crew-as-node is not implemented until P4.9", non_retryable=True
+                )
+            step_activity = (
+                PipelineActivities.run_agent_step
+                if node.role == "agent"
+                else PipelineActivities.run_node
+            )
+            try:
+                results[node.id] = await workflow.execute_activity_method(
+                    step_activity,
+                    NodeStepInput(run=inp, node_id=node.id),
+                    start_to_close_timeout=timedelta(seconds=node.timeout_s or 120),
+                    heartbeat_timeout=timedelta(seconds=30),
+                    retry_policy=_retry_policy_for(node),
+                )
+            except ActivityError as error:
+                if node.on_error == "stop":
+                    await workflow.execute_activity_method(
+                        PipelineActivities.finalize_run,
+                        FinalizeRunInput(
+                            run=inp,
+                            status="failed",
+                            failed_node_id=node.id,
+                            error=_error_message(error),
+                        ),
+                        start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                        retry_policy=_HOUSEKEEPING_RETRY,
+                    )
+                    raise
+                # continue -> error item on "main"; error_output -> "error" port
+                results[node.id] = await workflow.execute_activity_method(
+                    PipelineActivities.persist_error_output,
+                    PersistErrorOutputInput(
+                        run=inp,
+                        node_id=node.id,
+                        port="main" if node.on_error == "continue" else "error",
+                        code=_error_code(error),
+                        message=_error_message(error),
+                    ),
+                    start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                    retry_policy=_HOUSEKEEPING_RETRY,
+                )
+        return await workflow.execute_activity_method(
+            PipelineActivities.finalize_run,
+            FinalizeRunInput(run=inp, status="succeeded"),
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )

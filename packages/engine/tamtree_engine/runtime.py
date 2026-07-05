@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from pydantic import BaseModel
 from tamtree_sdk import PluginRegistry
 
+from tamtree_engine.stores import FlowProvider, ObjectStore, OutputDeliverer
+
 NAMESPACE_RUNS = "tamtree-runs"
 NAMESPACE_SYSTEM = "tamtree-system"
 
@@ -32,9 +34,12 @@ class EngineSettings(BaseModel):
 
 @dataclass(frozen=True)
 class RuntimeContext:
-    """Registry lookups + settings (+ object store client once refs-not-
-    payloads lands at P1.5), shared by every activity on this worker."""
+    """Registry lookups, settings, and the refs-not-payloads seams (§6.2):
+    object store for node outputs, flow provider for plan loading, deliverer
+    for `emit_output`. Shared by every activity on this worker."""
 
     registry: PluginRegistry
     settings: EngineSettings
-    object_store: object | None = None
+    object_store: ObjectStore | None = None
+    flows: FlowProvider | None = None
+    deliverer: OutputDeliverer | None = None

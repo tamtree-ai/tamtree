@@ -1,0 +1,417 @@
+"""P1.5 acceptance: replay test (no nondeterminism error on re-execution of
+recorded history); error-path matrix (stop/continue/error_output x
+retry_on_fail); Wait node advances via time-skipping; a >2 MB item payload
+flows through refs without workflow failure."""
+
+from collections.abc import AsyncIterator
+from typing import Any, ClassVar
+
+import pytest
+from tamtree_engine import (
+    TQ_DEFAULT,
+    EngineSettings,
+    InMemoryObjectStore,
+    PipelineActivities,
+    PipelineWorkflow,
+    RunInput,
+    RunOutput,
+    RuntimeContext,
+    step_output_key,
+)
+from tamtree_engine.models import EmitOutputInput, FinalizeRunInput
+from tamtree_engine.temporal import _WORKFLOW_RUNNER, create_worker
+from tamtree_sdk import ExecutionContext, FlowDefinition, Item, NodeManifest, PluginRegistry
+from tamtree_sdk.groups import GROUP_NODES
+from temporalio.client import Client, WorkflowFailureError
+from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import Replayer
+
+BLOB_BYTES = 3_000_000  # > the 2 MB gRPC payload limit (§6.2)
+
+
+def _manifest(**overrides: Any) -> NodeManifest:
+    base: dict[str, Any] = {
+        "display_name": "Test",
+        "description": "test node",
+        "category": "test",
+        "kind": "action",
+        "inputs": [{"name": "main"}],
+        "outputs": [{"name": "main"}],
+        "params": [],
+    }
+    return NodeManifest.model_validate(base | overrides)
+
+
+class EmitNode:
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="test.emit",
+        kind="trigger",
+        inputs=[],
+        params=[{"name": "value", "label": "Value", "type": "string"}],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        return {"main": [Item.model_validate({"json": {"value": ctx.param("value")}})]}
+
+
+class TemplateNode:
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="test.template",
+        params=[{"name": "text", "label": "Text", "type": "string"}],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        return {"main": [Item.model_validate({"json": {"text": ctx.param("text")}})]}
+
+
+class BigNode:
+    manifest: ClassVar[NodeManifest] = _manifest(name="test.big", kind="trigger", inputs=[])
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        return {"main": [Item.model_validate({"json": {"blob": "x" * BLOB_BYTES}})]}
+
+
+class FailNode:
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="test.fail",
+        outputs=[{"name": "main"}, {"name": "error", "type": "error"}],
+    )
+    attempts: ClassVar[int] = 0
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        FailNode.attempts += 1
+        raise RuntimeError("boom")
+
+
+class CaptureNode:
+    manifest: ClassVar[NodeManifest] = _manifest(name="test.capture")
+    received: ClassVar[dict[str, list[Item]]] = {}
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        items = ctx.input_items()
+        CaptureNode.received[ctx.node_id] = items
+        return {"main": items}
+
+
+class WaitNode:
+    """Manifest-only: Wait nodes are durable timers (§6.3) and never execute."""
+
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.wait",
+        params=[{"name": "seconds", "label": "Seconds", "type": "number"}],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        raise AssertionError("wait nodes never execute as activities")
+
+
+class CrewNode:
+    """Manifest-only until P4.9 (crew-as-node child workflow)."""
+
+    manifest: ClassVar[NodeManifest] = _manifest(name="tamtree.crew")
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        raise AssertionError("crew nodes run as child workflows, not activities")
+
+
+class StaticFlowProvider:
+    def __init__(self) -> None:
+        self.flows: dict[tuple[str, int], FlowDefinition] = {}
+
+    async def load(self, flow_id: str, flow_version: int) -> FlowDefinition:
+        return self.flows[(flow_id, flow_version)]
+
+
+class SpyDeliverer:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, Any]] = []
+
+    async def deliver(self, run_id: str, idempotency_key: str, payload: Any) -> None:
+        self.calls.append((run_id, idempotency_key, payload))
+
+
+def _flow(
+    nodes: list[dict[str, Any]], connections: list[dict[str, Any]], order: list[str]
+) -> FlowDefinition:
+    return FlowDefinition.model_validate(
+        {
+            "flow_type": "pipeline",
+            "nodes": [{"position": (0.0, 0.0)} | node for node in nodes],
+            "connections": connections,
+            "nodes_in_order": order,
+        }
+    )
+
+
+def _runtime(definition: FlowDefinition) -> tuple[RuntimeContext, InMemoryObjectStore]:
+    registry = PluginRegistry()
+    for impl in (
+        EmitNode(),
+        TemplateNode(),
+        BigNode(),
+        FailNode(),
+        CaptureNode(),
+        WaitNode(),
+        CrewNode(),
+    ):
+        registry.register(GROUP_NODES, impl.manifest.name, impl, plugin="test-plugin")
+    provider = StaticFlowProvider()
+    provider.flows[("flow-1", 1)] = definition
+    store = InMemoryObjectStore()
+    ctx = RuntimeContext(
+        registry=registry, settings=EngineSettings(), object_store=store, flows=provider
+    )
+    return ctx, store
+
+
+@pytest.fixture(scope="module")
+async def env() -> AsyncIterator[WorkflowEnvironment]:
+    environment = await WorkflowEnvironment.start_time_skipping(
+        data_converter=pydantic_data_converter
+    )
+    try:
+        yield environment
+    finally:
+        await environment.shutdown()
+
+
+@pytest.fixture
+def client(env: WorkflowEnvironment) -> Client:
+    return env.client
+
+
+@pytest.fixture(autouse=True)
+def _reset_test_nodes() -> None:
+    FailNode.attempts = 0
+    CaptureNode.received = {}
+
+
+def _run_input(run_id: str) -> RunInput:
+    return RunInput(run_id=run_id, flow_id="flow-1", flow_version=1, workspace_id="ws-1")
+
+
+LINEAR_FLOW = _flow(
+    nodes=[
+        {"id": "emit", "type": "test.emit", "params": {"value": "Ada"}},
+        {
+            "id": "template",
+            "type": "test.template",
+            "params": {"text": "Hello {{ $json['value'] }} ({{ $node('emit').json['value'] }})"},
+        },
+        {"id": "capture", "type": "test.capture"},
+    ],
+    connections=[
+        {"from_node": "emit", "to_node": "template"},
+        {"from_node": "template", "to_node": "capture"},
+    ],
+    order=["emit", "template", "capture"],
+)
+
+
+async def test_linear_flow_resolves_expressions_and_passes_items_by_ref(client: Client) -> None:
+    ctx, store = _runtime(LINEAR_FLOW)
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        result = await client.execute_workflow(
+            PipelineWorkflow.run,
+            _run_input("run-linear"),
+            id="wf-run-linear",
+            task_queue=TQ_DEFAULT,
+        )
+    assert result == RunOutput(run_id="run-linear", status="succeeded")
+    captured = CaptureNode.received["capture"]
+    assert [item.json_ for item in captured] == [{"text": "Hello Ada (Ada)"}]
+    doc = await store.get_json(step_output_key("ws-1", "run-linear", "template"))
+    assert doc == {"main": [{"json": {"text": "Hello Ada (Ada)"}, "binary": None}]}
+
+
+async def test_replay_recorded_history_is_deterministic(client: Client) -> None:
+    ctx, _ = _runtime(LINEAR_FLOW)
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        handle = await client.start_workflow(
+            PipelineWorkflow.run,
+            _run_input("run-replay"),
+            id="wf-run-replay",
+            task_queue=TQ_DEFAULT,
+        )
+        await handle.result()
+        history = await handle.fetch_history()
+    replayer = Replayer(
+        workflows=[PipelineWorkflow],
+        data_converter=pydantic_data_converter,
+        workflow_runner=_WORKFLOW_RUNNER,
+    )
+    await replayer.replay_workflow(history)  # raises on nondeterminism
+
+
+def _fail_flow(on_error: str, retry_on_fail: bool, max_retries: int = 2) -> FlowDefinition:
+    return _flow(
+        nodes=[
+            {"id": "emit", "type": "test.emit", "params": {"value": "x"}},
+            {
+                "id": "fail",
+                "type": "test.fail",
+                "settings": {
+                    "on_error": on_error,
+                    "retry_on_fail": retry_on_fail,
+                    "max_retries": max_retries,
+                },
+            },
+            {"id": "after_main", "type": "test.capture"},
+            {"id": "after_error", "type": "test.capture"},
+        ],
+        connections=[
+            {"from_node": "emit", "to_node": "fail"},
+            {"from_node": "fail", "from_port": "main", "to_node": "after_main"},
+            {"from_node": "fail", "from_port": "error", "to_node": "after_error"},
+        ],
+        order=["emit", "fail", "after_main", "after_error"],
+    )
+
+
+@pytest.mark.parametrize(("retry_on_fail", "expected_attempts"), [(False, 1), (True, 3)])
+@pytest.mark.parametrize("on_error", ["stop", "continue", "error_output"])
+async def test_error_path_matrix(
+    client: Client, on_error: str, retry_on_fail: bool, expected_attempts: int
+) -> None:
+    ctx, _ = _runtime(_fail_flow(on_error, retry_on_fail))
+    run_id = f"run-{on_error}-{retry_on_fail}"
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        if on_error == "stop":
+            with pytest.raises(WorkflowFailureError):
+                await client.execute_workflow(
+                    PipelineWorkflow.run,
+                    _run_input(run_id),
+                    id=f"wf-{run_id}",
+                    task_queue=TQ_DEFAULT,
+                )
+        else:
+            result = await client.execute_workflow(
+                PipelineWorkflow.run,
+                _run_input(run_id),
+                id=f"wf-{run_id}",
+                task_queue=TQ_DEFAULT,
+            )
+            assert result.status == "succeeded"
+
+    assert FailNode.attempts == expected_attempts
+    if on_error == "stop":
+        assert CaptureNode.received == {}  # nothing downstream ran
+    else:
+        taken, pruned = (
+            ("after_main", "after_error")
+            if on_error == "continue"
+            else ("after_error", "after_main")
+        )
+        assert pruned not in CaptureNode.received
+        (item,) = CaptureNode.received[taken]
+        assert item.json_["error"]["code"] == "RuntimeError"
+        assert item.json_["error"]["message"] == "boom"
+
+
+async def test_wait_node_is_durable_timer_and_passes_items_through(client: Client) -> None:
+    flow = _flow(
+        nodes=[
+            {"id": "emit", "type": "test.emit", "params": {"value": "later"}},
+            {"id": "pause", "type": "tamtree.wait", "params": {"seconds": 3600}},
+            {"id": "capture", "type": "test.capture"},
+        ],
+        connections=[
+            {"from_node": "emit", "to_node": "pause"},
+            {"from_node": "pause", "to_node": "capture"},
+        ],
+        order=["emit", "pause", "capture"],
+    )
+    ctx, _ = _runtime(flow)
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        result = await client.execute_workflow(
+            PipelineWorkflow.run,
+            _run_input("run-wait"),
+            id="wf-run-wait",
+            task_queue=TQ_DEFAULT,
+        )  # the hour-long timer is skipped instantly by the test server
+    assert result.status == "succeeded"
+    (item,) = CaptureNode.received["capture"]
+    assert item.json_ == {"value": "later"}
+
+
+async def test_large_payload_flows_through_refs_not_history(client: Client) -> None:
+    flow = _flow(
+        nodes=[
+            {"id": "big", "type": "test.big"},
+            {"id": "capture", "type": "test.capture"},
+        ],
+        connections=[{"from_node": "big", "to_node": "capture"}],
+        order=["big", "capture"],
+    )
+    ctx, _ = _runtime(flow)
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        result = await client.execute_workflow(
+            PipelineWorkflow.run,
+            _run_input("run-big"),
+            id="wf-run-big",
+            task_queue=TQ_DEFAULT,
+        )
+    assert result.status == "succeeded"
+    (item,) = CaptureNode.received["capture"]
+    assert len(item.json_["blob"]) == BLOB_BYTES
+
+
+async def test_crew_as_node_fails_explicitly_until_p4(client: Client) -> None:
+    flow = _flow(
+        nodes=[{"id": "crew", "type": "tamtree.crew"}],
+        connections=[],
+        order=["crew"],
+    )
+    ctx, _ = _runtime(flow)
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        with pytest.raises(WorkflowFailureError) as excinfo:
+            await client.execute_workflow(
+                PipelineWorkflow.run,
+                _run_input("run-crew"),
+                id="wf-run-crew",
+                task_queue=TQ_DEFAULT,
+            )
+    assert "P4.9" in str(excinfo.value.cause)
+
+
+async def test_emit_output_delivers_via_seam_with_idempotency_key() -> None:
+    ctx, store = _runtime(LINEAR_FLOW)
+    deliverer = SpyDeliverer()
+    ctx = RuntimeContext(
+        registry=ctx.registry,
+        settings=ctx.settings,
+        object_store=store,
+        flows=ctx.flows,
+        deliverer=deliverer,
+    )
+    activities = PipelineActivities(ctx)
+    ref = step_output_key("ws-1", "run-emit", "final")
+    await store.put_json(ref, {"main": [{"json": {"ok": True}, "binary": None}]})
+    await activities.emit_output(
+        EmitOutputInput(
+            run=_run_input("run-emit"), output_ref=ref, idempotency_key="run-emit:final"
+        )
+    )
+    assert deliverer.calls == [
+        ("run-emit", "run-emit:final", {"main": [{"json": {"ok": True}, "binary": None}]})
+    ]
+
+
+async def test_emit_output_without_deliverer_is_noop() -> None:
+    ctx, _ = _runtime(LINEAR_FLOW)
+    activities = PipelineActivities(ctx)
+    await activities.emit_output(
+        EmitOutputInput(run=_run_input("run-noop"), output_ref=None, idempotency_key="k")
+    )
+
+
+async def test_finalize_run_returns_terminal_output() -> None:
+    ctx, _ = _runtime(LINEAR_FLOW)
+    activities = PipelineActivities(ctx)
+    output = await activities.finalize_run(
+        FinalizeRunInput(
+            run=_run_input("run-fin"), status="failed", failed_node_id="n1", error="boom"
+        )
+    )
+    assert output == RunOutput(run_id="run-fin", status="failed", failed_node_id="n1", error="boom")

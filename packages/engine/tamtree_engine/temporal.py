@@ -3,9 +3,8 @@ worker factory, and the hello-world workflow that proves the wiring
 (pydantic models through history, durable timer, class-based activity
 resolving an extension family via `RuntimeContext.registry`).
 
-`PipelineWorkflow`/`CrewWorkflow` and the §6.5 activity catalog land at
-P1.5+ and register on the same worker factory.
-"""
+`PipelineWorkflow` + the §6.5 pipeline activities registered at P1.5;
+`CrewWorkflow` lands at P4."""
 
 import asyncio
 from collections.abc import Callable, Mapping
@@ -23,7 +22,9 @@ with workflow.unsafe.imports_passed_through():
     from temporalio.worker import Worker
     from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner, SandboxRestrictions
 
+    from tamtree_engine.activities import PipelineActivities
     from tamtree_engine.runtime import RuntimeContext
+    from tamtree_engine.workflows import PipelineWorkflow
 
 # tamtree packages are deterministic from workflow code (the kernel does no
 # I/O at import time); without this the sandbox re-validates their whole
@@ -101,7 +102,7 @@ class HelloWorkflow:
         )
 
 
-WORKFLOWS: list[type] = [HelloWorkflow]
+WORKFLOWS: list[type] = [HelloWorkflow, PipelineWorkflow]
 
 
 async def connect(address: str, namespace: str) -> Client:
@@ -114,12 +115,21 @@ async def connect(address: str, namespace: str) -> Client:
 
 def create_worker(client: Client, ctx: RuntimeContext, task_queue: str) -> Worker:
     """One worker per task queue; activities share the boot-time context."""
-    activities = SystemActivities(ctx)
+    system = SystemActivities(ctx)
+    pipeline = PipelineActivities(ctx)
     return Worker(
         client,
         task_queue=task_queue,
         workflows=WORKFLOWS,
-        activities=[activities.resolve_extension],
+        activities=[
+            system.resolve_extension,
+            pipeline.load_execution_plan,
+            pipeline.run_node,
+            pipeline.run_agent_step,
+            pipeline.persist_error_output,
+            pipeline.emit_output,
+            pipeline.finalize_run,
+        ],
         workflow_runner=_WORKFLOW_RUNNER,
     )
 

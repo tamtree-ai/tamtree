@@ -1,5 +1,6 @@
 """Tamtree kernel: workflows, activities, graph model, expressions."""
 
+from tamtree_engine.activities import PipelineActivities
 from tamtree_engine.expressions import (
     ExpressionError,
     ExpressionScope,
@@ -13,7 +14,20 @@ from tamtree_engine.graph import (
     StepOutcome,
     ValidationIssue,
     compute_execution_order,
+    data_edges,
     validate_flow,
+)
+from tamtree_engine.models import (
+    EmitOutputInput,
+    FinalizeRunInput,
+    NodeStepInput,
+    PersistErrorOutputInput,
+    PlanEdge,
+    PlanNode,
+    RunInput,
+    RunOutput,
+    StepResult,
+    WorkflowPlan,
 )
 from tamtree_engine.runtime import (
     ALL_TASK_QUEUES,
@@ -25,6 +39,14 @@ from tamtree_engine.runtime import (
     EngineSettings,
     RuntimeContext,
 )
+from tamtree_engine.stores import (
+    FlowProvider,
+    InMemoryObjectStore,
+    ObjectStore,
+    OutputDeliverer,
+    step_output_key,
+)
+from tamtree_engine.workflows import PipelineWorkflow
 
 __version__ = "0.1.0.dev0"
 
@@ -35,17 +57,35 @@ __all__ = [
     "TQ_DEFAULT",
     "TQ_HEAVY",
     "TQ_IO",
+    "EmitOutputInput",
     "EngineSettings",
     "ExecutionPlan",
     "ExpressionError",
     "ExpressionScope",
+    "FinalizeRunInput",
+    "FlowProvider",
     "FlowValidationError",
+    "InMemoryObjectStore",
+    "NodeStepInput",
+    "ObjectStore",
+    "OutputDeliverer",
+    "PersistErrorOutputInput",
+    "PipelineActivities",
+    "PipelineWorkflow",
+    "PlanEdge",
+    "PlanNode",
+    "RunInput",
+    "RunOutput",
     "RuntimeContext",
     "StepOutcome",
+    "StepResult",
     "ValidationIssue",
+    "WorkflowPlan",
     "compute_execution_order",
+    "data_edges",
     "evaluate",
     "resolve",
     "resolve_string",
+    "step_output_key",
     "validate_flow",
 ]

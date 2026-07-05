@@ -21,6 +21,7 @@ __all__ = [
     "StepOutcome",
     "ValidationIssue",
     "compute_execution_order",
+    "data_edges",
     "validate_flow",
 ]
 
@@ -150,7 +151,7 @@ def _check_node(node: NodeInstance, manifest: NodeManifest) -> list[ValidationIs
     return issues
 
 
-def _data_edges(
+def data_edges(
     definition: FlowDefinition, manifests: Mapping[str, NodeManifest]
 ) -> list[Connection]:
     nodes = {node.id: node for node in definition.nodes}
@@ -172,7 +173,7 @@ def compute_execution_order(
     node_ids = [node.id for node in definition.nodes]
     indegree = dict.fromkeys(node_ids, 0)
     outgoing: dict[str, list[str]] = {node_id: [] for node_id in node_ids}
-    for edge in _data_edges(definition, manifests):
+    for edge in data_edges(definition, manifests):
         outgoing[edge.from_node].append(edge.to_node)
         indegree[edge.to_node] += 1
 
@@ -229,7 +230,7 @@ def validate_flow(definition: FlowDefinition, manifests: Mapping[str, NodeManife
     else:
         position = {node_id: i for i, node_id in enumerate(definition.nodes_in_order)}
         try:
-            for edge in _data_edges(definition, manifests):
+            for edge in data_edges(definition, manifests):
                 if position[edge.from_node] >= position[edge.to_node]:
                     issues.append(
                         ValidationIssue(
@@ -256,7 +257,7 @@ class ExecutionPlan:
         self._nodes = {node.id: node for node in definition.nodes}
         self._order = list(definition.nodes_in_order)
         self._incoming: dict[str, list[Connection]] = {node.id: [] for node in definition.nodes}
-        for edge in _data_edges(definition, manifests):
+        for edge in data_edges(definition, manifests):
             self._incoming[edge.to_node].append(edge)
 
     @property

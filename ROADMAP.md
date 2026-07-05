@@ -56,7 +56,7 @@
 - [x] P1.4 Expression evaluator → §6.7 (implement **exactly**)
   - Build: `engine/expressions/` — `{{ }}` tokenizer + interpolation, `ast.parse(mode="eval")` allowlist walker, wrapper objects for `$json $binary $item $node $now $today $env $workflow $execution $params`
   - Accept: escape suite (dunders, import, lambda, comprehension, walrus, builtins reach-through, unknown names → `ExpressionError`); whole-string type preservation; missing keys → `None`; whitelist functions/methods exactly per §6.7
-- [ ] P1.5 `PipelineWorkflow` + activities → §6.3, §6.5, §6.6
+- [x] P1.5 `PipelineWorkflow` + activities → §6.3, §6.5, §6.6
   - Build: workflow per pseudocode (branch pruning, `on_error` matrix, Wait = `workflow.sleep`, crew-as-node stub raising `NotImplemented` until P4.9); activities `load_execution_plan`, `run_node`, `emit_output`, `finalize_run` with §6.5 timeout/retry defaults; **refs-not-payloads** (`StepResult` only through history)
   - Accept: replay test (no nondeterminism error on re-execution of recorded history); error-path matrix (stop/continue/error_output × retry_on_fail); Wait node advances via time-skipping; a >2 MB item payload flows through refs without workflow failure
 - [ ] P1.6 Run persistence + events → §6.2, §6.10, §17.4

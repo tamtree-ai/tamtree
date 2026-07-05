@@ -1,0 +1,335 @@
+"""§6.5 pipeline activities. All I/O lives here — the workflow only ever
+sees `WorkflowPlan` and `StepResult` (refs-not-payloads, §6.2). Node
+implementations resolve exclusively through `RuntimeContext.registry`
+(§20.2 rule 4); node outputs persist to the object store under
+deterministic per-(run, node) keys so retries stay idempotent.
+"""
+
+import logging
+from typing import TYPE_CHECKING, Any
+
+import httpx
+from tamtree_sdk import BinaryRef, FlowDefinition, Item, NodeInstance, NodeManifest
+from tamtree_sdk.ids import uuid7
+from temporalio import activity
+from temporalio.exceptions import ApplicationError
+
+from tamtree_engine.expressions import ExpressionScope, resolve
+from tamtree_engine.graph import ExecutionPlan, data_edges
+from tamtree_engine.models import (
+    EmitOutputInput,
+    FinalizeRunInput,
+    NodeRole,
+    NodeStepInput,
+    PersistErrorOutputInput,
+    PlanEdge,
+    PlanNode,
+    RunInput,
+    RunOutput,
+    StepResult,
+    WorkflowPlan,
+)
+from tamtree_engine.runtime import TQ_DEFAULT, RuntimeContext
+from tamtree_engine.stores import FlowProvider, ObjectStore, step_output_key
+
+if TYPE_CHECKING:
+    from tamtree_sdk.events import RunEvent
+
+__all__ = ["CREW_NODE_TYPES", "WAIT_NODE_TYPES", "PipelineActivities"]
+
+# Reserved core node types the workflow treats specially (§6.3): Wait is a
+# durable timer, crews run as child workflows (P4.9). The P1.7 utility-node
+# package must register the Wait node under this name.
+WAIT_NODE_TYPES = frozenset({"tamtree.wait"})
+CREW_NODE_TYPES = frozenset({"tamtree.crew"})
+
+
+def _node_role(node: NodeInstance, manifest: NodeManifest) -> NodeRole:
+    if node.type in WAIT_NODE_TYPES:
+        return "wait"
+    if node.type in CREW_NODE_TYPES:
+        return "crew"
+    if manifest.kind == "ai_root":
+        return "agent"
+    return "standard"
+
+
+def _wait_seconds(node: NodeInstance) -> float:
+    raw = node.params.get("seconds", 0)
+    try:
+        return float(raw)
+    except (TypeError, ValueError) as error:
+        raise ApplicationError(
+            f"wait node {node.id!r} has a non-numeric 'seconds' param: {raw!r}",
+            non_retryable=True,
+        ) from error
+
+
+class PipelineActivities:
+    """Class-based activities receiving the boot-time RuntimeContext (§6.5)."""
+
+    def __init__(self, ctx: RuntimeContext) -> None:
+        self._ctx = ctx
+
+    # -- seams ------------------------------------------------------------
+
+    def _store(self) -> ObjectStore:
+        if self._ctx.object_store is None:
+            raise ApplicationError("worker booted without an object store", non_retryable=True)
+        return self._ctx.object_store
+
+    def _flows(self) -> FlowProvider:
+        if self._ctx.flows is None:
+            raise ApplicationError("worker booted without a flow provider", non_retryable=True)
+        return self._ctx.flows
+
+    def _manifests(self) -> dict[str, NodeManifest]:
+        return {name: impl.manifest for name, impl in self._ctx.registry.nodes().items()}
+
+    async def _definition(self, run: RunInput) -> FlowDefinition:
+        return await self._flows().load(run.flow_id, run.flow_version)
+
+    # -- §6.5 catalog -------------------------------------------------------
+
+    @activity.defn
+    async def load_execution_plan(self, run: RunInput) -> WorkflowPlan:
+        """Load + validate the flow snapshot, compute the plan (§6.5)."""
+        definition = await self._definition(run)
+        manifests = self._manifests()
+        plan = ExecutionPlan(definition, manifests)  # validates per §17.10
+        nodes = [
+            PlanNode(
+                id=node.id,
+                type=node.type,
+                role=_node_role(node, manifests[node.type]),
+                wait_seconds=_wait_seconds(node) if node.type in WAIT_NODE_TYPES else 0.0,
+                timeout_s=node.settings.timeout_s,
+                retry_on_fail=node.settings.retry_on_fail,
+                max_retries=node.settings.max_retries,
+                on_error=node.settings.on_error,
+            )
+            for node in plan.nodes_in_order
+        ]
+        edges = [
+            PlanEdge(
+                from_node=edge.from_node,
+                from_port=edge.from_port,
+                to_node=edge.to_node,
+                to_port=edge.to_port,
+            )
+            for edge in data_edges(definition, manifests)
+        ]
+        return WorkflowPlan(task_queue=TQ_DEFAULT, nodes=nodes, edges=edges)
+
+    @activity.defn
+    async def run_node(self, inp: NodeStepInput) -> StepResult:
+        """Execute one standard/declarative/code node (§6.5)."""
+        activity.heartbeat()
+        definition = await self._definition(inp.run)
+        manifests = self._manifests()
+        node = next(n for n in definition.nodes if n.id == inp.node_id)
+        impl = self._ctx.registry.nodes().get(node.type)
+        if impl is None:
+            raise ApplicationError(
+                f"no node implementation registered for {node.type!r}", non_retryable=True
+            )
+        inputs = await self._load_inputs(inp.run, definition, manifests, inp.node_id)
+        node_items = await self._load_node_items(inp.run, definition, inp.node_id)
+        exec_ctx = _NodeExecutionContext(
+            run=inp.run,
+            node=node,
+            inputs=inputs,
+            node_items=node_items,
+            store=self._store(),
+        )
+        outputs = await impl.execute(exec_ctx)
+        activity.heartbeat()
+        ref = step_output_key(inp.run.workspace_id, inp.run.run_id, inp.node_id)
+        await self._store().put_json(
+            ref,
+            {
+                port: [item.model_dump(mode="json", by_alias=True) for item in items]
+                for port, items in outputs.items()
+            },
+        )
+        return StepResult(
+            step_id=inp.node_id,
+            status="succeeded",
+            output_ref=ref,
+            items_count=sum(len(items) for items in outputs.values()),
+            emitted_ports=sorted(port for port, items in outputs.items() if items),
+        )
+
+    @activity.defn
+    async def run_agent_step(self, inp: NodeStepInput) -> StepResult:
+        """One LLM node call — lands at P4 (WS3); the workflow routing to it
+        is fixed now so histories stay stable."""
+        raise ApplicationError("run_agent_step is not implemented until P4", non_retryable=True)
+
+    @activity.defn
+    async def persist_error_output(self, inp: PersistErrorOutputInput) -> StepResult:
+        """Materialize the §6.6 error item for continue/error_output routing:
+        `continue` emits it on "main", `error_output` on the "error" port."""
+        ref = step_output_key(inp.run.workspace_id, inp.run.run_id, inp.node_id)
+        item = {"json": {"error": {"code": inp.code, "message": inp.message}}, "binary": None}
+        await self._store().put_json(ref, {inp.port: [item]})
+        return StepResult(
+            step_id=inp.node_id,
+            status="failed",
+            output_ref=ref,
+            items_count=1,
+            emitted_ports=[inp.port],
+        )
+
+    @activity.defn
+    async def emit_output(self, inp: EmitOutputInput) -> None:
+        """Deliver to the run's destination (§6.5). No configured deliverer
+        (editor test runs, CLI) is a no-op; webhook/API destinations land at
+        P1.8+."""
+        if self._ctx.deliverer is None:
+            return
+        payload = await self._store().get_json(inp.output_ref) if inp.output_ref else None
+        await self._ctx.deliverer.deliver(inp.run.run_id, inp.idempotency_key, payload)
+
+    @activity.defn
+    async def finalize_run(self, inp: FinalizeRunInput) -> RunOutput:
+        """Terminal bookkeeping. The run-status write and §17.4 terminal
+        events land at P1.6 (worker = single status writer); the
+        workflow-facing contract is fixed here."""
+        return RunOutput(
+            run_id=inp.run.run_id,
+            status=inp.status,
+            failed_node_id=inp.failed_node_id,
+            error=inp.error,
+        )
+
+    # -- input assembly (refs-not-payloads) ---------------------------------
+
+    async def _load_output_items(self, run: RunInput, node_id: str, port: str) -> list[Item] | None:
+        """One upstream node's items on one port; None when the node has no
+        output doc (skipped/pruned/not yet run)."""
+        doc = await self._store().get_json(step_output_key(run.workspace_id, run.run_id, node_id))
+        if doc is None:
+            return None
+        return [Item.model_validate(raw) for raw in doc.get(port, [])]
+
+    async def _load_inputs(
+        self,
+        run: RunInput,
+        definition: FlowDefinition,
+        manifests: dict[str, NodeManifest],
+        node_id: str,
+    ) -> dict[str, list[Item]]:
+        """Assemble a node's inputs from its incoming data edges. Wait nodes
+        never execute (§6.3 durable timer), so edges from a Wait node resolve
+        transitively to the Wait's own upstream — Wait passes items through."""
+        nodes = {node.id: node for node in definition.nodes}
+        edges = data_edges(definition, manifests)
+        incoming: dict[str, list[Item]] = {}
+
+        async def source_items(from_node: str, from_port: str) -> list[Item]:
+            if nodes[from_node].type in WAIT_NODE_TYPES:
+                passed: list[Item] = []
+                for edge in edges:
+                    if edge.to_node == from_node:
+                        passed.extend(await source_items(edge.from_node, edge.from_port))
+                return passed
+            return await self._load_output_items(run, from_node, from_port) or []
+
+        for edge in edges:
+            if edge.to_node != node_id:
+                continue
+            items = await source_items(edge.from_node, edge.from_port)
+            incoming.setdefault(edge.to_port, []).extend(items)
+        return incoming
+
+    async def _load_node_items(
+        self, run: RunInput, definition: FlowDefinition, node_id: str
+    ) -> dict[str, list[Item]]:
+        """`$node("Name")` sources (§6.7): every other node's "main" output
+        that exists so far, keyed by node id."""
+        node_items: dict[str, list[Item]] = {}
+        for node in definition.nodes:
+            if node.id == node_id:
+                continue
+            items = await self._load_output_items(run, node.id, "main")
+            if items is not None:
+                node_items[node.id] = items
+        return node_items
+
+
+class _NodeExecutionContext:
+    """§17.3 context bound to one `run_node` invocation. `ctx.param` resolves
+    `{{ }}` expressions (§6.7) against the first input item, or per-item when
+    one is given (§6.6). Credentials (P3) and the SafeHttpClient (SEC-C1) are
+    not wired yet and fail loudly rather than silently."""
+
+    def __init__(
+        self,
+        *,
+        run: RunInput,
+        node: NodeInstance,
+        inputs: dict[str, list[Item]],
+        node_items: dict[str, list[Item]],
+        store: ObjectStore,
+    ) -> None:
+        self.run_id = run.run_id
+        self.node_id = node.id
+        self.workspace_id = run.workspace_id
+        self.logger = logging.getLogger(f"tamtree.run.{run.run_id}.{node.id}")
+        self.events: list[RunEvent] = []
+        self._run = run
+        self._node = node
+        self._inputs = inputs
+        self._node_items = node_items
+        self._store = store
+
+    def input_items(self, port: str = "main") -> list[Item]:
+        return list(self._inputs.get(port, []))
+
+    def param(self, name: str, item: Item | None = None) -> Any:
+        main = self._inputs.get("main", [])
+        if item is not None:
+            target = item
+            index = next((i for i, candidate in enumerate(main) if candidate is item), 0)
+        else:
+            target = main[0] if main else Item()
+            index = 0
+        scope = ExpressionScope(
+            item=target,
+            item_index=index,
+            node_items=self._node_items,
+            workflow_id=self._run.flow_id,
+            execution_id=self._run.run_id,
+            params=self._node.params,
+        )
+        return resolve(self._node.params.get(name), scope)
+
+    async def credential(self, type_: str) -> dict[str, str]:
+        raise NotImplementedError("credential store lands at P3.1")
+
+    def http(self) -> httpx.AsyncClient:
+        raise NotImplementedError("SafeHttpClient (SEC-C1) lands with the HTTP Request node")
+
+    async def put_binary(
+        self, data: bytes, mime_type: str, file_name: str | None = None
+    ) -> BinaryRef:
+        binary_id = str(uuid7())
+        key = f"ws/{self.workspace_id}/binary/{binary_id}"
+        await self._store.put_bytes(key, data)
+        return BinaryRef(
+            id=binary_id,
+            file_name=file_name,
+            mime_type=mime_type,
+            size_bytes=len(data),
+            storage_key=key,
+        )
+
+    async def get_binary(self, ref: BinaryRef) -> bytes:
+        data = await self._store.get_bytes(ref.storage_key)
+        if data is None:
+            raise KeyError(f"no binary at {ref.storage_key!r}")
+        return data
+
+    async def emit_event(self, event: "RunEvent") -> None:
+        self.events.append(event)  # the §6.10 publisher lands at P1.6

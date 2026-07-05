@@ -1,0 +1,136 @@
+"""§6.2/§6.3 workflow payloads — the only things that pass through Temporal
+history (refs-not-payloads). Item payloads live in the object store behind
+`StepResult.output_ref`; workflow code only ever branches on `StepResult`
+fields.
+"""
+
+from collections.abc import Mapping
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+__all__ = [
+    "EmitOutputInput",
+    "FinalizeRunInput",
+    "NodeRole",
+    "NodeStepInput",
+    "OnError",
+    "PersistErrorOutputInput",
+    "PlanEdge",
+    "PlanNode",
+    "RunInput",
+    "RunOutput",
+    "RunStatus",
+    "StepResult",
+    "WorkflowPlan",
+]
+
+RunStatus = Literal["succeeded", "failed", "cancelled"]
+OnError = Literal["stop", "continue", "error_output"]
+NodeRole = Literal["standard", "agent", "crew", "wait"]
+
+
+class RunInput(BaseModel):
+    """§6.2: a workflow is started with only these four fields."""
+
+    run_id: str
+    flow_id: str
+    flow_version: int
+    workspace_id: str
+
+
+class StepResult(BaseModel):
+    """§6.2: the small per-node result through history. `emitted_ports`
+    feeds `plan.should_run` branch pruning (§6.3); `step_id` is the node id
+    (deterministic, so at-least-once retries write idempotently, §6.5)."""
+
+    step_id: str
+    status: Literal["succeeded", "failed"]
+    output_ref: str | None = None
+    items_count: int = 0
+    tokens: int = 0
+    cost_usd: float = 0.0
+    emitted_ports: list[str] = Field(default_factory=list)
+
+
+class RunOutput(BaseModel):
+    run_id: str
+    status: RunStatus
+    failed_node_id: str | None = None
+    error: str | None = None
+
+
+class NodeStepInput(BaseModel):
+    run: RunInput
+    node_id: str
+
+
+class PersistErrorOutputInput(BaseModel):
+    """continue/error_output routing (§6.6): the failed node's error item is
+    persisted by an activity so downstream input loading stays uniform —
+    every input is a ref, including synthesized error items."""
+
+    run: RunInput
+    node_id: str
+    port: Literal["main", "error"]
+    code: str
+    message: str
+
+
+class EmitOutputInput(BaseModel):
+    run: RunInput
+    output_ref: str | None
+    idempotency_key: str
+
+
+class FinalizeRunInput(BaseModel):
+    run: RunInput
+    status: RunStatus
+    failed_node_id: str | None = None
+    error: str | None = None
+
+
+class PlanNode(BaseModel):
+    """One node as the workflow sees it (§6.3): role + error policy only.
+    Params, manifests, and items stay on the activity side."""
+
+    id: str
+    type: str
+    role: NodeRole = "standard"
+    wait_seconds: float = 0.0
+    timeout_s: int | None = None
+    retry_on_fail: bool = False
+    max_retries: int = 3
+    on_error: OnError = "stop"
+
+
+class PlanEdge(BaseModel):
+    from_node: str
+    from_port: str
+    to_node: str
+    to_port: str
+
+
+class WorkflowPlan(BaseModel):
+    """The §6.3 execution plan through history: the stored order plus the
+    data edges branch pruning needs. Methods are pure functions of the model
+    — deterministic, safe in workflow code."""
+
+    task_queue: str
+    nodes: list[PlanNode]  # already in stored execution order
+    edges: list[PlanEdge]  # data edges (main/error ports) only
+
+    def should_run(self, node_id: str, results: Mapping[str, StepResult]) -> bool:
+        """A node runs when any incoming data edge's source emitted items on
+        the connected port; sources with no incoming data edges always run."""
+        incoming = [edge for edge in self.edges if edge.to_node == node_id]
+        if not incoming:
+            return True
+        return any(
+            (result := results.get(edge.from_node)) is not None
+            and edge.from_port in result.emitted_ports
+            for edge in incoming
+        )
+
+    def node(self, node_id: str) -> PlanNode:
+        return next(node for node in self.nodes if node.id == node_id)

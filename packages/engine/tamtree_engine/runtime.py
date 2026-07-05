@@ -11,7 +11,13 @@ from dataclasses import dataclass
 from pydantic import BaseModel
 from tamtree_sdk import PluginRegistry
 
-from tamtree_engine.stores import FlowProvider, ObjectStore, OutputDeliverer
+from tamtree_engine.stores import (
+    EventPublisher,
+    FlowProvider,
+    ObjectStore,
+    OutputDeliverer,
+    RunStore,
+)
 
 NAMESPACE_RUNS = "tamtree-runs"
 NAMESPACE_SYSTEM = "tamtree-system"
@@ -43,3 +49,5 @@ class RuntimeContext:
     object_store: ObjectStore | None = None
     flows: FlowProvider | None = None
     deliverer: OutputDeliverer | None = None
+    runs: RunStore | None = None  # §6.2 lifecycle writer (worker = single writer)
+    events: EventPublisher | None = None  # §6.10 lifecycle stream + token channel

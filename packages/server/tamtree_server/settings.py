@@ -11,6 +11,10 @@ class Settings(BaseSettings):
         default="postgresql+asyncpg://tamtree:tamtree@localhost:5432/tamtree",
         validation_alias=AliasChoices("TAMTREE_DATABASE_URL", "DATABASE_URL"),
     )
+    redis_url: str = Field(
+        default="redis://localhost:6379/0",
+        validation_alias=AliasChoices("TAMTREE_REDIS_URL", "REDIS_URL"),
+    )
     env: str = Field(default="dev", validation_alias="TAMTREE_ENV")
     log_level: str = Field(default="info", validation_alias="TAMTREE_LOG_LEVEL")
     temporal_address: str = Field(

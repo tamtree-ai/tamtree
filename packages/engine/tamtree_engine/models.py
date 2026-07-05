@@ -21,6 +21,7 @@ __all__ = [
     "RunInput",
     "RunOutput",
     "RunStatus",
+    "StepRecord",
     "StepResult",
     "WorkflowPlan",
 ]
@@ -88,6 +89,21 @@ class FinalizeRunInput(BaseModel):
     status: RunStatus
     failed_node_id: str | None = None
     error: str | None = None
+
+
+class StepRecord(BaseModel):
+    """One `run_steps` write (§6.2). Keyed by (run_id, node_id) so
+    at-least-once retries upsert the same row instead of duplicating it."""
+
+    run_id: str
+    workspace_id: str
+    node_id: str
+    node_type: str
+    step_index: int
+    status: Literal["running", "succeeded", "failed", "skipped"]
+    output_ref: str | None = None
+    duration_ms: int | None = None
+    error: dict[str, str] | None = None
 
 
 class PlanNode(BaseModel):

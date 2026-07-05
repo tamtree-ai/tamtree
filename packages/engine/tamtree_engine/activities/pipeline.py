@@ -6,10 +6,18 @@ deterministic per-(run, node) keys so retries stay idempotent.
 """
 
 import logging
+import time
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import httpx
 from tamtree_sdk import BinaryRef, FlowDefinition, Item, NodeInstance, NodeManifest
+from tamtree_sdk.events import (
+    RunCompleteEvent,
+    RunFailedEvent,
+    StepCompleteEvent,
+    StepStartEvent,
+)
 from tamtree_sdk.ids import uuid7
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
@@ -26,6 +34,7 @@ from tamtree_engine.models import (
     PlanNode,
     RunInput,
     RunOutput,
+    StepRecord,
     StepResult,
     WorkflowPlan,
 )
@@ -65,6 +74,23 @@ def _wait_seconds(node: NodeInstance) -> float:
         ) from error
 
 
+def _step_complete_event(
+    inp: NodeStepInput, status: str, duration_ms: int, *, output_ref: str | None
+) -> StepCompleteEvent:
+    return StepCompleteEvent(
+        run_id=inp.run.run_id,
+        seq=0,  # stamped by the publisher (§6.10)
+        ts=datetime.now(UTC),
+        step_id=inp.node_id,
+        status=status,
+        duration_ms=duration_ms,
+        output_ref=output_ref,
+        tokens_in=0,
+        tokens_out=0,
+        cost_usd=0.0,
+    )
+
+
 class PipelineActivities:
     """Class-based activities receiving the boot-time RuntimeContext (§6.5)."""
 
@@ -88,6 +114,15 @@ class PipelineActivities:
 
     async def _definition(self, run: RunInput) -> FlowDefinition:
         return await self._flows().load(run.flow_id, run.flow_version)
+
+    async def _record_step(self, record: StepRecord) -> None:
+        if self._ctx.runs is not None:
+            await self._ctx.runs.record_step(record)
+
+    async def _publish(self, event: "RunEvent") -> None:
+        """Lifecycle events (§6.10); the publisher stamps the per-run `seq`."""
+        if self._ctx.events is not None:
+            await self._ctx.events.publish(event)
 
     # -- §6.5 catalog -------------------------------------------------------
 
@@ -119,6 +154,8 @@ class PipelineActivities:
             )
             for edge in data_edges(definition, manifests)
         ]
+        if self._ctx.runs is not None:  # queued -> running; a retry is a no-op
+            await self._ctx.runs.transition_run(run.workspace_id, run.run_id, "running")
         return WorkflowPlan(task_queue=TQ_DEFAULT, nodes=nodes, edges=edges)
 
     @activity.defn
@@ -142,7 +179,47 @@ class PipelineActivities:
             node_items=node_items,
             store=self._store(),
         )
-        outputs = await impl.execute(exec_ctx)
+        step_index = definition.nodes_in_order.index(inp.node_id)
+        started = time.monotonic()
+        await self._record_step(
+            StepRecord(
+                run_id=inp.run.run_id,
+                workspace_id=inp.run.workspace_id,
+                node_id=inp.node_id,
+                node_type=node.type,
+                step_index=step_index,
+                status="running",
+            )
+        )
+        await self._publish(
+            StepStartEvent(
+                run_id=inp.run.run_id,
+                seq=0,
+                ts=datetime.now(UTC),
+                step_id=inp.node_id,
+                node_id=inp.node_id,
+                node_type=node.type,
+                iteration=None,
+            )
+        )
+        try:
+            outputs = await impl.execute(exec_ctx)
+        except Exception as error:
+            duration_ms = int((time.monotonic() - started) * 1000)
+            await self._record_step(
+                StepRecord(
+                    run_id=inp.run.run_id,
+                    workspace_id=inp.run.workspace_id,
+                    node_id=inp.node_id,
+                    node_type=node.type,
+                    step_index=step_index,
+                    status="failed",
+                    duration_ms=duration_ms,
+                    error={"code": type(error).__name__, "message": str(error)},
+                )
+            )
+            await self._publish(_step_complete_event(inp, "failed", duration_ms, output_ref=None))
+            raise
         activity.heartbeat()
         ref = step_output_key(inp.run.workspace_id, inp.run.run_id, inp.node_id)
         await self._store().put_json(
@@ -152,6 +229,20 @@ class PipelineActivities:
                 for port, items in outputs.items()
             },
         )
+        duration_ms = int((time.monotonic() - started) * 1000)
+        await self._record_step(
+            StepRecord(
+                run_id=inp.run.run_id,
+                workspace_id=inp.run.workspace_id,
+                node_id=inp.node_id,
+                node_type=node.type,
+                step_index=step_index,
+                status="succeeded",
+                output_ref=ref,
+                duration_ms=duration_ms,
+            )
+        )
+        await self._publish(_step_complete_event(inp, "succeeded", duration_ms, output_ref=ref))
         return StepResult(
             step_id=inp.node_id,
             status="succeeded",
@@ -173,6 +264,20 @@ class PipelineActivities:
         ref = step_output_key(inp.run.workspace_id, inp.run.run_id, inp.node_id)
         item = {"json": {"error": {"code": inp.code, "message": inp.message}}, "binary": None}
         await self._store().put_json(ref, {inp.port: [item]})
+        definition = await self._definition(inp.run)
+        node = next(n for n in definition.nodes if n.id == inp.node_id)
+        await self._record_step(
+            StepRecord(
+                run_id=inp.run.run_id,
+                workspace_id=inp.run.workspace_id,
+                node_id=inp.node_id,
+                node_type=node.type,
+                step_index=definition.nodes_in_order.index(inp.node_id),
+                status="failed",
+                output_ref=ref,
+                error={"code": inp.code, "message": inp.message},
+            )
+        )
         return StepResult(
             step_id=inp.node_id,
             status="failed",
@@ -193,9 +298,40 @@ class PipelineActivities:
 
     @activity.defn
     async def finalize_run(self, inp: FinalizeRunInput) -> RunOutput:
-        """Terminal bookkeeping. The run-status write and §17.4 terminal
-        events land at P1.6 (worker = single status writer); the
-        workflow-facing contract is fixed here."""
+        """Terminal bookkeeping (§6.2): the worker writes the terminal
+        status (single writer), emits the §17.4 terminal event, and starts
+        the stream's post-terminal TTL. Idempotent under retries."""
+        error: dict[str, str] | None = None
+        if inp.status == "failed":
+            error = {"message": inp.error or "", "node_id": inp.failed_node_id or ""}
+        if self._ctx.runs is not None:
+            await self._ctx.runs.transition_run(
+                inp.run.workspace_id, inp.run.run_id, inp.status, error=error
+            )
+        if inp.status == "failed":
+            await self._publish(
+                RunFailedEvent(
+                    run_id=inp.run.run_id,
+                    seq=0,
+                    ts=datetime.now(UTC),
+                    error_code="NODE_ERROR",
+                    message=inp.error or "",
+                )
+            )
+        else:
+            await self._publish(
+                RunCompleteEvent(
+                    run_id=inp.run.run_id,
+                    seq=0,
+                    ts=datetime.now(UTC),
+                    status=inp.status,
+                    output_ref=None,  # run-level output assembly lands at P1.8
+                    duration_ms=0,
+                    total_cost_usd=0.0,
+                )
+            )
+        if self._ctx.events is not None:
+            await self._ctx.events.close_run(inp.run.run_id)
         return RunOutput(
             run_id=inp.run.run_id,
             status=inp.status,

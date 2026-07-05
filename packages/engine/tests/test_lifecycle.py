@@ -1,0 +1,233 @@
+"""P1.6 acceptance (engine side): the §6.2 state machine rejects illegal
+jumps; the activities write run/step lifecycle and emit §17.4 events
+through the RuntimeContext seams (worker = single status writer)."""
+
+from typing import Any, ClassVar
+
+import pytest
+from tamtree_engine import (
+    TERMINAL_STATUSES,
+    EngineSettings,
+    FinalizeRunInput,
+    IllegalRunTransition,
+    InMemoryObjectStore,
+    NodeStepInput,
+    PipelineActivities,
+    RunInput,
+    RuntimeContext,
+    StepRecord,
+    validate_transition,
+)
+from tamtree_engine.lifecycle import RunLifecycleStatus
+from tamtree_sdk import ExecutionContext, FlowDefinition, Item, NodeManifest, PluginRegistry
+from tamtree_sdk.events import RunEvent, TokenEvent
+from tamtree_sdk.groups import GROUP_NODES
+from temporalio.testing import ActivityEnvironment
+
+
+class TestStateMachine:
+    def test_happy_path_chain(self) -> None:
+        assert validate_transition("queued", "running")
+        assert validate_transition("running", "awaiting_human")
+        assert validate_transition("awaiting_human", "running")
+        assert validate_transition("running", "succeeded")
+
+    @pytest.mark.parametrize(
+        ("current", "new"),
+        [
+            ("queued", "succeeded"),
+            ("queued", "failed"),
+            ("queued", "awaiting_human"),
+            ("awaiting_human", "succeeded"),
+            ("awaiting_human", "failed"),
+            ("succeeded", "running"),
+            ("failed", "running"),
+            ("cancelled", "running"),
+            ("succeeded", "failed"),
+        ],
+    )
+    def test_illegal_jumps_raise(
+        self, current: RunLifecycleStatus, new: RunLifecycleStatus
+    ) -> None:
+        with pytest.raises(IllegalRunTransition):
+            validate_transition(current, new)
+
+    def test_same_status_is_idempotent_noop(self) -> None:
+        assert validate_transition("running", "running") is False
+        assert validate_transition("succeeded", "succeeded") is False
+
+    def test_cancellable_from_every_non_terminal_status(self) -> None:
+        for status in ("queued", "running", "awaiting_human"):
+            assert validate_transition(status, "cancelled")
+
+    def test_terminal_statuses(self) -> None:
+        assert {"succeeded", "failed", "cancelled"} == TERMINAL_STATUSES
+
+
+class FakeRunStore:
+    """Enforces the same state machine a real store must (§6.2)."""
+
+    def __init__(self) -> None:
+        self.status: RunLifecycleStatus = "queued"
+        self.transitions: list[str] = []
+        self.steps: list[StepRecord] = []
+
+    async def transition_run(
+        self,
+        workspace_id: str,
+        run_id: str,
+        status: RunLifecycleStatus,
+        *,
+        error: dict[str, str] | None = None,
+    ) -> None:
+        if validate_transition(self.status, status):
+            self.status = status
+            self.transitions.append(status)
+
+    async def record_step(self, record: StepRecord) -> None:
+        self.steps.append(record)
+
+
+class FakeEventPublisher:
+    """Stamps the per-run monotonic seq like the Redis implementation."""
+
+    def __init__(self) -> None:
+        self.events: list[Any] = []
+        self.closed: list[str] = []
+        self._seq = 0
+
+    async def publish(self, event: RunEvent) -> str:
+        self._seq += 1
+        self.events.append(event.model_copy(update={"seq": self._seq}))
+        return f"0-{self._seq}"
+
+    async def publish_token(self, event: TokenEvent) -> None:  # pragma: no cover
+        raise AssertionError("no token deltas at P1.6")
+
+    async def close_run(self, run_id: str) -> None:
+        self.closed.append(run_id)
+
+
+def _manifest(**overrides: Any) -> NodeManifest:
+    base: dict[str, Any] = {
+        "display_name": "Test",
+        "description": "test node",
+        "category": "test",
+        "kind": "action",
+        "inputs": [{"name": "main"}],
+        "outputs": [{"name": "main"}],
+        "params": [],
+    }
+    return NodeManifest.model_validate(base | overrides)
+
+
+class EmitNode:
+    manifest: ClassVar[NodeManifest] = _manifest(name="test.emit", kind="trigger", inputs=[])
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        return {"main": [Item.model_validate({"json": {"ok": True}})]}
+
+
+class BoomNode:
+    manifest: ClassVar[NodeManifest] = _manifest(name="test.boom")
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        raise RuntimeError("boom")
+
+
+class StaticFlowProvider:
+    def __init__(self, definition: FlowDefinition) -> None:
+        self._definition = definition
+
+    async def load(self, flow_id: str, flow_version: int) -> FlowDefinition:
+        return self._definition
+
+
+FLOW = FlowDefinition.model_validate(
+    {
+        "flow_type": "pipeline",
+        "nodes": [
+            {"id": "emit", "type": "test.emit", "position": (0.0, 0.0)},
+            {"id": "boom", "type": "test.boom", "position": (0.0, 0.0)},
+        ],
+        "connections": [{"from_node": "emit", "to_node": "boom"}],
+        "nodes_in_order": ["emit", "boom"],
+    }
+)
+
+RUN = RunInput(run_id="run-1", flow_id="flow-1", flow_version=1, workspace_id="ws-1")
+
+
+def _wired_activities() -> tuple[PipelineActivities, FakeRunStore, FakeEventPublisher]:
+    registry = PluginRegistry()
+    for impl in (EmitNode(), BoomNode()):
+        registry.register(GROUP_NODES, impl.manifest.name, impl, plugin="test-plugin")
+    runs = FakeRunStore()
+    events = FakeEventPublisher()
+    ctx = RuntimeContext(
+        registry=registry,
+        settings=EngineSettings(),
+        object_store=InMemoryObjectStore(),
+        flows=StaticFlowProvider(FLOW),
+        runs=runs,
+        events=events,
+    )
+    return PipelineActivities(ctx), runs, events
+
+
+async def test_activities_write_lifecycle_and_emit_events() -> None:
+    activities, runs, events = _wired_activities()
+    env = ActivityEnvironment()
+
+    await env.run(activities.load_execution_plan, RUN)
+    assert runs.transitions == ["running"]
+    await env.run(activities.load_execution_plan, RUN)  # retry -> idempotent no-op
+    assert runs.transitions == ["running"]
+
+    await env.run(activities.run_node, NodeStepInput(run=RUN, node_id="emit"))
+    output = await env.run(activities.finalize_run, FinalizeRunInput(run=RUN, status="succeeded"))
+    assert output.status == "succeeded"
+    assert runs.transitions == ["running", "succeeded"]
+    assert runs.status == "succeeded"
+
+    assert [(record.node_id, record.status) for record in runs.steps] == [
+        ("emit", "running"),
+        ("emit", "succeeded"),
+    ]
+    succeeded = runs.steps[-1]
+    assert succeeded.output_ref == "ws/ws-1/runs/run-1/steps/emit/output.json"
+    assert succeeded.step_index == 0
+    assert succeeded.duration_ms is not None
+
+    assert [event.event for event in events.events] == [
+        "step_start",
+        "step_complete",
+        "run_complete",
+    ]
+    assert [event.seq for event in events.events] == [1, 2, 3]  # monotonic per run
+    assert events.closed == ["run-1"]  # post-terminal TTL started
+
+
+async def test_failing_node_records_failed_step_and_run() -> None:
+    activities, runs, events = _wired_activities()
+    env = ActivityEnvironment()
+
+    await env.run(activities.load_execution_plan, RUN)
+    await env.run(activities.run_node, NodeStepInput(run=RUN, node_id="emit"))
+    with pytest.raises(RuntimeError, match="boom"):
+        await env.run(activities.run_node, NodeStepInput(run=RUN, node_id="boom"))
+    await env.run(
+        activities.finalize_run,
+        FinalizeRunInput(run=RUN, status="failed", failed_node_id="boom", error="boom"),
+    )
+
+    assert runs.transitions == ["running", "failed"]
+    boom_steps = [record for record in runs.steps if record.node_id == "boom"]
+    assert [record.status for record in boom_steps] == ["running", "failed"]
+    assert boom_steps[-1].error == {"code": "RuntimeError", "message": "boom"}
+
+    assert events.events[-1].event == "run_failed"
+    assert events.events[-1].message == "boom"
+    step_completes = [event for event in events.events if event.event == "step_complete"]
+    assert [event.status for event in step_completes] == ["succeeded", "failed"]
+    assert events.closed == ["run-1"]

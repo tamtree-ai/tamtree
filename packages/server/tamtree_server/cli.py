@@ -34,10 +34,15 @@ def _run_api(host: str, port: int, reload: bool) -> None:
 
 
 def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeContext":
-    """Boot-time composition (§6.5): discover plugins once, snapshot settings."""
+    """Boot-time composition (§6.5): discover plugins once, snapshot settings,
+    and hand the worker its §6.2 run store + §6.10 event stream."""
+    from redis.asyncio import Redis
     from tamtree_engine import ALL_TASK_QUEUES, EngineSettings, RuntimeContext
     from tamtree_sdk import PluginRegistry
 
+    from tamtree_server.db import create_engine
+    from tamtree_server.events import RedisRunEventStream
+    from tamtree_server.runstore import PostgresRunStore
     from tamtree_server.settings import Settings
 
     settings = Settings()
@@ -54,6 +59,8 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
             task_queues=tuple(queues) or ALL_TASK_QUEUES,
             ws_max_concurrent_heavy=settings.ws_max_concurrent_heavy,
         ),
+        runs=PostgresRunStore(create_engine(settings.database_url)),
+        events=RedisRunEventStream(Redis.from_url(settings.redis_url)),
     )
 
 

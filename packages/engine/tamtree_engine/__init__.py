@@ -17,6 +17,13 @@ from tamtree_engine.graph import (
     data_edges,
     validate_flow,
 )
+from tamtree_engine.lifecycle import (
+    RUN_STATUSES,
+    TERMINAL_STATUSES,
+    IllegalRunTransition,
+    RunLifecycleStatus,
+    validate_transition,
+)
 from tamtree_engine.models import (
     EmitOutputInput,
     FinalizeRunInput,
@@ -26,6 +33,7 @@ from tamtree_engine.models import (
     PlanNode,
     RunInput,
     RunOutput,
+    StepRecord,
     StepResult,
     WorkflowPlan,
 )
@@ -40,10 +48,12 @@ from tamtree_engine.runtime import (
     RuntimeContext,
 )
 from tamtree_engine.stores import (
+    EventPublisher,
     FlowProvider,
     InMemoryObjectStore,
     ObjectStore,
     OutputDeliverer,
+    RunStore,
     step_output_key,
 )
 from tamtree_engine.workflows import PipelineWorkflow
@@ -54,17 +64,21 @@ __all__ = [
     "ALL_TASK_QUEUES",
     "NAMESPACE_RUNS",
     "NAMESPACE_SYSTEM",
+    "RUN_STATUSES",
+    "TERMINAL_STATUSES",
     "TQ_DEFAULT",
     "TQ_HEAVY",
     "TQ_IO",
     "EmitOutputInput",
     "EngineSettings",
+    "EventPublisher",
     "ExecutionPlan",
     "ExpressionError",
     "ExpressionScope",
     "FinalizeRunInput",
     "FlowProvider",
     "FlowValidationError",
+    "IllegalRunTransition",
     "InMemoryObjectStore",
     "NodeStepInput",
     "ObjectStore",
@@ -75,9 +89,12 @@ __all__ = [
     "PlanEdge",
     "PlanNode",
     "RunInput",
+    "RunLifecycleStatus",
     "RunOutput",
+    "RunStore",
     "RuntimeContext",
     "StepOutcome",
+    "StepRecord",
     "StepResult",
     "ValidationIssue",
     "WorkflowPlan",
@@ -88,4 +105,5 @@ __all__ = [
     "resolve_string",
     "step_output_key",
     "validate_flow",
+    "validate_transition",
 ]

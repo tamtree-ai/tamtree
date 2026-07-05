@@ -59,7 +59,7 @@
 - [x] P1.5 `PipelineWorkflow` + activities → §6.3, §6.5, §6.6
   - Build: workflow per pseudocode (branch pruning, `on_error` matrix, Wait = `workflow.sleep`, crew-as-node stub raising `NotImplemented` until P4.9); activities `load_execution_plan`, `run_node`, `emit_output`, `finalize_run` with §6.5 timeout/retry defaults; **refs-not-payloads** (`StepResult` only through history)
   - Accept: replay test (no nondeterminism error on re-execution of recorded history); error-path matrix (stop/continue/error_output × retry_on_fail); Wait node advances via time-skipping; a >2 MB item payload flows through refs without workflow failure
-- [ ] P1.6 Run persistence + events → §6.2, §6.10, §17.4
+- [x] P1.6 Run persistence + events → §6.2, §6.10, §17.4
   - Build: `runs`/`run_steps` lifecycle (worker = single status writer), Redis pub/sub publisher with per-run monotonic `seq`, replay buffer (512 events / 900 s TTL)
   - Accept: status transition tests reject illegal jumps; `Last-Event-ID` replay returns exactly the missed events then live
 - [ ] P1.7 Utility nodes → WS2, §6.6

@@ -7,15 +7,24 @@ The in-memory store backs tests and single-process dev; the S3/MinIO-backed
 store and the Postgres-backed flow provider land with WS8/P1.8.
 """
 
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from tamtree_sdk import FlowDefinition
 
+from tamtree_engine.lifecycle import RunLifecycleStatus
+
+if TYPE_CHECKING:
+    from tamtree_sdk.events import RunEvent, TokenEvent
+
+    from tamtree_engine.models import StepRecord
+
 __all__ = [
+    "EventPublisher",
     "FlowProvider",
     "InMemoryObjectStore",
     "ObjectStore",
     "OutputDeliverer",
+    "RunStore",
     "step_output_key",
 ]
 
@@ -50,6 +59,38 @@ class OutputDeliverer(Protocol):
     at-least-once delivery attempts collapse to one send."""
 
     async def deliver(self, run_id: str, idempotency_key: str, payload: Any) -> None: ...
+
+
+@runtime_checkable
+class RunStore(Protocol):
+    """§6.2 `runs`/`run_steps` lifecycle writes. The worker is the single
+    status writer; implementations enforce `lifecycle.validate_transition`
+    and keep step writes idempotent per (run_id, node_id)."""
+
+    async def transition_run(
+        self,
+        workspace_id: str,
+        run_id: str,
+        status: RunLifecycleStatus,
+        *,
+        error: dict[str, str] | None = None,
+    ) -> None: ...
+
+    async def record_step(self, record: "StepRecord") -> None: ...
+
+
+@runtime_checkable
+class EventPublisher(Protocol):
+    """§6.10 event fan-out. Lifecycle events ride the replayable Redis
+    Stream (`run:{id}:events`); implementations assign the per-run monotonic
+    `seq` and return the stream position (the SSE `id:`). Token deltas ride
+    best-effort pub/sub, excluded from replay."""
+
+    async def publish(self, event: "RunEvent") -> str: ...
+
+    async def publish_token(self, event: "TokenEvent") -> None: ...
+
+    async def close_run(self, run_id: str) -> None: ...  # start the 24 h post-terminal TTL
 
 
 class InMemoryObjectStore:

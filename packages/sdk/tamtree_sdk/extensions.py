@@ -1,0 +1,135 @@
+"""§17.8 Extension-family protocols — every swappable capability is a Protocol here.
+
+`GuardrailContext` and `IngestContext` are referenced by the spec but defined
+here (spec-silent shapes; recorded in ROADMAP session notes).
+"""
+
+from collections.abc import AsyncIterator
+from typing import Any, ClassVar, Literal, Protocol, runtime_checkable
+
+from pydantic import BaseModel, Field
+
+
+class GuardrailContext(BaseModel):
+    """Context handed to detectors for one check pass."""
+
+    workspace_id: str
+    direction: Literal["in", "out"]
+    run_id: str | None = None
+    step_id: str | None = None
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+class DetectorVerdict(BaseModel):
+    action: Literal["allow", "redact", "block", "regenerate", "escalate_to_human"]
+    detail: str | None = None
+    redacted_text: str | None = None  # when action == "redact"
+    confidence: float = 1.0
+
+
+@runtime_checkable
+class GuardrailDetector(Protocol):
+    name: ClassVar[str]  # "pii", "injection", "policy_compliance", ...
+    passes: ClassVar[frozenset[Literal["in", "out"]]]
+
+    async def check(self, text: str, ctx: GuardrailContext) -> DetectorVerdict: ...
+
+
+class JudgeScore(BaseModel):
+    score: float  # 1-5
+    rationale: str
+
+
+@runtime_checkable
+class EvalJudge(Protocol):
+    name: ClassVar[str]
+
+    async def score(
+        self, rubric: str, input: str, output: str, context: dict[str, Any]
+    ) -> JudgeScore: ...
+
+
+class MemoryRecord(BaseModel):
+    id: str
+    scope: Literal["user", "entity", "agent"]
+    scope_key: str
+    text: str
+    embedding: list[float] | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+@runtime_checkable
+class MemoryStore(Protocol):
+    async def write(self, workspace_id: str, record: MemoryRecord) -> None: ...
+
+    async def recall(
+        self,
+        workspace_id: str,
+        scope: str,
+        scope_key: str,
+        query_embedding: list[float],
+        k: int,
+    ) -> list[MemoryRecord]: ...
+
+    async def erase(self, workspace_id: str, *, scope_key: str | None = None) -> None: ...
+
+
+class SourceDocument(BaseModel):
+    uri: str
+    mime_type: str
+    content_ref: str  # object-store key
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+@runtime_checkable
+class IngestContext(Protocol):
+    """Object-store access handed to knowledge sources during ingestion."""
+
+    workspace_id: str
+    kb_id: str
+
+    async def put_object(self, data: bytes, mime_type: str) -> str: ...  # returns content_ref
+
+
+@runtime_checkable
+class KnowledgeSource(Protocol):
+    kind: ClassVar[str]  # "upload" | "url" | plugin-defined
+
+    async def fetch(
+        self, config: dict[str, Any], ctx: IngestContext
+    ) -> AsyncIterator[SourceDocument]: ...
+
+
+class SkillDocument(BaseModel):
+    name: str
+    content_md: str
+    source_ref: str | None = None
+
+
+@runtime_checkable
+class SkillSource(Protocol):
+    kind: ClassVar[str]  # "inline" | "git" | plugin-defined
+
+    # All fetched skills enter scan_status=pending quarantine (WS3) — the
+    # source cannot bypass it.
+    async def fetch(self, config: dict[str, Any]) -> list[SkillDocument]: ...
+
+
+@runtime_checkable
+class CredentialProvider(Protocol):
+    # v1 default: EnvelopeEncryptionProvider (§7). Vault / External Secrets
+    # register via entry point. Missing credential ⇒ KeyError (contract-tested).
+    async def get(self, workspace_id: str, credential_id: str) -> dict[str, str]: ...
+
+    async def put(self, workspace_id: str, credential_id: str, data: dict[str, str]) -> None: ...
+
+    async def delete(self, workspace_id: str, credential_id: str) -> None: ...
+
+
+@runtime_checkable
+class IdempotencyStore(Protocol):
+    # v1 default: Postgres (idempotency_keys table, §10.2 — RLS'd; TD2/A2).
+    # Redis is permitted only as a read-through cache in front of it.
+    async def get(self, key: str) -> dict[str, Any] | None: ...
+
+    async def put(self, key: str, result: dict[str, Any], ttl_s: int) -> None: ...

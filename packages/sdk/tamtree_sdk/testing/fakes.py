@@ -1,0 +1,82 @@
+"""Minimal fakes for contract tests. The full `NodeTestKit` lands at P5.4."""
+
+import logging
+from typing import Any
+
+import httpx
+
+from tamtree_sdk.events import RunEvent
+from tamtree_sdk.items import BinaryRef, Item
+
+
+class FakeExecutionContext:
+    """In-memory `ExecutionContext` (§17.3) for exercising nodes in tests."""
+
+    def __init__(
+        self,
+        *,
+        run_id: str = "run_test",
+        node_id: str = "node_test",
+        workspace_id: str = "ws_test",
+        inputs: dict[str, list[Item]] | None = None,
+        params: dict[str, Any] | None = None,
+        credentials: dict[str, dict[str, str]] | None = None,
+    ) -> None:
+        self.run_id = run_id
+        self.node_id = node_id
+        self.workspace_id = workspace_id
+        self.logger = logging.getLogger("tamtree.testing")
+        self.events: list[RunEvent] = []
+        self._inputs = inputs if inputs is not None else {"main": []}
+        self._params = params or {}
+        self._credentials = credentials or {}
+        self._binaries: dict[str, bytes] = {}
+        self._http: httpx.AsyncClient | None = None
+
+    def input_items(self, port: str = "main") -> list[Item]:
+        return list(self._inputs.get(port, []))
+
+    def param(self, name: str, item: Item | None = None) -> Any:
+        return self._params.get(name)
+
+    async def credential(self, type_: str) -> dict[str, str]:
+        return dict(self._credentials[type_])
+
+    def http(self) -> httpx.AsyncClient:
+        if self._http is None:
+            self._http = httpx.AsyncClient()
+        return self._http
+
+    async def put_binary(
+        self, data: bytes, mime_type: str, file_name: str | None = None
+    ) -> BinaryRef:
+        binary_id = f"bin_{len(self._binaries)}"
+        ref = BinaryRef(
+            id=binary_id,
+            file_name=file_name,
+            mime_type=mime_type,
+            size_bytes=len(data),
+            storage_key=f"ws/{self.workspace_id}/binary/{binary_id}",
+        )
+        self._binaries[ref.storage_key] = data
+        return ref
+
+    async def get_binary(self, ref: BinaryRef) -> bytes:
+        return self._binaries[ref.storage_key]
+
+    async def emit_event(self, event: RunEvent) -> None:
+        self.events.append(event)
+
+
+class FakeIngestContext:
+    """In-memory `IngestContext` (§17.8) for exercising knowledge sources."""
+
+    def __init__(self, *, workspace_id: str = "ws_test", kb_id: str = "kb_test") -> None:
+        self.workspace_id = workspace_id
+        self.kb_id = kb_id
+        self.objects: dict[str, bytes] = {}
+
+    async def put_object(self, data: bytes, mime_type: str) -> str:
+        content_ref = f"ws/{self.workspace_id}/kb/{self.kb_id}/obj_{len(self.objects)}"
+        self.objects[content_ref] = data
+        return content_ref

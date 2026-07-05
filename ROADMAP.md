@@ -22,7 +22,7 @@
 - [x] P0.3 Workspaces & toolchain → §5, §12
   - Build: `uv` workspace — root `pyproject.toml` + 8 packages (engine, server, ai, guardrails, evals, nodes, sdk, runner) with ruff / mypy `--strict` / pytest config; `pnpm` workspace — frontend (Vite+React) + widget (Vite lib) stubs with eslint/tsc/vitest; resolve + record dependency versions (§5 version policy) in Session notes
   - Accept: `uv run pytest` and `pnpm test` green on stubs; mypy strict clean; lockfiles committed
-- [ ] P0.4 Core contracts in `packages/sdk` → §17 (implement **exactly**)
+- [x] P0.4 Core contracts in `packages/sdk` → §17 (implement **exactly**)
   - Build: `Item`/`BinaryRef` (§17.1), `NodeManifest`/`PortSpec`/`ParamField` (§17.2), `ExecutionContext`+`Node` protocols (§17.3), `RunEvent` discriminated union (§17.4), `VectorStoreAdapter` + RRF-fallback base class (§17.5), `ToolRuntime`/`ToolSpec`/`ToolLimits` (§17.6), hook interfaces (§17.7), extension-family protocols (§17.8) — `GuardrailDetector`/`DetectorVerdict`, `EvalJudge`/`JudgeScore`, `MemoryStore`/`MemoryRecord`, `KnowledgeSource`/`SourceDocument`, `SkillSource`/`SkillDocument`, `CredentialProvider`, `IdempotencyStore`; per-Protocol contract-test base classes in `packages/sdk/tests/contracts/` (§20.5)
   - Accept: unit tests per contract — validation, RunEvent JSON round-trip through the discriminator, RRF fusion math (k=60), manifest schema rejects bad port/param configs; every §17.8 Protocol's contract-test base passes against a dummy implementation
 - [ ] P0.5 Multi-tenancy baseline → §7, §10.3

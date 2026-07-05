@@ -1,0 +1,58 @@
+"""OSS-default-shaped dummies through the §17.7 ee/ hook contract bases."""
+
+from fastapi import APIRouter, Request
+from tamtree_sdk import AuditEntry, WorkspaceContext
+from tamtree_sdk.testing import (
+    AuditSinkContract,
+    AuthProviderContract,
+    EntitlementGateContract,
+    WorkspaceResolverContract,
+)
+
+
+class DummyResolver:
+    async def resolve(self, request: Request) -> WorkspaceContext:
+        return WorkspaceContext(
+            workspace_id="ws_default", principal="user:u1", role="owner", scopes=["*"]
+        )
+
+
+class TestWorkspaceResolverContract(WorkspaceResolverContract):
+    def make_resolver(self) -> DummyResolver:
+        return DummyResolver()
+
+
+class DummyAuthProvider:
+    def routers(self) -> list[APIRouter]:
+        return []
+
+    async def authenticate(self, request: Request) -> WorkspaceContext | None:
+        return None
+
+
+class TestAuthProviderContract(AuthProviderContract):
+    def make_provider(self) -> DummyAuthProvider:
+        return DummyAuthProvider()
+
+
+class AllowAllGate:
+    async def check(self, workspace_id: str, feature: str) -> bool:
+        return True
+
+
+class TestEntitlementGateContract(EntitlementGateContract):
+    def make_gate(self) -> AllowAllGate:
+        return AllowAllGate()
+
+
+class RecordingAuditSink:
+    def __init__(self) -> None:
+        self.entries: list[AuditEntry] = []
+
+    async def record(self, entry: AuditEntry) -> None:
+        self.entries.append(entry)
+
+
+class TestAuditSinkContract(AuditSinkContract):
+    def make_sink(self) -> RecordingAuditSink:
+        return RecordingAuditSink()

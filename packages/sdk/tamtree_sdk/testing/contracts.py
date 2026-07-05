@@ -1,0 +1,414 @@
+"""Per-Protocol contract-test base classes (§17 intro, §20.5).
+
+Subclass the base for the Protocol you implement, override its `make_*`
+factory, name the subclass `Test...`, and pytest runs the conformance suite
+against your implementation. Bases are deliberately not collected directly
+(no `Test` prefix). `tamtree plugin test` (P9.8) runs exactly these suites.
+"""
+
+import pytest
+
+from tamtree_sdk.context import ExecutionContext, Node
+from tamtree_sdk.extensions import (
+    CredentialProvider,
+    DetectorVerdict,
+    EvalJudge,
+    GuardrailContext,
+    GuardrailDetector,
+    IdempotencyStore,
+    IngestContext,
+    JudgeScore,
+    KnowledgeSource,
+    MemoryRecord,
+    MemoryStore,
+    SkillDocument,
+    SkillSource,
+    SourceDocument,
+)
+from tamtree_sdk.hooks import (
+    AuditEntry,
+    AuditSink,
+    AuthProvider,
+    EntitlementGate,
+    WorkspaceContext,
+    WorkspaceResolver,
+)
+from tamtree_sdk.items import Item
+from tamtree_sdk.manifest import NodeManifest
+from tamtree_sdk.testing.fakes import FakeExecutionContext, FakeIngestContext
+from tamtree_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
+from tamtree_sdk.vectorstore import Chunk, ScoredChunk, VectorStoreAdapter
+
+
+class GuardrailDetectorContract:
+    def make_detector(self) -> GuardrailDetector:
+        raise NotImplementedError("override make_detector()")
+
+    def make_context(self, direction: str = "in") -> GuardrailContext:
+        return GuardrailContext(
+            workspace_id="ws_test",
+            direction="in" if direction == "in" else "out",
+        )
+
+    def sample_text(self) -> str:
+        return "hello world"
+
+    def test_declares_name_and_passes(self) -> None:
+        detector = self.make_detector()
+        assert isinstance(detector, GuardrailDetector)
+        assert isinstance(detector.name, str) and detector.name
+        assert detector.passes and detector.passes <= {"in", "out"}
+
+    async def test_check_returns_valid_verdict(self) -> None:
+        detector = self.make_detector()
+        verdict = await detector.check(self.sample_text(), self.make_context())
+        assert isinstance(verdict, DetectorVerdict)
+        assert 0.0 <= verdict.confidence <= 1.0
+        if verdict.action == "redact":
+            assert verdict.redacted_text is not None
+
+
+class EvalJudgeContract:
+    def make_judge(self) -> EvalJudge:
+        raise NotImplementedError("override make_judge()")
+
+    def test_declares_name(self) -> None:
+        judge = self.make_judge()
+        assert isinstance(judge, EvalJudge)
+        assert isinstance(judge.name, str) and judge.name
+
+    async def test_score_in_range_with_rationale(self) -> None:
+        judge = self.make_judge()
+        result = await judge.score("Answer must be polite.", "hi", "hello there", {})
+        assert isinstance(result, JudgeScore)
+        assert 1.0 <= result.score <= 5.0
+        assert result.rationale
+
+
+class MemoryStoreContract:
+    def make_store(self) -> MemoryStore:
+        raise NotImplementedError("override make_store()")
+
+    def make_record(self, record_id: str = "m1", scope_key: str = "u1") -> MemoryRecord:
+        return MemoryRecord(
+            id=record_id,
+            scope="user",
+            scope_key=scope_key,
+            text="prefers concise answers",
+            embedding=[1.0, 0.0],
+        )
+
+    async def test_write_then_recall(self) -> None:
+        store = self.make_store()
+        assert isinstance(store, MemoryStore)
+        await store.write("ws_a", self.make_record())
+        records = await store.recall("ws_a", "user", "u1", [1.0, 0.0], 5)
+        assert any(r.id == "m1" for r in records)
+
+    async def test_recall_is_workspace_scoped(self) -> None:
+        store = self.make_store()
+        await store.write("ws_a", self.make_record())
+        assert await store.recall("ws_b", "user", "u1", [1.0, 0.0], 5) == []
+
+    async def test_erase_removes_scope_key(self) -> None:
+        store = self.make_store()
+        await store.write("ws_a", self.make_record())
+        await store.erase("ws_a", scope_key="u1")
+        assert await store.recall("ws_a", "user", "u1", [1.0, 0.0], 5) == []
+
+
+class KnowledgeSourceContract:
+    def make_source(self) -> KnowledgeSource:
+        raise NotImplementedError("override make_source()")
+
+    def make_ingest_context(self) -> IngestContext:
+        return FakeIngestContext()
+
+    def fetch_config(self) -> dict[str, object]:
+        return {}
+
+    def test_declares_kind(self) -> None:
+        source = self.make_source()
+        assert isinstance(source, KnowledgeSource)
+        assert isinstance(source.kind, str) and source.kind
+
+    async def test_fetch_yields_source_documents(self) -> None:
+        source = self.make_source()
+        iterator = await source.fetch(dict(self.fetch_config()), self.make_ingest_context())
+        documents = [doc async for doc in iterator]
+        assert documents
+        assert all(isinstance(doc, SourceDocument) for doc in documents)
+
+
+class SkillSourceContract:
+    def make_source(self) -> SkillSource:
+        raise NotImplementedError("override make_source()")
+
+    def fetch_config(self) -> dict[str, object]:
+        return {}
+
+    def test_declares_kind(self) -> None:
+        source = self.make_source()
+        assert isinstance(source, SkillSource)
+        assert isinstance(source.kind, str) and source.kind
+
+    async def test_fetch_returns_skill_documents(self) -> None:
+        source = self.make_source()
+        documents = await source.fetch(dict(self.fetch_config()))
+        assert isinstance(documents, list)
+        assert all(isinstance(doc, SkillDocument) for doc in documents)
+
+
+class CredentialProviderContract:
+    def make_provider(self) -> CredentialProvider:
+        raise NotImplementedError("override make_provider()")
+
+    async def test_put_get_roundtrip(self) -> None:
+        provider = self.make_provider()
+        assert isinstance(provider, CredentialProvider)
+        await provider.put("ws_a", "cred_1", {"token": "s3cret"})
+        assert await provider.get("ws_a", "cred_1") == {"token": "s3cret"}
+
+    async def test_get_is_workspace_scoped(self) -> None:
+        provider = self.make_provider()
+        await provider.put("ws_a", "cred_1", {"token": "s3cret"})
+        with pytest.raises(KeyError):
+            await provider.get("ws_b", "cred_1")
+
+    async def test_delete_removes(self) -> None:
+        provider = self.make_provider()
+        await provider.put("ws_a", "cred_1", {"token": "s3cret"})
+        await provider.delete("ws_a", "cred_1")
+        with pytest.raises(KeyError):
+            await provider.get("ws_a", "cred_1")
+
+
+class IdempotencyStoreContract:
+    def make_store(self) -> IdempotencyStore:
+        raise NotImplementedError("override make_store()")
+
+    async def test_missing_key_returns_none(self) -> None:
+        store = self.make_store()
+        assert isinstance(store, IdempotencyStore)
+        assert await store.get("ws_a:absent") is None
+
+    async def test_put_then_get(self) -> None:
+        store = self.make_store()
+        await store.put("ws_a:run1:t1", {"status": "sent"}, 3600)
+        assert await store.get("ws_a:run1:t1") == {"status": "sent"}
+
+
+class ToolRuntimeContract:
+    def make_runtime(self) -> ToolRuntime:
+        raise NotImplementedError("override make_runtime()")
+
+    def make_tool(self, *, side_effecting: bool = False) -> ToolSpec:
+        return ToolSpec(
+            id="tool_echo",
+            kind="native",
+            side_effecting=side_effecting,
+            entrypoint="echo",
+        )
+
+    async def test_execute_returns_result(self) -> None:
+        runtime = self.make_runtime()
+        assert isinstance(runtime, ToolRuntime)
+        result = await runtime.execute(
+            self.make_tool(),
+            {"message": "hi"},
+            workspace_id="ws_a",
+            idempotency_key=None,
+            limits=ToolLimits(),
+        )
+        assert isinstance(result, ToolResult)
+        assert result.duration_ms >= 0
+
+    async def test_refuses_side_effecting_without_key(self) -> None:
+        runtime = self.make_runtime()
+        with pytest.raises(ValueError):
+            await runtime.execute(
+                self.make_tool(side_effecting=True),
+                {"message": "hi"},
+                workspace_id="ws_a",
+                idempotency_key=None,
+                limits=ToolLimits(),
+            )
+
+    async def test_deduplicates_on_replay(self) -> None:
+        runtime = self.make_runtime()
+        tool = self.make_tool(side_effecting=True)
+        first = await runtime.execute(
+            tool,
+            {"message": "hi"},
+            workspace_id="ws_a",
+            idempotency_key="run1:1:tc1",
+            limits=ToolLimits(),
+        )
+        replay = await runtime.execute(
+            tool,
+            {"message": "hi"},
+            workspace_id="ws_a",
+            idempotency_key="run1:1:tc1",
+            limits=ToolLimits(),
+        )
+        assert first.deduplicated is False
+        assert replay.deduplicated is True
+        assert replay.output == first.output
+
+
+class VectorStoreAdapterContract:
+    def make_adapter(self) -> VectorStoreAdapter:
+        raise NotImplementedError("override make_adapter()")
+
+    def make_chunk(self, chunk_id: str, text: str, embedding: list[float]) -> Chunk:
+        return Chunk(id=chunk_id, document_id="doc1", ord=0, text=text, embedding=embedding)
+
+    async def _seed(self, adapter: VectorStoreAdapter) -> None:
+        await adapter.ensure_collection("ws_a", "kb1", 2)
+        await adapter.upsert(
+            "ws_a",
+            "kb1",
+            [
+                self.make_chunk("c1", "green tea brewing guide", [1.0, 0.0]),
+                self.make_chunk("c2", "black coffee roasting notes", [0.0, 1.0]),
+            ],
+        )
+
+    async def test_dense_search_finds_upserted_chunk(self) -> None:
+        adapter = self.make_adapter()
+        assert isinstance(adapter, VectorStoreAdapter)
+        await self._seed(adapter)
+        results = await adapter.dense_search("ws_a", "kb1", [1.0, 0.0], 5)
+        assert results and results[0].chunk.id == "c1"
+        assert all(isinstance(r, ScoredChunk) for r in results)
+
+    async def test_keyword_search_finds_upserted_chunk(self) -> None:
+        adapter = self.make_adapter()
+        await self._seed(adapter)
+        results = await adapter.keyword_search("ws_a", "kb1", "coffee", 5)
+        assert any(r.chunk.id == "c2" for r in results)
+
+    async def test_hybrid_search_returns_fused_results(self) -> None:
+        adapter = self.make_adapter()
+        await self._seed(adapter)
+        results = await adapter.hybrid_search("ws_a", "kb1", "green tea", [1.0, 0.0], 5)
+        assert results and results[0].chunk.id == "c1"
+
+    async def test_tenant_isolation_is_unbypassable(self) -> None:
+        adapter = self.make_adapter()
+        await self._seed(adapter)
+        await adapter.ensure_collection("ws_b", "kb1", 2)
+        assert await adapter.dense_search("ws_b", "kb1", [1.0, 0.0], 5) == []
+        assert await adapter.keyword_search("ws_b", "kb1", "green", 5) == []
+
+    async def test_delete_by_chunk_ids(self) -> None:
+        adapter = self.make_adapter()
+        await self._seed(adapter)
+        await adapter.delete("ws_a", "kb1", chunk_ids=["c1"])
+        results = await adapter.dense_search("ws_a", "kb1", [1.0, 0.0], 5)
+        assert all(r.chunk.id != "c1" for r in results)
+
+    async def test_delete_by_document_id(self) -> None:
+        adapter = self.make_adapter()
+        await self._seed(adapter)
+        await adapter.delete("ws_a", "kb1", document_id="doc1")
+        assert await adapter.dense_search("ws_a", "kb1", [1.0, 0.0], 5) == []
+
+
+class WorkspaceResolverContract:
+    def make_resolver(self) -> WorkspaceResolver:
+        raise NotImplementedError("override make_resolver()")
+
+    def make_request(self) -> object:
+        from fastapi import Request
+
+        scope = {
+            "type": "http",
+            "method": "GET",
+            "path": "/",
+            "headers": [],
+            "query_string": b"",
+        }
+        return Request(scope)
+
+    async def test_resolve_returns_workspace_context(self) -> None:
+        from fastapi import Request
+
+        resolver = self.make_resolver()
+        assert isinstance(resolver, WorkspaceResolver)
+        request = self.make_request()
+        assert isinstance(request, Request)
+        context = await resolver.resolve(request)
+        assert isinstance(context, WorkspaceContext)
+
+
+class AuthProviderContract:
+    def make_provider(self) -> AuthProvider:
+        raise NotImplementedError("override make_provider()")
+
+    def make_request(self) -> object:
+        from fastapi import Request
+
+        scope = {
+            "type": "http",
+            "method": "GET",
+            "path": "/",
+            "headers": [],
+            "query_string": b"",
+        }
+        return Request(scope)
+
+    def test_routers_is_list(self) -> None:
+        provider = self.make_provider()
+        assert isinstance(provider, AuthProvider)
+        assert isinstance(provider.routers(), list)
+
+    async def test_authenticate_returns_context_or_none(self) -> None:
+        from fastapi import Request
+
+        provider = self.make_provider()
+        request = self.make_request()
+        assert isinstance(request, Request)
+        context = await provider.authenticate(request)
+        assert context is None or isinstance(context, WorkspaceContext)
+
+
+class EntitlementGateContract:
+    def make_gate(self) -> EntitlementGate:
+        raise NotImplementedError("override make_gate()")
+
+    async def test_check_returns_bool(self) -> None:
+        gate = self.make_gate()
+        assert isinstance(gate, EntitlementGate)
+        assert isinstance(await gate.check("ws_a", "widgets"), bool)
+
+
+class AuditSinkContract:
+    def make_sink(self) -> AuditSink:
+        raise NotImplementedError("override make_sink()")
+
+    async def test_record_accepts_entry(self) -> None:
+        sink = self.make_sink()
+        assert isinstance(sink, AuditSink)
+        await sink.record(AuditEntry(action="flow.publish", workspace_id="ws_a"))
+
+
+class NodeContract:
+    def make_node(self) -> Node:
+        raise NotImplementedError("override make_node()")
+
+    def make_context(self) -> ExecutionContext:
+        return FakeExecutionContext(inputs={"main": [Item.model_validate({"json": {"a": 1}})]})
+
+    def test_manifest_is_valid(self) -> None:
+        node = self.make_node()
+        assert isinstance(node, Node)
+        assert isinstance(node.manifest, NodeManifest)
+
+    async def test_execute_returns_declared_ports(self) -> None:
+        node = self.make_node()
+        output = await node.execute(self.make_context())
+        declared = {port.name for port in node.manifest.outputs}
+        assert set(output) <= declared
+        for items in output.values():
+            assert all(isinstance(item, Item) for item in items)

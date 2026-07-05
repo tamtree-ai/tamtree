@@ -1,0 +1,48 @@
+"""§17.3 Execution context — what a programmatic node sees — and the Node protocol.
+
+`ctx.http()` returns the SafeHttpClient (SEC-C1/C2): every node reaches the
+network through this seam, so the SSRF policy carries everywhere. Raw `httpx`
+for user-supplied URLs is prohibited anywhere in the tree (§19.4).
+"""
+
+import logging
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol, runtime_checkable
+
+import httpx
+
+from tamtree_sdk.items import BinaryRef, Item
+from tamtree_sdk.manifest import NodeManifest
+
+if TYPE_CHECKING:
+    from tamtree_sdk.events import RunEvent
+
+
+@runtime_checkable
+class ExecutionContext(Protocol):
+    run_id: str
+    node_id: str
+    workspace_id: str
+    logger: logging.Logger
+
+    def input_items(self, port: str = "main") -> list[Item]: ...
+
+    def param(self, name: str, item: Item | None = None) -> Any: ...  # expression-resolved
+
+    async def credential(self, type_: str) -> dict[str, str]: ...  # decrypted; redacted in logs
+
+    def http(self) -> httpx.AsyncClient: ...  # egress-policy-aware client
+
+    async def put_binary(
+        self, data: bytes, mime_type: str, file_name: str | None = None
+    ) -> BinaryRef: ...
+
+    async def get_binary(self, ref: BinaryRef) -> bytes: ...
+
+    async def emit_event(self, event: "RunEvent") -> None: ...
+
+
+@runtime_checkable
+class Node(Protocol):
+    manifest: ClassVar[NodeManifest]
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]: ...  # port -> items

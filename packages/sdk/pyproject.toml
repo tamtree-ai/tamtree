@@ -4,7 +4,17 @@ version = "0.1.0.dev0"
 description = "Tamtree kernel: normative contracts, PluginRegistry, manifest schemas, contract-test bases"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-dependencies = ["pydantic>=2"]
+dependencies = [
+    "pydantic>=2",
+    "httpx",
+    "fastapi",
+]
+
+[project.optional-dependencies]
+testing = [
+    "pytest",
+    "pytest-asyncio",
+]
 
 [build-system]
 requires = ["hatchling"]

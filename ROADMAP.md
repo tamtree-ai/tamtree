@@ -76,7 +76,7 @@
 
 - [x] P2.1 App shell → WS5 route map
   - Build: React Router routes per WS5, TanStack Query client, Tailwind + shadcn/ui, login/register pages
-- [ ] P2.2 Auth backend → §11.1, §7
+- [x] P2.2 Auth backend → §11.1, §7
   - Build: email/password (argon2 or scrypt), `tamtree_session` JWT cookie (24 h, claims `{sub, ws, role}`, HttpOnly+SameSite), `WorkspaceResolver` middleware on every route, `/api/node-types` manifest endpoint
   - Accept: 401/403 matrix; cookie flags asserted; every `/api` handler runs inside workspace context (middleware test)
 - [ ] P2.3 Canvas: React Flow — add/remove/connect nodes, typed multi-port handles generated from manifests (§17.2 port types), invalid connections rejected, run-status rings

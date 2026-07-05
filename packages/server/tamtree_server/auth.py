@@ -1,0 +1,430 @@
+"""Session auth for the `/api` studio surface — SEC-A1…A4 (§7.1, §11.1).
+
+- **SEC-A1** Argon2id (memory 64 MiB, iterations 3, parallelism 4, salt 16 B,
+  hash 32 B); passwords < 10 or > 1024 chars are `validation_error`; an
+  outdated-parameter hash is re-hashed on successful login.
+- **SEC-A2** sliding-window throttle per (email, ip): 10 failures / 15 min →
+  `429 rate_limited` for 15 min. Unknown email and wrong password return the
+  identical body and both run one Argon2id verification (dummy hash) so
+  timing is uniform. The window lives in process memory — the spec allows
+  Redis, and loss here is benign (never system-of-record).
+- **SEC-A3** `tamtree_session` JWT: `alg` pinned to HS256, claims
+  `{sub, ws, role, tv}`, 24 h; `tv` is checked against `users.token_version`
+  on every request (single-column revocation). Cookie `HttpOnly; SameSite=Lax;
+  Path=/` (+ `Secure` in prod). Prod boot refuses a missing/short secret.
+- **SEC-A4** enforced in `app.py`: state-changing `/api/*` requests require
+  `X-Tamtree-Client: studio`; CORS is locked to `TAMTREE_PUBLIC_URL`; `/v1`
+  never reads cookies.
+
+`SessionAuthProvider` / `SessionWorkspaceResolver` implement the §17.7 hooks
+and replace the OSS `NullAuthProvider` / `DefaultWorkspaceResolver`
+registrations at boot (last registration wins).
+"""
+
+import logging
+import secrets
+import time
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Annotated, Any
+
+import jwt
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+from fastapi import APIRouter, Depends, Request, Response
+from pydantic import BaseModel
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_sdk.hooks import WorkspaceContext
+from tamtree_sdk.ids import uuid7
+
+from tamtree_server.settings import Settings
+from tamtree_server.v1 import ApiError
+
+__all__ = [
+    "AuthDeps",
+    "LoginThrottle",
+    "SessionAuthProvider",
+    "SessionWorkspaceResolver",
+    "auth_router",
+    "require_workspace",
+    "resolve_jwt_secret",
+    "session_context",
+    "studio_router",
+]
+
+logger = logging.getLogger("tamtree.auth")
+
+SESSION_COOKIE = "tamtree_session"
+SESSION_TTL_S = 24 * 3600
+JWT_ALG = "HS256"  # pinned (SEC-A3); decode rejects everything else incl. "none"
+MIN_PASSWORD_CHARS = 10
+MAX_PASSWORD_CHARS = 1024  # hash-DoS guard (SEC-A1)
+THROTTLE_MAX_FAILURES = 10
+THROTTLE_WINDOW_S = 15 * 60
+
+# SEC-A1 parameters, exactly.
+_HASHER = PasswordHasher(
+    time_cost=3, memory_cost=64 * 1024, parallelism=4, hash_len=32, salt_len=16
+)
+# Verified for unknown emails so their timing matches wrong-password (SEC-A2).
+_DUMMY_HASH = _HASHER.hash(secrets.token_urlsafe(16))
+
+_INVALID_CREDENTIALS = (401, "unauthorized", "Invalid email or password")
+
+
+def _validate_password(password: str) -> None:
+    if len(password) < MIN_PASSWORD_CHARS:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"password must be at least {MIN_PASSWORD_CHARS} characters",
+        )
+    if len(password) > MAX_PASSWORD_CHARS:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"password must be at most {MAX_PASSWORD_CHARS} characters",
+        )
+
+
+def _verify_password(password_hash: str, password: str) -> bool:
+    try:
+        return _HASHER.verify(password_hash, password)
+    except (VerifyMismatchError, VerificationError, InvalidHashError):
+        return False
+
+
+def resolve_jwt_secret(settings: Settings) -> str:
+    """SEC-A3 boot rule: prod refuses to start on a missing or short secret;
+    dev auto-generates an ephemeral one with a loud warning."""
+    secret = settings.jwt_secret
+    if secret and len(secret.encode()) >= 32:
+        return secret
+    if settings.env == "prod":
+        raise RuntimeError(
+            "TAMTREE_JWT_SECRET must be set to at least 32 bytes in TAMTREE_ENV=prod (SEC-A3)"
+        )
+    if secret:
+        logger.warning("TAMTREE_JWT_SECRET is shorter than 32 bytes — generating an ephemeral one")
+    else:
+        logger.warning("TAMTREE_JWT_SECRET is unset — sessions will not survive a restart")
+    return secrets.token_urlsafe(48)
+
+
+class LoginThrottle:
+    """SEC-A2 sliding window per (email, ip)."""
+
+    def __init__(
+        self,
+        max_failures: int = THROTTLE_MAX_FAILURES,
+        window_s: float = THROTTLE_WINDOW_S,
+    ) -> None:
+        self._max_failures = max_failures
+        self._window_s = window_s
+        self._failures: dict[tuple[str, str], deque[float]] = {}
+
+    def _window(self, email: str, ip: str) -> deque[float]:
+        window = self._failures.setdefault((email.lower(), ip), deque())
+        cutoff = time.monotonic() - self._window_s
+        while window and window[0] < cutoff:
+            window.popleft()
+        return window
+
+    def throttled(self, email: str, ip: str) -> bool:
+        return len(self._window(email, ip)) >= self._max_failures
+
+    def record_failure(self, email: str, ip: str) -> None:
+        self._window(email, ip).append(time.monotonic())
+
+    def clear(self, email: str, ip: str) -> None:
+        self._failures.pop((email.lower(), ip), None)
+
+
+@dataclass
+class AuthDeps:
+    """Composed at boot (lifespan) or injected by tests."""
+
+    db: AsyncEngine
+    jwt_secret: str
+    secure_cookies: bool = False
+    throttle: LoginThrottle = field(default_factory=LoginThrottle)
+
+
+def _auth_deps(request: Request) -> AuthDeps:
+    deps = getattr(request.app.state, "auth", None)
+    if not isinstance(deps, AuthDeps):
+        raise ApiError(500, "internal", "auth dependencies are not initialized")
+    return deps
+
+
+AuthDep = Annotated[AuthDeps, Depends(_auth_deps)]
+
+
+# -- session tokens -----------------------------------------------------------
+
+
+def _mint_session(deps: AuthDeps, *, user_id: str, ws: str, role: str, tv: int) -> str:
+    now = int(time.time())
+    claims = {
+        "sub": user_id,
+        "ws": ws,
+        "role": role,
+        "tv": tv,
+        "iat": now,
+        "exp": now + SESSION_TTL_S,
+    }
+    return jwt.encode(claims, deps.jwt_secret, algorithm=JWT_ALG)
+
+
+def _decode_session(deps: AuthDeps, token: str) -> dict[str, Any] | None:
+    try:
+        return jwt.decode(token, deps.jwt_secret, algorithms=[JWT_ALG])  # pinned (SEC-A3)
+    except jwt.InvalidTokenError:
+        return None
+
+
+def _set_session_cookie(response: Response, deps: AuthDeps, token: str) -> None:
+    response.set_cookie(
+        SESSION_COOKIE,
+        token,
+        max_age=SESSION_TTL_S,
+        httponly=True,
+        samesite="lax",
+        path="/",
+        secure=deps.secure_cookies,
+    )
+
+
+async def session_context(request: Request) -> WorkspaceContext | None:
+    """Cookie → verified claims → `tv` check against `users.token_version`
+    (SEC-A3 single-column revocation) → WorkspaceContext."""
+    token = request.cookies.get(SESSION_COOKIE)
+    if not token:
+        return None
+    deps = _auth_deps(request)
+    claims = _decode_session(deps, token)
+    if claims is None:
+        return None
+    async with deps.db.connect() as conn:
+        row = (
+            await conn.execute(
+                text("SELECT token_version FROM users WHERE id = :id"), {"id": claims["sub"]}
+            )
+        ).one_or_none()
+    if row is None or row.token_version != claims["tv"]:
+        return None
+    return WorkspaceContext(
+        workspace_id=claims["ws"],
+        principal=f"user:{claims['sub']}",
+        role=claims["role"],
+        scopes=["*"],
+    )
+
+
+async def require_workspace(request: Request) -> WorkspaceContext:
+    """The workspace gate on every `/api` handler: resolves the session or
+    raises the §11.1 401, and parks the context on `request.state`."""
+    context = await session_context(request)
+    if context is None:
+        raise ApiError(401, "unauthorized", "Sign in required")
+    request.state.workspace = context
+    return context
+
+
+WorkspaceDep = Annotated[WorkspaceContext, Depends(require_workspace)]
+
+
+# -- §17.7 hook implementations ----------------------------------------------
+
+
+class SessionAuthProvider:
+    def routers(self) -> list[APIRouter]:
+        return [auth_router]
+
+    async def authenticate(self, request: Request) -> WorkspaceContext | None:
+        return await session_context(request)
+
+
+class SessionWorkspaceResolver:
+    async def resolve(self, request: Request) -> WorkspaceContext:
+        return await require_workspace(request)
+
+
+# -- routes -------------------------------------------------------------------
+
+
+class RegisterBody(BaseModel):
+    name: str
+    email: str
+    password: str
+
+
+class LoginBody(BaseModel):
+    email: str
+    password: str
+
+
+class MeOut(BaseModel):
+    id: str
+    email: str
+    name: str
+    workspace_id: str
+    role: str
+
+
+auth_router = APIRouter(prefix="/api/auth")
+# Everything on this router runs inside a resolved workspace context.
+studio_router = APIRouter(prefix="/api", dependencies=[Depends(require_workspace)])
+
+
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+@auth_router.post("/register", status_code=201)
+async def register(body: RegisterBody, request: Request, response: Response) -> MeOut:
+    deps = _auth_deps(request)
+    _validate_password(body.password)
+    password_hash = _HASHER.hash(body.password)
+    workspace_id = str(uuid7())
+    slug = f"ws-{secrets.token_hex(6)}"
+    try:
+        async with deps.db.begin() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "INSERT INTO users (email, password_hash, display_name) "
+                        "VALUES (:email, :hash, :name) RETURNING id, token_version"
+                    ),
+                    {"email": body.email, "hash": password_hash, "name": body.name},
+                )
+            ).one()
+            await conn.execute(
+                text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :name, :slug)"),
+                {"id": workspace_id, "name": f"{body.name}'s workspace", "slug": slug},
+            )
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            await conn.execute(
+                text(
+                    "INSERT INTO workspace_memberships (workspace_id, user_id, role) "
+                    "VALUES (:ws, :user, 'owner')"
+                ),
+                {"ws": workspace_id, "user": str(row.id)},
+            )
+    except IntegrityError as error:
+        raise ApiError(409, "conflict", "An account with this email already exists") from error
+    token = _mint_session(
+        deps, user_id=str(row.id), ws=workspace_id, role="owner", tv=row.token_version
+    )
+    _set_session_cookie(response, deps, token)
+    return MeOut(
+        id=str(row.id),
+        email=body.email,
+        name=body.name,
+        workspace_id=workspace_id,
+        role="owner",
+    )
+
+
+@auth_router.post("/login")
+async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
+    deps = _auth_deps(request)
+    ip = _client_ip(request)
+    if deps.throttle.throttled(body.email, ip):
+        raise ApiError(429, "rate_limited", "Too many failed attempts — try again later")
+
+    async with deps.db.connect() as conn:
+        user = (
+            await conn.execute(
+                text(
+                    "SELECT id, email, password_hash, display_name, token_version "
+                    "FROM users WHERE email = :email"
+                ),
+                {"email": body.email},
+            )
+        ).one_or_none()
+
+    # Unknown email and wrong password take the same code path: one Argon2id
+    # verification, identical error body (SEC-A2 enumeration resistance).
+    stored_hash = user.password_hash if user is not None and user.password_hash else _DUMMY_HASH
+    if not _verify_password(stored_hash, body.password) or user is None:
+        deps.throttle.record_failure(body.email, ip)
+        raise ApiError(*_INVALID_CREDENTIALS)
+
+    async with deps.db.begin() as conn:
+        if _HASHER.check_needs_rehash(user.password_hash):  # SEC-A1 parameter upgrade
+            await conn.execute(
+                text("UPDATE users SET password_hash = :hash WHERE id = :id"),
+                {"hash": _HASHER.hash(body.password), "id": str(user.id)},
+            )
+        await conn.execute(
+            text("SELECT set_config('app.user_id', :user, true)"), {"user": str(user.id)}
+        )
+        membership = (
+            await conn.execute(
+                text(
+                    "SELECT workspace_id, role FROM workspace_memberships "
+                    "WHERE user_id = :user ORDER BY created_at LIMIT 1"
+                ),
+                {"user": str(user.id)},
+            )
+        ).one_or_none()
+    if membership is None:
+        raise ApiError(403, "forbidden", "This account has no workspace")
+
+    deps.throttle.clear(body.email, ip)
+    token = _mint_session(
+        deps,
+        user_id=str(user.id),
+        ws=str(membership.workspace_id),
+        role=str(membership.role),
+        tv=user.token_version,
+    )
+    _set_session_cookie(response, deps, token)
+    return MeOut(
+        id=str(user.id),
+        email=str(user.email),
+        name=str(user.display_name or ""),
+        workspace_id=str(membership.workspace_id),
+        role=str(membership.role),
+    )
+
+
+@auth_router.post("/logout", status_code=204)
+async def logout(response: Response) -> Response:
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    response.status_code = 204
+    return response
+
+
+@auth_router.get("/me")
+async def me(request: Request, context: WorkspaceDep) -> MeOut:
+    deps = _auth_deps(request)
+    user_id = context.principal.removeprefix("user:")
+    async with deps.db.connect() as conn:
+        row = (
+            await conn.execute(
+                text("SELECT email, display_name FROM users WHERE id = :id"), {"id": user_id}
+            )
+        ).one()
+    return MeOut(
+        id=user_id,
+        email=str(row.email),
+        name=str(row.display_name or ""),
+        workspace_id=context.workspace_id,
+        role=context.role or "",
+    )
+
+
+@studio_router.get("/node-types")
+async def node_types(request: Request) -> dict[str, Any]:
+    """Manifest catalog for the editor (palette, port handles, param panel)."""
+    registry = getattr(request.app.state, "registry", None)
+    if registry is None:
+        raise ApiError(500, "internal", "plugin registry is not initialized")
+    items = [impl.manifest.model_dump(mode="json") for _, impl in sorted(registry.nodes().items())]
+    return {"items": items}

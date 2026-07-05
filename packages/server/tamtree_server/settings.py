@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     )
     env: str = Field(default="dev", validation_alias="TAMTREE_ENV")
     log_level: str = Field(default="info", validation_alias="TAMTREE_LOG_LEVEL")
+    jwt_secret: str = Field(default="", validation_alias="TAMTREE_JWT_SECRET")
+    public_url: str = Field(default="http://localhost:5173", validation_alias="TAMTREE_PUBLIC_URL")
     temporal_address: str = Field(
         default="localhost:7233", validation_alias="TAMTREE_TEMPORAL_ADDRESS"
     )

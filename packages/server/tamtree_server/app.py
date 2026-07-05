@@ -1,22 +1,37 @@
-"""FastAPI application: /api/health (P0.7) + the §11 /v1 surface (P1.8).
+"""FastAPI application: /api/health (P0.7), the §11 /v1 surface (P1.8), and
+the session-authenticated /api studio surface (P2.2, SEC-A1…A4).
 
 Boot: plugin discovery fails fast (a refused plugin must stop the boot,
-§17.8); the default-workspace bootstrap and the Temporal connection are
-best-effort in dev so the API can start before `make infra` — P2.2 auth
-makes a reachable DB mandatory. Tests inject `V1Deps` directly and skip
-the lifespan wiring entirely.
+§17.8); the session auth hooks replace the OSS defaults (last registration
+wins, §17.7); the default-workspace bootstrap and the Temporal connection
+are best-effort in dev so the API can start before `make infra`. Tests
+inject `V1Deps` / `AuthDeps` directly and skip the lifespan wiring.
+
+SEC-A4: state-changing `/api/*` requests must carry `X-Tamtree-Client:
+studio` (presence forces a CORS preflight; SameSite=Lax + the locked CORS
+origin do the rest); CORS allows only the `TAMTREE_PUBLIC_URL` origin.
+`/v1` is header-auth-only and never reads cookies.
 """
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.cors import CORSMiddleware
 from tamtree_sdk import PluginRegistry
 
+from tamtree_server.auth import (
+    AuthDeps,
+    SessionAuthProvider,
+    SessionWorkspaceResolver,
+    auth_router,
+    resolve_jwt_secret,
+    studio_router,
+)
 from tamtree_server.db import create_engine, ensure_default_workspace
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, V1Deps
@@ -33,16 +48,29 @@ _STATUS_CODES = {
     429: "rate_limited",
 }
 
+_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+CSRF_HEADER = "X-Tamtree-Client"
+CSRF_VALUE = "studio"
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = Settings()
     registry = PluginRegistry()
     registry.discover()
+    # Session auth replaces the OSS default hooks (P2.2, §17.7).
+    registry.register_hook("auth_provider", SessionAuthProvider())
+    registry.register_hook("workspace_resolver", SessionWorkspaceResolver())
     app.state.registry = registry
     app.state.settings = settings
 
     engine = create_engine(settings.database_url)
+    if getattr(app.state, "auth", None) is None:
+        app.state.auth = AuthDeps(
+            db=engine,
+            jwt_secret=resolve_jwt_secret(settings),
+            secure_cookies=settings.env == "prod",
+        )
     try:
         workspace_id = await ensure_default_workspace(engine)
     except Exception as exc:  # DB may not be up yet in dev
@@ -72,15 +100,48 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await engine.dispose()
 
 
-def create_app(deps: V1Deps | None = None) -> FastAPI:
+def create_app(
+    deps: V1Deps | None = None,
+    auth: AuthDeps | None = None,
+    *,
+    cors_origin: str | None = None,
+) -> FastAPI:
     app = FastAPI(title="Tamtree", lifespan=lifespan)
     app.state.v1 = deps
+    app.state.auth = auth
+    if deps is not None:
+        app.state.registry = deps.registry
 
     @app.get("/api/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
     app.include_router(v1_router)
+    app.include_router(auth_router)
+    app.include_router(studio_router)
+
+    @app.middleware("http")
+    async def csrf_guard(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        """SEC-A4: mutations on /api require the studio client header."""
+        if (
+            request.url.path.startswith("/api")
+            and request.method in _MUTATING_METHODS
+            and request.headers.get(CSRF_HEADER) != CSRF_VALUE
+        ):
+            return ApiError(
+                403, "forbidden", f"missing {CSRF_HEADER}: {CSRF_VALUE} header"
+            ).response()
+        return await call_next(request)
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[cors_origin or Settings().public_url],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
     @app.exception_handler(ApiError)
     async def api_error_handler(request: Request, exc: ApiError) -> JSONResponse:

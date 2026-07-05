@@ -1,0 +1,251 @@
+# Tamtree Roadmap & Progress Tracker
+
+> **This file is the single source of truth for implementation progress.**
+> Behavior is specified in [UNIFIED-ARCHITECTURE.md](UNIFIED-ARCHITECTURE.md) (referenced below as **§N** / **WSn**); this file owns *sequencing and acceptance*. If they conflict: this file wins on order, the architecture doc wins on behavior.
+>
+> **Executor protocol** (full version in §19 of the architecture doc):
+> - Per task: read its **Build/Accept** lines + referenced sections → write tests with the code → run all gates → tick the checkbox **in the same commit** → message `type(scope): Px.y summary`.
+> - Gates: `uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest` (+ `pnpm lint && pnpm typecheck && pnpm test && pnpm build` when JS is touched).
+> - `main` is always green. Accept lines are the *minimum* test set, not the ceiling.
+> - When the spec is silent: contracts §17 → nearest existing pattern → simplest implementation, recorded under **Deviations** in Session notes. Genuinely blocked on a product decision → stop and ask.
+> - Prohibitions (§19.4): no telemetry, no n8n code/packages, no copyleft deps, no payloads through Temporal history, no table without `workspace_id`+RLS (except `users`), no `packages/`→`ee/` imports, no core import of a concrete extension class (registry lookups only, §20), no secret material in template packages.
+> - **To resume work** (human or AI): read this file → run the gates to confirm green → start the first unchecked task. Update **Session notes** (bottom) at every stopping point.
+
+## P0 — Scaffold & contracts
+
+*Exit: CI green on all packages; dev `docker compose up` boots Postgres+Redis+Temporal.*
+
+- [x] P0.1 Fresh repo bootstrap (D8) → §12
+  - Build: `git init` new repo `tamtree/`; copy UNIFIED-ARCHITECTURE.md → `docs/architecture.md` and this file → `ROADMAP.md`; `LICENSE` (Apache-2.0), `ee/LICENSE` placeholder (commercial, pending legal), README, `.gitignore`, directory skeleton per §12
+  - Accept: first commit contains docs + licenses + layout; nothing from the planning repo's history
+- [ ] P0.2 Name availability checks for "Tamtree" (trademark, domain, PyPI, npm, GitHub — D11 pre-release gate) recorded in README
+- [ ] P0.3 Workspaces & toolchain → §5, §12
+  - Build: `uv` workspace — root `pyproject.toml` + 8 packages (engine, server, ai, guardrails, evals, nodes, sdk, runner) with ruff / mypy `--strict` / pytest config; `pnpm` workspace — frontend (Vite+React) + widget (Vite lib) stubs with eslint/tsc/vitest; resolve + record dependency versions (§5 version policy) in Session notes
+  - Accept: `uv run pytest` and `pnpm test` green on stubs; mypy strict clean; lockfiles committed
+- [ ] P0.4 Core contracts in `packages/sdk` → §17 (implement **exactly**)
+  - Build: `Item`/`BinaryRef` (§17.1), `NodeManifest`/`PortSpec`/`ParamField` (§17.2), `ExecutionContext`+`Node` protocols (§17.3), `RunEvent` discriminated union (§17.4), `VectorStoreAdapter` + RRF-fallback base class (§17.5), `ToolRuntime`/`ToolSpec`/`ToolLimits` (§17.6), hook interfaces (§17.7), extension-family protocols (§17.8) — `GuardrailDetector`/`DetectorVerdict`, `EvalJudge`/`JudgeScore`, `MemoryStore`/`MemoryRecord`, `KnowledgeSource`/`SourceDocument`, `SkillSource`/`SkillDocument`, `CredentialProvider`, `IdempotencyStore`; per-Protocol contract-test base classes in `packages/sdk/tests/contracts/` (§20.5)
+  - Accept: unit tests per contract — validation, RunEvent JSON round-trip through the discriminator, RRF fusion math (k=60), manifest schema rejects bad port/param configs; every §17.8 Protocol's contract-test base passes against a dummy implementation
+- [ ] P0.5 Multi-tenancy baseline → §7, §10.3
+  - Build: migration 0001 — `workspaces`, `users`, `workspace_memberships`, `workspace_keys`; RLS template applied (`ENABLE`+`FORCE`, `tenant_isolation` policy); `tamtree_app` DB role (non-owner, NOBYPASSRLS); session listener issuing `SET LOCAL app.workspace_id`; default-workspace bootstrap on first start
+  - Accept: RLS smoke test — two workspaces, cross-workspace SELECT/UPDATE returns 0 rows even as `tamtree_app`; missing `app.workspace_id` ⇒ 0 rows (not error)
+- [ ] P0.6 Plugin registry + `ee/` seam (D10) → §17.8, §8, §20.2
+  - Build: `PluginRegistry` in `packages/sdk` — discovers all §17.8 entry-point groups, validates `tamtree-plugin.toml` manifests (**contract-semver mismatch ⇒ refused at boot with a clear error**), enforces declared capabilities (`network`/`secrets`/`filesystem` — undeclared use refused), typed lookups (`registry.guardrails()` …); OSS default impls of `AuthProvider`/`WorkspaceResolver`/`EntitlementGate`/`AuditSink` registered via `tamtree.plugins` (last registration wins); **full §20.2 import-linter rule set** — dependency direction, `packages/* ↛ ee`, `deepagents`/`langchain` only inside `packages/ai`, engine/ai reach extension families only through the sdk registry (never a concrete class), sdk imports no other Tamtree package
+  - Accept: test plugin overrides `EntitlementGate` via entry point; manifest tests — semver-mismatched and undeclared-capability plugins are refused at boot; each §20.2 rule demonstrably fires on a deliberate violation (scratch branch, then removed)
+- [ ] P0.7 Dev Compose + product-loop scaffolding (D15) → §18.1, WS8 *Local development shapes*
+  - Build: `deploy/docker/docker-compose.dev.yml` — Postgres 16+pgvector, Redis 7, `temporalio/auto-setup` (own DB on the shared PG instance), MailPit; `.env.example` covering every §18.1 variable; `Makefile` with `bootstrap` (`uv sync` + `pnpm install` + `tamtree db upgrade`; grows `tamtree seed --dev` at P2.9) and `dev` (api `--reload` + worker roles under a file-watcher + Vite dev server proxying `/api`) targets; `CONTRIBUTING.md` stub documenting the loop + gates
+  - Accept: `docker compose up` → all healthchecks pass; Temporal UI reachable; namespaces `tamtree-runs`/`tamtree-system` registered; from a clean checkout `make bootstrap && make dev` serves a stub `GET /api/health` 200 from source and picks up a source edit without manual restart
+- [ ] P0.8 CI skeleton → §18.3, §13, §20.1
+  - Build: GitHub Actions — gates matrix (per package), coverage gates (§13), license audit (`pip-licenses` + JS checker vs §18.3 allowlist), `ee/` commercial-header check, n8n-package grep; **`tamtree-kernel-smoke` job scaffold** (§20.1: boot API + worker with zero plugins, run `Set → Wait → Set`, assert success — lands expected-fail until the engine exists, flips to release-blocking at P1.9)
+  - Accept: CI green on the repo; audit demonstrably fails on an injected GPL dep and an injected core→ee import (verified in a scratch branch, then removed)
+- [ ] P0.9 P0 exit verified (all above green in CI from a clean checkout)
+
+## P1 — Durable execution core (WS1)
+
+*Exit: a flow JSON executes via CLI/API; Temporal replay/determinism tests pass.*
+
+- [ ] P1.1 Core schema migration 0002 → §10.2
+  - Build: `flows`, `flow_versions`, `triggers`, `conversations`, `runs`, `run_steps`, `credentials`, `api_keys`, `model_profiles`, `model_pricing`, `webhooks`, `tags`, `folders`, `projects` — enums, indexes, RLS on every table
+  - Accept: upgrade/downgrade round-trip; introspection test asserts every new table has `workspace_id` + FORCE RLS; `UNIQUE(workspace_id, idempotency_key)` on runs
+- [ ] P1.2 Graph model → WS1
+  - Build: parse/validate flow `definition` JSONB (nodes[], connections[]), port-type compatibility, cycle detection, stored deterministic `execution_order`, branch-reachability (`plan.should_run` input data)
+  - Accept: fixture suite of valid/invalid graphs; order is stable across repeated parses; helpful validation errors (node id + reason)
+- [ ] P1.3 Temporal bootstrap → §6.5, §18.2
+  - Build: `tamtree worker` CLI (namespaces, queues `tq-default|heavy|io`), Pydantic payload converter, `temporalio.testing.WorkflowEnvironment` wiring for tests; **`RuntimeContext` DI at the activity boundary** (§6.5) — registry lookups + object store + settings constructed once at worker boot, injected into class-based activities; activities resolve every extension-family implementation only via `RuntimeContext.registry`
+  - Accept: hello-world workflow runs against dev Compose; time-skipping test harness works in CI without Docker; an activity resolves a dummy extension through the registry with no concrete import (lint-enforced per P0.6)
+- [ ] P1.4 Expression evaluator → §6.7 (implement **exactly**)
+  - Build: `engine/expressions/` — `{{ }}` tokenizer + interpolation, `ast.parse(mode="eval")` allowlist walker, wrapper objects for `$json $binary $item $node $now $today $env $workflow $execution $params`
+  - Accept: escape suite (dunders, import, lambda, comprehension, walrus, builtins reach-through, unknown names → `ExpressionError`); whole-string type preservation; missing keys → `None`; whitelist functions/methods exactly per §6.7
+- [ ] P1.5 `PipelineWorkflow` + activities → §6.3, §6.5, §6.6
+  - Build: workflow per pseudocode (branch pruning, `on_error` matrix, Wait = `workflow.sleep`, crew-as-node stub raising `NotImplemented` until P4.9); activities `load_execution_plan`, `run_node`, `emit_output`, `finalize_run` with §6.5 timeout/retry defaults; **refs-not-payloads** (`StepResult` only through history)
+  - Accept: replay test (no nondeterminism error on re-execution of recorded history); error-path matrix (stop/continue/error_output × retry_on_fail); Wait node advances via time-skipping; a >2 MB item payload flows through refs without workflow failure
+- [ ] P1.6 Run persistence + events → §6.2, §6.10, §17.4
+  - Build: `runs`/`run_steps` lifecycle (worker = single status writer), Redis pub/sub publisher with per-run monotonic `seq`, replay buffer (512 events / 900 s TTL)
+  - Accept: status transition tests reject illegal jumps; `Last-Event-ID` replay returns exactly the missed events then live
+- [ ] P1.7 Utility nodes → WS2, §6.6
+  - Build: Set/Edit Fields, If, Switch, Merge, Filter, Code (via `SubprocessToolRuntime` v0: stdin/stdout JSON, CPU/mem/time limits, no network), HTTP Request, NoOp, Manual Trigger, Wait
+  - Accept: per-node tests incl. port routing (If/Switch prune untaken branches); Code node kills on timeout and blocks network by default
+- [ ] P1.8 Minimal REST + CLI → §11
+  - Build: CRUD flows, `POST /v1/flows/{id}/run` (sync ≤ `sync_timeout_ms` → else 202; `Idempotency-Key` honored), executions list/detail; error envelope + cursor pagination per §11.1; `tamtree run <flow.json>`, `tamtree db upgrade`
+  - Accept: TestClient suite incl. idempotent-replay returns the original run; `/v1/openapi.json` snapshot committed
+- [ ] P1.9 P1 exit: golden-file corpus (≥5 flows in `examples/`, `UPDATE_GOLDENS=1` regen) + hypothesis DAG properties (terminates, no item loss/dup, topological order) + Temporal replay/patching/idempotent-retry tests all green; **`tamtree-kernel-smoke` (P0.8) green and flipped to release-blocking** (§20.1)
+
+## P2 — Editor MVP (WS5)
+
+*Exit: Playwright builds → runs → inspects a flow entirely in the browser.*
+
+- [ ] P2.1 App shell → WS5 route map
+  - Build: React Router routes per WS5, TanStack Query client, Tailwind + shadcn/ui, login/register pages
+- [ ] P2.2 Auth backend → §11.1, §7
+  - Build: email/password (argon2 or scrypt), `tamtree_session` JWT cookie (24 h, claims `{sub, ws, role}`, HttpOnly+SameSite), `WorkspaceResolver` middleware on every route, `/api/node-types` manifest endpoint
+  - Accept: 401/403 matrix; cookie flags asserted; every `/api` handler runs inside workspace context (middleware test)
+- [ ] P2.3 Canvas: React Flow — add/remove/connect nodes, typed multi-port handles generated from manifests (§17.2 port types), invalid connections rejected, run-status rings
+- [ ] P2.4 Node palette (searchable, grouped by manifest category)
+- [ ] P2.5 Param panel → §17.2
+  - Build: renderer for every `ParamField.type`, `display_options` show/hide, `load_options_method` dropdowns, expression editor stub (syntax highlight + upstream-node name hints)
+  - Accept: snapshot test per field type; displayOptions toggle test
+- [ ] P2.6 Run from editor → §6.2
+  - Build: draft test-run (definition snapshotted into run input_ref), live SSE node events on canvas, per-node output drawer
+- [ ] P2.7 Executions list + detail (per-node status, durations, I/O from `run_steps`)
+- [ ] P2.8 Vitest units (graph↔flow conversion, param panel, auth gate) + Playwright journey spec (build → run → inspect)
+- [ ] P2.9 `tamtree seed --dev` + product loop end-to-end (D15) → §18.2, WS8 *Local development shapes*
+  - Build: idempotent seed verb — dev workspace + user (credentials printed to stdout), FakeModel model profile (§13) + optional Ollama profile, `examples/` corpus installed (WS9 gallery populated); wired into `make bootstrap` (P0.7); Playwright fixtures consume the same seed — one fixture path, not two; refused under `TAMTREE_ENV=prod` (SEC-A3 boot-refusal pattern)
+  - Accept: running seed twice creates no duplicates; login with the printed credentials shows the populated gallery; the P2.8 journey passes against a seeded from-source `make dev` stack; seed exits non-zero under `TAMTREE_ENV=prod`
+- [ ] P2.10 P2 exit verified (journey green against dev Compose)
+
+## P3 — Triggers (WS1)
+
+*Exit: webhook + Temporal-Schedule cron fire on the Compose stack; recovery test passes.*
+
+- [ ] P3.1 Activation lifecycle: activate/deactivate on published flows registers/deregisters webhooks + Schedules; editor Active toggle; draft flows cannot activate
+- [ ] P3.2 Webhook role → §18.2
+  - Build: webhook-trigger node, path registry (UNIQUE per workspace), public `POST /webhook/{path}`, respond modes `immediately` (202 + poll URL) | `when_finished` (terminal node output), inbound auth headers stripped from trigger items
+  - Accept: round-trip tests both modes; unknown path → 404 envelope
+- [ ] P3.3 Cron triggers = Temporal **Schedules**: create/pause/delete tied to `triggers.temporal_schedule_id`; overlap policy = skip
+  - Accept: schedule fires in time-skipping env; disable stops firing; deleting the flow removes the Schedule
+- [ ] P3.4 Partial execution + pinned data: pinned upstream outputs stored on the draft, injected as pre-completed `StepResult`s; "run from node X" in API + editor
+- [ ] P3.5 Crash recovery: integration test kills the worker mid-pipeline → Temporal replays; completed activities not re-executed; side-effecting node with idempotency key fires exactly once
+- [ ] P3.9 P3 exit verified
+
+## P4 — AI core (WS3, §6.4, §6.8, §6.9)
+
+*Exit: a crew with tools + skills + persona streams in editor chat on an API model AND Ollama; HiL interrupt→resume works.*
+
+- [ ] P4.1 Model layer: `model_profiles` + `model_pricing` (seeded) + LiteLLM Router built from DB; models UI (add key/local endpoint, test connection); thin wrapper `packages/ai/providers.py` incl. the `BaseChatModel` adapter over the Router (§5.1 — the harness's only model entry point)
+  - Accept: FakeModel fixture (§13) lands here (drop-in behind the adapter); pricing math tokens→USD unit tests
+- [ ] P4.2 AI nodes: LLM Chat (streaming `TokenEvent`s), Embed, Classify/Extract (JSON-schema structured output, schema-validation retry ×1)
+- [ ] P4.3 `CrewWorkflow` + `run_crew_segment` → §6.4 + §5.1 adoption matrix (implement pseudocode **exactly**)
+  - Build: deepagents harness composed in `packages/ai/harness.py` per §5.1 — todo-list middleware, filesystem middleware over a custom `ObjectStoreBackend`, summarization middleware (ContextBudgeter config), subagent middleware with crew members as **named** subagents (= `delegate_to_agent`), HiL middleware; tools via `ToolRuntime` shims with keys `run_id:turn:tool_call_id`; `PostgresSaver` `thread_id=conversation_id`; segment returns on final answer / interrupt / turn budget (`segment_max_turns` default 10)
+  - Accept: FakeModel call-count test proves a retried segment resumes from the last checkpoint and does **not** re-invoke completed LLM calls; Continue-As-New at 40 turns (time-skipping); member delegation trace recorded in `run_steps`; import-linter proves nothing outside `packages/ai` imports `deepagents`/`langchain`
+- [ ] P4.4 Conversation routing → §6.9 (implement algorithm **exactly**)
+  - Accept: race tests — two concurrent messages (row lock serializes), message-vs-completion (stale pointer falls through to new workflow); `finalize_conversation` clears the pointer
+- [ ] P4.5 HiL: `interrupt()` + Signal park/resume; `kind: input|approval`; approval gate before side-effecting tools; `human_input_timeout` policy
+  - Accept: parked workflow holds no activity (time-skipping assertion); resume continues at the exact interrupt node; approved tool executes once (idempotency)
+- [ ] P4.6 Event adapter + chat panel: LangGraph stream → `RunEvent`s (§17.4) → SSE; chat UI bubbles per the WS5 event table (token/think/act/observe/awaiting_human/human_message/guardrail badge/usage), input enabled only on `awaiting_human`
+- [ ] P4.7 Prompt assembly → WS3 order ①–⑧ incl. fixed harness-injected sections (byte-identical determinism test); personas CRUD+UI; policies compile to preamble; `ContextBudgeter` (crews: config for the harness summarization middleware; single-call agent nodes: rolling summary via cheap profile); prompt-cache prefix markers
+- [ ] P4.8 Skills (D6) → WS3
+  - Build: `skills`/`skill_versions` model, SKILL.md format (frontmatter `name`,`description` + body), attach with pinned `skill_version_id`, composition at position ④, Skills UI screen; skills arrive via `SkillSource` implementations (§17.8) — v1 ships `inline` here, `git` lands with P9.6, community sources via `tamtree.skill_sources`; **all sources land in quarantine** (a source cannot bypass it); **interim synchronous scan** (secret patterns + entropy + size) setting `clean|quarantined` — full async scan lands P7.8; quarantined skills cannot attach
+  - Accept: composition-order test incl. skills; quarantined-attach rejected with 409; pending state blocks attach
+- [ ] P4.9 Cost + nesting: token/cost per step → `usage_ledger`; budgets + kill-switch (new runs → 402 `budget_exceeded`, in-flight cancelled at next step boundary); crew-as-node + pipeline-as-tool as child workflows (cost rolls up to the parent run)
+- [ ] P4.10 P4 exit verified (full FakeModel CI suite; nightly live smoke on one API model + Ollama configured)
+
+## P5 — Connectors & MCP (WS2)
+
+*Exit: contract tests green; OAuth2 works in UI; an external MCP server is consumed as a tool.*
+
+- [ ] P5.1 Connector SDK: declarative `HttpOperationSpec` → generic executor ({param}/{credential.field} templates, auth injection, pagination hints, per-item execution §6.6) + programmatic `Node` base; `_abstract` marker for base manifests
+- [ ] P5.2 Credential store → §7 secrets
+  - Build: envelope encryption (root key → `workspace_keys` DEK, AES-256-GCM) implemented as the default `CredentialProvider` (§17.8 `EnvelopeEncryptionProvider`, registered via `tamtree.credential_providers` — Vault/External Secrets slot in post-v1), write-only API (redacted listing), engine resolver into `ctx.credential()`, credential-type registry, test-connection endpoint
+  - Accept: encrypt/decrypt round-trip; DEK rotation (old rows still decrypt via versioned DEK); redaction suite — secrets never in logs, run data, or API responses
+- [ ] P5.3 OAuth2 framework: authorize/callback (`/api/oauth/callback/{credential_id}`, `state` CSRF), auto-refresh, mock-IdP tests, editor flow
+- [ ] P5.4 `NodeTestKit`: in-process transport, request recording, cassette assertions, `FakeContext` — a connector contract test ≤ ~10 lines
+- [ ] P5.5 MCP both directions: client (register external server URL → its tools appear in the agent tool picker, called via `McpHttpToolRuntime`) + server (`GET /v1/mcp` exposing published flows as MCP tools)
+  - Accept: round-trip against a local MCP fixture server in both directions
+- [ ] P5.6 Launch connectors (declarative where possible, each with cassette tests): Slack, GitHub, Gmail/SMTP, Google Sheets, Postgres, S3, Telegram, Notion
+- [ ] P5.7 Community nodes: `tamtree.nodes` entry-point loading + admin list/enable UI
+- [ ] P5.9 P5 exit verified
+
+## P6 — Knowledge & memory (WS3)
+
+*Exit: retrieval-quality + adapter-conformance + tenant-leakage suites green; memory persists across sessions.*
+
+- [ ] P6.1 Knowledge bases: CRUD + `KbIngestWorkflow` (tamtree-system) — fetch via `KnowledgeSource` implementations (§17.8; v1 ships `upload` + `url`, community sources via `tamtree.knowledge_sources`) → parse (txt/md/PDF via pypdf) → chunk (~800 tokens, 15 % overlap, per-KB config) → embed (per-KB profile) → adapter upsert; reindex on embedding-model change; ingestion status UI
+- [ ] P6.2 pgvector adapter: HNSW dense + tsvector keyword + RRF (k=60) fused in SQL; managed `knowledge.search(kb, query, k)` tool through the normal `ToolRuntime` path; retrieved chunk ids captured per step (feeds P7.1 groundedness)
+- [ ] P6.3 Chroma/Qdrant/OpenSearch adapters + capability flags, all registered via `tamtree.vector_stores` entry points (§17.8); **conformance suite** (testcontainers) run against all four — identical upsert/search/delete/filter/hybrid semantics + tenant-leakage tests (workspace A can never retrieve workspace B chunks)
+- [ ] P6.4 `end_users` identity + merge endpoint (re-point FKs, concatenate history); per-end-user memory: post-conversation extraction (cheap profile) → `agent_memories(scope=user)` + vector recall block ⑤
+- [ ] P6.5 Long-term memory: managed `memory.read`/`memory.write` tools against the `MemoryStore` protocol (§17.8; v1 default: pgvector `agent_memories`, community stores via `tamtree.memory_stores`); `memory_mode=long_term`; `/api/memories` inspect/edit/delete
+- [ ] P6.6 Routing & cascades: workspace routing rules (task tier → profile list), per-node override, cascade escalation on confidence/judge fail
+- [ ] P6.7 Retriever configuration surface (mode hybrid/dense/keyword, top-k, threshold, metadata filters) + labeled-corpus retrieval-quality test (RRF ≥ dense-only and ≥ FTS-only on recall@k)
+- [ ] P6.8 GDPR erase → §7, §10.3, §11.2
+  - Build: `POST /api/privacy/erase` — purge a subject across runs/`run_steps` + object-store payloads, LangGraph thread store, `agent_memories` (via `MemoryStore.erase`), KB chunks, `end_users`, feedback
+  - Accept: seed a subject across every store → erase → zero rows/objects remain for the subject; other subjects untouched
+- [ ] P6.9 P6 exit verified
+
+## P7 — Trust layer (WS4)
+
+*Exit: adversarial guardrail suite green; failing eval blocks publish; drift alert fires on score drop.*
+
+- [ ] P7.1 `packages/guardrails` → WS4 detector table (implement **exactly**)
+  - Build: pii regex pack, injection heuristics, moderation via `guardrail_model_profile`, schema validation, groundedness (vs P6.2 captured chunks), `policy_compliance` (LLM-judge of output vs workspace policy docs — runs only when policies exist; mandatory ⇒ `block`, advisory ⇒ `allow`+event), size/format; every detector implements `GuardrailDetector` (§17.8) and loads via `tamtree.guardrails` — **the kernel ships zero detectors; the built-in pack registers as a first-party plugin**; actions `allow|redact|block|regenerate|escalate_to_human`; wired into `run_agent_step` directly + the crew harness as model-call-wrapping middleware (§5.1 — every LLM call); `guardrail_events` + `GuardrailEvent` SSE
+  - Accept: adversarial suite (injection blocked, PII redacted in+out, ungrounded flagged, schema regenerate-once-then-block, escalation parks the run); local-detector latency ≤ 50 ms test; detector error → fail-open + warning event (and configurable fail-closed)
+- [ ] P7.2 Governance policies (D12) → WS3
+  - Build: versioned policy documents (org/personal mission, vision, values, rules, instructions — markdown) with **`enforcement: advisory | mandatory`**; each compiles to preamble slot ① **and** hard guardrail rules; **mandatory**: auto-attach to every workspace agent (no per-agent opt-out), compiled rules cannot be disabled below workspace level, owner/admin-only create/edit/detach/downgrade (every change audit-logged), auto-attach to imported templates (P9.4); **advisory**: preamble + `policy_compliance` warning events, never blocks; Policies/Guardrails UI (workspace defaults, agent/flow overrides, applied-policies view in the agent editor)
+  - Accept: policy-enforcement suite (§13) — editor role cannot detach/downgrade a mandatory policy (403 + audit row); a mandatory guardrail rule cannot be disabled per-agent/flow; advisory violation logs an event without blocking
+- [ ] P7.3 `packages/evals`: assertion catalog per WS4 (all 12 types), judge via profile with rubric + threshold, case seeding from real runs; judges implement `EvalJudge` (§17.8) and load via `tamtree.eval_judges` (built-in LLM-as-judge is the default; kernel ships zero judges)
+- [ ] P7.4 `EvalRunWorkflow` (tamtree-system): fan-out cases as child runs in simulate mode (`ToolRuntime` mock mode returns fixtures/schema-valid fakes — never real side effects); editor "Preview run" uses the same mode
+- [ ] P7.5 Promotion gates: `POST /api/flows/{id}/publish` blocked unless every gate-attached suite ≥ threshold (default 0.9); score stored on `flow_versions.eval_score`; UI shows gate result; **workspaces with mandatory policies get a policy-compliance suite auto-attached to every gate** — a violating flow version cannot publish (test)
+- [ ] P7.6 Online quality: `POST /v1/runs/{id}/feedback` → `feedback` + auto-seeded `eval_cases(source=feedback)`; `OnlineEvalWorkflow` (Schedule) samples N % of prod runs → `online_eval_samples` → `quality_rollups`; drift alert on 7-day rolling drop
+- [ ] P7.7 Trace-to-fix: from any run step — "add as eval case" + "propose instruction edit" → `change_proposals`, applied only via publish+gate
+- [ ] P7.8 `SkillScanWorkflow` (upgrades P4.8 interim scan): async scan in tamtree-system (secret/entropy + injection heuristics reusing P7.1 detectors + size), re-scan on edit **and** on policy change, quarantine flip detaches from agents + audit event
+- [ ] P7.9 P7 exit verified
+
+## P8 — Widgets (WS6)
+
+*Exit: cross-origin Playwright embed streams a chat with memory; bundle < 50 kB gz.*
+
+- [ ] P8.1 Widget runtime: script-tag bootstrap (`data-widget-id`), config fetch, Preact + inline styles (zero external requests beyond the API)
+- [ ] P8.2 Chat widget: bubble/window/fullscreen/inline, SSE streaming with `Last-Event-ID` re-attach, markdown, file upload, CSS-var theming, localStorage visitor ID → `end_users`
+- [ ] P8.3 Form & button widgets (schema from the flow's trigger; optional response display)
+- [ ] P8.4 Widget server side → WS6 security
+  - Build: `widgets` config API; `POST /v1/widgets/{id}/session` (origin allowlist check → `vt_` HMAC JWT, claims `{widget_id, visitor_id, workspace_id}`, TTL 7 d); per-widget rate limits
+  - Accept: disallowed origin → 403; expired/forged token → 401; rate limit → 429
+- [ ] P8.5 Widget builder UI + embed-snippet generator (script/React/iframe variants); config server-side so embeds update without re-pasting
+- [ ] P8.6 CI: bundle-size budget test (< 50 kB gz) + security tests (no secret strings in any widget-served payload)
+- [ ] P8.8 Cross-origin Playwright embed E2E: bare HTML page → open widget → converse (FakeModel) → stream → reload → visitor memory persists
+- [ ] P8.9 P8 exit verified
+
+## P9 — Platform completeness (WS7)
+
+*Exit: authz-matrix + versioning-invariant tests pass.*
+
+- [ ] P9.1 Versioning: publish copies draft → immutable `flow_versions` (through the P7.5 gate), diff view, rollback = republish older version through the gate
+  - Accept: invariants — published rows never mutate; `active_version_id` always points at a `published` row
+- [ ] P9.2 Sub-workflows (Execute Sub-workflow node + trigger, input schema contract) + error workflows (on-failure → invoke flow X with error payload)
+- [ ] P9.3 Projects/folders/tags + RBAC + admin surface: role × endpoint authz matrix (owner/admin/editor/viewer), project-scoped visibility; `/api/workspaces[...members]` provisioning API (§7 control-plane seam) + `/api/keys` management (create/revoke, scopes, per-key limits) + WS5 admin screens (workspace, members, API keys, audit)
+  - Accept: generated matrix test covers every `/api` route × every role; API-key lifecycle test (create → use → revoke → 401)
+- [ ] P9.4 Template packages (D12) → WS7, §17.9
+  - Build: `template.yaml` manifest (name/version/description + `requires`: credential-**type** slots, model-**capability** slots, plugin contracts); export = flow + dependency closure (agents, skills, personas, widgets, KB configs) via `GET /api/flows/{id}/export` + `tamtree template package`; import pipeline — fetch (upload/URL/git repo) → manifest + contract-version validation (fail fast, same behavior as §17.8) → security pass (skills → WS3 quarantine, Code nodes flagged for review, tool egress allowlists surfaced) → **mapping step** (importer binds credential + model slots to their own) → install as **drafts** → activation only through publish + gate; mandatory policies auto-attach on install (P7.2); gallery seeded from `examples/` (each example *is* a valid template package — CI imports them) + import-from-URL/file UI
+  - Accept: §13 template round-trip — export → import → resource-identical; secret scan blocks secret material at export **and** import; imported skills land quarantined; triggers land disabled; unmet plugin requirement fails install with a clear error
+- [ ] P9.5 Insights dashboard (executions/failures/durations/cost/quality from rollups — *no* auto-mining, that's post-v1) + audit log on every config mutation and run trigger + OTel tracing (GenAI semconv — a run is a trace, steps are spans with model/token/cost attrs) + Prometheus metrics endpoint (§5)
+- [ ] P9.6 Git sync: push/pull/diff of flows/agents/policies/skills as K8s-style YAML per the WS7 layout (secrets = `secretRef` names only; pull validates schema/refs/scan status before upsert) + `git` `SkillSource` (§17.8) + `tamtree` CLI (`login pull push diff run` — `template install|package` lands in P9.4, `plugin test` in P9.8)
+- [ ] P9.7 Multi-tenant readiness gate: per-workspace concurrent-run quota (Redis counter, decremented by `finalize_run`), per-key rate limits, budget kill-switch — enforcement tests for all three
+- [ ] P9.8 Plugin author kit → §20.5
+  - Build: `tamtree-plugin-sdk` distributable wheel (re-exported Protocols + manifest schema + contract-test bases — no monorepo checkout needed); `tamtree plugin test [path]` CLI (green/red against the SDK contract tests); worked example `examples/plugins/tamtree-guardrail-example/` (ships in v0.1 as the community template); `TAMTREE_DEV_PLUGINS_DIR` plugin live-dev (§18.1, WS8 *Local development shapes*) — boot editable-installs every plugin in the mounted directory, dev-only
+  - Accept: the example plugin passes `tamtree plugin test`, pip-installs into a scratch instance, and its detector fires in a run; a broken-manifest variant is refused at boot with a clear error; the example plugin mounted via `TAMTREE_DEV_PLUGINS_DIR` loads in a dev Compose instance, and prod boot refuses the variable (test)
+- [ ] P9.9 P9 exit verified
+
+## P10 — Deployment & v0.1 release (WS8)
+
+*Exit: clean-machine Compose test, kind Helm smoke, docs quickstart verified, v0.1.0 tag.*
+
+- [ ] P10.1 Production multi-stage Dockerfile (frontend built into the server image; single image, role via command §18.2)
+- [ ] P10.2 Production Compose + profiles: base (4 containers), `scale`, `local-ai` (Ollama pre-wired), `chroma|qdrant|opensearch`, BYO-external (any bundled service skipped via env per §18.1)
+- [ ] P10.3 Helm chart: role Deployments, official Temporal chart (dedicated PG), KEDA worker scaling on task-queue backlog, external-service switches, existing-secret refs
+- [ ] P10.4 CI deploy jobs: clean-runner Compose smoke (up → healthcheck → scripted API flow run), kind Helm install + same smoke, trivy image scan
+- [ ] P10.5 Load smoke (Locust): 100 concurrent webhook runs + 50 chat sessions — no dropped runs, p95 enqueue→start budget, worker memory stable
+- [ ] P10.6 Docs site: quickstart (Compose), **contributor quickstart** (finalizes the P0.7 `CONTRIBUTING.md`: product loop, gates, plugin live-dev — WS8 *Local development shapes*/D15), node/tool authoring, widget embed, MCP guide, API reference (from OpenAPI), self-host production guide (incl. Temporal dev-vs-prod boundary §15)
+- [ ] P10.7 Release automation: image/chart publish to registry, changelog, `v0.1.0` tag
+- [ ] P10.9 P10 exit verified
+
+---
+
+## Post-v1 backlog (interfaces reserved, not built)
+
+Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/WhatsApp/voice) · human approval inbox (cross-run escalation queue on the `interrupt()`+Signal path) · playground · semantic tool selection / tool RAG · additional crew topologies (swarm/debate/blackboard) · rich/generative UI streaming + run-tree budget guard · canary/shadow rollouts · external secrets providers (Vault/ASM via `tamtree.credential_providers`) · log streaming/audit export (Datadog/SIEM) · Terraform modules · per-end-user OAuth-on-behalf-of · K8s per-tool pod isolation (gVisor) · schema-per-tenant option · hosted plugin/template marketplace & registry (§17.8/§17.9 formats, additive service) · opt-in telemetry (D7 revisit) · `ee/` control plane build-out (billing, SSO/SAML/SCIM, advanced RBAC, audit streaming)
+
+---
+
+## Session notes
+
+> Newest first. 3–5 lines per stopping point: what's in flight, loose ends, exact next action. Record spec deviations under a **Deviations:** line.
+
+**2026-07-04 — Roadmap synced to architecture v1.6 (DX hardening, D15).** Two local development loops are now normative (WS8 *Local development shapes*): the product loop (infra-only dev Compose + `make bootstrap`/`make dev` from source, P0.7) and the builder loop (unchanged D3/WS9/§18.2). Added `tamtree seed --dev` + product-loop E2E (new P2.9; P2 exit renumbered to P2.10), MailPit + `Makefile` + `CONTRIBUTING.md` stub (P0.7), `TAMTREE_DEV_PLUGINS_DIR` plugin live-dev with prod boot-refusal (P9.8), contributor quickstart in the docs site (P10.6). Architecture doc gained §19.5 step 10 (contributor-loop drill).
+Next action: **P0.1** — bootstrap the fresh repo and copy these docs into it.
+
+**2026-07-03 — Roadmap synced to architecture v1.4.** Added the D10 plugin/kernel work (§17.8 protocols + contract-test bases in P0.4, `PluginRegistry` + full §20.2 lint rules in P0.6, kernel-smoke in P0.8/P1.9, `RuntimeContext` DI in P1.3, plugin author kit P9.8), D12 template packages (P9.4 rewritten to the §17.9 spec) and governance policies (`policy_compliance` detector P7.1, mandatory/advisory enforcement P7.2, gate auto-attach P7.5), plugin-ized built-ins (P4.8, P5.2, P6.1, P6.3, P6.5, P7.3), GDPR erase (P6.8), admin surface + API keys (P9.3), OTel/Prometheus (P9.5), CLI additions (P9.4/P9.6/P9.8), and the §16 post-v1 items in the backlog.
+Next action: **P0.1** — bootstrap the fresh repo and copy these docs into it.
+
+**2026-07-03 — Docs hardened for delegated execution.** Architecture doc expanded to v1.1: normative contracts (§17), workflow pseudocode (§6.3–6.4), expression spec (§6.7), conversation-routing algorithm (§6.9), column-level core schema + RLS template (§10), API conventions (§11.1), config reference (§18), executor guide (§19). New decisions: D6 skills in v1 (tasks P4.8/P7.8), D7 no telemetry, D8 fresh dedicated repo (P0.1). This ROADMAP now carries per-task Build/Accept criteria.
+Loose ends: working name still placeholder; `ee/` license text needs legal review; dependency versions to be resolved+recorded at P0.3.
+Next action: **P0.1** — bootstrap the fresh repo and copy these docs into it.
+
+**2026-07-03 — Unified plan adopted.** Enterprise-architect review combined the Flowstack and Conductor plans into [UNIFIED-ARCHITECTURE.md](UNIFIED-ARCHITECTURE.md) (decisions: Python+Temporal, fresh start, Compose-first, open-core `ee/`, multi-tenant provisions in core). Prior Flowstack roadmap archived to [reference/ROADMAP-flowstack.md](reference/ROADMAP-flowstack.md).

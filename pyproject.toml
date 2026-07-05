@@ -46,6 +46,7 @@ dev = [
     "pytest",
     "pytest-asyncio",
     "pytest-cov",
+    "testcontainers>=4.14.2",
 ]
 
 [tool.ruff]
@@ -73,6 +74,10 @@ mypy_path = [
 explicit_package_bases = true
 namespace_packages = true
 exclude = ["packages/frontend/", "packages/widget/", "packages/plugin-sdk/"]
+
+[[tool.mypy.overrides]]
+module = ["testcontainers.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["packages"]

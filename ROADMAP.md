@@ -25,7 +25,7 @@
 - [x] P0.4 Core contracts in `packages/sdk` → §17 (implement **exactly**)
   - Build: `Item`/`BinaryRef` (§17.1), `NodeManifest`/`PortSpec`/`ParamField` (§17.2), `ExecutionContext`+`Node` protocols (§17.3), `RunEvent` discriminated union (§17.4), `VectorStoreAdapter` + RRF-fallback base class (§17.5), `ToolRuntime`/`ToolSpec`/`ToolLimits` (§17.6), hook interfaces (§17.7), extension-family protocols (§17.8) — `GuardrailDetector`/`DetectorVerdict`, `EvalJudge`/`JudgeScore`, `MemoryStore`/`MemoryRecord`, `KnowledgeSource`/`SourceDocument`, `SkillSource`/`SkillDocument`, `CredentialProvider`, `IdempotencyStore`; per-Protocol contract-test base classes in `packages/sdk/tests/contracts/` (§20.5)
   - Accept: unit tests per contract — validation, RunEvent JSON round-trip through the discriminator, RRF fusion math (k=60), manifest schema rejects bad port/param configs; every §17.8 Protocol's contract-test base passes against a dummy implementation
-- [ ] P0.5 Multi-tenancy baseline → §7, §10.3
+- [x] P0.5 Multi-tenancy baseline → §7, §10.3
   - Build: migration 0001 — `workspaces`, `users`, `workspace_memberships`, `workspace_keys`; RLS template applied (`ENABLE`+`FORCE`, `tenant_isolation` policy); `tamtree_app` DB role (non-owner, NOBYPASSRLS); session listener issuing `SET LOCAL app.workspace_id`; default-workspace bootstrap on first start
   - Accept: RLS smoke test — two workspaces, cross-workspace SELECT/UPDATE returns 0 rows even as `tamtree_app`; missing `app.workspace_id` ⇒ 0 rows (not error)
 - [ ] P0.6 Plugin registry + `ee/` seam (D10) → §17.8, §8, §20.2

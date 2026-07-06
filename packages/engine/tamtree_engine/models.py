@@ -21,14 +21,35 @@ __all__ = [
     "RunInput",
     "RunOutput",
     "RunStatus",
+    "ScheduleFireInput",
     "StepRecord",
     "StepResult",
+    "TriggeredRun",
     "WorkflowPlan",
 ]
 
 RunStatus = Literal["succeeded", "failed", "cancelled"]
 OnError = Literal["stop", "continue", "error_output"]
 NodeRole = Literal["standard", "agent", "crew", "wait"]
+
+
+class ScheduleFireInput(BaseModel):
+    """One Temporal-Schedule fire (P3.3): the Schedule starts a
+    `ScheduleFireWorkflow` with only the flow coordinates — the run row is
+    created by the fire's activity (§6.2: runs are created by the
+    API/webhook/schedule, never inside workflow code)."""
+
+    flow_id: str
+    workspace_id: str
+
+
+class TriggeredRun(BaseModel):
+    """What `RunStore.create_triggered_run` hands back to the fire workflow:
+    enough to start the `PipelineWorkflow` child on the flow's queue."""
+
+    run_id: str
+    flow_version: int
+    task_queue: str
 
 
 class RunInput(BaseModel):

@@ -1,0 +1,236 @@
+"""P3.3 acceptance: cron triggers as Temporal Schedules — activation creates
+the Schedule (overlap policy: skip) tied to `triggers.temporal_schedule_id`,
+a fire creates and executes a run of the published version, deactivation
+stops firing (Schedule deleted), and deleting the flow removes the Schedule.
+
+Deviation from the ROADMAP accept line: the Java-based time-skipping test
+server does not implement the Schedule service (`CreateSchedule is
+unimplemented`), so this module runs on `WorkflowEnvironment.start_local()`
+(the real Temporal dev server). The fire is exercised deterministically via
+`handle.trigger()` plus an assertion that the cron spec has computed future
+fire times; wall-clock cron firing is covered by the live dev-stack verify.
+"""
+
+import asyncio
+import uuid
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from redis.asyncio import Redis
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine import TQ_DEFAULT, EngineSettings, InMemoryObjectStore, RuntimeContext
+from tamtree_engine.temporal import create_worker
+from tamtree_sdk import PluginRegistry
+from tamtree_server.app import create_app
+from tamtree_server.auth import AuthDeps
+from tamtree_server.events import RedisRunEventStream
+from tamtree_server.flowprovider import PostgresFlowProvider
+from tamtree_server.runstore import PostgresRunStore
+from tamtree_server.v1 import V1Deps
+from temporalio.client import ScheduleOverlapPolicy
+from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.service import RPCError
+from temporalio.testing import WorkflowEnvironment
+
+CSRF = {"X-Tamtree-Client": "studio"}
+
+
+def _definition(cron: str | None) -> dict[str, Any]:
+    params: dict[str, Any] = {}
+    if cron is not None:
+        params["cron"] = cron
+    return {
+        "flow_type": "pipeline",
+        "nodes": [
+            {
+                "id": "tick",
+                "type": "tamtree.schedule_trigger",
+                "position": [0.0, 0.0],
+                "params": params,
+            },
+            {
+                "id": "greet",
+                "type": "tamtree.set",
+                "position": [1.0, 0.0],
+                "params": {"fields": {"greeting": "hello"}},
+            },
+        ],
+        "connections": [{"from_node": "tick", "to_node": "greet"}],
+        "nodes_in_order": ["tick", "greet"],
+    }
+
+
+@pytest.fixture(scope="module")
+async def temporal_env() -> AsyncIterator[WorkflowEnvironment]:
+    environment = await WorkflowEnvironment.start_local(data_converter=pydantic_data_converter)
+    try:
+        yield environment
+    finally:
+        await environment.shutdown()
+
+
+@pytest.fixture(scope="module")
+def registry() -> PluginRegistry:
+    reg = PluginRegistry()
+    reg.discover()
+    return reg
+
+
+@pytest.fixture
+async def stack(
+    temporal_env: WorkflowEnvironment,
+    registry: PluginRegistry,
+    engine_role_engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    redis_client: Redis,
+) -> AsyncIterator[FastAPI]:
+    object_store = InMemoryObjectStore()
+    worker_ctx = RuntimeContext(
+        registry=registry,
+        settings=EngineSettings(),
+        object_store=object_store,
+        flows=PostgresFlowProvider(engine_role_engine),
+        runs=PostgresRunStore(engine_role_engine),
+        events=RedisRunEventStream(redis_client),
+    )
+    app = create_app(
+        V1Deps(
+            db=engine_role_engine,
+            registry=registry,
+            workspace_id=str(uuid.uuid4()),
+            temporal=temporal_env.client,
+            events=RedisRunEventStream(redis_client),
+            object_store=object_store,
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="schedule-test-secret-0123456789abcdef"),
+    )
+    async with create_worker(temporal_env.client, worker_ctx, TQ_DEFAULT):
+        yield app
+
+
+@pytest.fixture
+async def api(stack: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=stack)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        register = await client.post(
+            "/api/auth/register",
+            json={
+                "name": "Schedule Tester",
+                "email": f"schedule-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert register.status_code == 201, register.text
+        yield client
+
+
+async def _activated_flow(api: httpx.AsyncClient, cron: str = "* * * * *") -> dict[str, Any]:
+    created = await api.post(
+        "/api/flows",
+        json={"name": "cron flow", "definition": _definition(cron)},
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    flow: dict[str, Any] = created.json()
+    assert (await api.post(f"/api/flows/{flow['id']}/publish", headers=CSRF)).status_code == 200
+    activated = await api.post(f"/api/flows/{flow['id']}/activate", headers=CSRF)
+    assert activated.status_code == 200, activated.text
+    body: dict[str, Any] = activated.json()
+    return body
+
+
+async def _schedule_id(admin_engine: AsyncEngine, flow_id: str) -> str | None:
+    async with admin_engine.begin() as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT temporal_schedule_id FROM triggers"
+                    " WHERE flow_id = :id AND type = 'schedule'"
+                ),
+                {"id": flow_id},
+            )
+        ).first()
+    return str(row.temporal_schedule_id) if row and row.temporal_schedule_id else None
+
+
+async def _wait_for_scheduled_run(api: httpx.AsyncClient, flow_id: str) -> dict[str, Any]:
+    for _ in range(200):
+        page = (await api.get(f"/api/runs?flow_id={flow_id}")).json()
+        for run in page["items"]:
+            if run["status"] == "succeeded":
+                result: dict[str, Any] = run
+                return result
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"no scheduled run for flow {flow_id} reached succeeded")
+
+
+async def test_activation_creates_the_schedule_and_a_fire_runs_the_flow(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    temporal_env: WorkflowEnvironment,
+) -> None:
+    flow = await _activated_flow(api)
+    schedule_id = await _schedule_id(admin_engine, flow["id"])
+    assert schedule_id is not None
+
+    handle = temporal_env.client.get_schedule_handle(schedule_id)
+    description = await handle.describe()
+    assert description.schedule.policy.overlap == ScheduleOverlapPolicy.SKIP
+    # The cron spec is live: the server has computed upcoming fire times.
+    assert description.info.next_action_times, "schedule has no upcoming fires"
+    assert description.info.next_action_times[0] - datetime.now(UTC) <= timedelta(minutes=1)
+
+    # Fire once deterministically; the fire workflow creates the run and
+    # starts the pipeline child.
+    await handle.trigger()
+    run = await _wait_for_scheduled_run(api, flow["id"])
+    assert run["trigger_type"] == "schedule"
+    assert run["flow_version"] == flow["published_version"]
+
+
+async def test_deactivate_deletes_the_schedule(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    temporal_env: WorkflowEnvironment,
+) -> None:
+    flow = await _activated_flow(api)
+    schedule_id = await _schedule_id(admin_engine, flow["id"])
+    assert schedule_id is not None
+
+    assert (await api.post(f"/api/flows/{flow['id']}/deactivate", headers=CSRF)).status_code == 200
+    assert await _schedule_id(admin_engine, flow["id"]) is None
+    with pytest.raises(RPCError):
+        await temporal_env.client.get_schedule_handle(schedule_id).describe()
+
+
+async def test_deleting_the_flow_removes_the_schedule(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    temporal_env: WorkflowEnvironment,
+) -> None:
+    flow = await _activated_flow(api)
+    schedule_id = await _schedule_id(admin_engine, flow["id"])
+    assert schedule_id is not None
+
+    assert (await api.delete(f"/api/flows/{flow['id']}", headers=CSRF)).status_code == 204
+    with pytest.raises(RPCError):
+        await temporal_env.client.get_schedule_handle(schedule_id).describe()
+
+
+async def test_missing_cron_blocks_activation(api: httpx.AsyncClient) -> None:
+    created = await api.post(
+        "/api/flows",
+        json={"name": "no cron", "definition": _definition(None)},
+        headers=CSRF,
+    )
+    flow_id = created.json()["id"]
+    await api.post(f"/api/flows/{flow_id}/publish", headers=CSRF)
+    response = await api.post(f"/api/flows/{flow_id}/activate", headers=CSRF)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"

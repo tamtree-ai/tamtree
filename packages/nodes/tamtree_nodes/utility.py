@@ -18,6 +18,7 @@ __all__ = [
     "ManualTriggerNode",
     "MergeNode",
     "NoOpNode",
+    "ScheduleTriggerNode",
     "SetNode",
     "SwitchNode",
     "WaitNode",
@@ -88,6 +89,42 @@ class WebhookTriggerNode:
                     {"value": "immediately", "label": "Right away (poll for the result)"},
                     {"value": "when_finished", "label": "When the flow finishes"},
                 ],
+            },
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        return {"main": ctx.input_items() or [Item()]}
+
+
+class ScheduleTriggerNode:
+    """P3.3 cron trigger: activation creates a Temporal Schedule from the
+    `cron` param (overlap policy: skip); each fire creates a run whose
+    trigger items — if the fire recorded any — are injected like any other
+    trigger's. Execute passes them through (empty item on editor test-runs,
+    like Manual)."""
+
+    name: ClassVar[str] = "tamtree.schedule_trigger"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.schedule_trigger",
+        display_name="Schedule Trigger",
+        description="Starts the flow on a repeating schedule.",
+        kind="trigger",
+        inputs=[],
+        params=[
+            {
+                "name": "cron",
+                "label": "Cron expression",
+                "type": "string",
+                "required": True,
+                "description": "Five fields: minute hour day-of-month month day-of-week.",
+            },
+            {
+                "name": "timezone",
+                "label": "Time zone",
+                "type": "string",
+                "default": "UTC",
+                "description": "IANA name, e.g. Europe/Berlin.",
             },
         ],
     )

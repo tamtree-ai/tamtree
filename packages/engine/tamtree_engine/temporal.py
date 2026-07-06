@@ -24,7 +24,7 @@ with workflow.unsafe.imports_passed_through():
 
     from tamtree_engine.activities import PipelineActivities
     from tamtree_engine.runtime import RuntimeContext
-    from tamtree_engine.workflows import PipelineWorkflow
+    from tamtree_engine.workflows import PipelineWorkflow, ScheduleFireWorkflow
 
 # tamtree packages are deterministic from workflow code (the kernel does no
 # I/O at import time); without this the sandbox re-validates their whole
@@ -102,7 +102,7 @@ class HelloWorkflow:
         )
 
 
-WORKFLOWS: list[type] = [HelloWorkflow, PipelineWorkflow]
+WORKFLOWS: list[type] = [HelloWorkflow, PipelineWorkflow, ScheduleFireWorkflow]
 
 
 async def connect(address: str, namespace: str) -> Client:
@@ -125,6 +125,7 @@ def create_worker(client: Client, ctx: RuntimeContext, task_queue: str) -> Worke
             system.resolve_extension,
             pipeline.load_execution_plan,
             pipeline.run_node,
+            pipeline.create_scheduled_run,
             pipeline.run_agent_step,
             pipeline.persist_error_output,
             pipeline.emit_output,

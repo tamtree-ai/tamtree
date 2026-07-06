@@ -16,6 +16,7 @@ from tamtree_engine import (
     RunInput,
     RuntimeContext,
     StepRecord,
+    TriggeredRun,
     validate_transition,
 )
 from tamtree_engine.lifecycle import RunLifecycleStatus
@@ -86,6 +87,11 @@ class FakeRunStore:
 
     async def record_step(self, record: StepRecord) -> None:
         self.steps.append(record)
+
+    async def create_triggered_run(
+        self, workspace_id: str, flow_id: str, trigger_type: str, *, idempotency_key: str
+    ) -> TriggeredRun | None:
+        return None  # lifecycle tests never fire schedules
 
 
 class FakeEventPublisher:

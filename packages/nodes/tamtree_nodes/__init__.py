@@ -10,6 +10,7 @@ from tamtree_nodes.utility import (
     ManualTriggerNode,
     MergeNode,
     NoOpNode,
+    ScheduleTriggerNode,
     SetNode,
     SwitchNode,
     WaitNode,
@@ -28,6 +29,7 @@ UtilityNode = (
     | FilterNode
     | WaitNode
     | WebhookTriggerNode
+    | ScheduleTriggerNode
     | CodeNode
     | HttpRequestNode
 )
@@ -44,6 +46,7 @@ UTILITY_NODES: list[UtilityNode] = [
     FilterNode(),
     WaitNode(),
     WebhookTriggerNode(),
+    ScheduleTriggerNode(),
     CodeNode(),
     HttpRequestNode(),
 ]
@@ -57,6 +60,7 @@ __all__ = [
     "ManualTriggerNode",
     "MergeNode",
     "NoOpNode",
+    "ScheduleTriggerNode",
     "SetNode",
     "SubprocessToolRuntime",
     "SwitchNode",

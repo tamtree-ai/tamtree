@@ -6,11 +6,12 @@ every side effect to the §6.5 activities. Crew-as-node runs as a child
 workflow from P4.9; until then it fails the run explicitly.
 """
 
+import contextlib
 from datetime import timedelta
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ActivityError, ApplicationError
+from temporalio.exceptions import ActivityError, ApplicationError, WorkflowAlreadyStartedError
 
 with workflow.unsafe.imports_passed_through():
     from tamtree_engine.activities.pipeline import PipelineActivities
@@ -21,10 +22,11 @@ with workflow.unsafe.imports_passed_through():
         PlanNode,
         RunInput,
         RunOutput,
+        ScheduleFireInput,
         StepResult,
     )
 
-__all__ = ["PipelineWorkflow"]
+__all__ = ["PipelineWorkflow", "ScheduleFireWorkflow"]
 
 _HOUSEKEEPING_TIMEOUT = timedelta(seconds=30)
 _HOUSEKEEPING_RETRY = RetryPolicy(maximum_attempts=5)
@@ -53,6 +55,40 @@ def _error_code(error: ActivityError) -> str:
 def _error_message(error: ActivityError) -> str:
     cause = error.cause
     return str(cause.message) if isinstance(cause, ApplicationError) else str(cause or error)
+
+
+@workflow.defn
+class ScheduleFireWorkflow:
+    """One Temporal-Schedule fire (P3.3): create the run row (§6.2 "created
+    by the schedule"), then start the `PipelineWorkflow` child on the flow's
+    queue and complete — ABANDON keeps the child running, so the Schedule's
+    skip overlap policy meters *fires*, never long pipelines."""
+
+    @workflow.run
+    async def run(self, inp: ScheduleFireInput) -> str | None:
+        start = await workflow.execute_activity_method(
+            PipelineActivities.create_scheduled_run,
+            inp,
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+        if start is None:  # deactivated/unpublished between fire and run
+            return None
+        # A replayed fire may find its run already started — idempotent.
+        with contextlib.suppress(WorkflowAlreadyStartedError):
+            await workflow.start_child_workflow(
+                PipelineWorkflow.run,
+                RunInput(
+                    run_id=start.run_id,
+                    flow_id=inp.flow_id,
+                    flow_version=start.flow_version,
+                    workspace_id=inp.workspace_id,
+                ),
+                id=f"run-{start.run_id}",
+                task_queue=start.task_queue,
+                parent_close_policy=workflow.ParentClosePolicy.ABANDON,
+            )
+        return start.run_id
 
 
 @workflow.defn

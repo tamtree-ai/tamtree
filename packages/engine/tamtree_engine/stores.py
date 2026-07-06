@@ -20,7 +20,7 @@ from tamtree_engine.lifecycle import RunLifecycleStatus
 if TYPE_CHECKING:
     from tamtree_sdk.events import RunEvent, TokenEvent
 
-    from tamtree_engine.models import StepRecord
+    from tamtree_engine.models import StepRecord, TriggeredRun
 
 __all__ = [
     "EventPublisher",
@@ -101,6 +101,16 @@ class RunStore(Protocol):
     ) -> None: ...
 
     async def record_step(self, record: "StepRecord") -> None: ...
+
+    async def create_triggered_run(
+        self, workspace_id: str, flow_id: str, trigger_type: str, *, idempotency_key: str
+    ) -> "TriggeredRun | None":
+        """§6.2 "created by the schedule": insert a queued run pinned to the
+        flow's *published* version, or return None when the flow is inactive
+        or unpublished (a Schedule may fire during deactivation). Idempotent
+        per `idempotency_key` (at-least-once activity retries must not start
+        two runs for one fire)."""
+        ...
 
 
 @runtime_checkable

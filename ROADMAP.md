@@ -104,7 +104,7 @@
 - [x] P3.2 Webhook role → §18.2
   - Build: webhook-trigger node, path registry (UNIQUE per workspace), public `POST /webhook/{path}`, respond modes `immediately` (202 + poll URL) | `when_finished` (terminal node output), inbound auth headers stripped from trigger items
   - Accept: round-trip tests both modes; unknown path → 404 envelope
-- [ ] P3.3 Cron triggers = Temporal **Schedules**: create/pause/delete tied to `triggers.temporal_schedule_id`; overlap policy = skip
+- [x] P3.3 Cron triggers = Temporal **Schedules**: create/pause/delete tied to `triggers.temporal_schedule_id`; overlap policy = skip
   - Accept: schedule fires in time-skipping env; disable stops firing; deleting the flow removes the Schedule
 - [ ] P3.4 Partial execution + pinned data: pinned upstream outputs stored on the draft, injected as pre-completed `StepResult`s; "run from node X" in API + editor
 - [ ] P3.5 Crash recovery: integration test kills the worker mid-pipeline → Temporal replays; completed activities not re-executed; side-effecting node with idempotency key fires exactly once
@@ -239,6 +239,45 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-06 (late night) — P3.3 landed: cron triggers as Temporal
+Schedules.** New `tamtree.schedule_trigger` node (params `cron` required +
+`timezone` default UTC; passthrough execute like the other triggers).
+Activation now creates a real Temporal Schedule per schedule-trigger node —
+`ScheduleSpec(cron_expressions=[…], time_zone_name=…)`, **overlap policy
+SKIP** — whose id (`tamtree-trigger-{trigger_row_id}`) lands on
+`triggers.temporal_schedule_id`; deactivation and **flow deletion** delete
+the Schedule first (the FK cascade only removes rows), and missing `cron`
+blocks activation with 422. Ordering guard: all DB-level validation runs
+before any Schedule is created, so a rolled-back activation leaves no
+orphan Schedules (and an orphan from a crash is harmless — see below). The
+fire path honors §6.2 "runs are created by the schedule": each fire starts
+a tiny `ScheduleFireWorkflow` (engine) whose activity
+`create_scheduled_run` calls the new `RunStore.create_triggered_run` —
+inserts a queued run pinned to the *published* version, **returns None when
+the flow is inactive/unpublished** (fire skipped, not failed), idempotent
+per fire via `runs.idempotency_key = "sched:{fire workflow id}"` — then
+starts the `PipelineWorkflow` child on the flow's task queue with
+ParentClosePolicy.ABANDON, so SKIP meters fires, never long pipelines.
+`register/deregister_flow_triggers` gained a `temporal` client param
+(threaded from `deps.temporal` at all studio call sites incl. the new
+deregister-on-delete). Tests: +4 schedule (activation creates the Schedule
+with SKIP + upcoming fire times, a triggered fire executes a v-pinned run,
+deactivate deletes the Schedule, flow delete deletes the Schedule) +
+missing-cron 422; FakeRunStore grew the protocol method — 439 py + 72 + 2
+js, gates green, kernel-smoke PASS. **Deviation:** the ROADMAP accept line
+says "fires in time-skipping env", but the Java time-skipping test server
+does not implement the Schedule service (`CreateSchedule is
+unimplemented`) — `test_schedule.py` runs on
+`WorkflowEnvironment.start_local()` (real Temporal dev server) and
+exercises the fire via `handle.trigger()` + a next-fire-times assertion.
+Wall-clock firing verified live on the dev Compose stack: `* * * * *`
+schedule visible in `temporal schedule list`, fired within the minute
+(run succeeded, `trigger_type='schedule'`, v1, 2 steps), deactivate and
+flow-delete both emptied the schedule list. "Pause" (`triggers.enabled`)
+has no API surface yet — activate/deactivate map to create/delete; a
+per-trigger pause toggle can land with the trigger-config UI later.
+Next: P3.4 (partial execution + pinned data).
 
 **2026-07-06 (late night) — P3.2 landed: the webhook role.** New
 `tamtree.webhook_trigger` node (kind `trigger`; params `path` +

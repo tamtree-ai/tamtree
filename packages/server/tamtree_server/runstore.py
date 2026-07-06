@@ -13,9 +13,11 @@ import json
 from typing import Any
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
-from tamtree_engine import RunLifecycleStatus, StepRecord, validate_transition
+from tamtree_engine import RunLifecycleStatus, StepRecord, TriggeredRun, validate_transition
 from tamtree_engine.lifecycle import TERMINAL_STATUSES
+from tamtree_sdk.ids import uuid7
 
 __all__ = ["PostgresRunStore"]
 
@@ -95,6 +97,62 @@ class PostgresRunStore:
                     ),
                     params,
                 )
+
+    async def create_triggered_run(
+        self, workspace_id: str, flow_id: str, trigger_type: str, *, idempotency_key: str
+    ) -> TriggeredRun | None:
+        """§6.2 "created by the schedule" (P3.3): one queued run pinned to
+        the published version — None when the flow is inactive/unpublished
+        (a Schedule can fire mid-deactivation; skip, don't fail). The
+        idempotency key (unique per fire) makes activity retries replay the
+        original run instead of starting a second one."""
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            flow = (
+                await conn.execute(
+                    text(
+                        "SELECT f.task_queue, f.is_active, v.version"
+                        " FROM flows f JOIN flow_versions v ON v.id = f.active_version_id"
+                        " WHERE f.id = :id"
+                    ),
+                    {"id": flow_id},
+                )
+            ).first()
+            if flow is None or not flow.is_active:
+                return None
+            run_id = str(uuid7())
+            try:
+                async with conn.begin_nested():
+                    await conn.execute(
+                        text(
+                            "INSERT INTO runs (id, workspace_id, flow_id, flow_version,"
+                            " status, trigger_type, idempotency_key)"
+                            " VALUES (:id, :ws, :flow_id, :version, 'queued', :trigger, :key)"
+                        ),
+                        {
+                            "id": run_id,
+                            "ws": workspace_id,
+                            "flow_id": flow_id,
+                            "version": int(flow.version),
+                            "trigger": trigger_type,
+                            "key": idempotency_key,
+                        },
+                    )
+            except IntegrityError:  # replayed fire: hand back the original run
+                existing = (
+                    await conn.execute(
+                        text("SELECT id FROM runs WHERE idempotency_key = :key"),
+                        {"key": idempotency_key},
+                    )
+                ).first()
+                if existing is None:
+                    raise
+                run_id = str(existing.id)
+            return TriggeredRun(
+                run_id=run_id,
+                flow_version=int(flow.version),
+                task_queue=str(flow.task_queue),
+            )
 
 
 def _as_json(value: dict[str, str]) -> str:

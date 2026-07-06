@@ -34,8 +34,10 @@ from tamtree_engine.models import (
     PlanNode,
     RunInput,
     RunOutput,
+    ScheduleFireInput,
     StepRecord,
     StepResult,
+    TriggeredRun,
     WorkflowPlan,
 )
 from tamtree_engine.runtime import TQ_DEFAULT, RuntimeContext
@@ -279,6 +281,21 @@ class PipelineActivities:
             output_ref=ref,
             items_count=sum(len(items) for items in outputs.values()),
             emitted_ports=sorted(port for port, items in outputs.items() if items),
+        )
+
+    @activity.defn
+    async def create_scheduled_run(self, inp: ScheduleFireInput) -> TriggeredRun | None:
+        """One Schedule fire → one queued run (P3.3, §6.2). None when the
+        flow is inactive/unpublished (the fire is skipped, not failed). The
+        fire's workflow id keys idempotency, so activity retries never
+        create a second run."""
+        if self._ctx.runs is None:
+            raise ApplicationError("worker booted without a run store", non_retryable=True)
+        return await self._ctx.runs.create_triggered_run(
+            inp.workspace_id,
+            inp.flow_id,
+            "schedule",
+            idempotency_key=f"sched:{activity.info().workflow_id}",
         )
 
     @activity.defn

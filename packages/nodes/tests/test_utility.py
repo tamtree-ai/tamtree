@@ -125,6 +125,7 @@ def test_every_utility_node_declares_a_valid_manifest() -> None:
     assert names == {
         "tamtree.manual_trigger",
         "tamtree.webhook_trigger",
+        "tamtree.schedule_trigger",
         "tamtree.noop",
         "tamtree.set",
         "tamtree.if",

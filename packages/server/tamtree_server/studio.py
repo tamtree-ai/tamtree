@@ -277,6 +277,11 @@ async def update_flow(
 async def delete_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
     async with _tx(deps, ctx.workspace_id) as conn:
         await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        # The FK cascade removes trigger rows but not Temporal Schedules —
+        # deregister first (P3.3 accept: deleting the flow removes them).
+        await deregister_flow_triggers(
+            conn, workspace_id=ctx.workspace_id, flow_id=flow_id, temporal=deps.temporal
+        )
         await conn.execute(text("DELETE FROM flows WHERE id = :id"), {"id": flow_id})
     return Response(status_code=204)
 
@@ -354,7 +359,11 @@ async def publish_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Studio
         )
         if flow.is_active:
             await register_flow_triggers(
-                conn, workspace_id=ctx.workspace_id, flow_id=flow_id, definition=definition
+                conn,
+                workspace_id=ctx.workspace_id,
+                flow_id=flow_id,
+                definition=definition,
+                temporal=deps.temporal,
             )
         row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
     return _flow_out(row)
@@ -377,7 +386,11 @@ async def activate_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Studi
             {"id": flow_id},
         )
         await register_flow_triggers(
-            conn, workspace_id=ctx.workspace_id, flow_id=flow_id, definition=definition
+            conn,
+            workspace_id=ctx.workspace_id,
+            flow_id=flow_id,
+            definition=definition,
+            temporal=deps.temporal,
         )
         row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
     return _flow_out(row)
@@ -392,7 +405,9 @@ async def deactivate_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Stu
             text("UPDATE flows SET is_active = false, updated_at = now() WHERE id = :id"),
             {"id": flow_id},
         )
-        await deregister_flow_triggers(conn, workspace_id=ctx.workspace_id, flow_id=flow_id)
+        await deregister_flow_triggers(
+            conn, workspace_id=ctx.workspace_id, flow_id=flow_id, temporal=deps.temporal
+        )
         row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
     return _flow_out(row)
 

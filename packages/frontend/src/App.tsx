@@ -13,6 +13,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { FlowEditorPage } from './pages/FlowEditorPage';
 import { FlowsPage } from './pages/FlowsPage';
 import { LoginPage } from './pages/LoginPage';
+import { ModelsPage } from './pages/ModelsPage';
 import { Placeholder } from './pages/Placeholder';
 import { RegisterPage } from './pages/RegisterPage';
 import { RunDetailPage } from './pages/RunDetailPage';
@@ -43,10 +44,7 @@ export function App() {
             path="/tools"
             element={<Placeholder title="Tools & MCP" lands="connectors & MCP (P5)" />}
           />
-          <Route
-            path="/models"
-            element={<Placeholder title="Models" lands="the model layer (P4.1)" />}
-          />
+          <Route path="/models" element={<ModelsPage />} />
           <Route
             path="/skills"
             element={<Placeholder title="Skills" lands="the AI core (P4.7)" />}

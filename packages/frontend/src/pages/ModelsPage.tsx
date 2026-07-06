@@ -1,0 +1,287 @@
+/**
+ * /models — the §5 model profiles page (P4.1): every AI model the workspace
+ * can use, in plain language. Add a profile (name / provider / model / API
+ * key or server address), test the connection, pick the workspace default,
+ * remove ones you no longer need. Keys are write-only: once saved the page
+ * only ever shows "Key saved".
+ */
+
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+
+import { Button } from '../components/ui/button';
+import { Input } from '../components/ui/input';
+import { Label } from '../components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../components/ui/select';
+import { Switch } from '../components/ui/switch';
+import {
+  createModelProfile,
+  deleteModelProfile,
+  listModelProfiles,
+  testModelProfile,
+  updateModelProfile,
+  type ModelProfile,
+  type TestConnectionResult,
+} from '../lib/models';
+
+const PROVIDERS = [
+  { value: 'anthropic', label: 'Anthropic', needsKey: true },
+  { value: 'openai', label: 'OpenAI', needsKey: true },
+  { value: 'ollama', label: 'Ollama (local)', needsKey: false },
+  { value: 'fake', label: 'FakeModel (dev)', needsKey: false },
+] as const;
+
+const EMPTY_FORM = { name: '', provider: 'anthropic', model: '', apiKey: '', baseUrl: '' };
+
+export function ModelsPage() {
+  const queryClient = useQueryClient();
+  const profiles = useQuery({ queryKey: ['model-profiles'], queryFn: listModelProfiles });
+  const [adding, setAdding] = useState(false);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [testResults, setTestResults] = useState<Record<string, TestConnectionResult>>({});
+
+  const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['model-profiles'] });
+
+  const create = useMutation({
+    mutationFn: () =>
+      createModelProfile({
+        name: form.name.trim(),
+        provider: form.provider,
+        model: form.model.trim(),
+        params: form.baseUrl.trim() ? { base_url: form.baseUrl.trim() } : {},
+        ...(form.apiKey.trim() ? { api_key: form.apiKey.trim() } : {}),
+      }),
+    onSuccess: () => {
+      setForm(EMPTY_FORM);
+      setAdding(false);
+      invalidate();
+    },
+  });
+
+  const setDefault = useMutation({
+    mutationFn: ({ id, isDefault }: { id: string; isDefault: boolean }) =>
+      updateModelProfile(id, { is_default: isDefault }),
+    onSuccess: invalidate,
+  });
+
+  const remove = useMutation({
+    mutationFn: (id: string) => deleteModelProfile(id),
+    onSuccess: invalidate,
+  });
+
+  const test = useMutation({
+    mutationFn: (id: string) => testModelProfile(id),
+    onSuccess: (result, id) => setTestResults((prev) => ({ ...prev, [id]: result })),
+  });
+
+  const provider = PROVIDERS.find((entry) => entry.value === form.provider);
+  const canSave = form.name.trim() !== '' && form.model.trim() !== '';
+
+  return (
+    <div className="p-8">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-xl font-semibold text-ink">Models</h1>
+          <p className="mt-1 text-sm text-ink-3">
+            The AI models your workflows and agents can use. Keys are stored encrypted and
+            never shown again.
+          </p>
+        </div>
+        <Button onClick={() => setAdding((open) => !open)}>
+          {adding ? 'Cancel' : 'Add model'}
+        </Button>
+      </div>
+
+      {adding && (
+        <form
+          className="mt-6 rounded border border-hairline bg-surface p-5 shadow-card"
+          onSubmit={(event) => {
+            event.preventDefault();
+            create.mutate();
+          }}
+        >
+          <div className="grid grid-cols-2 gap-4">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="model-name">Name</Label>
+              <Input
+                id="model-name"
+                placeholder="e.g. Fast drafts"
+                value={form.name}
+                onChange={(event) => setForm({ ...form, name: event.target.value })}
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="model-provider">Provider</Label>
+              <Select
+                value={form.provider}
+                onValueChange={(value) => setForm({ ...form, provider: value })}
+              >
+                <SelectTrigger id="model-provider">
+                  <SelectValue placeholder="Choose a provider" />
+                </SelectTrigger>
+                <SelectContent>
+                  {PROVIDERS.map((entry) => (
+                    <SelectItem key={entry.value} value={entry.value}>
+                      {entry.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="model-model">Model</Label>
+              <Input
+                id="model-model"
+                placeholder="e.g. claude-sonnet-5"
+                value={form.model}
+                onChange={(event) => setForm({ ...form, model: event.target.value })}
+              />
+            </div>
+            {provider?.needsKey ? (
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="model-key">API key</Label>
+                <Input
+                  id="model-key"
+                  type="password"
+                  placeholder="Paste the provider's API key"
+                  value={form.apiKey}
+                  onChange={(event) => setForm({ ...form, apiKey: event.target.value })}
+                />
+              </div>
+            ) : (
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="model-url">Server address (optional)</Label>
+                <Input
+                  id="model-url"
+                  placeholder="e.g. http://localhost:11434"
+                  value={form.baseUrl}
+                  onChange={(event) => setForm({ ...form, baseUrl: event.target.value })}
+                />
+              </div>
+            )}
+          </div>
+          {create.isError && (
+            <p className="mt-3 text-sm text-critical-ink">
+              {create.error instanceof Error ? create.error.message : 'Something went wrong.'}
+            </p>
+          )}
+          <div className="mt-4 flex justify-end">
+            <Button type="submit" disabled={!canSave || create.isPending}>
+              Save model
+            </Button>
+          </div>
+        </form>
+      )}
+
+      {profiles.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
+      {profiles.isError && (
+        <p className="mt-6 text-sm text-critical-ink">
+          Couldn’t load your models — refresh to try again.
+        </p>
+      )}
+
+      {profiles.data && profiles.data.items.length === 0 && !adding && (
+        <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-hairline-2 bg-surface px-6 py-16 text-center">
+          <p className="text-sm text-ink-2">No models yet.</p>
+          <p className="mt-1 text-xs text-ink-3">
+            Add a model so your workflows and agents have something to think with.
+          </p>
+          <Button className="mt-4" variant="soft" onClick={() => setAdding(true)}>
+            Add your first model
+          </Button>
+        </div>
+      )}
+
+      {profiles.data && profiles.data.items.length > 0 && (
+        <div className="mt-6 overflow-hidden rounded border border-hairline bg-surface shadow-card">
+          <table className="w-full text-left text-[13.5px]">
+            <thead>
+              <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
+                <th className="px-4.5 py-2.5 font-semibold">Name</th>
+                <th className="px-4.5 py-2.5 font-semibold">Model</th>
+                <th className="px-4.5 py-2.5 font-semibold">Key</th>
+                <th className="px-4.5 py-2.5 font-semibold">Default</th>
+                <th className="px-4.5 py-2.5 font-semibold">Connection</th>
+                <th className="px-4.5 py-2.5" />
+              </tr>
+            </thead>
+            <tbody>
+              {profiles.data.items.map((profile: ModelProfile) => {
+                const result = testResults[profile.id];
+                return (
+                  <tr key={profile.id} className="border-b border-hairline last:border-b-0">
+                    <td className="px-4.5 py-3 font-medium text-ink">{profile.name}</td>
+                    <td className="px-4.5 py-3 text-ink-2">
+                      {PROVIDERS.find((entry) => entry.value === profile.provider)?.label ??
+                        profile.provider}{' '}
+                      · {profile.model}
+                    </td>
+                    <td className="px-4.5 py-3">
+                      {profile.has_credential ? (
+                        <span className="rounded-full bg-good-soft px-2 py-0.5 text-[12px] font-semibold text-good-ink">
+                          Key saved
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-neutral-soft px-2 py-0.5 text-[12px] font-semibold text-ink-2">
+                          No key
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4.5 py-3">
+                      <Switch
+                        checked={profile.is_default}
+                        aria-label={`Use ${profile.name} by default`}
+                        onCheckedChange={(checked) =>
+                          setDefault.mutate({ id: profile.id, isDefault: checked })
+                        }
+                      />
+                    </td>
+                    <td className="px-4.5 py-3">
+                      <div className="flex items-center gap-2">
+                        <Button
+                          variant="soft"
+                          size="sm"
+                          disabled={test.isPending}
+                          onClick={() => test.mutate(profile.id)}
+                        >
+                          Test connection
+                        </Button>
+                        {result && (
+                          <span
+                            className={
+                              result.ok
+                                ? 'text-[12px] text-good-ink'
+                                : 'text-[12px] text-critical-ink'
+                            }
+                          >
+                            {result.ok ? `Connected (${result.latency_ms} ms)` : result.message}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-4.5 py-3 text-right">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={remove.isPending}
+                        onClick={() => remove.mutate(profile.id)}
+                      >
+                        Remove
+                      </Button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}

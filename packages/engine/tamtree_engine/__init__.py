@@ -59,6 +59,7 @@ from tamtree_engine.stores import (
     RunStore,
     draft_definition_key,
     step_output_key,
+    trigger_input_key,
 )
 from tamtree_engine.workflows import PipelineWorkflow
 
@@ -113,6 +114,7 @@ __all__ = [
     "resolve_string",
     "run_flow_locally",
     "step_output_key",
+    "trigger_input_key",
     "validate_flow",
     "validate_transition",
 ]

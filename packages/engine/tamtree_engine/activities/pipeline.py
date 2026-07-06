@@ -44,6 +44,7 @@ from tamtree_engine.stores import (
     ObjectStore,
     draft_definition_key,
     step_output_key,
+    trigger_input_key,
 )
 
 if TYPE_CHECKING:
@@ -187,6 +188,17 @@ class PipelineActivities:
                 f"no node implementation registered for {node.type!r}", non_retryable=True
             )
         inputs = await self._load_inputs(inp.run, definition, manifests, inp.node_id)
+        if manifests[node.type].kind == "trigger":
+            # Triggered runs (P3.2): the ingress persisted the inbound
+            # payload at run creation; inject it as the trigger node's input.
+            doc = await self._store().get_json(
+                trigger_input_key(inp.run.workspace_id, inp.run.run_id)
+            )
+            if isinstance(doc, dict):
+                for port, raw_items in doc.items():
+                    inputs.setdefault(port, []).extend(
+                        Item.model_validate(raw) for raw in raw_items
+                    )
         node_items = await self._load_node_items(inp.run, definition, inp.node_id)
         exec_ctx = _NodeExecutionContext(
             run=inp.run,

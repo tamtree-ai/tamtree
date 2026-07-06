@@ -1,8 +1,9 @@
 """`tamtree` CLI (§18.2): `tamtree api [--reload]`, `tamtree db upgrade`,
 `tamtree worker [--queues ...] [--namespace ...]` (P1.3),
-`tamtree run <flow.json>` (P1.8), `tamtree seed --dev [--ollama]` (P2.9).
+`tamtree run <flow.json>` (P1.8), `tamtree seed --dev [--ollama]` (P2.9),
+`tamtree webhook` (P3.2 thin trigger ingress).
 
-Webhook/orchestrator/batch service roles land with their features (§18.2).
+Orchestrator/batch service roles land with their features (§18.2).
 """
 
 import argparse
@@ -31,6 +32,12 @@ def _run_api(host: str, port: int, reload: bool) -> None:
     import uvicorn
 
     uvicorn.run("tamtree_server.app:app", host=host, port=port, reload=reload)
+
+
+def _run_webhook(host: str, port: int, reload: bool) -> None:
+    import uvicorn
+
+    uvicorn.run("tamtree_server.app:webhook_app", host=host, port=port, reload=reload)
 
 
 def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeContext":
@@ -154,6 +161,11 @@ def main(argv: list[str] | None = None) -> int:
     api.add_argument("--port", type=int, default=8000)
     api.add_argument("--reload", action="store_true")
 
+    webhook = subparsers.add_parser("webhook", help="run the thin webhook trigger ingress (P3.2)")
+    webhook.add_argument("--host", default="127.0.0.1")
+    webhook.add_argument("--port", type=int, default=8001)
+    webhook.add_argument("--reload", action="store_true")
+
     db = subparsers.add_parser("db", help="database operations")
     db_sub = db.add_subparsers(dest="db_command", required=True)
     db_sub.add_parser("upgrade", help="apply Alembic migrations to head")
@@ -176,6 +188,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "api":
         _run_api(args.host, args.port, args.reload)
+    elif args.command == "webhook":
+        _run_webhook(args.host, args.port, args.reload)
     elif args.command == "db" and args.db_command == "upgrade":
         _db_upgrade()
     elif args.command == "worker":

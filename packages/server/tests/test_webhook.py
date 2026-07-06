@@ -1,0 +1,289 @@
+"""P3.2 acceptance: the webhook role end to end — activation registers the
+path (deactivation frees it), `POST /webhook/{path}` starts the published
+version through a live worker, both respond modes round-trip, inbound auth
+headers never reach the trigger items, and unknown paths get the §11.1
+envelope."""
+
+import asyncio
+import uuid
+from collections.abc import AsyncIterator
+from typing import Any
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from redis.asyncio import Redis
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine import TQ_DEFAULT, EngineSettings, InMemoryObjectStore, RuntimeContext
+from tamtree_engine.temporal import create_worker
+from tamtree_sdk import PluginRegistry
+from tamtree_server.app import create_app, create_webhook_app
+from tamtree_server.auth import AuthDeps
+from tamtree_server.events import RedisRunEventStream
+from tamtree_server.flowprovider import PostgresFlowProvider
+from tamtree_server.runstore import PostgresRunStore
+from tamtree_server.v1 import V1Deps
+from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.testing import WorkflowEnvironment
+
+CSRF = {"X-Tamtree-Client": "studio"}
+
+
+def _definition(path: str | None, respond: str = "immediately") -> dict[str, Any]:
+    params: dict[str, Any] = {"respond": respond}
+    if path is not None:
+        params["path"] = path
+    return {
+        "flow_type": "pipeline",
+        "nodes": [
+            {
+                "id": "hook",
+                "type": "tamtree.webhook_trigger",
+                "position": [0.0, 0.0],
+                "params": params,
+            },
+            {
+                "id": "greet",
+                "type": "tamtree.set",
+                "position": [1.0, 0.0],
+                "params": {"fields": {"greeting": "hello"}},
+            },
+        ],
+        "connections": [{"from_node": "hook", "to_node": "greet"}],
+        "nodes_in_order": ["hook", "greet"],
+    }
+
+
+@pytest.fixture(scope="module")
+async def temporal_env() -> AsyncIterator[WorkflowEnvironment]:
+    environment = await WorkflowEnvironment.start_time_skipping(
+        data_converter=pydantic_data_converter
+    )
+    try:
+        yield environment
+    finally:
+        await environment.shutdown()
+
+
+@pytest.fixture(scope="module")
+def registry() -> PluginRegistry:
+    reg = PluginRegistry()
+    reg.discover()
+    return reg
+
+
+@pytest.fixture
+async def stack(
+    temporal_env: WorkflowEnvironment,
+    registry: PluginRegistry,
+    engine_role_engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    redis_client: Redis,
+) -> AsyncIterator[FastAPI]:
+    """Full app + live worker sharing the object store, as in test_studio."""
+    object_store = InMemoryObjectStore()
+    worker_ctx = RuntimeContext(
+        registry=registry,
+        settings=EngineSettings(),
+        object_store=object_store,
+        flows=PostgresFlowProvider(engine_role_engine),
+        runs=PostgresRunStore(engine_role_engine),
+        events=RedisRunEventStream(redis_client),
+    )
+    app = create_app(
+        V1Deps(
+            db=engine_role_engine,
+            registry=registry,
+            workspace_id=str(uuid.uuid4()),
+            temporal=temporal_env.client,
+            events=RedisRunEventStream(redis_client),
+            object_store=object_store,
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="webhook-test-secret-0123456789abcdef"),
+    )
+    async with create_worker(temporal_env.client, worker_ctx, TQ_DEFAULT):
+        yield app
+
+
+@pytest.fixture
+async def api(stack: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=stack)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        register = await client.post(
+            "/api/auth/register",
+            json={
+                "name": "Webhook Tester",
+                "email": f"webhook-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert register.status_code == 201, register.text
+        yield client
+
+
+def _path() -> str:
+    return f"whk_test_{uuid.uuid4().hex}"
+
+
+async def _activated_flow(
+    api: httpx.AsyncClient, path: str, respond: str = "immediately"
+) -> dict[str, Any]:
+    created = await api.post(
+        "/api/flows",
+        json={"name": f"hook {path[-6:]}", "definition": _definition(path, respond)},
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    flow: dict[str, Any] = created.json()
+    assert (await api.post(f"/api/flows/{flow['id']}/publish", headers=CSRF)).status_code == 200
+    activated = await api.post(f"/api/flows/{flow['id']}/activate", headers=CSRF)
+    assert activated.status_code == 200, activated.text
+    body: dict[str, Any] = activated.json()
+    return body
+
+
+async def _wait_terminal(api: httpx.AsyncClient, run_id: str) -> dict[str, Any]:
+    for _ in range(200):
+        run: dict[str, Any] = (await api.get(f"/api/runs/{run_id}")).json()
+        if run["status"] in ("succeeded", "failed", "cancelled"):
+            return run
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"run {run_id} never reached a terminal status")
+
+
+# -- registration ---------------------------------------------------------------
+
+
+async def test_activation_registers_and_frees_the_path(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    path = _path()
+    flow = await _activated_flow(api, path)
+
+    async with admin_engine.begin() as conn:
+        rows = (
+            await conn.execute(
+                text("SELECT path FROM webhooks WHERE flow_id = :id"), {"id": flow["id"]}
+            )
+        ).all()
+        trigger_types = (
+            await conn.execute(
+                text("SELECT type FROM triggers WHERE flow_id = :id"), {"id": flow["id"]}
+            )
+        ).all()
+    assert [row.path for row in rows] == [path]
+    assert [row.type for row in trigger_types] == ["webhook"]
+
+    assert (await api.post(f"/api/flows/{flow['id']}/deactivate", headers=CSRF)).status_code == 200
+    async with admin_engine.begin() as conn:
+        remaining = (
+            await conn.execute(
+                text("SELECT count(*) FROM webhooks WHERE flow_id = :id"), {"id": flow["id"]}
+            )
+        ).scalar_one()
+    assert remaining == 0
+
+    hit = await api.post(f"/webhook/{path}", json={})
+    assert hit.status_code == 404
+
+
+async def test_duplicate_path_conflicts(api: httpx.AsyncClient) -> None:
+    path = _path()
+    await _activated_flow(api, path)
+    created = await api.post(
+        "/api/flows",
+        json={"name": "same path", "definition": _definition(path)},
+        headers=CSRF,
+    )
+    flow_id = created.json()["id"]
+    await api.post(f"/api/flows/{flow_id}/publish", headers=CSRF)
+    conflict = await api.post(f"/api/flows/{flow_id}/activate", headers=CSRF)
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "conflict"
+
+
+async def test_missing_path_param_blocks_activation(api: httpx.AsyncClient) -> None:
+    created = await api.post(
+        "/api/flows",
+        json={"name": "no path", "definition": _definition(None)},
+        headers=CSRF,
+    )
+    flow_id = created.json()["id"]
+    await api.post(f"/api/flows/{flow_id}/publish", headers=CSRF)
+    response = await api.post(f"/api/flows/{flow_id}/activate", headers=CSRF)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
+# -- ingress ----------------------------------------------------------------------
+
+
+async def test_unknown_path_is_the_error_envelope(api: httpx.AsyncClient) -> None:
+    response = await api.post(f"/webhook/{_path()}", json={"ping": True})
+    assert response.status_code == 404
+    body = response.json()
+    assert body["error"]["code"] == "not_found"
+    assert set(body["error"]) == {"code", "message", "detail"}
+
+
+async def test_respond_immediately_roundtrip(api: httpx.AsyncClient) -> None:
+    """202 + poll URL; the run executes the published version with the
+    request payload as trigger items — auth headers stripped."""
+    path = _path()
+    flow = await _activated_flow(api, path)
+
+    response = await api.post(
+        f"/webhook/{path}?source=test",
+        json={"order": 42},
+        headers={"Authorization": "Bearer super-secret", "X-Custom": "kept"},
+    )
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["poll_url"] == f"/v1/runs/{body['run_id']}"
+
+    run = await _wait_terminal(api, body["run_id"])
+    assert run["status"] == "succeeded"
+    assert run["flow_version"] == flow["published_version"]
+    assert run["trigger_type"] == "webhook"
+
+    trigger_out = (await api.get(f"/api/runs/{body['run_id']}/nodes/hook/output")).json()
+    (item,) = trigger_out["ports"]["main"]
+    assert item["json"]["body"] == {"order": 42}
+    assert item["json"]["query"] == {"source": "test"}
+    assert item["json"]["headers"]["x-custom"] == "kept"
+    assert "authorization" not in item["json"]["headers"]
+    assert "cookie" not in item["json"]["headers"]
+
+
+async def test_respond_when_finished_roundtrip(api: httpx.AsyncClient) -> None:
+    """200 with the terminal node's output once the run finishes."""
+    path = _path()
+    await _activated_flow(api, path, respond="when_finished")
+
+    response = await api.post(f"/webhook/{path}", json={"order": 7})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "succeeded"
+    (output,) = body["output"]
+    assert output["greeting"] == "hello"  # the Set node ran
+    assert output["body"] == {"order": 7}  # trigger payload passed through
+
+
+# -- the thin webhook role ---------------------------------------------------------
+
+
+async def test_webhook_role_serves_only_the_ingress(api: httpx.AsyncClient, stack: FastAPI) -> None:
+    """`tamtree webhook` (§18.2): same deps, no studio/v1/session surface."""
+    path = _path()
+    await _activated_flow(api, path, respond="when_finished")
+
+    thin = create_webhook_app(stack.state.v1)
+    transport = httpx.ASGITransport(app=thin)
+    async with httpx.AsyncClient(transport=transport, base_url="http://ingress") as client:
+        response = await client.post(f"/webhook/{path}", json={"via": "ingress"})
+        assert response.status_code == 200, response.text
+        assert response.json()["status"] == "succeeded"
+        assert (await client.get("/api/flows")).status_code == 404
+        assert (await client.post("/v1/flows", json={})).status_code == 404

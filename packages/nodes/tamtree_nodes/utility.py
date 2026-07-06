@@ -21,6 +21,7 @@ __all__ = [
     "SetNode",
     "SwitchNode",
     "WaitNode",
+    "WebhookTriggerNode",
 ]
 
 SWITCH_PORTS = 4  # §6.6: Switch routes to named ports "0".."3"
@@ -55,6 +56,44 @@ class ManualTriggerNode:
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         return {"main": [Item()]}
+
+
+class WebhookTriggerNode:
+    """P3.2 webhook trigger: the ingress persists the inbound request as the
+    run's trigger items (auth headers already stripped) and the engine
+    injects them as this node's "main" input — execute passes them through.
+    `respond` picks the respond mode the ingress serves."""
+
+    name: ClassVar[str] = "tamtree.webhook_trigger"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.webhook_trigger",
+        display_name="Webhook Trigger",
+        description="Starts the flow when an HTTP request hits its URL.",
+        kind="trigger",
+        inputs=[],
+        params=[
+            {
+                "name": "path",
+                "label": "Path",
+                "type": "string",
+                "required": True,
+                "description": "The URL is /webhook/<path>; keep it long and unguessable.",
+            },
+            {
+                "name": "respond",
+                "label": "Respond",
+                "type": "options",
+                "default": "immediately",
+                "options": [
+                    {"value": "immediately", "label": "Right away (poll for the result)"},
+                    {"value": "when_finished", "label": "When the flow finishes"},
+                ],
+            },
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        return {"main": ctx.input_items() or [Item()]}
 
 
 class NoOpNode:

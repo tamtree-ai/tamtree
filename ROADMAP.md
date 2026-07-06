@@ -101,7 +101,7 @@
 *Exit: webhook + Temporal-Schedule cron fire on the Compose stack; recovery test passes.*
 
 - [x] P3.1 Activation lifecycle: activate/deactivate on published flows registers/deregisters webhooks + Schedules; editor Active toggle; draft flows cannot activate
-- [ ] P3.2 Webhook role → §18.2
+- [x] P3.2 Webhook role → §18.2
   - Build: webhook-trigger node, path registry (UNIQUE per workspace), public `POST /webhook/{path}`, respond modes `immediately` (202 + poll URL) | `when_finished` (terminal node output), inbound auth headers stripped from trigger items
   - Accept: round-trip tests both modes; unknown path → 404 envelope
 - [ ] P3.3 Cron triggers = Temporal **Schedules**: create/pause/delete tied to `triggers.temporal_schedule_id`; overlap policy = skip
@@ -239,6 +239,44 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-06 (late night) — P3.2 landed: the webhook role.** New
+`tamtree.webhook_trigger` node (kind `trigger`; params `path` +
+`respond: immediately|when_finished`) — its execute passes trigger items
+through, so editor test-runs still work (one empty item, like Manual).
+Engine grew the triggered-input seam: `trigger_input_key(ws, run_id)`
+(`…/runs/{run_id}/trigger.json`, recorded as `runs.input_ref`) and
+`run_node` injects that doc as the trigger node's inputs when the node's
+manifest kind is `trigger`. Activation now registers real rows: the P3.1
+`TRIGGER_NODE_KINDS` map gained `webhook`, and `register_flow_triggers`
+also converges the `webhooks` path-registry row — missing `path` param
+blocks activation with 422, a taken path with 409 (`webhooks.path` UNIQUE;
+savepoint keeps the tx usable); deactivation frees the path. Public
+ingress: `POST /webhook/{path}` (new `webhook.py`, mounted on the main app
+outside the CSRF guard) routes via **migration 0004** — a SELECT-only RLS
+policy keyed by `app.webhook_path` set per-transaction, the 0003
+`app.user_id` pattern, so exactly the requested row is readable before any
+workspace context exists. The handler strips inbound auth headers
+(`authorization`/`cookie`/`proxy-authorization`/`x-api-key`), persists
+`{headers, query, body}` as the trigger item, inserts the run
+(`trigger_type='webhook'`, published version) and starts the workflow.
+Respond modes: `immediately` → 202 `{run_id, status, poll_url}`;
+`when_finished` → workspace-scoped §6.10 sync wait up to the flow's
+`sync_timeout_ms`, then 200 with the last step's `main` output (failed run
+→ 500 envelope with run detail; timeout → 202 fallback). §18.2 role:
+`tamtree webhook` CLI verb serves `create_webhook_app()` — ingress +
+health only (studio/`/v1` 404 there). Tests: +8 (registration/dereg + path
+freed, duplicate-path 409, missing-path 422, unknown-path 404 envelope,
+both respond modes round-tripping through a live worker incl.
+header-stripping assertions, thin-role surface check) and +1 node unit —
+435 py + 72 + 2 js, gates green; kernel-smoke PASS (engine touched).
+Live-verified on the dev stack after `db upgrade`: when_finished returned
+the Set-node output with auth header absent, immediately mode 202'd via
+the thin ingress on :8001 and the run succeeded at the published version,
+deactivate → 404, unknown path → 404. Note: `poll_url` is `/v1/runs/{id}`
+per §11.2, but `/v1` still runs in the bootstrap workspace until SEC-A5
+(P2.2 note) — session callers should poll `/api/runs/{id}` meanwhile.
+Next: P3.3 (cron = Temporal Schedules).
 
 **2026-07-06 (late night) — P3.1 landed: publish + activation lifecycle.**
 Studio grew the WS1 lifecycle: `POST /api/flows/{id}/publish` copies the

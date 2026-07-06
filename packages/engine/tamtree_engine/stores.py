@@ -32,6 +32,7 @@ __all__ = [
     "RunStore",
     "draft_definition_key",
     "step_output_key",
+    "trigger_input_key",
 ]
 
 
@@ -47,6 +48,14 @@ def draft_definition_key(workspace_id: str, run_id: str) -> str:
     run stays replayable). Deterministic from the RunInput fields alone, so
     `load_execution_plan` needs no extra lookup to find it."""
     return f"ws/{workspace_id}/runs/{run_id}/definition.json"
+
+
+def trigger_input_key(workspace_id: str, run_id: str) -> str:
+    """Where a triggered run's inbound payload lives (P3.2): the ingress
+    writes `{port: [items]}` here at run creation (recorded as the run's
+    `input_ref`) and `run_node` injects it as the trigger node's inputs.
+    Deterministic from the RunInput fields alone."""
+    return f"ws/{workspace_id}/runs/{run_id}/trigger.json"
 
 
 @runtime_checkable

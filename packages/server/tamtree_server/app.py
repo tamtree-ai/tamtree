@@ -37,6 +37,7 @@ from tamtree_server.settings import Settings
 from tamtree_server.studio import studio_flows_router
 from tamtree_server.v1 import ApiError, V1Deps
 from tamtree_server.v1 import router as v1_router
+from tamtree_server.webhook import webhook_router
 
 logger = logging.getLogger("tamtree.server")
 
@@ -123,6 +124,7 @@ def create_app(
     app.include_router(auth_router)
     app.include_router(studio_router)
     app.include_router(studio_flows_router)
+    app.include_router(webhook_router)  # public trigger ingress (P3.2)
 
     @app.middleware("http")
     async def csrf_guard(
@@ -163,4 +165,33 @@ def create_app(
     return app
 
 
+def create_webhook_app(deps: V1Deps | None = None) -> FastAPI:
+    """The §18.2 `tamtree webhook` role: the trigger ingress alone — no
+    session auth, no studio, no `/v1` — sharing the boot wiring (lifespan)
+    and the §11.1 error envelope with the full app."""
+    app = FastAPI(title="Tamtree Webhook Ingress", lifespan=lifespan)
+    app.state.v1 = deps
+    app.state.auth = None
+    if deps is not None:
+        app.state.registry = deps.registry
+
+    @app.get("/api/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    app.include_router(webhook_router)
+
+    @app.exception_handler(ApiError)
+    async def api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
+        return exc.response()
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        code = _STATUS_CODES.get(exc.status_code, "internal")
+        return ApiError(exc.status_code, code, str(exc.detail)).response()
+
+    return app
+
+
 app = create_app()
+webhook_app = create_webhook_app()

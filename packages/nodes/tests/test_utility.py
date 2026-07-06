@@ -14,6 +14,7 @@ from tamtree_nodes import (
     SetNode,
     SwitchNode,
     WaitNode,
+    WebhookTriggerNode,
 )
 from tamtree_nodes.testing import NodeTestContext
 from tamtree_sdk import Item
@@ -26,6 +27,15 @@ def _items(*jsons: dict[str, Any]) -> list[Item]:
 async def test_manual_trigger_emits_one_empty_item() -> None:
     outputs = await ManualTriggerNode().execute(NodeTestContext())
     assert [item.json_ for item in outputs["main"]] == [{}]
+
+
+async def test_webhook_trigger_passes_injected_items_through() -> None:
+    ctx = NodeTestContext(inputs={"main": _items({"body": {"order": 1}})})
+    outputs = await WebhookTriggerNode().execute(ctx)
+    assert [item.json_ for item in outputs["main"]] == [{"body": {"order": 1}}]
+    # No injected trigger doc (editor test-run): one empty item, like Manual.
+    empty = await WebhookTriggerNode().execute(NodeTestContext())
+    assert [item.json_ for item in empty["main"]] == [{}]
 
 
 async def test_noop_passes_items_through() -> None:
@@ -114,6 +124,7 @@ def test_every_utility_node_declares_a_valid_manifest() -> None:
     names = {node.manifest.name for node in UTILITY_NODES}
     assert names == {
         "tamtree.manual_trigger",
+        "tamtree.webhook_trigger",
         "tamtree.noop",
         "tamtree.set",
         "tamtree.if",

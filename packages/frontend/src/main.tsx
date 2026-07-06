@@ -4,7 +4,10 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
 
 import { App } from './App';
+import { initTheme } from './lib/theme';
 import './index.css';
+
+initTheme();
 
 const queryClient = new QueryClient();
 

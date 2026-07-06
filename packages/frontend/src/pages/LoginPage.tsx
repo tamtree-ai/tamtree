@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 
+import { AuthLayout } from '../components/AuthLayout';
 import { Button } from '../components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
+import { Card } from '../components/ui/card';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { ApiError } from '../lib/api';
@@ -37,58 +38,56 @@ export function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-page p-4">
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          <div className="mb-2 flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-sm bg-brand text-sm font-bold text-white">
-              T
-            </span>
-            <span className="font-semibold text-ink">Tamtree</span>
+    <AuthLayout>
+      <h1 className="text-[22px] font-bold tracking-[-.01em] text-ink">Welcome back</h1>
+      <p className="mt-[5px] mb-6 text-[12.5px] text-ink-3">
+        Sign in to your workspace to continue.
+      </p>
+      <Card className="p-4.5">
+        <form className="space-y-4" onSubmit={onSubmit}>
+          <div>
+            <Label className="mb-[5px] block" htmlFor="email">
+              Email
+            </Label>
+            <Input
+              id="email"
+              type="email"
+              autoComplete="email"
+              placeholder="you@company.com"
+              required
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+            />
           </div>
-          <CardTitle>Welcome back</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <form className="space-y-4" onSubmit={onSubmit}>
-            <div className="space-y-1.5">
-              <Label htmlFor="email">Email</Label>
-              <Input
-                id="email"
-                type="email"
-                autoComplete="email"
-                required
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="password">Password</Label>
-              <Input
-                id="password"
-                type="password"
-                autoComplete="current-password"
-                required
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-              />
-            </div>
-            {error && (
-              <p className="rounded-sm bg-critical-soft px-3 py-2 text-sm text-critical-ink">
-                {error}
-              </p>
-            )}
-            <Button type="submit" className="w-full" disabled={busy}>
-              {busy ? 'Signing in…' : 'Sign in'}
-            </Button>
-          </form>
-          <p className="mt-4 text-center text-sm text-ink-3">
-            New here?{' '}
-            <Link to="/register" className="font-medium text-brand-ink hover:underline">
-              Create an account
-            </Link>
-          </p>
-        </CardContent>
+          <div>
+            <Label className="mb-[5px] block" htmlFor="password">
+              Password
+            </Label>
+            <Input
+              id="password"
+              type="password"
+              autoComplete="current-password"
+              required
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+            />
+          </div>
+          {error && (
+            <p className="rounded-sm bg-critical-soft px-3 py-2 text-[13px] text-critical-ink">
+              {error}
+            </p>
+          )}
+          <Button type="submit" className="mt-1 w-full" disabled={busy}>
+            {busy ? 'Signing in…' : 'Sign in'}
+          </Button>
+        </form>
       </Card>
-    </div>
+      <p className="mt-[18px] text-center text-[12.5px] text-ink-3">
+        New here?{' '}
+        <Link to="/register" className="font-medium text-brand-ink hover:underline">
+          Create your workspace
+        </Link>
+      </p>
+    </AuthLayout>
   );
 }

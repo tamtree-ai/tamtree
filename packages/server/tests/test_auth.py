@@ -67,10 +67,12 @@ async def test_register_login_me_roundtrip(api: httpx.AsyncClient) -> None:
     body = created.json()
     assert body["email"] == email
     assert body["role"] == "owner"
+    assert body["workspace_name"] == "Ada's workspace"
 
     me = await api.get("/api/auth/me")
     assert me.status_code == 200
     assert me.json()["workspace_id"] == body["workspace_id"]
+    assert me.json()["workspace_name"] == body["workspace_name"]
 
     api.cookies.clear()
     logged_in = await api.post(

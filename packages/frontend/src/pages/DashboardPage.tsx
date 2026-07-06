@@ -12,9 +12,9 @@ export function DashboardPage() {
       <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Build a workflow</CardTitle>
+            <CardTitle>Build a workflow</CardTitle>
           </CardHeader>
-          <CardContent className="pt-2 text-sm text-ink-2">
+          <CardContent className="text-[13.5px] text-ink-2">
             Open the canvas and connect nodes into a pipeline.{' '}
             <Link to="/flows" className="font-medium text-brand-ink hover:underline">
               Go to workflows
@@ -23,9 +23,9 @@ export function DashboardPage() {
         </Card>
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Watch your runs</CardTitle>
+            <CardTitle>Watch your runs</CardTitle>
           </CardHeader>
-          <CardContent className="pt-2 text-sm text-ink-2">
+          <CardContent className="text-[13.5px] text-ink-2">
             Every execution with per-step detail.{' '}
             <Link to="/runs" className="font-medium text-brand-ink hover:underline">
               Go to runs
@@ -34,9 +34,9 @@ export function DashboardPage() {
         </Card>
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Connect your models</CardTitle>
+            <CardTitle>Connect your models</CardTitle>
           </CardHeader>
-          <CardContent className="pt-2 text-sm text-ink-2">
+          <CardContent className="text-[13.5px] text-ink-2">
             Add an API key or a local endpoint.{' '}
             <Link to="/models" className="font-medium text-brand-ink hover:underline">
               Go to models

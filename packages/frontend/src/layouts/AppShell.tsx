@@ -1,29 +1,35 @@
 /**
- * WS5 studio chrome: warm-neutral sidebar with the route-map nav (grouping
- * mirrors the v2.0 design reference), topbar with workspace + user, content
- * outlet. Later routes (inbox, templates, credentials, widgets) join their
- * groups as their phases land (P4.6, P9.4, P3.1, P8).
+ * WS5 studio chrome, matched to the demo shell (demo/v2.0/assets/shell.js):
+ * sidebar with the tree logo + workspace name, grouped route-map nav, and a
+ * footer user block; topbar with breadcrumb, ⌘K searchbox, theme toggle, and
+ * help. Later routes (inbox, templates, feedback, credentials, widgets) join
+ * their groups as their phases land (P4.6, P9.4, P7.4, P3.1, P8).
  */
 
 import {
   BookOpen,
   Bot,
   Boxes,
+  CircleHelp,
   Cpu,
   Gauge,
   GitBranch,
   Home,
   ListChecks,
   LogOut,
+  Moon,
+  Search,
   Settings,
   Shield,
   Sparkles,
+  Sun,
   Wrench,
 } from 'lucide-react';
-import { NavLink, Outlet, useNavigate } from 'react-router';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 
 import { cn } from '../lib/utils';
 import { useSession, useSessionActions } from '../lib/session';
+import { useTheme } from '../lib/theme';
 
 interface NavItem {
   to: string;
@@ -65,6 +71,45 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
   },
 ];
 
+/* The demo shell's tree logo (shell.js LOGO), verbatim. */
+function TreeLogo() {
+  return (
+    <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden>
+      <rect width="30" height="30" rx="8" fill="#1e7a52" />
+      <path
+        d="M15 5.5c-3.6 0-6.2 2.7-6.2 5.8 0 2.2 1.3 3.9 3.1 4.9-.4 1.5-1.2 2.7-2.5 3.8 2-.2 3.6-.9 4.8-2 .3 0 .5.1.8.1 3.6 0 6.2-2.7 6.2-5.9S18.6 5.5 15 5.5z"
+        fill="#fff"
+        opacity=".15"
+      />
+      <path
+        d="M15 4.5v14M15 9l-3.6-3M15 9l3.6-3M15 13.5 11 10M15 13.5 19 10M11.5 18.5h7"
+        stroke="#fff"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        fill="none"
+      />
+      <path d="M15 18.5c-1.2 2-3 3.2-5.2 3.6h10.4c-2.2-.4-4-1.6-5.2-3.6z" fill="#fff" />
+    </svg>
+  );
+}
+
+function initialsOf(name: string, email: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  if (parts.length === 1 && parts[0]) return parts[0].slice(0, 2).toUpperCase();
+  return email.slice(0, 2).toUpperCase();
+}
+
+function crumbFor(pathname: string): string {
+  if (pathname.startsWith('/settings')) return 'Settings';
+  for (const group of NAV_GROUPS) {
+    for (const item of group.items) {
+      if (pathname === item.to || pathname.startsWith(`${item.to}/`)) return item.label;
+    }
+  }
+  return 'Tamtree';
+}
+
 function SidebarLink({ item }: { item: NavItem }) {
   const Icon = item.icon;
   return (
@@ -72,14 +117,21 @@ function SidebarLink({ item }: { item: NavItem }) {
       to={item.to}
       className={({ isActive }) =>
         cn(
-          'flex items-center gap-2.5 rounded-sm px-2.5 py-1.5 text-sm text-ink-2',
+          'flex items-center gap-2.5 rounded-sm px-2.5 py-[7px] text-[13.5px] font-medium text-ink-2',
           'hover:bg-surface-2 hover:text-ink',
-          isActive && 'bg-brand-soft font-medium text-brand-ink hover:bg-brand-soft',
+          isActive && 'bg-brand-soft font-semibold text-brand-ink hover:bg-brand-soft',
         )
       }
     >
-      <Icon className="h-4 w-4 shrink-0" aria-hidden />
-      {item.label}
+      {({ isActive }) => (
+        <>
+          <Icon
+            className={cn('h-4 w-4 shrink-0', isActive ? 'opacity-100' : 'opacity-75')}
+            aria-hidden
+          />
+          {item.label}
+        </>
+      )}
     </NavLink>
   );
 }
@@ -87,21 +139,29 @@ function SidebarLink({ item }: { item: NavItem }) {
 export function AppShell() {
   const { data: user } = useSession();
   const { logout } = useSessionActions();
+  const { theme, toggle } = useTheme();
   const navigate = useNavigate();
+  const location = useLocation();
+  const ThemeIcon = theme === 'dark' ? Sun : Moon;
 
   return (
     <div className="flex h-screen">
-      <aside className="flex w-[236px] shrink-0 flex-col border-r border-hairline bg-surface">
-        <div className="flex items-center gap-2 px-4 py-4">
-          <span className="flex h-7 w-7 items-center justify-center rounded-sm bg-brand text-sm font-bold text-white">
-            T
+      <aside className="flex w-(--sidebar-w) shrink-0 flex-col overflow-y-auto border-r border-hairline bg-surface px-3 pt-[18px] pb-6">
+        <div className="flex items-center gap-2.5 px-2.5 pt-1.5 pb-4">
+          <TreeLogo />
+          <span className="min-w-0">
+            <span className="block text-[16px] font-bold tracking-[-.01em] text-ink">
+              Tamtree
+            </span>
+            <span className="-mt-0.5 block truncate text-[11.5px] text-ink-3">
+              {user?.workspace_name}
+            </span>
           </span>
-          <span className="text-[15px] font-semibold text-ink">Tamtree</span>
         </div>
-        <nav className="flex-1 space-y-4 overflow-y-auto px-2 pb-4" aria-label="Primary">
+        <nav className="flex-1" aria-label="Primary">
           {NAV_GROUPS.map((group) => (
-            <div key={group.label}>
-              <div className="px-2.5 pb-1 text-[11px] font-semibold tracking-wide text-ink-3 uppercase">
+            <div key={group.label} className="mt-3.5">
+              <div className="px-2.5 pb-1.5 text-[10.5px] font-semibold tracking-[.08em] text-ink-3 uppercase">
                 {group.label}
               </div>
               <div className="space-y-0.5">
@@ -112,27 +172,64 @@ export function AppShell() {
             </div>
           ))}
         </nav>
-        <div className="border-t border-hairline px-2 py-2">
+        <div className="mt-auto border-t border-hairline pt-3.5">
           <SidebarLink item={{ to: '/settings', label: 'Settings', icon: Settings }} />
-        </div>
-      </aside>
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-13 shrink-0 items-center justify-between border-b border-hairline bg-surface px-5">
-          <div className="text-sm text-ink-3">Workspace</div>
-          <div className="flex items-center gap-3">
-            <span className="text-sm text-ink-2">{user?.email}</span>
+          <div className="flex items-center gap-2.5 px-2.5 pt-2.5">
+            <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-brand text-[12.5px] font-bold text-white">
+              {user ? initialsOf(user.name, user.email) : ''}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[13px] font-semibold text-ink">
+                {user?.name || user?.email}
+              </span>
+              <span className="block text-[11.5px] text-ink-3 capitalize">{user?.role}</span>
+            </span>
             <button
               type="button"
-              className="flex items-center gap-1.5 rounded-sm px-2 py-1 text-sm text-ink-2 hover:bg-surface-2 hover:text-ink"
+              title="Sign out"
+              className="rounded-sm p-1.5 text-ink-3 hover:bg-surface-2 hover:text-ink"
               onClick={() => {
                 void logout().then(() => navigate('/login'));
               }}
             >
               <LogOut className="h-4 w-4" aria-hidden />
-              Sign out
+              <span className="sr-only">Sign out</span>
             </button>
           </div>
+        </div>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex shrink-0 items-center gap-3.5 border-b border-hairline bg-surface px-9 py-3">
+          <span className="text-[13px] text-ink-3">
+            <b className="font-semibold text-ink">{crumbFor(location.pathname)}</b>
+          </span>
+          <span className="flex-1" />
+          <span className="flex w-[300px] items-center gap-2 rounded-[8px] border border-hairline bg-surface-2 px-3 py-1.5 text-[13px] text-ink-3">
+            <Search className="h-4 w-4" aria-hidden />
+            Search flows, agents, runs…
+            <kbd className="ml-auto rounded-[4px] border border-hairline-2 bg-surface px-[5px] font-sans text-[11px]">
+              ⌘K
+            </kbd>
+          </span>
+          <button
+            type="button"
+            title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            className="rounded-[7px] border border-hairline-2 bg-surface p-[6px] text-ink-2 hover:bg-surface-2"
+            onClick={toggle}
+          >
+            <ThemeIcon className="h-4 w-4" aria-hidden />
+            <span className="sr-only">Switch theme</span>
+          </button>
+          <a
+            href="https://tamtree.dev/docs"
+            target="_blank"
+            rel="noreferrer"
+            className="flex items-center gap-[7px] rounded-[7px] border border-hairline-2 bg-surface px-2.5 py-[5px] text-[12.5px] font-semibold text-ink hover:bg-surface-2"
+          >
+            <CircleHelp className="h-4 w-4" aria-hidden />
+            Help
+          </a>
         </header>
         <main className="min-h-0 flex-1 overflow-y-auto">
           <Outlet />

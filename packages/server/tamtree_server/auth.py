@@ -271,6 +271,7 @@ class MeOut(BaseModel):
     email: str
     name: str
     workspace_id: str
+    workspace_name: str
     role: str
 
 
@@ -289,6 +290,7 @@ async def register(body: RegisterBody, request: Request, response: Response) -> 
     _validate_password(body.password)
     password_hash = _HASHER.hash(body.password)
     workspace_id = str(uuid7())
+    workspace_name = f"{body.name}'s workspace"
     slug = f"ws-{secrets.token_hex(6)}"
     try:
         async with deps.db.begin() as conn:
@@ -303,7 +305,7 @@ async def register(body: RegisterBody, request: Request, response: Response) -> 
             ).one()
             await conn.execute(
                 text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :name, :slug)"),
-                {"id": workspace_id, "name": f"{body.name}'s workspace", "slug": slug},
+                {"id": workspace_id, "name": workspace_name, "slug": slug},
             )
             await conn.execute(
                 text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
@@ -326,6 +328,7 @@ async def register(body: RegisterBody, request: Request, response: Response) -> 
         email=body.email,
         name=body.name,
         workspace_id=workspace_id,
+        workspace_name=workspace_name,
         role="owner",
     )
 
@@ -367,8 +370,9 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
         membership = (
             await conn.execute(
                 text(
-                    "SELECT workspace_id, role FROM workspace_memberships "
-                    "WHERE user_id = :user ORDER BY created_at LIMIT 1"
+                    "SELECT m.workspace_id, m.role, w.name AS workspace_name "
+                    "FROM workspace_memberships m JOIN workspaces w ON w.id = m.workspace_id "
+                    "WHERE m.user_id = :user ORDER BY m.created_at LIMIT 1"
                 ),
                 {"user": str(user.id)},
             )
@@ -390,6 +394,7 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
         email=str(user.email),
         name=str(user.display_name or ""),
         workspace_id=str(membership.workspace_id),
+        workspace_name=str(membership.workspace_name),
         role=str(membership.role),
     )
 
@@ -408,7 +413,11 @@ async def me(request: Request, context: WorkspaceDep) -> MeOut:
     async with deps.db.connect() as conn:
         row = (
             await conn.execute(
-                text("SELECT email, display_name FROM users WHERE id = :id"), {"id": user_id}
+                text(
+                    "SELECT u.email, u.display_name, w.name AS workspace_name "
+                    "FROM users u, workspaces w WHERE u.id = :id AND w.id = :ws"
+                ),
+                {"id": user_id, "ws": context.workspace_id},
             )
         ).one()
     return MeOut(
@@ -416,6 +425,7 @@ async def me(request: Request, context: WorkspaceDep) -> MeOut:
         email=str(row.email),
         name=str(row.display_name or ""),
         workspace_id=context.workspace_id,
+        workspace_name=str(row.workspace_name),
         role=context.role or "",
     )
 

@@ -1,11 +1,13 @@
 /* Tamtree Studio — Tailwind v4 theme over the Design System v2.0 tokens
    (demo/v2.0/assets/tamtree.css in the planning repo): warm-neutral chrome,
-   deep-green brand, status colors reserved for state. Light + dark via
-   prefers-color-scheme. */
+   deep-green brand, status colors reserved for state. Token values are copied
+   byte-for-byte from the reference stylesheet. Light + dark via
+   prefers-color-scheme, with a data-theme override that wins over the OS. */
 
 @import 'tailwindcss';
 
 :root {
+  /* Chrome & ink (warm neutrals) */
   --page: #f4f4f1;
   --surface: #fcfcfb;
   --surface-2: #f6f6f3;
@@ -14,28 +16,48 @@
   --ink-3: #898781;
   --hairline: #e5e4dd;
   --hairline-2: #d8d7cf;
+  --grid: #e1e0d9;
 
+  /* Brand */
   --brand: #1e7a52;
   --brand-ink: #14603f;
   --brand-soft: #e3f2ea;
   --brand-soft-2: #cfe9dc;
 
+  /* Data-viz series (validated palette; the reference set has no series-4) */
+  --series-1: #2a78d6;
+  --series-2: #1baf7a;
+  --series-3: #eda100;
+  --series-5: #4a3aa7;
+
+  /* Status (reserved — never series colors) */
   --good: #0ca30c;
   --good-soft: #e4f4e4;
   --good-ink: #006300;
   --warning: #fab219;
   --warning-soft: #fdf1d7;
   --warning-ink: #8a5b00;
+  --serious: #ec835a;
+  --serious-soft: #fdeae2;
+  --serious-ink: #9c3f16;
   --critical: #d03b3b;
   --critical-soft: #fbe5e5;
   --critical-ink: #a12626;
   --running: #2a78d6;
   --running-soft: #e4eefb;
   --running-ink: #1c5cab;
+  --neutral-soft: #efeeea;
+
+  --shadow: 0 1px 2px rgba(28, 27, 25, 0.05), 0 4px 16px rgba(28, 27, 25, 0.05);
+  --shadow-lg: 0 2px 6px rgba(28, 27, 25, 0.07), 0 12px 40px rgba(28, 27, 25, 0.1);
+  --sidebar-w: 236px;
 }
 
+/* Dark theme — applies when the OS prefers dark (unless the user forced light
+   via the theme switcher), or when the user forced dark. The two blocks below
+   must stay identical (mirroring the reference stylesheet). */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme='light']) {
     --page: #131312;
     --surface: #1c1c1a;
     --surface-2: #232321;
@@ -44,21 +66,57 @@
     --ink-3: #8f8d86;
     --hairline: #2d2d2a;
     --hairline-2: #3a3936;
-
+    --grid: #2c2c2a;
     --brand: #2c9c6d;
     --brand-ink: #4fbf90;
     --brand-soft: #163527;
     --brand-soft-2: #1d4634;
-
+    --series-1: #3987e5;
+    --series-2: #199e70;
     --good-soft: #143014;
     --good-ink: #4fc24f;
     --warning-soft: #3a2d0d;
     --warning-ink: #f0bc4e;
-    --critical-soft: #3d1414;
-    --critical-ink: #e06a6a;
-    --running-soft: #12263d;
-    --running-ink: #6aa5e8;
+    --serious-soft: #3c1f12;
+    --serious-ink: #f09a77;
+    --critical-soft: #3b1414;
+    --critical-ink: #ee7a7a;
+    --running-soft: #152741;
+    --running-ink: #77aef0;
+    --neutral-soft: #2a2a27;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 16px rgba(0, 0, 0, 0.3);
+    --shadow-lg: 0 2px 6px rgba(0, 0, 0, 0.5), 0 16px 48px rgba(0, 0, 0, 0.45);
   }
+}
+:root[data-theme='dark'] {
+  --page: #131312;
+  --surface: #1c1c1a;
+  --surface-2: #232321;
+  --ink: #f2f1ec;
+  --ink-2: #c3c2b7;
+  --ink-3: #8f8d86;
+  --hairline: #2d2d2a;
+  --hairline-2: #3a3936;
+  --grid: #2c2c2a;
+  --brand: #2c9c6d;
+  --brand-ink: #4fbf90;
+  --brand-soft: #163527;
+  --brand-soft-2: #1d4634;
+  --series-1: #3987e5;
+  --series-2: #199e70;
+  --good-soft: #143014;
+  --good-ink: #4fc24f;
+  --warning-soft: #3a2d0d;
+  --warning-ink: #f0bc4e;
+  --serious-soft: #3c1f12;
+  --serious-ink: #f09a77;
+  --critical-soft: #3b1414;
+  --critical-ink: #ee7a7a;
+  --running-soft: #152741;
+  --running-ink: #77aef0;
+  --neutral-soft: #2a2a27;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 16px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 2px 6px rgba(0, 0, 0, 0.5), 0 16px 48px rgba(0, 0, 0, 0.45);
 }
 
 @theme inline {
@@ -70,22 +128,31 @@
   --color-ink-3: var(--ink-3);
   --color-hairline: var(--hairline);
   --color-hairline-2: var(--hairline-2);
+  --color-grid: var(--grid);
   --color-brand: var(--brand);
   --color-brand-ink: var(--brand-ink);
   --color-brand-soft: var(--brand-soft);
   --color-brand-soft-2: var(--brand-soft-2);
+  --color-series-1: var(--series-1);
+  --color-series-2: var(--series-2);
+  --color-series-3: var(--series-3);
+  --color-series-5: var(--series-5);
   --color-good: var(--good);
   --color-good-soft: var(--good-soft);
   --color-good-ink: var(--good-ink);
   --color-warning: var(--warning);
   --color-warning-soft: var(--warning-soft);
   --color-warning-ink: var(--warning-ink);
+  --color-serious: var(--serious);
+  --color-serious-soft: var(--serious-soft);
+  --color-serious-ink: var(--serious-ink);
   --color-critical: var(--critical);
   --color-critical-soft: var(--critical-soft);
   --color-critical-ink: var(--critical-ink);
   --color-running: var(--running);
   --color-running-soft: var(--running-soft);
   --color-running-ink: var(--running-ink);
+  --color-neutral-soft: var(--neutral-soft);
 
   --radius-DEFAULT: 10px;
   --radius-sm: 7px;
@@ -94,6 +161,24 @@
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
+/* Card shadows ride the demo tokens (warm-tinted in light, deeper in dark) —
+   Tailwind's own shadow scale is cool gray and theme-blind. */
+@utility shadow-card {
+  box-shadow: var(--shadow);
+}
+@utility shadow-card-lg {
+  box-shadow: var(--shadow-lg);
+}
+
 body {
   @apply bg-page text-ink font-sans antialiased;
+  /* Demo type scale: 14px body base (Tailwind's rem utilities stay rooted at
+     the 16px html base, so text-sm remains 14px, text-xs 12px). */
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+/* The design set draws icons at stroke 1.6; lucide defaults to 2. */
+.lucide {
+  stroke-width: 1.6;
 }

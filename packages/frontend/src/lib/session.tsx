@@ -13,6 +13,7 @@ export interface SessionUser {
   email: string;
   name: string;
   workspace_id: string;
+  workspace_name: string;
   role: string;
 }
 

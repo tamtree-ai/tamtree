@@ -53,6 +53,7 @@ describe('App', () => {
               email: 'ada@example.com',
               name: 'Ada',
               workspace_id: 'ws1',
+              workspace_name: "Ada's workspace",
               role: 'owner',
             }),
             { status: 200, headers: { 'Content-Type': 'application/json' } },
@@ -75,6 +76,7 @@ describe('App', () => {
     ]) {
       expect(await screen.findByRole('link', { name: label })).toBeInTheDocument();
     }
-    expect(screen.getByText('ada@example.com')).toBeInTheDocument();
+    expect(screen.getByText('Ada')).toBeInTheDocument();
+    expect(screen.getByText("Ada's workspace")).toBeInTheDocument();
   });
 });

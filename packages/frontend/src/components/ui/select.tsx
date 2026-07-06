@@ -1,0 +1,82 @@
+/**
+ * Select — a thin shadcn-style wrapper over Radix Select (do not hand-roll
+ * overlays; see docs/frontend-design-alignment.md). The trigger mirrors the
+ * demo `.select` (hairline border, 8px radius, 13px ink); the popover rides
+ * the warm `--shadow-lg` token so it reads like the rest of the chrome.
+ */
+
+import * as SelectPrimitive from '@radix-ui/react-select';
+import { Check, ChevronDown } from 'lucide-react';
+import { forwardRef } from 'react';
+
+import { cn } from '../../lib/utils';
+
+export const Select = SelectPrimitive.Root;
+export const SelectValue = SelectPrimitive.Value;
+
+export const SelectTrigger = forwardRef<
+  React.ElementRef<typeof SelectPrimitive.Trigger>,
+  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Trigger>
+>(({ className, children, ...props }, ref) => (
+  <SelectPrimitive.Trigger
+    ref={ref}
+    className={cn(
+      'flex w-full items-center justify-between gap-2 rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink',
+      'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
+      'disabled:cursor-not-allowed disabled:opacity-50 data-[placeholder]:text-ink-3',
+      className,
+    )}
+    {...props}
+  >
+    {children}
+    <SelectPrimitive.Icon asChild>
+      <ChevronDown className="size-4 text-ink-3" aria-hidden />
+    </SelectPrimitive.Icon>
+  </SelectPrimitive.Trigger>
+));
+SelectTrigger.displayName = 'SelectTrigger';
+
+export const SelectContent = forwardRef<
+  React.ElementRef<typeof SelectPrimitive.Content>,
+  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Content>
+>(({ className, children, position = 'popper', ...props }, ref) => (
+  <SelectPrimitive.Portal>
+    <SelectPrimitive.Content
+      ref={ref}
+      position={position}
+      className={cn(
+        'z-50 max-h-72 min-w-[8rem] overflow-hidden rounded-[8px] border border-hairline bg-surface shadow-card-lg',
+        position === 'popper' && 'w-[var(--radix-select-trigger-width)]',
+        className,
+      )}
+      {...props}
+    >
+      <SelectPrimitive.Viewport className="p-1">{children}</SelectPrimitive.Viewport>
+    </SelectPrimitive.Content>
+  </SelectPrimitive.Portal>
+));
+SelectContent.displayName = 'SelectContent';
+
+export const SelectItem = forwardRef<
+  React.ElementRef<typeof SelectPrimitive.Item>,
+  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Item>
+>(({ className, children, ...props }, ref) => (
+  <SelectPrimitive.Item
+    ref={ref}
+    className={cn(
+      'relative flex cursor-pointer select-none items-center rounded-[6px] py-[6px] pl-2.5 pr-8 text-[13px] text-ink',
+      'data-[highlighted]:bg-surface-2 data-[highlighted]:outline-none data-[state=checked]:text-brand-ink',
+      'data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+      className,
+    )}
+    {...props}
+  >
+    <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
+    <span className="absolute right-2.5 flex items-center">
+      <SelectPrimitive.ItemIndicator>
+        <Check className="size-4 text-brand-ink" aria-hidden />
+      </SelectPrimitive.ItemIndicator>
+    </span>
+  </SelectPrimitive.Item>
+));
+SelectItem.displayName = 'SelectItem';

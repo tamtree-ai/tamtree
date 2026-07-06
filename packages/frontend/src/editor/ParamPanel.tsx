@@ -1,0 +1,329 @@
+/**
+ * ParamPanel — the WS5 inspector (demo `.panel.side-right`) for the selected
+ * step. Renders a control for every §17.2 `ParamField.type`, honors
+ * `display_options.show` (a field appears only when a sibling param holds one
+ * of the listed values), turns `load_options_method` into a dynamic dropdown,
+ * and offers an expression stub: for text/code fields it lists the upstream
+ * step names you can reference with `{{ }}`. Overlay primitives are Radix (see
+ * docs/frontend-design-alignment.md — do not hand-roll selects).
+ *
+ * The panel is controlled: it reads the node's current `params` and reports
+ * every edit up via `onChange`; the canvas owns the draft state.
+ */
+
+import { Label } from '../components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../components/ui/select';
+import { Switch } from '../components/ui/switch';
+import { cn } from '../lib/utils';
+import { KIND_TILE } from './tiles';
+import type { NodeInstance, NodeManifest, ParamField } from './types';
+
+/** A field is visible unless a `display_options.show` clause excludes it: for
+ *  each named sibling param, the current value must be one of the listed
+ *  values (a missing controller value never satisfies the clause). */
+export function isFieldVisible(field: ParamField, values: Record<string, unknown>): boolean {
+  const show = field.display_options?.show;
+  if (!show) return true;
+  return Object.entries(show).every(([name, allowed]) => allowed.includes(values[name]));
+}
+
+interface FieldControlProps {
+  field: ParamField;
+  value: unknown;
+  upstreamNames: string[];
+  onChange: (value: unknown) => void;
+}
+
+const CONTROL_CLASS =
+  'w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand';
+
+function toText(value: unknown): string {
+  if (value == null) return '';
+  if (typeof value === 'string') return value;
+  return JSON.stringify(value, null, 2);
+}
+
+/** The single control for one field, dispatched on `field.type`. */
+function FieldControl({ field, value, upstreamNames, onChange }: FieldControlProps) {
+  switch (field.type) {
+    case 'boolean':
+      return (
+        <Switch
+          checked={Boolean(value)}
+          onCheckedChange={onChange}
+          aria-label={field.label}
+        />
+      );
+
+    case 'number':
+      return (
+        <input
+          type="number"
+          className={CONTROL_CLASS}
+          value={value == null ? '' : String(value)}
+          onChange={(event) =>
+            onChange(event.target.value === '' ? null : Number(event.target.value))
+          }
+        />
+      );
+
+    case 'options':
+      return null; // routed to SelectControl by FieldRow; unreachable here
+
+    case 'multi_options': {
+      const selected = Array.isArray(value) ? (value as unknown[]) : [];
+      return (
+        <div className="flex flex-col gap-1.5">
+          {(field.options ?? []).map((option) => {
+            const checked = selected.includes(option.value);
+            return (
+              <label
+                key={option.value}
+                className="flex cursor-pointer items-center gap-2 text-[13px] text-ink"
+              >
+                <input
+                  type="checkbox"
+                  className="accent-brand"
+                  checked={checked}
+                  onChange={(event) =>
+                    onChange(
+                      event.target.checked
+                        ? [...selected, option.value]
+                        : selected.filter((v) => v !== option.value),
+                    )
+                  }
+                />
+                {option.label}
+              </label>
+            );
+          })}
+        </div>
+      );
+    }
+
+    case 'json':
+    case 'collection':
+      return (
+        <textarea
+          rows={field.type === 'collection' ? 5 : 4}
+          className={cn(CONTROL_CLASS, 'font-mono text-[12px] leading-relaxed')}
+          value={toText(value)}
+          spellCheck={false}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      );
+
+    case 'code':
+      return (
+        <ExpressionControl
+          field={field}
+          value={value}
+          upstreamNames={upstreamNames}
+          onChange={onChange}
+          multiline
+        />
+      );
+
+    case 'credential':
+      return (
+        <button
+          type="button"
+          disabled
+          className={cn(CONTROL_CLASS, 'flex items-center justify-between text-ink-3')}
+        >
+          Connect a credential
+          <span className="text-[12px]">Coming soon</span>
+        </button>
+      );
+
+    case 'notice':
+      return null; // rendered as a callout by the row, no control
+
+    case 'string':
+    default:
+      return (
+        <ExpressionControl
+          field={field}
+          value={value}
+          upstreamNames={upstreamNames}
+          onChange={onChange}
+        />
+      );
+  }
+}
+
+/** Options / multi-options / load-options selects share Radix Select. Rendered
+ *  separately so the exhaustive switch stays readable; `options`, `credential`
+ *  and `notice` are the special cases handled above. */
+function SelectControl({ field, value, onChange }: Omit<FieldControlProps, 'upstreamNames'>) {
+  const dynamic = Boolean(field.load_options_method) && !field.options?.length;
+  const options = field.options ?? [];
+  return (
+    <Select value={value == null ? undefined : String(value)} onValueChange={onChange}>
+      <SelectTrigger aria-label={field.label}>
+        <SelectValue
+          placeholder={dynamic ? 'Loading choices…' : `Choose ${field.label.toLowerCase()}`}
+        />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((option) => (
+          <SelectItem key={option.value} value={option.value}>
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+interface ExpressionControlProps extends FieldControlProps {
+  multiline?: boolean;
+}
+
+/** Expression editor stub: a mono text/code field that lists the upstream step
+ *  names you can pull data from with `{{ }}`. Real completion lands later; this
+ *  gives the hint the demo shows ("From Tidy order data: total · customer"). */
+function ExpressionControl({ value, upstreamNames, onChange, multiline }: ExpressionControlProps) {
+  const mono = 'font-mono text-[12px]';
+  return (
+    <div>
+      {multiline ? (
+        <textarea
+          rows={5}
+          className={cn(CONTROL_CLASS, mono, 'leading-relaxed')}
+          value={toText(value)}
+          spellCheck={false}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      ) : (
+        <input
+          className={cn(CONTROL_CLASS, mono)}
+          value={toText(value)}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      )}
+      {upstreamNames.length > 0 && (
+        <p className="mt-1.5 text-[12px] text-ink-3">
+          Insert data with <code className="font-mono text-ink-2">{'{{ }}'}</code> from{' '}
+          {upstreamNames.join(' · ')}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** One labelled row: label, required marker, the control, and help text. */
+function FieldRow(props: FieldControlProps) {
+  const { field } = props;
+  if (field.type === 'notice') {
+    return (
+      <div className="flex gap-2 rounded-[8px] border border-hairline bg-surface-2 px-3 py-2.5 text-[13px] text-ink-2">
+        <span aria-hidden>💡</span>
+        <div>{field.description ?? field.label}</div>
+      </div>
+    );
+  }
+
+  const isBoolean = field.type === 'boolean';
+  // `options`, and any field with a dynamic `load_options_method`, use the
+  // Radix Select; `multi_options` renders its own checkbox list.
+  const useSelect =
+    field.type === 'options' ||
+    (field.type !== 'multi_options' && Boolean(field.load_options_method));
+  const control = useSelect ? (
+    <SelectControl field={field} value={props.value} onChange={props.onChange} />
+  ) : (
+    <FieldControl {...props} />
+  );
+
+  if (isBoolean) {
+    return (
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <Label>{field.label}</Label>
+          {field.description && (
+            <p className="mt-0.5 text-[12px] text-ink-3">{field.description}</p>
+          )}
+        </div>
+        <div className="pt-0.5">{control}</div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label>
+        {field.label}
+        {field.required && <span className="ml-0.5 text-critical-ink">*</span>}
+      </Label>
+      {control}
+      {field.description && field.type !== 'code' && field.type !== 'string' && (
+        <p className="text-[12px] text-ink-3">{field.description}</p>
+      )}
+    </div>
+  );
+}
+
+export interface ParamPanelProps {
+  instance: NodeInstance | null;
+  manifest: NodeManifest | null;
+  /** Display names of steps feeding the selected node (for expression hints). */
+  upstreamNames: string[];
+  onChange: (name: string, value: unknown) => void;
+}
+
+export function ParamPanel({ instance, manifest, upstreamNames, onChange }: ParamPanelProps) {
+  if (!instance || !manifest) {
+    return (
+      <aside className="flex h-full w-full items-center justify-center border-l border-hairline bg-surface p-6 text-center text-[13px] text-ink-3">
+        Select a step to configure it.
+      </aside>
+    );
+  }
+
+  const tile = KIND_TILE[manifest.kind];
+  const values = instance.params;
+  const visible = manifest.params.filter((field) => isFieldVisible(field, values));
+
+  return (
+    <aside className="flex h-full w-full flex-col border-l border-hairline bg-surface">
+      <header className="flex items-center gap-2.5 border-b border-hairline px-4 py-3">
+        <span
+          className={cn(
+            'flex size-6 items-center justify-center rounded-[6px] text-[13px]',
+            tile.className,
+          )}
+          aria-hidden
+        >
+          {tile.glyph}
+        </span>
+        <div className="min-w-0">
+          <div className="truncate text-[14px] font-[650] text-ink">{manifest.display_name}</div>
+          <div className="truncate font-mono text-[11px] text-ink-3">{instance.id}</div>
+        </div>
+      </header>
+
+      <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
+        {visible.length === 0 ? (
+          <p className="text-[13px] text-ink-3">This step has nothing to configure.</p>
+        ) : (
+          visible.map((field) => (
+            <FieldRow
+              key={field.name}
+              field={field}
+              value={values[field.name] ?? field.default ?? null}
+              upstreamNames={upstreamNames}
+              onChange={(value) => onChange(field.name, value)}
+            />
+          ))
+        )}
+      </div>
+    </aside>
+  );
+}

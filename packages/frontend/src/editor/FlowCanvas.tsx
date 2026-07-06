@@ -23,7 +23,7 @@ import {
   type IsValidConnection,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { useCallback, useMemo, useRef, type DragEvent } from 'react';
+import { useCallback, useMemo, useRef, useState, type DragEvent } from 'react';
 
 import {
   edgeId,
@@ -32,6 +32,7 @@ import {
   type CanvasNode,
 } from './convert';
 import { NodePalette, PALETTE_DRAG_TYPE } from './NodePalette';
+import { ParamPanel } from './ParamPanel';
 import { arePortsCompatible } from './ports';
 import { TamtreeNode } from './TamtreeNode';
 import type { FlowDefinition, NodeManifest, PortType } from './types';
@@ -58,6 +59,7 @@ function FlowCanvasInner({ definition, manifests }: FlowCanvasProps) {
   const { screenToFlowPosition } = useReactFlow();
   const wrapper = useRef<HTMLDivElement>(null);
   const clickDrops = useRef(0);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const portType = useCallback(
     (nodeId: string, handle: string | null | undefined, side: 'inputs' | 'outputs') => {
@@ -148,8 +150,54 @@ function FlowCanvasInner({ definition, manifests }: FlowCanvasProps) {
     [addNode, manifests, screenToFlowPosition],
   );
 
+  /* Track selection for the inspector; React Flow reports the full selection,
+     we edit one node at a time so take the first. */
+  const onSelectionChange = useCallback(
+    ({ nodes: sel }: { nodes: { id: string }[] }) => setSelectedId(sel[0]?.id ?? null),
+    [],
+  );
+
+  const selected = useMemo(
+    () => nodes.find((node) => node.id === selectedId) ?? null,
+    [nodes, selectedId],
+  );
+
+  /* Names of steps whose edges feed the selected node — the expression hints. */
+  const upstreamNames = useMemo(() => {
+    if (!selected) return [];
+    const sources = new Set(
+      edges.filter((edge) => edge.target === selected.id).map((edge) => edge.source),
+    );
+    return nodes
+      .filter((node) => sources.has(node.id))
+      .map((node) => node.data.manifest?.display_name ?? node.id);
+  }, [selected, edges, nodes]);
+
+  const onParamChange = useCallback(
+    (name: string, value: unknown) => {
+      if (!selectedId) return;
+      setNodes((current) =>
+        current.map((node) =>
+          node.id === selectedId
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  instance: {
+                    ...node.data.instance,
+                    params: { ...node.data.instance.params, [name]: value },
+                  },
+                },
+              }
+            : node,
+        ),
+      );
+    },
+    [selectedId, setNodes],
+  );
+
   return (
-    <div className="grid h-full grid-cols-[240px_1fr]">
+    <div className="grid h-full grid-cols-[240px_1fr_320px]">
       <NodePalette manifests={manifests} onAdd={onPaletteAdd} />
       <div ref={wrapper} className="min-w-0">
         <ReactFlow
@@ -159,6 +207,7 @@ function FlowCanvasInner({ definition, manifests }: FlowCanvasProps) {
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}
+          onSelectionChange={onSelectionChange}
           isValidConnection={isValidConnection}
           onDragOver={onDragOver}
           onDrop={onDrop}
@@ -178,6 +227,12 @@ function FlowCanvasInner({ definition, manifests }: FlowCanvasProps) {
           <Controls position="bottom-left" showInteractive={false} />
         </ReactFlow>
       </div>
+      <ParamPanel
+        instance={selected?.data.instance ?? null}
+        manifest={selected?.data.manifest ?? null}
+        upstreamNames={upstreamNames}
+        onChange={onParamChange}
+      />
     </div>
   );
 }

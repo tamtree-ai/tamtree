@@ -46,6 +46,12 @@ export interface ParamField {
   required?: boolean;
   description?: string | null;
   options?: ParamOption[] | null;
+  /** §17.2: `{ show: { <paramName>: [<value>, …] } }` — render this field only
+   *  when the named sibling param currently holds one of the listed values. */
+  display_options?: { show?: Record<string, unknown[]> } | null;
+  /** Names a server hook that supplies the dropdown's options dynamically
+   *  (P2.6 wires the fetch; the panel renders it as a dynamic select today). */
+  load_options_method?: string | null;
 }
 
 export interface NodeManifest {

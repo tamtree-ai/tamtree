@@ -100,7 +100,7 @@
 
 *Exit: webhook + Temporal-Schedule cron fire on the Compose stack; recovery test passes.*
 
-- [ ] P3.1 Activation lifecycle: activate/deactivate on published flows registers/deregisters webhooks + Schedules; editor Active toggle; draft flows cannot activate
+- [x] P3.1 Activation lifecycle: activate/deactivate on published flows registers/deregisters webhooks + Schedules; editor Active toggle; draft flows cannot activate
 - [ ] P3.2 Webhook role → §18.2
   - Build: webhook-trigger node, path registry (UNIQUE per workspace), public `POST /webhook/{path}`, respond modes `immediately` (202 + poll URL) | `when_finished` (terminal node output), inbound auth headers stripped from trigger items
   - Accept: round-trip tests both modes; unknown path → 404 envelope
@@ -239,6 +239,40 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-06 (late night) — P3.1 landed: publish + activation lifecycle.**
+Studio grew the WS1 lifecycle: `POST /api/flows/{id}/publish` copies the
+draft into an immutable `flow_versions` row (version = max+1, `published_by`
+from the session principal, publishes serialized per flow via `FOR UPDATE`)
+and moves `active_version_id`; `POST …/activate` / `…/deactivate` flip
+`flows.is_active` and converge trigger registrations — activate on a
+never-published flow is 409 (§6.2: triggers only run the published version).
+The registration seam is new `tamtree_server/triggers.py`
+(`register_flow_triggers` deletes + recreates `triggers` rows from the
+published definition's trigger nodes, keyed by the `TRIGGER_NODE_KINDS`
+node-type map; deregister deletes them): the map is **empty in P3.1** —
+manual triggers never register; P3.2 adds the webhook entry (+ `webhooks`
+path row + public endpoint), P3.3 the schedule entry (+ Temporal Schedule
+on `temporal_schedule_id`). Publishing while active re-registers against the
+new version. `StudioFlowOut` gained `is_active` (the `/v1` snapshot diff is
+that one additive field); `/v1`'s P1.8 `_insert_version` no longer sets
+`is_active = true` (publish ≠ activate — nothing consumed it). Frontend: new
+`editor/PublishControls.tsx` in the editor top bar — Draft/v{n} chip, Publish
+button (persists the canvas draft first, like Test run), and the Active
+switch, disabled until first publish with a plain-language tooltip. The WS4
+promotion gate is checked at publish once eval suites exist (P6/P7) — with
+no gate-attached suites it passes vacuously (noted in the endpoint doc).
+Tests: +5 server (versioning + `published_by`, draft-cannot-activate 409,
+lifecycle roundtrip incl. idempotent re-activate/deactivate, manual triggers
+register zero rows, publish/activate/deactivate workspace-scoped 404) and
++5 frontend (PublishControls states) — 427 py + 72 + 2 js, all gates green.
+Live-verified on the dev stack: full lifecycle over HTTP as the seeded user
+(draft 409 → publish v1 → activate → republish v2 stays active → deactivate)
+and through the real UI in light + dark (publish chip v2 → v3, toggle
+flips), screenshots checked both themes. Machine note: this session ran on
+the colima MacBook but Docker was reachable on the default socket — bare
+`uv run pytest` worked; try it before exporting the colima env vars.
+Next: P3.2 (webhook role).
 
 > Newest first. 3–5 lines per stopping point: what's in flight, loose ends, exact next action. Record spec deviations under a **Deviations:** line.
 

@@ -1,6 +1,14 @@
-"""P2.6/P2.7 studio flow surface (§11.2 `/api/flows…`, session auth): draft
-persistence for the editor, draft test-runs, the run event stream as SSE,
-per-node output reads for the output drawer, and the executions list.
+"""P2.6/P2.7/P3.1 studio flow surface (§11.2 `/api/flows…`, session auth):
+draft persistence for the editor, draft test-runs, the run event stream as
+SSE, per-node output reads for the output drawer, the executions list, and
+the WS1 publish + activation lifecycle.
+
+Lifecycle (§WS1 versioning): `draft_definition` is mutable; **publish** copies
+it into an immutable `flow_versions` row and moves `active_version_id`; the
+WS4 promotion gate is checked here once eval suites exist (P6/P7) — with no
+gate-attached suites the gate passes vacuously. **Activate** turns the
+published version's triggers on (registration seam in `triggers.py`); flows
+without a published version cannot activate.
 
 Draft test-run (§6.2): the current `flows.draft_definition` is snapshotted
 into the object store under `draft_definition_key(ws, run_id)` — recorded on
@@ -32,11 +40,12 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_engine import TERMINAL_STATUSES, PipelineWorkflow, RunInput, draft_definition_key
-from tamtree_sdk import FlowDefinition
+from tamtree_sdk import FlowDefinition, WorkspaceContext
 from tamtree_sdk.ids import uuid7
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.triggers import deregister_flow_triggers, register_flow_triggers
 from tamtree_server.v1 import (
     DEFAULT_PAGE_LIMIT,
     ApiError,
@@ -85,13 +94,15 @@ class StudioFlowUpdate(BaseModel):
 
 class StudioFlowOut(BaseModel):
     """A flow as the editor sees it: the mutable draft, plus the published
-    version number (0 = never published) for the eval-gate status line."""
+    version number (0 = never published) for the eval-gate status line and
+    the activation state for the Active toggle."""
 
     id: str
     name: str
     flow_type: str
     definition: dict[str, Any] | None
     published_version: int
+    is_active: bool
     created_at: datetime
     updated_at: datetime
 
@@ -127,7 +138,7 @@ class NodeOutputOut(BaseModel):
 
 
 _FLOW_SELECT = (
-    "SELECT f.id, f.name, f.flow_type, f.draft_definition, f.task_queue,"
+    "SELECT f.id, f.name, f.flow_type, f.draft_definition, f.task_queue, f.is_active,"
     " f.created_at, f.updated_at, COALESCE(v.version, 0) AS published_version"
     " FROM flows f LEFT JOIN flow_versions v ON v.id = f.active_version_id"
 )
@@ -141,6 +152,7 @@ def _flow_out(row: Any) -> StudioFlowOut:
         flow_type=row.flow_type,
         definition=draft if draft else None,  # '{}' seed reads as "no draft yet"
         published_version=row.published_version,
+        is_active=row.is_active,
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -267,6 +279,122 @@ async def delete_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Respons
         await _fetch_flow(conn, ctx.workspace_id, flow_id)
         await conn.execute(text("DELETE FROM flows WHERE id = :id"), {"id": flow_id})
     return Response(status_code=204)
+
+
+# -- publish + activation lifecycle (P3.1, WS1) --------------------------------
+
+
+def _session_user_id(ctx: WorkspaceContext) -> str | None:
+    """`flow_versions.published_by` from the session principal (`user:{id}`)."""
+    principal = ctx.principal
+    return principal.removeprefix("user:") if principal.startswith("user:") else None
+
+
+async def _fetch_published_definition(
+    conn: AsyncConnection, workspace_id: str, flow_id: str
+) -> FlowDefinition | None:
+    row = (
+        await conn.execute(
+            text(
+                "SELECT v.definition FROM flows f"
+                " JOIN flow_versions v ON v.id = f.active_version_id"
+                " WHERE f.id = :id AND f.workspace_id = :ws"
+            ),
+            {"id": flow_id, "ws": workspace_id},
+        )
+    ).first()
+    return FlowDefinition.model_validate(row.definition) if row is not None else None
+
+
+@studio_flows_router.post("/flows/{flow_id}/publish")
+async def publish_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> StudioFlowOut:
+    """Copy the draft into an immutable `flow_versions` row and move
+    `active_version_id` (§WS1). Promotion gate: no eval suites can be
+    gate-attached yet (WS4 lands P6/P7), so the gate passes vacuously —
+    the draft must still validate. An active flow re-registers its triggers
+    against the newly published version."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        flow = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        draft = flow.draft_definition or None
+        if not draft:
+            raise ApiError(409, "conflict", f"flow {flow_id} has no draft definition")
+        definition = FlowDefinition.model_validate(draft)
+        _validate_definition(definition, deps.registry)
+
+        # Serialize concurrent publishes of the same flow (UNIQUE(flow_id, version)).
+        await conn.execute(text("SELECT id FROM flows WHERE id = :id FOR UPDATE"), {"id": flow_id})
+        latest = (
+            await conn.execute(
+                text("SELECT COALESCE(MAX(version), 0) FROM flow_versions WHERE flow_id = :id"),
+                {"id": flow_id},
+            )
+        ).scalar_one()
+        version_id = str(uuid7())
+        await conn.execute(
+            text(
+                "INSERT INTO flow_versions"
+                " (id, workspace_id, flow_id, version, definition, published_by)"
+                " VALUES (:id, :ws, :flow_id, :version, CAST(:definition AS jsonb), :published_by)"
+            ),
+            {
+                "id": version_id,
+                "ws": ctx.workspace_id,
+                "flow_id": flow_id,
+                "version": int(latest) + 1,
+                "definition": json.dumps(definition.model_dump(mode="json", by_alias=True)),
+                "published_by": _session_user_id(ctx),
+            },
+        )
+        await conn.execute(
+            text(
+                "UPDATE flows SET active_version_id = :version_id, updated_at = now()"
+                " WHERE id = :id"
+            ),
+            {"version_id": version_id, "id": flow_id},
+        )
+        if flow.is_active:
+            await register_flow_triggers(
+                conn, workspace_id=ctx.workspace_id, flow_id=flow_id, definition=definition
+            )
+        row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+    return _flow_out(row)
+
+
+@studio_flows_router.post("/flows/{flow_id}/activate")
+async def activate_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> StudioFlowOut:
+    """Turn the published version's triggers on. Draft-only flows cannot
+    activate — publish first (§6.2: triggers always execute the published
+    version). Idempotent: re-activating re-converges the registrations."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        definition = await _fetch_published_definition(conn, ctx.workspace_id, flow_id)
+        if definition is None:
+            raise ApiError(
+                409, "conflict", f"flow {flow_id} has no published version; publish it first"
+            )
+        await conn.execute(
+            text("UPDATE flows SET is_active = true, updated_at = now() WHERE id = :id"),
+            {"id": flow_id},
+        )
+        await register_flow_triggers(
+            conn, workspace_id=ctx.workspace_id, flow_id=flow_id, definition=definition
+        )
+        row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+    return _flow_out(row)
+
+
+@studio_flows_router.post("/flows/{flow_id}/deactivate")
+async def deactivate_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> StudioFlowOut:
+    """Turn triggers off and drop their registrations. Idempotent."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        await conn.execute(
+            text("UPDATE flows SET is_active = false, updated_at = now() WHERE id = :id"),
+            {"id": flow_id},
+        )
+        await deregister_flow_triggers(conn, workspace_id=ctx.workspace_id, flow_id=flow_id)
+        row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+    return _flow_out(row)
 
 
 # -- draft test-run ------------------------------------------------------------

@@ -278,7 +278,7 @@ async def _insert_version(
     )
     await conn.execute(
         text(
-            "UPDATE flows SET active_version_id = :version_id, is_active = true,"
+            "UPDATE flows SET active_version_id = :version_id,"
             " draft_definition = CAST(:definition AS jsonb), updated_at = now()"
             " WHERE id = :flow_id"
         ),

@@ -11,10 +11,20 @@ import { Link, useParams } from 'react-router';
 
 import { Button } from '../components/ui/button';
 import { FlowCanvas } from '../editor/FlowCanvas';
+import { PublishControls } from '../editor/PublishControls';
 import { applyRunEvent, newRunProgress, type RunProgress } from '../editor/run';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { api } from '../lib/api';
-import { getFlow, runStreamUrl, startTestRun, updateFlow } from '../lib/flows';
+import {
+  activateFlow,
+  deactivateFlow,
+  getFlow,
+  publishFlow,
+  runStreamUrl,
+  startTestRun,
+  updateFlow,
+  type StudioFlow,
+} from '../lib/flows';
 
 const RUN_LABEL: Record<RunProgress['status'], string> = {
   running: 'Running…',
@@ -55,15 +65,34 @@ export function FlowEditorPage() {
   const source = useRef<EventSource | null>(null);
   useEffect(() => () => source.current?.close(), []);
 
+  const onFlowChanged = useCallback(
+    (flow: StudioFlow) => {
+      queryClient.setQueryData(['flow', id], flow);
+      void queryClient.invalidateQueries({ queryKey: ['flows'] });
+    },
+    [queryClient, id],
+  );
+
   const save = useMutation({
     mutationFn: () => {
       const definition = draft.current ?? flowQuery.data?.definition ?? undefined;
       return updateFlow(id, definition ? { definition } : {});
     },
-    onSuccess: (flow) => {
-      queryClient.setQueryData(['flow', id], flow);
-      void queryClient.invalidateQueries({ queryKey: ['flows'] });
+    onSuccess: onFlowChanged,
+  });
+
+  const publish = useMutation({
+    mutationFn: async () => {
+      // Publish what's on the canvas: persist the draft first (§WS1).
+      if (draft.current) await updateFlow(id, { definition: draft.current });
+      return publishFlow(id);
     },
+    onSuccess: onFlowChanged,
+  });
+
+  const toggleActive = useMutation({
+    mutationFn: (next: boolean) => (next ? activateFlow(id) : deactivateFlow(id)),
+    onSuccess: onFlowChanged,
   });
 
   const follow = useCallback((runId: string) => {
@@ -137,6 +166,14 @@ export function FlowEditorPage() {
           </Link>
         )}
         <span className="ml-auto" />
+        <PublishControls
+          publishedVersion={flowQuery.data.published_version}
+          isActive={flowQuery.data.is_active}
+          publishPending={publish.isPending}
+          togglePending={toggleActive.isPending}
+          onPublish={() => publish.mutate()}
+          onToggleActive={(next) => toggleActive.mutate(next)}
+        />
         <Button variant="ghost" size="sm" onClick={() => save.mutate()} disabled={save.isPending}>
           {save.isPending ? 'Saving…' : 'Save'}
         </Button>

@@ -743,7 +743,7 @@
         "type": "object"
       },
       "StudioFlowOut": {
-        "description": "A flow as the editor sees it: the mutable draft, plus the published\nversion number (0 = never published) for the eval-gate status line.",
+        "description": "A flow as the editor sees it: the mutable draft, plus the published\nversion number (0 = never published) for the eval-gate status line and\nthe activation state for the Active toggle.",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -770,6 +770,10 @@
             "title": "Id",
             "type": "string"
           },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -790,6 +794,7 @@
           "flow_type",
           "definition",
           "published_version",
+          "is_active",
           "created_at",
           "updated_at"
         ],

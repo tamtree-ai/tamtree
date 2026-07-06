@@ -13,6 +13,7 @@ export interface StudioFlow {
   flow_type: 'pipeline' | 'crew';
   definition: FlowDefinition | null;
   published_version: number;
+  is_active: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -65,6 +66,16 @@ export const createFlow = (name: string, definition: FlowDefinition) =>
 
 export const updateFlow = (id: string, body: { name?: string; definition?: FlowDefinition }) =>
   api<StudioFlow>(`/api/flows/${id}`, { method: 'PUT', body });
+
+/** P3.1 lifecycle: draft → publish (immutable version) → activate (triggers on). */
+export const publishFlow = (id: string) =>
+  api<StudioFlow>(`/api/flows/${id}/publish`, { method: 'POST' });
+
+export const activateFlow = (id: string) =>
+  api<StudioFlow>(`/api/flows/${id}/activate`, { method: 'POST' });
+
+export const deactivateFlow = (id: string) =>
+  api<StudioFlow>(`/api/flows/${id}/deactivate`, { method: 'POST' });
 
 export const startTestRun = (flowId: string) =>
   api<StudioRun>(`/api/flows/${flowId}/test-run`, { method: 'POST' });

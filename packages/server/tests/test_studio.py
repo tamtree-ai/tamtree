@@ -13,6 +13,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from redis.asyncio import Redis
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import TQ_DEFAULT, EngineSettings, InMemoryObjectStore, RuntimeContext
 from tamtree_engine.temporal import create_worker
@@ -202,6 +203,104 @@ async def test_flows_are_workspace_scoped(api: httpx.AsyncClient, stack: FastAPI
         assert (await other.get(f"/api/flows/{flow['id']}")).status_code == 404
         listed = (await other.get("/api/flows")).json()
         assert flow["id"] not in [item["id"] for item in listed["items"]]
+
+
+# -- publish + activation lifecycle (P3.1) ----------------------------------------
+
+
+async def test_publish_versions_the_draft(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    flow = await _create_flow(api)
+    assert flow["published_version"] == 0
+    assert flow["is_active"] is False
+
+    published = await api.post(f"/api/flows/{flow['id']}/publish", headers=CSRF)
+    assert published.status_code == 200, published.text
+    assert published.json()["published_version"] == 1
+
+    republished = await api.post(f"/api/flows/{flow['id']}/publish", headers=CSRF)
+    assert republished.json()["published_version"] == 2
+
+    async with admin_engine.begin() as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT version, status, published_by FROM flow_versions"
+                    " WHERE flow_id = :id ORDER BY version"
+                ),
+                {"id": flow["id"]},
+            )
+        ).all()
+    assert [row.version for row in rows] == [1, 2]
+    assert all(row.status == "published" and row.published_by is not None for row in rows)
+
+
+async def test_draft_flow_cannot_activate(api: httpx.AsyncClient) -> None:
+    flow = await _create_flow(api)
+    response = await api.post(f"/api/flows/{flow['id']}/activate", headers=CSRF)
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "conflict"
+
+
+async def test_activation_lifecycle_roundtrip(api: httpx.AsyncClient) -> None:
+    flow = await _create_flow(api)
+    await api.post(f"/api/flows/{flow['id']}/publish", headers=CSRF)
+
+    activated = await api.post(f"/api/flows/{flow['id']}/activate", headers=CSRF)
+    assert activated.status_code == 200, activated.text
+    assert activated.json()["is_active"] is True
+    # idempotent: re-activating re-converges instead of erroring
+    assert (await api.post(f"/api/flows/{flow['id']}/activate", headers=CSRF)).json()[
+        "is_active"
+    ] is True
+
+    listed = (await api.get("/api/flows")).json()
+    by_id = {item["id"]: item for item in listed["items"]}
+    assert by_id[flow["id"]]["is_active"] is True
+
+    deactivated = await api.post(f"/api/flows/{flow['id']}/deactivate", headers=CSRF)
+    assert deactivated.json()["is_active"] is False
+    assert (await api.post(f"/api/flows/{flow['id']}/deactivate", headers=CSRF)).json()[
+        "is_active"
+    ] is False
+
+
+async def test_manual_triggers_register_nothing(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """The registration seam runs on activate but manual triggers never
+    register (they fire from the editor/API); webhook rows land P3.2,
+    schedule rows P3.3."""
+    flow = await _create_flow(api)
+    await api.post(f"/api/flows/{flow['id']}/publish", headers=CSRF)
+    await api.post(f"/api/flows/{flow['id']}/activate", headers=CSRF)
+    async with admin_engine.begin() as conn:
+        count = (
+            await conn.execute(
+                text("SELECT count(*) FROM triggers WHERE flow_id = :id"), {"id": flow["id"]}
+            )
+        ).scalar_one()
+    assert count == 0
+
+
+async def test_lifecycle_is_workspace_scoped(api: httpx.AsyncClient, stack: FastAPI) -> None:
+    flow = await _create_flow(api)
+    transport = httpx.ASGITransport(app=stack)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as other:
+        register = await other.post(
+            "/api/auth/register",
+            json={
+                "name": "Other",
+                "email": f"other-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert register.status_code == 201
+        for verb in ("publish", "activate", "deactivate"):
+            response = await other.post(f"/api/flows/{flow['id']}/{verb}", headers=CSRF)
+            assert response.status_code == 404, verb
 
 
 # -- draft test-run --------------------------------------------------------------

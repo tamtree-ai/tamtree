@@ -1,0 +1,387 @@
+"""P2.6 studio flow surface (§11.2 `/api/flows…`, session auth): draft
+persistence for the editor, draft test-runs, the run event stream as SSE,
+and per-node output reads for the output drawer.
+
+Draft test-run (§6.2): the current `flows.draft_definition` is snapshotted
+into the object store under `draft_definition_key(ws, run_id)` — recorded on
+the run as `input_ref` — and the run starts with `flow_version = 0`, so the
+worker executes exactly what was tested even while the draft keeps changing.
+
+SSE (§6.10): `GET /api/runs/{id}/stream` serves the lifecycle stream with
+`Last-Event-ID` replay (the Redis Stream entry ID is the SSE `id:`). Long-
+finished runs whose stream has expired fall back to `GET …/steps` (§6.10
+table row ⑥) — the stream endpoint caps its wait instead of hanging.
+
+Unlike `/v1` (fixed bootstrap workspace until SEC-A5), every handler here
+scopes to the session's workspace: the RLS GUC is set per-transaction and
+each query also filters by `workspace_id` (belt and braces).
+"""
+
+import asyncio
+import contextlib
+import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import datetime
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, Request, Response
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection
+from tamtree_engine import TERMINAL_STATUSES, PipelineWorkflow, RunInput, draft_definition_key
+from tamtree_sdk import FlowDefinition
+from tamtree_sdk.ids import uuid7
+from temporalio.exceptions import WorkflowAlreadyStartedError
+
+from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.v1 import (
+    ApiError,
+    DepsDep,
+    RunOut,
+    StepOut,
+    V1Deps,
+    _run_out,
+    _validate_definition,
+)
+
+__all__ = ["studio_flows_router"]
+
+studio_flows_router = APIRouter(prefix="/api", dependencies=[Depends(require_workspace)])
+
+# A finished run whose Redis stream has expired has nothing to tail; cap the
+# wait so the client falls back to /steps instead of hanging on silence.
+FINISHED_STREAM_GRACE_S = 5.0
+
+
+@asynccontextmanager
+async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
+    """One transaction carrying the session workspace's RLS context."""
+    async with deps.db.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
+            {"workspace_id": workspace_id},
+        )
+        yield conn
+
+
+# -- schemas ----------------------------------------------------------------
+
+
+class StudioFlowCreate(BaseModel):
+    name: str
+    flow_type: Literal["pipeline", "crew"] = "pipeline"
+    definition: FlowDefinition
+
+
+class StudioFlowUpdate(BaseModel):
+    name: str | None = None
+    definition: FlowDefinition | None = None
+
+
+class StudioFlowOut(BaseModel):
+    """A flow as the editor sees it: the mutable draft, plus the published
+    version number (0 = never published) for the eval-gate status line."""
+
+    id: str
+    name: str
+    flow_type: str
+    definition: dict[str, Any] | None
+    published_version: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class StudioFlowPage(BaseModel):
+    items: list[StudioFlowOut]
+
+
+class StudioStepPage(BaseModel):
+    items: list[StepOut]
+
+
+class NodeOutputOut(BaseModel):
+    """One node's persisted output: §17.1 items grouped by output port."""
+
+    node_id: str
+    output_ref: str | None
+    ports: dict[str, list[dict[str, Any]]]
+
+
+_FLOW_SELECT = (
+    "SELECT f.id, f.name, f.flow_type, f.draft_definition, f.task_queue,"
+    " f.created_at, f.updated_at, COALESCE(v.version, 0) AS published_version"
+    " FROM flows f LEFT JOIN flow_versions v ON v.id = f.active_version_id"
+)
+
+
+def _flow_out(row: Any) -> StudioFlowOut:
+    draft = row.draft_definition or None
+    return StudioFlowOut(
+        id=str(row.id),
+        name=row.name,
+        flow_type=row.flow_type,
+        definition=draft if draft else None,  # '{}' seed reads as "no draft yet"
+        published_version=row.published_version,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+async def _fetch_flow(conn: AsyncConnection, workspace_id: str, flow_id: str) -> Any:
+    row = (
+        await conn.execute(
+            text(f"{_FLOW_SELECT} WHERE f.id = :id AND f.workspace_id = :ws"),
+            {"id": flow_id, "ws": workspace_id},
+        )
+    ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"flow {flow_id} not found")
+    return row
+
+
+async def _fetch_run(conn: AsyncConnection, workspace_id: str, run_id: str) -> Any:
+    row = (
+        await conn.execute(
+            text(
+                "SELECT id, flow_id, flow_version, status, error, created_at,"
+                " started_at, completed_at FROM runs"
+                " WHERE id = :id AND workspace_id = :ws"
+            ),
+            {"id": run_id, "ws": workspace_id},
+        )
+    ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"run {run_id} not found")
+    return row
+
+
+# -- flows (draft persistence) ------------------------------------------------
+
+
+@studio_flows_router.post("/flows", status_code=201)
+async def create_flow(body: StudioFlowCreate, ctx: WorkspaceDep, deps: DepsDep) -> StudioFlowOut:
+    _validate_definition(body.definition, deps.registry)
+    flow_id = str(uuid7())
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO flows (id, workspace_id, name, flow_type, draft_definition)"
+                " VALUES (:id, :ws, :name, :flow_type, CAST(:definition AS jsonb))"
+            ),
+            {
+                "id": flow_id,
+                "ws": ctx.workspace_id,
+                "name": body.name,
+                "flow_type": body.flow_type,
+                "definition": json.dumps(body.definition.model_dump(mode="json", by_alias=True)),
+            },
+        )
+        row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+    return _flow_out(row)
+
+
+@studio_flows_router.get("/flows")
+async def list_flows(ctx: WorkspaceDep, deps: DepsDep) -> StudioFlowPage:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        rows = (
+            await conn.execute(
+                text(f"{_FLOW_SELECT} WHERE f.workspace_id = :ws ORDER BY f.updated_at DESC"),
+                {"ws": ctx.workspace_id},
+            )
+        ).all()
+    return StudioFlowPage(items=[_flow_out(row) for row in rows])
+
+
+@studio_flows_router.get("/flows/{flow_id}")
+async def get_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> StudioFlowOut:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+    return _flow_out(row)
+
+
+@studio_flows_router.put("/flows/{flow_id}")
+async def update_flow(
+    flow_id: str, body: StudioFlowUpdate, ctx: WorkspaceDep, deps: DepsDep
+) -> StudioFlowOut:
+    if body.definition is not None:
+        _validate_definition(body.definition, deps.registry)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        if body.name is not None:
+            await conn.execute(
+                text("UPDATE flows SET name = :name, updated_at = now() WHERE id = :id"),
+                {"name": body.name, "id": flow_id},
+            )
+        if body.definition is not None:
+            await conn.execute(
+                text(
+                    "UPDATE flows SET draft_definition = CAST(:definition AS jsonb),"
+                    " updated_at = now() WHERE id = :id"
+                ),
+                {
+                    "definition": json.dumps(
+                        body.definition.model_dump(mode="json", by_alias=True)
+                    ),
+                    "id": flow_id,
+                },
+            )
+        row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+    return _flow_out(row)
+
+
+@studio_flows_router.delete("/flows/{flow_id}", status_code=204)
+async def delete_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        await conn.execute(text("DELETE FROM flows WHERE id = :id"), {"id": flow_id})
+    return Response(status_code=204)
+
+
+# -- draft test-run ------------------------------------------------------------
+
+
+@studio_flows_router.post("/flows/{flow_id}/test-run", status_code=202)
+async def test_run(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> RunOut:
+    """Run the draft as it stands (§6.2 editor test-run). Returns 202
+    immediately — the editor follows progress on `GET /api/runs/{id}/stream`."""
+    if deps.object_store is None:
+        raise ApiError(500, "internal", "object store is unavailable")
+    if deps.temporal is None:
+        raise ApiError(500, "internal", "temporal is unavailable")
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        flow = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+    draft = flow.draft_definition or None
+    if not draft:
+        raise ApiError(409, "conflict", f"flow {flow_id} has no draft definition")
+    definition = FlowDefinition.model_validate(draft)
+    _validate_definition(definition, deps.registry)
+
+    run_id = str(uuid7())
+    snapshot_key = draft_definition_key(ctx.workspace_id, run_id)
+    await deps.object_store.put_json(
+        snapshot_key, definition.model_dump(mode="json", by_alias=True)
+    )
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
+                " trigger_type, input_ref)"
+                " VALUES (:id, :ws, :flow_id, 0, 'queued', 'api', :input_ref)"
+            ),
+            {"id": run_id, "ws": ctx.workspace_id, "flow_id": flow_id, "input_ref": snapshot_key},
+        )
+
+    with contextlib.suppress(WorkflowAlreadyStartedError):  # idempotent retry
+        await deps.temporal.start_workflow(
+            PipelineWorkflow.run,
+            RunInput(
+                run_id=run_id,
+                flow_id=flow_id,
+                flow_version=0,
+                workspace_id=ctx.workspace_id,
+            ),
+            id=f"run-{run_id}",
+            task_queue=str(flow.task_queue),
+        )
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = await _fetch_run(conn, ctx.workspace_id, run_id)
+    return _run_out(row)
+
+
+# -- run progress ---------------------------------------------------------------
+
+
+@studio_flows_router.get("/runs/{run_id}")
+async def get_run(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> RunOut:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = await _fetch_run(conn, ctx.workspace_id, run_id)
+    return _run_out(row)
+
+
+@studio_flows_router.get("/runs/{run_id}/steps")
+async def get_run_steps(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> StudioStepPage:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_run(conn, ctx.workspace_id, run_id)
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT step_index, node_id, node_type, status, output_ref,"
+                    " duration_ms, error FROM run_steps"
+                    " WHERE run_id = :id AND workspace_id = :ws ORDER BY step_index"
+                ),
+                {"id": run_id, "ws": ctx.workspace_id},
+            )
+        ).all()
+    return StudioStepPage(items=[StepOut(**dict(row._mapping)) for row in rows])
+
+
+@studio_flows_router.get("/runs/{run_id}/nodes/{node_id}/output")
+async def get_node_output(
+    run_id: str, node_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> NodeOutputOut:
+    """The output drawer's payload: the node's persisted `{port: [items]}`."""
+    if deps.object_store is None:
+        raise ApiError(500, "internal", "object store is unavailable")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_run(conn, ctx.workspace_id, run_id)
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT output_ref FROM run_steps"
+                    " WHERE run_id = :run AND workspace_id = :ws AND node_id = :node"
+                ),
+                {"run": run_id, "ws": ctx.workspace_id, "node": node_id},
+            )
+        ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"run {run_id} has no step for node {node_id}")
+    ports: dict[str, list[dict[str, Any]]] = {}
+    if row.output_ref:
+        payload = await deps.object_store.get_json(str(row.output_ref))
+        if isinstance(payload, dict):
+            ports = payload
+    return NodeOutputOut(node_id=node_id, output_ref=row.output_ref, ports=ports)
+
+
+# -- SSE ------------------------------------------------------------------------
+
+
+def _sse_frame(entry_id: str, event_name: str, data: str) -> str:
+    return f"id: {entry_id}\nevent: {event_name}\ndata: {data}\n\n"
+
+
+@studio_flows_router.get("/runs/{run_id}/stream")
+async def stream_run(run_id: str, request: Request, ctx: WorkspaceDep, deps: DepsDep) -> Response:
+    """§6.10 lifecycle stream as SSE. `Last-Event-ID` (header or `?after=`)
+    replays from exactly that stream position; the stream ends after the
+    terminal event. Finished runs whose stream has expired end after a short
+    grace instead of hanging (fall back to `GET …/steps`)."""
+    if deps.events is None:
+        raise ApiError(500, "internal", "event stream is unavailable")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        run = await _fetch_run(conn, ctx.workspace_id, run_id)
+    terminal_at_connect = str(run.status) in TERMINAL_STATUSES
+    last_event_id = request.headers.get("Last-Event-ID") or request.query_params.get("after")
+    events = deps.events
+
+    async def tail() -> AsyncIterator[str]:
+        try:
+            if terminal_at_connect:
+                async with asyncio.timeout(FINISHED_STREAM_GRACE_S):
+                    async for entry_id, event in events.subscribe(run_id, last_event_id):
+                        yield _sse_frame(entry_id, event.event, event.model_dump_json())
+            else:
+                async for entry_id, event in events.subscribe(run_id, last_event_id):
+                    yield _sse_frame(entry_id, event.event, event.model_dump_json())
+        except TimeoutError:
+            return
+
+    return StreamingResponse(
+        tail(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

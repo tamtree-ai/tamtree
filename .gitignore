@@ -33,3 +33,6 @@ test-results/
 .idea/
 .vscode/
 *.swp
+
+# local file:// object store (TAMTREE_OBJECT_STORE dev default)
+.tamtree/

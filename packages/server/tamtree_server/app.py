@@ -34,6 +34,7 @@ from tamtree_server.auth import (
 )
 from tamtree_server.db import create_engine, ensure_default_workspace
 from tamtree_server.settings import Settings
+from tamtree_server.studio import studio_flows_router
 from tamtree_server.v1 import ApiError, V1Deps
 from tamtree_server.v1 import router as v1_router
 
@@ -83,6 +84,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         from tamtree_engine.temporal import connect
 
         from tamtree_server.events import RedisRunEventStream
+        from tamtree_server.objectstore import build_object_store
 
         try:
             temporal = await connect(settings.temporal_address, settings.temporal_namespace_runs)
@@ -95,6 +97,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             workspace_id=str(workspace_id),
             temporal=temporal,
             events=RedisRunEventStream(Redis.from_url(settings.redis_url)),
+            object_store=build_object_store(settings.object_store_url),
         )
     yield
     await engine.dispose()
@@ -119,6 +122,7 @@ def create_app(
     app.include_router(v1_router)
     app.include_router(auth_router)
     app.include_router(studio_router)
+    app.include_router(studio_flows_router)
 
     @app.middleware("http")
     async def csrf_guard(

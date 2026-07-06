@@ -11,6 +11,8 @@
  * every edit up via `onChange`; the canvas owns the draft state.
  */
 
+import { useState } from 'react';
+
 import { Label } from '../components/ui/label';
 import {
   Select,
@@ -47,6 +49,17 @@ function toText(value: unknown): string {
   if (value == null) return '';
   if (typeof value === 'string') return value;
   return JSON.stringify(value, null, 2);
+}
+
+/** JSON params hold real objects in `NodeInstance.params` (§17.10) — parse
+ *  as soon as the text is valid JSON; otherwise keep the raw string (it may
+ *  be mid-edit, or an `{{ }}` expression, which the engine resolves). */
+export function parseJsonParam(raw: string): unknown {
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return raw;
+  }
 }
 
 /** The single control for one field, dispatched on `field.type`. */
@@ -109,15 +122,7 @@ function FieldControl({ field, value, upstreamNames, onChange }: FieldControlPro
 
     case 'json':
     case 'collection':
-      return (
-        <textarea
-          rows={field.type === 'collection' ? 5 : 4}
-          className={cn(CONTROL_CLASS, 'font-mono text-[12px] leading-relaxed')}
-          value={toText(value)}
-          spellCheck={false}
-          onChange={(event) => onChange(event.target.value)}
-        />
-      );
+      return <JsonControl field={field} value={value} onChange={onChange} />;
 
     case 'code':
       return (
@@ -156,6 +161,24 @@ function FieldControl({ field, value, upstreamNames, onChange }: FieldControlPro
         />
       );
   }
+}
+
+/** JSON/collection params hold real objects in `NodeInstance.params`
+ *  (§17.10): the textarea edits a local string and commits on blur — parsed
+ *  when the text is valid JSON, kept as the raw string otherwise (mid-edit,
+ *  or an `{{ }}` expression the engine resolves at run time). */
+function JsonControl({ field, value, onChange }: Omit<FieldControlProps, 'upstreamNames'>) {
+  const [text, setText] = useState(() => toText(value));
+  return (
+    <textarea
+      rows={field.type === 'collection' ? 5 : 4}
+      className={cn(CONTROL_CLASS, 'font-mono text-[12px] leading-relaxed')}
+      value={text}
+      spellCheck={false}
+      onChange={(event) => setText(event.target.value)}
+      onBlur={() => onChange(parseJsonParam(text))}
+    />
+  );
 }
 
 /** Options / multi-options / load-options selects share Radix Select. Rendered
@@ -315,7 +338,7 @@ export function ParamPanel({ instance, manifest, upstreamNames, onChange }: Para
         ) : (
           visible.map((field) => (
             <FieldRow
-              key={field.name}
+              key={`${instance.id}:${field.name}`} /* reset field-local state per node */
               field={field}
               value={values[field.name] ?? field.default ?? null}
               upstreamNames={upstreamNames}

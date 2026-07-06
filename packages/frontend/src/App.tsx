@@ -11,6 +11,7 @@ import { AppShell } from './layouts/AppShell';
 import { RequireSession } from './lib/session';
 import { DashboardPage } from './pages/DashboardPage';
 import { FlowEditorPage } from './pages/FlowEditorPage';
+import { FlowsPage } from './pages/FlowsPage';
 import { LoginPage } from './pages/LoginPage';
 import { Placeholder } from './pages/Placeholder';
 import { RegisterPage } from './pages/RegisterPage';
@@ -24,10 +25,7 @@ export function App() {
         <Route element={<AppShell />}>
           <Route path="/" element={<Navigate to="/dashboard" replace />} />
           <Route path="/dashboard" element={<DashboardPage />} />
-          <Route
-            path="/flows"
-            element={<Placeholder title="Workflows" lands="the flows list (P2.6)" />}
-          />
+          <Route path="/flows" element={<FlowsPage />} />
           <Route path="/flows/:id/edit" element={<FlowEditorPage />} />
           <Route
             path="/runs"

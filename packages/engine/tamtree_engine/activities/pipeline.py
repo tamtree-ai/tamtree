@@ -39,7 +39,12 @@ from tamtree_engine.models import (
     WorkflowPlan,
 )
 from tamtree_engine.runtime import TQ_DEFAULT, RuntimeContext
-from tamtree_engine.stores import FlowProvider, ObjectStore, step_output_key
+from tamtree_engine.stores import (
+    FlowProvider,
+    ObjectStore,
+    draft_definition_key,
+    step_output_key,
+)
 
 if TYPE_CHECKING:
     from tamtree_sdk.events import RunEvent
@@ -113,6 +118,17 @@ class PipelineActivities:
         return {name: impl.manifest for name, impl in self._ctx.registry.nodes().items()}
 
     async def _definition(self, run: RunInput) -> FlowDefinition:
+        if run.flow_version == 0:
+            # Editor test-run (§6.2): the draft definition was snapshotted
+            # into the object store (the run's input_ref) at run creation,
+            # so the run replays exactly what was tested — never the live,
+            # still-mutable draft row.
+            data = await self._store().get_json(draft_definition_key(run.workspace_id, run.run_id))
+            if data is None:
+                raise ApplicationError(
+                    f"draft run {run.run_id} has no definition snapshot", non_retryable=True
+                )
+            return FlowDefinition.model_validate(data)
         return await self._flows().load(run.workspace_id, run.flow_id, run.flow_version)
 
     async def _record_step(self, record: StepRecord) -> None:

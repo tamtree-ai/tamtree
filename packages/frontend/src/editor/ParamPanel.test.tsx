@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { isFieldVisible, ParamPanel } from './ParamPanel';
+import { isFieldVisible, ParamPanel, parseJsonParam } from './ParamPanel';
 import {
   DEFAULT_NODE_SETTINGS,
   type NodeInstance,
@@ -151,5 +151,26 @@ describe('display_options gating', () => {
 
   it('isFieldVisible: no display_options means always visible', () => {
     expect(isFieldVisible({ name: 'x', label: 'X', type: 'string' }, {})).toBe(true);
+  });
+});
+
+describe('json param commit', () => {
+  it('parses valid JSON into a real value', () => {
+    expect(parseJsonParam('{"greeting": "hello"}')).toEqual({ greeting: 'hello' });
+    expect(parseJsonParam('[1, 2]')).toEqual([1, 2]);
+  });
+
+  it('keeps invalid JSON and expressions as the raw string', () => {
+    expect(parseJsonParam('{"mid-edit":')).toBe('{"mid-edit":');
+    expect(parseJsonParam('{{ $json.total }}')).toBe('{{ $json.total }}');
+  });
+
+  it('commits the edited JSON on blur', () => {
+    const { onChange } = panel([FIELDS.json]);
+    const textarea = screen.getByRole('textbox');
+    fireEvent.change(textarea, { target: { value: '{"a": 1}' } });
+    expect(onChange).not.toHaveBeenCalled(); // commit is on blur, not per keystroke
+    fireEvent.blur(textarea);
+    expect(onChange).toHaveBeenCalledWith('body', { a: 1 });
   });
 });

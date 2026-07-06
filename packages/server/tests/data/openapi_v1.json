@@ -394,6 +394,44 @@
         "title": "NodeInstance",
         "type": "object"
       },
+      "NodeOutputOut": {
+        "description": "One node's persisted output: \u00a717.1 items grouped by output port.",
+        "properties": {
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "output_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Ref"
+          },
+          "ports": {
+            "additionalProperties": {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "title": "Ports",
+            "type": "object"
+          }
+        },
+        "required": [
+          "node_id",
+          "output_ref",
+          "ports"
+        ],
+        "title": "NodeOutputOut",
+        "type": "object"
+      },
       "NodeSettings": {
         "additionalProperties": false,
         "properties": {
@@ -676,6 +714,145 @@
           "next_cursor"
         ],
         "title": "StepPage",
+        "type": "object"
+      },
+      "StudioFlowCreate": {
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/FlowDefinition"
+          },
+          "flow_type": {
+            "default": "pipeline",
+            "enum": [
+              "pipeline",
+              "crew"
+            ],
+            "title": "Flow Type",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "definition"
+        ],
+        "title": "StudioFlowCreate",
+        "type": "object"
+      },
+      "StudioFlowOut": {
+        "description": "A flow as the editor sees it: the mutable draft, plus the published\nversion number (0 = never published) for the eval-gate status line.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "definition": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition"
+          },
+          "flow_type": {
+            "title": "Flow Type",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "published_version": {
+            "title": "Published Version",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "flow_type",
+          "definition",
+          "published_version",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "StudioFlowOut",
+        "type": "object"
+      },
+      "StudioFlowPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StudioFlowOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "StudioFlowPage",
+        "type": "object"
+      },
+      "StudioFlowUpdate": {
+        "properties": {
+          "definition": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlowDefinition"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "StudioFlowUpdate",
+        "type": "object"
+      },
+      "StudioStepPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StepOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "StudioStepPage",
         "type": "object"
       },
       "ValidationError": {

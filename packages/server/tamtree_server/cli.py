@@ -44,6 +44,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.db import create_engine
     from tamtree_server.events import RedisRunEventStream
     from tamtree_server.flowprovider import PostgresFlowProvider
+    from tamtree_server.objectstore import build_object_store
     from tamtree_server.runstore import PostgresRunStore
     from tamtree_server.settings import Settings
 
@@ -62,6 +63,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
             task_queues=tuple(queues) or ALL_TASK_QUEUES,
             ws_max_concurrent_heavy=settings.ws_max_concurrent_heavy,
         ),
+        object_store=build_object_store(settings.object_store_url),
         flows=PostgresFlowProvider(db_engine),
         runs=PostgresRunStore(db_engine),
         events=RedisRunEventStream(Redis.from_url(settings.redis_url)),

@@ -1,0 +1,277 @@
+"""P2.6 acceptance: the studio flow surface end to end — session-auth flows
+CRUD, a draft test-run whose definition snapshot rides `input_ref` with
+`flow_version = 0`, real execution through a live worker sharing the API's
+object store, the per-node output endpoint, and the SSE stream (replay from
+the start and `Last-Event-ID` re-attach)."""
+
+import asyncio
+import uuid
+from collections.abc import AsyncIterator
+from typing import Any
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from redis.asyncio import Redis
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine import TQ_DEFAULT, EngineSettings, InMemoryObjectStore, RuntimeContext
+from tamtree_engine.temporal import create_worker
+from tamtree_sdk import PluginRegistry
+from tamtree_server.app import create_app
+from tamtree_server.auth import AuthDeps
+from tamtree_server.events import RedisRunEventStream
+from tamtree_server.flowprovider import PostgresFlowProvider
+from tamtree_server.runstore import PostgresRunStore
+from tamtree_server.v1 import V1Deps
+from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.testing import WorkflowEnvironment
+
+CSRF = {"X-Tamtree-Client": "studio"}
+
+DRAFT_DEFINITION: dict[str, Any] = {
+    "flow_type": "pipeline",
+    "nodes": [
+        {"id": "start", "type": "tamtree.manual_trigger", "position": [0.0, 0.0]},
+        {
+            "id": "greet",
+            "type": "tamtree.set",
+            "position": [1.0, 0.0],
+            "params": {"fields": {"greeting": "hello"}},
+        },
+    ],
+    "connections": [{"from_node": "start", "to_node": "greet"}],
+    "nodes_in_order": ["start", "greet"],
+}
+
+
+@pytest.fixture(scope="module")
+async def temporal_env() -> AsyncIterator[WorkflowEnvironment]:
+    environment = await WorkflowEnvironment.start_time_skipping(
+        data_converter=pydantic_data_converter
+    )
+    try:
+        yield environment
+    finally:
+        await environment.shutdown()
+
+
+@pytest.fixture(scope="module")
+def registry() -> PluginRegistry:
+    reg = PluginRegistry()
+    reg.discover()  # real tamtree-nodes plugin via entry points
+    return reg
+
+
+@pytest.fixture
+async def stack(
+    temporal_env: WorkflowEnvironment,
+    registry: PluginRegistry,
+    engine_role_engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    redis_client: Redis,
+) -> AsyncIterator[FastAPI]:
+    """The P2.6 vertical: session-auth app + live worker. The object store is
+    shared between the API (writes the draft snapshot) and the worker (reads
+    it back in `load_execution_plan`) — as the file:// volume is in dev."""
+    object_store = InMemoryObjectStore()
+    worker_ctx = RuntimeContext(
+        registry=registry,
+        settings=EngineSettings(),
+        object_store=object_store,
+        flows=PostgresFlowProvider(engine_role_engine),
+        runs=PostgresRunStore(engine_role_engine),
+        events=RedisRunEventStream(redis_client),
+    )
+    app = create_app(
+        V1Deps(
+            db=engine_role_engine,
+            registry=registry,
+            workspace_id=str(uuid.uuid4()),  # /v1 bootstrap ws; studio ignores it
+            temporal=temporal_env.client,
+            events=RedisRunEventStream(redis_client),
+            object_store=object_store,
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="studio-test-secret-0123456789abcdef"),
+    )
+    async with create_worker(temporal_env.client, worker_ctx, TQ_DEFAULT):
+        yield app
+
+
+@pytest.fixture
+async def api(stack: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=stack)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        register = await client.post(
+            "/api/auth/register",
+            json={
+                "name": "Studio Tester",
+                "email": f"studio-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert register.status_code == 201, register.text
+        yield client
+
+
+async def _create_flow(api: httpx.AsyncClient, name: str = "draft flow") -> dict[str, Any]:
+    response = await api.post(
+        "/api/flows", json={"name": name, "definition": DRAFT_DEFINITION}, headers=CSRF
+    )
+    assert response.status_code == 201, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+async def _wait_terminal(api: httpx.AsyncClient, run_id: str) -> dict[str, Any]:
+    for _ in range(200):
+        run: dict[str, Any] = (await api.get(f"/api/runs/{run_id}")).json()
+        if run["status"] in ("succeeded", "failed", "cancelled"):
+            return run
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"run {run_id} never reached a terminal status")
+
+
+# -- flows CRUD ----------------------------------------------------------------
+
+
+async def test_flow_draft_crud_roundtrip(api: httpx.AsyncClient) -> None:
+    flow = await _create_flow(api)
+    assert flow["published_version"] == 0  # drafts never publish (that's WS4)
+    assert flow["definition"]["nodes_in_order"] == ["start", "greet"]
+
+    got = (await api.get(f"/api/flows/{flow['id']}")).json()
+    assert got == flow
+
+    listed = (await api.get("/api/flows")).json()
+    assert flow["id"] in [item["id"] for item in listed["items"]]
+
+    changed = dict(DRAFT_DEFINITION, nodes_in_order=["start", "greet"])
+    updated = await api.put(
+        f"/api/flows/{flow['id']}",
+        json={"name": "renamed", "definition": changed},
+        headers=CSRF,
+    )
+    assert updated.status_code == 200
+    assert updated.json()["name"] == "renamed"
+    assert updated.json()["published_version"] == 0  # draft saves never version
+
+    deleted = await api.delete(f"/api/flows/{flow['id']}", headers=CSRF)
+    assert deleted.status_code == 204
+    assert (await api.get(f"/api/flows/{flow['id']}")).status_code == 404
+
+
+async def test_invalid_draft_rejected(api: httpx.AsyncClient) -> None:
+    definition = {
+        "flow_type": "pipeline",
+        "nodes": [{"id": "x", "type": "no.such_node", "position": [0.0, 0.0]}],
+        "connections": [],
+        "nodes_in_order": ["x"],
+    }
+    response = await api.post(
+        "/api/flows", json={"name": "bad", "definition": definition}, headers=CSRF
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
+async def test_studio_flows_require_session(stack: FastAPI) -> None:
+    transport = httpx.ASGITransport(app=stack)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as anon:
+        assert (await anon.get("/api/flows")).status_code == 401
+        response = await anon.post(
+            "/api/flows", json={"name": "x", "definition": DRAFT_DEFINITION}, headers=CSRF
+        )
+        assert response.status_code == 401
+
+
+async def test_flows_are_workspace_scoped(api: httpx.AsyncClient, stack: FastAPI) -> None:
+    flow = await _create_flow(api, name="mine")
+    transport = httpx.ASGITransport(app=stack)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as other:
+        register = await other.post(
+            "/api/auth/register",
+            json={
+                "name": "Other",
+                "email": f"other-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert register.status_code == 201
+        assert (await other.get(f"/api/flows/{flow['id']}")).status_code == 404
+        listed = (await other.get("/api/flows")).json()
+        assert flow["id"] not in [item["id"] for item in listed["items"]]
+
+
+# -- draft test-run --------------------------------------------------------------
+
+
+async def test_draft_test_run_executes_the_snapshot(api: httpx.AsyncClient) -> None:
+    flow = await _create_flow(api)
+    started = await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)
+    assert started.status_code == 202, started.text
+    run = started.json()
+    assert run["flow_version"] == 0  # §6.2: 0 marks a draft test run
+
+    finished = await _wait_terminal(api, run["id"])
+    assert finished["status"] == "succeeded"
+
+    steps = (await api.get(f"/api/runs/{run['id']}/steps")).json()["items"]
+    assert [step["node_id"] for step in steps] == ["start", "greet"]
+    assert all(step["status"] == "succeeded" for step in steps)
+
+    output = (await api.get(f"/api/runs/{run['id']}/nodes/greet/output")).json()
+    assert output["node_id"] == "greet"
+    items = output["ports"]["main"]
+    assert items[0]["json"]["greeting"] == "hello"
+
+
+async def test_test_run_on_unknown_flow_is_404(api: httpx.AsyncClient) -> None:
+    response = await api.post(f"/api/flows/{uuid.uuid4()}/test-run", headers=CSRF)
+    assert response.status_code == 404
+
+
+# -- SSE stream -------------------------------------------------------------------
+
+
+def _parse_sse(payload: str) -> list[dict[str, str]]:
+    frames = []
+    for block in payload.strip().split("\n\n"):
+        frame: dict[str, str] = {}
+        for line in block.splitlines():
+            key, _, value = line.partition(": ")
+            frame[key] = value
+        if frame:
+            frames.append(frame)
+    return frames
+
+
+async def test_stream_replays_lifecycle_events(api: httpx.AsyncClient) -> None:
+    flow = await _create_flow(api)
+    run = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    await _wait_terminal(api, run["id"])
+
+    async with api.stream("GET", f"/api/runs/{run['id']}/stream") as response:
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/event-stream")
+        payload = (await response.aread()).decode()
+
+    frames = _parse_sse(payload)
+    names = [frame["event"] for frame in frames]
+    assert names[0] == "step_start"
+    assert names[-1] in ("run_complete", "run_failed")
+    assert names[-1] == "run_complete"
+    assert all(frame["id"] for frame in frames)  # stream entry id = SSE id
+
+    # Last-Event-ID re-attach: replay resumes strictly after the given id.
+    second_id = frames[1]["id"]
+    async with api.stream(
+        "GET", f"/api/runs/{run['id']}/stream", headers={"Last-Event-ID": second_id}
+    ) as response:
+        replay = _parse_sse((await response.aread()).decode())
+    assert [frame["id"] for frame in replay] == [frame["id"] for frame in frames[2:]]
+
+
+async def test_stream_404s_for_unknown_run(api: httpx.AsyncClient) -> None:
+    assert (await api.get(f"/api/runs/{uuid.uuid4()}/stream")).status_code == 404

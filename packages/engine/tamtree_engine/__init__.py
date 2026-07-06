@@ -50,12 +50,14 @@ from tamtree_engine.runtime import (
 )
 from tamtree_engine.stores import (
     EventPublisher,
+    FileObjectStore,
     FlowProvider,
     InMemoryFlowProvider,
     InMemoryObjectStore,
     ObjectStore,
     OutputDeliverer,
     RunStore,
+    draft_definition_key,
     step_output_key,
 )
 from tamtree_engine.workflows import PipelineWorkflow
@@ -77,6 +79,7 @@ __all__ = [
     "ExecutionPlan",
     "ExpressionError",
     "ExpressionScope",
+    "FileObjectStore",
     "FinalizeRunInput",
     "FlowProvider",
     "FlowValidationError",
@@ -104,6 +107,7 @@ __all__ = [
     "WorkflowPlan",
     "compute_execution_order",
     "data_edges",
+    "draft_definition_key",
     "evaluate",
     "resolve",
     "resolve_string",

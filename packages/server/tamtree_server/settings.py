@@ -15,6 +15,10 @@ class Settings(BaseSettings):
         default="redis://localhost:6379/0",
         validation_alias=AliasChoices("TAMTREE_REDIS_URL", "REDIS_URL"),
     )
+    object_store_url: str = Field(
+        default="file://.tamtree/objects",  # single-node dev backend (A1, §18.1)
+        validation_alias=AliasChoices("TAMTREE_OBJECT_STORE", "OBJECT_STORE"),
+    )
     env: str = Field(default="dev", validation_alias="TAMTREE_ENV")
     log_level: str = Field(default="info", validation_alias="TAMTREE_LOG_LEVEL")
     jwt_secret: str = Field(default="", validation_alias="TAMTREE_JWT_SECRET")

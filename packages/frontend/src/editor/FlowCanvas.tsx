@@ -23,17 +23,20 @@ import {
   type IsValidConnection,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { useCallback, useMemo, useRef, useState, type DragEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 
 import {
   edgeId,
   flowToGraph,
+  graphToFlow,
   newNodeInstance,
   type CanvasNode,
 } from './convert';
 import { NodePalette, PALETTE_DRAG_TYPE } from './NodePalette';
+import { OutputDrawer } from './OutputDrawer';
 import { ParamPanel } from './ParamPanel';
 import { arePortsCompatible } from './ports';
+import type { RunProgress } from './run';
 import { TamtreeNode } from './TamtreeNode';
 import type { FlowDefinition, NodeManifest, PortType } from './types';
 
@@ -50,9 +53,13 @@ function handleName(handle: string | null | undefined, prefix: 'in-' | 'out-'): 
 export interface FlowCanvasProps {
   definition: FlowDefinition;
   manifests: Map<string, NodeManifest>;
+  /** Called with the serialized draft after every graph edit (P2.6 save). */
+  onDefinitionChange?: (definition: FlowDefinition) => void;
+  /** Live test-run progress: drives the node rings + the output drawer. */
+  run?: RunProgress | null;
 }
 
-function FlowCanvasInner({ definition, manifests }: FlowCanvasProps) {
+function FlowCanvasInner({ definition, manifests, onDefinitionChange, run }: FlowCanvasProps) {
   const initial = useMemo(() => flowToGraph(definition, manifests), [definition, manifests]);
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>(initial.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initial.edges);
@@ -60,6 +67,29 @@ function FlowCanvasInner({ definition, manifests }: FlowCanvasProps) {
   const wrapper = useRef<HTMLDivElement>(null);
   const clickDrops = useRef(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  /* Report the serializable draft upward after every graph edit. Mid-edit
+     graphs can be cyclic through main ports — skip those reports (the last
+     acyclic draft stands until the cycle is broken). */
+  useEffect(() => {
+    if (!onDefinitionChange) return;
+    try {
+      onDefinitionChange(graphToFlow(nodes, edges, definition));
+    } catch {
+      /* cycle in progress */
+    }
+  }, [nodes, edges, definition, onDefinitionChange]);
+
+  /* Live run progress → node status rings. */
+  useEffect(() => {
+    setNodes((current) =>
+      current.map((node) => {
+        const status = run?.nodes[node.id]?.status ?? 'idle';
+        if (node.data.runStatus === status) return node;
+        return { ...node, data: { ...node.data, runStatus: status } };
+      }),
+    );
+  }, [run, setNodes]);
 
   const portType = useCallback(
     (nodeId: string, handle: string | null | undefined, side: 'inputs' | 'outputs') => {
@@ -199,7 +229,7 @@ function FlowCanvasInner({ definition, manifests }: FlowCanvasProps) {
   return (
     <div className="grid h-full grid-cols-[240px_1fr_320px]">
       <NodePalette manifests={manifests} onAdd={onPaletteAdd} />
-      <div ref={wrapper} className="min-w-0">
+      <div ref={wrapper} className="relative min-w-0">
         <ReactFlow
           nodes={nodes}
           edges={edges}
@@ -226,6 +256,9 @@ function FlowCanvasInner({ definition, manifests }: FlowCanvasProps) {
           />
           <Controls position="bottom-left" showInteractive={false} />
         </ReactFlow>
+        {run && selectedId && run.nodes[selectedId] && (
+          <OutputDrawer runId={run.runId} nodeId={selectedId} state={run.nodes[selectedId]} />
+        )}
       </div>
       <ParamPanel
         instance={selected?.data.instance ?? null}

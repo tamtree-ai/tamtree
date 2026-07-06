@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_engine import (
     TERMINAL_STATUSES,
     FlowValidationError,
+    ObjectStore,
     PipelineWorkflow,
     RunInput,
     validate_flow,
@@ -74,6 +75,7 @@ class V1Deps:
     workspace_id: str
     temporal: TemporalClient | None = None
     events: RedisRunEventStream | None = None
+    object_store: ObjectStore | None = None  # draft-run snapshots + output reads (P2.6)
 
 
 def _deps(request: Request) -> V1Deps:

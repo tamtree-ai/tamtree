@@ -3,10 +3,14 @@ node outputs live, the flow source `load_execution_plan` reads, and the
 `emit_output` destination. Constructed at worker boot and carried on
 `RuntimeContext` (§6.5).
 
-The in-memory store backs tests and single-process dev; the S3/MinIO-backed
-store and the Postgres-backed flow provider land with WS8/P1.8.
+The in-memory store backs tests; the filesystem store backs single-node dev
+(`TAMTREE_OBJECT_STORE=file://…`, §18.1 — restricted to single-node by A1);
+an S3-compatible store lands with WS8.
 """
 
+import json
+import re
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from tamtree_sdk import FlowDefinition
@@ -20,11 +24,13 @@ if TYPE_CHECKING:
 
 __all__ = [
     "EventPublisher",
+    "FileObjectStore",
     "FlowProvider",
     "InMemoryObjectStore",
     "ObjectStore",
     "OutputDeliverer",
     "RunStore",
+    "draft_definition_key",
     "step_output_key",
 ]
 
@@ -33,6 +39,14 @@ def step_output_key(workspace_id: str, run_id: str, node_id: str) -> str:
     """Deterministic per-(run, node) key: at-least-once activity retries
     overwrite the same doc (idempotent writes keyed by run/step, §6.5)."""
     return f"ws/{workspace_id}/runs/{run_id}/steps/{node_id}/output.json"
+
+
+def draft_definition_key(workspace_id: str, run_id: str) -> str:
+    """Where an editor test-run's definition snapshot lives (§6.2: draft runs
+    carry `flow_version = 0` and the definition rides `runs.input_ref` so the
+    run stays replayable). Deterministic from the RunInput fields alone, so
+    `load_execution_plan` needs no extra lookup to find it."""
+    return f"ws/{workspace_id}/runs/{run_id}/definition.json"
 
 
 @runtime_checkable
@@ -123,3 +137,48 @@ class InMemoryObjectStore:
 
     async def get_bytes(self, key: str) -> bytes | None:
         return self._bytes.get(key)
+
+
+_KEY_SEGMENT = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+class FileObjectStore:
+    """§18.1 dev backend (`TAMTREE_OBJECT_STORE=file://…`): keys map straight
+    onto paths under the root. Single-node only (A1) — API and worker must
+    share the volume. Writes are atomic-rename so a concurrently reading
+    process never sees a torn doc; `.json` / raw suffixes keep the two
+    channels from colliding on one key."""
+
+    def __init__(self, root: str | Path) -> None:
+        self._root = Path(root).resolve()
+        self._root.mkdir(parents=True, exist_ok=True)
+
+    def _path(self, key: str, suffix: str) -> Path:
+        parts = key.split("/")
+        if not parts or any(not _KEY_SEGMENT.match(part) or set(part) == {"."} for part in parts):
+            raise ValueError(f"invalid object key {key!r}")
+        return self._root.joinpath(*parts).with_name(parts[-1] + suffix)
+
+    def _write(self, path: Path, data: bytes) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_bytes(data)
+        tmp.replace(path)
+
+    async def put_json(self, key: str, value: Any) -> None:
+        self._write(self._path(key, ".json"), json.dumps(value).encode())
+
+    async def get_json(self, key: str) -> Any | None:
+        path = self._path(key, ".json")
+        if not path.exists():
+            return None
+        return json.loads(path.read_bytes())
+
+    async def put_bytes(self, key: str, data: bytes) -> None:
+        self._write(self._path(key, ".bin"), data)
+
+    async def get_bytes(self, key: str) -> bytes | None:
+        path = self._path(key, ".bin")
+        if not path.exists():
+            return None
+        return path.read_bytes()

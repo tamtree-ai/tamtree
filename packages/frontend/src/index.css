@@ -182,3 +182,28 @@ body {
 .lucide {
   stroke-width: 1.6;
 }
+
+/* React Flow chrome on the design tokens (canvas dot grid + edge colors are
+   set on the components; these style the bits only CSS can reach). */
+.react-flow__edge.selected .react-flow__edge-path {
+  stroke: var(--brand);
+}
+.react-flow__controls {
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: 9px;
+  box-shadow: var(--shadow);
+}
+.react-flow__controls-button {
+  border-bottom: 1px solid var(--hairline);
+  background: var(--surface);
+  color: var(--ink-2);
+  fill: var(--ink-2);
+}
+.react-flow__controls-button:hover {
+  background: var(--surface-2);
+}
+.react-flow__attribution {
+  background: transparent;
+  color: var(--ink-3);
+}

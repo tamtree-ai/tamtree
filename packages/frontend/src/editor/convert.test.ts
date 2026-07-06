@@ -1,0 +1,204 @@
+import type { Edge } from '@xyflow/react';
+import { describe, expect, it } from 'vitest';
+
+import {
+  computeNodesInOrder,
+  edgeId,
+  flowToGraph,
+  graphToConnections,
+  graphToFlow,
+  newNodeInstance,
+  type CanvasNode,
+} from './convert';
+import type { FlowDefinition, NodeManifest, PortSpec } from './types';
+import { DEFAULT_NODE_SETTINGS } from './types';
+
+function port(name: string, type: PortSpec['type']): PortSpec {
+  return { name, type, required: false, max_connections: null };
+}
+
+function manifest(overrides: Partial<NodeManifest> & { name: string }): NodeManifest {
+  return {
+    display_name: overrides.name,
+    description: '',
+    category: 'Core',
+    kind: 'action',
+    inputs: [port('main', 'main')],
+    outputs: [port('main', 'main')],
+    params: [],
+    ...overrides,
+  };
+}
+
+const MANIFESTS = new Map<string, NodeManifest>(
+  [
+    manifest({ name: 'tamtree.manual_trigger', kind: 'trigger', inputs: [] }),
+    manifest({ name: 'tamtree.noop' }),
+    manifest({
+      name: 'tamtree.agent',
+      kind: 'ai_root',
+      inputs: [port('main', 'main'), port('model', 'ai_model')],
+    }),
+    manifest({ name: 'tamtree.model', kind: 'ai_sub', inputs: [], outputs: [port('model', 'ai_model')] }),
+  ].map((entry) => [entry.name, entry]),
+);
+
+function node(id: string, type: string, position: [number, number] = [0, 0]) {
+  return {
+    id,
+    type,
+    type_version: 1,
+    params: {},
+    position,
+    settings: { ...DEFAULT_NODE_SETTINGS },
+    credentials: {},
+  };
+}
+
+function definition(overrides: Partial<FlowDefinition>): FlowDefinition {
+  return {
+    api_version: 'tamtree.dev/v1',
+    flow_type: 'pipeline',
+    nodes: [],
+    connections: [],
+    nodes_in_order: [],
+    ...overrides,
+  };
+}
+
+function dataEdge(from: string, to: string): Edge {
+  return {
+    id: `${from}.main->${to}.main`,
+    source: from,
+    sourceHandle: 'out-main',
+    target: to,
+    targetHandle: 'in-main',
+  };
+}
+
+describe('flowToGraph / graphToFlow round-trip', () => {
+  it('serializes back to the same definition', () => {
+    const original = definition({
+      nodes: [node('trigger_1', 'tamtree.manual_trigger', [80, 160]), node('step_1', 'tamtree.noop', [320, 160])],
+      connections: [
+        { from_node: 'trigger_1', from_port: 'main', to_node: 'step_1', to_port: 'main' },
+      ],
+      nodes_in_order: ['trigger_1', 'step_1'],
+    });
+
+    const { nodes, edges } = flowToGraph(original, MANIFESTS);
+    expect(graphToFlow(nodes, edges, original)).toEqual(original);
+  });
+
+  it('keeps moved node positions', () => {
+    const original = definition({
+      nodes: [node('trigger_1', 'tamtree.manual_trigger')],
+      nodes_in_order: ['trigger_1'],
+    });
+    const { nodes, edges } = flowToGraph(original, MANIFESTS);
+    nodes[0] = { ...nodes[0], position: { x: 240, y: 96 } };
+    expect(graphToFlow(nodes, edges, original).nodes[0].position).toEqual([240, 96]);
+  });
+
+  it('round-trips handle ids through connections', () => {
+    const connection = { from_node: 'a', from_port: 'true', to_node: 'b', to_port: 'main' };
+    const flow = definition({
+      nodes: [node('a', 'tamtree.noop'), node('b', 'tamtree.noop')],
+      connections: [connection],
+      nodes_in_order: ['a', 'b'],
+    });
+    const { edges } = flowToGraph(flow, MANIFESTS);
+    expect(edges[0].id).toBe(edgeId(connection));
+    expect(graphToConnections(edges)).toEqual([connection]);
+  });
+});
+
+describe('computeNodesInOrder', () => {
+  const canvasNodes = (ids: string[], type = 'tamtree.noop'): CanvasNode[] =>
+    ids.map((id) => ({
+      id,
+      type: 'tamtree',
+      position: { x: 0, y: 0 },
+      data: { instance: node(id, type), manifest: MANIFESTS.get(type), runStatus: 'idle' },
+    }));
+
+  it('orders a chain topologically regardless of id order', () => {
+    const nodes = canvasNodes(['a', 'm', 'z']);
+    const edges = [dataEdge('z', 'm'), dataEdge('m', 'a')];
+    expect(computeNodesInOrder(nodes, edges)).toEqual(['z', 'm', 'a']);
+  });
+
+  it('breaks ties by the previous stored order, then id', () => {
+    const nodes = canvasNodes(['a', 'b', 'c']);
+    expect(computeNodesInOrder(nodes, [], ['b', 'a'])).toEqual(['b', 'a', 'c']);
+    expect(computeNodesInOrder(nodes, [])).toEqual(['a', 'b', 'c']);
+  });
+
+  it('throws on a cycle through data ports', () => {
+    const nodes = canvasNodes(['a', 'b']);
+    const edges = [dataEdge('a', 'b'), dataEdge('b', 'a')];
+    expect(() => computeNodesInOrder(nodes, edges)).toThrow(/cycle/);
+  });
+
+  it('ignores ai cluster edges when ordering', () => {
+    const agent: CanvasNode = {
+      id: 'agent_1',
+      type: 'tamtree',
+      position: { x: 0, y: 0 },
+      data: {
+        instance: node('agent_1', 'tamtree.agent'),
+        manifest: MANIFESTS.get('tamtree.agent'),
+        runStatus: 'idle',
+      },
+    };
+    const model: CanvasNode = {
+      id: 'model_1',
+      type: 'tamtree',
+      position: { x: 0, y: 0 },
+      data: {
+        instance: node('model_1', 'tamtree.model'),
+        manifest: MANIFESTS.get('tamtree.model'),
+        runStatus: 'idle',
+      },
+    };
+    const [trigger] = canvasNodes(['trigger_1'], 'tamtree.manual_trigger');
+    const aiEdge: Edge = {
+      id: 'model_1.model->agent_1.model',
+      source: 'model_1',
+      sourceHandle: 'out-model',
+      target: 'agent_1',
+      targetHandle: 'in-model',
+    };
+    const edges = [dataEdge('trigger_1', 'agent_1'), aiEdge];
+
+    const order = computeNodesInOrder([trigger, agent, model], edges);
+    expect(order).toHaveLength(3);
+    expect(order.indexOf('trigger_1')).toBeLessThan(order.indexOf('agent_1'));
+    // The ai edge adds no data dependency: model_1 sorts by id, not last.
+    expect(order[0]).toBe('model_1');
+  });
+});
+
+describe('newNodeInstance', () => {
+  it('seeds declared param defaults and skips the rest', () => {
+    const withParams = manifest({
+      name: 'tamtree.set',
+      params: [
+        { name: 'mode', label: 'Mode', type: 'options', default: 'merge' },
+        { name: 'fields', label: 'Fields', type: 'json' },
+      ],
+    });
+    const instance = newNodeInstance(withParams, { x: 10, y: 20 }, new Set());
+    expect(instance.params).toEqual({ mode: 'merge' });
+    expect(instance.position).toEqual([10, 20]);
+    expect(instance.settings).toEqual(DEFAULT_NODE_SETTINGS);
+  });
+
+  it('never reuses an existing id', () => {
+    const noop = MANIFESTS.get('tamtree.noop');
+    if (!noop) throw new Error('missing manifest');
+    const first = newNodeInstance(noop, { x: 0, y: 0 }, new Set());
+    const second = newNodeInstance(noop, { x: 0, y: 0 }, new Set([first.id]));
+    expect(second.id).not.toBe(first.id);
+  });
+});

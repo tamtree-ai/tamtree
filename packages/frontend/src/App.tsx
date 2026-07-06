@@ -10,6 +10,7 @@ import { Navigate, Route, Routes } from 'react-router';
 import { AppShell } from './layouts/AppShell';
 import { RequireSession } from './lib/session';
 import { DashboardPage } from './pages/DashboardPage';
+import { FlowEditorPage } from './pages/FlowEditorPage';
 import { LoginPage } from './pages/LoginPage';
 import { Placeholder } from './pages/Placeholder';
 import { RegisterPage } from './pages/RegisterPage';
@@ -27,10 +28,7 @@ export function App() {
             path="/flows"
             element={<Placeholder title="Workflows" lands="the flows list (P2.6)" />}
           />
-          <Route
-            path="/flows/:id/edit"
-            element={<Placeholder title="Editor" lands="the canvas (P2.3)" />}
-          />
+          <Route path="/flows/:id/edit" element={<FlowEditorPage />} />
           <Route
             path="/runs"
             element={<Placeholder title="Runs" lands="the executions list (P2.7)" />}

@@ -13,16 +13,10 @@ import { memo } from 'react';
 import { cn } from '../lib/utils';
 import type { CanvasNode } from './convert';
 import { PORT_COLORS } from './ports';
-import type { NodeManifest, PortSpec, RunStatus } from './types';
+import { KIND_TILE } from './tiles';
+import type { PortSpec, RunStatus } from './types';
 
 const DATA_PORT_TYPES = new Set(['main', 'error']);
-
-const KIND_TILE: Record<NodeManifest['kind'], { glyph: string; className: string }> = {
-  trigger: { glyph: '⚡', className: 'bg-warning-soft text-warning-ink' },
-  action: { glyph: '◇', className: 'bg-running-soft text-running-ink' },
-  ai_root: { glyph: '✦', className: 'bg-brand-soft text-brand-ink' },
-  ai_sub: { glyph: '◈', className: 'bg-neutral-soft text-ink-2' },
-};
 
 const STATUS_RING: Record<RunStatus, string | null> = {
   idle: null,
@@ -121,6 +115,7 @@ export const TamtreeNode = memo(function TamtreeNode({
     >
       <div className="flex items-center gap-2 px-[11px] py-[9px]">
         <span
+          aria-hidden
           className={cn(
             'flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[7px] text-[13px]',
             tile.className,

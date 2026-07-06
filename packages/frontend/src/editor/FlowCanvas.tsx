@@ -1,9 +1,11 @@
 /**
- * React Flow wrapper for the flow editor: owns the nodes/edges state for an
- * in-memory draft (persistence lands with P2.6), rejects port-incompatible
- * connections via `arePortsCompatible` before an edge can be drawn, and keeps
- * the demo canvas look (dot grid on `--page`, hairline edges, brand accent
- * when selected). Add/remove/connect only — the full palette is P2.4.
+ * The editor surface: node palette (P2.4) beside the React Flow canvas,
+ * mirroring the demo's `.canvas-wrap` (240px left panel + canvas). Owns the
+ * nodes/edges state for an in-memory draft (persistence lands with P2.6),
+ * rejects port-incompatible connections via `arePortsCompatible` before an
+ * edge can be drawn, and keeps the demo canvas look (dot grid on `--page`,
+ * hairline edges, brand accent when selected). Steps land by dragging from
+ * the palette to the pointer position, or by click (staggered placement).
  */
 
 import {
@@ -11,29 +13,33 @@ import {
   Background,
   BackgroundVariant,
   Controls,
-  Panel,
   ReactFlow,
+  ReactFlowProvider,
   useEdgesState,
   useNodesState,
+  useReactFlow,
   type Connection as RFConnection,
   type Edge,
   type IsValidConnection,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, type DragEvent } from 'react';
 
-import { Button } from '../components/ui/button';
 import {
   edgeId,
   flowToGraph,
   newNodeInstance,
   type CanvasNode,
 } from './convert';
+import { NodePalette, PALETTE_DRAG_TYPE } from './NodePalette';
 import { arePortsCompatible } from './ports';
 import { TamtreeNode } from './TamtreeNode';
 import type { FlowDefinition, NodeManifest, PortType } from './types';
 
 const NODE_TYPES = { tamtree: TamtreeNode };
+
+/* Land the pointer on the node's header rather than its corner. */
+const DROP_OFFSET = { x: 95, y: 24 };
 
 function handleName(handle: string | null | undefined, prefix: 'in-' | 'out-'): string {
   if (!handle) return 'main';
@@ -45,12 +51,13 @@ export interface FlowCanvasProps {
   manifests: Map<string, NodeManifest>;
 }
 
-export function FlowCanvas({ definition, manifests }: FlowCanvasProps) {
+function FlowCanvasInner({ definition, manifests }: FlowCanvasProps) {
   const initial = useMemo(() => flowToGraph(definition, manifests), [definition, manifests]);
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>(initial.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initial.edges);
-  const [addType, setAddType] = useState('');
-  const dropOffset = useRef(0);
+  const { screenToFlowPosition } = useReactFlow();
+  const wrapper = useRef<HTMLDivElement>(null);
+  const clickDrops = useRef(0);
 
   const portType = useCallback(
     (nodeId: string, handle: string | null | undefined, side: 'inputs' | 'outputs') => {
@@ -86,65 +93,99 @@ export function FlowCanvas({ definition, manifests }: FlowCanvasProps) {
     [setEdges],
   );
 
-  const onAddNode = useCallback(() => {
-    const manifest = manifests.get(addType);
-    if (!manifest) return;
-    setNodes((current) => {
-      const existing = new Set(current.map((node) => node.id));
-      const position = { x: 320 + dropOffset.current * 30, y: 140 + dropOffset.current * 30 };
-      dropOffset.current = (dropOffset.current + 1) % 8;
-      const instance = newNodeInstance(manifest, position, existing);
-      return [
-        ...current,
-        {
-          id: instance.id,
-          type: 'tamtree' as const,
-          position,
-          data: { instance, manifest, runStatus: 'idle' as const },
-        },
-      ];
-    });
-  }, [addType, manifests, setNodes]);
+  const addNode = useCallback(
+    (manifest: NodeManifest, position: { x: number; y: number }) => {
+      setNodes((current) => {
+        const existing = new Set(current.map((node) => node.id));
+        const instance = newNodeInstance(manifest, position, existing);
+        return [
+          ...current,
+          {
+            id: instance.id,
+            type: 'tamtree' as const,
+            position,
+            data: { instance, manifest, runStatus: 'idle' as const },
+          },
+        ];
+      });
+    },
+    [setNodes],
+  );
+
+  /* Palette click: drop near the canvas center, staggered so repeated adds
+     don't stack. */
+  const onPaletteAdd = useCallback(
+    (manifest: NodeManifest) => {
+      const bounds = wrapper.current?.getBoundingClientRect();
+      const screen = bounds
+        ? { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
+        : { x: 480, y: 360 };
+      const stagger = (clickDrops.current = (clickDrops.current + 1) % 8);
+      const center = screenToFlowPosition(screen);
+      addNode(manifest, {
+        x: center.x - DROP_OFFSET.x + stagger * 26,
+        y: center.y - DROP_OFFSET.y + stagger * 26,
+      });
+    },
+    [addNode, screenToFlowPosition],
+  );
+
+  const onDragOver = useCallback((event: DragEvent) => {
+    if (!event.dataTransfer.types.includes(PALETTE_DRAG_TYPE)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+  }, []);
+
+  const onDrop = useCallback(
+    (event: DragEvent) => {
+      const name = event.dataTransfer.getData(PALETTE_DRAG_TYPE);
+      const manifest = manifests.get(name);
+      if (!manifest) return;
+      event.preventDefault();
+      const position = screenToFlowPosition({ x: event.clientX, y: event.clientY });
+      addNode(manifest, { x: position.x - DROP_OFFSET.x, y: position.y - DROP_OFFSET.y });
+    },
+    [addNode, manifests, screenToFlowPosition],
+  );
 
   return (
-    <ReactFlow
-      nodes={nodes}
-      edges={edges}
-      nodeTypes={NODE_TYPES}
-      onNodesChange={onNodesChange}
-      onEdgesChange={onEdgesChange}
-      onConnect={onConnect}
-      isValidConnection={isValidConnection}
-      deleteKeyCode={['Backspace', 'Delete']}
-      defaultEdgeOptions={{ style: { stroke: 'var(--hairline-2)', strokeWidth: 2 } }}
-      proOptions={{ hideAttribution: false }}
-      fitView
-      fitViewOptions={{ maxZoom: 1 }}
-      className="bg-page"
-    >
-      <Background variant={BackgroundVariant.Dots} gap={22} size={1} color="var(--hairline-2)" />
-      <Controls position="bottom-left" showInteractive={false} />
-      <Panel
-        position="top-left"
-        className="flex items-center gap-2 rounded-[9px] border border-hairline bg-surface p-1.5 shadow-card"
-      >
-        <select
-          aria-label="Node type to add"
-          className="rounded-[7px] border border-hairline-2 bg-surface px-2 py-[5px] text-[12.5px] text-ink"
-          value={addType}
-          onChange={(event) => setAddType(event.target.value)}
+    <div className="grid h-full grid-cols-[240px_1fr]">
+      <NodePalette manifests={manifests} onAdd={onPaletteAdd} />
+      <div ref={wrapper} className="min-w-0">
+        <ReactFlow
+          nodes={nodes}
+          edges={edges}
+          nodeTypes={NODE_TYPES}
+          onNodesChange={onNodesChange}
+          onEdgesChange={onEdgesChange}
+          onConnect={onConnect}
+          isValidConnection={isValidConnection}
+          onDragOver={onDragOver}
+          onDrop={onDrop}
+          deleteKeyCode={['Backspace', 'Delete']}
+          defaultEdgeOptions={{ style: { stroke: 'var(--hairline-2)', strokeWidth: 2 } }}
+          proOptions={{ hideAttribution: false }}
+          fitView
+          fitViewOptions={{ maxZoom: 1 }}
+          className="bg-page"
         >
-          <option value="">Add a step…</option>
-          {[...manifests.values()].map((manifest) => (
-            <option key={manifest.name} value={manifest.name}>
-              {manifest.display_name}
-            </option>
-          ))}
-        </select>
-        <Button size="sm" variant="soft" disabled={!addType} onClick={onAddNode}>
-          Add
-        </Button>
-      </Panel>
-    </ReactFlow>
+          <Background
+            variant={BackgroundVariant.Dots}
+            gap={22}
+            size={1}
+            color="var(--hairline-2)"
+          />
+          <Controls position="bottom-left" showInteractive={false} />
+        </ReactFlow>
+      </div>
+    </div>
+  );
+}
+
+export function FlowCanvas(props: FlowCanvasProps) {
+  return (
+    <ReactFlowProvider>
+      <FlowCanvasInner {...props} />
+    </ReactFlowProvider>
   );
 }

@@ -1,0 +1,375 @@
+"""P4.1 deferred acceptance (recorded 2026-07-07): the `/api/models` surface
+against a real Postgres — profile CRUD with the 409 duplicate-name rule and
+default-clearing, the api_key keep/remove/replace semantics with
+`has_credential` redaction, the global price book, the fake test-connection
+short-circuit — plus the §7 envelope crypto: seal/open round-trip through
+`credentials.data_enc` and DEK convergence when two writers race a fresh
+workspace."""
+
+import asyncio
+import uuid
+from collections.abc import AsyncIterator
+from typing import Any
+
+import httpx
+import pytest
+from cryptography.exceptions import InvalidTag
+from fastapi import FastAPI
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_sdk import PluginRegistry
+from tamtree_server.app import create_app
+from tamtree_server.auth import AuthDeps
+from tamtree_server.crypto import EnvelopeCrypto
+from tamtree_server.v1 import V1Deps
+
+CSRF = {"X-Tamtree-Client": "studio"}
+ROOT_KEY = b"\x07" * 32  # test-only root key
+
+
+@pytest.fixture
+def crypto() -> EnvelopeCrypto:
+    return EnvelopeCrypto(ROOT_KEY)
+
+
+@pytest.fixture
+def models_app(app_engine: AsyncEngine, crypto: EnvelopeCrypto) -> FastAPI:
+    """The models surface needs no worker/Temporal/Redis: session-auth app
+    over the tamtree_app role (0006 grants) with the envelope crypto wired."""
+    return create_app(
+        V1Deps(
+            db=app_engine,
+            registry=PluginRegistry(),
+            workspace_id=str(uuid.uuid4()),  # /v1 bootstrap ws; studio ignores it
+            crypto=crypto,
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="models-test-secret-0123456789abcdef"),
+    )
+
+
+@pytest.fixture
+async def api(models_app: FastAPI) -> AsyncIterator[tuple[httpx.AsyncClient, str]]:
+    """A session-authenticated client plus its workspace id."""
+    transport = httpx.ASGITransport(app=models_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        register = await client.post(
+            "/api/auth/register",
+            json={
+                "name": "Models Tester",
+                "email": f"models-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert register.status_code == 201, register.text
+        yield client, register.json()["workspace_id"]
+
+
+async def _create(api: httpx.AsyncClient, name: str, **overrides: Any) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "name": name,
+        "provider": "openai",
+        "model": "gpt-test",
+        **overrides,
+    }
+    response = await api.post("/api/models", json=payload, headers=CSRF)
+    assert response.status_code == 201, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+async def _stored_key(
+    admin_engine: AsyncEngine,
+    crypto: EnvelopeCrypto,
+    workspace_id: str,
+    profile_id: str,
+) -> str | None:
+    """Decrypt the profile's credential straight from the DB (superuser
+    bypasses RLS; decryption still requires the workspace's DEK)."""
+    async with admin_engine.begin() as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT c.data_enc FROM model_profiles p"
+                    " JOIN credentials c ON c.id = p.credential_id"
+                    " WHERE p.id = :id"
+                ),
+                {"id": profile_id},
+            )
+        ).first()
+        if row is None:
+            return None
+        return await crypto.decrypt(conn, workspace_id, row.data_enc)
+
+
+# -- profile CRUD ---------------------------------------------------------------
+
+
+async def test_profile_crud_roundtrip(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    created = await _create(client, "primary", api_key="sk-test-123", is_default=True)
+    assert created["has_credential"] is True
+    assert created["is_default"] is True
+    assert "api_key" not in created  # redaction: the key never comes back
+
+    listed = (await client.get("/api/models")).json()["items"]
+    assert [item["id"] for item in listed] == [created["id"]]
+
+    updated = (
+        await client.put(f"/api/models/{created['id']}", json={"model": "gpt-test-2"}, headers=CSRF)
+    ).json()
+    assert updated["model"] == "gpt-test-2"
+    assert updated["has_credential"] is True  # api_key absent = keep
+
+    deleted = await client.delete(f"/api/models/{created['id']}", headers=CSRF)
+    assert deleted.status_code == 204
+    assert (await client.get("/api/models")).json()["items"] == []
+    assert (await client.get(f"/api/models/{uuid.uuid4()}")).status_code in (404, 405)
+
+
+async def test_duplicate_name_conflicts(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    await _create(client, "taken")
+    other = await _create(client, "free")
+
+    duplicate = await client.post(
+        "/api/models",
+        json={"name": "taken", "provider": "openai", "model": "gpt-test"},
+        headers=CSRF,
+    )
+    assert duplicate.status_code == 409
+
+    rename = await client.put(f"/api/models/{other['id']}", json={"name": "taken"}, headers=CSRF)
+    assert rename.status_code == 409
+    # Renaming to your own current name is not a collision.
+    keep = await client.put(f"/api/models/{other['id']}", json={"name": "free"}, headers=CSRF)
+    assert keep.status_code == 200
+
+
+async def test_default_toggle_clears_previous(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    first = await _create(client, "first", is_default=True)
+    second = await _create(client, "second", is_default=True)
+
+    by_name = {item["name"]: item for item in (await client.get("/api/models")).json()["items"]}
+    assert by_name["first"]["is_default"] is False
+    assert by_name["second"]["is_default"] is True
+
+    flipped = await client.put(
+        f"/api/models/{first['id']}", json={"is_default": True}, headers=CSRF
+    )
+    assert flipped.json()["is_default"] is True
+    by_name = {item["name"]: item for item in (await client.get("/api/models")).json()["items"]}
+    assert by_name["second"]["is_default"] is False
+    assert second["id"] == by_name["second"]["id"]
+
+
+async def test_api_key_keep_remove_replace(
+    api: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+    crypto: EnvelopeCrypto,
+) -> None:
+    client, workspace_id = api
+    profile = await _create(client, "keyed", api_key="sk-original")
+    assert await _stored_key(admin_engine, crypto, workspace_id, profile["id"]) == "sk-original"
+
+    # Absent api_key keeps the stored key.
+    kept = (
+        await client.put(f"/api/models/{profile['id']}", json={"name": "keyed"}, headers=CSRF)
+    ).json()
+    assert kept["has_credential"] is True
+    assert await _stored_key(admin_engine, crypto, workspace_id, profile["id"]) == "sk-original"
+
+    # A new value replaces it in place.
+    replaced = (
+        await client.put(
+            f"/api/models/{profile['id']}", json={"api_key": "sk-rotated"}, headers=CSRF
+        )
+    ).json()
+    assert replaced["has_credential"] is True
+    assert await _stored_key(admin_engine, crypto, workspace_id, profile["id"]) == "sk-rotated"
+
+    # Empty string removes it — and the credentials row goes with it.
+    removed = (
+        await client.put(f"/api/models/{profile['id']}", json={"api_key": ""}, headers=CSRF)
+    ).json()
+    assert removed["has_credential"] is False
+    async with admin_engine.begin() as conn:
+        count = (
+            await conn.execute(
+                text("SELECT count(*) FROM credentials WHERE workspace_id = :ws"),
+                {"ws": workspace_id},
+            )
+        ).scalar_one()
+    assert count == 0
+
+
+async def test_delete_profile_removes_credential(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    client, workspace_id = api
+    profile = await _create(client, "doomed", api_key="sk-doomed")
+    assert (await client.delete(f"/api/models/{profile['id']}", headers=CSRF)).status_code == 204
+    async with admin_engine.begin() as conn:
+        count = (
+            await conn.execute(
+                text("SELECT count(*) FROM credentials WHERE workspace_id = :ws"),
+                {"ws": workspace_id},
+            )
+        ).scalar_one()
+    assert count == 0
+
+
+async def test_responses_never_leak_key_material(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    secret = "sk-super-secret-value"
+    profile = await _create(client, "leaky?", api_key=secret)
+    for response in (
+        await client.get("/api/models"),
+        await client.put(f"/api/models/{profile['id']}", json={"name": "leaky?"}, headers=CSRF),
+    ):
+        assert secret not in response.text
+
+
+# -- price book -------------------------------------------------------------------
+
+
+async def test_pricing_seeded_and_editable(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    items = (await client.get("/api/models/pricing")).json()["items"]
+    assert items, "migration 0005 should have seeded the global price book"
+
+    target = items[0]
+    updated = (
+        await client.put(
+            f"/api/models/pricing/{target['id']}",
+            json={"input_per_1k": "1.25", "output_per_1k": "2.5"},
+            headers=CSRF,
+        )
+    ).json()
+    assert float(updated["input_per_1k"]) == 1.25
+    assert float(updated["output_per_1k"]) == 2.5
+
+    missing = await client.put(
+        f"/api/models/pricing/{uuid.uuid4()}",
+        json={"input_per_1k": "1", "output_per_1k": "1"},
+        headers=CSRF,
+    )
+    assert missing.status_code == 404
+
+
+# -- test connection ---------------------------------------------------------------
+
+
+async def test_fake_provider_short_circuits(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    profile = await _create(client, "fake dev", provider="fake", model="fake-model")
+    result = (await client.post(f"/api/models/{profile['id']}/test", headers=CSRF)).json()
+    assert result == {"ok": True, "message": "connected", "latency_ms": 0}
+
+
+# -- envelope crypto ---------------------------------------------------------------
+
+
+async def _fresh_workspace(admin_engine: AsyncEngine) -> str:
+    workspace_id = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :name, :slug)"),
+            {"id": workspace_id, "name": "crypto ws", "slug": f"ws-{uuid.uuid4().hex[:10]}"},
+        )
+    return workspace_id
+
+
+async def test_crypto_roundtrip_across_instances(
+    app_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """A blob sealed by one process opens in another sharing the root key —
+    the DEK lives in `workspace_keys`, not in process state."""
+    workspace_id = await _fresh_workspace(admin_engine)
+
+    async def _with_rls(crypto_call: Any) -> Any:
+        async with app_engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            return await crypto_call(conn)
+
+    writer = EnvelopeCrypto(ROOT_KEY)
+    blob = await _with_rls(lambda conn: writer.encrypt(conn, workspace_id, "round-trip"))
+    assert b"round-trip" not in bytes(blob)
+    assert bytes(blob)[0] == 0x01  # versioned layout
+
+    reader = EnvelopeCrypto(ROOT_KEY)
+    plain = await _with_rls(lambda conn: reader.decrypt(conn, workspace_id, blob))
+    assert plain == "round-trip"
+
+    with pytest.raises(InvalidTag):
+        await _with_rls(lambda conn: EnvelopeCrypto(b"\x08" * 32).decrypt(conn, workspace_id, blob))
+
+
+async def test_dek_race_converges(app_engine: AsyncEngine, admin_engine: AsyncEngine) -> None:
+    """Two writers hitting a fresh workspace concurrently may both insert a
+    DEK row — every reader settles on the earliest active row, so each
+    writer's blob decrypts under the other's instance."""
+    workspace_id = await _fresh_workspace(admin_engine)
+
+    async def _encrypt(crypto: EnvelopeCrypto, payload: str) -> bytes:
+        async with app_engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            return await crypto.encrypt(conn, workspace_id, payload)
+
+    left, right = EnvelopeCrypto(ROOT_KEY), EnvelopeCrypto(ROOT_KEY)
+    blob_left, blob_right = await asyncio.gather(_encrypt(left, "left"), _encrypt(right, "right"))
+
+    async with admin_engine.begin() as conn:
+        rows = (
+            await conn.execute(
+                text("SELECT count(*) FROM workspace_keys WHERE workspace_id = :ws"),
+                {"ws": workspace_id},
+            )
+        ).scalar_one()
+    assert rows == 1, "the advisory lock should serialize first-writers to one DEK row"
+
+    async with app_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        # Cross-decrypt: each instance opens the other's blob.
+        assert await left.decrypt(conn, workspace_id, blob_right) == "right"
+        assert await right.decrypt(conn, workspace_id, blob_left) == "left"
+        # And a cold instance agrees with both.
+        cold = EnvelopeCrypto(ROOT_KEY)
+        assert await cold.decrypt(conn, workspace_id, blob_left) == "left"
+        assert await cold.decrypt(conn, workspace_id, blob_right) == "right"
+
+
+async def test_multiple_active_deks_settle_on_earliest(
+    app_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """Defense in depth for historic double-inserts: with two active rows,
+    every instance deterministically uses the earliest one, so blobs sealed
+    by one instance open under any other."""
+    workspace_id = await _fresh_workspace(admin_engine)
+    seeder = EnvelopeCrypto(ROOT_KEY)
+
+    async def _with_rls(crypto_call: Any) -> Any:
+        async with app_engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            return await crypto_call(conn)
+
+    blob = await _with_rls(lambda conn: seeder.encrypt(conn, workspace_id, "settle"))
+    async with admin_engine.begin() as conn:  # a later stray active row
+        await conn.execute(
+            text(
+                "INSERT INTO workspace_keys (workspace_id, dek_wrapped, root_key_version,"
+                " created_at) VALUES (:ws, :dek, 1, now() + interval '1 hour')"
+            ),
+            {"ws": workspace_id, "dek": b"\x01" + b"\x00" * 44},
+        )
+    plain = await _with_rls(lambda conn: EnvelopeCrypto(ROOT_KEY).decrypt(conn, workspace_id, blob))
+    assert plain == "settle"

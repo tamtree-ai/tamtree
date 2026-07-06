@@ -81,16 +81,25 @@ class EnvelopeCrypto:
         dek = self._deks.get(workspace_id)
         if dek is not None:
             return dek
-        # "Earliest active row wins" keeps concurrent first-writes convergent:
-        # there is no unique constraint on workspace_id, so two racers may
-        # both insert — every reader (including each racer, which re-reads
-        # after inserting) deterministically settles on the same row.
+        # "Earliest active row wins" keeps every reader deterministic, and
+        # the advisory lock keeps first-writers convergent: two racing
+        # transactions cannot see each other's uncommitted insert, so
+        # without the lock each would seal under its own DEK and the
+        # loser's blobs would never decrypt again.
         select = text(
             "SELECT dek_wrapped FROM workspace_keys"
             " WHERE workspace_id = :ws AND active"
             " ORDER BY created_at, id LIMIT 1"
         )
         row = (await conn.execute(select, {"ws": workspace_id})).first()
+        if row is None:
+            await conn.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended('workspace_keys:' || :ws, 0))"),
+                {"ws": workspace_id},
+            )
+            # Fresh statement snapshot after the lock: a racer that held it
+            # has committed, and its row is visible now.
+            row = (await conn.execute(select, {"ws": workspace_id})).first()
         if row is None:
             await conn.execute(
                 text(

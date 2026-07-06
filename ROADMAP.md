@@ -115,9 +115,9 @@
 
 *Exit: a crew with tools + skills + persona streams in editor chat on an API model AND Ollama; HiL interrupt→resume works.*
 
-- [x] P4.1 Model layer: `model_profiles` + `model_pricing` (seeded) + LiteLLM Router built from DB; models UI (add key/local endpoint, test connection); thin wrapper `packages/ai/providers.py` incl. the `BaseChatModel` adapter over the Router (§5.1 — the harness's only model entry point) *(server tests for /api/models + crypto deferred by user decision — see 2026-07-07 session note)*
+- [x] P4.1 Model layer: `model_profiles` + `model_pricing` (seeded) + LiteLLM Router built from DB; models UI (add key/local endpoint, test connection); thin wrapper `packages/ai/providers.py` incl. the `BaseChatModel` adapter over the Router (§5.1 — the harness's only model entry point) *(deferred server tests for /api/models + crypto landed 2026-07-07 later session — see session note)*
   - Accept: FakeModel fixture (§13) lands here (drop-in behind the adapter); pricing math tokens→USD unit tests
-- [ ] P4.2 AI nodes: LLM Chat (streaming `TokenEvent`s), Embed, Classify/Extract (JSON-schema structured output, schema-validation retry ×1)
+- [x] P4.2 AI nodes: LLM Chat (streaming `TokenEvent`s), Embed, Classify/Extract (JSON-schema structured output, schema-validation retry ×1) *(built + component gates green; live dev-stack verify + design shots postponed per user instruction — see 2026-07-07 P4.2 session note)*
 - [ ] P4.3 `CrewWorkflow` + `run_crew_segment` → §6.4 + §5.1 adoption matrix (implement pseudocode **exactly**)
   - Build: deepagents harness composed in `packages/ai/harness.py` per §5.1 — todo-list middleware, filesystem middleware over a custom `ObjectStoreBackend`, summarization middleware (ContextBudgeter config), subagent middleware with crew members as **named** subagents (= `delegate_to_agent`), HiL middleware; tools via `ToolRuntime` shims with keys `run_id:turn:tool_call_id`; `PostgresSaver` `thread_id=conversation_id`; segment returns on final answer / interrupt / turn budget (`segment_max_turns` default 10)
   - Accept: FakeModel call-count test proves a retried segment resumes from the last checkpoint and does **not** re-invoke completed LLM calls; Continue-As-New at 40 turns (time-skipping); member delegation trace recorded in `run_steps`; import-linter proves nothing outside `packages/ai` imports `deepagents`/`langchain`
@@ -240,6 +240,52 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-07 (third session) — P4.1 deferred tests + P4.2 AI nodes landed;
+e2e verify postponed.** Three commits (`c4fdbe2`, `b157765`, `d0189f1`):
+① **Deferred P4.1 server tests** (`test_models_api.py`, 11 green,
+testcontainers, no worker needed — session-auth app over tamtree_app +
+EnvelopeCrypto): profile CRUD, 409 duplicate/rename, default-clearing,
+api_key absent=keep/''=remove/else=replace verified by decrypting straight
+from the DB, credential rows deleted with their profile, no key material in
+any response, price-book edit + 404, fake test short-circuit, crypto
+round-trip across instances, wrong-root-key InvalidTag. **Found and fixed a
+real DEK race**: two concurrent first-writers each inserted-and-cached
+their own DEK (uncommitted rows invisible to each other), so the loser's
+blobs could never decrypt — `EnvelopeCrypto._dek` now takes
+`pg_advisory_xact_lock('workspace_keys:'||ws)` on the miss path and
+re-selects after the lock; a defense-in-depth test pins "earliest active
+row wins" when two rows exist anyway. ② **P4.2 seams** —
+`ExecutionContext.model_profile(name|None)` (sdk Protocol + FakeExecutionContext),
+engine `ModelResolver` protocol + `RuntimeContext.models`,
+`run_agent_step` implemented as the run_node execute/persist path under its
+own activity identity (kind `ai_root` → role `agent` routing was already
+fixed in P1); `ctx.emit_event` now publishes **live** with the §6.10 split
+(TokenEvent → `publish_token` best-effort channel, everything else →
+lifecycle stream); server `PostgresModelResolver` (engine-role SELECT via
+0006 grants + envelope decrypt) wired into `build_runtime_context` — the
+worker shares TAMTREE_ROOT_KEY with the API. Engine test runs an ai_root
+node through a real time-skipping worker and asserts tokens ride only the
+token channel. ③ **P4.2 AI nodes** (`tamtree_ai/nodes.py`, first-party
+plugin via `tamtree.nodes` entry point + `tamtree-plugin.toml`, litellm
+Router only — providers.py/langchain stays out so pipeline workers don't
+drag the harness stack): `tamtree.llm_chat` (per-item §6.6, streams
+TokenEvents, usage in output json), `tamtree.embed` (Router `aembedding`;
+deterministic sha256 pseudo-embedding for provider `fake`, §13),
+`tamtree.classify`/`tamtree.extract` (structured output against a JSON
+schema — jsonschema dep + types-jsonschema — validation retry exactly ×1
+with the error fed back, then the step fails; WS4 `schema` row shape).
+**Product change:** fake profiles may script replies via a `mock_response`
+param (`setdefault`, was unconditional overwrite). 12 node tests incl.
+scripted-router retry counting. Gates run: ruff + format, mypy --strict
+(137 files), lint-imports (5 kept), pytest ai/engine/nodes/sdk (409) +
+full server suite (96). **Postponed per user instruction (do before
+P4.3):** full `make gates` (incl. frontend), `make kernel-smoke`, live
+dev-stack verify (worker boots with the resolver; run an llm_chat draft
+flow against the seeded FakeModel profile; tokens visible over SSE), P4.1
+leftovers (0006 via `tamtree db upgrade` on the dev stack, /models UI
+exercise, light/dark design shots). No editor/canvas UI for AI nodes was
+in scope here — they surface through the existing node registry.
 
 **2026-07-07 (later) — P4.1 remainder landed; checkbox ticked.** Four slices
 on top of the WIP commit: ① **AI-module tests** (35 green) — Router

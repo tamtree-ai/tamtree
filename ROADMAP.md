@@ -108,7 +108,7 @@
   - Accept: schedule fires in time-skipping env; disable stops firing; deleting the flow removes the Schedule
 - [x] P3.4 Partial execution + pinned data: pinned upstream outputs stored on the draft, injected as pre-completed `StepResult`s; "run from node X" in API + editor
 - [x] P3.5 Crash recovery: integration test kills the worker mid-pipeline → Temporal replays; completed activities not re-executed; side-effecting node with idempotency key fires exactly once
-- [ ] P3.9 P3 exit verified
+- [x] P3.9 P3 exit verified
 
 ## P4 — AI core (WS3, §6.4, §6.8, §6.9)
 
@@ -239,6 +239,20 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-06 (late night) — P3.9: phase P3 exit verified.** All three exit
+criteria checked live on the dev Compose stack, no code changes needed:
+① **webhook fires** — created/published/activated a webhook-trigger flow,
+`POST /webhook/p39-exit-check` with `respond: when_finished` returned the
+terminal output synchronously (inbound body under `body`, auth-free
+headers, set-node field applied); ② **cron fires** — a `* * * * *`
+schedule-trigger flow fired on the wall clock within the minute
+(`trigger_type='schedule'`, pinned to v1, run succeeded), and
+deactivate + flow-delete left `temporal schedule list` empty;
+③ **recovery test passes** — `test_crash_recovery.py` (P3.5) green in the
+suite. Full gates re-run: 449 py + 79 js, kernel-smoke PASS. Verification
+flows deleted afterwards. **Phase P3 (Triggers) is complete.** Next: P4.1
+(model layer: `model_profiles` + LiteLLM Router + models UI).
 
 **2026-07-06 (late night) — P3.5 landed: crash recovery integration test.**
 New `packages/engine/tests/test_crash_recovery.py` on

@@ -115,7 +115,7 @@
 
 *Exit: a crew with tools + skills + persona streams in editor chat on an API model AND Ollama; HiL interrupt→resume works.*
 
-- [ ] P4.1 Model layer: `model_profiles` + `model_pricing` (seeded) + LiteLLM Router built from DB; models UI (add key/local endpoint, test connection); thin wrapper `packages/ai/providers.py` incl. the `BaseChatModel` adapter over the Router (§5.1 — the harness's only model entry point)
+- [x] P4.1 Model layer: `model_profiles` + `model_pricing` (seeded) + LiteLLM Router built from DB; models UI (add key/local endpoint, test connection); thin wrapper `packages/ai/providers.py` incl. the `BaseChatModel` adapter over the Router (§5.1 — the harness's only model entry point) *(server tests for /api/models + crypto deferred by user decision — see 2026-07-07 session note)*
   - Accept: FakeModel fixture (§13) lands here (drop-in behind the adapter); pricing math tokens→USD unit tests
 - [ ] P4.2 AI nodes: LLM Chat (streaming `TokenEvent`s), Embed, Classify/Extract (JSON-schema structured output, schema-validation retry ×1)
 - [ ] P4.3 `CrewWorkflow` + `run_crew_segment` → §6.4 + §5.1 adoption matrix (implement pseudocode **exactly**)
@@ -240,6 +240,40 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-07 (later) — P4.1 remainder landed; checkbox ticked.** Four slices
+on top of the WIP commit: ① **AI-module tests** (35 green) — Router
+`model_list` construction (name routing, api_key strip/injection,
+base_url→api_base, fake `mock_response` wiring), adapter sync/async
+generate + stream round-trips via LiteLLM mock_response, OpenAI-shape
+tool-call/usage parsing, §13 FakeModel determinism contract; also fixed
+`test_connection` to return a failure result (not raise) when Router
+construction rejects an unknown provider. ② **Interim envelope crypto**
+(`tamtree_server/crypto.py`) — `resolve_root_key` (SEC-A3 shape: prod
+refuses missing/short TAMTREE_ROOT_KEY, dev auto-generates with a loud
+warning), `EnvelopeCrypto` AES-256-GCM over the per-workspace DEK in the
+existing `workspace_keys` table (0001), blob layout
+`0x01 || nonce || ct+tag`; migration **0006 is grants-only**
+(model_profiles/model_pricing writes → tamtree_app, workspace_keys SELECT →
+engine/ai) — P5.2 absorbs this, not replaces. ③ **`/api/models`**
+(`models_api.py`, session-auth, imports only `tamtree_ai.models` per
+Rule 3) — profile CRUD (409 on duplicate name since the Router routes by
+name; is_default clears others), pricing GET/PUT declared before `/{id}`,
+`POST /{id}/test` (fake short-circuits ok, others probe via the Router);
+API keys land encrypted in `credentials` and surface only as
+`has_credential`; PUT api_key semantics absent=keep / ''=remove / else
+replace; OpenAPI v1 snapshot regenerated (additive). ④ **ModelsPage**
+replacing the `/models` placeholder + `lib/models.ts` + 4 Vitest cases
+(list/badges/default toggle, empty state, test-connection latency, create
+payload). Component gates green throughout: ruff, mypy --strict,
+lint-imports (5 contracts), `pytest packages/ai` 35, server
+migration/RLS/api_v1 suites, pnpm lint/typecheck/test (81).
+**Deferred by user decision ("we can do it later"): server tests for
+/api/models + crypto.py** — the endpoints are exercised only via the
+OpenAPI snapshot test so far; write testcontainers-based tests in the
+test_studio.py pattern when picked up. Full `make gates` + kernel-smoke +
+live dev-stack verify (apply 0006, exercise /models, light/dark design
+shots) also still to run before P4.2.
 
 **2026-07-07 — P4.1 started (WIP, committed partial; user handover mid-task).**
 Landed so far, all quick gates green (ruff / mypy --strict / lint-imports /

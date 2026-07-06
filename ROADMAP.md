@@ -107,7 +107,7 @@
 - [x] P3.3 Cron triggers = Temporal **Schedules**: create/pause/delete tied to `triggers.temporal_schedule_id`; overlap policy = skip
   - Accept: schedule fires in time-skipping env; disable stops firing; deleting the flow removes the Schedule
 - [x] P3.4 Partial execution + pinned data: pinned upstream outputs stored on the draft, injected as pre-completed `StepResult`s; "run from node X" in API + editor
-- [ ] P3.5 Crash recovery: integration test kills the worker mid-pipeline → Temporal replays; completed activities not re-executed; side-effecting node with idempotency key fires exactly once
+- [x] P3.5 Crash recovery: integration test kills the worker mid-pipeline → Temporal replays; completed activities not re-executed; side-effecting node with idempotency key fires exactly once
 - [ ] P3.9 P3 exit verified
 
 ## P4 — AI core (WS3, §6.4, §6.8, §6.9)
@@ -239,6 +239,23 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-06 (late night) — P3.5 landed: crash recovery integration test.**
+New `packages/engine/tests/test_crash_recovery.py` on
+`WorkflowEnvironment.start_local()` (real dev server — the time-skipping
+test server does not model crash/redeliver): a 3-node pipeline where the
+middle node applies a side effect keyed `run_id:node_id` against a spy
+service, then hangs; the test cancels the live worker's `run()` task
+mid-activity (the dying worker's cancellation is surfaced as a retryable
+failure), starts a fresh worker, and the run completes from history.
+Asserts: run succeeded; the completed trigger activity executed exactly
+once (no re-execution on replay); the crashed activity executed twice
+(at-least-once); the service saw two attempts with the same idempotency
+key but applied the effect exactly once; items flowed through the
+recovered step to the end (output docs intact). Uses §6.6 `retry_on_fail`
+as the recovery vehicle — a crash-killed attempt is just a retryable
+failure to the RetryPolicy. No product code changed. 449 py tests, gates
+green. Next: P3.9 (P3 exit).
 
 **2026-07-06 (late night) — P3.4 landed: partial execution + pinned data.**
 Pins live where the schema always said (`FlowDefinition.pinned_data`,

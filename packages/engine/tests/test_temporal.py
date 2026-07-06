@@ -85,4 +85,4 @@ async def test_activity_resolves_extension_only_via_registry() -> None:
 
 
 def test_task_queue_constants_match_spec() -> None:
-    assert ALL_TASK_QUEUES == ("tq-default", "tq-heavy", "tq-io")
+    assert ALL_TASK_QUEUES == ("tq-default", "tq-crew", "tq-heavy", "tq-io")

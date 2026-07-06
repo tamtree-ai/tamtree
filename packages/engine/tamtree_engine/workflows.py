@@ -14,19 +14,26 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError, ApplicationError, WorkflowAlreadyStartedError
 
 with workflow.unsafe.imports_passed_through():
+    from tamtree_engine.activities.crew import CrewActivities
     from tamtree_engine.activities.pipeline import PipelineActivities
     from tamtree_engine.models import (
+        CrewRunInput,
+        CrewSegmentInput,
         FinalizeRunInput,
+        HumanMessage,
         NodeStepInput,
         PersistErrorOutputInput,
         PlanNode,
         RunInput,
         RunOutput,
         ScheduleFireInput,
+        SegmentResult,
         StepResult,
     )
 
-__all__ = ["PipelineWorkflow", "ScheduleFireWorkflow"]
+__all__ = ["CrewWorkflow", "PipelineWorkflow", "ScheduleFireWorkflow"]
+
+_CONTINUE_AS_NEW_TURNS = 40  # §6.4: Continue-As-New threshold (fixed)
 
 _HOUSEKEEPING_TIMEOUT = timedelta(seconds=30)
 _HOUSEKEEPING_RETRY = RetryPolicy(maximum_attempts=5)
@@ -166,3 +173,88 @@ class PipelineWorkflow:
             start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
             retry_policy=_HOUSEKEEPING_RETRY,
         )
+
+
+@workflow.defn
+class CrewWorkflow:
+    """§6.4 — the normative pseudocode, implemented exactly.
+
+    The workflow only meters segments and parks on human input; every turn
+    of the Think→Act→Observe loop runs inside `run_crew_segment` on the
+    deepagents harness (checkpoint-resume makes the 3x retry safe, §6.4.1).
+    Continue-As-New at 40 turns keeps history bounded regardless of
+    `max_iterations`.
+    """
+
+    def __init__(self) -> None:
+        self._inbox: list[HumanMessage] = []
+
+    @workflow.signal
+    def human_input(self, msg: HumanMessage) -> None:
+        self._inbox.append(msg)
+
+    async def _finalize(self, fin: FinalizeRunInput) -> RunOutput:
+        return await workflow.execute_activity_method(
+            PipelineActivities.finalize_run,
+            fin,
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+
+    @workflow.run
+    async def run(self, inp: CrewRunInput) -> RunOutput:
+        # finalize_run takes the plain §6.2 run coordinates.
+        run = RunInput(
+            run_id=inp.run_id,
+            flow_id=inp.flow_id,
+            flow_version=inp.flow_version,
+            workspace_id=inp.workspace_id,
+        )
+        crew = await workflow.execute_activity_method(
+            CrewActivities.load_crew,
+            inp,
+            start_to_close_timeout=timedelta(seconds=30),
+            retry_policy=RetryPolicy(maximum_attempts=5),
+        )
+        turns, resume = inp.start_turns, inp.resume_value  # set on Continue-As-New
+        while turns < crew.max_iterations:
+            try:
+                seg: SegmentResult = await workflow.execute_activity_method(
+                    CrewActivities.run_crew_segment,
+                    CrewSegmentInput(
+                        run=inp,
+                        thread_id=inp.conversation_id,
+                        resume_value=resume,
+                        turn_budget=min(
+                            crew.segment_max_turns,  # default 10
+                            crew.max_iterations - turns,
+                        ),
+                    ),
+                    start_to_close_timeout=timedelta(minutes=30),
+                    heartbeat_timeout=timedelta(seconds=90),
+                    retry_policy=RetryPolicy(maximum_attempts=3),  # safe: checkpoint-resume (§5.1)
+                )
+            except ActivityError as error:
+                await self._finalize(
+                    FinalizeRunInput(run=run, status="failed", error=_error_message(error))
+                )
+                raise
+            turns += seg.turns_used
+            resume = None
+            if seg.kind == "final_answer":
+                break
+            if seg.kind == "awaiting_human":
+                try:
+                    # Parked: zero compute until the signal or the timeout.
+                    await workflow.wait_condition(
+                        lambda: bool(self._inbox),
+                        timeout=timedelta(seconds=crew.human_input_timeout_s),
+                    )
+                    got = True
+                except TimeoutError:
+                    got = False
+                resume = self._inbox.pop(0).content if got else crew.timeout_default
+            # seg.kind == "turn_budget": loop continues with a fresh segment
+            if turns >= _CONTINUE_AS_NEW_TURNS:
+                workflow.continue_as_new(inp.next_segment(turns, resume))
+        return await self._finalize(FinalizeRunInput(run=run, status="succeeded"))

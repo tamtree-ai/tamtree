@@ -10,8 +10,12 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 __all__ = [
+    "CrewRunInput",
+    "CrewSegmentInput",
+    "CrewSpec",
     "EmitOutputInput",
     "FinalizeRunInput",
+    "HumanMessage",
     "NodeRole",
     "NodeStepInput",
     "OnError",
@@ -22,6 +26,8 @@ __all__ = [
     "RunOutput",
     "RunStatus",
     "ScheduleFireInput",
+    "SegmentKind",
+    "SegmentResult",
     "StepRecord",
     "StepResult",
     "TriggeredRun",
@@ -31,6 +37,7 @@ __all__ = [
 RunStatus = Literal["succeeded", "failed", "cancelled"]
 OnError = Literal["stop", "continue", "error_output"]
 NodeRole = Literal["standard", "agent", "crew", "wait"]
+SegmentKind = Literal["final_answer", "awaiting_human", "turn_budget"]
 
 
 class ScheduleFireInput(BaseModel):
@@ -59,6 +66,60 @@ class RunInput(BaseModel):
     flow_id: str
     flow_version: int
     workspace_id: str
+
+
+class CrewRunInput(RunInput):
+    """§6.4: `CrewWorkflow` start payload. `start_turns`/`resume_value` are
+    zero/None on the first run and carried across Continue-As-New so the
+    fresh workflow history picks the loop up mid-conversation."""
+
+    conversation_id: str
+    start_turns: int = 0
+    resume_value: str | None = None
+
+    def next_segment(self, turns: int, resume: str | None) -> "CrewRunInput":
+        """The Continue-As-New payload (§6.4): same run coordinates, the
+        turn count so far, and any human reply not yet consumed."""
+        return self.model_copy(update={"start_turns": turns, "resume_value": resume})
+
+
+class HumanMessage(BaseModel):
+    """§6.8: one `human_input` signal payload — the inbox entry a parked
+    `CrewWorkflow` resumes on."""
+
+    content: str
+
+
+class CrewSpec(BaseModel):
+    """`load_crew` result (§6.5): only the loop-control knobs the workflow
+    branches on. Everything the harness needs (instructions, members, tools,
+    model profile) stays activity-side — refs-not-payloads (§6.2)."""
+
+    max_iterations: int = 40
+    segment_max_turns: int = 10  # §6.4 default
+    human_input_timeout_s: float = 86_400.0  # 24 h park before timeout_default
+    timeout_default: str = "No human reply arrived in time; continue with your best judgment."
+
+
+class CrewSegmentInput(BaseModel):
+    """§6.4: one `run_crew_segment` activity invocation. `thread_id` is the
+    conversation id — the harness derives the tenant-scoped thread key
+    (`TenantCheckpointer.thread_key`, §10.3) from it plus the workspace."""
+
+    run: CrewRunInput
+    thread_id: str
+    resume_value: str | None = None
+    turn_budget: int
+
+
+class SegmentResult(BaseModel):
+    """§6.4: why the segment returned. `answer` is set for `final_answer`;
+    `prompt` carries the question/approval ask for `awaiting_human`."""
+
+    kind: SegmentKind
+    turns_used: int
+    answer: str | None = None
+    prompt: str | None = None
 
 
 class StepResult(BaseModel):

@@ -18,15 +18,17 @@ from tamtree_engine.stores import (
     ObjectStore,
     OutputDeliverer,
     RunStore,
+    SegmentRunner,
 )
 
 NAMESPACE_RUNS = "tamtree-runs"
 NAMESPACE_SYSTEM = "tamtree-system"
 
 TQ_DEFAULT = "tq-default"
+TQ_CREW = "tq-crew"  # crew segments — the default crew routing (§6.11)
 TQ_HEAVY = "tq-heavy"
 TQ_IO = "tq-io"
-ALL_TASK_QUEUES = (TQ_DEFAULT, TQ_HEAVY, TQ_IO)
+ALL_TASK_QUEUES = (TQ_DEFAULT, TQ_CREW, TQ_HEAVY, TQ_IO)
 
 
 class EngineSettings(BaseModel):
@@ -53,3 +55,4 @@ class RuntimeContext:
     runs: RunStore | None = None  # §6.2 lifecycle writer (worker = single writer)
     events: EventPublisher | None = None  # §6.10 lifecycle stream + token channel
     models: ModelResolver | None = None  # model-profile source for AI nodes (P4.2)
+    crew: SegmentRunner | None = None  # deepagents harness seam (P4.3, §6.4)

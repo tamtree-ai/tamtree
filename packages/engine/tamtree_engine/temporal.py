@@ -22,9 +22,9 @@ with workflow.unsafe.imports_passed_through():
     from temporalio.worker import Worker
     from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner, SandboxRestrictions
 
-    from tamtree_engine.activities import PipelineActivities
+    from tamtree_engine.activities import CrewActivities, PipelineActivities
     from tamtree_engine.runtime import RuntimeContext
-    from tamtree_engine.workflows import PipelineWorkflow, ScheduleFireWorkflow
+    from tamtree_engine.workflows import CrewWorkflow, PipelineWorkflow, ScheduleFireWorkflow
 
 # tamtree packages are deterministic from workflow code (the kernel does no
 # I/O at import time); without this the sandbox re-validates their whole
@@ -102,7 +102,7 @@ class HelloWorkflow:
         )
 
 
-WORKFLOWS: list[type] = [HelloWorkflow, PipelineWorkflow, ScheduleFireWorkflow]
+WORKFLOWS: list[type] = [CrewWorkflow, HelloWorkflow, PipelineWorkflow, ScheduleFireWorkflow]
 
 
 async def connect(address: str, namespace: str) -> Client:
@@ -117,6 +117,7 @@ def create_worker(client: Client, ctx: RuntimeContext, task_queue: str) -> Worke
     """One worker per task queue; activities share the boot-time context."""
     system = SystemActivities(ctx)
     pipeline = PipelineActivities(ctx)
+    crew = CrewActivities(ctx)
     return Worker(
         client,
         task_queue=task_queue,
@@ -130,6 +131,8 @@ def create_worker(client: Client, ctx: RuntimeContext, task_queue: str) -> Worke
             pipeline.persist_error_output,
             pipeline.emit_output,
             pipeline.finalize_run,
+            crew.load_crew,
+            crew.run_crew_segment,
         ],
         workflow_runner=_WORKFLOW_RUNNER,
     )

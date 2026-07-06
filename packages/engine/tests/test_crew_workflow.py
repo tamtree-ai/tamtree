@@ -1,0 +1,294 @@
+"""P4.3: `CrewWorkflow` implements the §6.4 pseudocode exactly — segments
+metered by `run_crew_segment`, human input via signal + parked
+`wait_condition`, `timeout_default` on park timeout, Continue-As-New at 40
+turns, and the delegation trace landing in `run_steps` through the
+activity. The harness itself is faked behind the `SegmentRunner` seam;
+its real implementation is exercised in `packages/ai`."""
+
+from collections.abc import AsyncIterator, Callable
+from typing import Any, ClassVar
+
+import pytest
+from tamtree_engine import (
+    TQ_DEFAULT,
+    CrewActivities,
+    CrewRunInput,
+    CrewWorkflow,
+    EngineSettings,
+    HumanMessage,
+    InMemoryFlowProvider,
+    InMemoryObjectStore,
+    RunOutput,
+    RuntimeContext,
+    StepRecord,
+    WorkspaceHeavyLimiter,
+)
+from tamtree_engine.lifecycle import RunLifecycleStatus
+from tamtree_engine.temporal import create_worker
+from tamtree_sdk import FlowDefinition, NodeManifest, PluginRegistry
+from tamtree_sdk.groups import GROUP_NODES
+from temporalio.client import Client
+from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.exceptions import ApplicationError
+from temporalio.testing import WorkflowEnvironment
+
+
+class AgentRootNode:
+    """Registry stand-in for the crew's Agent root node (kind ai_root)."""
+
+    manifest: ClassVar[NodeManifest] = NodeManifest.model_validate(
+        {
+            "name": "test.agent_root",
+            "display_name": "Agent",
+            "description": "crew root",
+            "category": "AI",
+            "kind": "ai_root",
+            "inputs": [],
+            "outputs": [{"name": "main"}],
+            "params": [],
+        }
+    )
+
+    async def execute(self, ctx: Any) -> dict[str, list[Any]]:
+        raise NotImplementedError("crew roots run through the harness, not execute()")
+
+
+def crew_flow(**params: Any) -> FlowDefinition:
+    return FlowDefinition.model_validate(
+        {
+            "flow_type": "crew",
+            "nodes": [
+                {"id": "lead", "type": "test.agent_root", "position": (0.0, 0.0), "params": params}
+            ],
+            "connections": [],
+            "nodes_in_order": ["lead"],
+        }
+    )
+
+
+class ScriptedRunner:
+    """SegmentRunner double: plays back segment results in order and records
+    every `CrewSegmentInput` dump it saw."""
+
+    def __init__(self, script: list[dict[str, Any]]) -> None:
+        self.script = list(script)
+        self.calls: list[dict[str, Any]] = []
+
+    async def run_segment(
+        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+    ) -> dict[str, Any]:
+        heartbeat()
+        self.calls.append(segment)
+        if not self.script:
+            raise AssertionError("segment script exhausted")
+        return dict(self.script.pop(0))
+
+
+class SpyRunStore:
+    def __init__(self) -> None:
+        self.steps: list[StepRecord] = []
+        self.transitions: list[tuple[str, RunLifecycleStatus]] = []
+
+    async def transition_run(
+        self,
+        workspace_id: str,
+        run_id: str,
+        status: RunLifecycleStatus,
+        *,
+        error: dict[str, str] | None = None,
+    ) -> None:
+        self.transitions.append((run_id, status))
+
+    async def record_step(self, record: StepRecord) -> None:
+        self.steps.append(record)
+
+    async def create_triggered_run(
+        self, workspace_id: str, flow_id: str, trigger_type: str, *, idempotency_key: str
+    ) -> None:
+        return None
+
+
+def _runtime(runner: ScriptedRunner, flow: FlowDefinition) -> tuple[RuntimeContext, SpyRunStore]:
+    registry = PluginRegistry()
+    root = AgentRootNode()
+    registry.register(GROUP_NODES, root.manifest.name, root, plugin="test-plugin")
+    runs = SpyRunStore()
+    ctx = RuntimeContext(
+        registry=registry,
+        settings=EngineSettings(),
+        object_store=InMemoryObjectStore(),
+        flows=InMemoryFlowProvider({("flow-crew", 1): flow}),
+        runs=runs,
+        crew=runner,
+    )
+    return ctx, runs
+
+
+RUN = CrewRunInput(
+    run_id="run-crew-1",
+    flow_id="flow-crew",
+    flow_version=1,
+    workspace_id="ws-1",
+    conversation_id="conv-1",
+)
+
+
+@pytest.fixture(scope="module")
+async def env() -> AsyncIterator[WorkflowEnvironment]:
+    environment = await WorkflowEnvironment.start_time_skipping(
+        data_converter=pydantic_data_converter
+    )
+    try:
+        yield environment
+    finally:
+        await environment.shutdown()
+
+
+@pytest.fixture
+def client(env: WorkflowEnvironment) -> Client:
+    return env.client
+
+
+async def _execute(client: Client, ctx: RuntimeContext, run: CrewRunInput) -> RunOutput:
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        return await client.execute_workflow(
+            CrewWorkflow.run,
+            run,
+            id=f"wf-{run.run_id}",
+            task_queue=TQ_DEFAULT,
+        )
+
+
+async def test_final_answer_finishes_the_run(client: Client) -> None:
+    runner = ScriptedRunner([{"kind": "final_answer", "turns_used": 3, "answer": "done"}])
+    ctx, runs = _runtime(runner, crew_flow())
+    output = await _execute(client, ctx, RUN)
+    assert output.status == "succeeded"
+    assert len(runner.calls) == 1
+    seg = runner.calls[0]
+    assert seg["thread_id"] == "conv-1"
+    assert seg["turn_budget"] == 10  # segment_max_turns default (§6.4)
+    assert seg["resume_value"] is None
+    assert ("run-crew-1", "succeeded") in runs.transitions
+
+
+async def test_turn_budget_rolls_into_a_fresh_segment(client: Client) -> None:
+    runner = ScriptedRunner(
+        [
+            {"kind": "turn_budget", "turns_used": 10},
+            {"kind": "final_answer", "turns_used": 2, "answer": "done"},
+        ]
+    )
+    ctx, _ = _runtime(runner, crew_flow(max_iterations=30))
+    output = await _execute(client, ctx, RUN.model_copy(update={"run_id": "run-crew-2"}))
+    assert output.status == "succeeded"
+    budgets = [seg["turn_budget"] for seg in runner.calls]
+    # min(segment_max_turns, max_iterations - turns): 10 then min(10, 20).
+    assert budgets == [10, 10]
+
+
+async def test_awaiting_human_resumes_on_signal(client: Client) -> None:
+    runner = ScriptedRunner(
+        [
+            {"kind": "awaiting_human", "turns_used": 2, "prompt": "Which region?"},
+            {"kind": "final_answer", "turns_used": 1, "answer": "done"},
+        ]
+    )
+    ctx, _ = _runtime(runner, crew_flow())
+    run = RUN.model_copy(update={"run_id": "run-crew-3"})
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        handle = await client.start_workflow(
+            CrewWorkflow.run, run, id="wf-run-crew-3", task_queue=TQ_DEFAULT
+        )
+        # Arrives in the inbox before (or while) the workflow parks — either
+        # way wait_condition sees it and resumes with the message content.
+        await handle.signal(CrewWorkflow.human_input, HumanMessage(content="eu-west"))
+        output = await handle.result()
+    assert output.status == "succeeded"
+    assert runner.calls[1]["resume_value"] == "eu-west"
+
+
+async def test_park_timeout_resumes_with_timeout_default(client: Client) -> None:
+    runner = ScriptedRunner(
+        [
+            {"kind": "awaiting_human", "turns_used": 2, "prompt": "Approve?"},
+            {"kind": "final_answer", "turns_used": 1, "answer": "done"},
+        ]
+    )
+    ctx, _ = _runtime(
+        runner, crew_flow(human_input_timeout_s=60.0, timeout_default="proceed without approval")
+    )
+    output = await _execute(client, ctx, RUN.model_copy(update={"run_id": "run-crew-4"}))
+    assert output.status == "succeeded"
+    assert runner.calls[1]["resume_value"] == "proceed without approval"
+
+
+async def test_continue_as_new_at_forty_turns(client: Client) -> None:
+    """§6.4: at 40 turns the workflow Continues-As-New carrying
+    (start_turns, resume) — the follow-on run's first segment sees them."""
+    runner = ScriptedRunner(
+        [
+            {"kind": "turn_budget", "turns_used": 10},
+            {"kind": "turn_budget", "turns_used": 10},
+            {"kind": "turn_budget", "turns_used": 10},
+            {"kind": "turn_budget", "turns_used": 10},  # turns == 40 -> CAN
+            {"kind": "final_answer", "turns_used": 1, "answer": "done"},
+        ]
+    )
+    ctx, _ = _runtime(runner, crew_flow(max_iterations=100))
+    output = await _execute(client, ctx, RUN.model_copy(update={"run_id": "run-crew-5"}))
+    assert output.status == "succeeded"
+    start_turns = [seg["run"]["start_turns"] for seg in runner.calls]
+    assert start_turns == [0, 0, 0, 0, 40]
+    # The follow-on run re-enters the loop where the old history left off.
+    assert runner.calls[4]["turn_budget"] == 10
+
+
+async def test_delegation_trace_lands_in_run_steps(client: Client) -> None:
+    runner = ScriptedRunner(
+        [
+            {
+                "kind": "final_answer",
+                "turns_used": 2,
+                "answer": "done",
+                "steps": [
+                    {
+                        "run_id": "run-crew-6",
+                        "workspace_id": "ws-1",
+                        "node_id": "delegate:1:researcher",
+                        "node_type": "crew.delegate",
+                        "step_index": 1,
+                        "status": "succeeded",
+                    }
+                ],
+            }
+        ]
+    )
+    ctx, runs = _runtime(runner, crew_flow())
+    output = await _execute(client, ctx, RUN.model_copy(update={"run_id": "run-crew-6"}))
+    assert output.status == "succeeded"
+    assert [step.node_id for step in runs.steps] == ["delegate:1:researcher"]
+    assert runs.steps[0].node_type == "crew.delegate"
+
+
+async def test_load_crew_reads_root_node_params() -> None:
+    runner = ScriptedRunner([])
+    ctx, _ = _runtime(
+        runner, crew_flow(max_iterations=25, segment_max_turns=5, timeout_default="carry on")
+    )
+    spec = await CrewActivities(ctx).load_crew(RUN)
+    assert (spec.max_iterations, spec.segment_max_turns) == (25, 5)
+    assert spec.timeout_default == "carry on"
+    assert spec.human_input_timeout_s == 86_400.0  # default kept
+
+
+def test_heavy_limiter_fails_fast_over_cap() -> None:
+    limiter = WorkspaceHeavyLimiter(cap=2)
+    limiter.acquire("ws-a")
+    limiter.acquire("ws-a")
+    with pytest.raises(ApplicationError) as excinfo:
+        limiter.acquire("ws-a")
+    assert excinfo.value.type == "WorkspaceBusyError"
+    limiter.acquire("ws-b")  # other workspaces unaffected (MS4)
+    limiter.release("ws-a")
+    limiter.acquire("ws-a")  # slot freed

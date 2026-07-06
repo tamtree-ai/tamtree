@@ -10,6 +10,7 @@ an S3-compatible store lands with WS8.
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -31,6 +32,7 @@ __all__ = [
     "ObjectStore",
     "OutputDeliverer",
     "RunStore",
+    "SegmentRunner",
     "draft_definition_key",
     "run_options_key",
     "step_output_key",
@@ -134,6 +136,21 @@ class ModelResolver(Protocol):
     async def resolve_profile(
         self, workspace_id: str, name: str | None = None
     ) -> dict[str, Any] | None: ...
+
+
+@runtime_checkable
+class SegmentRunner(Protocol):
+    """Where `run_crew_segment` runs the deepagents harness (§6.4/§5.1).
+    The implementation lives in `packages/ai` (§20.2 rule 3 keeps
+    deepagents/langchain out of the engine), so the seam speaks plain
+    dicts — a `CrewSegmentInput` dump in, a `SegmentResult`-shaped dict
+    (plus an optional `"steps"` list of `StepRecord`-shaped dicts for the
+    delegation trace) out. `heartbeat` is called once per superstep so the
+    activity's 90 s heartbeat window (§6.5) stays fed."""
+
+    async def run_segment(
+        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+    ) -> dict[str, Any]: ...
 
 
 @runtime_checkable

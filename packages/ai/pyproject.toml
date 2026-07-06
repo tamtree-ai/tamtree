@@ -4,7 +4,15 @@ version = "0.1.0.dev0"
 description = "Tamtree AI layer: LiteLLM adapter, agent harness, skills, personas, memory, RAG, MCP"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-dependencies = ["tamtree-sdk", "litellm", "langchain-core", "jsonschema>=4.23"]
+dependencies = [
+    "tamtree-sdk",
+    "litellm",
+    "langchain-core",
+    "jsonschema>=4.23",
+    "deepagents>=0.6.12",
+    "langgraph>=1.2.8",
+    "langgraph-checkpoint-postgres>=3.1.0",
+]
 
 [project.entry-points."tamtree.nodes"]
 ai = "tamtree_ai.nodes:AI_NODES"

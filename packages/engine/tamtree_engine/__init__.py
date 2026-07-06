@@ -1,6 +1,6 @@
 """Tamtree kernel: workflows, activities, graph model, expressions."""
 
-from tamtree_engine.activities import PipelineActivities
+from tamtree_engine.activities import CrewActivities, PipelineActivities, WorkspaceHeavyLimiter
 from tamtree_engine.expressions import (
     ExpressionError,
     ExpressionScope,
@@ -27,8 +27,12 @@ from tamtree_engine.lifecycle import (
 )
 from tamtree_engine.local import LocalRunResult, run_flow_locally
 from tamtree_engine.models import (
+    CrewRunInput,
+    CrewSegmentInput,
+    CrewSpec,
     EmitOutputInput,
     FinalizeRunInput,
+    HumanMessage,
     NodeStepInput,
     PersistErrorOutputInput,
     PlanEdge,
@@ -36,6 +40,8 @@ from tamtree_engine.models import (
     RunInput,
     RunOutput,
     ScheduleFireInput,
+    SegmentKind,
+    SegmentResult,
     StepRecord,
     StepResult,
     TriggeredRun,
@@ -45,6 +51,7 @@ from tamtree_engine.runtime import (
     ALL_TASK_QUEUES,
     NAMESPACE_RUNS,
     NAMESPACE_SYSTEM,
+    TQ_CREW,
     TQ_DEFAULT,
     TQ_HEAVY,
     TQ_IO,
@@ -61,12 +68,13 @@ from tamtree_engine.stores import (
     ObjectStore,
     OutputDeliverer,
     RunStore,
+    SegmentRunner,
     draft_definition_key,
     run_options_key,
     step_output_key,
     trigger_input_key,
 )
-from tamtree_engine.workflows import PipelineWorkflow, ScheduleFireWorkflow
+from tamtree_engine.workflows import CrewWorkflow, PipelineWorkflow, ScheduleFireWorkflow
 
 __version__ = "0.1.0.dev0"
 
@@ -76,9 +84,15 @@ __all__ = [
     "NAMESPACE_SYSTEM",
     "RUN_STATUSES",
     "TERMINAL_STATUSES",
+    "TQ_CREW",
     "TQ_DEFAULT",
     "TQ_HEAVY",
     "TQ_IO",
+    "CrewActivities",
+    "CrewRunInput",
+    "CrewSegmentInput",
+    "CrewSpec",
+    "CrewWorkflow",
     "EmitOutputInput",
     "EngineSettings",
     "EventPublisher",
@@ -89,6 +103,7 @@ __all__ = [
     "FinalizeRunInput",
     "FlowProvider",
     "FlowValidationError",
+    "HumanMessage",
     "IllegalRunTransition",
     "InMemoryFlowProvider",
     "InMemoryObjectStore",
@@ -109,12 +124,16 @@ __all__ = [
     "RuntimeContext",
     "ScheduleFireInput",
     "ScheduleFireWorkflow",
+    "SegmentKind",
+    "SegmentResult",
+    "SegmentRunner",
     "StepOutcome",
     "StepRecord",
     "StepResult",
     "TriggeredRun",
     "ValidationIssue",
     "WorkflowPlan",
+    "WorkspaceHeavyLimiter",
     "compute_execution_order",
     "data_edges",
     "draft_definition_key",

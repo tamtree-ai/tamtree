@@ -1,0 +1,113 @@
+"""P4.1 model layer (§WS3, §5): the LiteLLM Router built from `model_profiles`
+rows, plus the test-connection probe behind the models UI.
+
+This module deliberately imports **only** LiteLLM — no langchain — so the
+server can import it for the models API without dragging the harness stack
+into its import graph (§20.2 rule 3 forbids langchain outside `packages/ai`;
+the `BaseChatModel` adapter lives in `providers.py`).
+
+Profiles route by **name**: `router.acompletion(model=profile.name, …)`.
+The reserved provider ``fake`` (the §13/D15 dev profile seeded by
+`tamtree seed --dev`) is wired with a LiteLLM ``mock_response``, so it flows
+through the exact same Router path with no key and no network.
+"""
+
+import time
+from typing import Any
+
+from litellm.router import Router
+from pydantic import BaseModel, Field
+
+__all__ = [
+    "FAKE_PROVIDER",
+    "ModelProfile",
+    "TestConnectionResult",
+    "build_router",
+    "test_connection",
+]
+
+FAKE_PROVIDER = "fake"
+FAKE_RESPONSE = "FakeModel reply"
+
+# Profile params that are routing configuration, not sampling parameters.
+_BASE_URL_KEYS = ("base_url", "api_base")
+
+
+class ModelProfile(BaseModel):
+    """One `model_profiles` row as the model layer consumes it. The resolved
+    plaintext API key (if the profile has a credential) is injected by the
+    caller — this layer never touches the credential store."""
+
+    id: str
+    name: str
+    provider: str
+    model: str
+    params: dict[str, Any] = Field(default_factory=dict)
+    api_key: str | None = None
+    is_default: bool = False
+
+
+class TestConnectionResult(BaseModel):
+    ok: bool
+    message: str
+    latency_ms: int
+
+
+def _litellm_params(profile: ModelProfile) -> dict[str, Any]:
+    params = dict(profile.params)
+    api_base = None
+    for key in _BASE_URL_KEYS:
+        api_base = params.pop(key, api_base)
+    litellm_params: dict[str, Any] = {
+        "model": f"{profile.provider}/{profile.model}",
+        **params,
+    }
+    if api_base is not None:
+        litellm_params["api_base"] = api_base
+    if profile.api_key is not None:
+        litellm_params["api_key"] = api_key_str(profile.api_key)
+    if profile.provider == FAKE_PROVIDER:
+        # Same Router path, zero network: LiteLLM short-circuits the call.
+        litellm_params["model"] = f"openai/{profile.model}"
+        litellm_params["mock_response"] = FAKE_RESPONSE
+        litellm_params.setdefault("api_key", "fake-key")
+    return litellm_params
+
+
+def api_key_str(key: str) -> str:
+    return key.strip()
+
+
+def model_list(profiles: list[ModelProfile]) -> list[dict[str, Any]]:
+    """The LiteLLM Router `model_list` for a set of profiles (routed by
+    profile name, so two profiles may point at the same provider model with
+    different keys or params)."""
+    return [
+        {"model_name": profile.name, "litellm_params": _litellm_params(profile)}
+        for profile in profiles
+    ]
+
+
+def build_router(profiles: list[ModelProfile]) -> Router:
+    """The only place a Router is constructed (§5.1): routing, fallback and
+    cost tracking stay inside LiteLLM; everything above talks to profiles."""
+    return Router(model_list=model_list(profiles))
+
+
+async def test_connection(profile: ModelProfile) -> TestConnectionResult:
+    """The models-UI "Test connection" probe: one minimal completion through
+    a single-profile Router. Failures come back as a result, not an
+    exception — the UI shows the provider's message in plain language."""
+    router = build_router([profile])
+    started = time.monotonic()
+    try:
+        await router.acompletion(
+            model=profile.name,
+            messages=[{"role": "user", "content": "ping"}],
+            max_tokens=1,
+        )
+    except Exception as error:  # provider errors are the expected failure mode
+        latency_ms = int((time.monotonic() - started) * 1000)
+        return TestConnectionResult(ok=False, message=str(error), latency_ms=latency_ms)
+    latency_ms = int((time.monotonic() - started) * 1000)
+    return TestConnectionResult(ok=True, message="connected", latency_ms=latency_ms)

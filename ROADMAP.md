@@ -11,6 +11,7 @@
 > - Prohibitions (§19.4): no telemetry, no n8n code/packages, no copyleft deps, no payloads through Temporal history, no table without `workspace_id`+RLS (except `users`), no `packages/`→`ee/` imports, no core import of a concrete extension class (registry lookups only, §20), no secret material in template packages.
 > - **Checkpoint every few tasks**: after roughly 2–3 tasks (or sooner at a phase boundary / product-shaping decision), once gates are green and commits have landed, **stop and ask the user** — *proceed with the next batch, or stop and hand over?* On "stop": update Session notes, commit, push. Don't ask between every single task. (Full protocol in `CLAUDE.md`.)
 > - **To resume work** (human or AI): read this file → run the gates to confirm green → start the first unchecked task. Update **Session notes** (bottom) at every stopping point.
+> - Only use the latest checkpoint summary. Do not re-inject previous full task history or prior checkpoints.
 
 ## P0 — Scaffold & contracts
 
@@ -239,6 +240,38 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-07 — P4.1 started (WIP, committed partial; user handover mid-task).**
+Landed so far, all quick gates green (ruff / mypy --strict / lint-imports /
+`pytest packages/ai` / migration chain to head incl. 0005): migration
+`0005_model_pricing_seed` (idempotent global price book: anthropic
+claude-fable-5 / opus-4-8 / sonnet-5 / haiku-4-5, openai gpt-4o(-mini),
+ollama + fake at 0; editable, `ON CONFLICT DO NOTHING`); `packages/ai` deps
+**litellm 1.91.0 + langchain-core 1.4.8** (§5 version policy record);
+`tamtree_ai/models.py` — litellm-only Router layer (`ModelProfile`,
+`build_router` routed by profile name, `test_connection` probe; provider
+`fake` rides the same Router via LiteLLM `mock_response`, no key/network);
+`tamtree_ai/pricing.py` `step_cost_usd` (Decimal, quantized to
+numeric(12,6)) + 7 unit tests (the P4.1 accept line);
+`tamtree_ai/providers.py` — `TamtreeChatModel(BaseChatModel)` adapter over
+the Router (§5.1: convert_to_openai_messages in, tool-call/usage mapping
+out, sync+async generate/stream incl. tool-call chunks) + `get_chat_model`
+entry point; §13 `FakeModel` in `tamtree_ai/testing/fakes.py` (scripted
+responses, deterministic 4-chars/token counts, `.calls` recording,
+chunked streaming) re-exported at the normative `packages/ai/tests/fakes.py`.
+**Key layering decision:** import-linter Rule 3 forbids langchain even
+transitively from `tamtree_server`, so the server may import
+`tamtree_ai.models` (litellm only) but never `providers.py` — the models
+API must be built on `models.py`. **Still missing for P4.1** (do not tick
+the checkbox yet): adapter/FakeModel/router tests beyond pricing; server
+`/api/models` CRUD + test-connection endpoint + pricing GET/PUT (plan:
+interim envelope crypto `tamtree_server/crypto.py` — TAMTREE_ROOT_KEY →
+workspace_keys DEK, AES-256-GCM, the P5.2 pattern — to store added API keys
+in `credentials`, `has_credential` redaction in responses); frontend
+ModelsPage replacing the `/models` placeholder (add key / local endpoint /
+test connection / default toggle) + Vitest; `tamtree seed --dev` already
+creates FakeModel/Ollama profiles (P2.9) — no seed change needed; live
+verify + full gates + kernel-smoke.
 
 **2026-07-06 (late night) — P3.9: phase P3 exit verified.** All three exit
 criteria checked live on the dev Compose stack, no code changes needed:

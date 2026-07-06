@@ -15,6 +15,8 @@ import { FlowsPage } from './pages/FlowsPage';
 import { LoginPage } from './pages/LoginPage';
 import { Placeholder } from './pages/Placeholder';
 import { RegisterPage } from './pages/RegisterPage';
+import { RunDetailPage } from './pages/RunDetailPage';
+import { RunsPage } from './pages/RunsPage';
 
 export function App() {
   return (
@@ -27,14 +29,8 @@ export function App() {
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/flows" element={<FlowsPage />} />
           <Route path="/flows/:id/edit" element={<FlowEditorPage />} />
-          <Route
-            path="/runs"
-            element={<Placeholder title="Runs" lands="the executions list (P2.7)" />}
-          />
-          <Route
-            path="/runs/:id"
-            element={<Placeholder title="Run detail" lands="the run view (P2.7)" />}
-          />
+          <Route path="/runs" element={<RunsPage />} />
+          <Route path="/runs/:id" element={<RunDetailPage />} />
           <Route
             path="/agents"
             element={<Placeholder title="Agents" lands="the AI core (P4)" />}

@@ -12,6 +12,7 @@ import { newNodeInstance } from '../editor/convert';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { api } from '../lib/api';
 import { createFlow, listFlows } from '../lib/flows';
+import { relativeTime } from '../lib/format';
 
 const TRIGGER_TYPE = 'tamtree.manual_trigger';
 
@@ -25,14 +26,6 @@ export function starterDefinition(manifests: Map<string, NodeManifest>): FlowDef
     connections: [],
     nodes_in_order: nodes.map((node) => node.id),
   };
-}
-
-function relativeTime(iso: string): string {
-  const seconds = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
-  if (seconds < 60) return 'just now';
-  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
-  if (seconds < 86_400) return `${Math.floor(seconds / 3600)} h ago`;
-  return new Date(iso).toLocaleDateString();
 }
 
 export function FlowsPage() {

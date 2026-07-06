@@ -128,6 +128,14 @@ export function FlowEditorPage() {
         {progress?.error && (
           <span className="truncate text-[12.5px] text-critical-ink">{progress.error}</span>
         )}
+        {progress && progress.status !== 'running' && (
+          <Link
+            to={`/runs/${progress.runId}`}
+            className="text-[12.5px] font-medium text-brand-ink hover:underline"
+          >
+            View details
+          </Link>
+        )}
         <span className="ml-auto" />
         <Button variant="ghost" size="sm" onClick={() => save.mutate()} disabled={save.isPending}>
           {save.isPending ? 'Saving…' : 'Save'}

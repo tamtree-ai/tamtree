@@ -216,6 +216,9 @@ async def test_draft_test_run_executes_the_snapshot(api: httpx.AsyncClient) -> N
 
     finished = await _wait_terminal(api, run["id"])
     assert finished["status"] == "succeeded"
+    assert finished["flow_name"] == "draft flow"  # P2.7: run reads carry the flow name
+    assert finished["trigger_type"] == "api"
+    assert finished["step_count"] == 2
 
     steps = (await api.get(f"/api/runs/{run['id']}/steps")).json()["items"]
     assert [step["node_id"] for step in steps] == ["start", "greet"]
@@ -230,6 +233,70 @@ async def test_draft_test_run_executes_the_snapshot(api: httpx.AsyncClient) -> N
 async def test_test_run_on_unknown_flow_is_404(api: httpx.AsyncClient) -> None:
     response = await api.post(f"/api/flows/{uuid.uuid4()}/test-run", headers=CSRF)
     assert response.status_code == 404
+
+
+# -- executions list (P2.7) -------------------------------------------------------
+
+
+async def test_runs_list_newest_first_with_flow_filter(api: httpx.AsyncClient) -> None:
+    flow_a = await _create_flow(api, name="flow a")
+    flow_b = await _create_flow(api, name="flow b")
+    run_a = (await api.post(f"/api/flows/{flow_a['id']}/test-run", headers=CSRF)).json()
+    await asyncio.sleep(0.002)  # uuid7 orders by millisecond; keep the ids distinct
+    run_b = (await api.post(f"/api/flows/{flow_b['id']}/test-run", headers=CSRF)).json()
+
+    listed = (await api.get("/api/runs")).json()
+    assert [item["id"] for item in listed["items"]] == [run_b["id"], run_a["id"]]
+    by_id = {item["id"]: item for item in listed["items"]}
+    assert by_id[run_a["id"]]["flow_name"] == "flow a"
+    assert by_id[run_a["id"]]["trigger_type"] == "api"
+    assert by_id[run_a["id"]]["flow_version"] == 0  # §6.2: a draft test run
+
+    only_a = (await api.get(f"/api/runs?flow_id={flow_a['id']}")).json()
+    assert [item["id"] for item in only_a["items"]] == [run_a["id"]]
+    assert only_a["next_cursor"] is None
+
+
+async def test_runs_list_paginates_and_counts_steps(api: httpx.AsyncClient) -> None:
+    flow = await _create_flow(api)
+    first = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    await asyncio.sleep(0.002)  # uuid7 orders by millisecond; keep the ids distinct
+    second = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    await _wait_terminal(api, first["id"])
+    await _wait_terminal(api, second["id"])
+
+    page_one = (await api.get("/api/runs?limit=1")).json()
+    assert [item["id"] for item in page_one["items"]] == [second["id"]]
+    assert page_one["items"][0]["step_count"] == 2  # both steps recorded
+    assert page_one["next_cursor"] == second["id"]
+
+    page_two = (await api.get(f"/api/runs?limit=1&cursor={page_one['next_cursor']}")).json()
+    assert [item["id"] for item in page_two["items"]] == [first["id"]]
+
+
+async def test_runs_list_is_workspace_scoped(api: httpx.AsyncClient, stack: FastAPI) -> None:
+    flow = await _create_flow(api)
+    run = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    transport = httpx.ASGITransport(app=stack)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as other:
+        register = await other.post(
+            "/api/auth/register",
+            json={
+                "name": "Other",
+                "email": f"other-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert register.status_code == 201
+        listed = (await other.get("/api/runs")).json()
+        assert run["id"] not in [item["id"] for item in listed["items"]]
+        assert (await other.get(f"/api/runs/{run['id']}")).status_code == 404
+
+
+async def test_runs_list_rejects_bad_params(api: httpx.AsyncClient) -> None:
+    assert (await api.get("/api/runs?flow_id=not-a-uuid")).status_code == 422
+    assert (await api.get("/api/runs?cursor=not-a-uuid")).status_code == 422
 
 
 # -- SSE stream -------------------------------------------------------------------

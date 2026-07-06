@@ -1,6 +1,6 @@
-"""P2.6 studio flow surface (§11.2 `/api/flows…`, session auth): draft
+"""P2.6/P2.7 studio flow surface (§11.2 `/api/flows…`, session auth): draft
 persistence for the editor, draft test-runs, the run event stream as SSE,
-and per-node output reads for the output drawer.
+per-node output reads for the output drawer, and the executions list.
 
 Draft test-run (§6.2): the current `flows.draft_definition` is snapshotted
 into the object store under `draft_definition_key(ws, run_id)` — recorded on
@@ -20,6 +20,7 @@ each query also filters by `workspace_id` (belt and braces).
 import asyncio
 import contextlib
 import json
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -37,11 +38,13 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.v1 import (
+    DEFAULT_PAGE_LIMIT,
     ApiError,
     DepsDep,
     RunOut,
     StepOut,
     V1Deps,
+    _page_query,
     _run_out,
     _validate_definition,
 )
@@ -101,6 +104,20 @@ class StudioStepPage(BaseModel):
     items: list[StepOut]
 
 
+class StudioRunOut(RunOut):
+    """A run as the executions list sees it: `RunOut` plus the flow's name,
+    how the run started, and how many steps have been recorded so far."""
+
+    flow_name: str
+    trigger_type: str
+    step_count: int
+
+
+class StudioRunPage(BaseModel):
+    items: list[StudioRunOut]
+    next_cursor: str | None
+
+
 class NodeOutputOut(BaseModel):
     """One node's persisted output: §17.1 items grouped by output port."""
 
@@ -141,14 +158,27 @@ async def _fetch_flow(conn: AsyncConnection, workspace_id: str, flow_id: str) ->
     return row
 
 
+_STUDIO_RUN_SELECT = (
+    "SELECT r.id, r.flow_id, r.flow_version, r.status, r.error, r.trigger_type,"
+    " r.created_at, r.started_at, r.completed_at, f.name AS flow_name,"
+    " (SELECT count(*) FROM run_steps s WHERE s.run_id = r.id) AS step_count"
+    " FROM runs r JOIN flows f ON f.id = r.flow_id"
+)
+
+
+def _studio_run_out(row: Any) -> StudioRunOut:
+    return StudioRunOut(
+        **_run_out(row).model_dump(),
+        flow_name=row.flow_name,
+        trigger_type=row.trigger_type,
+        step_count=row.step_count,
+    )
+
+
 async def _fetch_run(conn: AsyncConnection, workspace_id: str, run_id: str) -> Any:
     row = (
         await conn.execute(
-            text(
-                "SELECT id, flow_id, flow_version, status, error, created_at,"
-                " started_at, completed_at FROM runs"
-                " WHERE id = :id AND workspace_id = :ws"
-            ),
+            text(f"{_STUDIO_RUN_SELECT} WHERE r.id = :id AND r.workspace_id = :ws"),
             {"id": run_id, "ws": workspace_id},
         )
     ).first()
@@ -243,7 +273,7 @@ async def delete_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Respons
 
 
 @studio_flows_router.post("/flows/{flow_id}/test-run", status_code=202)
-async def test_run(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> RunOut:
+async def test_run(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> StudioRunOut:
     """Run the draft as it stands (§6.2 editor test-run). Returns 202
     immediately — the editor follows progress on `GET /api/runs/{id}/stream`."""
     if deps.object_store is None:
@@ -289,17 +319,57 @@ async def test_run(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> RunOut:
 
     async with _tx(deps, ctx.workspace_id) as conn:
         row = await _fetch_run(conn, ctx.workspace_id, run_id)
-    return _run_out(row)
+    return _studio_run_out(row)
 
 
 # -- run progress ---------------------------------------------------------------
 
 
+@studio_flows_router.get("/runs")
+async def list_runs(
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    flow_id: str | None = None,
+    limit: int = DEFAULT_PAGE_LIMIT,
+    cursor: str | None = None,
+) -> StudioRunPage:
+    """The executions list (P2.7): the workspace's runs newest first (uuid7
+    run ids are time-ordered), optionally narrowed to one flow."""
+    limit, cursor = _page_query(limit, cursor)
+    if flow_id is not None:
+        try:
+            uuid.UUID(flow_id)
+        except ValueError as error:
+            raise ApiError(422, "validation_error", "invalid flow_id") from error
+    where = ["r.workspace_id = :ws"]
+    params: dict[str, Any] = {"ws": ctx.workspace_id, "limit": limit}
+    if flow_id is not None:
+        where.append("r.flow_id = :flow_id")
+        params["flow_id"] = flow_id
+    if cursor is not None:
+        where.append("r.id < :cursor")
+        params["cursor"] = cursor
+    async with _tx(deps, ctx.workspace_id) as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    f"{_STUDIO_RUN_SELECT} WHERE {' AND '.join(where)}"
+                    " ORDER BY r.id DESC LIMIT :limit"
+                ),
+                params,
+            )
+        ).all()
+    return StudioRunPage(
+        items=[_studio_run_out(row) for row in rows],
+        next_cursor=str(rows[-1].id) if len(rows) == limit else None,
+    )
+
+
 @studio_flows_router.get("/runs/{run_id}")
-async def get_run(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> RunOut:
+async def get_run(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> StudioRunOut:
     async with _tx(deps, ctx.workspace_id) as conn:
         row = await _fetch_run(conn, ctx.workspace_id, run_id)
-    return _run_out(row)
+    return _studio_run_out(row)
 
 
 @studio_flows_router.get("/runs/{run_id}/steps")

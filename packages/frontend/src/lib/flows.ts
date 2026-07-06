@@ -1,7 +1,7 @@
 /**
- * Studio flow/run API mirrors (P2.6): `/api/flows` draft persistence, the
- * draft test-run, and run progress reads. Field names match the server's
- * Pydantic models — the JSON is the contract.
+ * Studio flow/run API mirrors (P2.6/P2.7): `/api/flows` draft persistence,
+ * the draft test-run, run progress reads, and the executions list. Field
+ * names match the server's Pydantic models — the JSON is the contract.
  */
 
 import type { FlowDefinition } from '../editor/types';
@@ -38,6 +38,18 @@ export interface StepOut {
   error: Record<string, unknown> | null;
 }
 
+/** A run as the executions list sees it (server `StudioRunOut`). */
+export interface StudioRun extends RunOut {
+  flow_name: string;
+  trigger_type: string;
+  step_count: number;
+}
+
+export interface StudioRunPage {
+  items: StudioRun[];
+  next_cursor: string | null;
+}
+
 export interface NodeOutput {
   node_id: string;
   output_ref: string | null;
@@ -55,7 +67,20 @@ export const updateFlow = (id: string, body: { name?: string; definition?: FlowD
   api<StudioFlow>(`/api/flows/${id}`, { method: 'PUT', body });
 
 export const startTestRun = (flowId: string) =>
-  api<RunOut>(`/api/flows/${flowId}/test-run`, { method: 'POST' });
+  api<StudioRun>(`/api/flows/${flowId}/test-run`, { method: 'POST' });
+
+export const listRuns = (options: { flowId?: string; cursor?: string; limit?: number } = {}) => {
+  const params = new URLSearchParams();
+  if (options.flowId) params.set('flow_id', options.flowId);
+  if (options.cursor) params.set('cursor', options.cursor);
+  if (options.limit) params.set('limit', String(options.limit));
+  const query = params.toString();
+  return api<StudioRunPage>(`/api/runs${query ? `?${query}` : ''}`);
+};
+
+export const getRun = (id: string) => api<StudioRun>(`/api/runs/${id}`);
+
+export const getRunSteps = (id: string) => api<{ items: StepOut[] }>(`/api/runs/${id}/steps`);
 
 export const getNodeOutput = (runId: string, nodeId: string) =>
   api<NodeOutput>(`/api/runs/${runId}/nodes/${nodeId}/output`);

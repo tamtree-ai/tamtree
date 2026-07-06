@@ -1,0 +1,118 @@
+"""P2.9 acceptance: `tamtree seed --dev` — a second run creates no
+duplicates, login with the printed credentials shows the populated WS9
+gallery, and the verb exits non-zero under `TAMTREE_ENV=prod` before
+touching anything (SEC-A3 boot-refusal pattern)."""
+
+import io
+import uuid
+from collections.abc import AsyncIterator
+
+import httpx
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_sdk import PluginRegistry
+from tamtree_server.app import create_app
+from tamtree_server.auth import AuthDeps
+from tamtree_server.cli import main as cli_main
+from tamtree_server.seed import DEV_EMAIL, DEV_PASSWORD, default_examples_dir, seed_dev
+from tamtree_server.v1 import V1Deps
+
+CSRF = {"X-Tamtree-Client": "studio"}
+
+
+@pytest.fixture(scope="module")
+def registry() -> PluginRegistry:
+    reg = PluginRegistry()
+    reg.discover()
+    return reg
+
+
+async def _dev_rows(engine: AsyncEngine, workspace_id: str) -> tuple[int, int, int, int]:
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        users = (
+            await conn.execute(
+                text("SELECT count(*) FROM users WHERE email = :email"), {"email": DEV_EMAIL}
+            )
+        ).scalar_one()
+        memberships = (
+            await conn.execute(
+                text("SELECT count(*) FROM workspace_memberships WHERE workspace_id = :ws"),
+                {"ws": workspace_id},
+            )
+        ).scalar_one()
+        flows = (
+            await conn.execute(
+                text("SELECT count(*) FROM flows WHERE workspace_id = :ws"), {"ws": workspace_id}
+            )
+        ).scalar_one()
+        profiles = (
+            await conn.execute(
+                text("SELECT count(*) FROM model_profiles WHERE workspace_id = :ws"),
+                {"ws": workspace_id},
+            )
+        ).scalar_one()
+    return int(users), int(memberships), int(flows), int(profiles)
+
+
+async def test_seed_twice_creates_no_duplicates(
+    admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    # seed runs as the dev-compose DB owner (`tamtree`); admin mirrors that
+    corpus = len(list(default_examples_dir().glob("*.flow.json")))
+    assert corpus >= 5  # P1.9 golden corpus
+
+    first = await seed_dev(admin_engine, registry, ollama=True, out=io.StringIO())
+    second = await seed_dev(admin_engine, registry, ollama=True, out=io.StringIO())
+
+    assert second.workspace_id == first.workspace_id
+    assert second.user_id == first.user_id
+    assert first.flows_created + first.flows_existing == corpus
+    assert second.flows_created == 0
+    assert second.flows_existing == corpus
+    assert second.profiles_created == 0
+    assert second.profiles_existing == 2  # FakeModel + Ollama
+
+    users, memberships, flows, profiles = await _dev_rows(admin_engine, first.workspace_id)
+    assert (users, memberships, flows, profiles) == (1, 1, corpus, 2)
+
+
+@pytest.fixture
+async def api(
+    app_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> AsyncIterator[httpx.AsyncClient]:
+    app = create_app(
+        V1Deps(db=engine_role_engine, registry=registry, workspace_id=str(uuid.uuid4())),
+        auth=AuthDeps(db=app_engine, jwt_secret="seed-test-secret-0123456789abcdef"),
+    )
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        yield client
+
+
+async def test_printed_credentials_open_the_gallery(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    await seed_dev(admin_engine, registry, out=io.StringIO())
+
+    login = await api.post(
+        "/api/auth/login", json={"email": DEV_EMAIL, "password": DEV_PASSWORD}, headers=CSRF
+    )
+    assert login.status_code == 200, login.text
+    assert login.json()["workspace_name"] == "Tamtree Dev"
+
+    gallery = (await api.get("/api/flows")).json()
+    names = [flow["name"] for flow in gallery["items"]]
+    assert "Set fields with expressions" in names
+    assert len(names) >= 5
+    # seeded drafts are editable definitions, not empty shells
+    seeded = next(f for f in gallery["items"] if f["name"] == "Set fields with expressions")
+    assert seeded["definition"]["nodes_in_order"][0] == "start"
+
+
+def test_seed_refuses_prod(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TAMTREE_ENV", "prod")
+    assert cli_main(["seed", "--dev"]) != 0

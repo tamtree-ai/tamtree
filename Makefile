@@ -7,11 +7,12 @@ COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
 .PHONY: bootstrap infra infra-down dev gates test lint kernel-smoke journey clean
 
-bootstrap: ## deps + infra + migrations (grows `tamtree seed --dev` at P2.9)
+bootstrap: ## deps + infra + migrations + dev fixtures
 	uv sync --all-extras
 	pnpm install
 	$(MAKE) infra
 	uv run tamtree db upgrade
+	uv run tamtree seed --dev
 
 infra: ## start Postgres+pgvector, Redis, Temporal (+UI), MailPit
 	$(COMPOSE) up -d --wait postgres redis temporal temporal-ui mailpit

@@ -1,0 +1,244 @@
+"""`tamtree seed --dev` (P2.9, §18.2, D15): idempotent dev fixtures.
+
+Creates the dev workspace + user (credentials printed to stdout), a
+FakeModel model profile (§13) plus an optional local-Ollama profile, and
+installs the `examples/` corpus as editable drafts so the WS9 first-run
+gallery is populated on first login. The Playwright journey signs in with
+the same printed credentials — one fixture path, not two.
+
+Dev/test only: the CLI refuses under `TAMTREE_ENV=prod` before a single
+connection is opened (the SEC-A3 boot-refusal pattern). Idempotency keys:
+`users.email`, `workspaces.slug`, the membership PK, and `(workspace,
+name)` lookups for model profiles and flows — a second run converges with
+no duplicates and never resets what already exists.
+"""
+
+import json
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TextIO
+
+from argon2 import PasswordHasher
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from tamtree_sdk import FlowDefinition, PluginRegistry
+
+from tamtree_server.v1 import _validate_definition
+
+__all__ = ["DEV_EMAIL", "DEV_PASSWORD", "SeedSummary", "default_examples_dir", "seed_dev"]
+
+DEV_EMAIL = "dev@tamtree.local"
+DEV_PASSWORD = "tamtree dev sandbox"  # ≥ MIN_PASSWORD_CHARS; dev/test only
+DEV_USER_NAME = "Tamtree Dev"
+DEV_WORKSPACE_SLUG = "tamtree-dev"
+DEV_WORKSPACE_NAME = "Tamtree Dev"
+
+FAKEMODEL_PROFILE = "FakeModel (dev)"
+OLLAMA_PROFILE = "Ollama (local)"
+
+# Plain-language gallery titles for the golden-file corpus (fallback: the
+# file stem, de-hyphenated).
+FLOW_NAMES = {
+    "branching-if-merge": "Branching: If → Merge",
+    "error-continue": "Continue past a failing step",
+    "filter-noop": "Filter with a pass-through",
+    "kernel-smoke": "Kernel smoke (Set → Wait → Set)",
+    "set-expressions": "Set fields with expressions",
+    "switch-routing": "Route with Switch",
+}
+
+
+def default_examples_dir() -> Path:
+    """The from-source checkout's `examples/` (the product loop is
+    from-source by definition — D15)."""
+    return Path(__file__).resolve().parents[3] / "examples"
+
+
+@dataclass
+class SeedSummary:
+    workspace_id: str
+    user_id: str
+    flows_created: int
+    flows_existing: int
+    profiles_created: int
+    profiles_existing: int
+
+
+async def _ensure_user(conn: AsyncConnection) -> str:
+    # Hash outside the conflict path is wasted work on reruns, but keeps the
+    # statement single-round-trip; DO NOTHING never resets a changed password.
+    password_hash = PasswordHasher().hash(DEV_PASSWORD)
+    await conn.execute(
+        text(
+            "INSERT INTO users (email, password_hash, display_name)"
+            " VALUES (:email, :hash, :name) ON CONFLICT (email) DO NOTHING"
+        ),
+        {"email": DEV_EMAIL, "hash": password_hash, "name": DEV_USER_NAME},
+    )
+    row = (
+        await conn.execute(text("SELECT id FROM users WHERE email = :email"), {"email": DEV_EMAIL})
+    ).one()
+    return str(row.id)
+
+
+async def _ensure_workspace(conn: AsyncConnection) -> str:
+    await conn.execute(
+        text(
+            "INSERT INTO workspaces (name, slug) VALUES (:name, :slug)"
+            " ON CONFLICT (slug) DO NOTHING"
+        ),
+        {"name": DEV_WORKSPACE_NAME, "slug": DEV_WORKSPACE_SLUG},
+    )
+    row = (
+        await conn.execute(
+            text("SELECT id FROM workspaces WHERE slug = :slug"), {"slug": DEV_WORKSPACE_SLUG}
+        )
+    ).one()
+    return str(row.id)
+
+
+async def _ensure_profile(
+    conn: AsyncConnection,
+    workspace_id: str,
+    *,
+    name: str,
+    provider: str,
+    model: str,
+    params: dict[str, object],
+    is_default: bool,
+) -> bool:
+    """True when the profile was created on this run."""
+    exists = (
+        await conn.execute(
+            text("SELECT 1 FROM model_profiles WHERE workspace_id = :ws AND name = :name"),
+            {"ws": workspace_id, "name": name},
+        )
+    ).first()
+    if exists:
+        return False
+    await conn.execute(
+        text(
+            "INSERT INTO model_profiles (workspace_id, name, provider, model, params, is_default)"
+            " VALUES (:ws, :name, :provider, :model, CAST(:params AS jsonb), :is_default)"
+        ),
+        {
+            "ws": workspace_id,
+            "name": name,
+            "provider": provider,
+            "model": model,
+            "params": json.dumps(params),
+            "is_default": is_default,
+        },
+    )
+    return True
+
+
+async def seed_dev(
+    engine: AsyncEngine,
+    registry: PluginRegistry,
+    *,
+    examples_dir: Path | None = None,
+    ollama: bool = False,
+    out: TextIO = sys.stdout,
+) -> SeedSummary:
+    """Install the dev fixtures in one transaction and print the credentials."""
+    corpus_dir = examples_dir or default_examples_dir()
+    flow_files = sorted(corpus_dir.glob("*.flow.json"))
+    if not flow_files:
+        raise SystemExit(
+            f"no *.flow.json corpus found in {corpus_dir} — run from a source checkout"
+        )
+
+    flows_created = flows_existing = 0
+    profiles_created = profiles_existing = 0
+    async with engine.begin() as conn:
+        user_id = await _ensure_user(conn)
+        workspace_id = await _ensure_workspace(conn)
+        # RLS context for every workspace-scoped row below (memberships,
+        # model_profiles, flows) — same order the register handler uses.
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO workspace_memberships (workspace_id, user_id, role)"
+                " VALUES (:ws, :user, 'owner') ON CONFLICT DO NOTHING"
+            ),
+            {"ws": workspace_id, "user": user_id},
+        )
+
+        has_default = (
+            await conn.execute(
+                text("SELECT 1 FROM model_profiles WHERE workspace_id = :ws AND is_default"),
+                {"ws": workspace_id},
+            )
+        ).first()
+        created = await _ensure_profile(
+            conn,
+            workspace_id,
+            name=FAKEMODEL_PROFILE,
+            provider="fake",
+            model="fakemodel",
+            params={},
+            is_default=not has_default,
+        )
+        profiles_created += created
+        profiles_existing += not created
+        if ollama:
+            created = await _ensure_profile(
+                conn,
+                workspace_id,
+                name=OLLAMA_PROFILE,
+                provider="ollama",
+                model="llama3.2",
+                params={"base_url": "http://localhost:11434"},
+                is_default=False,
+            )
+            profiles_created += created
+            profiles_existing += not created
+
+        for path in flow_files:
+            stem = path.name.removesuffix(".flow.json")
+            name = FLOW_NAMES.get(stem, stem.replace("-", " ").capitalize())
+            definition = FlowDefinition.model_validate(json.loads(path.read_text()))
+            _validate_definition(definition, registry)
+            exists = (
+                await conn.execute(
+                    text("SELECT 1 FROM flows WHERE workspace_id = :ws AND name = :name"),
+                    {"ws": workspace_id, "name": name},
+                )
+            ).first()
+            if exists:
+                flows_existing += 1
+                continue
+            await conn.execute(
+                text(
+                    "INSERT INTO flows (workspace_id, name, flow_type, draft_definition)"
+                    " VALUES (:ws, :name, 'pipeline', CAST(:definition AS jsonb))"
+                ),
+                {
+                    "ws": workspace_id,
+                    "name": name,
+                    "definition": json.dumps(definition.model_dump(mode="json", by_alias=True)),
+                },
+            )
+            flows_created += 1
+
+    print(
+        f"seeded workspace '{DEV_WORKSPACE_NAME}' ({workspace_id}):"
+        f" {flows_created} flows created, {flows_existing} already present;"
+        f" {profiles_created} model profiles created, {profiles_existing} already present\n"
+        f"sign in at http://localhost:5173/login\n"
+        f"  email:    {DEV_EMAIL}\n"
+        f"  password: {DEV_PASSWORD}",
+        file=out,
+    )
+    return SeedSummary(
+        workspace_id=workspace_id,
+        user_id=user_id,
+        flows_created=flows_created,
+        flows_existing=flows_existing,
+        profiles_created=profiles_created,
+        profiles_existing=profiles_existing,
+    )

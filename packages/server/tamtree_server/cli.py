@@ -1,9 +1,8 @@
 """`tamtree` CLI (§18.2): `tamtree api [--reload]`, `tamtree db upgrade`,
 `tamtree worker [--queues ...] [--namespace ...]` (P1.3),
-`tamtree run <flow.json>` (P1.8).
+`tamtree run <flow.json>` (P1.8), `tamtree seed --dev [--ollama]` (P2.9).
 
-Webhook/orchestrator/batch service roles land with their features (§18.2);
-`seed --dev` at P2.9.
+Webhook/orchestrator/batch service roles land with their features (§18.2).
 """
 
 import argparse
@@ -111,6 +110,41 @@ def _run_flow_file(path: str) -> int:
     return asyncio.run(_execute())
 
 
+def _seed(ollama: bool) -> int:
+    """Dev fixtures (P2.9). The prod refusal runs before anything connects
+    (SEC-A3 boot-refusal pattern) — the acceptance is a non-zero exit."""
+    import asyncio
+    import sys
+
+    from tamtree_server.settings import Settings
+
+    settings = Settings()
+    if settings.env == "prod":
+        print(
+            "tamtree seed is dev/test only — refusing under TAMTREE_ENV=prod (SEC-A3)",
+            file=sys.stderr,
+        )
+        return 2
+
+    from tamtree_sdk import PluginRegistry
+
+    from tamtree_server.db import create_engine
+    from tamtree_server.seed import seed_dev
+
+    registry = PluginRegistry()
+    registry.discover()
+
+    async def _run() -> None:
+        engine = create_engine(settings.database_url)
+        try:
+            await seed_dev(engine, registry, ollama=ollama)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_run())
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="tamtree")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -135,6 +169,10 @@ def main(argv: list[str] | None = None) -> int:
     run = subparsers.add_parser("run", help="execute a flow definition file (P1.8)")
     run.add_argument("flow", help="path to a flow definition JSON file")
 
+    seed = subparsers.add_parser("seed", help="install idempotent dev fixtures (P2.9)")
+    seed.add_argument("--dev", action="store_true", required=True, help="confirm dev seeding")
+    seed.add_argument("--ollama", action="store_true", help="also add a local Ollama profile")
+
     args = parser.parse_args(argv)
     if args.command == "api":
         _run_api(args.host, args.port, args.reload)
@@ -144,6 +182,8 @@ def main(argv: list[str] | None = None) -> int:
         _run_worker([q.strip() for q in args.queues.split(",") if q.strip()], args.namespace)
     elif args.command == "run":
         return _run_flow_file(args.flow)
+    elif args.command == "seed":
+        return _seed(args.ollama)
     return 0
 
 

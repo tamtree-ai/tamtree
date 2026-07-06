@@ -2,29 +2,33 @@
  * P2.8 journey — the P2 exit criterion: build → run → inspect a flow
  * entirely in the browser (WS9 creation journey over the WS5 editor MVP).
  *
- * Register → new workflow (starter Manual Trigger) → add Set Fields from
- * the palette → drag-connect the ports → commit a JSON param → Test run
- * (SSE chip goes green) → View details → per-step timeline + output on
- * /runs/:id → the executions list shows the run.
+ * Sign in as the seeded dev user → new workflow (starter Manual Trigger) →
+ * add Set Fields from the palette → drag-connect the ports → commit a JSON
+ * param → Test run (SSE chip goes green) → View details → per-step
+ * timeline + output on /runs/:id → the executions list shows the run.
  *
- * Registration doubles as the fixture until `tamtree seed --dev` (P2.9)
- * provides one seeded path for dev and CI alike.
+ * The fixture is `tamtree seed --dev` (P2.9), run by `make bootstrap` — so
+ * dev, CI, and this suite share one seed path (credentials overridable via
+ * TAMTREE_E2E_EMAIL / TAMTREE_E2E_PASSWORD).
  */
 
 import { expect, test } from '@playwright/test';
 
+const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
+const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
+
 test('builds, runs, and inspects a flow in the browser', async ({ page }) => {
-  // -- a fresh user, straight through onboarding ------------------------------
-  await page.goto('/register');
-  await page.fill('#name', 'Journey Runner');
-  await page.fill('#email', `journey-${Date.now()}@example.com`);
-  await page.fill('#password', 'correct horse ok');
+  // -- the seeded dev user signs in --------------------------------------------
+  await page.goto('/login');
+  await page.fill('#email', EMAIL);
+  await page.fill('#password', PASSWORD);
   await page.click('button[type=submit]');
   await page.waitForURL('**/dashboard');
 
-  // -- build: New workflow opens the canvas with the starter trigger ----------
+  // -- build: the seeded gallery is there; New workflow opens the canvas ------
   await page.goto('/flows');
-  await page.getByRole('button', { name: /New workflow|Create your first workflow/ }).click();
+  await expect(page.getByText('Set fields with expressions')).toBeVisible();
+  await page.getByRole('button', { name: 'New workflow' }).click();
   await page.waitForURL('**/flows/*/edit');
   const triggerNode = page.locator('.react-flow__node', { hasText: 'Manual Trigger' });
   await expect(triggerNode).toBeVisible();

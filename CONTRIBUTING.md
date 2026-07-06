@@ -13,9 +13,16 @@
 ## The product loop
 
 ```sh
-make bootstrap   # uv sync + pnpm install + infra up + tamtree db upgrade
+make bootstrap   # uv sync + pnpm install + infra up + db upgrade + seed --dev
 make dev         # API with hot reload on :8000 + Vite dev server on :5173
 ```
+
+`make bootstrap` ends by printing the seeded dev credentials
+(`dev@tamtree.local`) — sign in with those and the example-flow gallery is
+already populated. Re-running it is safe: `tamtree seed --dev` is
+idempotent, and it refuses to run under `TAMTREE_ENV=prod`. The Playwright
+journey (`make journey`, with a worker running via `uv run tamtree worker`)
+signs in with the same seeded user.
 
 `make dev` runs everything from source: edit Python under `packages/` and
 uvicorn reloads; edit the frontend and Vite hot-reloads. The Vite dev server

@@ -38,6 +38,7 @@ from tamtree_sdk.ids import uuid7
 from temporalio.client import Client as TemporalClient
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
+from tamtree_server.crypto import EnvelopeCrypto
 from tamtree_server.events import TERMINAL_EVENTS, RedisRunEventStream
 
 __all__ = ["ApiError", "V1Deps", "router"]
@@ -76,6 +77,7 @@ class V1Deps:
     temporal: TemporalClient | None = None
     events: RedisRunEventStream | None = None
     object_store: ObjectStore | None = None  # draft-run snapshots + output reads (P2.6)
+    crypto: EnvelopeCrypto | None = None  # credential envelope crypto (P4.1, §7)
 
 
 def _deps(request: Request) -> V1Deps:

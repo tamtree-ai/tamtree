@@ -92,6 +92,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         except Exception as exc:  # Temporal may not be up yet in dev
             logger.warning("temporal unavailable at boot; /v1 runs will fail: %s", exc)
             temporal = None
+        from tamtree_server.crypto import EnvelopeCrypto, resolve_root_key
+
         app.state.v1 = V1Deps(
             db=engine,
             registry=registry,
@@ -99,6 +101,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             temporal=temporal,
             events=RedisRunEventStream(Redis.from_url(settings.redis_url)),
             object_store=build_object_store(settings.object_store_url),
+            crypto=EnvelopeCrypto(resolve_root_key(settings)),
         )
     yield
     await engine.dispose()

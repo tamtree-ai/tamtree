@@ -14,6 +14,7 @@ from tamtree_sdk import PluginRegistry
 from tamtree_engine.stores import (
     EventPublisher,
     FlowProvider,
+    ModelResolver,
     ObjectStore,
     OutputDeliverer,
     RunStore,
@@ -51,3 +52,4 @@ class RuntimeContext:
     deliverer: OutputDeliverer | None = None
     runs: RunStore | None = None  # §6.2 lifecycle writer (worker = single writer)
     events: EventPublisher | None = None  # §6.10 lifecycle stream + token channel
+    models: ModelResolver | None = None  # model-profile source for AI nodes (P4.2)

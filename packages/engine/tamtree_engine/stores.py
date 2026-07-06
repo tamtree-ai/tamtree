@@ -27,6 +27,7 @@ __all__ = [
     "FileObjectStore",
     "FlowProvider",
     "InMemoryObjectStore",
+    "ModelResolver",
     "ObjectStore",
     "OutputDeliverer",
     "RunStore",
@@ -120,6 +121,19 @@ class RunStore(Protocol):
         per `idempotency_key` (at-least-once activity retries must not start
         two runs for one fire)."""
         ...
+
+
+@runtime_checkable
+class ModelResolver(Protocol):
+    """Where AI nodes get their `model_profiles` row (P4.2, §5). Returns the
+    profile as a plain dict (id/name/provider/model/params/api_key/
+    is_default) with the credential already decrypted — the engine never
+    sees the AI layer's types (§20.2 rule 4). `name=None` means the
+    workspace default; None result means no such profile."""
+
+    async def resolve_profile(
+        self, workspace_id: str, name: str | None = None
+    ) -> dict[str, Any] | None: ...
 
 
 @runtime_checkable

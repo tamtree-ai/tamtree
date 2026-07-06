@@ -40,6 +40,12 @@ class ExecutionContext(Protocol):
 
     async def emit_event(self, event: "RunEvent") -> None: ...
 
+    async def model_profile(self, name: str | None = None) -> dict[str, Any]: ...
+
+    # One `model_profiles` row as a plain dict (id/name/provider/model/params/
+    # api_key/is_default), decrypted key included; None = workspace default.
+    # A dict (not a typed model) so the sdk stays free of the AI layer.
+
 
 @runtime_checkable
 class Node(Protocol):

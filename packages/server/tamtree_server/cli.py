@@ -47,9 +47,11 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_engine import ALL_TASK_QUEUES, EngineSettings, RuntimeContext
     from tamtree_sdk import PluginRegistry
 
+    from tamtree_server.crypto import EnvelopeCrypto, resolve_root_key
     from tamtree_server.db import create_engine
     from tamtree_server.events import RedisRunEventStream
     from tamtree_server.flowprovider import PostgresFlowProvider
+    from tamtree_server.modelresolver import PostgresModelResolver
     from tamtree_server.objectstore import build_object_store
     from tamtree_server.runstore import PostgresRunStore
     from tamtree_server.settings import Settings
@@ -73,6 +75,10 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         flows=PostgresFlowProvider(db_engine),
         runs=PostgresRunStore(db_engine),
         events=RedisRunEventStream(Redis.from_url(settings.redis_url)),
+        # Same root key as the API (§7): the worker decrypts model credentials
+        # sealed by /api/models. With an ephemeral dev key both processes must
+        # share TAMTREE_ROOT_KEY for stored keys to resolve.
+        models=PostgresModelResolver(db_engine, EnvelopeCrypto(resolve_root_key(settings))),
     )
 
 

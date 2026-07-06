@@ -7,6 +7,7 @@ deterministic per-(run, node) keys so retries stay idempotent.
 
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -17,6 +18,7 @@ from tamtree_sdk.events import (
     RunFailedEvent,
     StepCompleteEvent,
     StepStartEvent,
+    TokenEvent,
 )
 from tamtree_sdk.ids import uuid7
 from temporalio import activity
@@ -43,6 +45,7 @@ from tamtree_engine.models import (
 from tamtree_engine.runtime import TQ_DEFAULT, RuntimeContext
 from tamtree_engine.stores import (
     FlowProvider,
+    ModelResolver,
     ObjectStore,
     draft_definition_key,
     run_options_key,
@@ -140,8 +143,14 @@ class PipelineActivities:
             await self._ctx.runs.record_step(record)
 
     async def _publish(self, event: "RunEvent") -> None:
-        """Lifecycle events (§6.10); the publisher stamps the per-run `seq`."""
-        if self._ctx.events is not None:
+        """§6.10 delivery split: token deltas ride the best-effort channel,
+        every other event the replayable lifecycle stream (seq stamped by
+        the publisher)."""
+        if self._ctx.events is None:
+            return
+        if isinstance(event, TokenEvent):
+            await self._ctx.events.publish_token(event)
+        else:
             await self._ctx.events.publish(event)
 
     # -- §6.5 catalog -------------------------------------------------------
@@ -261,6 +270,19 @@ class PipelineActivities:
     @activity.defn
     async def run_node(self, inp: NodeStepInput) -> StepResult:
         """Execute one standard/declarative/code node (§6.5)."""
+        return await self._execute_step(inp)
+
+    @activity.defn
+    async def run_agent_step(self, inp: NodeStepInput) -> StepResult:
+        """One LLM node call (P4.2, §6.5): the same execute/persist path as
+        `run_node` — the AI node resolves its profile via `ctx.model_profile`
+        and streams `TokenEvent`s live through `ctx.emit_event` — kept as its
+        own activity so the §6.5 timeout/retry envelope and workflow
+        histories stay stable. Guardrail-in/out (P7.1) and WS3 prompt
+        assembly (P4.7) wrap this seam later."""
+        return await self._execute_step(inp)
+
+    async def _execute_step(self, inp: NodeStepInput) -> StepResult:
         activity.heartbeat()
         definition = await self._definition(inp.run)
         manifests = self._manifests()
@@ -289,6 +311,8 @@ class PipelineActivities:
             inputs=inputs,
             node_items=node_items,
             store=self._store(),
+            models=self._ctx.models,
+            publish=self._publish,
         )
         step_index = definition.nodes_in_order.index(inp.node_id)
         started = time.monotonic()
@@ -386,12 +410,6 @@ class PipelineActivities:
             "schedule",
             idempotency_key=f"sched:{activity.info().workflow_id}",
         )
-
-    @activity.defn
-    async def run_agent_step(self, inp: NodeStepInput) -> StepResult:
-        """One LLM node call — lands at P4 (WS3); the workflow routing to it
-        is fixed now so histories stay stable."""
-        raise ApplicationError("run_agent_step is not implemented until P4", non_retryable=True)
 
     @activity.defn
     async def persist_error_output(self, inp: PersistErrorOutputInput) -> StepResult:
@@ -549,6 +567,8 @@ class _NodeExecutionContext:
         inputs: dict[str, list[Item]],
         node_items: dict[str, list[Item]],
         store: ObjectStore,
+        models: ModelResolver | None = None,
+        publish: Callable[["RunEvent"], Awaitable[None]] | None = None,
     ) -> None:
         self.run_id = run.run_id
         self.node_id = node.id
@@ -560,6 +580,8 @@ class _NodeExecutionContext:
         self._inputs = inputs
         self._node_items = node_items
         self._store = store
+        self._models = models
+        self._publish = publish
         self._http: httpx.AsyncClient | None = None
 
     def input_items(self, port: str = "main") -> list[Item]:
@@ -619,4 +641,18 @@ class _NodeExecutionContext:
         return data
 
     async def emit_event(self, event: "RunEvent") -> None:
-        self.events.append(event)  # the §6.10 publisher lands at P1.6
+        """Live fan-out (P4.2): token deltas and node events reach the §6.10
+        publisher while the step is still running — that is what makes chat
+        streaming stream. The buffer stays for tests and post-hoc reads."""
+        self.events.append(event)
+        if self._publish is not None:
+            await self._publish(event)
+
+    async def model_profile(self, name: str | None = None) -> dict[str, Any]:
+        if self._models is None:
+            raise NotImplementedError("worker booted without a model resolver")
+        profile = await self._models.resolve_profile(self.workspace_id, name)
+        if profile is None:
+            what = f"model profile {name!r}" if name else "a default model profile"
+            raise KeyError(f"workspace has no {what}")
+        return profile

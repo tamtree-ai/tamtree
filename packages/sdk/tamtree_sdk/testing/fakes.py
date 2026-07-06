@@ -21,6 +21,7 @@ class FakeExecutionContext:
         inputs: dict[str, list[Item]] | None = None,
         params: dict[str, Any] | None = None,
         credentials: dict[str, dict[str, str]] | None = None,
+        model_profiles: dict[str, dict[str, Any]] | None = None,
     ) -> None:
         self.run_id = run_id
         self.node_id = node_id
@@ -30,6 +31,7 @@ class FakeExecutionContext:
         self._inputs = inputs if inputs is not None else {"main": []}
         self._params = params or {}
         self._credentials = credentials or {}
+        self._model_profiles = model_profiles or {}
         self._binaries: dict[str, bytes] = {}
         self._http: httpx.AsyncClient | None = None
 
@@ -66,6 +68,17 @@ class FakeExecutionContext:
 
     async def emit_event(self, event: RunEvent) -> None:
         self.events.append(event)
+
+    async def model_profile(self, name: str | None = None) -> dict[str, Any]:
+        if name is not None:
+            profile = self._model_profiles.get(name)
+            if profile is None:
+                raise KeyError(f"no model profile named {name!r}")
+            return dict(profile)
+        for profile in self._model_profiles.values():
+            if profile.get("is_default"):
+                return dict(profile)
+        raise KeyError("no default model profile configured")
 
 
 class FakeIngestContext:

@@ -156,6 +156,10 @@ class WorkflowPlan(BaseModel):
     task_queue: str
     nodes: list[PlanNode]  # already in stored execution order
     edges: list[PlanEdge]  # data edges (main/error ports) only
+    # Pinned upstream outputs injected as pre-completed StepResults (P3.4):
+    # their output docs are persisted by `load_execution_plan`, the workflow
+    # seeds `results` from them, and the nodes themselves never execute.
+    precompleted: list[StepResult] = Field(default_factory=list)
 
     def should_run(self, node_id: str, results: Mapping[str, StepResult]) -> bool:
         """A node runs when any incoming data edge's source emitted items on

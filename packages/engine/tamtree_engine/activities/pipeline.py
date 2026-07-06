@@ -23,7 +23,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from tamtree_engine.expressions import ExpressionScope, resolve
-from tamtree_engine.graph import ExecutionPlan, data_edges
+from tamtree_engine.graph import ExecutionPlan, data_edges, partial_run_nodes
 from tamtree_engine.models import (
     EmitOutputInput,
     FinalizeRunInput,
@@ -45,6 +45,7 @@ from tamtree_engine.stores import (
     FlowProvider,
     ObjectStore,
     draft_definition_key,
+    run_options_key,
     step_output_key,
     trigger_input_key,
 )
@@ -83,13 +84,13 @@ def _wait_seconds(node: NodeInstance) -> float:
 
 
 def _step_complete_event(
-    inp: NodeStepInput, status: str, duration_ms: int, *, output_ref: str | None
+    run_id: str, step_id: str, status: str, duration_ms: int, *, output_ref: str | None
 ) -> StepCompleteEvent:
     return StepCompleteEvent(
-        run_id=inp.run.run_id,
+        run_id=run_id,
         seq=0,  # stamped by the publisher (§6.10)
         ts=datetime.now(UTC),
-        step_id=inp.node_id,
+        step_id=step_id,
         status=status,
         duration_ms=duration_ms,
         output_ref=output_ref,
@@ -145,12 +146,89 @@ class PipelineActivities:
 
     # -- §6.5 catalog -------------------------------------------------------
 
+    async def _start_node_id(self, run: RunInput) -> str | None:
+        """Partial-execution start node (P3.4), from the run's options doc.
+        Only draft runs carry one — triggers always run the whole flow."""
+        if run.flow_version != 0:
+            return None
+        doc = await self._store().get_json(run_options_key(run.workspace_id, run.run_id))
+        start = doc.get("start_node_id") if isinstance(doc, dict) else None
+        return start if isinstance(start, str) else None
+
+    async def _precomplete_pinned(
+        self, run: RunInput, definition: FlowDefinition, node: NodeInstance
+    ) -> StepResult:
+        """Persist one node's pinned items as its output doc and hand back the
+        pre-completed StepResult (P3.4): downstream input loading and `$node()`
+        reads find the doc exactly as if the node had run."""
+        items = definition.pinned_data[node.id]
+        ref = step_output_key(run.workspace_id, run.run_id, node.id)
+        await self._store().put_json(
+            ref, {"main": [item.model_dump(mode="json", by_alias=True) for item in items]}
+        )
+        await self._record_step(
+            StepRecord(
+                run_id=run.run_id,
+                workspace_id=run.workspace_id,
+                node_id=node.id,
+                node_type=node.type,
+                step_index=definition.nodes_in_order.index(node.id),
+                status="succeeded",
+                output_ref=ref,
+                duration_ms=0,
+            )
+        )
+        await self._publish(
+            _step_complete_event(run.run_id, node.id, "succeeded", 0, output_ref=ref)
+        )
+        return StepResult(
+            step_id=node.id,
+            status="succeeded",
+            output_ref=ref,
+            items_count=len(items),
+            emitted_ports=["main"] if items else [],
+        )
+
     @activity.defn
     async def load_execution_plan(self, run: RunInput) -> WorkflowPlan:
-        """Load + validate the flow snapshot, compute the plan (§6.5)."""
+        """Load + validate the flow snapshot, compute the plan (§6.5).
+
+        P3.4: pinned nodes never execute — their draft-stored outputs are
+        persisted here and returned as pre-completed StepResults. A run with
+        a start node (partial execution) narrows the plan to that node and
+        its downstream; every boundary source must be pinned. The explicit
+        start node always executes, pin or not — that is what was asked for.
+        """
         definition = await self._definition(run)
         manifests = self._manifests()
         plan = ExecutionPlan(definition, manifests)  # validates per §17.10
+        start_node_id = await self._start_node_id(run)
+        included = {node.id for node in definition.nodes}
+        if start_node_id is not None:
+            if start_node_id not in included:
+                raise ApplicationError(
+                    f"start node {start_node_id!r} is not in the flow", non_retryable=True
+                )
+            included, boundary = partial_run_nodes(definition, manifests, start_node_id)
+            unpinned = sorted(
+                node_id for node_id in boundary if not definition.pinned_data.get(node_id)
+            )
+            if unpinned:
+                raise ApplicationError(
+                    f"cannot run from {start_node_id!r}: upstream steps {unpinned} have no"
+                    " pinned output",
+                    non_retryable=True,
+                )
+            included = included | boundary
+
+        def _is_pinned(node: NodeInstance) -> bool:
+            return node.id != start_node_id and bool(definition.pinned_data.get(node.id))
+
+        precompleted = [
+            await self._precomplete_pinned(run, definition, node)
+            for node in plan.nodes_in_order
+            if node.id in included and _is_pinned(node)
+        ]
         nodes = [
             PlanNode(
                 id=node.id,
@@ -163,6 +241,7 @@ class PipelineActivities:
                 on_error=node.settings.on_error,
             )
             for node in plan.nodes_in_order
+            if node.id in included and not _is_pinned(node)
         ]
         edges = [
             PlanEdge(
@@ -175,7 +254,9 @@ class PipelineActivities:
         ]
         if self._ctx.runs is not None:  # queued -> running; a retry is a no-op
             await self._ctx.runs.transition_run(run.workspace_id, run.run_id, "running")
-        return WorkflowPlan(task_queue=TQ_DEFAULT, nodes=nodes, edges=edges)
+        return WorkflowPlan(
+            task_queue=TQ_DEFAULT, nodes=nodes, edges=edges, precompleted=precompleted
+        )
 
     @activity.defn
     async def run_node(self, inp: NodeStepInput) -> StepResult:
@@ -248,7 +329,11 @@ class PipelineActivities:
                     error={"code": type(error).__name__, "message": str(error)},
                 )
             )
-            await self._publish(_step_complete_event(inp, "failed", duration_ms, output_ref=None))
+            await self._publish(
+                _step_complete_event(
+                    inp.run.run_id, inp.node_id, "failed", duration_ms, output_ref=None
+                )
+            )
             raise
         finally:
             await exec_ctx.aclose()
@@ -274,7 +359,11 @@ class PipelineActivities:
                 duration_ms=duration_ms,
             )
         )
-        await self._publish(_step_complete_event(inp, "succeeded", duration_ms, output_ref=ref))
+        await self._publish(
+            _step_complete_event(
+                inp.run.run_id, inp.node_id, "succeeded", duration_ms, output_ref=ref
+            )
+        )
         return StepResult(
             step_id=inp.node_id,
             status="succeeded",
@@ -411,13 +500,18 @@ class PipelineActivities:
         incoming: dict[str, list[Item]] = {}
 
         async def source_items(from_node: str, from_port: str) -> list[Item]:
+            items = await self._load_output_items(run, from_node, from_port)
+            if items is not None:
+                return items
             if nodes[from_node].type in WAIT_NODE_TYPES:
+                # Wait nodes write no output doc (unless pinned, above):
+                # resolve transitively to the Wait's own upstream.
                 passed: list[Item] = []
                 for edge in edges:
                     if edge.to_node == from_node:
                         passed.extend(await source_items(edge.from_node, edge.from_port))
                 return passed
-            return await self._load_output_items(run, from_node, from_port) or []
+            return []
 
         for edge in edges:
             if edge.to_node != node_id:

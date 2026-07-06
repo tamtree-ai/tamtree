@@ -24,6 +24,7 @@ from tamtree_sdk import ExecutionContext, FlowDefinition, Item, NodeManifest, Pl
 from tamtree_sdk.groups import GROUP_NODES
 from temporalio.client import Client, WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.exceptions import ActivityError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer
 
@@ -415,3 +416,75 @@ async def test_finalize_run_returns_terminal_output() -> None:
         )
     )
     assert output == RunOutput(run_id="run-fin", status="failed", failed_node_id="n1", error="boom")
+
+
+# -- pinned data + partial execution (P3.4) -----------------------------------
+
+
+def _pin(json_: dict[str, Any]) -> list[Item]:
+    return [Item.model_validate({"json": json_})]
+
+
+async def _start_draft_run(
+    store: InMemoryObjectStore,
+    definition: FlowDefinition,
+    run_id: str,
+    start_node_id: str,
+) -> RunInput:
+    """Stage what the studio API persists for a run-from-node draft run."""
+    from tamtree_engine import draft_definition_key, run_options_key
+
+    await store.put_json(
+        draft_definition_key("ws-1", run_id),
+        definition.model_dump(mode="json", by_alias=True),
+    )
+    await store.put_json(run_options_key("ws-1", run_id), {"start_node_id": start_node_id})
+    return RunInput(run_id=run_id, flow_id="flow-1", flow_version=0, workspace_id="ws-1")
+
+
+async def test_pinned_node_is_precompleted_not_executed(client: Client) -> None:
+    definition = LINEAR_FLOW.model_copy(update={"pinned_data": {"emit": _pin({"value": "Pinned"})}})
+    ctx, store = _runtime(definition)
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        result = await client.execute_workflow(
+            PipelineWorkflow.run,
+            _run_input("run-pinned"),
+            id="wf-run-pinned",
+            task_queue=TQ_DEFAULT,
+        )
+    assert result == RunOutput(run_id="run-pinned", status="succeeded")
+    # The output doc is the pin — had the node executed it would say "Ada".
+    doc = await store.get_json(step_output_key("ws-1", "run-pinned", "emit"))
+    assert doc == {"main": [{"json": {"value": "Pinned"}, "binary": None}]}
+    captured = CaptureNode.received["capture"]
+    assert [item.json_ for item in captured] == [{"text": "Hello Pinned (Pinned)"}]
+
+
+async def test_partial_run_injects_pins_and_skips_upstream(client: Client) -> None:
+    definition = LINEAR_FLOW.model_copy(
+        update={"pinned_data": {"template": _pin({"text": "From pin"})}}
+    )
+    ctx, store = _runtime(definition)
+    run = await _start_draft_run(store, definition, "run-partial", "capture")
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        result = await client.execute_workflow(
+            PipelineWorkflow.run, run, id="wf-run-partial", task_queue=TQ_DEFAULT
+        )
+    assert result.status == "succeeded"
+    assert [item.json_ for item in CaptureNode.received["capture"]] == [{"text": "From pin"}]
+    # Nothing upstream of the start node executed.
+    assert await store.get_json(step_output_key("ws-1", "run-partial", "emit")) is None
+
+
+async def test_partial_run_requires_pinned_boundary(client: Client) -> None:
+    ctx, store = _runtime(LINEAR_FLOW)
+    run = await _start_draft_run(store, LINEAR_FLOW, "run-nopin", "capture")
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        with pytest.raises(WorkflowFailureError) as excinfo:
+            await client.execute_workflow(
+                PipelineWorkflow.run, run, id="wf-run-nopin", task_queue=TQ_DEFAULT
+            )
+    cause = excinfo.value.cause  # ActivityError wrapping the ApplicationError
+    assert isinstance(cause, ActivityError)
+    assert "pinned" in str(cause.cause).lower()
+    assert CaptureNode.received == {}

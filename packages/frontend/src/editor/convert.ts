@@ -12,6 +12,7 @@ import type {
   FlowDefinition,
   NodeInstance,
   NodeManifest,
+  PinnedData,
   RunStatus,
 } from './types';
 import { DEFAULT_NODE_SETTINGS } from './types';
@@ -20,6 +21,8 @@ export interface TamtreeNodeData {
   instance: NodeInstance;
   manifest: NodeManifest | undefined;
   runStatus: RunStatus;
+  /** This step's output is pinned (P3.4): test runs reuse the pinned items. */
+  pinned?: boolean;
   [key: string]: unknown;
 }
 
@@ -38,7 +41,12 @@ export function flowToGraph(
     id: instance.id,
     type: 'tamtree',
     position: { x: instance.position[0], y: instance.position[1] },
-    data: { instance, manifest: manifests.get(instance.type), runStatus: 'idle' },
+    data: {
+      instance,
+      manifest: manifests.get(instance.type),
+      runStatus: 'idle',
+      pinned: Boolean(definition.pinned_data?.[instance.id]?.length),
+    },
   }));
   const edges: Edge[] = definition.connections.map((connection) => ({
     id: edgeId(connection),
@@ -120,7 +128,13 @@ export function graphToFlow(
   nodes: CanvasNode[],
   edges: Edge[],
   previous: FlowDefinition,
+  pinnedData?: PinnedData,
 ): FlowDefinition {
+  const nodeIds = new Set(nodes.map((node) => node.id));
+  // Pins survive graph edits but never outlive their node (P3.4).
+  const pins = Object.entries(pinnedData ?? previous.pinned_data ?? {}).filter(
+    ([nodeId, items]) => nodeIds.has(nodeId) && items.length > 0,
+  );
   return {
     api_version: 'tamtree.dev/v1',
     flow_type: previous.flow_type,
@@ -130,6 +144,7 @@ export function graphToFlow(
     })),
     connections: graphToConnections(edges),
     nodes_in_order: computeNodesInOrder(nodes, edges, previous.nodes_in_order),
+    ...(pins.length > 0 ? { pinned_data: Object.fromEntries(pins) } : {}),
   };
 }
 

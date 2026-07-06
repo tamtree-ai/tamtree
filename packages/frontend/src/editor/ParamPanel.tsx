@@ -299,9 +299,19 @@ export interface ParamPanelProps {
   /** Display names of steps feeding the selected node (for expression hints). */
   upstreamNames: string[];
   onChange: (name: string, value: unknown) => void;
+  /** Partial execution (P3.4): run the flow from this step only. */
+  onRunFrom?: () => void;
+  runFromDisabled?: boolean;
 }
 
-export function ParamPanel({ instance, manifest, upstreamNames, onChange }: ParamPanelProps) {
+export function ParamPanel({
+  instance,
+  manifest,
+  upstreamNames,
+  onChange,
+  onRunFrom,
+  runFromDisabled,
+}: ParamPanelProps) {
   if (!instance || !manifest) {
     return (
       <aside className="flex h-full w-full items-center justify-center border-l border-hairline bg-surface p-6 text-center text-[13px] text-ink-3">
@@ -330,6 +340,17 @@ export function ParamPanel({ instance, manifest, upstreamNames, onChange }: Para
           <div className="truncate text-[14px] font-[650] text-ink">{manifest.display_name}</div>
           <div className="truncate font-mono text-[11px] text-ink-3">{instance.id}</div>
         </div>
+        {onRunFrom && (
+          <button
+            type="button"
+            onClick={onRunFrom}
+            disabled={runFromDisabled}
+            title="Run only this step and everything after it — earlier steps must have pinned outputs"
+            className="ml-auto shrink-0 rounded-[8px] border border-hairline-2 px-2.5 py-1 text-[12px] font-semibold text-ink-2 hover:bg-surface-2 disabled:opacity-50"
+          >
+            ▶ Run from here
+          </button>
+        )}
       </header>
 
       <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">

@@ -262,6 +262,8 @@ async def _insert_version(
     version: int,
     definition: FlowDefinition,
 ) -> str:
+    # Pinned data never reaches a published version (§17.10 — draft only).
+    definition = definition.model_copy(update={"pinned_data": {}})
     version_id = str(uuid7())
     await conn.execute(
         text(

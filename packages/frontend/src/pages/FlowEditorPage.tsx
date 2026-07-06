@@ -120,10 +120,10 @@ export function FlowEditorPage() {
   }, []);
 
   const run = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (startNodeId?: string) => {
       // Test the draft as it stands: persist the canvas state first (§6.2).
       if (draft.current) await updateFlow(id, { definition: draft.current });
-      return startTestRun(id);
+      return startTestRun(id, startNodeId);
     },
     onSuccess: (started) => follow(started.id),
   });
@@ -157,6 +157,11 @@ export function FlowEditorPage() {
         {progress?.error && (
           <span className="truncate text-[12.5px] text-critical-ink">{progress.error}</span>
         )}
+        {run.isError && (
+          <span className="truncate text-[12.5px] text-critical-ink">
+            {run.error instanceof Error ? run.error.message : 'Couldn’t start the run.'}
+          </span>
+        )}
         {progress && progress.status !== 'running' && (
           <Link
             to={`/runs/${progress.runId}`}
@@ -177,7 +182,11 @@ export function FlowEditorPage() {
         <Button variant="ghost" size="sm" onClick={() => save.mutate()} disabled={save.isPending}>
           {save.isPending ? 'Saving…' : 'Save'}
         </Button>
-        <Button size="sm" onClick={() => run.mutate()} disabled={run.isPending || running}>
+        <Button
+          size="sm"
+          onClick={() => run.mutate(undefined)}
+          disabled={run.isPending || running}
+        >
           ▶ Test run
         </Button>
       </div>
@@ -187,6 +196,8 @@ export function FlowEditorPage() {
           manifests={manifests}
           onDefinitionChange={onDefinitionChange}
           run={progress}
+          onRunFrom={(nodeId) => run.mutate(nodeId)}
+          runPending={run.isPending || running}
         />
       </div>
     </div>

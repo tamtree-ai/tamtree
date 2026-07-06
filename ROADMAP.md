@@ -106,7 +106,7 @@
   - Accept: round-trip tests both modes; unknown path → 404 envelope
 - [x] P3.3 Cron triggers = Temporal **Schedules**: create/pause/delete tied to `triggers.temporal_schedule_id`; overlap policy = skip
   - Accept: schedule fires in time-skipping env; disable stops firing; deleting the flow removes the Schedule
-- [ ] P3.4 Partial execution + pinned data: pinned upstream outputs stored on the draft, injected as pre-completed `StepResult`s; "run from node X" in API + editor
+- [x] P3.4 Partial execution + pinned data: pinned upstream outputs stored on the draft, injected as pre-completed `StepResult`s; "run from node X" in API + editor
 - [ ] P3.5 Crash recovery: integration test kills the worker mid-pipeline → Temporal replays; completed activities not re-executed; side-effecting node with idempotency key fires exactly once
 - [ ] P3.9 P3 exit verified
 
@@ -239,6 +239,44 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-06 (late night) — P3.4 landed: partial execution + pinned data.**
+Pins live where the schema always said (`FlowDefinition.pinned_data`,
+draft-only): the editor PUTs them with the draft, publish (`/api` **and**
+`/v1`'s `_insert_version`) strips them per §17.10, and `validate_flow` now
+rejects pins that reference nodes not in the flow. Engine:
+`load_execution_plan` pre-completes every pinned node — persists the pinned
+items as the node's ordinary output doc under `step_output_key`, records a
+`run_steps` row (`succeeded`, `duration_ms=0`) + `step_complete` event, and
+returns them in the new `WorkflowPlan.precompleted` field (defaults to `[]`
+— recorded histories replay unchanged); `PipelineWorkflow` seeds `results`
+from it, so downstream input loading and `$node()` just work. "Run from
+node X": studio `POST …/test-run` grew an optional body
+(`{"start_node_id"}`) → the API writes `run_options_key(ws, run_id)`
+(`…/runs/{run_id}/options.json`, the trigger.json pattern) and the plan
+narrows to X + its downstream via the new pure helper
+`graph.partial_run_nodes` (BFS over data edges; returns the included set +
+boundary sources). Every boundary source must be pinned — 422 at the API
+(plain-language message listing the unpinned steps) and a non-retryable
+ApplicationError as the engine backstop; the explicit start node always
+executes, pinned or not. Wait-node inputs now check the output doc before
+transitive pass-through, so a pinned Wait behaves. Editor: 📌 Pin/Unpin
+output button in the OutputDrawer (pins the `main` items of the selected
+step's last run), pinned badge on the node card, "▶ Run from here" in the
+inspector header (surfaces the 422 in the top bar), pins survive graph
+edits but drop with their node (`graphToFlow` filters; `pinned_data`
+omitted when empty so round-trips stay identical). Tests: +3 pipeline
+(pinned node not executed; partial run injects pins and skips upstream;
+unpinned boundary fails), +2 graph, +5 studio (publish strips pins;
+run-from-node succeeds on pinned upstream / 422 unpinned / 422 unknown
+node), +5 frontend (convert pins round-trip/filter/omit, drawer pin/unpin)
+— 448 py + 79 js, gates green, kernel-smoke PASS. `/v1` OpenAPI snapshot
+regenerated (additive: `StudioTestRunIn`). Live-verified on the dev
+Compose stack: API round-trip (422 → pin → run-from-greet succeeded with
+the pinned item flowing through, publish strips pins in
+`flow_versions.definition`) and the editor UI in light+dark headless
+Chrome (badge + Run from here; clicking it reached "Run succeeded").
+Next: P3.5 (crash recovery integration test).
 
 **2026-07-06 (late night) — P3.3 landed: cron triggers as Temporal
 Schedules.** New `tamtree.schedule_trigger` node (params `cron` required +

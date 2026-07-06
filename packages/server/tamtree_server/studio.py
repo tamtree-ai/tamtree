@@ -39,8 +39,15 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
-from tamtree_engine import TERMINAL_STATUSES, PipelineWorkflow, RunInput, draft_definition_key
-from tamtree_sdk import FlowDefinition, WorkspaceContext
+from tamtree_engine import (
+    TERMINAL_STATUSES,
+    PipelineWorkflow,
+    RunInput,
+    draft_definition_key,
+    partial_run_nodes,
+    run_options_key,
+)
+from tamtree_sdk import FlowDefinition, PluginRegistry, WorkspaceContext
 from tamtree_sdk.ids import uuid7
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
@@ -90,6 +97,13 @@ class StudioFlowCreate(BaseModel):
 class StudioFlowUpdate(BaseModel):
     name: str | None = None
     definition: FlowDefinition | None = None
+
+
+class StudioTestRunIn(BaseModel):
+    """Optional test-run body (P3.4): run from this node instead of the whole
+    flow — everything upstream must be covered by pinned outputs."""
+
+    start_node_id: str | None = None
 
 
 class StudioFlowOut(BaseModel):
@@ -325,6 +339,9 @@ async def publish_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Studio
             raise ApiError(409, "conflict", f"flow {flow_id} has no draft definition")
         definition = FlowDefinition.model_validate(draft)
         _validate_definition(definition, deps.registry)
+        # Pinned data is a draft-only authoring aid — stripped on publish
+        # (§17.10), so triggered runs always execute every node for real.
+        definition = definition.model_copy(update={"pinned_data": {}})
 
         # Serialize concurrent publishes of the same flow (UNIQUE(flow_id, version)).
         await conn.execute(text("SELECT id FROM flows WHERE id = :id FOR UPDATE"), {"id": flow_id})
@@ -415,10 +432,34 @@ async def deactivate_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Stu
 # -- draft test-run ------------------------------------------------------------
 
 
+def _check_partial_run(
+    definition: FlowDefinition, registry: PluginRegistry, start_node_id: str
+) -> None:
+    """Run-from-node preflight (P3.4): the start node must exist, and every
+    upstream step feeding the partial subgraph must have pinned output —
+    those steps will not execute, so their data can only come from pins."""
+    if all(node.id != start_node_id for node in definition.nodes):
+        raise ApiError(422, "validation_error", f"step {start_node_id!r} is not in this workflow")
+    manifests = {name: impl.manifest for name, impl in registry.nodes().items()}
+    _, boundary = partial_run_nodes(definition, manifests, start_node_id)
+    unpinned = sorted(node_id for node_id in boundary if not definition.pinned_data.get(node_id))
+    if unpinned:
+        raise ApiError(
+            422,
+            "validation_error",
+            "pin the output of every step feeding this one before running from here",
+            detail=[f"step {node_id!r} has no pinned output" for node_id in unpinned],
+        )
+
+
 @studio_flows_router.post("/flows/{flow_id}/test-run", status_code=202)
-async def test_run(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> StudioRunOut:
+async def test_run(
+    flow_id: str, ctx: WorkspaceDep, deps: DepsDep, body: StudioTestRunIn | None = None
+) -> StudioRunOut:
     """Run the draft as it stands (§6.2 editor test-run). Returns 202
-    immediately — the editor follows progress on `GET /api/runs/{id}/stream`."""
+    immediately — the editor follows progress on `GET /api/runs/{id}/stream`.
+    With `start_node_id` (P3.4) only that node and its downstream execute;
+    pinned upstream outputs are injected as pre-completed steps."""
     if deps.object_store is None:
         raise ApiError(500, "internal", "object store is unavailable")
     if deps.temporal is None:
@@ -431,12 +472,19 @@ async def test_run(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> StudioRunO
         raise ApiError(409, "conflict", f"flow {flow_id} has no draft definition")
     definition = FlowDefinition.model_validate(draft)
     _validate_definition(definition, deps.registry)
+    start_node_id = body.start_node_id if body is not None else None
+    if start_node_id is not None:
+        _check_partial_run(definition, deps.registry, start_node_id)
 
     run_id = str(uuid7())
     snapshot_key = draft_definition_key(ctx.workspace_id, run_id)
     await deps.object_store.put_json(
         snapshot_key, definition.model_dump(mode="json", by_alias=True)
     )
+    if start_node_id is not None:
+        await deps.object_store.put_json(
+            run_options_key(ctx.workspace_id, run_id), {"start_node_id": start_node_id}
+        )
     async with _tx(deps, ctx.workspace_id) as conn:
         await conn.execute(
             text(

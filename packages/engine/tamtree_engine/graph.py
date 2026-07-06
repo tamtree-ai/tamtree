@@ -22,6 +22,7 @@ __all__ = [
     "ValidationIssue",
     "compute_execution_order",
     "data_edges",
+    "partial_run_nodes",
     "validate_flow",
 ]
 
@@ -164,6 +165,34 @@ def data_edges(
     ]
 
 
+def partial_run_nodes(
+    definition: FlowDefinition,
+    manifests: Mapping[str, NodeManifest],
+    start_node_id: str,
+) -> tuple[set[str], set[str]]:
+    """ "Run from node X" (P3.4, WS1 partial execution): the set of nodes that
+    execute — X and everything downstream over data edges — plus the boundary
+    sources: outside nodes with a data edge into that set, whose outputs must
+    come from pinned data because they will not run."""
+    edges = data_edges(definition, manifests)
+    outgoing: dict[str, list[str]] = {}
+    for edge in edges:
+        outgoing.setdefault(edge.from_node, []).append(edge.to_node)
+    included = {start_node_id}
+    frontier = [start_node_id]
+    while frontier:
+        for successor in outgoing.get(frontier.pop(), []):
+            if successor not in included:
+                included.add(successor)
+                frontier.append(successor)
+    boundary = {
+        edge.from_node
+        for edge in edges
+        if edge.to_node in included and edge.from_node not in included
+    }
+    return included, boundary
+
+
 def compute_execution_order(
     definition: FlowDefinition, manifests: Mapping[str, NodeManifest]
 ) -> list[str]:
@@ -216,6 +245,12 @@ def validate_flow(definition: FlowDefinition, manifests: Mapping[str, NodeManife
     nodes = {node.id: node for node in definition.nodes}
     for connection in definition.connections:
         issues.extend(_check_connection(connection, manifests, nodes))
+
+    for pinned_id in definition.pinned_data:
+        if pinned_id not in nodes:
+            issues.append(
+                ValidationIssue("pinned data references a node not in the flow", node_id=pinned_id)
+            )
 
     declared = set(definition.nodes_in_order)
     if declared != seen or len(definition.nodes_in_order) != len(definition.nodes):

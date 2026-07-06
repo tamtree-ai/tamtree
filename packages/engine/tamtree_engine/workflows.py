@@ -101,7 +101,9 @@ class PipelineWorkflow:
             start_to_close_timeout=timedelta(seconds=30),
             retry_policy=RetryPolicy(maximum_attempts=5),
         )
-        results: dict[str, StepResult] = {}
+        # Pinned upstream outputs arrive pre-completed (P3.4): their docs are
+        # already persisted, so downstream nodes read them like any other.
+        results: dict[str, StepResult] = {result.step_id: result for result in plan.precompleted}
         for node in plan.nodes:  # explicit, stored order — deterministic (§6.3)
             if not plan.should_run(node.id, results):
                 continue  # branch pruning from If/Switch port routing

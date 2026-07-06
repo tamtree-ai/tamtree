@@ -13,12 +13,27 @@ const state = (overrides: Partial<NodeRunState> = {}): NodeRunState => ({
   ...overrides,
 });
 
-function mount(nodeState: NodeRunState) {
+function mount(
+  nodeState: NodeRunState,
+  pinProps: Partial<Parameters<typeof OutputDrawer>[0]> = {},
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <OutputDrawer runId="run-1" nodeId="greet" state={nodeState} />
+      <OutputDrawer runId="run-1" nodeId="greet" state={nodeState} {...pinProps} />
     </QueryClientProvider>,
+  );
+}
+
+function stubOutput(ports: Record<string, unknown>) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ node_id: 'greet', output_ref: 'ref', ports }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    ),
   );
 }
 
@@ -56,6 +71,24 @@ describe('OutputDrawer', () => {
     mount(state({ status: 'running', durationMs: null }));
     expect(screen.getByText('Running…')).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('pins the main-port items (P3.4)', async () => {
+    stubOutput({ main: [{ json: { greeting: 'hello' } }] });
+    const onPin = vi.fn();
+    mount(state(), { pinned: false, onPin, onUnpin: vi.fn() });
+    const pin = await screen.findByRole('button', { name: /pin output/i });
+    pin.click();
+    await waitFor(() => expect(onPin).toHaveBeenCalledWith([{ json: { greeting: 'hello' } }]));
+  });
+
+  it('offers unpin when the step is already pinned (P3.4)', async () => {
+    stubOutput({ main: [{ json: { greeting: 'hello' } }] });
+    const onUnpin = vi.fn();
+    mount(state(), { pinned: true, onPin: vi.fn(), onUnpin });
+    const unpin = await screen.findByRole('button', { name: /unpin output/i });
+    unpin.click();
+    await waitFor(() => expect(onUnpin).toHaveBeenCalled());
   });
 
   it('shows the empty message when a step produced nothing', async () => {

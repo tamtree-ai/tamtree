@@ -113,6 +113,38 @@ describe('flowToGraph / graphToFlow round-trip', () => {
   });
 });
 
+describe('pinned data through graphToFlow (P3.4)', () => {
+  const base = definition({
+    nodes: [node('trigger_1', 'tamtree.manual_trigger'), node('step_1', 'tamtree.noop')],
+    connections: [
+      { from_node: 'trigger_1', from_port: 'main', to_node: 'step_1', to_port: 'main' },
+    ],
+    nodes_in_order: ['trigger_1', 'step_1'],
+    pinned_data: { trigger_1: [{ json: { seed: 1 } }] },
+  });
+
+  it('round-trips pins and marks pinned nodes on the canvas', () => {
+    const { nodes, edges } = flowToGraph(base, MANIFESTS);
+    expect(nodes.find((n) => n.id === 'trigger_1')?.data.pinned).toBe(true);
+    expect(nodes.find((n) => n.id === 'step_1')?.data.pinned).toBe(false);
+    expect(graphToFlow(nodes, edges, base)).toEqual(base);
+  });
+
+  it('prefers explicit pin state and drops pins for deleted nodes', () => {
+    const { nodes, edges } = flowToGraph(base, MANIFESTS);
+    const updated = graphToFlow(nodes, edges, base, {
+      trigger_1: [{ json: { seed: 2 } }],
+      ghost: [{ json: {} }],
+    });
+    expect(updated.pinned_data).toEqual({ trigger_1: [{ json: { seed: 2 } }] });
+  });
+
+  it('omits pinned_data entirely when nothing is pinned', () => {
+    const { nodes, edges } = flowToGraph(base, MANIFESTS);
+    expect(graphToFlow(nodes, edges, base, {})).not.toHaveProperty('pinned_data');
+  });
+});
+
 describe('computeNodesInOrder', () => {
   const canvasNodes = (ids: string[], type = 'tamtree.noop'): CanvasNode[] =>
     ids.map((id) => ({

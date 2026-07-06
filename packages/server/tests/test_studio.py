@@ -334,6 +334,84 @@ async def test_test_run_on_unknown_flow_is_404(api: httpx.AsyncClient) -> None:
     assert response.status_code == 404
 
 
+# -- pinned data + partial execution (P3.4) ---------------------------------------
+
+PINNED_START = [{"json": {"seed": "s1"}, "binary": None}]
+
+
+async def _create_pinned_flow(api: httpx.AsyncClient) -> dict[str, Any]:
+    definition = dict(DRAFT_DEFINITION, pinned_data={"start": PINNED_START})
+    response = await api.post(
+        "/api/flows", json={"name": "pinned flow", "definition": definition}, headers=CSRF
+    )
+    assert response.status_code == 201, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+async def test_publish_strips_pinned_data(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    flow = await _create_pinned_flow(api)
+    assert flow["definition"]["pinned_data"] == {"start": PINNED_START}  # draft keeps pins
+    published = await api.post(f"/api/flows/{flow['id']}/publish", headers=CSRF)
+    assert published.status_code == 200, published.text
+    async with admin_engine.begin() as conn:
+        definition = (
+            await conn.execute(
+                text("SELECT definition FROM flow_versions WHERE flow_id = :id"),
+                {"id": flow["id"]},
+            )
+        ).scalar_one()
+    assert definition["pinned_data"] == {}
+
+
+async def test_run_from_node_uses_pinned_upstream(api: httpx.AsyncClient) -> None:
+    flow = await _create_pinned_flow(api)
+    started = await api.post(
+        f"/api/flows/{flow['id']}/test-run",
+        json={"start_node_id": "greet"},
+        headers=CSRF,
+    )
+    assert started.status_code == 202, started.text
+
+    finished = await _wait_terminal(api, started.json()["id"])
+    assert finished["status"] == "succeeded"
+
+    steps = (await api.get(f"/api/runs/{finished['id']}/steps")).json()["items"]
+    by_node = {step["node_id"]: step for step in steps}
+    assert set(by_node) == {"start", "greet"}
+    assert by_node["start"]["status"] == "succeeded"  # pre-completed from the pin
+    assert by_node["start"]["duration_ms"] == 0
+
+    output = (await api.get(f"/api/runs/{finished['id']}/nodes/greet/output")).json()
+    item = output["ports"]["main"][0]["json"]
+    assert item == {"seed": "s1", "greeting": "hello"}  # pin flowed into the set node
+
+
+async def test_run_from_node_requires_pins_on_upstream(api: httpx.AsyncClient) -> None:
+    flow = await _create_flow(api)  # no pins
+    response = await api.post(
+        f"/api/flows/{flow['id']}/test-run",
+        json={"start_node_id": "greet"},
+        headers=CSRF,
+    )
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == "validation_error"
+    assert error["detail"] == ["step 'start' has no pinned output"]
+
+
+async def test_run_from_unknown_node_is_422(api: httpx.AsyncClient) -> None:
+    flow = await _create_flow(api)
+    response = await api.post(
+        f"/api/flows/{flow['id']}/test-run",
+        json={"start_node_id": "ghost"},
+        headers=CSRF,
+    )
+    assert response.status_code == 422
+
+
 # -- executions list (P2.7) -------------------------------------------------------
 
 

@@ -89,12 +89,23 @@ export interface Connection {
   to_port: string;
 }
 
+/** One §17.1 item as the editor sees it — the shape the output endpoint
+ *  returns and the shape `pinned_data` stores (draft only, §17.10). */
+export interface PinnedItem {
+  json: Record<string, unknown>;
+  binary?: Record<string, unknown> | null;
+}
+
+export type PinnedData = Record<string, PinnedItem[]>;
+
 export interface FlowDefinition {
   api_version: 'tamtree.dev/v1';
   flow_type: 'pipeline' | 'crew';
   nodes: NodeInstance[];
   connections: Connection[];
   nodes_in_order: string[];
+  /** Pinned step outputs (P3.4): draft-only test data, stripped on publish. */
+  pinned_data?: PinnedData;
 }
 
 export type RunStatus = 'idle' | 'running' | 'succeeded' | 'failed';

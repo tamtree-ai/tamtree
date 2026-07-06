@@ -11,9 +11,10 @@ from tamtree_engine import (
     FlowValidationError,
     StepOutcome,
     compute_execution_order,
+    partial_run_nodes,
     validate_flow,
 )
-from tamtree_sdk import FlowDefinition, NodeManifest
+from tamtree_sdk import FlowDefinition, Item, NodeManifest
 
 GRAPHS_DIR = Path(__file__).parent / "data" / "graphs"
 
@@ -151,3 +152,24 @@ def test_pruned_upstream_blocks_downstream() -> None:
     # `set` never ran (absent from results) -> notify must not run.
     results = {"trigger": StepOutcome(status="succeeded", emitted_ports=frozenset({"main"}))}
     assert not plan.should_run("notify", results)
+
+
+def test_partial_run_nodes_downstream_set_and_pinned_boundary() -> None:
+    _, definition = _load(GRAPHS_DIR / "valid_branch.json")
+    included, boundary = partial_run_nodes(definition, MANIFESTS, "yes")
+    assert included == {"yes", "join"}
+    # `join` is also fed by `no`, so both branch sources need pins.
+    assert boundary == {"route", "no"}
+
+    included, boundary = partial_run_nodes(definition, MANIFESTS, "trigger")
+    assert included == {"trigger", "route", "yes", "no", "join"}
+    assert boundary == set()
+
+
+def test_pinned_data_must_reference_flow_nodes() -> None:
+    _, definition = _load(GRAPHS_DIR / "valid_linear.json")
+    pinned = definition.model_copy(
+        update={"pinned_data": {"ghost": [Item.model_validate({"json": {"x": 1}})]}}
+    )
+    with pytest.raises(FlowValidationError, match=r"node 'ghost'.*not in the flow"):
+        validate_flow(pinned, MANIFESTS)

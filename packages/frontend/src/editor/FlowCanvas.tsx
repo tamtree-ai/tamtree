@@ -38,7 +38,7 @@ import { ParamPanel } from './ParamPanel';
 import { arePortsCompatible } from './ports';
 import type { RunProgress } from './run';
 import { TamtreeNode } from './TamtreeNode';
-import type { FlowDefinition, NodeManifest, PortType } from './types';
+import type { FlowDefinition, NodeManifest, PinnedData, PinnedItem, PortType } from './types';
 
 const NODE_TYPES = { tamtree: TamtreeNode };
 
@@ -57,12 +57,24 @@ export interface FlowCanvasProps {
   onDefinitionChange?: (definition: FlowDefinition) => void;
   /** Live test-run progress: drives the node rings + the output drawer. */
   run?: RunProgress | null;
+  /** Partial execution (P3.4): start a test run from the given step. */
+  onRunFrom?: (nodeId: string) => void;
+  /** Disables "Run from here" while a run is already in flight. */
+  runPending?: boolean;
 }
 
-function FlowCanvasInner({ definition, manifests, onDefinitionChange, run }: FlowCanvasProps) {
+function FlowCanvasInner({
+  definition,
+  manifests,
+  onDefinitionChange,
+  run,
+  onRunFrom,
+  runPending,
+}: FlowCanvasProps) {
   const initial = useMemo(() => flowToGraph(definition, manifests), [definition, manifests]);
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>(initial.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initial.edges);
+  const [pinnedData, setPinnedData] = useState<PinnedData>(definition.pinned_data ?? {});
   const { screenToFlowPosition } = useReactFlow();
   const wrapper = useRef<HTMLDivElement>(null);
   const clickDrops = useRef(0);
@@ -74,11 +86,32 @@ function FlowCanvasInner({ definition, manifests, onDefinitionChange, run }: Flo
   useEffect(() => {
     if (!onDefinitionChange) return;
     try {
-      onDefinitionChange(graphToFlow(nodes, edges, definition));
+      onDefinitionChange(graphToFlow(nodes, edges, definition, pinnedData));
     } catch {
       /* cycle in progress */
     }
-  }, [nodes, edges, definition, onDefinitionChange]);
+  }, [nodes, edges, definition, pinnedData, onDefinitionChange]);
+
+  /* Pin state → node badges. */
+  useEffect(() => {
+    setNodes((current) =>
+      current.map((node) => {
+        const pinned = Boolean(pinnedData[node.id]?.length);
+        if (Boolean(node.data.pinned) === pinned) return node;
+        return { ...node, data: { ...node.data, pinned } };
+      }),
+    );
+  }, [pinnedData, setNodes]);
+
+  const pinNode = useCallback((nodeId: string, items: PinnedItem[]) => {
+    setPinnedData((current) => ({ ...current, [nodeId]: items }));
+  }, []);
+
+  const unpinNode = useCallback((nodeId: string) => {
+    setPinnedData((current) =>
+      Object.fromEntries(Object.entries(current).filter(([id]) => id !== nodeId)),
+    );
+  }, []);
 
   /* Live run progress → node status rings. */
   useEffect(() => {
@@ -257,7 +290,14 @@ function FlowCanvasInner({ definition, manifests, onDefinitionChange, run }: Flo
           <Controls position="bottom-left" showInteractive={false} />
         </ReactFlow>
         {run && selectedId && run.nodes[selectedId] && (
-          <OutputDrawer runId={run.runId} nodeId={selectedId} state={run.nodes[selectedId]} />
+          <OutputDrawer
+            runId={run.runId}
+            nodeId={selectedId}
+            state={run.nodes[selectedId]}
+            pinned={Boolean(pinnedData[selectedId]?.length)}
+            onPin={(items) => pinNode(selectedId, items)}
+            onUnpin={() => unpinNode(selectedId)}
+          />
         )}
       </div>
       <ParamPanel
@@ -265,6 +305,8 @@ function FlowCanvasInner({ definition, manifests, onDefinitionChange, run }: Flo
         manifest={selected?.data.manifest ?? null}
         upstreamNames={upstreamNames}
         onChange={onParamChange}
+        onRunFrom={onRunFrom && selectedId ? () => onRunFrom(selectedId) : undefined}
+        runFromDisabled={runPending}
       />
     </div>
   );

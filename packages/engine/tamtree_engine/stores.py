@@ -31,6 +31,7 @@ __all__ = [
     "OutputDeliverer",
     "RunStore",
     "draft_definition_key",
+    "run_options_key",
     "step_output_key",
     "trigger_input_key",
 ]
@@ -48,6 +49,14 @@ def draft_definition_key(workspace_id: str, run_id: str) -> str:
     run stays replayable). Deterministic from the RunInput fields alone, so
     `load_execution_plan` needs no extra lookup to find it."""
     return f"ws/{workspace_id}/runs/{run_id}/definition.json"
+
+
+def run_options_key(workspace_id: str, run_id: str) -> str:
+    """Where a draft run's options doc lives (P3.4 partial execution): the
+    studio API writes `{"start_node_id": …}` here when the editor asks to run
+    from a specific node, and `load_execution_plan` narrows the plan to that
+    node and its downstream. Deterministic from the RunInput fields alone."""
+    return f"ws/{workspace_id}/runs/{run_id}/options.json"
 
 
 def trigger_input_key(workspace_id: str, run_id: str) -> str:

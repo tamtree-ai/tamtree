@@ -15,6 +15,7 @@ from tamtree_engine.graph import (
     ValidationIssue,
     compute_execution_order,
     data_edges,
+    partial_run_nodes,
     validate_flow,
 )
 from tamtree_engine.lifecycle import (
@@ -60,6 +61,7 @@ from tamtree_engine.stores import (
     OutputDeliverer,
     RunStore,
     draft_definition_key,
+    run_options_key,
     step_output_key,
     trigger_input_key,
 )
@@ -115,9 +117,11 @@ __all__ = [
     "data_edges",
     "draft_definition_key",
     "evaluate",
+    "partial_run_nodes",
     "resolve",
     "resolve_string",
     "run_flow_locally",
+    "run_options_key",
     "step_output_key",
     "trigger_input_key",
     "validate_flow",

@@ -95,7 +95,7 @@ export const TamtreeNode = memo(function TamtreeNode({
   data,
   selected,
 }: NodeProps<CanvasNode>) {
-  const { instance, manifest, runStatus } = data;
+  const { instance, manifest, runStatus, pinned } = data;
   const tile = KIND_TILE[manifest?.kind ?? 'action'];
   const ring = STATUS_RING[runStatus];
 
@@ -132,8 +132,16 @@ export const TamtreeNode = memo(function TamtreeNode({
           </span>
         </span>
       </div>
-      <div className="border-t border-hairline px-[11px] py-[7px] font-mono text-[11px] text-ink-3">
-        {instance.id}
+      <div className="flex items-center gap-1.5 border-t border-hairline px-[11px] py-[7px] font-mono text-[11px] text-ink-3">
+        <span className="min-w-0 truncate">{instance.id}</span>
+        {pinned && (
+          <span
+            title="Test runs reuse this step’s pinned output"
+            className="ml-auto shrink-0 rounded-full bg-brand-soft-2 px-1.5 font-sans text-[10px] font-semibold text-brand-ink"
+          >
+            📌 Pinned
+          </span>
+        )}
       </div>
 
       {ring && (

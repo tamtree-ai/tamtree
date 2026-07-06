@@ -977,6 +977,24 @@
         "title": "StudioStepPage",
         "type": "object"
       },
+      "StudioTestRunIn": {
+        "description": "Optional test-run body (P3.4): run from this node instead of the whole\nflow \u2014 everything upstream must be covered by pinned outputs.",
+        "properties": {
+          "start_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Node Id"
+          }
+        },
+        "title": "StudioTestRunIn",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {

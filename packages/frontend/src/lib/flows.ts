@@ -77,8 +77,13 @@ export const activateFlow = (id: string) =>
 export const deactivateFlow = (id: string) =>
   api<StudioFlow>(`/api/flows/${id}/deactivate`, { method: 'POST' });
 
-export const startTestRun = (flowId: string) =>
-  api<StudioRun>(`/api/flows/${flowId}/test-run`, { method: 'POST' });
+/** Run the draft; with `startNodeId` (P3.4) only that step and its
+ *  downstream execute — upstream data comes from pinned outputs. */
+export const startTestRun = (flowId: string, startNodeId?: string) =>
+  api<StudioRun>(`/api/flows/${flowId}/test-run`, {
+    method: 'POST',
+    ...(startNodeId ? { body: { start_node_id: startNodeId } } : {}),
+  });
 
 export const listRuns = (options: { flowId?: string; cursor?: string; limit?: number } = {}) => {
   const params = new URLSearchParams();

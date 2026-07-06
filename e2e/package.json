@@ -1,0 +1,14 @@
+{
+  "name": "@tamtree/e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "journey": "playwright test",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.61.1",
+    "@types/node": "^24.10.9",
+    "typescript": "^6.0.3"
+  }
+}

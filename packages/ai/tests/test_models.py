@@ -1,0 +1,87 @@
+"""P4.1: the Router layer — `model_list` construction (name routing, key and
+base-URL placement, fake-provider mock wiring) and the test-connection probe,
+all through LiteLLM's `mock_response` so nothing touches the network."""
+
+# `test_connection` / `TestConnectionResult` are aliased so pytest does not
+# collect the imported names as tests.
+from tamtree_ai.models import (
+    FAKE_PROVIDER,
+    FAKE_RESPONSE,
+    ModelProfile,
+    build_router,
+    model_list,
+)
+from tamtree_ai.models import TestConnectionResult as ProbeResult
+from tamtree_ai.models import test_connection as probe_connection
+
+
+def _profile(**overrides: object) -> ModelProfile:
+    fields: dict[str, object] = {
+        "id": "11111111-1111-1111-1111-111111111111",
+        "name": "sonnet",
+        "provider": "anthropic",
+        "model": "claude-sonnet-5",
+    }
+    fields.update(overrides)
+    return ModelProfile.model_validate(fields)
+
+
+def test_model_list_routes_by_profile_name() -> None:
+    entries = model_list([_profile(name="fast"), _profile(name="cheap")])
+    assert [entry["model_name"] for entry in entries] == ["fast", "cheap"]
+    # Two profiles may point at the same provider model.
+    assert all(entry["litellm_params"]["model"] == "anthropic/claude-sonnet-5" for entry in entries)
+
+
+def test_api_key_injected_and_stripped() -> None:
+    [entry] = model_list([_profile(api_key="  sk-ant-secret \n")])
+    assert entry["litellm_params"]["api_key"] == "sk-ant-secret"
+
+
+def test_no_key_means_no_api_key_param() -> None:
+    [entry] = model_list([_profile()])
+    assert "api_key" not in entry["litellm_params"]
+
+
+def test_base_url_params_become_api_base() -> None:
+    for alias in ("base_url", "api_base"):
+        [entry] = model_list(
+            [
+                _profile(
+                    provider="ollama",
+                    model="llama3.2",
+                    params={alias: "http://localhost:11434", "temperature": 0.2},
+                )
+            ]
+        )
+        params = entry["litellm_params"]
+        assert params["api_base"] == "http://localhost:11434"
+        assert alias == "api_base" or "base_url" not in params
+        assert params["temperature"] == 0.2  # sampling params ride along
+
+
+def test_fake_provider_gets_mock_response() -> None:
+    [entry] = model_list([_profile(provider=FAKE_PROVIDER, model="fakemodel")])
+    params = entry["litellm_params"]
+    assert params["mock_response"] == FAKE_RESPONSE
+    assert params["model"] == "openai/fakemodel"  # LiteLLM needs a real provider prefix
+    assert params["api_key"] == "fake-key"
+
+
+async def test_router_completion_via_fake_profile() -> None:
+    router = build_router([_profile(name="dev", provider=FAKE_PROVIDER, model="fakemodel")])
+    response = await router.acompletion(model="dev", messages=[{"role": "user", "content": "ping"}])
+    assert response.choices[0].message.content == FAKE_RESPONSE
+
+
+async def test_connection_ok_for_fake_profile() -> None:
+    result = await probe_connection(_profile(provider=FAKE_PROVIDER, model="fakemodel"))
+    assert result == ProbeResult(ok=True, message="connected", latency_ms=result.latency_ms)
+    assert result.latency_ms >= 0
+
+
+async def test_connection_failure_is_a_result_not_an_exception() -> None:
+    # An unknown provider fails inside LiteLLM before any network I/O.
+    result = await probe_connection(_profile(provider="no-such-provider", model="nope"))
+    assert result.ok is False
+    assert result.message  # the provider's message surfaces to the UI

@@ -98,9 +98,11 @@ async def test_connection(profile: ModelProfile) -> TestConnectionResult:
     """The models-UI "Test connection" probe: one minimal completion through
     a single-profile Router. Failures come back as a result, not an
     exception — the UI shows the provider's message in plain language."""
-    router = build_router([profile])
     started = time.monotonic()
     try:
+        # Router construction validates the provider — an unknown provider
+        # fails here, before any call, and must surface as a result too.
+        router = build_router([profile])
         await router.acompletion(
             model=profile.name,
             messages=[{"role": "user", "content": "ping"}],

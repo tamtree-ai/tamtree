@@ -33,6 +33,7 @@ from tamtree_server.auth import (
     studio_router,
 )
 from tamtree_server.db import create_engine, ensure_default_workspace
+from tamtree_server.models_api import models_router
 from tamtree_server.settings import Settings
 from tamtree_server.studio import studio_flows_router
 from tamtree_server.v1 import ApiError, V1Deps
@@ -127,6 +128,7 @@ def create_app(
     app.include_router(auth_router)
     app.include_router(studio_router)
     app.include_router(studio_flows_router)
+    app.include_router(models_router)  # model profiles + price book (P4.1)
     app.include_router(webhook_router)  # public trigger ingress (P3.2)
 
     @app.middleware("http")

@@ -1,0 +1,412 @@
+"""P4.1 models surface (§5, WS3): `/api/models` — model-profile CRUD, the
+test-connection probe, and the global `model_pricing` price book, all behind
+session auth (pattern: `studio.py`).
+
+Layering (§20.2 rule 3): this module imports **only** `tamtree_ai.models`
+(the litellm-only Router layer) — never `tamtree_ai.providers`, whose
+langchain adapter must stay inside `packages/ai`.
+
+API keys never come back out: a profile's key is written to a `credentials`
+row via the §7 envelope crypto (`crypto.py`) and surfaces only as the
+`has_credential` bool. The pricing routes are declared before the
+`/{profile_id}` routes so "pricing" never parses as a profile id.
+"""
+
+import json
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import datetime
+from decimal import Decimal
+from typing import Any
+
+from fastapi import APIRouter, Depends, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection
+from tamtree_ai.models import FAKE_PROVIDER, ModelProfile, TestConnectionResult, test_connection
+from tamtree_sdk.ids import uuid7
+
+from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.crypto import EnvelopeCrypto
+from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+
+__all__ = ["models_router"]
+
+models_router = APIRouter(prefix="/api/models", dependencies=[Depends(require_workspace)])
+
+
+@asynccontextmanager
+async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
+    """One transaction carrying the session workspace's RLS context."""
+    async with deps.db.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
+            {"workspace_id": workspace_id},
+        )
+        yield conn
+
+
+def _check_uuid(value: str, what: str) -> None:
+    try:
+        uuid.UUID(value)
+    except ValueError as error:
+        raise ApiError(422, "validation_error", f"invalid {what}") from error
+
+
+def _crypto(deps: V1Deps) -> EnvelopeCrypto:
+    if deps.crypto is None:
+        raise ApiError(500, "internal", "credential crypto is unavailable")
+    return deps.crypto
+
+
+# -- schemas ----------------------------------------------------------------
+
+
+class ModelProfileCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    provider: str = Field(min_length=1, max_length=100)
+    model: str = Field(min_length=1, max_length=200)
+    params: dict[str, Any] = Field(default_factory=dict)
+    api_key: str | None = None
+    is_default: bool = False
+
+
+class ModelProfileUpdate(BaseModel):
+    """Partial update; `api_key` absent/None = keep the stored key,
+    empty string = remove it, anything else = replace it."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    provider: str | None = Field(default=None, min_length=1, max_length=100)
+    model: str | None = Field(default=None, min_length=1, max_length=200)
+    params: dict[str, Any] | None = None
+    api_key: str | None = None
+    is_default: bool | None = None
+
+
+class ModelProfileOut(BaseModel):
+    """A profile as the models page sees it: the key is redacted to a bool."""
+
+    id: str
+    name: str
+    provider: str
+    model: str
+    params: dict[str, Any]
+    is_default: bool
+    has_credential: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class ModelProfilePage(BaseModel):
+    items: list[ModelProfileOut]
+
+
+class ModelPricingOut(BaseModel):
+    id: str
+    provider: str
+    model: str
+    input_per_1k: Decimal
+    output_per_1k: Decimal
+    updated_at: datetime
+
+
+class ModelPricingPage(BaseModel):
+    items: list[ModelPricingOut]
+
+
+class ModelPricingUpdate(BaseModel):
+    input_per_1k: Decimal = Field(ge=0, le=Decimal("999999.999999"))
+    output_per_1k: Decimal = Field(ge=0, le=Decimal("999999.999999"))
+
+
+_PROFILE_SELECT = (
+    "SELECT p.id, p.name, p.provider, p.model, p.params, p.is_default,"
+    " p.credential_id IS NOT NULL AS has_credential, p.created_at, p.updated_at,"
+    " p.credential_id"
+    " FROM model_profiles p"
+)
+
+
+def _profile_out(row: Any) -> ModelProfileOut:
+    return ModelProfileOut(
+        id=str(row.id),
+        name=row.name,
+        provider=row.provider,
+        model=row.model,
+        params=row.params or {},
+        is_default=row.is_default,
+        has_credential=row.has_credential,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+async def _fetch_profile(conn: AsyncConnection, workspace_id: str, profile_id: str) -> Any:
+    _check_uuid(profile_id, "profile id")
+    row = (
+        await conn.execute(
+            text(f"{_PROFILE_SELECT} WHERE p.id = :id AND p.workspace_id = :ws"),
+            {"id": profile_id, "ws": workspace_id},
+        )
+    ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"model profile {profile_id} not found")
+    return row
+
+
+async def _check_name_free(
+    conn: AsyncConnection, workspace_id: str, name: str, *, exclude_id: str | None = None
+) -> None:
+    """Profiles route by name (§5.1) — duplicates would be ambiguous."""
+    row = (
+        await conn.execute(
+            text(
+                "SELECT id FROM model_profiles WHERE workspace_id = :ws AND name = :name"
+                " AND (CAST(:exclude AS uuid) IS NULL OR id != CAST(:exclude AS uuid))"
+            ),
+            {"ws": workspace_id, "name": name, "exclude": exclude_id},
+        )
+    ).first()
+    if row is not None:
+        raise ApiError(409, "conflict", f"a model profile named {name!r} already exists")
+
+
+async def _store_api_key(
+    conn: AsyncConnection,
+    crypto: EnvelopeCrypto,
+    workspace_id: str,
+    profile_name: str,
+    api_key: str,
+    existing_credential_id: str | None,
+) -> str:
+    """Write the key into `credentials` (§7) and return the row id."""
+    data_enc = await crypto.encrypt(conn, workspace_id, api_key)
+    if existing_credential_id is not None:
+        await conn.execute(
+            text(
+                "UPDATE credentials SET data_enc = :data, name = :name, updated_at = now()"
+                " WHERE id = :id AND workspace_id = :ws"
+            ),
+            {
+                "data": data_enc,
+                "name": profile_name,
+                "id": existing_credential_id,
+                "ws": workspace_id,
+            },
+        )
+        return existing_credential_id
+    credential_id = str(uuid7())
+    await conn.execute(
+        text(
+            "INSERT INTO credentials (id, workspace_id, name, type, data_enc)"
+            " VALUES (:id, :ws, :name, 'api_key', :data)"
+        ),
+        {"id": credential_id, "ws": workspace_id, "name": profile_name, "data": data_enc},
+    )
+    return credential_id
+
+
+async def _drop_credential(
+    conn: AsyncConnection, workspace_id: str, credential_id: str | None
+) -> None:
+    if credential_id is not None:
+        await conn.execute(
+            text("DELETE FROM credentials WHERE id = :id AND workspace_id = :ws"),
+            {"id": credential_id, "ws": workspace_id},
+        )
+
+
+async def _clear_default(conn: AsyncConnection, workspace_id: str) -> None:
+    await conn.execute(
+        text(
+            "UPDATE model_profiles SET is_default = false WHERE workspace_id = :ws AND is_default"
+        ),
+        {"ws": workspace_id},
+    )
+
+
+# -- pricing (global price book; declared before /{profile_id}) ---------------
+
+
+@models_router.get("/pricing")
+async def list_pricing(ctx: WorkspaceDep, deps: DepsDep) -> ModelPricingPage:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT id, provider, model, input_per_1k, output_per_1k, updated_at"
+                    " FROM model_pricing ORDER BY provider, model"
+                )
+            )
+        ).all()
+    return ModelPricingPage(
+        items=[ModelPricingOut(**{**dict(row._mapping), "id": str(row.id)}) for row in rows]
+    )
+
+
+@models_router.put("/pricing/{pricing_id}")
+async def update_pricing(
+    pricing_id: str, body: ModelPricingUpdate, ctx: WorkspaceDep, deps: DepsDep
+) -> ModelPricingOut:
+    """Operator edit of one price-book row — edits stick (the 0005 seed
+    never resets them)."""
+    _check_uuid(pricing_id, "pricing id")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "UPDATE model_pricing SET input_per_1k = :input, output_per_1k = :output,"
+                    " updated_at = now() WHERE id = :id"
+                    " RETURNING id, provider, model, input_per_1k, output_per_1k, updated_at"
+                ),
+                {"input": body.input_per_1k, "output": body.output_per_1k, "id": pricing_id},
+            )
+        ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"pricing row {pricing_id} not found")
+    return ModelPricingOut(**{**dict(row._mapping), "id": str(row.id)})
+
+
+# -- model profiles -----------------------------------------------------------
+
+
+@models_router.get("")
+async def list_profiles(ctx: WorkspaceDep, deps: DepsDep) -> ModelProfilePage:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        rows = (
+            await conn.execute(
+                text(f"{_PROFILE_SELECT} WHERE p.workspace_id = :ws ORDER BY p.name"),
+                {"ws": ctx.workspace_id},
+            )
+        ).all()
+    return ModelProfilePage(items=[_profile_out(row) for row in rows])
+
+
+@models_router.post("", status_code=201)
+async def create_profile(
+    body: ModelProfileCreate, ctx: WorkspaceDep, deps: DepsDep
+) -> ModelProfileOut:
+    profile_id = str(uuid7())
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _check_name_free(conn, ctx.workspace_id, body.name)
+        credential_id = None
+        if body.api_key:
+            credential_id = await _store_api_key(
+                conn, _crypto(deps), ctx.workspace_id, body.name, body.api_key, None
+            )
+        if body.is_default:
+            await _clear_default(conn, ctx.workspace_id)
+        await conn.execute(
+            text(
+                "INSERT INTO model_profiles"
+                " (id, workspace_id, name, provider, model, params, credential_id, is_default)"
+                " VALUES (:id, :ws, :name, :provider, :model, CAST(:params AS jsonb),"
+                " :credential_id, :is_default)"
+            ),
+            {
+                "id": profile_id,
+                "ws": ctx.workspace_id,
+                "name": body.name,
+                "provider": body.provider,
+                "model": body.model,
+                "params": json.dumps(body.params),
+                "credential_id": credential_id,
+                "is_default": body.is_default,
+            },
+        )
+        row = await _fetch_profile(conn, ctx.workspace_id, profile_id)
+    return _profile_out(row)
+
+
+@models_router.put("/{profile_id}")
+async def update_profile(
+    profile_id: str, body: ModelProfileUpdate, ctx: WorkspaceDep, deps: DepsDep
+) -> ModelProfileOut:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        current = await _fetch_profile(conn, ctx.workspace_id, profile_id)
+        name = body.name if body.name is not None else current.name
+        if body.name is not None:
+            await _check_name_free(conn, ctx.workspace_id, body.name, exclude_id=profile_id)
+
+        credential_id = str(current.credential_id) if current.credential_id else None
+        if body.api_key == "":
+            await _drop_credential(conn, ctx.workspace_id, credential_id)
+            credential_id = None
+        elif body.api_key is not None:
+            credential_id = await _store_api_key(
+                conn, _crypto(deps), ctx.workspace_id, name, body.api_key, credential_id
+            )
+
+        if body.is_default:
+            await _clear_default(conn, ctx.workspace_id)
+        await conn.execute(
+            text(
+                "UPDATE model_profiles SET"
+                " name = :name,"
+                " provider = COALESCE(:provider, provider),"
+                " model = COALESCE(:model, model),"
+                " params = COALESCE(CAST(:params AS jsonb), params),"
+                " credential_id = :credential_id,"
+                " is_default = COALESCE(:is_default, is_default),"
+                " updated_at = now()"
+                " WHERE id = :id AND workspace_id = :ws"
+            ),
+            {
+                "name": name,
+                "provider": body.provider,
+                "model": body.model,
+                "params": None if body.params is None else json.dumps(body.params),
+                "credential_id": credential_id,
+                "is_default": body.is_default,
+                "id": profile_id,
+                "ws": ctx.workspace_id,
+            },
+        )
+        row = await _fetch_profile(conn, ctx.workspace_id, profile_id)
+    return _profile_out(row)
+
+
+@models_router.delete("/{profile_id}", status_code=204)
+async def delete_profile(profile_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = await _fetch_profile(conn, ctx.workspace_id, profile_id)
+        # The FK is ON DELETE SET NULL — remove the orphaned key material too.
+        credential_id = str(row.credential_id) if row.credential_id else None
+        await conn.execute(
+            text("DELETE FROM model_profiles WHERE id = :id AND workspace_id = :ws"),
+            {"id": profile_id, "ws": ctx.workspace_id},
+        )
+        await _drop_credential(conn, ctx.workspace_id, credential_id)
+    return Response(status_code=204)
+
+
+@models_router.post("/{profile_id}/test")
+async def test_profile(profile_id: str, ctx: WorkspaceDep, deps: DepsDep) -> TestConnectionResult:
+    """The models-page "Test connection" button: one minimal completion via
+    the Router layer. Provider `fake` short-circuits — it is the mock seam
+    itself, so there is nothing real to probe."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = await _fetch_profile(conn, ctx.workspace_id, profile_id)
+        if row.provider == FAKE_PROVIDER:
+            return TestConnectionResult(ok=True, message="connected", latency_ms=0)
+        api_key = None
+        if row.credential_id is not None:
+            enc = (
+                await conn.execute(
+                    text("SELECT data_enc FROM credentials WHERE id = :id AND workspace_id = :ws"),
+                    {"id": str(row.credential_id), "ws": ctx.workspace_id},
+                )
+            ).first()
+            if enc is not None:
+                api_key = await _crypto(deps).decrypt(conn, ctx.workspace_id, enc.data_enc)
+    profile = ModelProfile(
+        id=str(row.id),
+        name=row.name,
+        provider=row.provider,
+        model=row.model,
+        params=row.params or {},
+        api_key=api_key,
+        is_default=row.is_default,
+    )
+    return await test_connection(profile)

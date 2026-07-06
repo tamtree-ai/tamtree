@@ -68,8 +68,10 @@ def _litellm_params(profile: ModelProfile) -> dict[str, Any]:
         litellm_params["api_key"] = api_key_str(profile.api_key)
     if profile.provider == FAKE_PROVIDER:
         # Same Router path, zero network: LiteLLM short-circuits the call.
+        # A profile param `mock_response` scripts the reply (P4.2 structured
+        # nodes + §13 FakeModel scripting); the default is the fixed string.
         litellm_params["model"] = f"openai/{profile.model}"
-        litellm_params["mock_response"] = FAKE_RESPONSE
+        litellm_params.setdefault("mock_response", FAKE_RESPONSE)
         litellm_params.setdefault("api_key", "fake-key")
     return litellm_params
 

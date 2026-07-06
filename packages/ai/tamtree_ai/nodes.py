@@ -1,0 +1,357 @@
+"""P4.2 AI nodes (WS3): LLM Chat (streams `TokenEvent`s), Embed, and
+Classify/Extract (JSON-schema structured output with one validation retry —
+the WS4 `schema` guardrail shape: regenerate x1, then fail).
+
+A first-party plugin like `tamtree_nodes` — registered through the
+`tamtree.nodes` entry point, resolved only via the registry (§20.2 rule 4).
+Single-call nodes: manifest kind `ai_root` routes them to `run_agent_step`
+(§6.5), with per-item param resolution (§6.6) and the profile coming from
+`ctx.model_profile()` (workspace default when the param is blank).
+
+Model access is the LiteLLM Router only (`models.py`). The langchain
+adapter (`providers.py`) is the P4.3 crew harness's entry point — pulling
+it in here would drag langchain into every worker that only runs pipelines.
+"""
+
+import hashlib
+import json
+import struct
+from datetime import UTC, datetime
+from typing import Any, ClassVar
+
+import jsonschema
+from litellm.router import Router
+from tamtree_sdk import ExecutionContext, Item, NodeManifest
+from tamtree_sdk.events import TokenEvent
+
+from tamtree_ai.models import FAKE_PROVIDER, ModelProfile, build_router
+
+__all__ = [
+    "AI_NODES",
+    "ClassifyNode",
+    "EmbedNode",
+    "ExtractNode",
+    "LlmChatNode",
+]
+
+FAKE_EMBED_DIMS = 8
+_MAX_SCHEMA_ATTEMPTS = 2  # first call + one validation retry (WS4 `schema` row)
+
+
+def _manifest(**overrides: Any) -> NodeManifest:
+    base: dict[str, Any] = {
+        "display_name": "",
+        "description": "",
+        "category": "AI",
+        "kind": "ai_root",
+        "inputs": [{"name": "main"}],
+        "outputs": [{"name": "main"}],
+        "params": [],
+    }
+    return NodeManifest.model_validate(base | overrides)
+
+
+_PROFILE_PARAM: dict[str, Any] = {
+    "name": "model_profile",
+    "label": "Model",
+    "type": "string",
+    "description": "Model profile name; blank uses the workspace default.",
+}
+
+
+async def _resolve_profile(ctx: ExecutionContext, item: Item) -> ModelProfile:
+    name = ctx.param("model_profile", item=item)
+    return ModelProfile.model_validate(await ctx.model_profile(name or None))
+
+
+class _RouterCache:
+    """One single-profile Router per profile id within one execute() —
+    profiles can vary per item through expressions, but the common case is
+    one profile for the whole batch."""
+
+    def __init__(self) -> None:
+        self._routers: dict[str, Router] = {}
+
+    def get(self, profile: ModelProfile) -> Router:
+        router = self._routers.get(profile.id)
+        if router is None:
+            router = build_router([profile])
+            self._routers[profile.id] = router
+        return router
+
+
+def _require_text(ctx: ExecutionContext, name: str, item: Item) -> str:
+    value = ctx.param(name, item=item)
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{name!r} must resolve to a non-empty string")
+    return value
+
+
+def _token_event(ctx: ExecutionContext, delta: str) -> TokenEvent:
+    # seq is stamped by the publisher (§6.10); tokens are best-effort.
+    return TokenEvent(
+        run_id=ctx.run_id, seq=0, ts=datetime.now(UTC), step_id=ctx.node_id, delta=delta
+    )
+
+
+class LlmChatNode:
+    name: ClassVar[str] = "tamtree.llm_chat"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.llm_chat",
+        display_name="LLM Chat",
+        description="Sends a prompt to a model and outputs the reply, streaming tokens live.",
+        params=[
+            _PROFILE_PARAM,
+            {"name": "system_prompt", "label": "System prompt", "type": "string", "default": ""},
+            {"name": "prompt", "label": "Prompt", "type": "string", "required": True},
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        routers = _RouterCache()
+        outputs: list[Item] = []
+        for item in ctx.input_items() or [Item()]:
+            profile = await _resolve_profile(ctx, item)
+            # LiteLLM accepts plain role/content dicts; its TypedDict union
+            # is narrower than what it actually takes, hence list[Any].
+            messages: list[Any] = []
+            system_prompt = ctx.param("system_prompt", item=item)
+            if system_prompt:
+                messages.append({"role": "system", "content": str(system_prompt)})
+            messages.append({"role": "user", "content": _require_text(ctx, "prompt", item)})
+
+            response = await routers.get(profile).acompletion(
+                model=profile.name, messages=messages, stream=True
+            )
+            parts: list[str] = []
+            tokens_in = tokens_out = 0
+            async for chunk in response:
+                usage = getattr(chunk, "usage", None)
+                if usage is not None:
+                    tokens_in = int(getattr(usage, "prompt_tokens", 0) or 0)
+                    tokens_out = int(getattr(usage, "completion_tokens", 0) or 0)
+                if not chunk.choices:
+                    continue
+                delta = chunk.choices[0].delta.content or ""
+                if delta:
+                    parts.append(delta)
+                    await ctx.emit_event(_token_event(ctx, delta))
+            outputs.append(
+                Item.model_validate(
+                    {
+                        "json": {
+                            "text": "".join(parts),
+                            "model_profile": profile.name,
+                            "usage": {"tokens_in": tokens_in, "tokens_out": tokens_out},
+                        }
+                    }
+                )
+            )
+        return {"main": outputs}
+
+
+def _fake_embedding(text: str) -> list[float]:
+    """§13 determinism: a stable pseudo-embedding from the text alone, so
+    fake-profile runs are reproducible with zero network."""
+    digest = hashlib.sha256(text.encode()).digest()
+    ints = struct.unpack(f">{FAKE_EMBED_DIMS}I", digest)
+    return [round(value / 0xFFFFFFFF * 2 - 1, 6) for value in ints]
+
+
+class EmbedNode:
+    name: ClassVar[str] = "tamtree.embed"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.embed",
+        display_name="Embed",
+        description="Turns text into an embedding vector with the profile's embedding model.",
+        params=[
+            _PROFILE_PARAM,
+            {"name": "text", "label": "Text", "type": "string", "required": True},
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        routers = _RouterCache()
+        outputs: list[Item] = []
+        for item in ctx.input_items() or [Item()]:
+            profile = await _resolve_profile(ctx, item)
+            text = _require_text(ctx, "text", item)
+            if profile.provider == FAKE_PROVIDER:
+                embedding = _fake_embedding(text)
+            else:
+                response = await routers.get(profile).aembedding(model=profile.name, input=[text])
+                embedding = [float(value) for value in response.data[0]["embedding"]]
+            outputs.append(
+                Item.model_validate(
+                    {
+                        "json": {
+                            "embedding": embedding,
+                            "dims": len(embedding),
+                            "model_profile": profile.name,
+                        }
+                    }
+                )
+            )
+        return {"main": outputs}
+
+
+def _parse_json_reply(raw: str) -> Any:
+    """Model replies routinely arrive fenced; strip one ``` block if present."""
+    text = raw.strip()
+    if text.startswith("```"):
+        text = text.split("\n", 1)[1] if "\n" in text else ""
+        if text.rstrip().endswith("```"):
+            text = text.rstrip()[:-3]
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"reply is not valid JSON: {error}") from error
+
+
+async def _structured_completion(
+    router: Router,
+    profile: ModelProfile,
+    *,
+    instruction: str,
+    text: str,
+    schema: dict[str, Any],
+) -> Any:
+    """One structured-output call with the WS4 `schema` semantics: validate
+    against the JSON schema, retry exactly once with the validation error
+    fed back, then fail the step."""
+    messages: list[Any] = [
+        {
+            "role": "system",
+            "content": (
+                f"{instruction}\n\nRespond with a single JSON document matching this"
+                f" JSON Schema — no prose, no code fences:\n{json.dumps(schema)}"
+            ),
+        },
+        {"role": "user", "content": text},
+    ]
+    last_error: Exception | None = None
+    for _ in range(_MAX_SCHEMA_ATTEMPTS):
+        response = await router.acompletion(model=profile.name, messages=messages)
+        raw = response.choices[0].message.content or ""
+        try:
+            data = _parse_json_reply(raw)
+            jsonschema.validate(data, schema)
+            return data
+        except (ValueError, jsonschema.ValidationError) as error:
+            last_error = error
+            messages.extend(
+                [
+                    {"role": "assistant", "content": raw},
+                    {
+                        "role": "user",
+                        "content": (
+                            f"That reply was invalid: {error}. Reply again with only a"
+                            " corrected JSON document matching the schema."
+                        ),
+                    },
+                ]
+            )
+    raise ValueError(f"structured output failed schema validation after one retry: {last_error}")
+
+
+class ClassifyNode:
+    name: ClassVar[str] = "tamtree.classify"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.classify",
+        display_name="Classify",
+        description="Sorts text into one of your categories.",
+        params=[
+            _PROFILE_PARAM,
+            {"name": "text", "label": "Text", "type": "string", "required": True},
+            {
+                "name": "categories",
+                "label": "Categories",
+                "type": "json",
+                "required": True,
+                "description": "List of category names to choose from.",
+            },
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        routers = _RouterCache()
+        outputs: list[Item] = []
+        for item in ctx.input_items() or [Item()]:
+            profile = await _resolve_profile(ctx, item)
+            categories = ctx.param("categories", item=item)
+            if (
+                not isinstance(categories, list)
+                or not categories
+                or not all(isinstance(c, str) and c for c in categories)
+            ):
+                raise ValueError("'categories' must resolve to a non-empty list of strings")
+            schema = {
+                "type": "object",
+                "properties": {"category": {"type": "string", "enum": categories}},
+                "required": ["category"],
+                "additionalProperties": False,
+            }
+            data = await _structured_completion(
+                routers.get(profile),
+                profile,
+                instruction="Classify the user's text into exactly one of the given categories.",
+                text=_require_text(ctx, "text", item),
+                schema=schema,
+            )
+            outputs.append(
+                Item.model_validate(
+                    {"json": {"category": data["category"], "model_profile": profile.name}}
+                )
+            )
+        return {"main": outputs}
+
+
+class ExtractNode:
+    name: ClassVar[str] = "tamtree.extract"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.extract",
+        display_name="Extract",
+        description="Pulls structured fields out of text using your JSON schema.",
+        params=[
+            _PROFILE_PARAM,
+            {"name": "text", "label": "Text", "type": "string", "required": True},
+            {
+                "name": "schema",
+                "label": "JSON schema",
+                "type": "json",
+                "required": True,
+                "description": "JSON Schema the extracted data must match.",
+            },
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        routers = _RouterCache()
+        outputs: list[Item] = []
+        for item in ctx.input_items() or [Item()]:
+            profile = await _resolve_profile(ctx, item)
+            schema = ctx.param("schema", item=item)
+            if not isinstance(schema, dict) or not schema:
+                raise ValueError("'schema' must resolve to a JSON Schema object")
+            jsonschema.Draft202012Validator.check_schema(schema)
+            data = await _structured_completion(
+                routers.get(profile),
+                profile,
+                instruction="Extract the requested fields from the user's text.",
+                text=_require_text(ctx, "text", item),
+                schema=schema,
+            )
+            outputs.append(
+                Item.model_validate({"json": {"data": data, "model_profile": profile.name}})
+            )
+        return {"main": outputs}
+
+
+# `tamtree.nodes` entry-point target — one instance per node, registered
+# under its manifest name (same convention as tamtree_nodes.UTILITY_NODES).
+AI_NODES: list[LlmChatNode | EmbedNode | ClassifyNode | ExtractNode] = [
+    LlmChatNode(),
+    EmbedNode(),
+    ClassifyNode(),
+    ExtractNode(),
+]

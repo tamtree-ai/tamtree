@@ -4,13 +4,22 @@ version = "0.1.0.dev0"
 description = "Tamtree connector framework and built-in nodes (first-party plugin)"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-dependencies = ["httpx>=0.28", "tamtree-sdk", "psycopg[binary]>=3.3", "boto3>=1.35"]
+dependencies = [
+    "httpx>=0.28",
+    "tamtree-sdk",
+    "psycopg[binary]>=3.3",
+    "boto3>=1.35",
+    "pypdf>=5.1",
+]
 
 [project.entry-points."tamtree.nodes"]
 utility = "tamtree_nodes:UTILITY_NODES"
 
 [project.entry-points."tamtree.tools"]
 subprocess = "tamtree_nodes.code:SubprocessToolRuntime"
+
+[project.entry-points."tamtree.knowledge_sources"]
+knowledge = "tamtree_nodes.knowledge:KNOWLEDGE_SOURCES"
 
 [tool.uv.sources]
 tamtree-sdk = { workspace = true }

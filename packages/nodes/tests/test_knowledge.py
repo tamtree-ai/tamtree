@@ -1,0 +1,101 @@
+"""P6.1 knowledge sources + parse/chunk tests."""
+
+import io
+from typing import Any
+
+import httpx
+import pypdf
+import pytest
+from tamtree_nodes.knowledge import (
+    UploadKnowledgeSource,
+    UrlKnowledgeSource,
+    chunk_text,
+    parse_document,
+)
+from tamtree_sdk import PluginRegistry
+
+
+class FakeIngestContext:
+    def __init__(self) -> None:
+        self.workspace_id = "ws-1"
+        self.kb_id = "kb-1"
+        self.stored: list[tuple[bytes, str]] = []
+
+    async def put_object(self, data: bytes, mime_type: str) -> str:
+        self.stored.append((data, mime_type))
+        return f"obj-{len(self.stored)}"
+
+
+class FakeHttpClient:
+    def __init__(self, response: httpx.Response) -> None:
+        self._response = response
+
+    async def get(self, url: str) -> httpx.Response:
+        return self._response
+
+
+def test_chunk_windows_and_overlap() -> None:
+    words = " ".join(f"w{i}" for i in range(100))
+    chunks = chunk_text(words, target_tokens=40, overlap_pct=25)
+    # step = 40 - 10 = 30 → windows start at 0, 30, 60 (60+40 covers the tail).
+    assert len(chunks) == 3
+    assert chunks[0].split()[0] == "w0"
+    assert chunks[1].split()[0] == "w30"  # 25% overlap re-reads w30..w39
+    assert chunks[0].split()[-1] == "w39"
+    assert chunks[-1].split()[-1] == "w99"
+
+
+def test_chunk_empty_and_single() -> None:
+    assert chunk_text("") == []
+    assert chunk_text("   ") == []
+    assert chunk_text("only a few words", target_tokens=800) == ["only a few words"]
+
+
+def test_parse_text_and_markdown() -> None:
+    assert parse_document(b"# Title\n\nbody text", "text/markdown") == "# Title\n\nbody text"
+    assert parse_document("café".encode(), "text/plain") == "café"
+
+
+def test_parse_pdf_routes_through_pypdf() -> None:
+    writer = pypdf.PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    buffer = io.BytesIO()
+    writer.write(buffer)
+    parsed = parse_document(buffer.getvalue(), "application/pdf")
+    assert isinstance(parsed, str)  # blank page → "", but the pypdf path ran
+
+
+async def test_upload_source_points_at_existing_ref() -> None:
+    source = UploadKnowledgeSource()
+    ctx = FakeIngestContext()
+    docs = [
+        doc
+        async for doc in source.fetch(
+            {"content_ref": "obj-42", "filename": "handbook.md", "mime_type": "text/markdown"},
+            ctx,
+        )
+    ]
+    assert len(docs) == 1
+    assert docs[0].content_ref == "obj-42"
+    assert docs[0].mime_type == "text/markdown"
+    assert ctx.stored == []  # upload never re-writes the object store
+
+
+async def test_url_source_fetches_and_stores() -> None:
+    response = httpx.Response(200, content=b"hello world", headers={"content-type": "text/plain"})
+    source = UrlKnowledgeSource(client=FakeHttpClient(response))  # type: ignore[arg-type]
+    ctx = FakeIngestContext()
+    docs = [doc async for doc in source.fetch({"url": "https://example.com/doc.txt"}, ctx)]
+    assert len(docs) == 1
+    assert docs[0].uri == "https://example.com/doc.txt"
+    assert docs[0].mime_type == "text/plain"
+    assert ctx.stored == [(b"hello world", "text/plain")]
+    assert docs[0].content_ref == "obj-1"
+
+
+def test_registry_discovers_both_kinds() -> None:
+    registry = PluginRegistry()
+    registry.discover()
+    sources: dict[str, Any] = registry.knowledge_sources()
+    assert "upload" in sources
+    assert "url" in sources

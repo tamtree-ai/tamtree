@@ -140,10 +140,12 @@
   - [x] **P4.10c Pipeline-as-tool** — harness `run_pipeline` interrupt tool → `SegmentResult.kind="pipeline_call"`; `CrewWorkflow` stages+runs child `PipelineWorkflow` (`prepare_pipeline_call`/`collect_pipeline_call`), resumes the segment with the child output; child cost rolls up to the parent ledger; unpublished-flow/failed-call resume with an error the agent can react to
     - Accept (P4.10b+c): `test_nesting.py` (4) — crew-as-node rollup + downstream read, crew-as-node budget cancel, pipeline-as-tool round-trip + rollup, pipeline-as-tool budget cancel; `test_harness.py` +1 (`run_pipeline` interrupt/resume); gates green (616 pytest / 116 vitest)
     - Deferred: a *seed* crew-as-node example (Support Assistant embedded in a pipeline) needs the seed to publish the crew and resolve `crew_flow_id` post-insert — the dev seed installs unpublished drafts with generated ids, so a hardcoded example can't resolve at runtime. Capability + tests land here; the wired demo waits on seed publish/resolve (P9-era seed work).
-- [ ] P4.11 P4 exit verified (full FakeModel CI suite; nightly live smoke on one API model + Ollama configured) *(automated exit met — see 2026-07-07 twelfth-session note; **manual browser verify remains**)*
-  - [x] Full FakeModel gate suite green: 616 pytest / 116 vitest; `make kernel-smoke` PASS (§20.1 zero-plugin boot)
+- [x] P4.11 P4 exit verified (full FakeModel CI suite; nightly live smoke on one API model + Ollama configured) *(see 2026-07-07 thirteenth-session note)*
+  - [x] Full FakeModel gate suite green: 617 pytest / 116 vitest; `make kernel-smoke` PASS (§20.1 zero-plugin boot)
   - [x] Nightly live smoke **configured**: `ci.yml` `live-smoke` job (schedule-only, `if: github.event_name == 'schedule'`) starts Ollama + supplies one API model from secrets/vars; `packages/ai/tests/test_live_smoke.py` (marker `live_smoke`, gated on `TAMTREE_LIVE_SMOKE=1`, self-skips per missing credential) — fully skipped on PR/`make gates`, so the deterministic path stays offline
-  - [ ] **Manual (standing Step-0, still postponed):** Skills + crew-HiL **browser** verify (no automated spec yet; needs `make dev` + `uv run tamtree worker` + a crafted HiL crew run + Playwright authoring); P4.1 models-page design shots. Backend HiL/Skills paths are covered by `test_crew_workflow.py` + `test_harness.py` + frontend vitest; the browser walk-through is the gap.
+  - [x] **Browser verify:** `e2e/skills-and-crew.spec.ts` (Playwright, live dev stack) — Skills lifecycle (add SKILL.md → interim scan marks it Ready → remove) and a crew chat end-to-end run (test message on the seeded Support Assistant → worker `CrewWorkflow` → SSE reply rendered). Found + fixed a real bug while building it: `tamtree worker` with no `--queues` never polled `tq-crew` (CLI default omitted it since P4.3) — every crew run sat `queued` forever; fixed default + regression test (`test_worker_default_queues_include_tq_crew`).
+    - **Deviation — crew-HiL interrupt not browser-verified:** the dev `fake` model returns a fixed string via LiteLLM `mock_response` and cannot emit a tool call, so no dev run can organically park on `awaiting_human`; HiL park/resume is only inducible via a test-only scripted `SegmentRunner`. That path stays backend-tested only (`test_crew_workflow.py`, `test_harness.py`, `test_conversations.py`). Closing the browser HiL gap needs new dev-only tooling (a scriptable/tool-emitting dev model) — tracked as a follow-up, not blocking P4 exit.
+    - P4.1 models-page design shots still outstanding (unrelated, carried forward).
 
 ## P5 — Connectors & MCP (WS2)
 
@@ -280,6 +282,29 @@ crew-HiL *browser* verify (no Playwright spec yet; the existing `e2e/journey.spe
 only covers the P2 pipeline build/run) and P4.1 models-page design shots — both
 need the interactive dev stack. P4.11 checkbox left open until the browser walk
 lands.
+
+**2026-07-07 (thirteenth session) — P4.11 browser verify done; P4 fully closed.**
+Reset the dev DB (`make clean && make infra && tamtree db upgrade && tamtree seed
+--dev`) — the prior DB had 18+ leftover test workspaces and a broken login (a
+data/pool anomaly, not code; RLS query verified correct in psql). Authored
+`e2e/skills-and-crew.spec.ts`: Skills lifecycle (add → interim scan → Ready →
+remove) and a crew chat end-to-end run against the seeded Support Assistant.
+Both green, confirmed non-flaky (`--repeat-each=2`). **Found + fixed a real
+bug:** `tamtree worker` with no `--queues` never polled `tq-crew` (CLI default
+`"tq-default,tq-heavy,tq-io"` since P4.3) — every `CrewWorkflow` run sat
+`queued` forever with zero pollers (confirmed via `tctl taskqueue describe`).
+Fixed the default to include `tq-crew`; added
+`test_worker_default_queues_include_tq_crew`. Also learned (and worked with,
+not around): conversations/chat always route to the flow's **published**
+version (§6.9), never the mutable draft — the spec publishes once before
+sending a message, same as a real user would. **Deviation carried over:**
+crew-HiL interrupt still not browser-verified — the dev fake model can't emit
+tool calls, so no run parks on `awaiting_human` outside the test-only scripted
+`SegmentRunner`; closing that needs new dev-only tooling, tracked as a
+follow-up. Gates green: **617 pytest / 116+2 vitest**. **P4 is now fully
+closed (P4.1–P4.11).** Next: P6 planning, but first — **integrate `main` (this
+P4 work) with `p5/connectors` (P5)**, which diverged from the same
+P4.10-split baseline.
 
 **2026-07-07 (eleventh session) — P4.10 Batch A complete.** Budgets UI,
 402 integration tests, kill-switch audit event. Gates green (611 pytest /

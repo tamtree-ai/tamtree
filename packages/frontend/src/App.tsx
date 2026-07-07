@@ -17,12 +17,14 @@ import { FlowsPage } from './pages/FlowsPage';
 import { LoginPage } from './pages/LoginPage';
 import { ModelsPage } from './pages/ModelsPage';
 import { PersonasPage } from './pages/PersonasPage';
+import { PluginsPage } from './pages/PluginsPage';
 import { Placeholder } from './pages/Placeholder';
 import { PoliciesPage } from './pages/PoliciesPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { RunDetailPage } from './pages/RunDetailPage';
 import { RunsPage } from './pages/RunsPage';
 import { SkillsPage } from './pages/SkillsPage';
+import { ToolsPage } from './pages/ToolsPage';
 
 export function App() {
   return (
@@ -45,10 +47,8 @@ export function App() {
             path="/agents/:id"
             element={<Placeholder title="Agent detail" lands="the AI core (P4)" />}
           />
-          <Route
-            path="/tools"
-            element={<Placeholder title="Tools & MCP" lands="connectors & MCP (P5)" />}
-          />
+          <Route path="/tools" element={<ToolsPage />} />
+          <Route path="/plugins" element={<PluginsPage />} />
           <Route path="/models" element={<ModelsPage />} />
           <Route path="/skills" element={<SkillsPage />} />
           <Route path="/personas" element={<PersonasPage />} />

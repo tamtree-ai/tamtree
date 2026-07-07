@@ -431,10 +431,21 @@ async def me(request: Request, context: WorkspaceDep) -> MeOut:
 
 
 @studio_router.get("/node-types")
-async def node_types(request: Request) -> dict[str, Any]:
+async def node_types(request: Request, ctx: WorkspaceDep) -> dict[str, Any]:
     """Manifest catalog for the editor (palette, port handles, param panel)."""
     registry = getattr(request.app.state, "registry", None)
     if registry is None:
         raise ApiError(500, "internal", "plugin registry is not initialized")
-    items = [impl.manifest.model_dump(mode="json") for _, impl in sorted(registry.nodes().items())]
+    disabled: set[str] = set()
+    v1 = getattr(request.app.state, "v1", None)
+    if v1 is not None:
+        from tamtree_server.plugins_api import disabled_plugins
+
+        disabled = await disabled_plugins(v1, ctx.workspace_id)
+    node_plugins = registry.node_plugins()
+    items = [
+        impl.manifest.model_dump(mode="json")
+        for name, impl in sorted(registry.nodes().items())
+        if node_plugins.get(name) not in disabled
+    ]
     return {"items": items}

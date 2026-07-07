@@ -96,7 +96,7 @@ async def _boot_api() -> None:
     async with app.router.lifespan_context(app):
         registry = app.state.registry
         assert registry.nodes() == {}, "API booted with node plugins registered"
-        assert sorted(registry.plugins()) == ["tamtree-sdk"], (
+        assert sorted(registry.plugins()) == ["tamtree-sdk", "tamtree-server"], (
             f"API discovered unexpected plugins: {sorted(registry.plugins())}"
         )
         transport = httpx.ASGITransport(app=app)

@@ -135,6 +135,14 @@ def test_every_utility_node_declares_a_valid_manifest() -> None:
         "tamtree.wait",
         "tamtree.code",
         "tamtree.http_request",
+        "tamtree.slack_post_message",
+        "tamtree.github_create_issue",
+        "tamtree.telegram_send_message",
+        "tamtree.notion_create_page",
+        "tamtree.google_sheets_append",
+        "tamtree.gmail_send",
+        "tamtree.s3_put_object",
+        "tamtree.postgres_query",
     }
     for node in UTILITY_NODES:
         assert node.name == node.manifest.name  # registry registers by this attr

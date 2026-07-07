@@ -70,6 +70,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     label: 'Connect',
     items: [
       { to: '/tools', label: 'Tools & MCP', icon: Wrench },
+      { to: '/plugins', label: 'Community nodes', icon: Boxes },
       { to: '/models', label: 'Models', icon: Cpu },
       { to: '/credentials', label: 'Credentials', icon: KeyRound },
     ],

@@ -1,0 +1,92 @@
+"""Production `ToolRuntime` wiring (P5.5): routes by `ToolSpec.kind`."""
+
+from collections.abc import Callable
+from typing import Any
+
+from tamtree_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
+
+from tamtree_ai.mcp_client import McpHttpToolRuntime
+
+__all__ = ["CompositeToolRuntime"]
+
+_IDEMPOTENCY_TTL_S = 24 * 3600
+IdempotencyFactory = Callable[[str], Any]
+
+
+class CompositeToolRuntime:
+    """Dispatches tool execution to the v1 runtimes (subprocess + MCP HTTP)."""
+
+    name = "composite"
+
+    def __init__(
+        self,
+        *,
+        code_runtime: ToolRuntime | None = None,
+        idempotency_factory: IdempotencyFactory | None = None,
+        http_client: Any | None = None,
+    ) -> None:
+        self._subprocess = code_runtime
+        self._mcp = McpHttpToolRuntime(http_client=http_client)
+        self._idempotency_factory = idempotency_factory
+
+    def _store(self, workspace_id: str) -> Any | None:
+        if self._idempotency_factory is None:
+            return None
+        return self._idempotency_factory(workspace_id)
+
+    async def execute(
+        self,
+        tool: ToolSpec,
+        input: dict[str, Any],
+        *,
+        workspace_id: str,
+        idempotency_key: str | None,
+        limits: ToolLimits,
+    ) -> ToolResult:
+        if tool.side_effecting and idempotency_key is None:
+            raise ValueError(f"tool {tool.id!r} is side-effecting: idempotency_key is required")
+        store = self._store(workspace_id)
+        if idempotency_key is not None and store is not None:
+            cached = await store.get(idempotency_key)
+            if cached is not None:
+                return ToolResult.model_validate({**cached, "deduplicated": True})
+
+        if tool.kind == "code":
+            if self._subprocess is None:
+                result = ToolResult(
+                    ok=False,
+                    output=None,
+                    error="code tool runtime is not configured",
+                    duration_ms=0,
+                )
+            else:
+                result = await self._subprocess.execute(
+                    tool,
+                    input,
+                    workspace_id=workspace_id,
+                    idempotency_key=None,
+                    limits=limits,
+                )
+        elif tool.kind == "mcp_external":
+            result = await self._mcp.execute(
+                tool,
+                input,
+                workspace_id=workspace_id,
+                idempotency_key=None,
+                limits=limits,
+            )
+        else:
+            result = ToolResult(
+                ok=False,
+                output=None,
+                error=f"unsupported tool kind {tool.kind!r}",
+                duration_ms=0,
+            )
+
+        if idempotency_key is not None and store is not None and result.ok:
+            await store.put(
+                idempotency_key,
+                result.model_dump(mode="json"),
+                ttl_s=_IDEMPOTENCY_TTL_S,
+            )
+        return result

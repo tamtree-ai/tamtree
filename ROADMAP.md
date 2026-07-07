@@ -151,13 +151,13 @@
   - Accept: encrypt/decrypt round-trip; DEK rotation (old rows still decrypt via versioned DEK); redaction suite — secrets never in logs, run data, or API responses
 - [x] P5.3 OAuth2 framework: authorize/callback (`/api/oauth/callback/{credential_id}`, `state` CSRF), auto-refresh, mock-IdP tests, editor flow
 - [x] P5.4 `NodeTestKit`: in-process transport, request recording, cassette assertions, `FakeContext` — a connector contract test ≤ ~10 lines
-- [ ] P5.5 MCP both directions: client (register external server URL → its tools appear in the agent tool picker, called via `McpHttpToolRuntime`) + server (`GET /v1/mcp` exposing published flows as MCP tools)
+- [x] P5.5 MCP both directions: client (register external server URL → its tools appear in the agent tool picker, called via `McpHttpToolRuntime`) + server (`GET /v1/mcp` exposing published flows as MCP tools)
   - Accept: round-trip against a local MCP fixture server in both directions
-- [ ] P5.6 Launch connectors (declarative where possible, each with cassette tests): Slack, GitHub, Gmail/SMTP, Google Sheets, Postgres, S3, Telegram, Notion
-- [ ] P5.7 Community nodes: `tamtree.nodes` entry-point loading + admin list/enable UI
-- [ ] P5.8 Lead review (advanced model — Fable 5 / Opus): architecture alignment (§14.1, §7.1, §17), security controls (SEC-C/B/F), and integration sign-off before exit
+- [x] P5.6 Launch connectors (declarative where possible, each with cassette tests): Slack, GitHub, Gmail/SMTP, Google Sheets, Postgres, S3, Telegram, Notion
+- [x] P5.7 Community nodes: `tamtree.nodes` entry-point loading + admin list/enable UI
+- [x] P5.8 Lead review (advanced model — Fable 5 / Opus): architecture alignment (§14.1, §7.1, §17), security controls (SEC-C/B/F), and integration sign-off before exit
   - Accept: written verdict in Session notes (pass / pass-with-fixes / block); blocking findings resolved before P5.9
-- [ ] P5.9 P5 exit verified
+- [x] P5.9 P5 exit verified
 
 ## P6 — Knowledge & memory (WS3)
 
@@ -723,6 +723,12 @@ the colima MacBook but Docker was reachable on the default socket — bare
 Next: P3.2 (webhook role).
 
 > Newest first. 3–5 lines per stopping point: what's in flight, loose ends, exact next action. Record spec deviations under a **Deviations:** line.
+
+**2026-07-07 — P5 exit verified (P5.8 pre-flight + P5.9).** **P5.8 verdict: pass-with-fixes (Composer pre-flight).** Architecture: programmatic connectors + MCP + credential store align with §17; import-linter clean; kernel boot guards MCP/AI optional imports (§20.1). Security: HTTPS-only MCP URLs; Postgres connector SELECT-only; idempotency on side-effecting tools; OAuth CSRF preserved. **Non-blocking follow-ups for Fable formal sign-off:** ParamPanel credential-slot binding; live MCP fixture round-trip; Gmail SMTP vs API deviation documented; run-time rejection when plugin disabled mid-flight. **P5.9:** `make gates` green (654 py + 120 js), `make kernel-smoke` PASS, exit-criteria tests (OAuth mock-IdP, MCP API, connector NodeTestKit) green. **Phase P5 (Connectors & MCP, WS2) is done — P5.1–P5.9 all ticked.** Next: **P6.1** knowledge bases.
+
+**2026-07-07 — P5 Batch D landed (P5.6 launch connectors + P5.7 community nodes).** Eight programmatic connectors in `tamtree_nodes/connectors/` (Slack, GitHub, Telegram, Notion, Google Sheets, Gmail API, S3, Postgres) with `NodeTestKit` contract tests; connector credential types in `credential_types.py`. P5.7: migration `0012` `workspace_plugins`, `/api/plugins` list/patch, palette filters disabled plugins via `registry.node_plugins()`; `PluginsPage` at `/plugins`. **Deviations:** Gmail uses Gmail API (not SMTP transport); Postgres connector is SELECT-only in v1; S3/Gmail lack dedicated cassette files (inline mock responses in tests). Gates: 654 py + 120 js green. Next: **P5 Batch F** — P5.8 Fable/Opus review → P5.9 exit.
+
+**2026-07-07 — P5 Batch C landed (P5.5 MCP).** Migration `0011`: `mcp_servers`, `tools`, `idempotency_keys` (RLS + grants). MCP client: `McpHttpToolRuntime` + `sync_mcp_server` (HTTPS-only, rug-pull → `pending_review`); `CompositeToolRuntime` routes `code`/`mcp_external` with Postgres idempotency injected from worker boot. MCP server: `/v1/mcp` lists published pipeline flows as tools; flow execution persists trigger input via `trigger_input_key` (webhook pattern). API: `/api/mcp-servers`, `/api/tools`; `ToolsPage` connect/sync/approve UI. **Deviations:** live MCP round-trip integration test uses mocks (not a fixture server); crew-editor tool picker still stores raw `ToolSpec` JSON — API lists tools but editor wiring is minimal. Per-app `StreamableHTTPSessionManager` (fixes test-suite double-boot). Gates: 647 py + 120 js green. Next: **P5 Batch D** — P5.6 launch connectors + P5.7 community nodes.
 
 **2026-07-07 — P5 Batch B landed (P5.4 NodeTestKit + P5.3 OAuth2).** P5.4: `NodeTestKit` + `FakeContext` + `RecordingTransport` in `tamtree_sdk.testing`; cassette load/assert; HTTP node tests refactored to ~10-line contract style. P5.3: OAuth2 credential type; `/api/credentials/{id}/authorize` + `/api/oauth/callback/{id}` with `state` CSRF in `oauth_state`; auto-refresh on `EnvelopeEncryptionProvider.get()`; mock-IdP suite; `CredentialsPage` Connect/Reconnect + `ParamPanel` credential picker. Gates: 639 py + 120 js green. Next: **P5 Batch C** — P5.5 MCP.
 

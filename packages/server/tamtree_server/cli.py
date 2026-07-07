@@ -79,6 +79,22 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     # (§20.2 rule 3), so the boot factory resolves dynamically and the
     # runner lazy-loads the harness stack on the first crew segment.
     events = RedisRunEventStream(Redis.from_url(settings.redis_url))
+    from tamtree_ai.tool_runtime import CompositeToolRuntime
+    from tamtree_sdk.tools import ToolRuntime
+
+    from tamtree_server.idempotency import PostgresIdempotencyStore
+
+    def _idempotency_factory(workspace_id: str) -> PostgresIdempotencyStore:
+        return PostgresIdempotencyStore(db_engine, workspace_id=workspace_id)
+
+    subprocess_runtime = registry.tools()["subprocess"]
+    if not isinstance(subprocess_runtime, ToolRuntime):
+        raise SystemExit("subprocess tool runtime plugin is missing or invalid")
+
+    tool_runtime = CompositeToolRuntime(
+        code_runtime=subprocess_runtime,
+        idempotency_factory=_idempotency_factory,
+    )
     crew = importlib.import_module("tamtree_ai.worker").build_crew_runner(
         registry=registry,
         flows=flows,
@@ -89,6 +105,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         .render_as_string(hide_password=False),
         events=events,
         skills=PostgresSkillResolver(db_engine),
+        tool_runtime=tool_runtime,
     )
     return RuntimeContext(
         registry=registry,

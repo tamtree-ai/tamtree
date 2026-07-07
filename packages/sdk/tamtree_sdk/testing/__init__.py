@@ -22,13 +22,16 @@ from tamtree_sdk.testing.contracts import (
     WorkspaceResolverContract,
 )
 from tamtree_sdk.testing.fakes import FakeExecutionContext, FakeIngestContext
+from tamtree_sdk.testing.node_test_kit import Cassette, FakeContext, NodeTestKit, RecordingTransport
 
 __all__ = [
     "AuditSinkContract",
     "AuthProviderContract",
+    "Cassette",
     "CredentialProviderContract",
     "EntitlementGateContract",
     "EvalJudgeContract",
+    "FakeContext",
     "FakeExecutionContext",
     "FakeIngestContext",
     "GuardrailDetectorContract",
@@ -36,6 +39,8 @@ __all__ = [
     "KnowledgeSourceContract",
     "MemoryStoreContract",
     "NodeContract",
+    "NodeTestKit",
+    "RecordingTransport",
     "SkillSourceContract",
     "ToolRuntimeContract",
     "VectorStoreAdapterContract",

@@ -1,4 +1,4 @@
-"""Minimal fakes for contract tests. The full `NodeTestKit` lands at P5.4."""
+"""Fakes for contract tests. Full ``NodeTestKit`` is in ``node_test_kit`` (P5.4)."""
 
 import logging
 from typing import Any

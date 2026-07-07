@@ -169,8 +169,8 @@
 
 *Exit: retrieval-quality + adapter-conformance + tenant-leakage suites green; memory persists across sessions.*
 
-- [ ] P6.1 Knowledge bases: CRUD + `KbIngestWorkflow` (tamtree-system) — fetch via `KnowledgeSource` implementations (§17.8; v1 ships `upload` + `url`, community sources via `tamtree.knowledge_sources`) → parse (txt/md/PDF via pypdf) → chunk (~800 tokens, 15 % overlap, per-KB config) → embed (per-KB profile) → adapter upsert; reindex on embedding-model change; ingestion status UI
-- [ ] P6.2 pgvector adapter: HNSW dense + tsvector keyword + RRF (k=60) fused in SQL; managed `knowledge.search(kb, query, k)` tool through the normal `ToolRuntime` path; retrieved chunk ids captured per step (feeds P7.1 groundedness)
+- [x] P6.1 Knowledge bases: CRUD + `KbIngestWorkflow` (tamtree-system) — fetch via `KnowledgeSource` implementations (§17.8; v1 ships `upload` + `url`, community sources via `tamtree.knowledge_sources`) → parse (txt/md/PDF via pypdf) → chunk (~800 tokens, 15 % overlap, per-KB config) → embed (per-KB profile) → adapter upsert; reindex on embedding-model change; ingestion status UI *(deviation: HNSW ANN indexing deferred to P6.3 — see session note; a system-namespace worker (`tamtree worker --namespace tamtree-system`) is required for ingestion to fire)*
+- [x] P6.2 pgvector adapter: HNSW dense + tsvector keyword + RRF (k=60) fused in SQL; managed `knowledge.search(kb, query, k)` tool through the normal `ToolRuntime` path; retrieved chunk ids captured per step (feeds P7.1 groundedness) *(dense is exact cosine in v1 — HNSW deferred to P6.3; per-step chunk-id capture surfaced in the tool result, full groundedness wiring lands P7.1)*
 - [ ] P6.3 Chroma/Qdrant/OpenSearch adapters + capability flags, all registered via `tamtree.vector_stores` entry points (§17.8); **conformance suite** (testcontainers) run against all four — identical upsert/search/delete/filter/hybrid semantics + tenant-leakage tests (workspace A can never retrieve workspace B chunks)
 - [ ] P6.4 `end_users` identity + merge endpoint (re-point FKs, concatenate history); per-end-user memory: post-conversation extraction (cheap profile) → `agent_memories(scope=user)` + vector recall block ⑤
 - [ ] P6.5 Long-term memory: managed `memory.read`/`memory.write` tools against the `MemoryStore` protocol (§17.8; v1 default: pgvector `agent_memories`, community stores via `tamtree.memory_stores`); `memory_mode=long_term`; `/api/memories` inspect/edit/delete
@@ -256,6 +256,46 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-08 (later) — P6.1 + P6.2 complete. Knowledge & memory: KBs,
+ingestion, pgvector retrieval, and the knowledge.search tool all landed.**
+Built the full ingestion + retrieval stack on top of the morning's
+foundations (schema/CRUD + adapter):
+- **Nodes** (`cded77e`) — `KnowledgeSource` `upload`+`url` (§17.8, keyed by
+  name==kind) + `parse_document` (txt/md/PDF via lazy pypdf) + `chunk_text`
+  (~800-token windows / 15% overlap; tokens≈words, documented). Contract:
+  `await source.fetch(...)` → async iterator.
+- **Engine/AI** (`396dc2c`) — new `KbStore` + `Ingestor` RuntimeContext seams
+  (impls in the server, so the engine still imports only the sdk); durable
+  `KbIngestWorkflow` on the **tamtree-system** namespace (prepare→run→
+  complete, or fail+re-raise; retried/heartbeated). `embed_texts` factored
+  into `packages/ai/embeddings.py` (shared by the Embed node + ingestion;
+  fake profile stays offline/deterministic).
+- **Server ingest** (`2d3ec82`) — `PostgresKbStore` (status machine) +
+  `ServerIngestor` (fetch→parse→chunk→embed→ensure_collection+upsert;
+  idempotent per-document replace); documents API (url / upload-via-text-or-
+  base64 → object store) + reingest + reindex; ingest fires on a new
+  `V1Deps.temporal_system` client (TQ_HEAVY), best-effort.
+- **knowledge.search** (`40bd547`) — `KnowledgeSearchRuntime` native tool
+  (dense/keyword/hybrid per KB retriever mode; returns chunks + chunk_ids for
+  P7.1); `CompositeToolRuntime` gains a `native_runtimes` map + `kind=="native"`
+  dispatch; wired at cli boot.
+- **UI** (`39ce823`) — KnowledgePage (KB CRUD + documents + plain-language
+  ingestion status + reingest/reindex), replacing the `/knowledge` placeholder.
+Gates green: **690 pytest / 124 vitest**, ruff/format/mypy/lint-imports clean,
+`make kernel-smoke` PASS, frontend build OK.
+**Deviations (recorded):** dense search is exact cosine — a fixed-dim HNSW
+index over a shared **dimensionless** `kb_chunks.embedding` column isn't
+expressible and per-KB index DDL needs owner privileges the §10.1 worker
+roles lack; ANN indexing lands with the multi-adapter/perf work (**P6.3**).
+Chunk "tokens" are whitespace words (v1). **Ops note:** ingestion requires a
+worker on the system namespace (`tamtree worker --namespace tamtree-system`) —
+not started by default `make dev`.
+**Not yet browser-verified:** the live ingest round-trip (needs the dev stack
++ the system-namespace worker + a real/Ollama embedding profile, or the fake
+profile). Backend is covered end-to-end by `test_kb_ingest_server.py` +
+`test_knowledge_search.py` against Postgres/pgvector.
+Next: **P6.3** (Chroma/Qdrant/OpenSearch adapters + conformance suite + HNSW).
 
 **2026-07-08 — Branch integration + P6 foundations (P6.1a schema/CRUD +
 P6.2 pgvector adapter). P6.1/P6.2 checkboxes still open.**

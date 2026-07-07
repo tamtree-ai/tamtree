@@ -1,0 +1,153 @@
+"""P6.1 knowledge bases CRUD tests — create/list/get/patch/delete, name
+uniqueness, embed-profile change clears embed_dim, and RLS cross-tenant
+isolation (a KB in workspace A is invisible to workspace B)."""
+
+import uuid
+from collections.abc import AsyncIterator
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_sdk import PluginRegistry
+from tamtree_server.app import create_app
+from tamtree_server.auth import AuthDeps
+from tamtree_server.v1 import V1Deps
+
+CSRF = {"X-Tamtree-Client": "studio"}
+
+
+@pytest.fixture
+def ws_app(app_engine: AsyncEngine) -> FastAPI:
+    return create_app(
+        V1Deps(db=app_engine, registry=PluginRegistry(), workspace_id=str(uuid.uuid4())),
+        auth=AuthDeps(db=app_engine, jwt_secret="p6-test-secret-0123456789abcdef"),
+    )
+
+
+async def _register(app: FastAPI) -> httpx.AsyncClient:
+    transport = httpx.ASGITransport(app=app)
+    client = httpx.AsyncClient(transport=transport, base_url="http://test")
+    register = await client.post(
+        "/api/auth/register",
+        json={
+            "name": "KB Tester",
+            "email": f"kb-{uuid.uuid4().hex[:10]}@example.com",
+            "password": "correct horse ok",
+        },
+        headers=CSRF,
+    )
+    assert register.status_code == 201, register.text
+    return client
+
+
+@pytest.fixture
+async def api(ws_app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    client = await _register(ws_app)
+    yield client
+    await client.aclose()
+
+
+async def test_kb_crud_roundtrip(api: httpx.AsyncClient) -> None:
+    created = await api.post(
+        "/api/knowledge-bases",
+        json={"name": "Handbook", "description": "HR docs", "embed_profile": "fake"},
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    kb = created.json()
+    assert kb["name"] == "Handbook"
+    assert kb["embed_profile"] == "fake"
+    assert kb["chunk_target_tokens"] == 800
+    assert kb["chunk_overlap_pct"] == 15
+    assert kb["retriever_mode"] == "hybrid"
+    assert kb["document_count"] == 0 and kb["chunk_count"] == 0
+
+    listed = await api.get("/api/knowledge-bases")
+    assert listed.status_code == 200
+    assert any(item["id"] == kb["id"] for item in listed.json()["items"])
+
+    got = await api.get(f"/api/knowledge-bases/{kb['id']}")
+    assert got.status_code == 200 and got.json()["id"] == kb["id"]
+
+    deleted = await api.delete(f"/api/knowledge-bases/{kb['id']}", headers=CSRF)
+    assert deleted.status_code == 204
+    assert (await api.get("/api/knowledge-bases")).json()["items"] == []
+
+
+async def test_duplicate_name_conflicts(api: httpx.AsyncClient) -> None:
+    body = {"name": "Docs", "embed_profile": "fake"}
+    first = await api.post("/api/knowledge-bases", json=body, headers=CSRF)
+    assert first.status_code == 201, first.text
+    second = await api.post("/api/knowledge-bases", json=body, headers=CSRF)
+    assert second.status_code == 409, second.text
+
+
+async def test_patch_updates_config(api: httpx.AsyncClient) -> None:
+    kb = (
+        await api.post(
+            "/api/knowledge-bases",
+            json={"name": "Faq", "embed_profile": "fake", "chunk_target_tokens": 500},
+            headers=CSRF,
+        )
+    ).json()
+    patched = await api.patch(
+        f"/api/knowledge-bases/{kb['id']}",
+        json={"description": "Frequently asked", "chunk_overlap_pct": 20},
+        headers=CSRF,
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["description"] == "Frequently asked"
+    assert patched.json()["chunk_overlap_pct"] == 20
+    assert patched.json()["chunk_target_tokens"] == 500
+
+
+async def test_changing_embed_profile_clears_dim(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    kb = (
+        await api.post(
+            "/api/knowledge-bases",
+            json={"name": "Reindex", "embed_profile": "fake"},
+            headers=CSRF,
+        )
+    ).json()
+    # Simulate a completed ingest having set embed_dim.
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE knowledge_bases SET embed_dim = 8 WHERE id = :id"),
+            {"id": kb["id"]},
+        )
+    patched = await api.patch(
+        f"/api/knowledge-bases/{kb['id']}",
+        json={"embed_profile": "openai-small"},
+        headers=CSRF,
+    )
+    assert patched.status_code == 200, patched.text
+    # New profile invalidates existing vectors → dim reset for the next ingest.
+    assert patched.json()["embed_dim"] == 0
+
+
+async def test_missing_kb_is_404(api: httpx.AsyncClient) -> None:
+    missing = await api.get(f"/api/knowledge-bases/{uuid.uuid4()}")
+    assert missing.status_code == 404
+
+
+async def test_rls_isolates_across_workspaces(ws_app: FastAPI) -> None:
+    alice = await _register(ws_app)
+    bob = await _register(ws_app)
+    try:
+        kb = (
+            await alice.post(
+                "/api/knowledge-bases",
+                json={"name": "Alice KB", "embed_profile": "fake"},
+                headers=CSRF,
+            )
+        ).json()
+        # Bob's workspace cannot see or fetch Alice's KB.
+        assert (await bob.get("/api/knowledge-bases")).json()["items"] == []
+        assert (await bob.get(f"/api/knowledge-bases/{kb['id']}")).status_code == 404
+    finally:
+        await alice.aclose()
+        await bob.aclose()

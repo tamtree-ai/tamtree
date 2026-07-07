@@ -37,6 +37,7 @@ from tamtree_server.credentials import configure as configure_credentials
 from tamtree_server.credentials_api import credentials_router
 from tamtree_server.crypto import EnvelopeCrypto, resolve_root_key
 from tamtree_server.db import create_engine, ensure_default_workspace
+from tamtree_server.knowledge_api import knowledge_router
 from tamtree_server.oauth_api import oauth_router
 from tamtree_server.personas_api import personas_router
 from tamtree_server.plugins_api import plugins_router
@@ -179,6 +180,7 @@ def create_app(
     if tools_router is not None:
         app.include_router(tools_router)  # tools + MCP servers (P5.5)
     app.include_router(plugins_router)  # community node plugins (P5.7)
+    app.include_router(knowledge_router)  # knowledge bases CRUD (P6.1)
     app.include_router(webhook_router)  # public trigger ingress (P3.2)
 
     @app.middleware("http")

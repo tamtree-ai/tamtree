@@ -650,6 +650,216 @@
         "title": "Item",
         "type": "object"
       },
+      "KbCreate": {
+        "properties": {
+          "chunk_overlap_pct": {
+            "default": 15,
+            "maximum": 50.0,
+            "minimum": 0.0,
+            "title": "Chunk Overlap Pct",
+            "type": "integer"
+          },
+          "chunk_target_tokens": {
+            "default": 800,
+            "maximum": 4000.0,
+            "minimum": 64.0,
+            "title": "Chunk Target Tokens",
+            "type": "integer"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "embed_profile": {
+            "default": "",
+            "title": "Embed Profile",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "retriever_mode": {
+            "default": "hybrid",
+            "pattern": "^(hybrid|dense|keyword)$",
+            "title": "Retriever Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "KbCreate",
+        "type": "object"
+      },
+      "KbOut": {
+        "properties": {
+          "chunk_count": {
+            "title": "Chunk Count",
+            "type": "integer"
+          },
+          "chunk_overlap_pct": {
+            "title": "Chunk Overlap Pct",
+            "type": "integer"
+          },
+          "chunk_target_tokens": {
+            "title": "Chunk Target Tokens",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "document_count": {
+            "title": "Document Count",
+            "type": "integer"
+          },
+          "embed_dim": {
+            "title": "Embed Dim",
+            "type": "integer"
+          },
+          "embed_profile": {
+            "title": "Embed Profile",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "retriever_mode": {
+            "title": "Retriever Mode",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "embed_profile",
+          "embed_dim",
+          "chunk_target_tokens",
+          "chunk_overlap_pct",
+          "retriever_mode",
+          "document_count",
+          "chunk_count",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "KbOut",
+        "type": "object"
+      },
+      "KbPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/KbOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "KbPage",
+        "type": "object"
+      },
+      "KbUpdate": {
+        "properties": {
+          "chunk_overlap_pct": {
+            "anyOf": [
+              {
+                "maximum": 50.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunk Overlap Pct"
+          },
+          "chunk_target_tokens": {
+            "anyOf": [
+              {
+                "maximum": 4000.0,
+                "minimum": 64.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunk Target Tokens"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "embed_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embed Profile"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "retriever_mode": {
+            "anyOf": [
+              {
+                "pattern": "^(hybrid|dense|keyword)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retriever Mode"
+          }
+        },
+        "title": "KbUpdate",
+        "type": "object"
+      },
       "LoginBody": {
         "properties": {
           "email": {

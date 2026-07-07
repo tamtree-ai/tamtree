@@ -259,7 +259,11 @@ def test_upgrade_downgrade_round_trip() -> None:
     """Full 0002 round-trip on a dedicated cluster (roles are cluster-wide,
     so the session-scoped container must stay untouched)."""
     with PostgresContainer(
-        "postgres:16-alpine", username="test", password="test", dbname="test"
+        # pgvector image: migration 0013 creates the `vector` extension (§17.5).
+        "pgvector/pgvector:pg16",
+        username="test",
+        password="test",
+        dbname="test",
     ) as container:
         url = _url(container, "test", "test")
         config = Config()

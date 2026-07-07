@@ -20,8 +20,10 @@ ENGINE_ROLE_PASSWORD = "engine-test-password"  # test-container-only
 
 @pytest.fixture(scope="session")
 def pg_container() -> Iterator[PostgresContainer]:
+    # pgvector image (not plain postgres): migration 0013 creates the `vector`
+    # extension for kb_chunks embeddings (§17.5).
     with PostgresContainer(
-        "postgres:16-alpine", username="test", password="test", dbname="test"
+        "pgvector/pgvector:pg16", username="test", password="test", dbname="test"
     ) as container:
         yield container
 

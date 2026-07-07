@@ -87,6 +87,8 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
 
     from tamtree_server.idempotency import PostgresIdempotencyStore
     from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor
+    from tamtree_server.knowledge_search import ENTRYPOINT as KNOWLEDGE_SEARCH
+    from tamtree_server.knowledge_search import KnowledgeSearchRuntime
 
     def _idempotency_factory(workspace_id: str) -> PostgresIdempotencyStore:
         return PostgresIdempotencyStore(db_engine, workspace_id=workspace_id)
@@ -98,6 +100,11 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     tool_runtime = CompositeToolRuntime(
         code_runtime=subprocess_runtime,
         idempotency_factory=_idempotency_factory,
+        native_runtimes={
+            KNOWLEDGE_SEARCH: KnowledgeSearchRuntime(
+                engine=db_engine, registry=registry, models=models
+            )
+        },
     )
     crew = importlib.import_module("tamtree_ai.worker").build_crew_runner(
         registry=registry,

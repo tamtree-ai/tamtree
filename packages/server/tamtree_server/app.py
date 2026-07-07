@@ -96,6 +96,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     engine = create_engine(settings.database_url)
     crypto = EnvelopeCrypto(resolve_root_key(settings))
     configure_credentials(engine=engine, crypto=crypto)
+    from tamtree_server.pgvector_adapter import configure as configure_pgvector
+
+    configure_pgvector(engine=engine)
     registry = PluginRegistry()
     registry.discover()
     # Session auth replaces the OSS default hooks (P2.2, §17.7).

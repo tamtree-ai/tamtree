@@ -24,6 +24,7 @@ tamtree = "tamtree_server.cli:main"
 
 [project.entry-points."tamtree.plugins"]
 server-credentials = "tamtree_server.credentials:register"
+server-pgvector = "tamtree_server.pgvector_adapter:register"
 
 [tool.uv.sources]
 tamtree-sdk = { workspace = true }

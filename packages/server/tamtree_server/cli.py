@@ -66,6 +66,9 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.credentials import configure as configure_credentials
 
     configure_credentials(engine=db_engine, crypto=crypto)
+    from tamtree_server.pgvector_adapter import configure as configure_pgvector
+
+    configure_pgvector(engine=db_engine)
     registry = PluginRegistry()
     registry.discover()
     for queue in queues:

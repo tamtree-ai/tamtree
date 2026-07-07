@@ -1,0 +1,176 @@
+"""SEC-C1/C2 — `SafeHttpClient`: the only approved path to user-supplied URLs.
+
+Every node reaches the network through `ctx.http()` (§17.3), so this client
+carries SSRF policy everywhere: scheme allowlist, DNS resolution pinning,
+private-range denial, per-hop redirect re-validation, egress allowlists on
+resolved hosts, timeout and streamed response-size caps.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import socket
+from typing import Any
+from urllib.parse import urlparse, urlunparse
+
+import httpx
+
+__all__ = ["EgressPolicyError", "ResponseTooLargeError", "SafeHttpClient"]
+
+_DEFAULT_TIMEOUT = 30.0
+_DEFAULT_MAX_BYTES = 25 * 1024 * 1024
+_MAX_REDIRECTS = 5
+_ALLOWED_SCHEMES = frozenset({"http", "https"})
+
+
+class EgressPolicyError(ValueError):
+    """Raised when a URL fails SSRF or egress-allowlist checks."""
+
+
+class ResponseTooLargeError(ValueError):
+    """Raised when a response exceeds the configured size cap."""
+
+
+def _host_allowed(host: str, allowlist: list[str]) -> bool:
+    if not allowlist:
+        return True
+    host_lower = host.lower().rstrip(".")
+    for entry in allowlist:
+        suffix = entry.lower().removeprefix("https://").removeprefix("http://").rstrip("/")
+        if host_lower == suffix or host_lower.endswith(f".{suffix}"):
+            return True
+    return False
+
+
+def _ip_blocked(
+    addr: ipaddress.IPv4Address | ipaddress.IPv6Address, *, block_private: bool
+) -> bool:
+    if not block_private:
+        return False
+    if addr.is_loopback or addr.is_private or addr.is_link_local:
+        return True
+    if addr.is_multicast or addr.is_unspecified or addr.is_reserved:
+        return True
+    if isinstance(addr, ipaddress.IPv4Address) and addr in ipaddress.ip_network("100.64.0.0/10"):
+        return True
+    return isinstance(addr, ipaddress.IPv6Address) and addr in ipaddress.ip_network("fc00::/7")
+
+
+async def _resolve_host(host: str, port: int) -> list[tuple[socket.AddressFamily, str]]:
+    loop = asyncio.get_running_loop()
+    infos = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    if not infos:
+        raise EgressPolicyError(f"could not resolve host {host!r}")
+    return [(info[0], info[4][0]) for info in infos]
+
+
+def _check_resolved(
+    host: str, addresses: list[tuple[socket.AddressFamily, str]], *, block_private: bool
+) -> str:
+    for _, ip_str in addresses:
+        addr = ipaddress.ip_address(ip_str)
+        if _ip_blocked(addr, block_private=block_private):
+            raise EgressPolicyError(f"egress to {host!r} ({ip_str}) is blocked")
+    return addresses[0][1]
+
+
+async def _read_bounded(response: httpx.Response, max_bytes: int) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in response.aiter_bytes():
+        total += len(chunk)
+        if total > max_bytes:
+            await response.aclose()
+            raise ResponseTooLargeError(f"response exceeded max size of {max_bytes} bytes")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+class SafeHttpClient:
+    """Egress-policy-aware async HTTP client (SEC-C1/C2).
+
+    Implements the ``httpx.AsyncClient`` surface used by nodes. Each ``request``
+    returns a fully-buffered ``httpx.Response`` (size-capped while streaming).
+    """
+
+    def __init__(
+        self,
+        *,
+        block_private: bool = True,
+        egress_allowlist: list[str] | None = None,
+        timeout: float = _DEFAULT_TIMEOUT,
+        max_response_bytes: int = _DEFAULT_MAX_BYTES,
+    ) -> None:
+        self._block_private = block_private
+        self._allowlist = list(egress_allowlist or [])
+        self._timeout = timeout
+        self._max_bytes = max_response_bytes
+        self._client = httpx.AsyncClient(timeout=timeout, follow_redirects=False)
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+    async def __aenter__(self) -> SafeHttpClient:
+        return self
+
+    async def __aexit__(self, *args: object) -> None:
+        await self.aclose()
+
+    async def request(self, method: str, url: str | httpx.URL, **kwargs: Any) -> httpx.Response:
+        current = httpx.URL(str(url))
+        for hop in range(_MAX_REDIRECTS + 1):
+            pinned = await self._pin_request(method, current, **kwargs)
+            stream_response = await self._client.send(pinned, stream=True)
+            redirect_codes = (301, 302, 303, 307, 308)
+            if stream_response.status_code not in redirect_codes or hop == _MAX_REDIRECTS:
+                body = await _read_bounded(stream_response, self._max_bytes)
+                return httpx.Response(
+                    status_code=stream_response.status_code,
+                    headers=stream_response.headers,
+                    content=body,
+                    request=pinned,
+                )
+            location = stream_response.headers.get("location")
+            await stream_response.aclose()
+            if not location:
+                raise EgressPolicyError("redirect response missing Location header")
+            current = pinned.url.join(location)
+            method = "GET" if stream_response.status_code in (301, 302, 303) else method
+        raise EgressPolicyError(f"too many redirects (max {_MAX_REDIRECTS})")
+
+    async def get(self, url: str | httpx.URL, **kwargs: Any) -> httpx.Response:
+        return await self.request("GET", url, **kwargs)
+
+    async def post(self, url: str | httpx.URL, **kwargs: Any) -> httpx.Response:
+        return await self.request("POST", url, **kwargs)
+
+    async def put(self, url: str | httpx.URL, **kwargs: Any) -> httpx.Response:
+        return await self.request("PUT", url, **kwargs)
+
+    async def patch(self, url: str | httpx.URL, **kwargs: Any) -> httpx.Response:
+        return await self.request("PATCH", url, **kwargs)
+
+    async def delete(self, url: str | httpx.URL, **kwargs: Any) -> httpx.Response:
+        return await self.request("DELETE", url, **kwargs)
+
+    async def head(self, url: str | httpx.URL, **kwargs: Any) -> httpx.Response:
+        return await self.request("HEAD", url, **kwargs)
+
+    async def _pin_request(self, method: str, url: httpx.URL, **kwargs: Any) -> httpx.Request:
+        parsed = urlparse(str(url))
+        if parsed.scheme not in _ALLOWED_SCHEMES:
+            raise EgressPolicyError(f"unsupported URL scheme {parsed.scheme!r}")
+        host = parsed.hostname
+        if not host:
+            raise EgressPolicyError("URL must include a host")
+        if not _host_allowed(host, self._allowlist):
+            raise EgressPolicyError(f"host {host!r} is not on the egress allowlist")
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        addresses = await _resolve_host(host, port)
+        pinned_ip = _check_resolved(host, addresses, block_private=self._block_private)
+        pinned_netloc = f"[{pinned_ip}]:{port}" if ":" in pinned_ip else f"{pinned_ip}:{port}"
+        pinned_url = urlunparse(parsed._replace(netloc=pinned_netloc))
+        headers = dict(kwargs.pop("headers", {}) or {})
+        headers.setdefault("Host", host)
+        return httpx.Request(method, pinned_url, headers=headers, **kwargs)

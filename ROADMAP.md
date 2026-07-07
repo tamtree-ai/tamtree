@@ -145,8 +145,8 @@
 
 *Exit: contract tests green; OAuth2 works in UI; an external MCP server is consumed as a tool.*
 
-- [ ] P5.1 Connector SDK: declarative `HttpOperationSpec` → generic executor ({param}/{credential.field} templates, auth injection, pagination hints, per-item execution §6.6) + programmatic `Node` base; `_abstract` marker for base manifests
-- [ ] P5.2 Credential store → §7 secrets
+- [x] P5.1 Connector SDK: declarative `HttpOperationSpec` → generic executor ({param}/{credential.field} templates, auth injection, pagination hints, per-item execution §6.6) + programmatic `Node` base; `_abstract` marker for base manifests
+- [x] P5.2 Credential store → §7 secrets
   - Build: envelope encryption (root key → `workspace_keys` DEK, AES-256-GCM) implemented as the default `CredentialProvider` (§17.8 `EnvelopeEncryptionProvider`, registered via `tamtree.credential_providers` — Vault/External Secrets slot in post-v1), write-only API (redacted listing), engine resolver into `ctx.credential()`, credential-type registry, test-connection endpoint
   - Accept: encrypt/decrypt round-trip; DEK rotation (old rows still decrypt via versioned DEK); redaction suite — secrets never in logs, run data, or API responses
 - [ ] P5.3 OAuth2 framework: authorize/callback (`/api/oauth/callback/{credential_id}`, `state` CSRF), auto-refresh, mock-IdP tests, editor flow
@@ -723,6 +723,8 @@ the colima MacBook but Docker was reachable on the default socket — bare
 Next: P3.2 (webhook role).
 
 > Newest first. 3–5 lines per stopping point: what's in flight, loose ends, exact next action. Record spec deviations under a **Deviations:** line.
+
+**2026-07-07 — P5 Batch A landed (SafeHttpClient prereq + P5.1 + P5.2).** `SafeHttpClient` (SEC-C1/C2) in `packages/sdk` with SSRF fixture suite; wired into `_NodeExecutionContext.http()` and worker `egress_block_private` from `TAMTREE_EGRESS_BLOCK_PRIVATE`. P5.1: `ProgrammaticNode` base + `NodeManifest.abstract` (registry skips abstract bases); declarative `HttpOperationSpec` executor **deferred to v1.1 (OC3)** per architecture. P5.2: `EnvelopeEncryptionProvider` absorbs `crypto.py` (multi-DEK decrypt for rotation), registered via `tamtree.credential_providers`; `/api/credentials` + type registry + test-connection; `ctx.credential()` resolves bound credential ids through the provider; `CredentialsPage` at `/credentials`. Gates: 627 py + 118 js green. **Deviations:** declarative HTTP executor skipped (v1.1); SafeHttpClient landed as implicit P1/SEC-C1 prereq (not a separate roadmap tick). Next: **P5 Batch B** — P5.4 NodeTestKit + P5.3 OAuth2.
 
 **2026-07-06 (night) — P2.10 verified: P2 is complete.** The phase exit ("Playwright builds → runs → inspects a flow entirely in the browser") confirmed through the normative product loop end-to-end: `make bootstrap` re-run from the top (uv sync → pnpm install → infra `--wait` healthy → `db upgrade` → `seed --dev` converging idempotently — 0 created, 6 flows/1 profile already present, credentials reprinted), then `make journey` green in 2.0 s against the dev Compose stack (Postgres+pgvector, Redis, Temporal, MailPit; API :8000 + worker + Vite :5173 from source) — seeded sign-in → gallery visible → build on canvas → drag-connect → JSON param → Test run → SSE chip → run detail timeline + output → executions list. Gates re-confirmed at the checkbox commit: 422 py + 67 + 2 js, ruff/mypy/lint-imports/eslint/tsc all clean; kernel-smoke was PASS earlier this session and nothing engine-side changed since. **Phase P2 (Editor MVP, WS5) is done — P2.1–P2.10 all ticked.** Not verifiable locally: GitHub Actions for `17efc52..72924b6` + this commit (no `gh`/token on either dev machine). Next: **P3.1** (activation lifecycle: activate/deactivate published flows registers/deregisters webhooks + Schedules) — note P3 leans on flow *publishing* (WS4 promotion gate), whose editor surface doesn't exist yet; expect P3.1 to start at the API/engine layer.
 

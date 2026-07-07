@@ -1,0 +1,185 @@
+"""§17.8 `EnvelopeEncryptionProvider` — the v1 default `CredentialProvider`.
+
+Absorbs the P4.1 interim ``crypto.py`` module: same ``workspace_keys`` /
+``credentials`` tables and blob layout, registered as ``envelope`` via
+``tamtree.credential_providers`` at boot (``configure`` must run first).
+"""
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from tamtree_sdk.groups import GROUP_CREDENTIAL_PROVIDERS
+from tamtree_sdk.http_client import SafeHttpClient
+from tamtree_sdk.ids import uuid7
+
+from tamtree_server.credential_types import CREDENTIAL_TYPES
+from tamtree_server.crypto import EnvelopeCrypto
+
+if TYPE_CHECKING:
+    from tamtree_sdk.registry import PluginRegistry
+
+__all__ = ["EnvelopeEncryptionProvider", "configure", "register"]
+
+_engine: AsyncEngine | None = None
+_crypto: EnvelopeCrypto | None = None
+
+
+def configure(*, engine: AsyncEngine, crypto: EnvelopeCrypto) -> None:
+    """Called from API/worker boot before ``registry.discover()``."""
+    global _engine, _crypto
+    _engine = engine
+    _crypto = crypto
+
+
+def register(registry: PluginRegistry) -> None:
+    if _engine is None or _crypto is None:
+        return
+    registry.register(
+        GROUP_CREDENTIAL_PROVIDERS,
+        "envelope",
+        EnvelopeEncryptionProvider(_engine, _crypto),
+        plugin="tamtree-server",
+    )
+
+
+class EnvelopeEncryptionProvider:
+    """Postgres-backed envelope encryption (§7, §17.8)."""
+
+    name = "envelope"
+
+    def __init__(self, engine: AsyncEngine, crypto: EnvelopeCrypto) -> None:
+        self._engine = engine
+        self._crypto = crypto
+
+    async def get(self, workspace_id: str, credential_id: str) -> dict[str, str]:
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
+                {"workspace_id": workspace_id},
+            )
+            row = (
+                await conn.execute(
+                    text("SELECT data_enc FROM credentials WHERE id = :id AND workspace_id = :ws"),
+                    {"id": credential_id, "ws": workspace_id},
+                )
+            ).first()
+            if row is None:
+                raise KeyError(f"credential {credential_id!r} not found")
+            plaintext = await self._crypto.decrypt(conn, workspace_id, row.data_enc)
+        try:
+            parsed = json.loads(plaintext)
+        except json.JSONDecodeError as error:
+            raise ValueError("credential payload is not valid JSON") from error
+        if not isinstance(parsed, dict):
+            raise ValueError("credential payload must be a JSON object")
+        return {str(key): str(value) for key, value in parsed.items()}
+
+    async def put(self, workspace_id: str, credential_id: str, data: dict[str, str]) -> None:
+        blob = json.dumps(data, separators=(",", ":"))
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
+                {"workspace_id": workspace_id},
+            )
+            data_enc = await self._crypto.encrypt(conn, workspace_id, blob)
+            updated = await conn.execute(
+                text(
+                    "UPDATE credentials SET data_enc = :data, updated_at = now()"
+                    " WHERE id = :id AND workspace_id = :ws"
+                ),
+                {"data": data_enc, "id": credential_id, "ws": workspace_id},
+            )
+            if updated.rowcount:
+                return
+            raise KeyError(f"credential {credential_id!r} not found")
+
+    async def delete(self, workspace_id: str, credential_id: str) -> None:
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
+                {"workspace_id": workspace_id},
+            )
+            result = await conn.execute(
+                text("DELETE FROM credentials WHERE id = :id AND workspace_id = :ws"),
+                {"id": credential_id, "ws": workspace_id},
+            )
+            if not result.rowcount:
+                raise KeyError(f"credential {credential_id!r} not found")
+
+    async def create(
+        self,
+        conn: AsyncConnection,
+        workspace_id: str,
+        *,
+        name: str,
+        type_: str,
+        data: dict[str, str],
+    ) -> str:
+        credential_id = str(uuid7())
+        data_enc = await self._crypto.encrypt(
+            conn, workspace_id, json.dumps(data, separators=(",", ":"))
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO credentials (id, workspace_id, name, type, data_enc)"
+                " VALUES (:id, :ws, :name, :type, :data)"
+            ),
+            {
+                "id": credential_id,
+                "ws": workspace_id,
+                "name": name,
+                "type": type_,
+                "data": data_enc,
+            },
+        )
+        return credential_id
+
+
+async def test_connection(
+    *,
+    type_: str,
+    data: dict[str, str],
+    block_private: bool,
+) -> tuple[bool, str, int]:
+    """Best-effort probe for `/api/credentials/{id}/test` (P5.2)."""
+    import time
+
+    spec = CREDENTIAL_TYPES.get(type_)
+    if spec is None:
+        return False, f"unknown credential type {type_!r}", 0
+    test_url = spec.test_url_field and data.get(spec.test_url_field, "").strip()
+    if not test_url:
+        required = [field.name for field in spec.fields if field.required and field.secret]
+        if all(data.get(name) for name in required):
+            return True, "stored — add a test URL to probe live connectivity", 0
+        return False, "required secret fields are missing", 0
+    headers: dict[str, str] = {}
+    if type_ == "bearer":
+        headers["Authorization"] = f"Bearer {data.get('token', '')}"
+    elif type_ == "basic_auth":
+        import base64
+
+        user = data.get("username", "")
+        password = data.get("password", "")
+        token = base64.b64encode(f"{user}:{password}".encode()).decode()
+        headers["Authorization"] = f"Basic {token}"
+    elif type_ == "api_key":
+        header = data.get("header_name") or "Authorization"
+        headers[header] = data.get("api_key", "")
+    started = time.monotonic()
+    client = SafeHttpClient(block_private=block_private)
+    try:
+        response = await client.get(test_url, headers=headers)
+        latency_ms = int((time.monotonic() - started) * 1000)
+        if response.status_code >= 400:
+            return False, f"HTTP {response.status_code}", latency_ms
+        return True, "connected", latency_ms
+    except Exception as error:
+        latency_ms = int((time.monotonic() - started) * 1000)
+        return False, str(error), latency_ms
+    finally:
+        await client.aclose()

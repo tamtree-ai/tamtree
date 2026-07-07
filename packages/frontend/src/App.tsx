@@ -10,6 +10,7 @@ import { Navigate, Route, Routes } from 'react-router';
 import { AppShell } from './layouts/AppShell';
 import { RequireSession } from './lib/session';
 import { BudgetsPage } from './pages/BudgetsPage';
+import { CredentialsPage } from './pages/CredentialsPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { FlowEditorPage } from './pages/FlowEditorPage';
 import { FlowsPage } from './pages/FlowsPage';
@@ -65,6 +66,7 @@ export function App() {
             element={<Placeholder title="Evaluations" lands="the trust layer (P7.3)" />}
           />
           <Route path="/budgets" element={<BudgetsPage />} />
+          <Route path="/credentials" element={<CredentialsPage />} />
           <Route
             path="/settings/*"
             element={<Placeholder title="Settings" lands="the admin surface (P9.3)" />}

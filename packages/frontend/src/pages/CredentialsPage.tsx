@@ -1,0 +1,205 @@
+/**
+ * /credentials — encrypted connection store (P5.2). Add API keys and basic
+ * auth credentials; secrets are write-only and never shown again after saving.
+ */
+
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMemo, useState } from 'react';
+
+import { Button } from '../components/ui/button';
+import { Input } from '../components/ui/input';
+import { Label } from '../components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../components/ui/select';
+import {
+  createCredential,
+  deleteCredential,
+  listCredentialTypes,
+  listCredentials,
+  testCredential,
+  type CredentialTypeSpec,
+  type TestConnectionResult,
+} from '../lib/credentials';
+
+const EMPTY_DATA: Record<string, string> = {};
+
+export function CredentialsPage() {
+  const queryClient = useQueryClient();
+  const credentials = useQuery({ queryKey: ['credentials'], queryFn: listCredentials });
+  const types = useQuery({ queryKey: ['credential-types'], queryFn: listCredentialTypes });
+  const [adding, setAdding] = useState(false);
+  const [type, setType] = useState('api_key');
+  const [name, setName] = useState('');
+  const [data, setData] = useState(EMPTY_DATA);
+  const [testResults, setTestResults] = useState<Record<string, TestConnectionResult>>({});
+
+  const selectedType: CredentialTypeSpec | undefined = useMemo(
+    () => types.data?.items.find((entry) => entry.type === type),
+    [type, types.data?.items],
+  );
+
+  const invalidate = () => {
+    void queryClient.invalidateQueries({ queryKey: ['credentials'] });
+  };
+
+  const create = useMutation({
+    mutationFn: () => createCredential({ name: name.trim(), type, data }),
+    onSuccess: () => {
+      setName('');
+      setData(EMPTY_DATA);
+      setAdding(false);
+      invalidate();
+    },
+  });
+
+  const remove = useMutation({
+    mutationFn: (id: string) => deleteCredential(id),
+    onSuccess: invalidate,
+  });
+
+  const test = useMutation({
+    mutationFn: (id: string) => testCredential(id),
+    onSuccess: (result, id) => setTestResults((prev) => ({ ...prev, [id]: result })),
+  });
+
+  const canSave =
+    name.trim() !== '' &&
+    selectedType?.fields
+      .filter((field) => field.required)
+      .every((field) => (data[field.name] ?? '').trim() !== '');
+
+  return (
+    <div className="p-8">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-xl font-semibold text-ink">Credentials</h1>
+          <p className="mt-1 text-sm text-ink-3">
+            Connected accounts and API keys. Stored encrypted — never shown again after saving.
+          </p>
+        </div>
+        <Button onClick={() => setAdding((open) => !open)}>
+          {adding ? 'Cancel' : 'Add credential'}
+        </Button>
+      </div>
+
+      {adding && selectedType && (
+        <form
+          className="mt-6 rounded border border-hairline bg-surface p-5 shadow-card"
+          onSubmit={(event) => {
+            event.preventDefault();
+            create.mutate();
+          }}
+        >
+          <div className="grid grid-cols-2 gap-4">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="cred-name">Name</Label>
+              <Input
+                id="cred-name"
+                placeholder="e.g. Acme Slack"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="cred-type">Type</Label>
+              <Select value={type} onValueChange={setType}>
+                <SelectTrigger id="cred-type">
+                  <SelectValue placeholder="Choose a type" />
+                </SelectTrigger>
+                <SelectContent>
+                  {(types.data?.items ?? []).map((entry) => (
+                    <SelectItem key={entry.type} value={entry.type}>
+                      {entry.display_name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {selectedType.fields.map((field) => (
+              <div key={field.name} className="flex flex-col gap-1.5">
+                <Label htmlFor={`cred-${field.name}`}>{field.label}</Label>
+                <Input
+                  id={`cred-${field.name}`}
+                  type={field.secret ? 'password' : 'text'}
+                  placeholder={field.placeholder ?? undefined}
+                  value={data[field.name] ?? ''}
+                  onChange={(event) =>
+                    setData((prev) => ({ ...prev, [field.name]: event.target.value }))
+                  }
+                />
+              </div>
+            ))}
+          </div>
+          <div className="mt-4 flex justify-end gap-2">
+            <Button type="submit" disabled={!canSave || create.isPending}>
+              Save credential
+            </Button>
+          </div>
+        </form>
+      )}
+
+      <div className="mt-8 overflow-hidden rounded border border-hairline bg-surface shadow-card">
+        <table className="w-full text-left text-sm">
+          <thead className="border-b border-hairline bg-surface-2 text-ink-3">
+            <tr>
+              <th className="px-4 py-3 font-medium">Name</th>
+              <th className="px-4 py-3 font-medium">Type</th>
+              <th className="px-4 py-3 font-medium">Secret</th>
+              <th className="px-4 py-3 font-medium">Health</th>
+              <th className="px-4 py-3" />
+            </tr>
+          </thead>
+          <tbody>
+            {(credentials.data?.items ?? []).map((row) => {
+              const probe = testResults[row.id];
+              return (
+                <tr key={row.id} className="border-b border-hairline last:border-0">
+                  <td className="px-4 py-3 font-medium text-ink">{row.name}</td>
+                  <td className="px-4 py-3 text-ink-2">{row.type}</td>
+                  <td className="px-4 py-3 text-ink-2">
+                    {row.has_secret ? 'Saved' : 'Missing'}
+                  </td>
+                  <td className="px-4 py-3 text-ink-2">
+                    {probe ? (probe.ok ? 'Working' : probe.message) : '—'}
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    <div className="flex justify-end gap-2">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => test.mutate(row.id)}
+                        disabled={test.isPending}
+                      >
+                        Test
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => remove.mutate(row.id)}
+                        disabled={remove.isPending}
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+            {!credentials.isLoading && (credentials.data?.items.length ?? 0) === 0 && (
+              <tr>
+                <td colSpan={5} className="px-4 py-8 text-center text-ink-3">
+                  No credentials yet. Add one to connect workflows to external services.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

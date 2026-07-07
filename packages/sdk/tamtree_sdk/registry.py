@@ -157,6 +157,10 @@ class PluginRegistry:
         implementations = target if isinstance(target, list | tuple) else [target]
         for implementation in implementations:
             instance = implementation() if isinstance(implementation, type) else implementation
+            if group == GROUP_NODES:
+                node_manifest = getattr(instance, "manifest", None)
+                if node_manifest is not None and getattr(node_manifest, "abstract", False):
+                    continue
             name = str(getattr(instance, "name", entry_point.name))
             self.register(group, name, instance, plugin=manifest.name)
 

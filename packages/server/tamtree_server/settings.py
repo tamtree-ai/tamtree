@@ -36,3 +36,12 @@ class Settings(BaseSettings):
     ws_max_concurrent_heavy: int = Field(
         default=4, validation_alias="TAMTREE_WS_MAX_CONCURRENT_HEAVY"
     )
+    egress_block_private: bool | None = Field(
+        default=None, validation_alias="TAMTREE_EGRESS_BLOCK_PRIVATE"
+    )
+
+    def egress_block_private_effective(self) -> bool:
+        """SEC-C1 default: block private ranges in prod, allow in dev/Compose."""
+        if self.egress_block_private is not None:
+            return self.egress_block_private
+        return self.env == "prod"

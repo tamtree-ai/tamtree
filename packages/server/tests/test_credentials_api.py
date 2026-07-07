@@ -1,0 +1,159 @@
+"""P5.2 credentials API acceptance: write-only storage, redaction, DEK rotation."""
+
+import json
+import secrets
+import uuid
+from collections.abc import AsyncIterator
+from typing import Any
+
+import httpx
+import pytest
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from fastapi import FastAPI
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_sdk import PluginRegistry
+from tamtree_server.app import create_app
+from tamtree_server.auth import AuthDeps
+from tamtree_server.credentials import configure as configure_credentials
+from tamtree_server.crypto import _NONCE_BYTES, _VERSION, EnvelopeCrypto, _seal
+from tamtree_server.v1 import V1Deps
+
+CSRF = {"X-Tamtree-Client": "studio"}
+ROOT_KEY = b"\x09" * 32
+
+
+@pytest.fixture
+def crypto() -> EnvelopeCrypto:
+    return EnvelopeCrypto(ROOT_KEY)
+
+
+@pytest.fixture
+def credentials_app(app_engine: AsyncEngine, crypto: EnvelopeCrypto) -> FastAPI:
+    configure_credentials(engine=app_engine, crypto=crypto)
+    registry = PluginRegistry()
+    registry.discover()
+    return create_app(
+        V1Deps(
+            db=app_engine,
+            registry=registry,
+            workspace_id=str(uuid.uuid4()),
+            crypto=crypto,
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="credentials-test-secret-0123456789ab"),
+    )
+
+
+@pytest.fixture
+async def api(credentials_app: FastAPI) -> AsyncIterator[tuple[httpx.AsyncClient, str]]:
+    transport = httpx.ASGITransport(app=credentials_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        register = await client.post(
+            "/api/auth/register",
+            json={
+                "name": "Credentials Tester",
+                "email": f"creds-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert register.status_code == 201, register.text
+        yield client, register.json()["workspace_id"]
+
+
+async def _create(api: httpx.AsyncClient, name: str, **overrides: Any) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "name": name,
+        "type": "api_key",
+        "data": {"api_key": "sk-test-secret-value"},
+        **overrides,
+    }
+    response = await api.post("/api/credentials", json=payload, headers=CSRF)
+    assert response.status_code == 201, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+async def test_credential_types_listed(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    items = (await client.get("/api/credentials/types")).json()["items"]
+    assert any(item["type"] == "api_key" for item in items)
+
+
+async def test_create_list_delete_roundtrip(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    created = await _create(client, "Stripe")
+    assert created["has_secret"] is True
+    assert "api_key" not in created
+    listed = (await client.get("/api/credentials")).json()["items"]
+    assert listed[0]["id"] == created["id"]
+    deleted = await client.delete(f"/api/credentials/{created['id']}", headers=CSRF)
+    assert deleted.status_code == 204
+    assert (await client.get("/api/credentials")).json()["items"] == []
+
+
+async def test_update_replaces_secret(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    created = await _create(client, "GitHub")
+    updated = (
+        await client.put(
+            f"/api/credentials/{created['id']}",
+            json={"data": {"api_key": "sk-rotated"}},
+            headers=CSRF,
+        )
+    ).json()
+    assert updated["has_secret"] is True
+    assert "sk-rotated" not in json.dumps(updated)
+
+
+async def test_responses_never_echo_secrets(
+    api: tuple[httpx.AsyncClient, str], caplog: pytest.LogCaptureFixture
+) -> None:
+    client, _ = api
+    secret = "sk-live-never-leak"
+    created = await _create(client, "Anthropic", data={"api_key": secret})
+    for response in [
+        await client.get("/api/credentials"),
+        await client.put(
+            f"/api/credentials/{created['id']}", json={"name": "Anthropic prod"}, headers=CSRF
+        ),
+    ]:
+        assert secret not in response.text
+    assert secret not in caplog.text
+
+
+async def test_test_connection_without_url(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    created = await _create(client, "Probe")
+    result = (await client.post(f"/api/credentials/{created['id']}/test", headers=CSRF)).json()
+    assert result["ok"] is True
+
+
+async def test_dek_rotation_old_rows_still_decrypt(
+    admin_engine: AsyncEngine, crypto: EnvelopeCrypto
+) -> None:
+    workspace_id = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, 'rot', :slug)"),
+            {"id": workspace_id, "slug": f"rot-{workspace_id[:8]}"},
+        )
+        old_dek = secrets.token_bytes(32)
+        new_dek = secrets.token_bytes(32)
+        await conn.execute(
+            text(
+                "INSERT INTO workspace_keys (workspace_id, dek_wrapped, root_key_version, active)"
+                " VALUES (:ws, :dek, 1, false)"
+            ),
+            {"ws": workspace_id, "dek": _seal(ROOT_KEY, old_dek)},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO workspace_keys (workspace_id, dek_wrapped, root_key_version, active)"
+                " VALUES (:ws, :dek, 1, true)"
+            ),
+            {"ws": workspace_id, "dek": _seal(ROOT_KEY, new_dek)},
+        )
+        nonce = secrets.token_bytes(_NONCE_BYTES)
+        old_blob = _VERSION + nonce + AESGCM(old_dek).encrypt(nonce, b'{"api_key":"old"}', None)
+        assert await crypto.decrypt(conn, workspace_id, old_blob) == '{"api_key":"old"}'

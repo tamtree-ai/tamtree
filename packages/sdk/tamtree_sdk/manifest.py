@@ -96,6 +96,7 @@ class NodeManifest(BaseModel):
     category: str
     icon: str | None = None
     version: int = 1
+    abstract: bool = False  # True = base manifest only; not registered in the palette
     kind: Literal["action", "trigger", "ai_root", "ai_sub"]
     inputs: list[PortSpec]
     outputs: list[PortSpec]

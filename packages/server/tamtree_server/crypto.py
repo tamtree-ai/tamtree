@@ -1,7 +1,7 @@
 """P4.1 interim credential crypto (§7): a minimal envelope —
 `TAMTREE_ROOT_KEY` wraps per-workspace data-encryption keys (DEKs) in the
 0001 `workspace_keys` table; credential payloads are AES-256-GCM under the
-workspace's earliest active DEK.
+workspace's active DEK (newest active row seals; decrypt tries every row).
 
 Deliberately the same shape P5.2 formalizes into
 `EnvelopeEncryptionProvider` — P5.2 should absorb this module, not replace
@@ -17,6 +17,7 @@ import logging
 import secrets
 from hashlib import sha256
 
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -78,14 +79,10 @@ class EnvelopeCrypto:
         self._deks: dict[str, bytes] = {}
 
     async def _dek(self, conn: AsyncConnection, workspace_id: str) -> bytes:
+        """Return the newest active DEK for sealing new payloads."""
         dek = self._deks.get(workspace_id)
         if dek is not None:
             return dek
-        # "Earliest active row wins" keeps every reader deterministic, and
-        # the advisory lock keeps first-writers convergent: two racing
-        # transactions cannot see each other's uncommitted insert, so
-        # without the lock each would seal under its own DEK and the
-        # loser's blobs would never decrypt again.
         select = text(
             "SELECT dek_wrapped FROM workspace_keys"
             " WHERE workspace_id = :ws AND active"
@@ -97,8 +94,6 @@ class EnvelopeCrypto:
                 text("SELECT pg_advisory_xact_lock(hashtextextended('workspace_keys:' || :ws, 0))"),
                 {"ws": workspace_id},
             )
-            # Fresh statement snapshot after the lock: a racer that held it
-            # has committed, and its row is visible now.
             row = (await conn.execute(select, {"ws": workspace_id})).first()
         if row is None:
             await conn.execute(
@@ -113,8 +108,37 @@ class EnvelopeCrypto:
         self._deks[workspace_id] = dek
         return dek
 
+    async def _all_deks(self, conn: AsyncConnection, workspace_id: str) -> list[bytes]:
+        """Every workspace DEK, newest first — decrypt tries each until one opens."""
+        select = text(
+            "SELECT dek_wrapped FROM workspace_keys"
+            " WHERE workspace_id = :ws"
+            " ORDER BY created_at DESC, id DESC"
+        )
+        rows = (await conn.execute(select, {"ws": workspace_id})).all()
+        if not rows:
+            return [await self._dek(conn, workspace_id)]
+        deks: list[bytes] = []
+        for row in rows:
+            try:
+                deks.append(_open(self._root_key, bytes(row.dek_wrapped)))
+            except (ValueError, InvalidTag):
+                continue
+        if not deks:
+            return [await self._dek(conn, workspace_id)]
+        return deks
+
     async def encrypt(self, conn: AsyncConnection, workspace_id: str, plaintext: str) -> bytes:
         return _seal(await self._dek(conn, workspace_id), plaintext.encode())
 
     async def decrypt(self, conn: AsyncConnection, workspace_id: str, blob: bytes) -> str:
-        return _open(await self._dek(conn, workspace_id), bytes(blob)).decode()
+        last_error: Exception | None = None
+        for dek in await self._all_deks(conn, workspace_id):
+            try:
+                return _open(dek, bytes(blob)).decode()
+            except (InvalidTag, ValueError) as error:
+                last_error = error
+                continue
+        if last_error is not None:
+            raise last_error
+        raise ValueError("no workspace DEK available for decryption")

@@ -30,7 +30,7 @@ class ExecutionContext(Protocol):
 
     async def credential(self, type_: str) -> dict[str, str]: ...  # decrypted; redacted in logs
 
-    def http(self) -> httpx.AsyncClient: ...  # egress-policy-aware client
+    def http(self) -> httpx.AsyncClient: ...  # SafeHttpClient in production (SEC-C1/C2)
 
     async def put_binary(
         self, data: bytes, mime_type: str, file_name: str | None = None

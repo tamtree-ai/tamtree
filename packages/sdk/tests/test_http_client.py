@@ -1,0 +1,76 @@
+"""SSRF and egress-allowlist fixtures for SafeHttpClient (SEC-C1/C2)."""
+
+import ipaddress
+
+import httpx
+import pytest
+from tamtree_sdk.http_client import EgressPolicyError, SafeHttpClient
+
+
+@pytest.mark.asyncio
+async def test_rejects_non_http_schemes() -> None:
+    client = SafeHttpClient(block_private=True)
+    with pytest.raises(EgressPolicyError, match="scheme"):
+        await client.request("GET", "ftp://example.com/")
+
+
+@pytest.mark.asyncio
+async def test_rejects_loopback_when_private_blocked() -> None:
+    client = SafeHttpClient(block_private=True)
+    with pytest.raises(EgressPolicyError, match="blocked"):
+        await client.request("GET", "http://127.0.0.1/")
+
+
+@pytest.mark.asyncio
+async def test_allows_loopback_when_private_allowed() -> None:
+    client = SafeHttpClient(block_private=False, timeout=0.5)
+    try:
+        await client.request("GET", "http://127.0.0.1:1/")
+    except EgressPolicyError:
+        pytest.fail("loopback should be allowed when block_private=false")
+    except (OSError, httpx.ConnectError):
+        pass
+
+
+@pytest.mark.asyncio
+async def test_rejects_rfc1918_literal() -> None:
+    client = SafeHttpClient(block_private=True)
+    with pytest.raises(EgressPolicyError, match="blocked"):
+        await client.request("GET", "http://10.0.0.1/")
+
+
+@pytest.mark.asyncio
+async def test_rejects_private_resolved_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_resolve(host: str, port: int) -> list[tuple[int, str]]:
+        return [(2, "10.0.0.5")]  # AF_INET
+
+    monkeypatch.setattr("tamtree_sdk.http_client._resolve_host", fake_resolve)
+    client = SafeHttpClient(block_private=True)
+    with pytest.raises(EgressPolicyError, match="blocked"):
+        await client.request("GET", "http://public.example/")
+
+
+@pytest.mark.asyncio
+async def test_egress_allowlist_suffix_match() -> None:
+    client = SafeHttpClient(block_private=False, egress_allowlist=["api.example.com"])
+    with pytest.raises(EgressPolicyError, match="allowlist"):
+        await client.request("GET", "http://evil.example/")
+
+
+@pytest.mark.asyncio
+async def test_egress_allowlist_allows_subdomain() -> None:
+    async def fake_resolve(host: str, port: int) -> list[tuple[int, str]]:
+        assert host == "v1.api.example.com"
+        return [(2, "93.184.216.34")]
+
+    client = SafeHttpClient(block_private=False, egress_allowlist=["api.example.com"])
+    with pytest.raises(OSError):
+        await client.request("GET", "http://v1.api.example.com:1/")
+
+
+def test_ip_blocked_covers_cgnat_and_ula() -> None:
+    from tamtree_sdk.http_client import _ip_blocked
+
+    assert _ip_blocked(ipaddress.ip_address("100.64.0.1"), block_private=True)
+    assert _ip_blocked(ipaddress.ip_address("fd00::1"), block_private=True)
+    assert not _ip_blocked(ipaddress.ip_address("8.8.8.8"), block_private=True)

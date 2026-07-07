@@ -61,15 +61,19 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.skillresolver import PostgresSkillResolver
 
     settings = Settings()
+    db_engine = create_engine(settings.database_url)
+    crypto = EnvelopeCrypto(resolve_root_key(settings))
+    from tamtree_server.credentials import configure as configure_credentials
+
+    configure_credentials(engine=db_engine, crypto=crypto)
+    registry = PluginRegistry()
+    registry.discover()
     for queue in queues:
         if queue not in ALL_TASK_QUEUES:
             raise SystemExit(f"unknown task queue {queue!r}; expected one of {ALL_TASK_QUEUES}")
-    registry = PluginRegistry()
-    registry.discover()
-    db_engine = create_engine(settings.database_url)
     object_store = build_object_store(settings.object_store_url)
     flows = PostgresFlowProvider(db_engine)
-    models = PostgresModelResolver(db_engine, EnvelopeCrypto(resolve_root_key(settings)))
+    models = PostgresModelResolver(db_engine, crypto)
     # The crew harness lives in packages/ai behind the SegmentRunner seam; a
     # static import here would drag langchain/langgraph into the server
     # (§20.2 rule 3), so the boot factory resolves dynamically and the
@@ -93,6 +97,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
             namespace=namespace or settings.temporal_namespace_runs,
             task_queues=tuple(queues) or ALL_TASK_QUEUES,
             ws_max_concurrent_heavy=settings.ws_max_concurrent_heavy,
+            egress_block_private=settings.egress_block_private_effective(),
         ),
         object_store=object_store,
         flows=flows,

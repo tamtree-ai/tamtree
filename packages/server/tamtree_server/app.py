@@ -33,6 +33,9 @@ from tamtree_server.auth import (
     studio_router,
 )
 from tamtree_server.budgets_api import budgets_router
+from tamtree_server.credentials import configure as configure_credentials
+from tamtree_server.credentials_api import credentials_router
+from tamtree_server.crypto import EnvelopeCrypto, resolve_root_key
 from tamtree_server.db import create_engine, ensure_default_workspace
 from tamtree_server.personas_api import personas_router
 from tamtree_server.policies_api import policies_router
@@ -70,6 +73,9 @@ CSRF_VALUE = "studio"
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = Settings()
+    engine = create_engine(settings.database_url)
+    crypto = EnvelopeCrypto(resolve_root_key(settings))
+    configure_credentials(engine=engine, crypto=crypto)
     registry = PluginRegistry()
     registry.discover()
     # Session auth replaces the OSS default hooks (P2.2, §17.7).
@@ -78,7 +84,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.registry = registry
     app.state.settings = settings
 
-    engine = create_engine(settings.database_url)
     if getattr(app.state, "auth", None) is None:
         app.state.auth = AuthDeps(
             db=engine,
@@ -104,7 +109,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         except Exception as exc:  # Temporal may not be up yet in dev
             logger.warning("temporal unavailable at boot; /v1 runs will fail: %s", exc)
             temporal = None
-        from tamtree_server.crypto import EnvelopeCrypto, resolve_root_key
 
         app.state.v1 = V1Deps(
             db=engine,
@@ -113,7 +117,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             temporal=temporal,
             events=RedisRunEventStream(Redis.from_url(settings.redis_url)),
             object_store=build_object_store(settings.object_store_url),
-            crypto=EnvelopeCrypto(resolve_root_key(settings)),
+            crypto=crypto,
         )
     yield
     await engine.dispose()
@@ -144,6 +148,7 @@ def create_app(
     app.include_router(personas_router)  # personas CRUD (P4.7)
     app.include_router(policies_router)  # policies CRUD (P4.7)
     app.include_router(budgets_router)  # budgets + usage summary (P4.9)
+    app.include_router(credentials_router)  # credentials store (P5.2)
     if skills_router is not None:
         app.include_router(skills_router)  # skills CRUD (P4.8)
     app.include_router(webhook_router)  # public trigger ingress (P3.2)

@@ -1,0 +1,236 @@
+"""§17.4 crew harness event adapter (P4.6).
+
+Maps LangGraph `astream` chunks to `RunEvent`s and fans them out through a
+plain callback seam — the harness never imports Redis (§20.2 rule 3).
+
+Token deltas ride a `ContextVar` sink wired for the segment's duration so
+the harness can keep `stream_mode="updates"` (interrupt-safe) while models
+stream through `_astream`.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Awaitable, Callable
+from contextvars import ContextVar, Token
+from datetime import UTC, datetime
+from typing import Any, Literal, Protocol, runtime_checkable
+
+from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
+from tamtree_sdk.events import (
+    ActEvent,
+    AwaitingHumanEvent,
+    ObserveEvent,
+    RunEvent,
+    ThinkEvent,
+    TokenEvent,
+    UsageEvent,
+)
+
+__all__ = [
+    "CrewEventEmitter",
+    "EventSink",
+    "map_stream_chunk",
+    "reset_token_sink",
+    "set_token_sink",
+]
+
+_CREW_STEP_ID = "crew"
+_WRITE_TODOS = "write_todos"
+_DELEGATE_TOOL = "task"
+_OBSERVE_MAX = 500
+
+TokenSink = Callable[[str], Awaitable[None]]
+_token_sink: ContextVar[TokenSink | None] = ContextVar("crew_token_sink", default=None)
+
+
+def set_token_sink(sink: TokenSink | None) -> Token[TokenSink | None]:
+    return _token_sink.set(sink)
+
+
+def reset_token_sink(token: Token[TokenSink | None]) -> None:
+    _token_sink.reset(token)
+
+
+async def emit_token_delta(delta: str) -> None:
+    """Called from model `_astream` implementations during a crew segment."""
+    sink = _token_sink.get()
+    if sink is not None and delta:
+        await sink(delta)
+
+
+_CREW_STEP_ID = "crew"
+_WRITE_TODOS = "write_todos"
+_DELEGATE_TOOL = "task"
+_OBSERVE_MAX = 500
+
+
+@runtime_checkable
+class EventSink(Protocol):
+    """Minimal publish seam — wired to `EventPublisher` at worker boot."""
+
+    async def publish(self, event: RunEvent) -> str: ...
+
+    async def publish_token(self, event: TokenEvent) -> None: ...
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _usage_from_message(message: BaseMessage) -> tuple[int, int]:
+    usage = getattr(message, "usage_metadata", None)
+    if usage is None:
+        return 0, 0
+    tokens_in = int(getattr(usage, "input_tokens", 0) or 0)
+    tokens_out = int(getattr(usage, "output_tokens", 0) or 0)
+    return tokens_in, tokens_out
+
+
+def _observe_summary(content: Any) -> str:
+    text = content if isinstance(content, str) else json.dumps(content, default=str)
+    if len(text) <= _OBSERVE_MAX:
+        return text
+    return text[: _OBSERVE_MAX - 1] + "…"
+
+
+class CrewEventEmitter:
+    """Stateful per-segment emitter: tracks iteration and cumulative usage."""
+
+    def __init__(self, *, run_id: str, sink: EventSink | None) -> None:
+        self._run_id = run_id
+        self._sink = sink
+        self._iteration = 0
+        self._tokens_in = 0
+        self._tokens_out = 0
+        self._streamed_this_turn = False
+
+    async def _publish(self, event: RunEvent) -> None:
+        if self._sink is None:
+            return
+        await self._sink.publish(event)
+
+    async def _publish_token(self, event: TokenEvent) -> None:
+        if self._sink is None:
+            return
+        await self._sink.publish_token(event)
+
+    async def on_ai_message(self, message: AIMessage) -> None:
+        self._iteration += 1
+        content = message.content
+        if isinstance(content, str) and content and not self._streamed_this_turn:
+            await self.on_token_delta(content)
+        self._streamed_this_turn = False
+        tokens_in, tokens_out = _usage_from_message(message)
+        if tokens_in or tokens_out:
+            self._tokens_in += tokens_in
+            self._tokens_out += tokens_out
+            await self._publish(
+                UsageEvent(
+                    run_id=self._run_id,
+                    seq=0,
+                    ts=_now(),
+                    tokens_in=self._tokens_in,
+                    tokens_out=self._tokens_out,
+                    cost_usd=0.0,
+                )
+            )
+        for call in message.tool_calls or []:
+            name = str(call.get("name", ""))
+            if name == _WRITE_TODOS:
+                todos = call.get("args", {}).get("todos", [])
+                summary = json.dumps(todos, default=str) if todos else "updated todos"
+                await self._publish(
+                    ThinkEvent(
+                        run_id=self._run_id,
+                        seq=0,
+                        ts=_now(),
+                        iteration=self._iteration,
+                        summary=summary,
+                    )
+                )
+                continue
+            act_type: Literal["tool", "delegate"] = "delegate" if name == _DELEGATE_TOOL else "tool"
+            target = (
+                str(call.get("args", {}).get("subagent_type", name))
+                if act_type == "delegate"
+                else name
+            )
+            await self._publish(
+                ActEvent(
+                    run_id=self._run_id,
+                    seq=0,
+                    ts=_now(),
+                    iteration=self._iteration,
+                    act_type=act_type,
+                    target=target,
+                )
+            )
+
+    async def on_tool_message(self, message: ToolMessage) -> None:
+        await self._publish(
+            ObserveEvent(
+                run_id=self._run_id,
+                seq=0,
+                ts=_now(),
+                iteration=self._iteration,
+                summary=_observe_summary(message.content),
+            )
+        )
+
+    async def on_token_delta(self, delta: str) -> None:
+        if not delta:
+            return
+        self._streamed_this_turn = True
+        await self._publish_token(
+            TokenEvent(
+                run_id=self._run_id,
+                seq=0,
+                ts=_now(),
+                step_id=_CREW_STEP_ID,
+                delta=delta,
+            )
+        )
+
+    async def on_awaiting_human(
+        self, *, kind: str, prompt: str, payload: dict[str, Any] | None
+    ) -> None:
+        await self._publish(
+            AwaitingHumanEvent(
+                run_id=self._run_id,
+                seq=0,
+                ts=_now(),
+                kind=kind,  # type: ignore[arg-type]
+                prompt=prompt,
+                payload=payload,
+            )
+        )
+
+
+async def map_stream_chunk(
+    emitter: CrewEventEmitter,
+    chunk: Any,
+    *,
+    on_interrupt: Callable[[], Awaitable[None]] | None = None,
+) -> bool:
+    """Map one `astream` updates chunk. Returns True when interrupted."""
+    update = chunk
+    if not isinstance(update, dict):
+        return False
+    if "__interrupt__" in update:
+        if on_interrupt is not None:
+            await on_interrupt()
+        return True
+
+    for node_payload in update.values():
+        if not isinstance(node_payload, dict):
+            continue
+        messages = node_payload.get("messages")
+        if not isinstance(messages, list):
+            continue
+        for message in messages:
+            if isinstance(message, AIMessage):
+                await emitter.on_ai_message(message)
+            elif isinstance(message, ToolMessage):
+                await emitter.on_tool_message(message)
+    return False

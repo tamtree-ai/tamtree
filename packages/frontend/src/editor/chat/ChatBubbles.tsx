@@ -1,0 +1,315 @@
+/**
+ * Crew chat panel bubbles (P4.6) — thin renderers over §17.4 chat events,
+ * styled to match demo/v2.0 crew-editor.html.
+ */
+
+import { useState, type ReactNode } from 'react';
+
+import { Button } from '../../components/ui/button';
+import { Input } from '../../components/ui/input';
+import { cn } from '../../lib/utils';
+import type {
+  AwaitingHumanState,
+  ChatItem,
+  PendingTool,
+  UsageState,
+} from '../run';
+
+export function UserBubble({ content }: { content: string }) {
+  return (
+    <div className="max-w-[78%] self-end rounded-[14px] rounded-br-[4px] bg-brand px-3.5 py-2.5 text-[13.5px] leading-[1.55] text-white">
+      {content}
+    </div>
+  );
+}
+
+export function AssistantBubble({ content, streaming }: { content: string; streaming?: boolean }) {
+  return (
+    <div className="max-w-[78%] self-start rounded-[14px] rounded-bl-[4px] border border-hairline bg-surface px-3.5 py-2.5 text-[13.5px] leading-[1.55] text-ink">
+      {content}
+      {streaming && <span className="ml-0.5 inline-block animate-pulse text-ink-3">▍</span>}
+    </div>
+  );
+}
+
+function TraceBubble({
+  tag,
+  children,
+  className,
+}: {
+  tag: string;
+  children: ReactNode;
+  className: string;
+}) {
+  return (
+    <div
+      className={cn(
+        'flex max-w-[85%] items-baseline gap-2 self-start rounded-[9px] px-[11px] py-1.5 text-[12px]',
+        className,
+      )}
+    >
+      <span className="shrink-0 text-[10px] font-bold tracking-[0.05em]">{tag}</span>
+      <span className="min-w-0">{children}</span>
+    </div>
+  );
+}
+
+export function ThinkBubble({ iteration, summary }: { iteration: number; summary: string }) {
+  return (
+    <TraceBubble tag="THINKING" className="bg-neutral-soft text-ink-2">
+      {summary} (step {iteration})
+    </TraceBubble>
+  );
+}
+
+export function ActBubble({
+  actType,
+  target,
+}: {
+  actType: 'tool' | 'delegate';
+  target: string;
+}) {
+  const tag = actType === 'delegate' ? 'HANDOFF' : 'TOOL';
+  return (
+    <TraceBubble tag={tag} className="bg-running-soft text-running-ink">
+      {actType === 'delegate' ? (
+        <>→ {target}</>
+      ) : (
+        <span className="font-mono text-[11.5px]">{target}</span>
+      )}
+    </TraceBubble>
+  );
+}
+
+export function ObserveBubble({ summary }: { summary: string }) {
+  return (
+    <TraceBubble
+      tag="SAW"
+      className="border border-dashed border-hairline-2 bg-surface-2 text-ink-3"
+    >
+      {summary}
+    </TraceBubble>
+  );
+}
+
+export function GuardrailBadge({
+  rule,
+  action,
+  detail,
+}: {
+  rule: string;
+  action: string;
+  detail: string | null;
+}) {
+  return (
+    <TraceBubble tag="CHECK" className="bg-warning-soft text-warning-ink">
+      {rule} — {action}
+      {detail ? ` (${detail})` : ''}
+    </TraceBubble>
+  );
+}
+
+export function AwaitingBanner({ state }: { state: AwaitingHumanState }) {
+  const title =
+    state.kind === 'approval' && state.pendingTool
+      ? `Waiting for approval: ${state.pendingTool.name}`
+      : 'Waiting for you';
+  return (
+    <div className="rounded-[12px] border-[1.5px] border-warning bg-warning-soft px-4 py-3 text-[13px] text-warning-ink">
+      <b className="mb-0.5 block">✋ {title}</b>
+      {state.prompt}
+    </div>
+  );
+}
+
+export function RunBanner({ status, message }: { status: 'succeeded' | 'failed'; message?: string }) {
+  const good = status === 'succeeded';
+  return (
+    <div
+      className={cn(
+        'rounded-[12px] px-4 py-3 text-[13px] font-semibold',
+        good ? 'bg-good-soft text-good-ink' : 'bg-critical-soft text-critical-ink',
+      )}
+    >
+      {good ? 'Run finished successfully' : message ?? 'Run failed'}
+    </div>
+  );
+}
+
+export function UsageFooter({ usage }: { usage: UsageState | null }) {
+  if (!usage) return null;
+  return (
+    <div className="mt-2.5 flex gap-3.5 border-t border-hairline pt-2 text-[11.5px] text-ink-3">
+      <span>
+        Tokens: <b className="text-ink-2">{usage.tokensIn + usage.tokensOut}</b>
+      </span>
+      <span>
+        Cost: <b className="text-ink-2">${usage.costUsd.toFixed(4)}</b>
+      </span>
+    </div>
+  );
+}
+
+function formatToolArgs(tool: PendingTool): string {
+  try {
+    return JSON.stringify(tool.args, null, 2);
+  } catch {
+    return '{}';
+  }
+}
+
+export interface ApprovalCardProps {
+  pendingTool: PendingTool;
+  onApprove: () => void;
+  onReject: (message: string) => void;
+  onEdit: (editedArgs: Record<string, unknown>) => void;
+  disabled?: boolean;
+}
+
+export function ApprovalCard({
+  pendingTool,
+  onApprove,
+  onReject,
+  onEdit,
+  disabled,
+}: ApprovalCardProps) {
+  const [argsText, setArgsText] = useState(formatToolArgs(pendingTool));
+  const [rejectNote, setRejectNote] = useState('');
+
+  return (
+    <div className="rounded-[12px] border border-hairline bg-surface-2 p-3 text-[13px]">
+      <p className="font-semibold text-ink">
+        Approve <span className="font-mono text-[12px]">{pendingTool.name}</span>?
+      </p>
+      <pre className="mt-2 max-h-28 overflow-auto rounded bg-surface p-2 font-mono text-[11px] text-ink-2">
+        {argsText}
+      </pre>
+      <label className="mt-2 block text-[12px] font-medium text-ink-3">Edit arguments</label>
+      <textarea
+        className="mt-1 w-full rounded-[8px] border border-hairline-2 bg-surface px-2 py-1.5 font-mono text-[11px] text-ink"
+        rows={4}
+        value={argsText}
+        onChange={(event) => setArgsText(event.target.value)}
+        disabled={disabled}
+      />
+      <div className="mt-2 flex flex-wrap gap-2">
+        <Button size="sm" onClick={onApprove} disabled={disabled}>
+          Approve
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            try {
+              onEdit(JSON.parse(argsText) as Record<string, unknown>);
+            } catch {
+              /* keep editing */
+            }
+          }}
+          disabled={disabled}
+        >
+          Approve with edits
+        </Button>
+        <Button
+          size="sm"
+          variant="danger"
+          onClick={() => onReject(rejectNote)}
+          disabled={disabled}
+        >
+          Reject
+        </Button>
+      </div>
+      <Input
+        className="mt-2"
+        placeholder="Optional note when rejecting…"
+        value={rejectNote}
+        onChange={(event) => setRejectNote(event.target.value)}
+        disabled={disabled}
+      />
+    </div>
+  );
+}
+
+export function ChatMessageList({ items }: { items: ChatItem[] }) {
+  return (
+    <div className="flex flex-col gap-2.5">
+      {items.map((item) => {
+        switch (item.type) {
+          case 'user':
+            return <UserBubble key={item.id} content={item.content} />;
+          case 'assistant':
+            return (
+              <AssistantBubble key={item.id} content={item.content} streaming={item.streaming} />
+            );
+          case 'think':
+            return (
+              <ThinkBubble key={item.id} iteration={item.iteration} summary={item.summary} />
+            );
+          case 'act':
+            return (
+              <ActBubble key={item.id} actType={item.actType} target={item.target} />
+            );
+          case 'observe':
+            return <ObserveBubble key={item.id} summary={item.summary} />;
+          case 'guardrail':
+            return (
+              <GuardrailBadge
+                key={item.id}
+                rule={item.rule}
+                action={item.action}
+                detail={item.detail}
+              />
+            );
+          case 'banner':
+            return <RunBanner key={item.id} status={item.status} message={item.message} />;
+          default:
+            return null;
+        }
+      })}
+    </div>
+  );
+}
+
+export interface ChatInputBarProps {
+  enabled: boolean;
+  placeholder: string;
+  onSend: (content: string) => void;
+  pending?: boolean;
+}
+
+export function ChatInputBar({ enabled, placeholder, onSend, pending }: ChatInputBarProps) {
+  const [draft, setDraft] = useState('');
+
+  const submit = () => {
+    const text = draft.trim();
+    if (!text || !enabled || pending) return;
+    onSend(text);
+    setDraft('');
+  };
+
+  return (
+    <div
+      className={cn(
+        'mt-3 flex items-center gap-2 rounded-[12px] border border-hairline-2 bg-surface py-2 pr-2 pl-3.5',
+        !enabled && 'opacity-55',
+      )}
+    >
+      <input
+        className="min-w-0 flex-1 border-0 bg-transparent text-[13.5px] text-ink outline-none placeholder:text-ink-3 disabled:cursor-not-allowed"
+        placeholder={placeholder}
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && !event.shiftKey) {
+            event.preventDefault();
+            submit();
+          }
+        }}
+        disabled={!enabled || pending}
+      />
+      <Button size="sm" onClick={submit} disabled={!enabled || pending || !draft.trim()}>
+        Send
+      </Button>
+    </div>
+  );
+}

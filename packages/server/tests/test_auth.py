@@ -267,6 +267,19 @@ async def test_node_types_requires_session_then_serves_manifests(
     names = [item["name"] for item in response.json()["items"]]
     assert "tamtree.set" in names
     assert "tamtree.wait" in names
+    assert "tamtree.agent" in names
+    agent = next(item for item in response.json()["items"] if item["name"] == "tamtree.agent")
+    assert agent["kind"] == "ai_root"
+    assert {port["type"] for port in agent["inputs"]} >= {
+        "main",
+        "ai_model",
+        "ai_tool",
+        "ai_skill",
+        "ai_knowledge",
+        "ai_persona",
+        "ai_guardrail",
+        "ai_memory",
+    }
 
 
 def _route_dependencies(route: APIRoute, router: Any) -> set[Any]:

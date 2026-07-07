@@ -102,4 +102,7 @@ export const getNodeOutput = (runId: string, nodeId: string) =>
   api<NodeOutput>(`/api/runs/${runId}/nodes/${nodeId}/output`);
 
 /** The SSE endpoint the editor tails during a test run. */
-export const runStreamUrl = (runId: string) => `/api/runs/${runId}/stream`;
+export const runStreamUrl = (runId: string, after?: string) => {
+  const base = `/api/runs/${runId}/stream`;
+  return after ? `${base}?after=${encodeURIComponent(after)}` : base;
+};

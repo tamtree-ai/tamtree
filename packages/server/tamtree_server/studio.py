@@ -31,6 +31,7 @@ import json
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import datetime
 from typing import Any, Literal
 
@@ -56,13 +57,19 @@ from tamtree_server.triggers import deregister_flow_triggers, register_flow_trig
 from tamtree_server.v1 import (
     DEFAULT_PAGE_LIMIT,
     ApiError,
+    ConversationCreate,
+    ConversationOut,
     DepsDep,
+    MessageAccepted,
+    MessageIn,
     RunOut,
     StepOut,
     V1Deps,
     _page_query,
     _run_out,
     _validate_definition,
+    create_conversation,
+    post_conversation_message,
 )
 
 __all__ = ["studio_flows_router"]
@@ -633,10 +640,12 @@ async def stream_run(run_id: str, request: Request, ctx: WorkspaceDep, deps: Dep
         try:
             if terminal_at_connect:
                 async with asyncio.timeout(FINISHED_STREAM_GRACE_S):
-                    async for entry_id, event in events.subscribe(run_id, last_event_id):
+                    async for entry_id, event in events.subscribe_with_tokens(
+                        run_id, last_event_id
+                    ):
                         yield _sse_frame(entry_id, event.event, event.model_dump_json())
             else:
-                async for entry_id, event in events.subscribe(run_id, last_event_id):
+                async for entry_id, event in events.subscribe_with_tokens(run_id, last_event_id):
                     yield _sse_frame(entry_id, event.event, event.model_dump_json())
         except TimeoutError:
             return
@@ -645,4 +654,28 @@ async def stream_run(run_id: str, request: Request, ctx: WorkspaceDep, deps: Dep
         tail(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+# -- conversations (§6.9 studio proxy) -----------------------------------------
+
+
+def _studio_deps(deps: V1Deps, workspace_id: str) -> V1Deps:
+    """Session workspace scopes studio calls; `/v1` stays bootstrap-fixed."""
+    return replace(deps, workspace_id=workspace_id)
+
+
+@studio_flows_router.post("/conversations", status_code=201)
+async def studio_create_conversation(
+    body: ConversationCreate, ctx: WorkspaceDep, deps: DepsDep
+) -> ConversationOut:
+    return await create_conversation(body, _studio_deps(deps, ctx.workspace_id))
+
+
+@studio_flows_router.post("/conversations/{conversation_id}/message", status_code=202)
+async def studio_post_conversation_message(
+    conversation_id: str, body: MessageIn, ctx: WorkspaceDep, deps: DepsDep
+) -> MessageAccepted:
+    return await post_conversation_message(
+        conversation_id, body, _studio_deps(deps, ctx.workspace_id)
     )

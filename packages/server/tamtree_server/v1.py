@@ -16,7 +16,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -39,6 +39,7 @@ from tamtree_engine import (
     validate_flow,
 )
 from tamtree_sdk import FlowDefinition, PluginRegistry
+from tamtree_sdk.events import HumanMessageEvent
 from tamtree_sdk.ids import uuid7
 from temporalio.client import Client as TemporalClient
 from temporalio.exceptions import WorkflowAlreadyStartedError
@@ -639,6 +640,31 @@ async def get_conversation(conversation_id: str, deps: DepsDep) -> ConversationO
     return _conversation_out(row)
 
 
+async def _publish_human_message(deps: V1Deps, run_id: str, message: HumanMessage) -> None:
+    """§17.4 `human_message` on the lifecycle stream when a human replies."""
+    if deps.events is None:
+        return
+    if message.decision is not None:
+        payload = {
+            "decision": message.decision,
+            "message": message.content,
+            "edited_args": message.edited_args,
+        }
+        content = json.dumps(payload)
+    else:
+        content = message.content
+    if not content:
+        return
+    await deps.events.publish(
+        HumanMessageEvent(
+            run_id=run_id,
+            seq=0,
+            ts=datetime.now(UTC),
+            content=content,
+        )
+    )
+
+
 @router.post("/conversations/{conversation_id}/message", status_code=202)
 async def post_conversation_message(
     conversation_id: str, body: MessageIn, deps: DepsDep
@@ -738,6 +764,7 @@ async def post_conversation_message(
                 ),
                 {"id": conversation_id},
             )
+    await _publish_human_message(deps, run_id, message)
     # 4. COMMIT (the context manager) -> 202 {run_id}.
     return MessageAccepted(run_id=run_id)
 

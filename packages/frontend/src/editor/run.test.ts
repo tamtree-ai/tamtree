@@ -44,6 +44,8 @@ describe('applyRunEvent', () => {
   it('run_complete finishes the run', () => {
     const progress = play([{ event: 'run_complete', status: 'succeeded' }]);
     expect(progress.status).toBe('succeeded');
+    expect(progress.chatStatus).toBe('succeeded');
+    expect(progress.messages.at(-1)).toMatchObject({ type: 'banner', status: 'succeeded' });
   });
 
   it('run_failed carries the message', () => {
@@ -52,11 +54,12 @@ describe('applyRunEvent', () => {
     ]);
     expect(progress.status).toBe('failed');
     expect(progress.error).toBe('greet exploded');
+    expect(progress.chatStatus).toBe('failed');
   });
 
   it('ignores unknown or malformed events', () => {
     const start = base();
-    expect(applyRunEvent(start, { event: 'token', delta: 'hi' })).toBe(start);
+    expect(applyRunEvent(start, { event: 'mystery', delta: 'hi' })).toBe(start);
     expect(applyRunEvent(start, null)).toBe(start);
     expect(applyRunEvent(start, 'garbage')).toBe(start);
   });
@@ -74,5 +77,79 @@ describe('applyRunEvent', () => {
       'succeeded',
       'succeeded',
     ]);
+  });
+
+  it('streams token deltas into one assistant bubble', () => {
+    const progress = play([
+      { event: 'token', step_id: 'crew', delta: 'Hel' },
+      { event: 'token', step_id: 'crew', delta: 'lo' },
+    ]);
+    const assistant = progress.messages.find((item) => item.type === 'assistant');
+    expect(assistant).toMatchObject({ content: 'Hello', streaming: true });
+  });
+
+  it('renders think/act/observe trace bubbles', () => {
+    const progress = play([
+      { event: 'think', iteration: 1, summary: 'plan' },
+      { event: 'act', iteration: 1, act_type: 'tool', target: 'orders.lookup' },
+      { event: 'observe', iteration: 1, summary: '2 charges' },
+    ]);
+    expect(progress.messages.map((item) => item.type)).toEqual(['think', 'act', 'observe']);
+  });
+
+  it('parks on awaiting_human with approval payload', () => {
+    const progress = play([
+      {
+        event: 'awaiting_human',
+        kind: 'approval',
+        prompt: 'Refund $29?',
+        payload: { name: 'refund', args: { amount: 29 } },
+      },
+    ]);
+    expect(progress.chatStatus).toBe('awaiting_human');
+    expect(progress.awaitingHuman).toEqual({
+      kind: 'approval',
+      prompt: 'Refund $29?',
+      pendingTool: { name: 'refund', args: { amount: 29 } },
+    });
+  });
+
+  it('records human_message and clears the wait', () => {
+    const progress = play([
+      {
+        event: 'awaiting_human',
+        kind: 'input',
+        prompt: 'What is your order id?',
+        payload: null,
+      },
+      { event: 'human_message', content: 'ORD-42' },
+    ]);
+    expect(progress.awaitingHuman).toBeNull();
+    expect(progress.chatStatus).toBe('running');
+    expect(progress.messages.at(-1)).toMatchObject({ type: 'user', content: 'ORD-42' });
+  });
+
+  it('updates cumulative usage', () => {
+    const progress = play([
+      { event: 'usage', tokens_in: 120, tokens_out: 45, cost_usd: 0.014 },
+    ]);
+    expect(progress.usage).toEqual({ tokensIn: 120, tokensOut: 45, costUsd: 0.014 });
+  });
+
+  it('adds a guardrail badge', () => {
+    const progress = play([
+      {
+        event: 'guardrail',
+        rule: 'pii_redact',
+        action: 'redacted',
+        detail: 'card number',
+        iteration: 2,
+      },
+    ]);
+    expect(progress.messages[0]).toMatchObject({
+      type: 'guardrail',
+      rule: 'pii_redact',
+      action: 'redacted',
+    });
   });
 });

@@ -11,6 +11,8 @@ Implements the engine's `EventPublisher` protocol (worker side) plus the
 `subscribe` reader the SSE endpoint uses (API side).
 """
 
+import asyncio
+import contextlib
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -92,3 +94,68 @@ class RedisRunEventStream:
                     position = entry_id
                     if event.event in TERMINAL_EVENTS:
                         return
+
+    async def subscribe_with_tokens(
+        self,
+        run_id: str,
+        last_event_id: str | None = None,
+        *,
+        block_ms: int = 1_000,
+    ) -> AsyncIterator[tuple[str, RunEvent]]:
+        """Lifecycle replay/tail merged with live token deltas (best-effort).
+
+        Token events use synthetic SSE ids (`token-…`) and are never part of
+        the replayable stream (§6.10).
+        """
+        queue: asyncio.Queue[tuple[str, RunEvent] | None] = asyncio.Queue()
+        done = asyncio.Event()
+
+        async def lifecycle() -> None:
+            try:
+                async for entry_id, event in self.subscribe(
+                    run_id, last_event_id, block_ms=block_ms
+                ):
+                    await queue.put((entry_id, event))
+                    if event.event in TERMINAL_EVENTS:
+                        done.set()
+                        return
+            finally:
+                done.set()
+                await queue.put(None)
+
+        async def tokens() -> None:
+            pubsub = self._redis.pubsub()
+            await pubsub.subscribe(_tokens_channel(run_id))
+            try:
+                while not done.is_set():
+                    message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=0.2)
+                    if not message or message.get("type") != "message":
+                        continue
+                    data = message.get("data")
+                    if data is None:
+                        continue
+                    event = run_event_adapter.validate_json(_text(data))
+                    if event.event != "token":
+                        continue
+                    token_id = f"token-{event.ts.timestamp():.6f}"
+                    await queue.put((token_id, event))
+            finally:
+                await pubsub.aclose()  # type: ignore[no-untyped-call]
+
+        lifecycle_task = asyncio.create_task(lifecycle())
+        tokens_task = asyncio.create_task(tokens())
+        try:
+            while True:
+                item = await queue.get()
+                if item is None:
+                    break
+                yield item
+                if item[1].event in TERMINAL_EVENTS:
+                    break
+        finally:
+            done.set()
+            lifecycle_task.cancel()
+            tokens_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await lifecycle_task
+                await tokens_task

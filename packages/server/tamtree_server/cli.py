@@ -73,6 +73,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     # static import here would drag langchain/langgraph into the server
     # (§20.2 rule 3), so the boot factory resolves dynamically and the
     # runner lazy-loads the harness stack on the first crew segment.
+    events = RedisRunEventStream(Redis.from_url(settings.redis_url))
     crew = importlib.import_module("tamtree_ai.worker").build_crew_runner(
         registry=registry,
         flows=flows,
@@ -81,6 +82,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         database_url=make_url(settings.database_url)
         .set(drivername="postgresql")
         .render_as_string(hide_password=False),
+        events=events,
     )
     return RuntimeContext(
         registry=registry,
@@ -93,7 +95,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         object_store=object_store,
         flows=flows,
         runs=PostgresRunStore(db_engine),
-        events=RedisRunEventStream(Redis.from_url(settings.redis_url)),
+        events=events,
         # Same root key as the API (§7): the worker decrypts model credentials
         # sealed by /api/models. With an ephemeral dev key both processes must
         # share TAMTREE_ROOT_KEY for stored keys to resolve.

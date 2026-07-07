@@ -15,6 +15,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from tamtree_ai.harness import CrewSegmentRunner
 from tamtree_ai.testing.fakes import FakeModel
 from tamtree_sdk import FlowDefinition, NodeManifest, PluginRegistry
+from tamtree_sdk.events import RunEvent, TokenEvent
 from tamtree_sdk.groups import GROUP_NODES
 
 
@@ -125,6 +126,7 @@ def _runner(
     flow: FlowDefinition,
     store: MemoryObjectStore | None = None,
     tool_runtime: Any = None,
+    events: Any = None,
 ) -> tuple[CrewSegmentRunner, MemoryObjectStore]:
     store = store or MemoryObjectStore()
     runner = CrewSegmentRunner(
@@ -135,8 +137,24 @@ def _runner(
         threads=MemoryThreads(),
         tool_runtime=tool_runtime,
         model_factory=lambda profile: model,
+        events=events,
     )
     return runner, store
+
+
+class RecordingEvents:
+    """EventSink double for §17.4 adapter assertions."""
+
+    def __init__(self) -> None:
+        self.lifecycle: list[RunEvent] = []
+        self.tokens: list[TokenEvent] = []
+
+    async def publish(self, event: RunEvent) -> str:
+        self.lifecycle.append(event)
+        return f"1-{len(self.lifecycle)}"
+
+    async def publish_token(self, event: TokenEvent) -> None:
+        self.tokens.append(event)
 
 
 def _segment(
@@ -554,3 +572,36 @@ async def test_allow_autonomous_opts_a_tool_out_of_the_gate() -> None:
     result = await runner.run_segment(_segment(untrusted=True), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
     assert runtime.executions == [("deploy", {"env": "prod"})]
+
+
+async def test_event_adapter_emits_lifecycle_and_tokens() -> None:
+    """P4.6 accept: scripted run emits act/observe/awaiting_human/resume."""
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "request_human_input",
+                        "args": {"question": "Which region?"},
+                        "id": "call-hil",
+                    }
+                ],
+            ),
+            AIMessage(content="Done in eu-west."),
+        ]
+    )
+    events = RecordingEvents()
+    runner, _ = _runner(model, crew_flow(), events=events)
+    first = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert first["kind"] == "awaiting_human"
+    kinds = [event.event for event in events.lifecycle]
+    assert "act" in kinds
+    assert "awaiting_human" in kinds
+    assert any(
+        event.kind == "input" for event in events.lifecycle if event.event == "awaiting_human"
+    )
+
+    second = await runner.run_segment(_segment(resume_value="eu-west"), heartbeat=_noop_heartbeat)
+    assert second["kind"] == "final_answer"
+    assert "".join(token.delta for token in events.tokens) == "Done in eu-west."

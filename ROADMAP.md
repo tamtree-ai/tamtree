@@ -125,8 +125,8 @@
   - Accept: race tests — two concurrent messages (row lock serializes), message-vs-completion (stale pointer falls through to new workflow); `finalize_conversation` clears the pointer
 - [x] P4.5 HiL: `interrupt()` + Signal park/resume; `kind: input|approval`; approval gate before side-effecting tools; `human_input_timeout` policy *(built + component gates green — see 2026-07-07 fifth-session note)*
   - Accept: parked workflow holds no activity (time-skipping assertion); resume continues at the exact interrupt node; approved tool executes once (idempotency)
-- [ ] P4.6 Event adapter + chat panel: LangGraph stream → `RunEvent`s (§17.4) → SSE; chat UI bubbles per the WS5 event table (token/think/act/observe/awaiting_human/human_message/guardrail badge/usage), input enabled only on `awaiting_human`
-- [ ] P4.7 Prompt assembly → WS3 order ①–⑧ incl. fixed harness-injected sections (byte-identical determinism test); personas CRUD+UI; policies compile to preamble; `ContextBudgeter` (crews: config for the harness summarization middleware; single-call agent nodes: rolling summary via cheap profile); prompt-cache prefix markers
+- [x] P4.6 Event adapter + chat panel: LangGraph stream → `RunEvent`s (§17.4) → SSE; chat UI bubbles per the WS5 event table (token/think/act/observe/awaiting_human/human_message/guardrail badge/usage), input enabled only on `awaiting_human` *(built + component gates green; live verify still postponed — see 2026-07-07 sixth-session note)*
+- [x] P4.7 Prompt assembly → WS3 order ①–⑧ incl. fixed harness-injected sections (byte-identical determinism test); personas CRUD+UI; policies compile to preamble; `ContextBudgeter` (crews: config for the harness summarization middleware; single-call agent nodes: rolling summary via cheap profile); prompt-cache prefix markers *(built + component gates green — see 2026-07-07 sixth-session note)*
 - [ ] P4.8 Skills (D6) → WS3
   - Build: `skills`/`skill_versions` model, SKILL.md format (frontmatter `name`,`description` + body), attach with pinned `skill_version_id`, composition at position ④, Skills UI screen; skills arrive via `SkillSource` implementations (§17.8) — v1 ships `inline` here, `git` lands with P9.6, community sources via `tamtree.skill_sources`; **all sources land in quarantine** (a source cannot bypass it); **interim synchronous scan** (secret patterns + entropy + size) setting `clean|quarantined` — full async scan lands P7.8; quarantined skills cannot attach
   - Accept: composition-order test incl. skills; quarantined-attach rejected with 409; pending state blocks attach
@@ -240,6 +240,28 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-07 (sixth session) — P4.6 event adapter + chat panel and P4.7
+prompt assembly landed (hybrid Fable directs / Composer executes). ①
+**P4.6**: `packages/ai/tamtree_ai/events.py` maps LangGraph `updates`
+supersteps → §17.4 `RunEvent`s (think/act/observe/awaiting_human/usage)
+with token deltas via a `ContextVar` sink from model `_astream`
+(interrupt-safe — multi-mode `astream` breaks HiL); `CrewSegmentRunner`
+wired to `EventPublisher` at worker boot; SSE `subscribe_with_tokens`
+fans pub/sub token deltas into `GET /api/runs/{id}/stream`; `HumanMessageEvent`
+published from `POST /v1/conversations/{cid}/message`; studio
+`/api/conversations` proxy for the editor chat panel; real `tamtree.agent`
+`ai_root` manifest + `valid_tamtree_agent_cluster.json` golden; frontend
+`CrewChatPanel` + `useRunStream` (Last-Event-ID via `?after=`). ② **P4.7**:
+`prompt.py` deterministic assembler ①-⑧ + SEC-F2 delimiters +
+`CACHEABLE_PREFIX_MARKER`; byte-identical test in `test_prompt.py`;
+`ContextBudgeter` threaded into summarization middleware; migration `0008`
+`personas`/`policies` versioned markdown tables; `/api/personas` +
+`/api/policies` CRUD; PersonasPage + PoliciesPage. Gates: ruff+format,
+mypy --strict, lint-imports (5 kept), pytest 556, pnpm lint/typecheck/test
+100. **Still postponed (user instruction):** full `make kernel-smoke`, live
+dev-stack verify (crew chat over SSE), models-page design shots, CI check.
+Next: P4.8 skills (D6).
 
 **2026-07-07 (fifth session) — P4.4 conversation routing + P4.5 HiL
 landed.** Two commits (`c258d8c`, `dd5362f`): ① **P4.4 (§6.9 exactly)**:

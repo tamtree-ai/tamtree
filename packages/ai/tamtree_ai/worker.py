@@ -32,12 +32,14 @@ class LazyCrewSegmentRunner:
         models: "ProfileSource",
         object_store: "ObjectStore",
         database_url: str,
+        events: Any | None = None,
     ) -> None:
         self._registry = registry
         self._flows = flows
         self._models = models
         self._object_store = object_store
         self._database_url = database_url
+        self._events = events
         self._runner: CrewSegmentRunner | None = None
         self._lock = asyncio.Lock()
 
@@ -75,6 +77,7 @@ class LazyCrewSegmentRunner:
             models=self._models,
             object_store=self._object_store,
             threads=threads,
+            events=self._events,
         )
 
     async def run_segment(
@@ -93,6 +96,7 @@ def build_crew_runner(
     models: "ProfileSource",
     object_store: "ObjectStore",
     database_url: str,
+    events: Any | None = None,
 ) -> LazyCrewSegmentRunner:
     """The worker-boot entry point (`tamtree_server.cli` resolves it via
     importlib). `database_url` is a plain psycopg conninfo/DSN — the caller
@@ -103,4 +107,5 @@ def build_crew_runner(
         models=models,
         object_store=object_store,
         database_url=database_url,
+        events=events,
     )

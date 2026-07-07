@@ -136,5 +136,10 @@ class FakeModel(BaseChatModel):
         run_manager: AsyncCallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[ChatGenerationChunk]:
+        from tamtree_ai.events import emit_token_delta
+
         for chunk in self._chunks(self._next(messages)):
+            content = chunk.message.content
+            if isinstance(content, str) and content:
+                await emit_token_delta(content)
             yield chunk

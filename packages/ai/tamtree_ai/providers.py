@@ -179,6 +179,11 @@ class TamtreeChatModel(BaseChatModel):
         async for raw in response:
             chunk = _to_chunk(raw)
             if chunk is not None:
+                content = chunk.message.content
+                if isinstance(content, str) and content:
+                    from tamtree_ai.events import emit_token_delta
+
+                    await emit_token_delta(content)
                 yield chunk
 
 

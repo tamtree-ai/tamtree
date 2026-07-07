@@ -23,6 +23,7 @@ import {
   Shield,
   Sparkles,
   Sun,
+  Theater,
   Wrench,
 } from 'lucide-react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
@@ -51,6 +52,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       { to: '/flows', label: 'Workflows', icon: GitBranch },
       { to: '/agents', label: 'Agents', icon: Bot },
       { to: '/skills', label: 'Skills', icon: Sparkles },
+      { to: '/personas', label: 'Personas', icon: Theater },
       { to: '/knowledge', label: 'Knowledge', icon: BookOpen },
     ],
   },

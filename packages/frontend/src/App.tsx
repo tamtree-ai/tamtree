@@ -1,6 +1,6 @@
 /**
  * WS5 route map: /login /dashboard /flows /flows/{id}/edit /runs /runs/{id}
- * /agents /agents/{id} /tools /models /skills /policies /guardrails
+ * /agents /agents/{id} /tools /models /skills /personas /policies /guardrails
  * /knowledge /evals /settings/* — everything except /login and /register
  * sits behind the session gate inside the studio shell.
  */
@@ -14,7 +14,9 @@ import { FlowEditorPage } from './pages/FlowEditorPage';
 import { FlowsPage } from './pages/FlowsPage';
 import { LoginPage } from './pages/LoginPage';
 import { ModelsPage } from './pages/ModelsPage';
+import { PersonasPage } from './pages/PersonasPage';
 import { Placeholder } from './pages/Placeholder';
+import { PoliciesPage } from './pages/PoliciesPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { RunDetailPage } from './pages/RunDetailPage';
 import { RunsPage } from './pages/RunsPage';
@@ -49,10 +51,8 @@ export function App() {
             path="/skills"
             element={<Placeholder title="Skills" lands="the AI core (P4.7)" />}
           />
-          <Route
-            path="/policies"
-            element={<Placeholder title="Policies" lands="the trust layer (P7)" />}
-          />
+          <Route path="/personas" element={<PersonasPage />} />
+          <Route path="/policies" element={<PoliciesPage />} />
           <Route
             path="/guardrails"
             element={<Placeholder title="Guardrails" lands="the trust layer (P7)" />}

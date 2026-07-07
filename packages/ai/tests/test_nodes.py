@@ -13,6 +13,7 @@ from tamtree_ai import nodes as ai_nodes
 from tamtree_ai.models import FAKE_RESPONSE
 from tamtree_ai.nodes import (
     AI_NODES,
+    AgentNode,
     ClassifyNode,
     EmbedNode,
     ExtractNode,
@@ -50,6 +51,7 @@ def _ctx(
 
 def test_ai_nodes_are_ai_root_single_call_nodes() -> None:
     assert [node.manifest.name for node in AI_NODES] == [
+        "tamtree.agent",
         "tamtree.llm_chat",
         "tamtree.embed",
         "tamtree.classify",
@@ -58,6 +60,47 @@ def test_ai_nodes_are_ai_root_single_call_nodes() -> None:
     for node in AI_NODES:
         assert node.manifest.kind == "ai_root"  # routes to run_agent_step (§6.5)
         assert node.manifest.category == "AI"
+
+
+def test_agent_manifest_matches_crew_config_and_spec() -> None:
+    manifest = AgentNode.manifest
+    param_names = [field.name for field in manifest.params]
+    assert param_names == [
+        "instructions",
+        "model_profile",
+        "members",
+        "tools",
+        "allow_general_subagents",
+        "max_iterations",
+        "segment_max_turns",
+        "human_input_timeout_s",
+        "timeout_default",
+    ]
+    defaults = {field.name: field.default for field in manifest.params}
+    assert defaults["instructions"] == "You are the lead agent of this crew."
+    assert defaults["members"] == []
+    assert defaults["tools"] == []
+    assert defaults["allow_general_subagents"] is False
+    assert defaults["max_iterations"] == 40
+    assert defaults["segment_max_turns"] == 10
+    assert defaults["human_input_timeout_s"] == 86_400.0
+    assert defaults["timeout_default"] == (
+        "No human reply arrived in time; continue with your best judgment."
+    )
+    assert [port.name for port in manifest.inputs if port.type != "main"] == [
+        "ai_model",
+        "ai_tool",
+        "ai_skill",
+        "ai_knowledge",
+        "ai_persona",
+        "ai_guardrail",
+        "ai_memory",
+    ]
+
+
+async def test_agent_execute_raises_not_implemented() -> None:
+    with pytest.raises(NotImplementedError, match="crew roots run through the harness"):
+        await AgentNode().execute(FakeExecutionContext(params={}))
 
 
 # -- LLM Chat -------------------------------------------------------------------

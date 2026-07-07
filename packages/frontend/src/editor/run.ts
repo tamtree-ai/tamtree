@@ -1,9 +1,7 @@
 /**
- * Run progress over §17.4 SSE events (P2.6). `applyRunEvent` is a pure
- * reducer from the wire payloads to per-node run state — the canvas rings
- * and the output drawer both read from the resulting `RunProgress`. Only
- * the lifecycle events the editor renders are modelled; everything else
- * (think/act/observe/token…) passes through untouched until P4's chat panel.
+ * Run progress over §17.4 SSE events (P2.6 + P4.6). `applyRunEvent` is a pure
+ * reducer from wire payloads to per-node run state and the crew chat transcript
+ * — the canvas rings, output drawer, and chat panel all read `RunProgress`.
  */
 
 import type { RunStatus } from './types';
@@ -15,11 +13,50 @@ export interface NodeRunState {
   stepStatus: string | null;
 }
 
+export type ChatRunStatus = 'idle' | 'running' | 'awaiting_human' | 'succeeded' | 'failed';
+
+export interface PendingTool {
+  name: string;
+  args: Record<string, unknown>;
+}
+
+export interface AwaitingHumanState {
+  kind: 'input' | 'approval';
+  prompt: string;
+  pendingTool: PendingTool | null;
+}
+
+export type ChatItem =
+  | { id: string; type: 'user'; content: string }
+  | { id: string; type: 'assistant'; content: string; streaming?: boolean }
+  | { id: string; type: 'think'; iteration: number; summary: string }
+  | { id: string; type: 'act'; iteration: number; actType: 'tool' | 'delegate'; target: string }
+  | { id: string; type: 'observe'; iteration: number; summary: string }
+  | {
+      id: string;
+      type: 'guardrail';
+      rule: string;
+      action: string;
+      detail: string | null;
+      iteration: number;
+    }
+  | { id: string; type: 'banner'; status: 'succeeded' | 'failed'; message?: string };
+
+export interface UsageState {
+  tokensIn: number;
+  tokensOut: number;
+  costUsd: number;
+}
+
 export interface RunProgress {
   runId: string;
   status: 'running' | 'succeeded' | 'failed';
   nodes: Record<string, NodeRunState>;
   error: string | null;
+  chatStatus: ChatRunStatus;
+  messages: ChatItem[];
+  awaitingHuman: AwaitingHumanState | null;
+  usage: UsageState | null;
 }
 
 /** §17.4 wire shapes, narrowed to the fields the editor consumes. */
@@ -43,25 +80,159 @@ interface RunFailedPayload {
   error_code: string;
   message: string;
 }
-type KnownEvent = StepStartPayload | StepCompletePayload | RunCompletePayload | RunFailedPayload;
+interface TokenPayload {
+  event: 'token';
+  step_id: string;
+  delta: string;
+}
+interface ThinkPayload {
+  event: 'think';
+  iteration: number;
+  summary: string;
+}
+interface ActPayload {
+  event: 'act';
+  iteration: number;
+  act_type: 'tool' | 'delegate';
+  target: string;
+}
+interface ObservePayload {
+  event: 'observe';
+  iteration: number;
+  summary: string;
+}
+interface AwaitingHumanPayload {
+  event: 'awaiting_human';
+  kind: 'input' | 'approval';
+  prompt: string;
+  payload: { name?: string; args?: Record<string, unknown> } | null;
+}
+interface HumanMessagePayload {
+  event: 'human_message';
+  content: string;
+}
+interface GuardrailPayload {
+  event: 'guardrail';
+  rule: string;
+  action: string;
+  detail: string | null;
+  iteration?: number;
+}
+interface UsagePayload {
+  event: 'usage';
+  tokens_in: number;
+  tokens_out: number;
+  cost_usd: number;
+}
+
+type KnownEvent =
+  | StepStartPayload
+  | StepCompletePayload
+  | RunCompletePayload
+  | RunFailedPayload
+  | TokenPayload
+  | ThinkPayload
+  | ActPayload
+  | ObservePayload
+  | AwaitingHumanPayload
+  | HumanMessagePayload
+  | GuardrailPayload
+  | UsagePayload;
+
+let chatSeq = 0;
+function chatId(prefix: string): string {
+  chatSeq += 1;
+  return `${prefix}-${chatSeq}`;
+}
 
 export function newRunProgress(runId: string): RunProgress {
-  return { runId, status: 'running', nodes: {}, error: null };
+  return {
+    runId,
+    status: 'running',
+    nodes: {},
+    error: null,
+    chatStatus: 'running',
+    messages: [],
+    awaitingHuman: null,
+    usage: null,
+  };
 }
+
+/** Idle chat transcript before the first crew test message lands. */
+export function idleChatProgress(): RunProgress {
+  return {
+    runId: '',
+    status: 'running',
+    nodes: {},
+    error: null,
+    chatStatus: 'idle',
+    messages: [],
+    awaitingHuman: null,
+    usage: null,
+  };
+}
+
+const KNOWN_EVENTS = new Set([
+  'step_start',
+  'step_complete',
+  'run_complete',
+  'run_failed',
+  'token',
+  'think',
+  'act',
+  'observe',
+  'awaiting_human',
+  'human_message',
+  'guardrail',
+  'usage',
+]);
 
 function isKnownEvent(data: unknown): data is KnownEvent {
   return (
     typeof data === 'object' &&
     data !== null &&
     'event' in data &&
-    ['step_start', 'step_complete', 'run_complete', 'run_failed'].includes(
-      String((data as { event: unknown }).event),
-    )
+    KNOWN_EVENTS.has(String((data as { event: unknown }).event))
   );
 }
 
-/** Fold one SSE `data:` payload (already JSON-parsed) into the progress.
- *  Unknown events return the progress unchanged. */
+function pendingToolFromPayload(
+  payload: AwaitingHumanPayload['payload'],
+): PendingTool | null {
+  if (!payload?.name) return null;
+  return { name: payload.name, args: payload.args ?? {} };
+}
+
+function appendToken(messages: ChatItem[], delta: string): ChatItem[] {
+  const last = messages[messages.length - 1];
+  if (last?.type === 'assistant' && last.streaming) {
+    return [
+      ...messages.slice(0, -1),
+      { ...last, content: last.content + delta },
+    ];
+  }
+  return [...messages, { id: chatId('assistant'), type: 'assistant', content: delta, streaming: true }];
+}
+
+function finalizeAssistantStream(messages: ChatItem[]): ChatItem[] {
+  const last = messages[messages.length - 1];
+  if (last?.type === 'assistant' && last.streaming) {
+    return [...messages.slice(0, -1), { ...last, streaming: false }];
+  }
+  return messages;
+}
+
+function parseHumanContent(content: string): string {
+  try {
+    const parsed = JSON.parse(content) as { message?: string; decision?: string };
+    if (parsed.decision) return parsed.message?.trim() || parsed.decision;
+  } catch {
+    /* plain text */
+  }
+  return content;
+}
+
+/** Fold one SSE `data:` payload (already JSON-parsed) into the progress. */
 export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress {
   if (!isKnownEvent(data)) return progress;
   switch (data.event) {
@@ -81,6 +252,7 @@ export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress
     case 'step_complete':
       return {
         ...progress,
+        messages: finalizeAssistantStream(progress.messages),
         nodes: {
           ...progress.nodes,
           [data.step_id]: {
@@ -91,10 +263,136 @@ export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress
           },
         },
       };
-    case 'run_complete':
-      return { ...progress, status: data.status === 'succeeded' ? 'succeeded' : 'failed' };
+    case 'run_complete': {
+      const terminal = data.status === 'succeeded' ? 'succeeded' : 'failed';
+      return {
+        ...progress,
+        status: terminal,
+        chatStatus: terminal,
+        awaitingHuman: null,
+        messages: [
+          ...finalizeAssistantStream(progress.messages),
+          {
+            id: chatId('banner'),
+            type: 'banner',
+            status: terminal,
+          },
+        ],
+      };
+    }
     case 'run_failed':
-      return { ...progress, status: 'failed', error: data.message };
+      return {
+        ...progress,
+        status: 'failed',
+        chatStatus: 'failed',
+        error: data.message,
+        awaitingHuman: null,
+        messages: [
+          ...finalizeAssistantStream(progress.messages),
+          { id: chatId('banner'), type: 'banner', status: 'failed', message: data.message },
+        ],
+      };
+    case 'token':
+      return {
+        ...progress,
+        chatStatus: 'running',
+        awaitingHuman: null,
+        messages: appendToken(progress.messages, data.delta),
+      };
+    case 'think':
+      return {
+        ...progress,
+        chatStatus: 'running',
+        awaitingHuman: null,
+        messages: [
+          ...finalizeAssistantStream(progress.messages),
+          {
+            id: chatId('think'),
+            type: 'think',
+            iteration: data.iteration,
+            summary: data.summary,
+          },
+        ],
+      };
+    case 'act':
+      return {
+        ...progress,
+        chatStatus: 'running',
+        awaitingHuman: null,
+        messages: [
+          ...finalizeAssistantStream(progress.messages),
+          {
+            id: chatId('act'),
+            type: 'act',
+            iteration: data.iteration,
+            actType: data.act_type,
+            target: data.target,
+          },
+        ],
+      };
+    case 'observe':
+      return {
+        ...progress,
+        chatStatus: 'running',
+        messages: [
+          ...finalizeAssistantStream(progress.messages),
+          {
+            id: chatId('observe'),
+            type: 'observe',
+            iteration: data.iteration,
+            summary: data.summary,
+          },
+        ],
+      };
+    case 'awaiting_human':
+      return {
+        ...progress,
+        chatStatus: 'awaiting_human',
+        awaitingHuman: {
+          kind: data.kind,
+          prompt: data.prompt,
+          pendingTool: pendingToolFromPayload(data.payload),
+        },
+        messages: finalizeAssistantStream(progress.messages),
+      };
+    case 'human_message':
+      return {
+        ...progress,
+        chatStatus: 'running',
+        awaitingHuman: null,
+        messages: [
+          ...progress.messages,
+          {
+            id: chatId('user'),
+            type: 'user',
+            content: parseHumanContent(data.content),
+          },
+        ],
+      };
+    case 'guardrail':
+      return {
+        ...progress,
+        messages: [
+          ...progress.messages,
+          {
+            id: chatId('guardrail'),
+            type: 'guardrail',
+            rule: data.rule,
+            action: data.action,
+            detail: data.detail,
+            iteration: data.iteration ?? 0,
+          },
+        ],
+      };
+    case 'usage':
+      return {
+        ...progress,
+        usage: {
+          tokensIn: data.tokens_in,
+          tokensOut: data.tokens_out,
+          costUsd: data.cost_usd,
+        },
+      };
   }
 }
 

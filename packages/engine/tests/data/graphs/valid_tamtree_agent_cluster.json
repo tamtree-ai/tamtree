@@ -1,0 +1,14 @@
+{
+  "expect": "valid",
+  "definition": {
+    "flow_type": "crew",
+    "nodes": [
+      {"id": "agent", "type": "tamtree.agent", "position": [0, 0]},
+      {"id": "model", "type": "test.model", "position": [-200, 120]}
+    ],
+    "connections": [
+      {"from_node": "model", "from_port": "ai_model", "to_node": "agent", "to_port": "ai_model"}
+    ],
+    "nodes_in_order": ["model", "agent"]
+  }
+}

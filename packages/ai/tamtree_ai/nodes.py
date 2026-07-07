@@ -23,11 +23,13 @@ import jsonschema
 from litellm.router import Router
 from tamtree_sdk import ExecutionContext, Item, NodeManifest
 from tamtree_sdk.events import TokenEvent
+from tamtree_sdk.manifest import PortSpec
 
 from tamtree_ai.models import FAKE_PROVIDER, ModelProfile, build_router
 
 __all__ = [
     "AI_NODES",
+    "AgentNode",
     "ClassifyNode",
     "EmbedNode",
     "ExtractNode",
@@ -57,6 +59,16 @@ _PROFILE_PARAM: dict[str, Any] = {
     "type": "string",
     "description": "Model profile name; blank uses the workspace default.",
 }
+
+_AI_ATTACHMENT_PORTS: tuple[PortSpec, ...] = (
+    PortSpec(name="ai_model", type="ai_model"),
+    PortSpec(name="ai_tool", type="ai_tool"),
+    PortSpec(name="ai_skill", type="ai_skill"),
+    PortSpec(name="ai_knowledge", type="ai_knowledge"),
+    PortSpec(name="ai_persona", type="ai_persona"),
+    PortSpec(name="ai_guardrail", type="ai_guardrail"),
+    PortSpec(name="ai_memory", type="ai_memory"),
+)
 
 
 async def _resolve_profile(ctx: ExecutionContext, item: Item) -> ModelProfile:
@@ -92,6 +104,72 @@ def _token_event(ctx: ExecutionContext, delta: str) -> TokenEvent:
     return TokenEvent(
         run_id=ctx.run_id, seq=0, ts=datetime.now(UTC), step_id=ctx.node_id, delta=delta
     )
+
+
+class AgentNode:
+    name: ClassVar[str] = "tamtree.agent"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.agent",
+        display_name="Agent",
+        description="Lead agent for a crew — attach models, tools, skills, and more on the canvas.",
+        inputs=[{"name": "main"}] + [port.model_dump() for port in _AI_ATTACHMENT_PORTS],
+        params=[
+            {
+                "name": "instructions",
+                "label": "Instructions",
+                "type": "string",
+                "default": "You are the lead agent of this crew.",
+            },
+            _PROFILE_PARAM,
+            {
+                "name": "members",
+                "label": "Members",
+                "type": "json",
+                "default": [],
+                "description": "Named crew members; each becomes a delegate subagent.",
+            },
+            {
+                "name": "tools",
+                "label": "Tools",
+                "type": "json",
+                "default": [],
+                "description": "Additional tools available to the lead agent.",
+            },
+            {
+                "name": "allow_general_subagents",
+                "label": "Allow general subagents",
+                "type": "boolean",
+                "default": False,
+            },
+            {
+                "name": "max_iterations",
+                "label": "Max iterations",
+                "type": "number",
+                "default": 40,
+            },
+            {
+                "name": "segment_max_turns",
+                "label": "Segment max turns",
+                "type": "number",
+                "default": 10,
+            },
+            {
+                "name": "human_input_timeout_s",
+                "label": "Human input timeout (seconds)",
+                "type": "number",
+                "default": 86_400.0,
+            },
+            {
+                "name": "timeout_default",
+                "label": "Timeout default message",
+                "type": "string",
+                "default": "No human reply arrived in time; continue with your best judgment.",
+            },
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        raise NotImplementedError("crew roots run through the harness, not execute()")
 
 
 class LlmChatNode:
@@ -349,7 +427,8 @@ class ExtractNode:
 
 # `tamtree.nodes` entry-point target — one instance per node, registered
 # under its manifest name (same convention as tamtree_nodes.UTILITY_NODES).
-AI_NODES: list[LlmChatNode | EmbedNode | ClassifyNode | ExtractNode] = [
+AI_NODES: list[AgentNode | LlmChatNode | EmbedNode | ClassifyNode | ExtractNode] = [
+    AgentNode(),
     LlmChatNode(),
     EmbedNode(),
     ClassifyNode(),

@@ -33,6 +33,7 @@ import {
   type CanvasNode,
 } from './convert';
 import { NodePalette, PALETTE_DRAG_TYPE } from './NodePalette';
+import { CrewChatPanel } from './CrewChatPanel';
 import { OutputDrawer } from './OutputDrawer';
 import { ParamPanel } from './ParamPanel';
 import { arePortsCompatible } from './ports';
@@ -53,6 +54,8 @@ function handleName(handle: string | null | undefined, prefix: 'in-' | 'out-'): 
 export interface FlowCanvasProps {
   definition: FlowDefinition;
   manifests: Map<string, NodeManifest>;
+  /** Persisted flow id — crew chat threads are keyed on this. */
+  flowId: string;
   /** Called with the serialized draft after every graph edit (P2.6 save). */
   onDefinitionChange?: (definition: FlowDefinition) => void;
   /** Live test-run progress: drives the node rings + the output drawer. */
@@ -66,6 +69,7 @@ export interface FlowCanvasProps {
 function FlowCanvasInner({
   definition,
   manifests,
+  flowId,
   onDefinitionChange,
   run,
   onRunFrom,
@@ -225,6 +229,9 @@ function FlowCanvasInner({
     [nodes, selectedId],
   );
 
+  const showCrewChat =
+    definition.flow_type === 'crew' || selected?.data.manifest?.kind === 'ai_root';
+
   /* Names of steps whose edges feed the selected node — the expression hints. */
   const upstreamNames = useMemo(() => {
     if (!selected) return [];
@@ -260,7 +267,13 @@ function FlowCanvasInner({
   );
 
   return (
-    <div className="grid h-full grid-cols-[240px_1fr_320px]">
+    <div
+      className={
+        showCrewChat
+          ? 'grid h-full grid-cols-[240px_1fr_380px]'
+          : 'grid h-full grid-cols-[240px_1fr_320px]'
+      }
+    >
       <NodePalette manifests={manifests} onAdd={onPaletteAdd} />
       <div ref={wrapper} className="relative min-w-0">
         <ReactFlow
@@ -300,14 +313,18 @@ function FlowCanvasInner({
           />
         )}
       </div>
-      <ParamPanel
-        instance={selected?.data.instance ?? null}
-        manifest={selected?.data.manifest ?? null}
-        upstreamNames={upstreamNames}
-        onChange={onParamChange}
-        onRunFrom={onRunFrom && selectedId ? () => onRunFrom(selectedId) : undefined}
-        runFromDisabled={runPending}
-      />
+      {showCrewChat ? (
+        <CrewChatPanel flowId={flowId} />
+      ) : (
+        <ParamPanel
+          instance={selected?.data.instance ?? null}
+          manifest={selected?.data.manifest ?? null}
+          upstreamNames={upstreamNames}
+          onChange={onParamChange}
+          onRunFrom={onRunFrom && selectedId ? () => onRunFrom(selectedId) : undefined}
+          runFromDisabled={runPending}
+        />
+      )}
     </div>
   );
 }

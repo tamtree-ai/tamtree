@@ -6,7 +6,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
 
 import { Button } from '../components/ui/button';
@@ -14,13 +14,13 @@ import { FlowCanvas } from '../editor/FlowCanvas';
 import { PublishControls } from '../editor/PublishControls';
 import { applyRunEvent, newRunProgress, type RunProgress } from '../editor/run';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
+import { useRunStream } from '../hooks/useRunStream';
 import { api } from '../lib/api';
 import {
   activateFlow,
   deactivateFlow,
   getFlow,
   publishFlow,
-  runStreamUrl,
   startTestRun,
   updateFlow,
   type StudioFlow,
@@ -62,8 +62,19 @@ export function FlowEditorPage() {
   }, []);
 
   const [progress, setProgress] = useState<RunProgress | null>(null);
-  const source = useRef<EventSource | null>(null);
-  useEffect(() => () => source.current?.close(), []);
+  const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const activeRunIdRef = useRef<string | null>(null);
+  activeRunIdRef.current = activeRunId;
+
+  useRunStream(activeRunId, {
+    onEvent: (data) => {
+      setProgress((current) => {
+        if (!current || current.runId !== activeRunIdRef.current) return current;
+        return applyRunEvent(current, data);
+      });
+    },
+    onTerminal: () => setActiveRunId(null),
+  });
 
   const onFlowChanged = useCallback(
     (flow: StudioFlow) => {
@@ -95,37 +106,16 @@ export function FlowEditorPage() {
     onSuccess: onFlowChanged,
   });
 
-  const follow = useCallback((runId: string) => {
-    source.current?.close();
-    setProgress(newRunProgress(runId));
-    const stream = new EventSource(runStreamUrl(runId));
-    source.current = stream;
-    const onEvent = (event: MessageEvent<string>) => {
-      let data: unknown;
-      try {
-        data = JSON.parse(event.data);
-      } catch {
-        return;
-      }
-      setProgress((current) => {
-        if (!current || current.runId !== runId) return current;
-        const next = applyRunEvent(current, data);
-        if (next.status !== 'running') stream.close();
-        return next;
-      });
-    };
-    for (const name of ['step_start', 'step_complete', 'run_complete', 'run_failed']) {
-      stream.addEventListener(name, onEvent);
-    }
-  }, []);
-
   const run = useMutation({
     mutationFn: async (startNodeId?: string) => {
       // Test the draft as it stands: persist the canvas state first (§6.2).
       if (draft.current) await updateFlow(id, { definition: draft.current });
       return startTestRun(id, startNodeId);
     },
-    onSuccess: (started) => follow(started.id),
+    onSuccess: (started) => {
+      setProgress(newRunProgress(started.id));
+      setActiveRunId(started.id);
+    },
   });
 
   if (flowQuery.isLoading || manifestsQuery.isLoading) {
@@ -192,6 +182,7 @@ export function FlowEditorPage() {
       </div>
       <div className="min-h-0 flex-1">
         <FlowCanvas
+          flowId={id}
           definition={flowQuery.data.definition}
           manifests={manifests}
           onDefinitionChange={onDefinitionChange}

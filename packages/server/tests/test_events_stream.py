@@ -112,3 +112,26 @@ async def test_close_run_starts_post_terminal_ttl(
     await stream.close_run(run_id)
     assert 0 < await redis_client.ttl(f"run:{run_id}:events") <= 86_400
     assert 0 < await redis_client.ttl(f"run:{run_id}:seq") <= 86_400
+
+
+async def test_subscribe_with_tokens_interleaves_live_deltas(
+    stream: RedisRunEventStream,
+) -> None:
+    run_id = "run-sse-tokens"
+
+    async def _collect_tokens() -> list[tuple[str, RunEvent]]:
+        return [pair async for pair in stream.subscribe_with_tokens(run_id)]
+
+    consumer = asyncio.create_task(_collect_tokens())
+    await asyncio.sleep(0.1)
+    await stream.publish(_step_start(run_id, "a"))
+    await stream.publish_token(
+        TokenEvent(run_id=run_id, seq=0, ts=datetime.now(UTC), step_id="crew", delta="Hi")
+    )
+    await stream.publish(_run_complete(run_id))
+    received = await asyncio.wait_for(consumer, timeout=5)
+    kinds = [event.event for _, event in received]
+    assert "step_start" in kinds
+    assert "token" in kinds
+    assert kinds[-1] == "run_complete"
+    assert await stream._redis.exists(f"run:{run_id}:events")  # tokens not in stream

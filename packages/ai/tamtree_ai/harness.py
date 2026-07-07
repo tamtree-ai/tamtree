@@ -41,8 +41,16 @@ from pydantic import BaseModel, Field
 from tamtree_sdk import FlowDefinition, PluginRegistry
 from tamtree_sdk.tools import ToolLimits, ToolRuntime, ToolSpec
 
+from tamtree_ai.events import (
+    CrewEventEmitter,
+    EventSink,
+    map_stream_chunk,
+    reset_token_sink,
+    set_token_sink,
+)
 from tamtree_ai.fsbackend import ObjectStoreBackend, crew_fs_key
 from tamtree_ai.models import ModelProfile
+from tamtree_ai.prompt import ContextBudgeter, PromptAssemblyInput, assemble_system_prompt
 from tamtree_ai.providers import get_chat_model
 
 __all__ = [
@@ -118,6 +126,10 @@ class CrewConfig(BaseModel):
     # §5.1: ad-hoc general-purpose subagents are off by default.
     allow_general_subagents: bool = False
     tools: list[ToolSpec] = Field(default_factory=list)
+    # P4.7 prompt assembly slots ①② (full DB attach lands with agents tables).
+    persona: str = ""
+    policies: list[str] = Field(default_factory=list)
+    context_budgeter: ContextBudgeter | None = None
 
 
 def crew_config_from_flow(definition: FlowDefinition, registry: PluginRegistry) -> CrewConfig:
@@ -241,6 +253,7 @@ class CrewSegmentRunner:
         threads: ThreadStore,
         tool_runtime: ToolRuntime | None = None,
         model_factory: Callable[[dict[str, Any]], BaseChatModel] | None = None,
+        events: EventSink | None = None,
     ) -> None:
         self._registry = registry
         self._flows = flows
@@ -248,6 +261,7 @@ class CrewSegmentRunner:
         self._store = object_store
         self._threads = threads
         self._tool_runtime = tool_runtime
+        self._events = events
         self._model_factory = model_factory or (
             lambda profile: get_chat_model(ModelProfile.model_validate(profile))
         )
@@ -320,9 +334,15 @@ class CrewSegmentRunner:
             middleware.append(SubAgentMiddleware(backend=backend, subagents=subagents))
         middleware.extend(
             [
-                # Thresholds/cheap-profile come from ContextBudgeter config
-                # at P4.7; the adopted middleware defaults hold until then.
-                create_summarization_middleware(lead_model, backend),
+                create_summarization_middleware(
+                    lead_model,
+                    backend,
+                    trim_tokens_to_summarize=(
+                        config.context_budgeter.threshold_tokens
+                        if config.context_budgeter is not None
+                        else None
+                    ),
+                ),
                 PatchToolCallsMiddleware(),  # dangling tool-call repair (§5.1)
             ]
         )
@@ -337,10 +357,17 @@ class CrewSegmentRunner:
             }
             if side_effecting:
                 middleware.append(HumanInTheLoopMiddleware(interrupt_on=side_effecting))
+        system_prompt = assemble_system_prompt(
+            PromptAssemblyInput(
+                policies=config.policies,
+                persona=config.persona,
+                instructions=config.instructions,
+            )
+        )
         return create_agent(
             model=lead_model,
             tools=self._tools(config, run, clock),
-            system_prompt=config.instructions,
+            system_prompt=system_prompt,
             middleware=middleware,
             checkpointer=self._threads.saver,
         )
@@ -462,11 +489,26 @@ class CrewSegmentRunner:
         turns_used = 0
         delegations: list[str] = []
         interrupted = False
+        emitter = CrewEventEmitter(run_id=run.run_id, sink=self._events)
+        pending_interrupt: tuple[str, str, dict[str, Any] | None] | None = None
+
+        async def _emit_interrupt() -> None:
+            nonlocal pending_interrupt
+            state_now = await graph.aget_state(thread_cfg)
+            pending = self._pending_interrupt(state_now)
+            if pending is not None:
+                pending_interrupt = self._interrupt_view(pending)
+                human_kind, prompt, pending_tool = pending_interrupt
+                await emitter.on_awaiting_human(
+                    kind=human_kind, prompt=prompt, payload=pending_tool
+                )
+
         stream = graph.astream(input_, config=thread_cfg, stream_mode="updates")
+        token_token = set_token_sink(emitter.on_token_delta)
         try:
             async for update in stream:
                 heartbeat()  # per superstep (§6.5)
-                if "__interrupt__" in update:
+                if await map_stream_chunk(emitter, update, on_interrupt=_emit_interrupt):
                     interrupted = True
                     break
                 for payload in update.values():
@@ -487,6 +529,7 @@ class CrewSegmentRunner:
                 if turns_used >= seg.turn_budget:
                     break
         finally:
+            reset_token_sink(token_token)
             # Breaking at the budget must not leave the run loop (and its
             # pending checkpoint write) dangling on the saver connection.
             await stream.aclose()
@@ -499,8 +542,13 @@ class CrewSegmentRunner:
         pending = self._pending_interrupt(state)
         result: dict[str, Any] = {"turns_used": turns_used}
         if pending is not None or interrupted:
-            if pending is not None:
+            if pending_interrupt is not None:
+                human_kind, prompt, pending_tool = pending_interrupt
+            elif pending is not None:
                 human_kind, prompt, pending_tool = self._interrupt_view(pending)
+                await emitter.on_awaiting_human(
+                    kind=human_kind, prompt=prompt, payload=pending_tool
+                )
             else:
                 human_kind, prompt, pending_tool = "input", "Waiting for you.", None
             result |= {

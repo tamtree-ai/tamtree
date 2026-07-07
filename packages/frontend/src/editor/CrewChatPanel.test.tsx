@@ -1,0 +1,150 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { CrewChatPanel } from './CrewChatPanel';
+import { applyRunEvent, newRunProgress } from './run';
+
+function stubConversationApi() {
+  const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith('/api/conversations') && init?.method === 'POST') {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            id: 'conv-1',
+            flow_id: 'flow-1',
+            current_workflow_id: null,
+            created_at: '2026-07-07T10:00:00',
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+    }
+    if (url.includes('/message') && init?.method === 'POST') {
+      return Promise.resolve(
+        new Response(JSON.stringify({ run_id: 'run-1' }), {
+          status: 202,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    }
+    return Promise.resolve(new Response('{}', { status: 200 }));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+class FakeEventSource {
+  static instances: FakeEventSource[] = [];
+  url: string;
+  listeners = new Map<string, (event: MessageEvent<string>) => void>();
+
+  constructor(url: string) {
+    this.url = url;
+    FakeEventSource.instances.push(this);
+  }
+
+  addEventListener(type: string, handler: (event: MessageEvent<string>) => void) {
+    this.listeners.set(type, handler);
+  }
+
+  close() {
+    /* noop */
+  }
+
+  emit(type: string, data: unknown, id = '1-0') {
+    const handler = this.listeners.get(type);
+    if (!handler) return;
+    handler({ data: JSON.stringify(data), lastEventId: id } as MessageEvent<string>);
+  }
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  FakeEventSource.instances = [];
+});
+
+describe('CrewChatPanel', () => {
+  it('starts a conversation and posts the first test message', async () => {
+    const fetchMock = stubConversationApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+
+    render(<CrewChatPanel flowId="flow-1" />);
+    fireEvent.click(await screen.findByText('Send a test message'));
+
+    await waitFor(() => {
+      const post = fetchMock.mock.calls.find(
+        ([url, init]) => String(url).includes('/message') && init?.method === 'POST',
+      );
+      expect(post).toBeTruthy();
+      expect(JSON.parse(String((post![1] as RequestInit).body))).toEqual({ content: 'Hello' });
+    });
+  });
+
+  it('enables reply input only on awaiting_human', async () => {
+    stubConversationApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+
+    render(<CrewChatPanel flowId="flow-1" />);
+    fireEvent.click(await screen.findByText('Send a test message'));
+
+    const input = await screen.findByPlaceholderText('Waiting for the agent…');
+    expect((input as HTMLInputElement).disabled).toBe(true);
+
+    await waitFor(() =>
+      expect(FakeEventSource.instances.some((s) => s.url.includes('run-1'))).toBe(true),
+    );
+    const stream = FakeEventSource.instances.find((s) => s.url.includes('run-1'));
+    stream?.emit('awaiting_human', {
+      event: 'awaiting_human',
+      kind: 'input',
+      prompt: 'How can I help?',
+      payload: null,
+    });
+
+    const enabled = await screen.findByPlaceholderText(
+      'Reply as the customer, or answer the agent…',
+    );
+    expect((enabled as HTMLInputElement).disabled).toBe(false);
+  });
+
+  it('posts an approval decision with edited args', async () => {
+    const fetchMock = stubConversationApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+
+    render(<CrewChatPanel flowId="flow-1" />);
+    fireEvent.click(await screen.findByText('Send a test message'));
+
+    await waitFor(() =>
+      expect(FakeEventSource.instances.some((s) => s.url.includes('run-1'))).toBe(true),
+    );
+    const stream = FakeEventSource.instances.find((s) => s.url.includes('run-1'));
+    stream?.emit('awaiting_human', {
+      event: 'awaiting_human',
+      kind: 'approval',
+      prompt: 'Deploy to prod?',
+      payload: { name: 'deploy', args: { env: 'prod' } },
+    });
+
+    fireEvent.click(await screen.findByText('Approve with edits'));
+
+    await waitFor(() => {
+      const post = fetchMock.mock.calls.find(
+        ([url, init]) =>
+          String(url).includes('/message') &&
+          init?.method === 'POST' &&
+          String((init as RequestInit).body).includes('"decision":"edit"'),
+      );
+      expect(post).toBeTruthy();
+    });
+  });
+
+  it('renders streamed assistant text from token events', () => {
+    const progress = applyRunEvent(newRunProgress('run-1'), {
+      event: 'token',
+      step_id: 'crew',
+      delta: 'Hi there',
+    });
+    expect(progress.messages[0]).toMatchObject({ type: 'assistant', content: 'Hi there' });
+  });
+});

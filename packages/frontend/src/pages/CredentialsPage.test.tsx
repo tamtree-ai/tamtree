@@ -14,6 +14,18 @@ const types: CredentialTypeSpec[] = [
     auth_kind: 'api_key',
     fields: [{ name: 'api_key', label: 'API key', secret: true, required: true }],
   },
+  {
+    type: 'oauth2',
+    display_name: 'OAuth2',
+    description: 'OAuth flow',
+    auth_kind: 'oauth2',
+    fields: [
+      { name: 'client_id', label: 'Client ID', secret: false, required: true },
+      { name: 'client_secret', label: 'Client secret', secret: true, required: true },
+      { name: 'authorize_url', label: 'Authorize URL', secret: false, required: true },
+      { name: 'token_url', label: 'Token URL', secret: false, required: true },
+    ],
+  },
 ];
 
 const credential = (overrides: Partial<Credential>): Credential => ({
@@ -93,5 +105,29 @@ describe('CredentialsPage', () => {
     mount();
     fireEvent.click(screen.getByRole('button', { name: 'Add credential' }));
     expect(await screen.findByLabelText('Name')).toBeInTheDocument();
+  });
+
+  it('shows connect for pending OAuth credentials', async () => {
+    stubApi([
+      credential({
+        type: 'oauth2',
+        oauth_status: 'pending',
+      }),
+    ]);
+    mount();
+    expect(await screen.findByText('Not connected')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeInTheDocument();
+  });
+
+  it('shows reconnect for expired OAuth credentials', async () => {
+    stubApi([
+      credential({
+        type: 'oauth2',
+        oauth_status: 'expired',
+      }),
+    ]);
+    mount();
+    expect(await screen.findByText('Reconnect required')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reconnect' })).toBeInTheDocument();
   });
 });

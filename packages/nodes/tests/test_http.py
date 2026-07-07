@@ -4,8 +4,8 @@ JSON/text response handling, only via ctx.http() (§17.3)."""
 import httpx
 import pytest
 from tamtree_nodes import HttpRequestNode
-from tamtree_sdk.testing import NodeTestKit
 from tamtree_sdk import Item
+from tamtree_sdk.testing import NodeTestKit
 
 
 async def test_requests_once_per_input_item_with_per_item_url() -> None:

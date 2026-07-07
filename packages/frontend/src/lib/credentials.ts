@@ -28,6 +28,7 @@ export interface Credential {
   name: string;
   type: string;
   has_secret: boolean;
+  oauth_status?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -65,3 +66,6 @@ export const deleteCredential = (id: string) =>
 
 export const testCredential = (id: string) =>
   api<TestConnectionResult>(`/api/credentials/${id}/test`, { method: 'POST' });
+
+/** Browser redirect to start OAuth2 authorization for a stored credential. */
+export const oauthAuthorizeUrl = (id: string) => `/api/credentials/${id}/authorize`;

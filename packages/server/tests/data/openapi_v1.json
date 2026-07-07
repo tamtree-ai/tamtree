@@ -282,6 +282,17 @@
             "title": "Name",
             "type": "string"
           },
+          "oauth_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oauth Status"
+          },
           "type": {
             "title": "Type",
             "type": "string"

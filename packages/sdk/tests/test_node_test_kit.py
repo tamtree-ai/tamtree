@@ -5,7 +5,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from tamtree_sdk import Item, NodeManifest, PortSpec
+from tamtree_sdk import ExecutionContext, Item, NodeManifest, PortSpec
 from tamtree_sdk.nodes import ProgrammaticNode
 from tamtree_sdk.testing import Cassette, FakeContext, NodeTestKit, RecordingTransport
 
@@ -22,13 +22,15 @@ class EchoUrlNode(ProgrammaticNode):
         params=[],
     )
 
-    async def execute(self, ctx):
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         client = ctx.http()
         url = ctx.param("url")
         response = await client.get(url)
         return {
             "main": [
-                Item.model_validate({"json": {"status": response.status_code, "url": str(response.url)}})
+                Item.model_validate(
+                    {"json": {"status": response.status_code, "url": str(response.url)}}
+                )
             ]
         }
 

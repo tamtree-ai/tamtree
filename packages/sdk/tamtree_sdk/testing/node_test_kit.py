@@ -15,7 +15,7 @@ from typing import Any, Self
 import httpx
 
 from tamtree_sdk import Item
-from tamtree_sdk.context import ExecutionContext, Node
+from tamtree_sdk.context import Node
 from tamtree_sdk.testing.fakes import FakeExecutionContext
 
 __all__ = ["Cassette", "FakeContext", "NodeTestKit", "RecordingTransport"]
@@ -76,22 +76,34 @@ class Cassette:
 
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
+
+        def _request_payload(interaction: CassetteInteraction) -> dict[str, Any]:
+            req = interaction.request
+            payload: dict[str, Any] = {"method": req.method, "url": req.url}
+            if req.headers:
+                payload["headers"] = req.headers
+            if req.json is not None:
+                payload["json"] = req.json
+            if req.content:
+                payload["content"] = req.content
+            return payload
+
+        def _response_payload(interaction: CassetteInteraction) -> dict[str, Any]:
+            res = interaction.response
+            payload: dict[str, Any] = {"status": res.status}
+            if res.headers:
+                payload["headers"] = res.headers
+            if res.json is not None:
+                payload["json"] = res.json
+            if res.text:
+                payload["text"] = res.text
+            return payload
+
         payload = {
             "interactions": [
                 {
-                    "request": {
-                        "method": interaction.request.method,
-                        "url": interaction.request.url,
-                        **({"headers": interaction.request.headers} if interaction.request.headers else {}),
-                        **({"json": interaction.request.json} if interaction.request.json is not None else {}),
-                        **({"content": interaction.request.content} if interaction.request.content else {}),
-                    },
-                    "response": {
-                        "status": interaction.response.status,
-                        **({"headers": interaction.response.headers} if interaction.response.headers else {}),
-                        **({"json": interaction.response.json} if interaction.response.json is not None else {}),
-                        **({"text": interaction.response.text} if interaction.response.text else {}),
-                    },
+                    "request": _request_payload(interaction),
+                    "response": _response_payload(interaction),
                 }
                 for interaction in self.interactions
             ]
@@ -221,10 +233,14 @@ class NodeTestKit:
         headers: dict[str, str] | None = None,
     ) -> httpx.Request:
         if index >= len(self.requests):
-            raise AssertionError(f"expected at least {index + 1} request(s), got {len(self.requests)}")
+            raise AssertionError(
+                f"expected at least {index + 1} request(s), got {len(self.requests)}"
+            )
         request = self.requests[index]
         if method is not None and request.method != method:
-            raise AssertionError(f"request[{index}].method: expected {method!r}, got {request.method!r}")
+            raise AssertionError(
+                f"request[{index}].method: expected {method!r}, got {request.method!r}"
+            )
         if url is not None:
             actual = str(request.url.copy_with(query=None))
             if actual != url:
@@ -250,7 +266,7 @@ class NodeTestKit:
             raise AssertionError(
                 f"cassette expected {len(expected)} request(s), got {len(self.requests)}"
             )
-        for index, (request, interaction) in enumerate(zip(self.requests, expected, strict=True)):
+        for index, (_request, interaction) in enumerate(zip(self.requests, expected, strict=True)):
             self.assert_request(
                 index,
                 method=interaction.request.method,

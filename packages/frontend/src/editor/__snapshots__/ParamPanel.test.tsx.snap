@@ -212,18 +212,44 @@ exports[`ParamPanel field rendering > renders the credential field 1`] = `
         >
           Credential
         </label>
-        <button
-          class="w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand flex items-center justify-between text-ink-3"
-          disabled=""
-          type="button"
+        <div
+          class="flex flex-col gap-2"
         >
-          Connect a credential
-          <span
-            class="text-[12px]"
+          <button
+            aria-autocomplete="none"
+            aria-expanded="false"
+            aria-label="Credential"
+            class="flex w-full items-center justify-between gap-2 rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-50 data-[placeholder]:text-ink-3"
+            data-placeholder=""
+            data-state="closed"
+            dir="ltr"
+            role="combobox"
+            type="button"
           >
-            Coming soon
-          </span>
-        </button>
+            <span
+              style="pointer-events: none;"
+            >
+              Choose a credential
+            </span>
+            <svg
+              aria-hidden="true"
+              class="lucide lucide-chevron-down size-4 text-ink-3"
+              fill="none"
+              height="24"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="2"
+              viewBox="0 0 24 24"
+              width="24"
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              <path
+                d="m6 9 6 6 6-6"
+              />
+            </svg>
+          </button>
+        </div>
       </div>
     </div>
   </aside>

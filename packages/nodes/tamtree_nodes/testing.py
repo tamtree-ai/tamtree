@@ -5,4 +5,4 @@ from tamtree_sdk.testing import FakeContext, NodeTestKit
 # Back-compat alias: existing tests import ``NodeTestContext``.
 NodeTestContext = FakeContext
 
-__all__ = ["NodeTestContext", "NodeTestKit", "FakeContext"]
+__all__ = ["FakeContext", "NodeTestContext", "NodeTestKit"]

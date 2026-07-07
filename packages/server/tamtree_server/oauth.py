@@ -1,0 +1,220 @@
+"""P5.3 OAuth2 helpers — authorize URL, code exchange, token refresh (§7, WS2)."""
+
+from __future__ import annotations
+
+import secrets
+import time
+from typing import Any
+from urllib.parse import urlencode, urlparse, urlunparse
+
+from tamtree_sdk.http_client import SafeHttpClient
+
+__all__ = [
+    "OAuthState",
+    "build_authorize_url",
+    "exchange_code",
+    "oauth_redirect_uri",
+    "oauth_status",
+    "parse_token_response",
+    "refresh_access_token",
+    "store_oauth_state",
+]
+
+_OAUTH_STATUS_CONNECTED = "connected"
+_OAUTH_STATUS_EXPIRED = "expired"
+_OAUTH_STATUS_PENDING = "pending"
+_REFRESH_SKEW_SECONDS = 60
+
+
+class OAuthState:
+    def __init__(self, state: str, *, workspace_id: str | None = None) -> None:
+        self.state = state
+        self.workspace_id = workspace_id
+
+    @classmethod
+    def generate(cls, *, workspace_id: str) -> OAuthState:
+        return cls(secrets.token_urlsafe(32), workspace_id=workspace_id)
+
+    def as_json(self) -> dict[str, str]:
+        payload = {"state": self.state, "created_at": str(int(time.time()))}
+        if self.workspace_id:
+            payload["workspace_id"] = self.workspace_id
+        return payload
+
+
+def oauth_redirect_uri(public_url: str, credential_id: str) -> str:
+    base = public_url.rstrip("/")
+    return f"{base}/api/oauth/callback/{credential_id}"
+
+
+def build_authorize_url(
+    *,
+    authorize_url: str,
+    client_id: str,
+    redirect_uri: str,
+    state: str,
+    scopes: str = "",
+) -> str:
+    query = {
+        "response_type": "code",
+        "client_id": client_id,
+        "redirect_uri": redirect_uri,
+        "state": state,
+    }
+    if scopes.strip():
+        query["scope"] = scopes.strip()
+    parts = urlparse(authorize_url)
+    merged = urlencode(query)
+    separator = "&" if parts.query else "?"
+    query_string = f"{parts.query}{separator}{merged}" if parts.query else merged
+    return urlunparse(parts._replace(query=query_string))
+
+
+async def exchange_code(
+    *,
+    token_url: str,
+    client_id: str,
+    client_secret: str,
+    code: str,
+    redirect_uri: str,
+    block_private: bool,
+) -> dict[str, str]:
+    client = SafeHttpClient(block_private=block_private)
+    try:
+        response = await client.post(
+            token_url,
+            data={
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": redirect_uri,
+                "client_id": client_id,
+                "client_secret": client_secret,
+            },
+            headers={"Accept": "application/json"},
+        )
+        response.raise_for_status()
+        return parse_token_response(response.json())
+    finally:
+        await client.aclose()
+
+
+async def refresh_access_token(
+    *,
+    token_url: str,
+    client_id: str,
+    client_secret: str,
+    refresh_token: str,
+    block_private: bool,
+) -> dict[str, str]:
+    client = SafeHttpClient(block_private=block_private)
+    try:
+        response = await client.post(
+            token_url,
+            data={
+                "grant_type": "refresh_token",
+                "refresh_token": refresh_token,
+                "client_id": client_id,
+                "client_secret": client_secret,
+            },
+            headers={"Accept": "application/json"},
+        )
+        response.raise_for_status()
+        return parse_token_response(response.json())
+    finally:
+        await client.aclose()
+
+
+def parse_token_response(payload: Any) -> dict[str, str]:
+    if not isinstance(payload, dict):
+        raise ValueError("token response must be a JSON object")
+    access = payload.get("access_token")
+    if not access:
+        raise ValueError("token response missing access_token")
+    result: dict[str, str] = {"access_token": str(access)}
+    if payload.get("refresh_token"):
+        result["refresh_token"] = str(payload["refresh_token"])
+    expires_in = payload.get("expires_in")
+    if expires_in is not None:
+        try:
+            expires_at = int(time.time()) + int(expires_in)
+        except (TypeError, ValueError) as error:
+            raise ValueError("token response expires_in must be an integer") from error
+        result["expires_at"] = str(expires_at)
+    return result
+
+
+def oauth_status(type_: str, data: dict[str, str]) -> str | None:
+    if type_ != "oauth2":
+        return None
+    access = data.get("access_token", "").strip()
+    if not access:
+        return _OAUTH_STATUS_PENDING
+    expires_raw = data.get("expires_at", "").strip()
+    if not expires_raw:
+        return _OAUTH_STATUS_CONNECTED
+    try:
+        expires_at = int(expires_raw)
+    except ValueError:
+        return _OAUTH_STATUS_CONNECTED
+    if expires_at <= int(time.time()) + _REFRESH_SKEW_SECONDS:
+        if data.get("refresh_token", "").strip():
+            return _OAUTH_STATUS_EXPIRED
+        return _OAUTH_STATUS_EXPIRED
+    return _OAUTH_STATUS_CONNECTED
+
+
+def store_oauth_state(state: OAuthState) -> str:
+    import json
+
+    return json.dumps(state.as_json(), separators=(",", ":"))
+
+
+def load_oauth_state(raw: Any) -> OAuthState | None:
+    import json
+
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            return None
+    elif isinstance(raw, dict):
+        parsed = raw
+    else:
+        return None
+    state = parsed.get("state")
+    if not isinstance(state, str) or not state:
+        return None
+    workspace_id = parsed.get("workspace_id")
+    return OAuthState(state, workspace_id=str(workspace_id) if workspace_id else None)
+
+
+async def maybe_refresh_oauth_tokens(
+    data: dict[str, str],
+    *,
+    block_private: bool,
+) -> dict[str, str]:
+    """Refresh OAuth tokens when access is expired and a refresh token exists."""
+    expires_raw = data.get("expires_at", "").strip()
+    refresh = data.get("refresh_token", "").strip()
+    if not refresh or not expires_raw:
+        return data
+    try:
+        expires_at = int(expires_raw)
+    except ValueError:
+        return data
+    if expires_at > int(time.time()) + _REFRESH_SKEW_SECONDS:
+        return data
+    refreshed = await refresh_access_token(
+        token_url=data["token_url"],
+        client_id=data["client_id"],
+        client_secret=data["client_secret"],
+        refresh_token=refresh,
+        block_private=block_private,
+    )
+    merged = dict(data)
+    merged.update(refreshed)
+    if "refresh_token" not in refreshed and refresh:
+        merged["refresh_token"] = refresh
+    return merged

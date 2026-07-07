@@ -63,7 +63,10 @@ class EnvelopeEncryptionProvider:
             )
             row = (
                 await conn.execute(
-                    text("SELECT data_enc FROM credentials WHERE id = :id AND workspace_id = :ws"),
+                    text(
+                        "SELECT type, data_enc FROM credentials"
+                        " WHERE id = :id AND workspace_id = :ws"
+                    ),
                     {"id": credential_id, "ws": workspace_id},
                 )
             ).first()
@@ -76,7 +79,19 @@ class EnvelopeEncryptionProvider:
             raise ValueError("credential payload is not valid JSON") from error
         if not isinstance(parsed, dict):
             raise ValueError("credential payload must be a JSON object")
-        return {str(key): str(value) for key, value in parsed.items()}
+        data = {str(key): str(value) for key, value in parsed.items()}
+        if row.type == "oauth2":
+            from tamtree_server.oauth import maybe_refresh_oauth_tokens
+            from tamtree_server.settings import Settings
+
+            settings = Settings()
+            refreshed = await maybe_refresh_oauth_tokens(
+                data, block_private=settings.egress_block_private_effective()
+            )
+            if refreshed != data:
+                await self.put(workspace_id, credential_id, refreshed)
+                return refreshed
+        return data
 
     async def put(self, workspace_id: str, credential_id: str, data: dict[str, str]) -> None:
         blob = json.dumps(data, separators=(",", ":"))
@@ -170,6 +185,11 @@ async def test_connection(
     elif type_ == "api_key":
         header = data.get("header_name") or "Authorization"
         headers[header] = data.get("api_key", "")
+    elif type_ == "oauth2":
+        token = data.get("access_token", "").strip()
+        if not token:
+            return False, "not connected — complete the OAuth flow first", 0
+        headers["Authorization"] = f"Bearer {token}"
     started = time.monotonic()
     client = SafeHttpClient(block_private=block_private)
     try:

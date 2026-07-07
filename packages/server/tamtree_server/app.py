@@ -37,6 +37,7 @@ from tamtree_server.credentials import configure as configure_credentials
 from tamtree_server.credentials_api import credentials_router
 from tamtree_server.crypto import EnvelopeCrypto, resolve_root_key
 from tamtree_server.db import create_engine, ensure_default_workspace
+from tamtree_server.oauth_api import oauth_router
 from tamtree_server.personas_api import personas_router
 from tamtree_server.policies_api import policies_router
 from tamtree_server.settings import Settings
@@ -149,6 +150,7 @@ def create_app(
     app.include_router(policies_router)  # policies CRUD (P4.7)
     app.include_router(budgets_router)  # budgets + usage summary (P4.9)
     app.include_router(credentials_router)  # credentials store (P5.2)
+    app.include_router(oauth_router)  # OAuth2 authorize/callback (P5.3)
     if skills_router is not None:
         app.include_router(skills_router)  # skills CRUD (P4.8)
     app.include_router(webhook_router)  # public trigger ingress (P3.2)

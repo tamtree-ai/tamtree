@@ -1,6 +1,6 @@
 /**
- * /credentials — encrypted connection store (P5.2). Add API keys and basic
- * auth credentials; secrets are write-only and never shown again after saving.
+ * /credentials — encrypted connection store (P5.2/P5.3). Add API keys, basic
+ * auth, and OAuth2 credentials; secrets are write-only and never shown again.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -21,12 +21,20 @@ import {
   deleteCredential,
   listCredentialTypes,
   listCredentials,
+  oauthAuthorizeUrl,
   testCredential,
   type CredentialTypeSpec,
   type TestConnectionResult,
 } from '../lib/credentials';
 
 const EMPTY_DATA: Record<string, string> = {};
+
+function oauthStatusLabel(status: string | null | undefined): string {
+  if (status === 'connected') return 'Connected';
+  if (status === 'pending') return 'Not connected';
+  if (status === 'expired') return 'Reconnect required';
+  return '—';
+}
 
 export function CredentialsPage() {
   const queryClient = useQueryClient();
@@ -49,11 +57,14 @@ export function CredentialsPage() {
 
   const create = useMutation({
     mutationFn: () => createCredential({ name: name.trim(), type, data }),
-    onSuccess: () => {
+    onSuccess: (created) => {
       setName('');
       setData(EMPTY_DATA);
       setAdding(false);
       invalidate();
+      if (created.type === 'oauth2') {
+        window.location.assign(oauthAuthorizeUrl(created.id));
+      }
     },
   });
 
@@ -137,7 +148,7 @@ export function CredentialsPage() {
           </div>
           <div className="mt-4 flex justify-end gap-2">
             <Button type="submit" disabled={!canSave || create.isPending}>
-              Save credential
+              {selectedType.auth_kind === 'oauth2' ? 'Save & connect' : 'Save credential'}
             </Button>
           </div>
         </form>
@@ -150,6 +161,7 @@ export function CredentialsPage() {
               <th className="px-4 py-3 font-medium">Name</th>
               <th className="px-4 py-3 font-medium">Type</th>
               <th className="px-4 py-3 font-medium">Secret</th>
+              <th className="px-4 py-3 font-medium">Status</th>
               <th className="px-4 py-3 font-medium">Health</th>
               <th className="px-4 py-3" />
             </tr>
@@ -157,6 +169,9 @@ export function CredentialsPage() {
           <tbody>
             {(credentials.data?.items ?? []).map((row) => {
               const probe = testResults[row.id];
+              const needsOAuth =
+                row.type === 'oauth2' &&
+                (row.oauth_status === 'pending' || row.oauth_status === 'expired');
               return (
                 <tr key={row.id} className="border-b border-hairline last:border-0">
                   <td className="px-4 py-3 font-medium text-ink">{row.name}</td>
@@ -165,15 +180,27 @@ export function CredentialsPage() {
                     {row.has_secret ? 'Saved' : 'Missing'}
                   </td>
                   <td className="px-4 py-3 text-ink-2">
+                    {row.type === 'oauth2' ? oauthStatusLabel(row.oauth_status) : '—'}
+                  </td>
+                  <td className="px-4 py-3 text-ink-2">
                     {probe ? (probe.ok ? 'Working' : probe.message) : '—'}
                   </td>
                   <td className="px-4 py-3 text-right">
                     <div className="flex justify-end gap-2">
+                      {needsOAuth && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => window.location.assign(oauthAuthorizeUrl(row.id))}
+                        >
+                          {row.oauth_status === 'expired' ? 'Reconnect' : 'Connect'}
+                        </Button>
+                      )}
                       <Button
                         variant="ghost"
                         size="sm"
                         onClick={() => test.mutate(row.id)}
-                        disabled={test.isPending}
+                        disabled={test.isPending || needsOAuth}
                       >
                         Test
                       </Button>
@@ -192,7 +219,7 @@ export function CredentialsPage() {
             })}
             {!credentials.isLoading && (credentials.data?.items.length ?? 0) === 0 && (
               <tr>
-                <td colSpan={5} className="px-4 py-8 text-center text-ink-3">
+                <td colSpan={6} className="px-4 py-8 text-center text-ink-3">
                   No credentials yet. Add one to connect workflows to external services.
                 </td>
               </tr>

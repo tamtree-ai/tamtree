@@ -1,0 +1,133 @@
+"""P5.3 OAuth2 surface: authorize redirect + callback (§11, WS2)."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Query
+from fastapi.responses import RedirectResponse
+from sqlalchemy import text
+
+from tamtree_server.auth import WorkspaceDep
+from tamtree_server.credential_types import CREDENTIAL_TYPES
+from tamtree_server.credentials_api import _fetch, _provider, _tx
+from tamtree_server.oauth import (
+    OAuthState,
+    build_authorize_url,
+    exchange_code,
+    load_oauth_state,
+    oauth_redirect_uri,
+    store_oauth_state,
+)
+from tamtree_server.settings import Settings
+from tamtree_server.v1 import ApiError, DepsDep
+
+__all__ = ["oauth_router"]
+
+oauth_router = APIRouter()
+
+
+@oauth_router.get("/api/credentials/{credential_id}/authorize")
+async def start_oauth_authorize(
+    credential_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> RedirectResponse:
+    """Start the OAuth2 authorization-code flow for a stored credential."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = await _fetch(conn, ctx.workspace_id, credential_id)
+    if row.type != "oauth2":
+        raise ApiError(422, "validation_error", "credential type does not support OAuth")
+    spec = CREDENTIAL_TYPES.get(row.type)
+    if spec is None:
+        raise ApiError(422, "validation_error", f"unknown credential type {row.type!r}")
+    provider = _provider(deps)
+    try:
+        data = await provider.get(ctx.workspace_id, credential_id)
+    except KeyError as error:
+        raise ApiError(404, "not_found", str(error)) from error
+    token_fields = {"access_token", "refresh_token", "expires_at"}
+    for field in spec.fields:
+        if (
+            field.required
+            and field.name not in token_fields
+            and not str(data.get(field.name, "")).strip()
+        ):
+            raise ApiError(422, "validation_error", f"credential field {field.name!r} is required")
+    settings = Settings()
+    state = OAuthState.generate(workspace_id=ctx.workspace_id)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await conn.execute(
+            text(
+                "UPDATE credentials SET oauth_state = CAST(:state AS jsonb), updated_at = now()"
+                " WHERE id = :id AND workspace_id = :ws"
+            ),
+            {
+                "state": store_oauth_state(state),
+                "id": credential_id,
+                "ws": ctx.workspace_id,
+            },
+        )
+    redirect_uri = oauth_redirect_uri(settings.public_url, credential_id)
+    authorize = build_authorize_url(
+        authorize_url=data["authorize_url"],
+        client_id=data["client_id"],
+        redirect_uri=redirect_uri,
+        state=state.state,
+        scopes=data.get("scopes", ""),
+    )
+    return RedirectResponse(authorize, status_code=302)
+
+
+@oauth_router.get("/api/oauth/callback/{credential_id}")
+async def oauth_callback(
+    credential_id: str,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    code: str = Query(min_length=1),
+    state: str = Query(min_length=1),
+) -> RedirectResponse:
+    """OAuth2 redirect target — validates CSRF state and stores tokens."""
+    settings = Settings()
+    provider = _provider(deps)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = await _fetch(conn, ctx.workspace_id, credential_id)
+        if row.type != "oauth2":
+            raise ApiError(422, "validation_error", "credential type does not support OAuth")
+        stored = load_oauth_state(row.oauth_state)
+        if stored is None or stored.state != state:
+            raise ApiError(403, "forbidden", "invalid OAuth state")
+        if stored.workspace_id and stored.workspace_id != ctx.workspace_id:
+            raise ApiError(403, "forbidden", "invalid OAuth state")
+        try:
+            data = await provider.get(ctx.workspace_id, credential_id)
+        except KeyError as error:
+            raise ApiError(404, "not_found", str(error)) from error
+        redirect_uri = oauth_redirect_uri(settings.public_url, credential_id)
+        try:
+            tokens = await exchange_code(
+                token_url=data["token_url"],
+                client_id=data["client_id"],
+                client_secret=data["client_secret"],
+                code=code,
+                redirect_uri=redirect_uri,
+                block_private=settings.egress_block_private_effective(),
+            )
+        except Exception as error:
+            raise ApiError(502, "internal", f"token exchange failed: {error}") from error
+        merged = dict(data)
+        merged.update(tokens)
+        await provider.put(ctx.workspace_id, credential_id, merged)
+        await conn.execute(
+            text(
+                "UPDATE credentials SET oauth_state = NULL, updated_at = now()"
+                " WHERE id = :id AND workspace_id = :ws"
+            ),
+            {"id": credential_id, "ws": ctx.workspace_id},
+        )
+    connected_url = f"{settings.public_url.rstrip('/')}/credentials?oauth=connected"
+    return RedirectResponse(connected_url, status_code=302)
+
+
+def assert_response_has_no_oauth_secrets(payload: str) -> None:
+    """Test helper: tokens must not appear in API responses."""
+    lowered = payload.lower()
+    for needle in ("access_token", "refresh_token", "client_secret"):
+        if needle in lowered and f'"{needle}":' in lowered:
+            raise AssertionError(f"response leaked OAuth secret field {needle!r}")

@@ -20,6 +20,7 @@ from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.credential_types import CREDENTIAL_TYPES, CredentialTypeSpec
 from tamtree_server.credentials import EnvelopeEncryptionProvider, test_connection
 from tamtree_server.crypto import EnvelopeCrypto
+from tamtree_server.oauth import oauth_status
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
@@ -75,6 +76,7 @@ class CredentialOut(BaseModel):
     name: str
     type: str
     has_secret: bool
+    oauth_status: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -94,17 +96,35 @@ class TestConnectionResult(BaseModel):
 
 
 _CREDENTIAL_SELECT = (
-    "SELECT id, name, type, created_at, updated_at, length(data_enc) > 0 AS has_secret"
+    "SELECT id, name, type, created_at, updated_at, length(data_enc) > 0 AS has_secret,"
+    " oauth_state"
     " FROM credentials"
 )
 
 
-def _credential_out(row: Any) -> CredentialOut:
+async def _oauth_status_for_row(
+    provider: EnvelopeEncryptionProvider, workspace_id: str, row: Any
+) -> str | None:
+    if row.type != "oauth2":
+        return None
+    if row.oauth_state:
+        return "pending"
+    if not row.has_secret:
+        return "pending"
+    try:
+        data = await provider.get(workspace_id, str(row.id))
+    except KeyError:
+        return "pending"
+    return oauth_status(row.type, data)
+
+
+def _credential_out(row: Any, *, oauth_status_value: str | None = None) -> CredentialOut:
     return CredentialOut(
         id=str(row.id),
         name=row.name,
         type=row.type,
         has_secret=bool(row.has_secret),
+        oauth_status=oauth_status_value,
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -114,7 +134,10 @@ def _validate_payload(type_: str, data: dict[str, str]) -> None:
     spec = CREDENTIAL_TYPES.get(type_)
     if spec is None:
         raise ApiError(422, "validation_error", f"unknown credential type {type_!r}")
+    skip = {"access_token", "refresh_token", "expires_at"} if type_ == "oauth2" else set()
     for field in spec.fields:
+        if field.name in skip:
+            continue
         if field.required and not str(data.get(field.name, "")).strip():
             raise ApiError(422, "validation_error", f"credential field {field.name!r} is required")
 
@@ -139,6 +162,7 @@ async def list_credential_types() -> CredentialTypePage:
 
 @credentials_router.get("")
 async def list_credentials(ctx: WorkspaceDep, deps: DepsDep) -> CredentialPage:
+    provider = _provider(deps)
     async with _tx(deps, ctx.workspace_id) as conn:
         rows = (
             await conn.execute(
@@ -146,7 +170,11 @@ async def list_credentials(ctx: WorkspaceDep, deps: DepsDep) -> CredentialPage:
                 {"ws": ctx.workspace_id},
             )
         ).all()
-    return CredentialPage(items=[_credential_out(row) for row in rows])
+    items: list[CredentialOut] = []
+    for row in rows:
+        status = await _oauth_status_for_row(provider, ctx.workspace_id, row)
+        items.append(_credential_out(row, oauth_status_value=status))
+    return CredentialPage(items=items)
 
 
 @credentials_router.post("", status_code=201)
@@ -168,7 +196,8 @@ async def create_credential(
             conn, ctx.workspace_id, name=body.name, type_=body.type, data=body.data
         )
         row = await _fetch(conn, ctx.workspace_id, credential_id)
-    return _credential_out(row)
+    status = await _oauth_status_for_row(provider, ctx.workspace_id, row)
+    return _credential_out(row, oauth_status_value=status)
 
 
 @credentials_router.put("/{credential_id}")
@@ -201,7 +230,8 @@ async def update_credential(
             _validate_payload(row.type, body.data)
             await provider.put(ctx.workspace_id, credential_id, body.data)
         row = await _fetch(conn, ctx.workspace_id, credential_id)
-    return _credential_out(row)
+    status = await _oauth_status_for_row(provider, ctx.workspace_id, row)
+    return _credential_out(row, oauth_status_value=status)
 
 
 @credentials_router.delete("/{credential_id}", status_code=204)

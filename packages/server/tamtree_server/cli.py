@@ -58,6 +58,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.objectstore import build_object_store
     from tamtree_server.runstore import PostgresRunStore
     from tamtree_server.settings import Settings
+    from tamtree_server.skillresolver import PostgresSkillResolver
 
     settings = Settings()
     for queue in queues:
@@ -83,6 +84,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         .set(drivername="postgresql")
         .render_as_string(hide_password=False),
         events=events,
+        skills=PostgresSkillResolver(db_engine),
     )
     return RuntimeContext(
         registry=registry,

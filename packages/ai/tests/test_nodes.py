@@ -70,6 +70,7 @@ def test_agent_manifest_matches_crew_config_and_spec() -> None:
         "model_profile",
         "members",
         "tools",
+        "skills",
         "allow_general_subagents",
         "max_iterations",
         "segment_max_turns",
@@ -80,6 +81,7 @@ def test_agent_manifest_matches_crew_config_and_spec() -> None:
     assert defaults["instructions"] == "You are the lead agent of this crew."
     assert defaults["members"] == []
     assert defaults["tools"] == []
+    assert defaults["skills"] == []  # pinned skill_version_ids, slot ④ order (P4.8)
     assert defaults["allow_general_subagents"] is False
     assert defaults["max_iterations"] == 40
     assert defaults["segment_max_turns"] == 10

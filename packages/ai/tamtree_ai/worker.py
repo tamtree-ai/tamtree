@@ -14,7 +14,13 @@ from typing import TYPE_CHECKING, Any
 from tamtree_sdk import PluginRegistry
 
 if TYPE_CHECKING:
-    from tamtree_ai.harness import CrewSegmentRunner, FlowSource, ObjectStore, ProfileSource
+    from tamtree_ai.harness import (
+        CrewSegmentRunner,
+        FlowSource,
+        ObjectStore,
+        ProfileSource,
+        SkillStore,
+    )
 
 __all__ = ["LazyCrewSegmentRunner", "build_crew_runner"]
 
@@ -33,6 +39,7 @@ class LazyCrewSegmentRunner:
         object_store: "ObjectStore",
         database_url: str,
         events: Any | None = None,
+        skills: "SkillStore | None" = None,
     ) -> None:
         self._registry = registry
         self._flows = flows
@@ -40,6 +47,7 @@ class LazyCrewSegmentRunner:
         self._object_store = object_store
         self._database_url = database_url
         self._events = events
+        self._skills = skills
         self._runner: CrewSegmentRunner | None = None
         self._lock = asyncio.Lock()
 
@@ -78,6 +86,7 @@ class LazyCrewSegmentRunner:
             object_store=self._object_store,
             threads=threads,
             events=self._events,
+            skills=self._skills,
         )
 
     async def run_segment(
@@ -97,6 +106,7 @@ def build_crew_runner(
     object_store: "ObjectStore",
     database_url: str,
     events: Any | None = None,
+    skills: "SkillStore | None" = None,
 ) -> LazyCrewSegmentRunner:
     """The worker-boot entry point (`tamtree_server.cli` resolves it via
     importlib). `database_url` is a plain psycopg conninfo/DSN — the caller
@@ -108,4 +118,5 @@ def build_crew_runner(
         object_store=object_store,
         database_url=database_url,
         events=events,
+        skills=skills,
     )

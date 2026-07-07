@@ -188,6 +188,61 @@ def _validate_definition(definition: FlowDefinition, registry: PluginRegistry) -
         ) from error
 
 
+def _pinned_skill_versions(definition: FlowDefinition, registry: PluginRegistry) -> list[str]:
+    """`skill_version_id`s pinned on Agent root nodes, attachment order."""
+    manifests = {name: impl.manifest for name, impl in registry.nodes().items()}
+    pinned: list[str] = []
+    for node in definition.nodes:
+        manifest = manifests.get(node.type)
+        if manifest is None or manifest.kind != "ai_root":
+            continue
+        raw = node.params.get("skills")
+        if isinstance(raw, list):
+            pinned.extend(str(value) for value in raw if value)
+    return pinned
+
+
+async def _check_skill_attachments(
+    conn: AsyncConnection, definition: FlowDefinition, registry: PluginRegistry
+) -> None:
+    """P4.8 (WS3/D6): a pinned skill version must exist and be
+    `scan_status=clean` — `pending` blocks attach, `quarantined` rejects
+    with 409. Runs inside the caller's workspace-scoped transaction so RLS
+    keeps foreign versions invisible (they surface as not-found)."""
+    pinned = _pinned_skill_versions(definition, registry)
+    if not pinned:
+        return
+    for version_id in pinned:
+        try:
+            uuid.UUID(version_id)
+        except ValueError as error:
+            raise ApiError(
+                422, "validation_error", f"invalid skill version id {version_id!r}"
+            ) from error
+    rows = (
+        await conn.execute(
+            text(
+                "SELECT v.id, s.name, v.scan_status FROM skill_versions v"
+                " JOIN skills s ON s.id = v.skill_id"
+                " WHERE v.id = ANY(CAST(:ids AS uuid[]))"
+            ),
+            {"ids": pinned},
+        )
+    ).all()
+    by_id = {str(row.id): row for row in rows}
+    for version_id in pinned:
+        row = by_id.get(version_id)
+        if row is None:
+            raise ApiError(409, "conflict", f"skill version {version_id} not found")
+        if row.scan_status != "clean":
+            raise ApiError(
+                409,
+                "conflict",
+                f"skill {row.name!r} is {row.scan_status} and cannot be attached"
+                " until it scans clean",
+            )
+
+
 def _page_query(limit: int, cursor: str | None) -> tuple[int, str | None]:
     limit = max(1, min(limit, MAX_PAGE_LIMIT))
     if cursor is not None:
@@ -312,6 +367,7 @@ async def create_flow(body: FlowCreate, deps: DepsDep) -> FlowOut:
     _validate_definition(body.definition, deps.registry)
     flow_id = str(uuid7())
     async with _tx(deps) as conn:
+        await _check_skill_attachments(conn, body.definition, deps.registry)
         await conn.execute(
             text(
                 "INSERT INTO flows (id, workspace_id, name, flow_type, task_queue,"
@@ -373,6 +429,8 @@ async def update_flow(flow_id: str, body: FlowUpdate, deps: DepsDep) -> FlowOut:
         _validate_definition(body.definition, deps.registry)
     async with _tx(deps) as conn:
         await _fetch_flow(conn, flow_id)
+        if body.definition is not None:
+            await _check_skill_attachments(conn, body.definition, deps.registry)
         if body.name is not None:
             await conn.execute(
                 text("UPDATE flows SET name = :name, updated_at = now() WHERE id = :id"),

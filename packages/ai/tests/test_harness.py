@@ -121,12 +121,29 @@ def _registry() -> PluginRegistry:
     return registry
 
 
+class StaticSkills:
+    """SkillStore double: fixed `skill_versions` rows keyed by id."""
+
+    def __init__(self, versions: dict[str, dict[str, Any]]) -> None:
+        self.versions = versions
+
+    async def resolve_skills(
+        self, workspace_id: str, skill_version_ids: list[str]
+    ) -> list[dict[str, Any]]:
+        return [
+            dict(self.versions[version_id], id=version_id)
+            for version_id in skill_version_ids
+            if version_id in self.versions
+        ]
+
+
 def _runner(
     model: FakeModel,
     flow: FlowDefinition,
     store: MemoryObjectStore | None = None,
     tool_runtime: Any = None,
     events: Any = None,
+    skills: Any = None,
 ) -> tuple[CrewSegmentRunner, MemoryObjectStore]:
     store = store or MemoryObjectStore()
     runner = CrewSegmentRunner(
@@ -138,6 +155,7 @@ def _runner(
         tool_runtime=tool_runtime,
         model_factory=lambda profile: model,
         events=events,
+        skills=skills,
     )
     return runner, store
 
@@ -196,6 +214,77 @@ async def test_final_answer_segment() -> None:
     assert len(model.calls) == 1
     # The lead saw the crew instructions as its system prompt.
     assert "Answer briefly." in str(model.calls[0][0].content)
+
+
+def _skill_md(name: str, body: str) -> str:
+    return f"---\nname: {name}\ndescription: test skill\n---\n\n{body}\n"
+
+
+async def test_skills_compose_into_prompt_in_attachment_order() -> None:
+    """P4.8 accept: pinned skill bodies land in slot ④ in attachment order,
+    frontmatter stripped."""
+    skills = StaticSkills(
+        {
+            "v-refunds": {
+                "name": "refunds",
+                "content_md": _skill_md("refunds", "Refunds within 30 days."),
+                "scan_status": "clean",
+            },
+            "v-tone": {
+                "name": "tone",
+                "content_md": _skill_md("tone", "Always answer warmly."),
+                "scan_status": "clean",
+            },
+        }
+    )
+    model = FakeModel(responses=[AIMessage(content="Done.")])
+    runner, _ = _runner(model, crew_flow(skills=["v-tone", "v-refunds"]), skills=skills)
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    system_prompt = str(model.calls[0][0].content)
+    assert "Always answer warmly." in system_prompt
+    assert "Refunds within 30 days." in system_prompt
+    # Attachment order, not name order.
+    assert system_prompt.index("Always answer warmly.") < system_prompt.index(
+        "Refunds within 30 days."
+    )
+    # Frontmatter never reaches the prompt.
+    assert "description: test skill" not in system_prompt
+
+
+async def test_non_clean_skill_refuses_to_attach() -> None:
+    """P4.8 accept: quarantined (or pending) content never reaches the
+    prompt — a post-pin scan flip fails the segment loudly."""
+    for status in ("quarantined", "pending"):
+        skills = StaticSkills(
+            {
+                "v-bad": {
+                    "name": "leaky",
+                    "content_md": _skill_md("leaky", "whatever"),
+                    "scan_status": status,
+                }
+            }
+        )
+        model = FakeModel(responses=[AIMessage(content="never reached")])
+        runner, _ = _runner(model, crew_flow(skills=["v-bad"]), skills=skills)
+        with pytest.raises(ValueError, match=f"'leaky' is {status}"):
+            await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+        assert model.calls == []
+
+
+async def test_unknown_skill_version_fails() -> None:
+    skills = StaticSkills({})
+    model = FakeModel(responses=[AIMessage(content="never reached")])
+    runner, _ = _runner(model, crew_flow(skills=["v-missing"]), skills=skills)
+    with pytest.raises(ValueError, match="'v-missing' not found"):
+        await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+
+async def test_skills_without_store_fails() -> None:
+    model = FakeModel(responses=[AIMessage(content="never reached")])
+    runner, _ = _runner(model, crew_flow(skills=["v-any"]))
+    with pytest.raises(ValueError, match="no SkillStore is wired"):
+        await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
 
 
 async def test_turn_budget_rollover_does_not_reinvoke_completed_calls() -> None:

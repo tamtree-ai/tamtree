@@ -20,6 +20,7 @@ import { PoliciesPage } from './pages/PoliciesPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { RunDetailPage } from './pages/RunDetailPage';
 import { RunsPage } from './pages/RunsPage';
+import { SkillsPage } from './pages/SkillsPage';
 
 export function App() {
   return (
@@ -47,10 +48,7 @@ export function App() {
             element={<Placeholder title="Tools & MCP" lands="connectors & MCP (P5)" />}
           />
           <Route path="/models" element={<ModelsPage />} />
-          <Route
-            path="/skills"
-            element={<Placeholder title="Skills" lands="the AI core (P4.7)" />}
-          />
+          <Route path="/skills" element={<SkillsPage />} />
           <Route path="/personas" element={<PersonasPage />} />
           <Route path="/policies" element={<PoliciesPage />} />
           <Route

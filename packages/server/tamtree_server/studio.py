@@ -65,6 +65,7 @@ from tamtree_server.v1 import (
     RunOut,
     StepOut,
     V1Deps,
+    _check_skill_attachments,
     _page_query,
     _run_out,
     _validate_definition,
@@ -228,6 +229,7 @@ async def create_flow(body: StudioFlowCreate, ctx: WorkspaceDep, deps: DepsDep) 
     _validate_definition(body.definition, deps.registry)
     flow_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
+        await _check_skill_attachments(conn, body.definition, deps.registry)
         await conn.execute(
             text(
                 "INSERT INTO flows (id, workspace_id, name, flow_type, draft_definition)"
@@ -272,6 +274,8 @@ async def update_flow(
         _validate_definition(body.definition, deps.registry)
     async with _tx(deps, ctx.workspace_id) as conn:
         await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        if body.definition is not None:
+            await _check_skill_attachments(conn, body.definition, deps.registry)
         if body.name is not None:
             await conn.execute(
                 text("UPDATE flows SET name = :name, updated_at = now() WHERE id = :id"),
@@ -346,6 +350,8 @@ async def publish_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Studio
             raise ApiError(409, "conflict", f"flow {flow_id} has no draft definition")
         definition = FlowDefinition.model_validate(draft)
         _validate_definition(definition, deps.registry)
+        # A skill scan may have flipped since the draft was saved (P4.8).
+        await _check_skill_attachments(conn, definition, deps.registry)
         # Pinned data is a draft-only authoring aid — stripped on publish
         # (§17.10), so triggered runs always execute every node for real.
         definition = definition.model_copy(update={"pinned_data": {}})
@@ -474,10 +480,12 @@ async def test_run(
 
     async with _tx(deps, ctx.workspace_id) as conn:
         flow = await _fetch_flow(conn, ctx.workspace_id, flow_id)
-    draft = flow.draft_definition or None
-    if not draft:
-        raise ApiError(409, "conflict", f"flow {flow_id} has no draft definition")
-    definition = FlowDefinition.model_validate(draft)
+        draft = flow.draft_definition or None
+        if not draft:
+            raise ApiError(409, "conflict", f"flow {flow_id} has no draft definition")
+        definition = FlowDefinition.model_validate(draft)
+        # A skill scan may have flipped since the draft was saved (P4.8).
+        await _check_skill_attachments(conn, definition, deps.registry)
     _validate_definition(definition, deps.registry)
     start_node_id = body.start_node_id if body is not None else None
     if start_node_id is not None:

@@ -1,0 +1,272 @@
+"""P4.8 skills CRUD (`/api/skills`) — versioned SKILL.md modules with scan (WS3, D6)."""
+
+import json
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
+from datetime import datetime
+from typing import Any, Protocol
+
+from fastapi import APIRouter, Depends, Response
+from pydantic import BaseModel
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection
+from tamtree_ai.skillmd import SkillMarkdownError, parse_skill_markdown
+from tamtree_ai.skillscan import ScanResult, scan_skill_markdown
+from tamtree_sdk.ids import uuid7
+
+from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+
+__all__ = ["skills_router"]
+
+skills_router = APIRouter(prefix="/api/skills", dependencies=[Depends(require_workspace)])
+
+
+@asynccontextmanager
+async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
+    async with deps.db.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
+            {"workspace_id": workspace_id},
+        )
+        yield conn
+
+
+class ScanFindingOut(BaseModel):
+    rule: str
+    detail: str
+
+
+class SkillCreate(BaseModel):
+    content_md: str
+
+
+class SkillUpdate(BaseModel):
+    content_md: str
+
+
+class SkillOut(BaseModel):
+    id: str
+    name: str
+    description: str
+    content_md: str
+    version: int
+    skill_version_id: str
+    scan_status: str
+    scan_findings: list[ScanFindingOut]
+    created_at: datetime
+    updated_at: datetime
+
+
+class SkillPage(BaseModel):
+    items: list[SkillOut]
+
+
+class SkillRow(Protocol):
+    id: object
+    name: str
+    description: str
+    content_md: str
+    version: int
+    skill_version_id: str
+    scan_status: str
+    scan_findings: object
+    created_at: datetime
+    updated_at: datetime
+
+
+def _parse_findings(raw: object) -> list[ScanFindingOut]:
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        parsed: Any = json.loads(raw)
+    elif isinstance(raw, list):
+        parsed = raw
+    else:
+        return []
+    findings: list[ScanFindingOut] = []
+    for item in parsed:
+        if isinstance(item, Mapping):
+            findings.append(ScanFindingOut(rule=str(item["rule"]), detail=str(item["detail"])))
+    return findings
+
+
+def _skill_out(row: SkillRow) -> SkillOut:
+    return SkillOut(
+        id=str(row.id),
+        name=str(row.name),
+        description=str(row.description or ""),
+        content_md=str(row.content_md or ""),
+        version=int(row.version),
+        skill_version_id=str(row.skill_version_id or ""),
+        scan_status=str(row.scan_status or "pending"),
+        scan_findings=_parse_findings(row.scan_findings),
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+def _parse_and_scan(content_md: str) -> tuple[Any, ScanResult]:
+    try:
+        parsed = parse_skill_markdown(content_md)
+    except SkillMarkdownError as error:
+        raise ApiError(422, "validation_error", str(error)) from error
+    scan = scan_skill_markdown(content_md)
+    return parsed, scan
+
+
+@skills_router.get("")
+async def list_skills(ctx: WorkspaceDep, deps: DepsDep) -> SkillPage:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT s.id, s.name, s.updated_at, s.created_at,"
+                    " COALESCE(v.id::text, '') AS skill_version_id,"
+                    " COALESCE(v.content_md, '') AS content_md,"
+                    " COALESCE(v.description, '') AS description,"
+                    " COALESCE(v.version, 0) AS version,"
+                    " COALESCE(v.scan_status::text, 'pending') AS scan_status,"
+                    " COALESCE(v.scan_findings, '[]'::jsonb) AS scan_findings"
+                    " FROM skills s"
+                    " LEFT JOIN skill_versions v ON v.id = s.active_version_id"
+                    " ORDER BY s.name"
+                )
+            )
+        ).all()
+    return SkillPage(items=[_skill_out(row) for row in rows])
+
+
+@skills_router.post("", status_code=201)
+async def create_skill(body: SkillCreate, ctx: WorkspaceDep, deps: DepsDep) -> SkillOut:
+    parsed, scan = _parse_and_scan(body.content_md)
+    skill_id = str(uuid7())
+    version_id = str(uuid7())
+    findings_json = json.dumps([finding.model_dump() for finding in scan.findings])
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await conn.execute(
+            text("INSERT INTO skills (id, workspace_id, name) VALUES (:id, :workspace_id, :name)"),
+            {"id": skill_id, "workspace_id": ctx.workspace_id, "name": parsed.name},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO skill_versions"
+                " (id, workspace_id, skill_id, version, content_md, description,"
+                " scan_status, scan_findings)"
+                " VALUES (:id, :workspace_id, :skill_id, 1, :content_md, :description,"
+                " :scan_status, CAST(:scan_findings AS jsonb))"
+            ),
+            {
+                "id": version_id,
+                "workspace_id": ctx.workspace_id,
+                "skill_id": skill_id,
+                "content_md": body.content_md,
+                "description": parsed.description,
+                "scan_status": scan.status,
+                "scan_findings": findings_json,
+            },
+        )
+        await conn.execute(
+            text(
+                "UPDATE skills SET active_version_id = :version_id, updated_at = now()"
+                " WHERE id = :id"
+            ),
+            {"version_id": version_id, "id": skill_id},
+        )
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT s.id, s.name, s.created_at, s.updated_at,"
+                    " v.id::text AS skill_version_id, v.content_md, v.description,"
+                    " v.version, v.scan_status::text AS scan_status, v.scan_findings"
+                    " FROM skills s"
+                    " JOIN skill_versions v ON v.id = s.active_version_id"
+                    " WHERE s.id = :id"
+                ),
+                {"id": skill_id},
+            )
+        ).first()
+    if row is None:
+        raise ApiError(500, "internal", "skill create failed")
+    return _skill_out(row)
+
+
+@skills_router.patch("/{skill_id}")
+async def update_skill(
+    skill_id: str, body: SkillUpdate, ctx: WorkspaceDep, deps: DepsDep
+) -> SkillOut:
+    parsed, scan = _parse_and_scan(body.content_md)
+    findings_json = json.dumps([finding.model_dump() for finding in scan.findings])
+    async with _tx(deps, ctx.workspace_id) as conn:
+        current = (
+            await conn.execute(text("SELECT id FROM skills WHERE id = :id"), {"id": skill_id})
+        ).first()
+        if current is None:
+            raise ApiError(404, "not_found", f"skill {skill_id} not found")
+        next_version = (
+            await conn.execute(
+                text(
+                    "SELECT COALESCE(MAX(version), 0) + 1 AS v"
+                    " FROM skill_versions WHERE skill_id = :id"
+                ),
+                {"id": skill_id},
+            )
+        ).scalar_one()
+        version_id = str(uuid7())
+        await conn.execute(
+            text("UPDATE skills SET name = :name, updated_at = now() WHERE id = :id"),
+            {"name": parsed.name, "id": skill_id},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO skill_versions"
+                " (id, workspace_id, skill_id, version, content_md, description,"
+                " scan_status, scan_findings)"
+                " VALUES (:id, :workspace_id, :skill_id, :version, :content_md,"
+                " :description, :scan_status, CAST(:scan_findings AS jsonb))"
+            ),
+            {
+                "id": version_id,
+                "workspace_id": ctx.workspace_id,
+                "skill_id": skill_id,
+                "version": next_version,
+                "content_md": body.content_md,
+                "description": parsed.description,
+                "scan_status": scan.status,
+                "scan_findings": findings_json,
+            },
+        )
+        await conn.execute(
+            text(
+                "UPDATE skills SET active_version_id = :version_id, updated_at = now()"
+                " WHERE id = :id"
+            ),
+            {"version_id": version_id, "id": skill_id},
+        )
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT s.id, s.name, s.created_at, s.updated_at,"
+                    " v.id::text AS skill_version_id, v.content_md, v.description,"
+                    " v.version, v.scan_status::text AS scan_status, v.scan_findings"
+                    " FROM skills s"
+                    " JOIN skill_versions v ON v.id = s.active_version_id"
+                    " WHERE s.id = :id"
+                ),
+                {"id": skill_id},
+            )
+        ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"skill {skill_id} not found")
+    return _skill_out(row)
+
+
+@skills_router.delete("/{skill_id}", status_code=204, response_class=Response)
+async def delete_skill(skill_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        result = await conn.execute(
+            text("DELETE FROM skills WHERE id = :id RETURNING id"), {"id": skill_id}
+        )
+        if result.first() is None:
+            raise ApiError(404, "not_found", f"skill {skill_id} not found")
+    return Response(status_code=204)

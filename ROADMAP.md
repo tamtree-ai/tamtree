@@ -127,7 +127,7 @@
   - Accept: parked workflow holds no activity (time-skipping assertion); resume continues at the exact interrupt node; approved tool executes once (idempotency)
 - [x] P4.6 Event adapter + chat panel: LangGraph stream → `RunEvent`s (§17.4) → SSE; chat UI bubbles per the WS5 event table (token/think/act/observe/awaiting_human/human_message/guardrail badge/usage), input enabled only on `awaiting_human` *(built + component gates green; live verify still postponed — see 2026-07-07 sixth-session note)*
 - [x] P4.7 Prompt assembly → WS3 order ①–⑧ incl. fixed harness-injected sections (byte-identical determinism test); personas CRUD+UI; policies compile to preamble; `ContextBudgeter` (crews: config for the harness summarization middleware; single-call agent nodes: rolling summary via cheap profile); prompt-cache prefix markers *(built + component gates green — see 2026-07-07 sixth-session note)*
-- [ ] P4.8 Skills (D6) → WS3
+- [x] P4.8 Skills (D6) → WS3 *(built + component gates green — see 2026-07-07 seventh-session note; `git` source lands P9.6, full async scan P7.8)*
   - Build: `skills`/`skill_versions` model, SKILL.md format (frontmatter `name`,`description` + body), attach with pinned `skill_version_id`, composition at position ④, Skills UI screen; skills arrive via `SkillSource` implementations (§17.8) — v1 ships `inline` here, `git` lands with P9.6, community sources via `tamtree.skill_sources`; **all sources land in quarantine** (a source cannot bypass it); **interim synchronous scan** (secret patterns + entropy + size) setting `clean|quarantined` — full async scan lands P7.8; quarantined skills cannot attach
   - Accept: composition-order test incl. skills; quarantined-attach rejected with 409; pending state blocks attach
 - [ ] P4.9 Cost + nesting: token/cost per step → `usage_ledger`; budgets + kill-switch (new runs → 402 `budget_exceeded`, in-flight cancelled at next step boundary); crew-as-node + pipeline-as-tool as child workflows (cost rolls up to the parent run)
@@ -240,6 +240,41 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-07 (seventh session) — P4.8 skills (D6) landed (hybrid Fable
+directs / Composer 2.5 executes).** ① **Storage/CRUD (Composer)**: migration
+`0009` `skills`/`skill_versions` (`skill_scan_status pending|clean|quarantined`,
+`scan_findings jsonb`, RLS, writes to `tamtree_app`, SELECT to
+engine/ai roles); `/api/skills` CRUD on the personas pattern —
+every write parses SKILL.md frontmatter and runs the interim scan
+synchronously, so inline versions are never left `pending` (pending is
+reserved for non-inline `SkillSource`s: git P9.6, templates §17.9).
+② **Scanner (Fable)**: `packages/ai/tamtree_ai/skillscan.py` — secret
+patterns (AWS/GitHub/Slack/OpenAI/Google/JWT/private-key), credential
+assignment + Shannon entropy (threshold 4.2 bits/char sits above hex
+SHAs/UUIDs, below base64 secrets), 64 KB size cap; golden corpus in
+`packages/ai/tests/data/skillscan/` (clean set is false-positive bait:
+commit SHAs, digests, placeholder keys, non-English prose) — extend the
+corpus before touching thresholds; findings never echo the secret.
+③ **SKILL.md** `skillmd.py`: strict two-field frontmatter parser (`name`
+required; unknown keys ignored for Git-synced files). ④ **Slot ④ (Fable)**:
+`CrewConfig.skills` = pinned `skill_version_id`s riding Agent-root node
+params (agents tables still deferred); new harness `SkillStore` seam +
+`PostgresSkillResolver` wired at worker boot; bodies (frontmatter
+stripped) compose in attachment order; a non-clean row at graph build
+fails the segment loudly — quarantined content never reaches the prompt.
+⑤ **Attach gate (Fable)**: `_check_skill_attachments` in v1 + studio flow
+create/update/publish/test-run — pending and quarantined reject with 409,
+unknown/foreign-workspace ids read as not-found (RLS), publish re-checks
+so a post-draft scan flip cannot ship (accept tests incl. cross-tenant
+invisibility in `test_skill_attach.py`). ⑥ **Skills UI (Composer)**:
+SkillsPage with SKILL.md scaffold pre-fill, plain-language badges
+(Ready/Quarantined/Scanning), findings shown as "Why it's blocked".
+Gates: ruff+format, mypy --strict (163 files), lint-imports (5 kept),
+pytest 592, pnpm 103; OpenAPI snapshot regenerated (Skill component
+schemas only). **Still postponed (user instruction):** kernel-smoke, live
+dev-stack verify, models-page shots, CI check. Next: P4.9 cost + nesting
+(Fable-led per handover).
 
 **2026-07-07 (sixth session) — P4.6 event adapter + chat panel and P4.7
 prompt assembly landed (hybrid Fable directs / Composer executes). ①

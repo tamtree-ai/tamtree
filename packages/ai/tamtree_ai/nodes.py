@@ -136,6 +136,15 @@ class AgentNode:
                 "description": "Additional tools available to the lead agent.",
             },
             {
+                "name": "skills",
+                "label": "Skills",
+                "type": "json",
+                "default": [],
+                "description": (
+                    "Pinned skill version ids, composed into the prompt in this order."
+                ),
+            },
+            {
                 "name": "allow_general_subagents",
                 "label": "Allow general subagents",
                 "type": "boolean",

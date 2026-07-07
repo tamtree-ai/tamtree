@@ -52,6 +52,7 @@ from tamtree_ai.fsbackend import ObjectStoreBackend, crew_fs_key
 from tamtree_ai.models import ModelProfile
 from tamtree_ai.prompt import ContextBudgeter, PromptAssemblyInput, assemble_system_prompt
 from tamtree_ai.providers import get_chat_model
+from tamtree_ai.skillmd import parse_skill_markdown
 
 __all__ = [
     "CrewConfig",
@@ -94,6 +95,16 @@ class ProfileSource(Protocol):
 
 
 @runtime_checkable
+class SkillStore(Protocol):
+    """Resolves pinned `skill_version_id`s to their stored versions (P4.8).
+    Each dict carries `id`, `name`, `content_md`, `scan_status`."""
+
+    async def resolve_skills(
+        self, workspace_id: str, skill_version_ids: list[str]
+    ) -> list[dict[str, Any]]: ...
+
+
+@runtime_checkable
 class ThreadStore(Protocol):
     """What the runner needs from `TenantCheckpointer` (§10.3): the saver
     for graph compilation and tenant-derived thread configs."""
@@ -129,6 +140,9 @@ class CrewConfig(BaseModel):
     # P4.7 prompt assembly slots ①② (full DB attach lands with agents tables).
     persona: str = ""
     policies: list[str] = Field(default_factory=list)
+    # P4.8 slot ④: pinned `skill_version_id`s in attachment order, resolved
+    # through the `SkillStore` seam at graph build (D6).
+    skills: list[str] = Field(default_factory=list)
     context_budgeter: ContextBudgeter | None = None
 
 
@@ -254,6 +268,7 @@ class CrewSegmentRunner:
         tool_runtime: ToolRuntime | None = None,
         model_factory: Callable[[dict[str, Any]], BaseChatModel] | None = None,
         events: EventSink | None = None,
+        skills: SkillStore | None = None,
     ) -> None:
         self._registry = registry
         self._flows = flows
@@ -262,6 +277,7 @@ class CrewSegmentRunner:
         self._threads = threads
         self._tool_runtime = tool_runtime
         self._events = events
+        self._skills = skills
         self._model_factory = model_factory or (
             lambda profile: get_chat_model(ModelProfile.model_validate(profile))
         )
@@ -275,6 +291,32 @@ class CrewSegmentRunner:
                 raise ValueError(f"draft run {run.run_id} has no definition snapshot")
             return FlowDefinition.model_validate(data)
         return await self._flows.load(run.workspace_id, run.flow_id, run.flow_version)
+
+    async def _skill_bodies(self, workspace_id: str, config: CrewConfig) -> list[str]:
+        """Resolve pinned skill versions to slot-④ bodies, attachment order
+        preserved (WS3/D6). Non-clean content never reaches the prompt: the
+        CRUD layer already rejects attaching it (409), so a non-clean row
+        here means the scan flipped after pinning — fail the segment loudly
+        instead of injecting the content."""
+        if not config.skills:
+            return []
+        if self._skills is None:
+            raise ValueError("crew has skills attached but no SkillStore is wired")
+        versions = await self._skills.resolve_skills(workspace_id, list(config.skills))
+        by_id = {str(version["id"]): version for version in versions}
+        bodies: list[str] = []
+        for version_id in config.skills:
+            version = by_id.get(version_id)
+            if version is None:
+                raise ValueError(f"skill version {version_id!r} not found")
+            if version.get("scan_status") != "clean":
+                name = str(version.get("name") or version_id)
+                status = str(version.get("scan_status"))
+                raise ValueError(
+                    f"skill {name!r} is {status}, not clean — refusing to attach (WS3)"
+                )
+            bodies.append(parse_skill_markdown(str(version["content_md"])).body)
+        return bodies
 
     async def _model_for(self, workspace_id: str, profile_name: str | None) -> BaseChatModel:
         profile = await self._models.resolve_profile(workspace_id, profile_name)
@@ -362,6 +404,7 @@ class CrewSegmentRunner:
                 policies=config.policies,
                 persona=config.persona,
                 instructions=config.instructions,
+                skills=await self._skill_bodies(run.workspace_id, config),
             )
         )
         return create_agent(

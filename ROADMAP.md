@@ -149,8 +149,8 @@
 - [x] P5.2 Credential store → §7 secrets
   - Build: envelope encryption (root key → `workspace_keys` DEK, AES-256-GCM) implemented as the default `CredentialProvider` (§17.8 `EnvelopeEncryptionProvider`, registered via `tamtree.credential_providers` — Vault/External Secrets slot in post-v1), write-only API (redacted listing), engine resolver into `ctx.credential()`, credential-type registry, test-connection endpoint
   - Accept: encrypt/decrypt round-trip; DEK rotation (old rows still decrypt via versioned DEK); redaction suite — secrets never in logs, run data, or API responses
-- [ ] P5.3 OAuth2 framework: authorize/callback (`/api/oauth/callback/{credential_id}`, `state` CSRF), auto-refresh, mock-IdP tests, editor flow
-- [ ] P5.4 `NodeTestKit`: in-process transport, request recording, cassette assertions, `FakeContext` — a connector contract test ≤ ~10 lines
+- [x] P5.3 OAuth2 framework: authorize/callback (`/api/oauth/callback/{credential_id}`, `state` CSRF), auto-refresh, mock-IdP tests, editor flow
+- [x] P5.4 `NodeTestKit`: in-process transport, request recording, cassette assertions, `FakeContext` — a connector contract test ≤ ~10 lines
 - [ ] P5.5 MCP both directions: client (register external server URL → its tools appear in the agent tool picker, called via `McpHttpToolRuntime`) + server (`GET /v1/mcp` exposing published flows as MCP tools)
   - Accept: round-trip against a local MCP fixture server in both directions
 - [ ] P5.6 Launch connectors (declarative where possible, each with cassette tests): Slack, GitHub, Gmail/SMTP, Google Sheets, Postgres, S3, Telegram, Notion
@@ -723,6 +723,8 @@ the colima MacBook but Docker was reachable on the default socket — bare
 Next: P3.2 (webhook role).
 
 > Newest first. 3–5 lines per stopping point: what's in flight, loose ends, exact next action. Record spec deviations under a **Deviations:** line.
+
+**2026-07-07 — P5 Batch B landed (P5.4 NodeTestKit + P5.3 OAuth2).** P5.4: `NodeTestKit` + `FakeContext` + `RecordingTransport` in `tamtree_sdk.testing`; cassette load/assert; HTTP node tests refactored to ~10-line contract style. P5.3: OAuth2 credential type; `/api/credentials/{id}/authorize` + `/api/oauth/callback/{id}` with `state` CSRF in `oauth_state`; auto-refresh on `EnvelopeEncryptionProvider.get()`; mock-IdP suite; `CredentialsPage` Connect/Reconnect + `ParamPanel` credential picker. Gates: 639 py + 120 js green. Next: **P5 Batch C** — P5.5 MCP.
 
 **2026-07-07 — P5 Batch A landed (SafeHttpClient prereq + P5.1 + P5.2).** `SafeHttpClient` (SEC-C1/C2) in `packages/sdk` with SSRF fixture suite; wired into `_NodeExecutionContext.http()` and worker `egress_block_private` from `TAMTREE_EGRESS_BLOCK_PRIVATE`. P5.1: `ProgrammaticNode` base + `NodeManifest.abstract` (registry skips abstract bases); declarative `HttpOperationSpec` executor **deferred to v1.1 (OC3)** per architecture. P5.2: `EnvelopeEncryptionProvider` absorbs `crypto.py` (multi-DEK decrypt for rotation), registered via `tamtree.credential_providers`; `/api/credentials` + type registry + test-connection; `ctx.credential()` resolves bound credential ids through the provider; `CredentialsPage` at `/credentials`. Gates: 627 py + 118 js green. **Deviations:** declarative HTTP executor skipped (v1.1); SafeHttpClient landed as implicit P1/SEC-C1 prereq (not a separate roadmap tick). Next: **P5 Batch B** — P5.4 NodeTestKit + P5.3 OAuth2.
 

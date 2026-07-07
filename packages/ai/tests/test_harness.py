@@ -121,7 +121,10 @@ def _registry() -> PluginRegistry:
 
 
 def _runner(
-    model: FakeModel, flow: FlowDefinition, store: MemoryObjectStore | None = None
+    model: FakeModel,
+    flow: FlowDefinition,
+    store: MemoryObjectStore | None = None,
+    tool_runtime: Any = None,
 ) -> tuple[CrewSegmentRunner, MemoryObjectStore]:
     store = store or MemoryObjectStore()
     runner = CrewSegmentRunner(
@@ -130,6 +133,7 @@ def _runner(
         models=FixedProfiles(),
         object_store=store,
         threads=MemoryThreads(),
+        tool_runtime=tool_runtime,
         model_factory=lambda profile: model,
     )
     return runner, store
@@ -138,9 +142,10 @@ def _runner(
 def _segment(
     *,
     run_id: str = "run-1",
-    resume_value: str | None = None,
+    resume_value: str | dict[str, Any] | None = None,
     turn_budget: int = 10,
     start_turns: int = 0,
+    untrusted: bool = False,
 ) -> dict[str, Any]:
     return {
         "run": {
@@ -149,6 +154,7 @@ def _segment(
             "flow_version": 1,
             "workspace_id": "ws-1",
             "conversation_id": "conv-1",
+            "untrusted_channel": untrusted,
             "start_turns": start_turns,
             "resume_value": None,
         },
@@ -394,3 +400,157 @@ async def test_runtime_tool_shim_uses_the_idempotency_key_contract() -> None:
     )
     assert runtime.executions == [("slack.post", {"channel": "#ops"}, "run-9:7:call-42")]
     assert "echo" in str(reply.content)
+
+
+# -- P4.5: the §6.8 approval gate (SEC-F3) ------------------------------------
+
+
+class RecordingToolRuntime:
+    """ToolRuntime double with the real idempotency-dedup contract."""
+
+    def __init__(self) -> None:
+        self.executions: list[tuple[str, dict[str, Any]]] = []
+        self._keys: set[str] = set()
+
+    async def execute(
+        self,
+        tool: Any,
+        input: dict[str, Any],
+        *,
+        workspace_id: str,
+        idempotency_key: str | None,
+        limits: Any,
+    ) -> Any:
+        from tamtree_sdk.tools import ToolResult
+
+        deduplicated = idempotency_key in self._keys
+        if not deduplicated:
+            if idempotency_key is not None:
+                self._keys.add(idempotency_key)
+            self.executions.append((tool.id, dict(input)))
+        return ToolResult(
+            ok=True, output={"done": True}, error=None, duration_ms=1, deduplicated=deduplicated
+        )
+
+
+def _deploy_flow(**tool_overrides: Any) -> FlowDefinition:
+    tool = {"id": "deploy", "kind": "native", "side_effecting": True} | tool_overrides
+    return crew_flow(tools=[tool])
+
+
+def _deploy_model() -> FakeModel:
+    return FakeModel(
+        responses=[
+            AIMessage(
+                content="Deploying now.",
+                tool_calls=[
+                    {"name": "deploy", "args": {"input": {"env": "prod"}}, "id": "call-deploy"}
+                ],
+            ),
+            AIMessage(content="Deployed."),
+        ]
+    )
+
+
+async def test_untrusted_channel_gates_side_effecting_tool_then_approve_executes_once() -> None:
+    """The P4.5 accept line: the gate interrupts BEFORE ToolRuntime.execute;
+    approve resumes at the exact interrupt node (the completed model call is
+    not re-invoked) and the tool executes exactly once."""
+    model = _deploy_model()
+    runtime = RecordingToolRuntime()
+    runner, _ = _runner(model, _deploy_flow(), tool_runtime=runtime)
+
+    first = await runner.run_segment(_segment(untrusted=True), heartbeat=_noop_heartbeat)
+    assert first["kind"] == "awaiting_human"
+    assert first["human_kind"] == "approval"
+    assert first["pending_tool"] == {"name": "deploy", "args": {"input": {"env": "prod"}}}
+    assert runtime.executions == []  # interrupted before execution
+    assert len(model.calls) == 1
+
+    second = await runner.run_segment(
+        _segment(untrusted=True, resume_value={"decision": "approve"}),
+        heartbeat=_noop_heartbeat,
+    )
+    assert second["kind"] == "final_answer"
+    assert second["answer"] == "Deployed."
+    assert runtime.executions == [("deploy", {"env": "prod"})]  # exactly once
+    assert len(model.calls) == 2  # resumed at the interrupt, no re-invocation
+
+
+async def test_reject_skips_execution_and_tells_the_model() -> None:
+    model = _deploy_model()
+    runtime = RecordingToolRuntime()
+    runner, _ = _runner(model, _deploy_flow(), tool_runtime=runtime)
+
+    first = await runner.run_segment(_segment(untrusted=True), heartbeat=_noop_heartbeat)
+    assert first["kind"] == "awaiting_human" and first["human_kind"] == "approval"
+    second = await runner.run_segment(
+        _segment(untrusted=True, resume_value={"decision": "reject", "message": "not today"}),
+        heartbeat=_noop_heartbeat,
+    )
+    assert second["kind"] == "final_answer"
+    assert runtime.executions == []  # never executed
+    rejection = next(
+        message
+        for call in model.calls
+        for message in call
+        if isinstance(message, ToolMessage) and message.tool_call_id == "call-deploy"
+    )
+    assert "not today" in str(rejection.content)
+
+
+async def test_timeout_style_plain_text_on_approval_rejects() -> None:
+    """SEC-F3: anything that is not an explicit decision — the park-timeout
+    default, a bare chat reply — must NOT approve the tool."""
+    model = _deploy_model()
+    runtime = RecordingToolRuntime()
+    runner, _ = _runner(model, _deploy_flow(), tool_runtime=runtime)
+
+    await runner.run_segment(_segment(untrusted=True), heartbeat=_noop_heartbeat)
+    second = await runner.run_segment(
+        _segment(untrusted=True, resume_value="please just do it"),
+        heartbeat=_noop_heartbeat,
+    )
+    assert second["kind"] == "final_answer"
+    assert runtime.executions == []
+
+
+async def test_edit_decision_substitutes_the_arguments() -> None:
+    model = _deploy_model()
+    runtime = RecordingToolRuntime()
+    runner, _ = _runner(model, _deploy_flow(), tool_runtime=runtime)
+
+    await runner.run_segment(_segment(untrusted=True), heartbeat=_noop_heartbeat)
+    second = await runner.run_segment(
+        _segment(
+            untrusted=True,
+            resume_value={"decision": "edit", "args": {"input": {"env": "staging"}}},
+        ),
+        heartbeat=_noop_heartbeat,
+    )
+    assert second["kind"] == "final_answer"
+    assert runtime.executions == [("deploy", {"env": "staging"})]
+
+
+async def test_trusted_channel_executes_directly() -> None:
+    """§6.8: editor test-runs / API-key runs are trusted-channel — the same
+    flow executes without parking."""
+    model = _deploy_model()
+    runtime = RecordingToolRuntime()
+    runner, _ = _runner(model, _deploy_flow(), tool_runtime=runtime)
+
+    result = await runner.run_segment(_segment(untrusted=False), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    assert runtime.executions == [("deploy", {"env": "prod"})]
+
+
+async def test_allow_autonomous_opts_a_tool_out_of_the_gate() -> None:
+    """SEC-F3: the per-attachment opt-out — untrusted channel, but this
+    specific tool is flagged autonomous and executes directly."""
+    model = _deploy_model()
+    runtime = RecordingToolRuntime()
+    runner, _ = _runner(model, _deploy_flow(allow_autonomous=True), tool_runtime=runtime)
+
+    result = await runner.run_segment(_segment(untrusted=True), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    assert runtime.executions == [("deploy", {"env": "prod"})]

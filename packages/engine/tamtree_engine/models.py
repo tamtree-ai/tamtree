@@ -5,7 +5,7 @@ fields.
 """
 
 from collections.abc import Mapping
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -16,6 +16,8 @@ __all__ = [
     "EmitOutputInput",
     "FinalizeConversationInput",
     "FinalizeRunInput",
+    "HumanDecision",
+    "HumanKind",
     "HumanMessage",
     "NodeRole",
     "NodeStepInput",
@@ -23,6 +25,7 @@ __all__ = [
     "PersistErrorOutputInput",
     "PlanEdge",
     "PlanNode",
+    "ResumeValue",
     "RunInput",
     "RunOutput",
     "RunStatus",
@@ -39,6 +42,12 @@ RunStatus = Literal["succeeded", "failed", "cancelled"]
 OnError = Literal["stop", "continue", "error_output"]
 NodeRole = Literal["standard", "agent", "crew", "wait"]
 SegmentKind = Literal["final_answer", "awaiting_human", "turn_budget"]
+HumanKind = Literal["input", "approval"]  # §6.8 payload kinds
+HumanDecision = Literal["approve", "edit", "reject", "respond"]
+# What a segment resumes on (§6.8): a plain reply for `input`, a decision
+# dict ({"decision", "message"?, "args"?}) for `approval`. Plain dicts —
+# the harness seam speaks JSON, never langchain types (§20.2 rule 3).
+ResumeValue = str | dict[str, Any] | None
 
 
 class ScheduleFireInput(BaseModel):
@@ -75,10 +84,13 @@ class CrewRunInput(RunInput):
     fresh workflow history picks the loop up mid-conversation."""
 
     conversation_id: str
+    # SEC-F3 (§6.8): chat/webhook runs with an end-user identity are
+    # untrusted-channel — side-effecting tools gate on HiL approval.
+    untrusted_channel: bool = False
     start_turns: int = 0
-    resume_value: str | None = None
+    resume_value: ResumeValue = None
 
-    def next_segment(self, turns: int, resume: str | None) -> "CrewRunInput":
+    def next_segment(self, turns: int, resume: ResumeValue) -> "CrewRunInput":
         """The Continue-As-New payload (§6.4): same run coordinates, the
         turn count so far, and any human reply not yet consumed."""
         return self.model_copy(update={"start_turns": turns, "resume_value": resume})
@@ -86,9 +98,25 @@ class CrewRunInput(RunInput):
 
 class HumanMessage(BaseModel):
     """§6.8: one `human_input` signal payload — the inbox entry a parked
-    `CrewWorkflow` resumes on."""
+    `CrewWorkflow` resumes on. A plain reply carries only `content`; an
+    approval verdict sets `decision` (+ `edited_args` for `edit`, with
+    `content` doubling as the reject/respond message)."""
 
-    content: str
+    content: str = ""
+    decision: HumanDecision | None = None
+    edited_args: dict[str, Any] | None = None
+
+    def resume_payload(self) -> str | dict[str, Any]:
+        """What the harness resumes the graph with (§6.8): the reply text
+        for `input` interrupts, a decision dict for `approval` gates."""
+        if self.decision is None:
+            return self.content
+        payload: dict[str, Any] = {"decision": self.decision}
+        if self.content:
+            payload["message"] = self.content
+        if self.edited_args is not None:
+            payload["args"] = self.edited_args
+        return payload
 
 
 class CrewSpec(BaseModel):
@@ -109,18 +137,22 @@ class CrewSegmentInput(BaseModel):
 
     run: CrewRunInput
     thread_id: str
-    resume_value: str | None = None
+    resume_value: ResumeValue = None
     turn_budget: int
 
 
 class SegmentResult(BaseModel):
     """§6.4: why the segment returned. `answer` is set for `final_answer`;
-    `prompt` carries the question/approval ask for `awaiting_human`."""
+    `prompt` carries the question/approval ask for `awaiting_human`, with
+    `human_kind` naming the §6.8 payload kind and `pending_tool` the
+    gated tool call ({"name", "args"}) for `approval`."""
 
     kind: SegmentKind
     turns_used: int
     answer: str | None = None
     prompt: str | None = None
+    human_kind: HumanKind | None = None
+    pending_tool: dict[str, Any] | None = None
 
 
 class StepResult(BaseModel):

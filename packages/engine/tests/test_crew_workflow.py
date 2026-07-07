@@ -5,6 +5,7 @@ turns, and the delegation trace landing in `run_steps` through the
 activity. The harness itself is faked behind the `SegmentRunner` seam;
 its real implementation is exercised in `packages/ai`."""
 
+import asyncio
 from collections.abc import AsyncIterator, Callable
 from typing import Any, ClassVar
 
@@ -27,7 +28,7 @@ from tamtree_engine.lifecycle import RunLifecycleStatus
 from tamtree_engine.temporal import create_worker
 from tamtree_sdk import FlowDefinition, NodeManifest, PluginRegistry
 from tamtree_sdk.groups import GROUP_NODES
-from temporalio.client import Client, WorkflowFailureError
+from temporalio.client import Client, WorkflowExecutionStatus, WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
@@ -275,6 +276,106 @@ async def test_delegation_trace_lands_in_run_steps(client: Client) -> None:
     assert output.status == "succeeded"
     assert [step.node_id for step in runs.steps] == ["delegate:1:researcher"]
     assert runs.steps[0].node_type == "crew.delegate"
+
+
+async def test_parked_workflow_holds_no_activity(client: Client) -> None:
+    """P4.5 accept line (§6.12): the human wait lives in the PARKED
+    workflow — while awaiting_human, Temporal shows no pending activity
+    (no worker slot, no heartbeat, no start_to_close burning)."""
+    runner = ScriptedRunner(
+        [
+            {
+                "kind": "awaiting_human",
+                "turns_used": 1,
+                "prompt": "Approve running deploy?",
+                "human_kind": "approval",
+                "pending_tool": {"name": "deploy", "args": {"env": "prod"}},
+            },
+            {"kind": "final_answer", "turns_used": 1, "answer": "done"},
+        ]
+    )
+    ctx, _ = _runtime(runner, crew_flow())
+    run = RUN.model_copy(update={"run_id": "run-crew-park"})
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        handle = await client.start_workflow(
+            CrewWorkflow.run, run, id="wf-run-crew-park", task_queue=TQ_DEFAULT
+        )
+        parked = False
+        for _ in range(200):
+            if len(runner.calls) == 1:
+                description = await handle.describe()
+                if not description.raw_description.pending_activities:
+                    parked = True
+                    break
+            await asyncio.sleep(0.05)
+        assert parked, "workflow never parked without a pending activity"
+        description = await handle.describe()
+        assert description.status == WorkflowExecutionStatus.RUNNING
+        assert not description.raw_description.pending_activities
+
+        # Resume continues at the exact park point with the decision payload.
+        await handle.signal(CrewWorkflow.human_input, HumanMessage(decision="approve"))
+        output = await handle.result()
+    assert output.status == "succeeded"
+    assert runner.calls[1]["resume_value"] == {"decision": "approve"}
+
+
+async def test_approval_timeout_rejects_instead_of_injecting_text(client: Client) -> None:
+    """§6.8 human_input_timeout policy: an approval gate never
+    auto-approves — the park timeout resumes with a reject decision, not
+    with timeout_default as if a human had typed it."""
+    runner = ScriptedRunner(
+        [
+            {
+                "kind": "awaiting_human",
+                "turns_used": 1,
+                "prompt": "Approve?",
+                "human_kind": "approval",
+                "pending_tool": {"name": "deploy", "args": {}},
+            },
+            {"kind": "final_answer", "turns_used": 1, "answer": "done"},
+        ]
+    )
+    ctx, _ = _runtime(
+        runner, crew_flow(human_input_timeout_s=60.0, timeout_default="no reply in time")
+    )
+    output = await _execute(client, ctx, RUN.model_copy(update={"run_id": "run-crew-toa"}))
+    assert output.status == "succeeded"
+    assert runner.calls[1]["resume_value"] == {
+        "decision": "reject",
+        "message": "no reply in time",
+    }
+
+
+async def test_edit_decision_carries_the_substituted_args(client: Client) -> None:
+    runner = ScriptedRunner(
+        [
+            {
+                "kind": "awaiting_human",
+                "turns_used": 1,
+                "prompt": "Approve?",
+                "human_kind": "approval",
+                "pending_tool": {"name": "deploy", "args": {"env": "prod"}},
+            },
+            {"kind": "final_answer", "turns_used": 1, "answer": "done"},
+        ]
+    )
+    ctx, _ = _runtime(runner, crew_flow())
+    run = RUN.model_copy(update={"run_id": "run-crew-edit"})
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        handle = await client.start_workflow(
+            CrewWorkflow.run, run, id="wf-run-crew-edit", task_queue=TQ_DEFAULT
+        )
+        await handle.signal(
+            CrewWorkflow.human_input,
+            HumanMessage(decision="edit", content="staging first", edited_args={"env": "staging"}),
+        )
+        await handle.result()
+    assert runner.calls[1]["resume_value"] == {
+        "decision": "edit",
+        "message": "staging first",
+        "args": {"env": "staging"},
+    }
 
 
 async def test_finalize_clears_the_conversation_pointer(client: Client) -> None:

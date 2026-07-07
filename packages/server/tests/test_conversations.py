@@ -355,3 +355,33 @@ async def test_conversation_requires_a_crew_flow(
             f"/v1/conversations/{uuid.uuid4()}/message", json={"content": "hi"}
         )
         assert missing.status_code == 404
+
+
+async def test_decision_message_reaches_the_parked_workflow(
+    temporal_env: WorkflowEnvironment,
+    registry: PluginRegistry,
+    engine_role_engine: AsyncEngine,
+    workspace_id: str,
+) -> None:
+    """P4.5 API surface: a message carrying an approval decision rides the
+    same §6.9 signal path and resumes the parked workflow with the
+    decision payload, not plain text."""
+    runner = ParkThenAnswerRunner()
+    app, worker_ctx = _stack(temporal_env, registry, engine_role_engine, workspace_id, runner)
+    async with (
+        await _client(app) as api,
+        create_worker(temporal_env.client, worker_ctx, TQ_CREW),
+    ):
+        conversation_id = await _create_crew_conversation(api)
+        first = await api.post(
+            f"/v1/conversations/{conversation_id}/message", json={"content": "deploy it"}
+        )
+        run_id = first.json()["run_id"]
+        decision = await api.post(
+            f"/v1/conversations/{conversation_id}/message",
+            json={"decision": "approve"},
+        )
+        assert decision.status_code == 202
+        assert decision.json()["run_id"] == run_id  # signaled, not restarted
+        await temporal_env.client.get_workflow_handle(f"conv-{conversation_id}-{run_id}").result()
+        assert runner.calls[1]["resume_value"] == {"decision": "approve"}

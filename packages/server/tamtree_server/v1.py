@@ -31,6 +31,7 @@ from tamtree_engine import (
     CrewRunInput,
     CrewWorkflow,
     FlowValidationError,
+    HumanDecision,
     HumanMessage,
     ObjectStore,
     PipelineWorkflow,
@@ -565,7 +566,13 @@ class ConversationOut(BaseModel):
 
 
 class MessageIn(BaseModel):
-    content: str
+    """A chat reply, or — for a run parked on a §6.8 approval gate — an
+    explicit decision (`content` doubles as the reject/respond message,
+    `edited_args` substitutes the tool arguments for `edit`)."""
+
+    content: str = ""
+    decision: HumanDecision | None = None
+    edited_args: dict[str, Any] | None = None
 
 
 class MessageAccepted(BaseModel):
@@ -662,10 +669,13 @@ async def post_conversation_message(
         workflow_id: str | None = row.current_workflow_id
         # 2. Live pointer -> signal; NotFound/AlreadyCompleted -> stale
         #    pointer, fall through (message-vs-completion).
+        message = HumanMessage(
+            content=body.content, decision=body.decision, edited_args=body.edited_args
+        )
         if workflow_id is not None:
             try:
                 await deps.temporal.get_workflow_handle(workflow_id).signal(
-                    CrewWorkflow.human_input, HumanMessage(content=body.content)
+                    CrewWorkflow.human_input, message
                 )
             except RPCError as error:
                 if error.status != RPCStatusCode.NOT_FOUND:
@@ -701,7 +711,13 @@ async def post_conversation_message(
                         flow_version=int(row.version),
                         workspace_id=deps.workspace_id,
                         conversation_id=conversation_id,
-                        resume_value=body.content,
+                        # SEC-F3: an end-user identity marks the run
+                        # untrusted-channel; API-key traffic is trusted.
+                        untrusted_channel=row.end_user_id is not None,
+                        # §6.12 scenario 3: if the thread holds a pending
+                        # interrupt from a torn-down workflow, the fresh
+                        # workflow resumes it with this payload.
+                        resume_value=message.resume_payload(),
                     ),
                     id=workflow_id,
                     task_queue=str(row.task_queue),

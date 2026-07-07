@@ -209,14 +209,17 @@ class _SegmentRun(BaseModel):
     flow_version: int
     workspace_id: str
     conversation_id: str
+    untrusted_channel: bool = False  # SEC-F3 (§6.8)
     start_turns: int = 0
-    resume_value: str | None = None
+    resume_value: str | dict[str, Any] | None = None
 
 
 class _SegmentInput(BaseModel):
     run: _SegmentRun
     thread_id: str
-    resume_value: str | None = None
+    # A plain reply for `input` interrupts; a decision dict
+    # ({"decision", "message"?, "args"?}) for `approval` gates (§6.8).
+    resume_value: str | dict[str, Any] | None = None
     turn_budget: int
 
 
@@ -323,12 +326,17 @@ class CrewSegmentRunner:
                 PatchToolCallsMiddleware(),  # dangling tool-call repair (§5.1)
             ]
         )
-        side_effecting: dict[str, bool | InterruptOnConfig] = {
-            spec.id: True for spec in config.tools if spec.side_effecting
-        }
-        if side_effecting:
-            # WS4/§6.8: approval gate before side-effecting tools.
-            middleware.append(HumanInTheLoopMiddleware(interrupt_on=side_effecting))
+        # SEC-F3 (§6.8): the approval gate applies to untrusted-channel runs
+        # only — editor test-runs and API-key runs execute directly; the
+        # per-attachment `allow_autonomous` flag opts a single tool out.
+        if run.untrusted_channel:
+            side_effecting: dict[str, bool | InterruptOnConfig] = {
+                spec.id: True
+                for spec in config.tools
+                if spec.side_effecting and not spec.allow_autonomous
+            }
+            if side_effecting:
+                middleware.append(HumanInTheLoopMiddleware(interrupt_on=side_effecting))
         return create_agent(
             model=lead_model,
             tools=self._tools(config, run, clock),
@@ -360,6 +368,55 @@ class CrewSegmentRunner:
                 return interrupts[0]
         return None
 
+    @staticmethod
+    def _interrupt_view(pending: Any) -> tuple[str, str, dict[str, Any] | None]:
+        """(human_kind, prompt, pending_tool) for a pending interrupt
+        (§6.8): the HiL middleware's HITLRequest is an `approval`; the
+        `request_human_input` tool (and anything else) is an `input`."""
+        value = getattr(pending, "value", None)
+        if isinstance(value, dict) and value.get("action_requests"):
+            request = value["action_requests"][0]
+            name = str(request.get("name", "tool"))
+            args = dict(request.get("args", {}))
+            prompt = str(request.get("description") or f"Approve running {name}?")
+            return "approval", prompt, {"name": name, "args": args}
+        question = value.get("prompt") if isinstance(value, dict) else None
+        return "input", str(question or "Waiting for you."), None
+
+    @classmethod
+    def _resume_command(cls, pending: Any, value: str | dict[str, Any] | None) -> Command[Any]:
+        """Map the seam's resume value onto what the interrupt expects
+        (§6.8). `input` interrupts take the reply text. `approval` gates
+        take a HITLResponse decision list — one decision applied to every
+        gated call of the turn; anything that is not an explicit decision
+        (plain text, a timeout default) REJECTS: the gate never
+        auto-approves (SEC-F3)."""
+        kind, _, tool = cls._interrupt_view(pending)
+        if kind != "approval":
+            if isinstance(value, dict):
+                value = str(value.get("message", ""))
+            return Command(resume=value if value is not None else "")
+        requests = getattr(pending, "value", {}).get("action_requests", [])
+        decision_value = value.get("decision") if isinstance(value, dict) else None
+        message = value.get("message", "") if isinstance(value, dict) else str(value or "")
+        decision: dict[str, Any]
+        if decision_value == "approve":
+            decision = {"type": "approve"}
+        elif decision_value == "edit":
+            args = value.get("args") if isinstance(value, dict) else None
+            edited = dict(args) if isinstance(args, dict) else (tool or {}).get("args", {})
+            decision = {
+                "type": "edit",
+                "edited_action": {"name": (tool or {}).get("name", ""), "args": edited},
+            }
+        elif decision_value == "respond":
+            decision = {"type": "respond", "message": message}
+        else:  # reject — explicit, or any non-decision input
+            decision = {"type": "reject"}
+            if message:
+                decision["message"] = message
+        return Command(resume={"decisions": [dict(decision) for _ in requests]})
+
     async def run_segment(
         self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
     ) -> dict[str, Any]:
@@ -380,19 +437,25 @@ class CrewSegmentRunner:
         input_: Any
         if pending is not None:
             # Resume = `Command(resume=value)` against the same thread (§6.4);
-            # timeout_default arrives here exactly like a human reply.
-            input_ = Command(resume=seg.resume_value if seg.resume_value is not None else "")
+            # timeout defaults arrive here exactly like a human reply.
+            input_ = self._resume_command(pending, seg.resume_value)
         elif not has_checkpoint:
+            opener = seg.resume_value if isinstance(seg.resume_value, str) else None
             input_ = {
                 "messages": [
                     {
                         "role": "user",
-                        "content": seg.resume_value or await self._initial_message(run),
+                        "content": opener or await self._initial_message(run),
                     }
                 ]
             }
         elif seg.resume_value is not None:
-            input_ = {"messages": [{"role": "user", "content": seg.resume_value}]}
+            content = (
+                seg.resume_value
+                if isinstance(seg.resume_value, str)
+                else str(seg.resume_value.get("message", ""))
+            )
+            input_ = {"messages": [{"role": "user", "content": content}]}
         else:
             input_ = None  # continue from the last checkpoint (turn-budget rollover)
 
@@ -436,9 +499,16 @@ class CrewSegmentRunner:
         pending = self._pending_interrupt(state)
         result: dict[str, Any] = {"turns_used": turns_used}
         if pending is not None or interrupted:
-            value = getattr(pending, "value", None) if pending is not None else None
-            prompt = value.get("prompt") if isinstance(value, dict) else None
-            result |= {"kind": "awaiting_human", "prompt": str(prompt or "Waiting for you.")}
+            if pending is not None:
+                human_kind, prompt, pending_tool = self._interrupt_view(pending)
+            else:
+                human_kind, prompt, pending_tool = "input", "Waiting for you.", None
+            result |= {
+                "kind": "awaiting_human",
+                "prompt": prompt,
+                "human_kind": human_kind,
+                "pending_tool": pending_tool,
+            }
         elif getattr(state, "next", ()):
             result |= {"kind": "turn_budget"}
         else:

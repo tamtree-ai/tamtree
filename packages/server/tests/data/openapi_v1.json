@@ -403,15 +403,43 @@
         "type": "object"
       },
       "MessageIn": {
+        "description": "A chat reply, or \u2014 for a run parked on a \u00a76.8 approval gate \u2014 an\nexplicit decision (`content` doubles as the reject/respond message,\n`edited_args` substitutes the tool arguments for `edit`).",
         "properties": {
           "content": {
+            "default": "",
             "title": "Content",
             "type": "string"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "enum": [
+                  "approve",
+                  "edit",
+                  "reject",
+                  "respond"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision"
+          },
+          "edited_args": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edited Args"
           }
         },
-        "required": [
-          "content"
-        ],
         "title": "MessageIn",
         "type": "object"
       },

@@ -22,6 +22,9 @@ class ToolSpec(BaseModel):
     id: str
     kind: Literal["native", "mcp_external", "community", "code"]
     side_effecting: bool = False
+    # SEC-F3 (§6.8): per-attachment opt-out of the untrusted-channel HiL
+    # approval gate — explicit and per tool, never global.
+    allow_autonomous: bool = False
     endpoint: str | None = None  # mcp_external
     entrypoint: str | None = None  # native/community/code
 

@@ -269,7 +269,14 @@ class CrewWorkflow:
                     got = True
                 except TimeoutError:
                     got = False
-                resume = self._inbox.pop(0).content if got else crew.timeout_default
+                if got:
+                    resume = self._inbox.pop(0).resume_payload()
+                elif seg.human_kind == "approval":
+                    # §6.8 human_input_timeout policy: an approval gate is
+                    # never auto-approved — timing out rejects the tool call.
+                    resume = {"decision": "reject", "message": crew.timeout_default}
+                else:
+                    resume = crew.timeout_default
             # seg.kind == "turn_budget": loop continues with a fresh segment
             if turns >= _CONTINUE_AS_NEW_TURNS:
                 workflow.continue_as_new(inp.next_segment(turns, resume))

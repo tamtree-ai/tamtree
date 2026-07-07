@@ -36,3 +36,8 @@ test-results/
 
 # local file:// object store (TAMTREE_OBJECT_STORE dev default)
 .tamtree/
+
+# local dev snapshots (DB dumps, object store tarballs)
+snapshots/**/*
+!snapshots/**/.gitignore
+!snapshots/**/MANIFEST.md

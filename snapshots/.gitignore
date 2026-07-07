@@ -1,0 +1,4 @@
+# Snapshot artifacts are local-only (may contain dev credentials / run data).
+*
+!.gitignore
+!pre-p5/MANIFEST.md

@@ -155,6 +155,8 @@
   - Accept: round-trip against a local MCP fixture server in both directions
 - [ ] P5.6 Launch connectors (declarative where possible, each with cassette tests): Slack, GitHub, Gmail/SMTP, Google Sheets, Postgres, S3, Telegram, Notion
 - [ ] P5.7 Community nodes: `tamtree.nodes` entry-point loading + admin list/enable UI
+- [ ] P5.8 Lead review (advanced model — Fable 5 / Opus): architecture alignment (§14.1, §7.1, §17), security controls (SEC-C/B/F), and integration sign-off before exit
+  - Accept: written verdict in Session notes (pass / pass-with-fixes / block); blocking findings resolved before P5.9
 - [ ] P5.9 P5 exit verified
 
 ## P6 — Knowledge & memory (WS3)

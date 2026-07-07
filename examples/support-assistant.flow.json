@@ -1,0 +1,14 @@
+{
+  "api_version": "tamtree.dev/v1",
+  "flow_type": "crew",
+  "nodes": [
+    {
+      "id": "lead",
+      "type": "tamtree.agent",
+      "position": [80.0, 160.0],
+      "params": {}
+    }
+  ],
+  "connections": [],
+  "nodes_in_order": ["lead"]
+}

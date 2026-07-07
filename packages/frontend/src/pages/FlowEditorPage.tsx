@@ -118,10 +118,16 @@ export function FlowEditorPage() {
     },
   });
 
+  const flow = flowQuery.data;
+  const editorDefinition = useMemo((): FlowDefinition | null => {
+    if (!flow?.definition) return null;
+    return { ...flow.definition, flow_type: flow.flow_type };
+  }, [flow]);
+
   if (flowQuery.isLoading || manifestsQuery.isLoading) {
     return <div className="flex h-full items-center justify-center text-ink-3">Loading…</div>;
   }
-  if (flowQuery.isError || manifestsQuery.isError || !flowQuery.data?.definition) {
+  if (flowQuery.isError || manifestsQuery.isError || !editorDefinition) {
     return (
       <div className="flex h-full items-center justify-center text-critical-ink">
         Couldn’t load this workflow — refresh to try again.
@@ -136,7 +142,16 @@ export function FlowEditorPage() {
         <Link to="/flows" className="text-[13px] font-medium text-ink-3 hover:text-ink">
           ← Workflows
         </Link>
-        <span className="text-[14px] font-[650] text-ink">{flowQuery.data.name}</span>
+        <span className="text-[14px] font-[650] text-ink">{flow!.name}</span>
+        <span
+          className={
+            flow!.flow_type === 'crew'
+              ? 'rounded-full bg-brand-soft px-2 py-0.5 text-[12px] font-semibold text-brand-ink'
+              : 'rounded-full bg-running-soft px-2 py-0.5 text-[12px] font-semibold text-running-ink'
+          }
+        >
+          {flow!.flow_type === 'crew' ? 'Crew' : 'Pipeline'}
+        </span>
         {progress && (
           <span
             className={`rounded-full px-2 py-0.5 text-[12px] font-semibold ${RUN_CHIP[progress.status]}`}
@@ -162,8 +177,8 @@ export function FlowEditorPage() {
         )}
         <span className="ml-auto" />
         <PublishControls
-          publishedVersion={flowQuery.data.published_version}
-          isActive={flowQuery.data.is_active}
+          publishedVersion={flow!.published_version}
+          isActive={flow!.is_active}
           publishPending={publish.isPending}
           togglePending={toggleActive.isPending}
           onPublish={() => publish.mutate()}
@@ -183,7 +198,7 @@ export function FlowEditorPage() {
       <div className="min-h-0 flex-1">
         <FlowCanvas
           flowId={id}
-          definition={flowQuery.data.definition}
+          definition={editorDefinition}
           manifests={manifests}
           onDefinitionChange={onDefinitionChange}
           run={progress}

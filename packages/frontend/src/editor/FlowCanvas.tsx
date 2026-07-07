@@ -229,8 +229,7 @@ function FlowCanvasInner({
     [nodes, selectedId],
   );
 
-  const showCrewChat =
-    definition.flow_type === 'crew' || selected?.data.manifest?.kind === 'ai_root';
+  const showCrewChat = definition.flow_type === 'crew';
 
   /* Names of steps whose edges feed the selected node — the expression hints. */
   const upstreamNames = useMemo(() => {

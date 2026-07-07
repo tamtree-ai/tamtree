@@ -61,8 +61,15 @@ export const listFlows = () => api<{ items: StudioFlow[] }>('/api/flows');
 
 export const getFlow = (id: string) => api<StudioFlow>(`/api/flows/${id}`);
 
-export const createFlow = (name: string, definition: FlowDefinition) =>
-  api<StudioFlow>('/api/flows', { method: 'POST', body: { name, definition } });
+export const createFlow = (
+  name: string,
+  definition: FlowDefinition,
+  flowType: FlowDefinition['flow_type'] = definition.flow_type,
+) =>
+  api<StudioFlow>('/api/flows', {
+    method: 'POST',
+    body: { name, flow_type: flowType, definition },
+  });
 
 export const updateFlow = (id: string, body: { name?: string; definition?: FlowDefinition }) =>
   api<StudioFlow>(`/api/flows/${id}`, { method: 'PUT', body });

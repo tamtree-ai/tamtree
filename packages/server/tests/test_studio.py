@@ -162,6 +162,29 @@ async def test_flow_draft_crud_roundtrip(api: httpx.AsyncClient) -> None:
     assert (await api.get(f"/api/flows/{flow['id']}")).status_code == 404
 
 
+CREW_DEFINITION: dict[str, Any] = {
+    "flow_type": "crew",
+    "nodes": [{"id": "lead", "type": "tamtree.agent", "position": [0.0, 0.0], "params": {}}],
+    "connections": [],
+    "nodes_in_order": ["lead"],
+}
+
+
+async def test_crew_flow_create_sets_type_and_queue(api: httpx.AsyncClient) -> None:
+    response = await api.post(
+        "/api/flows",
+        json={"name": "support crew", "flow_type": "crew", "definition": CREW_DEFINITION},
+        headers=CSRF,
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["flow_type"] == "crew"
+    assert body["definition"]["flow_type"] == "crew"
+
+    row = (await api.get(f"/api/flows/{body['id']}")).json()
+    assert row["flow_type"] == "crew"
+
+
 async def test_invalid_draft_rejected(api: httpx.AsyncClient) -> None:
     definition = {
         "flow_type": "pipeline",

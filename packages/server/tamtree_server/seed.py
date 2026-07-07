@@ -22,6 +22,7 @@ from typing import TextIO
 from argon2 import PasswordHasher
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from tamtree_engine import TQ_CREW, TQ_DEFAULT
 from tamtree_sdk import FlowDefinition, PluginRegistry
 
 from tamtree_server.v1 import _validate_definition
@@ -45,6 +46,7 @@ FLOW_NAMES = {
     "filter-noop": "Filter with a pass-through",
     "kernel-smoke": "Kernel smoke (Set → Wait → Set)",
     "set-expressions": "Set fields with expressions",
+    "support-assistant": "Support Assistant (crew)",
     "switch-routing": "Route with Switch",
 }
 
@@ -212,14 +214,19 @@ async def seed_dev(
             if exists:
                 flows_existing += 1
                 continue
+            flow_type = definition.flow_type
+            task_queue = TQ_CREW if flow_type == "crew" else TQ_DEFAULT
             await conn.execute(
                 text(
-                    "INSERT INTO flows (workspace_id, name, flow_type, draft_definition)"
-                    " VALUES (:ws, :name, 'pipeline', CAST(:definition AS jsonb))"
+                    "INSERT INTO flows (workspace_id, name, flow_type, task_queue,"
+                    " draft_definition)"
+                    " VALUES (:ws, :name, :flow_type, :task_queue, CAST(:definition AS jsonb))"
                 ),
                 {
                     "ws": workspace_id,
                     "name": name,
+                    "flow_type": flow_type,
+                    "task_queue": task_queue,
                     "definition": json.dumps(definition.model_dump(mode="json", by_alias=True)),
                 },
             )

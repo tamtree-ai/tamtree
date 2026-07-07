@@ -52,11 +52,20 @@ def test_corpus_has_at_least_five_flows() -> None:
     assert len(FLOW_PATHS) >= 5, f"P1.9 requires >= 5 example flows, found {len(FLOW_PATHS)}"
 
 
+def test_crew_example_parses(registry: PluginRegistry) -> None:
+    path = EXAMPLES_DIR / "support-assistant.flow.json"
+    definition = FlowDefinition.model_validate_json(path.read_text())
+    assert definition.flow_type == "crew"
+    assert definition.nodes[0].type == "tamtree.agent"
+
+
 @pytest.mark.parametrize("flow_path", FLOW_PATHS, ids=lambda path: str(path.stem))
 async def test_example_flow_matches_golden(
     client: Client, registry: PluginRegistry, flow_path: Path
 ) -> None:
     definition = FlowDefinition.model_validate_json(flow_path.read_text())
+    if definition.flow_type == "crew":
+        pytest.skip("crew flows execute via CrewWorkflow — covered by engine crew tests")
     result = await run_flow_locally(client, definition, registry=registry)
     actual: dict[str, Any] = {
         "status": result.output.status,

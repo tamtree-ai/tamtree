@@ -42,6 +42,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_engine import (
     TERMINAL_STATUSES,
+    TQ_CREW,
+    TQ_DEFAULT,
     PipelineWorkflow,
     RunInput,
     draft_definition_key,
@@ -166,6 +168,13 @@ _FLOW_SELECT = (
 )
 
 
+def _flow_routing(definition: FlowDefinition) -> tuple[str, str]:
+    """§6.11: crews route to tq-crew; pipelines to tq-default."""
+    flow_type = definition.flow_type
+    task_queue = TQ_CREW if flow_type == "crew" else TQ_DEFAULT
+    return flow_type, task_queue
+
+
 def _flow_out(row: Any) -> StudioFlowOut:
     draft = row.draft_definition or None
     return StudioFlowOut(
@@ -227,19 +236,23 @@ async def _fetch_run(conn: AsyncConnection, workspace_id: str, run_id: str) -> A
 @studio_flows_router.post("/flows", status_code=201)
 async def create_flow(body: StudioFlowCreate, ctx: WorkspaceDep, deps: DepsDep) -> StudioFlowOut:
     _validate_definition(body.definition, deps.registry)
+    flow_type, task_queue = _flow_routing(body.definition)
     flow_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
         await _check_skill_attachments(conn, body.definition, deps.registry)
         await conn.execute(
             text(
-                "INSERT INTO flows (id, workspace_id, name, flow_type, draft_definition)"
-                " VALUES (:id, :ws, :name, :flow_type, CAST(:definition AS jsonb))"
+                "INSERT INTO flows (id, workspace_id, name, flow_type, task_queue,"
+                " draft_definition)"
+                " VALUES (:id, :ws, :name, :flow_type, :task_queue,"
+                " CAST(:definition AS jsonb))"
             ),
             {
                 "id": flow_id,
                 "ws": ctx.workspace_id,
                 "name": body.name,
-                "flow_type": body.flow_type,
+                "flow_type": flow_type,
+                "task_queue": task_queue,
                 "definition": json.dumps(body.definition.model_dump(mode="json", by_alias=True)),
             },
         )
@@ -282,15 +295,19 @@ async def update_flow(
                 {"name": body.name, "id": flow_id},
             )
         if body.definition is not None:
+            flow_type, task_queue = _flow_routing(body.definition)
             await conn.execute(
                 text(
                     "UPDATE flows SET draft_definition = CAST(:definition AS jsonb),"
+                    " flow_type = :flow_type, task_queue = :task_queue,"
                     " updated_at = now() WHERE id = :id"
                 ),
                 {
                     "definition": json.dumps(
                         body.definition.model_dump(mode="json", by_alias=True)
                     ),
+                    "flow_type": flow_type,
+                    "task_queue": task_queue,
                     "id": flow_id,
                 },
             )

@@ -1,0 +1,71 @@
+/**
+ * Credentials API mirrors (P5.2): `/api/credentials` CRUD, type registry, and
+ * test-connection. Secrets are write-only — list/get return `has_secret` only.
+ */
+
+import { api } from './api';
+
+export interface CredentialFieldSpec {
+  name: string;
+  label: string;
+  secret: boolean;
+  required: boolean;
+  placeholder?: string | null;
+}
+
+export interface CredentialTypeSpec {
+  type: string;
+  display_name: string;
+  description: string;
+  icon?: string | null;
+  auth_kind: string;
+  fields: CredentialFieldSpec[];
+  test_url_field?: string | null;
+}
+
+export interface Credential {
+  id: string;
+  name: string;
+  type: string;
+  has_secret: boolean;
+  oauth_status?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CredentialCreate {
+  name: string;
+  type: string;
+  data: Record<string, string>;
+}
+
+export interface CredentialUpdate {
+  name?: string;
+  data?: Record<string, string>;
+}
+
+export interface TestConnectionResult {
+  ok: boolean;
+  message: string;
+  latency_ms: number;
+}
+
+export const listCredentialTypes = () =>
+  api<{ items: CredentialTypeSpec[] }>('/api/credentials/types');
+
+export const listCredentials = () => api<{ items: Credential[] }>('/api/credentials');
+
+export const createCredential = (body: CredentialCreate) =>
+  api<Credential>('/api/credentials', { method: 'POST', body });
+
+export const updateCredential = (id: string, body: CredentialUpdate) =>
+  api<Credential>(`/api/credentials/${id}`, { method: 'PUT', body });
+
+export const deleteCredential = (id: string) =>
+  api<void>(`/api/credentials/${id}`, { method: 'DELETE' });
+
+export const testCredential = (id: string) =>
+  api<TestConnectionResult>(`/api/credentials/${id}/test`, { method: 'POST' });
+
+/** Browser redirect to start OAuth2 authorization for a stored credential. */
+export const oauthAuthorizeUrl = (id: string) => `/api/credentials/${id}/authorize`;

@@ -13,7 +13,7 @@ import asyncio
 import contextlib
 import json
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -25,6 +25,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from starlette.routing import Route
 from tamtree_engine import (
     TERMINAL_STATUSES,
     TQ_CREW,
@@ -48,9 +49,23 @@ from temporalio.service import RPCError, RPCStatusCode
 from tamtree_server.crypto import EnvelopeCrypto
 from tamtree_server.events import TERMINAL_EVENTS, RedisRunEventStream
 
+_McpEndpoint = Callable[..., Awaitable[None]]
+_mcp_http_endpoint: _McpEndpoint | None = None
+try:
+    from tamtree_server.mcp_server import mcp_http_endpoint as _loaded_mcp_http_endpoint
+
+    _mcp_http_endpoint = _loaded_mcp_http_endpoint
+except ModuleNotFoundError:  # kernel-only boot (§20.1) — no `mcp` SDK installed
+    pass
+
 __all__ = ["ApiError", "V1Deps", "router"]
 
 router = APIRouter(prefix="/v1")
+if _mcp_http_endpoint is not None:
+    router.routes.insert(
+        0,
+        Route("/mcp", endpoint=_mcp_http_endpoint, methods=["GET", "POST", "DELETE"]),
+    )
 
 DEFAULT_PAGE_LIMIT = 50
 MAX_PAGE_LIMIT = 200

@@ -1,0 +1,247 @@
+"""P5.3 OAuth2 acceptance: authorize/callback, state CSRF, auto-refresh, mock IdP."""
+
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from collections.abc import AsyncIterator
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_sdk import PluginRegistry
+from tamtree_server.app import create_app
+from tamtree_server.auth import AuthDeps
+from tamtree_server.credentials import configure as configure_credentials
+from tamtree_server.crypto import EnvelopeCrypto
+from tamtree_server.oauth import oauth_status, parse_token_response
+from tamtree_server.oauth_api import assert_response_has_no_oauth_secrets
+from tamtree_server.v1 import V1Deps
+
+CSRF = {"X-Tamtree-Client": "studio"}
+ROOT_KEY = b"\x09" * 32
+PUBLIC_URL = "http://test.local"
+
+
+class MockIdpTransport(httpx.MockTransport):
+    """In-process mock OAuth2 IdP (authorize redirect + token form POST)."""
+
+    def __init__(self) -> None:
+        super().__init__(self._handler)
+
+    def _handler(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method == "GET" and path == "/authorize":
+            query = parse_qs(request.url.query.decode())
+            redirect_uri = query["redirect_uri"][0]
+            state = query["state"][0]
+            return httpx.Response(
+                302, headers={"Location": f"{redirect_uri}?code=mock-code&state={state}"}
+            )
+        if request.method == "POST" and path == "/token":
+            body = parse_qs(request.content.decode())
+            grant_type = body.get("grant_type", [""])[0]
+            if grant_type == "authorization_code":
+                assert body.get("code", [""])[0] == "mock-code"
+                return httpx.Response(
+                    200,
+                    json={
+                        "access_token": "access-mock",
+                        "refresh_token": "refresh-mock",
+                        "expires_in": 3600,
+                        "token_type": "bearer",
+                    },
+                )
+            if grant_type == "refresh_token":
+                assert body.get("refresh_token", [""])[0] == "refresh-mock"
+                return httpx.Response(
+                    200,
+                    json={
+                        "access_token": "access-refreshed",
+                        "expires_in": 3600,
+                        "token_type": "bearer",
+                    },
+                )
+        raise AssertionError(f"unexpected mock IdP request: {request.method} {request.url}")
+
+
+@pytest.fixture
+def crypto() -> EnvelopeCrypto:
+    return EnvelopeCrypto(ROOT_KEY)
+
+
+@pytest.fixture
+def oauth_app(
+    app_engine: AsyncEngine, crypto: EnvelopeCrypto, monkeypatch: pytest.MonkeyPatch
+) -> FastAPI:
+    configure_credentials(engine=app_engine, crypto=crypto)
+    registry = PluginRegistry()
+    registry.discover()
+    monkeypatch.setenv("TAMTREE_PUBLIC_URL", PUBLIC_URL)
+    return create_app(
+        V1Deps(
+            db=app_engine,
+            registry=registry,
+            workspace_id=str(uuid.uuid4()),
+            crypto=crypto,
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="oauth-test-secret-0123456789abcd"),
+        cors_origin=PUBLIC_URL,
+    )
+
+
+@pytest.fixture
+async def api(
+    oauth_app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[tuple[httpx.AsyncClient, str]]:
+    idp_transport = MockIdpTransport()
+    monkeypatch.setattr(
+        "tamtree_server.oauth.SafeHttpClient",
+        lambda **kwargs: httpx.AsyncClient(transport=idp_transport, base_url="http://idp"),
+    )
+    transport = httpx.ASGITransport(app=oauth_app)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://test", follow_redirects=False
+    ) as client:
+        register = await client.post(
+            "/api/auth/register",
+            json={
+                "name": "OAuth Tester",
+                "email": f"oauth-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert register.status_code == 201, register.text
+        workspace_id = register.json()["workspace_id"]
+        oauth_app.state.v1.workspace_id = workspace_id
+        yield client, workspace_id
+
+
+async def _create_oauth(client: httpx.AsyncClient, *, name: str = "Slack OAuth") -> dict[str, Any]:
+    payload = {
+        "name": name,
+        "type": "oauth2",
+        "data": {
+            "client_id": "client-1",
+            "client_secret": "secret-1",
+            "authorize_url": "http://idp/authorize",
+            "token_url": "http://idp/token",
+            "scopes": "read",
+        },
+    }
+    response = await client.post("/api/credentials", json=payload, headers=CSRF)
+    assert response.status_code == 201, response.text
+    body: dict[str, Any] = response.json()
+    assert body["oauth_status"] == "pending"
+    assert_response_has_no_oauth_secrets(response.text)
+    return body
+
+
+async def test_oauth_type_listed(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    items = (await client.get("/api/credentials/types")).json()["items"]
+    oauth = next(item for item in items if item["type"] == "oauth2")
+    assert oauth["auth_kind"] == "oauth2"
+
+
+async def test_authorize_redirect_stores_state(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    created = await _create_oauth(client)
+    response = await client.get(f"/api/credentials/{created['id']}/authorize")
+    assert response.status_code == 302
+    location = response.headers["location"]
+    assert location.startswith("http://idp/authorize")
+    query = parse_qs(urlparse(location).query)
+    assert query["client_id"] == ["client-1"]
+    assert query["state"]
+    listed = (await client.get("/api/credentials")).json()["items"][0]
+    assert listed["oauth_status"] == "pending"
+
+
+async def test_callback_exchanges_code_and_connects(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    created = await _create_oauth(client)
+    authorize = await client.get(f"/api/credentials/{created['id']}/authorize")
+    state = parse_qs(urlparse(authorize.headers["location"]).query)["state"][0]
+    callback = await client.get(
+        f"/api/oauth/callback/{created['id']}",
+        params={"code": "mock-code", "state": state},
+    )
+    assert callback.status_code == 302
+    assert callback.headers["location"].endswith("/credentials?oauth=connected")
+    listed = (await client.get("/api/credentials")).json()["items"][0]
+    assert listed["oauth_status"] == "connected"
+    assert "access_token" not in json.dumps(listed)
+    assert_response_has_no_oauth_secrets(json.dumps(listed))
+
+
+async def test_callback_rejects_bad_state(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    created = await _create_oauth(client)
+    await client.get(f"/api/credentials/{created['id']}/authorize")
+    callback = await client.get(
+        f"/api/oauth/callback/{created['id']}",
+        params={"code": "mock-code", "state": "wrong-state"},
+    )
+    assert callback.status_code == 403
+
+
+async def test_auto_refresh_on_get(
+    api: tuple[httpx.AsyncClient, str], app_engine: AsyncEngine, crypto: EnvelopeCrypto
+) -> None:
+    client, workspace_id = api
+    created = await _create_oauth(client)
+    authorize = await client.get(f"/api/credentials/{created['id']}/authorize")
+    state = parse_qs(urlparse(authorize.headers["location"]).query)["state"][0]
+    await client.get(
+        f"/api/oauth/callback/{created['id']}",
+        params={"code": "mock-code", "state": state},
+    )
+    expired_at = str(int(time.time()) - 10)
+    async with app_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
+            {"workspace_id": workspace_id},
+        )
+        row = (
+            await conn.execute(
+                text("SELECT data_enc FROM credentials WHERE id = :id"),
+                {"id": created["id"]},
+            )
+        ).first()
+        assert row is not None
+        plaintext = await crypto.decrypt(conn, workspace_id, row.data_enc)
+        data = json.loads(plaintext)
+        data["expires_at"] = expired_at
+        data_enc = await crypto.encrypt(conn, workspace_id, json.dumps(data, separators=(",", ":")))
+        await conn.execute(
+            text("UPDATE credentials SET data_enc = :data WHERE id = :id"),
+            {"data": data_enc, "id": created["id"]},
+        )
+    listed = (await client.get("/api/credentials")).json()["items"][0]
+    assert listed["oauth_status"] == "connected"
+
+
+def test_parse_token_response() -> None:
+    parsed = parse_token_response({"access_token": "a", "refresh_token": "r", "expires_in": 60})
+    assert parsed["access_token"] == "a"
+    assert parsed["refresh_token"] == "r"
+    assert int(parsed["expires_at"]) > int(time.time())
+
+
+def test_oauth_status_states() -> None:
+    connected = {
+        "access_token": "tok",
+        "expires_at": str(int(time.time()) + 3600),
+    }
+    expired = {"access_token": "tok", "expires_at": "1", "refresh_token": "r"}
+    assert oauth_status("api_key", {}) is None
+    assert oauth_status("oauth2", {"client_id": "x"}) == "pending"
+    assert oauth_status("oauth2", connected) == "connected"
+    assert oauth_status("oauth2", expired) == "expired"

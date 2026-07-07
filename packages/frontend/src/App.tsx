@@ -10,18 +10,21 @@ import { Navigate, Route, Routes } from 'react-router';
 import { AppShell } from './layouts/AppShell';
 import { RequireSession } from './lib/session';
 import { BudgetsPage } from './pages/BudgetsPage';
+import { CredentialsPage } from './pages/CredentialsPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { FlowEditorPage } from './pages/FlowEditorPage';
 import { FlowsPage } from './pages/FlowsPage';
 import { LoginPage } from './pages/LoginPage';
 import { ModelsPage } from './pages/ModelsPage';
 import { PersonasPage } from './pages/PersonasPage';
+import { PluginsPage } from './pages/PluginsPage';
 import { Placeholder } from './pages/Placeholder';
 import { PoliciesPage } from './pages/PoliciesPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { RunDetailPage } from './pages/RunDetailPage';
 import { RunsPage } from './pages/RunsPage';
 import { SkillsPage } from './pages/SkillsPage';
+import { ToolsPage } from './pages/ToolsPage';
 
 export function App() {
   return (
@@ -44,10 +47,8 @@ export function App() {
             path="/agents/:id"
             element={<Placeholder title="Agent detail" lands="the AI core (P4)" />}
           />
-          <Route
-            path="/tools"
-            element={<Placeholder title="Tools & MCP" lands="connectors & MCP (P5)" />}
-          />
+          <Route path="/tools" element={<ToolsPage />} />
+          <Route path="/plugins" element={<PluginsPage />} />
           <Route path="/models" element={<ModelsPage />} />
           <Route path="/skills" element={<SkillsPage />} />
           <Route path="/personas" element={<PersonasPage />} />
@@ -65,6 +66,7 @@ export function App() {
             element={<Placeholder title="Evaluations" lands="the trust layer (P7.3)" />}
           />
           <Route path="/budgets" element={<BudgetsPage />} />
+          <Route path="/credentials" element={<CredentialsPage />} />
           <Route
             path="/settings/*"
             element={<Placeholder title="Settings" lands="the admin surface (P9.3)" />}

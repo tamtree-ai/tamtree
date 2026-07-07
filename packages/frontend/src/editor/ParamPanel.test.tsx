@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -30,13 +31,25 @@ function panel(params: ParamField[], values: Record<string, unknown> = {}, upstr
     credentials: {},
   };
   const onChange = vi.fn();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ items: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    ),
+  );
   const result = render(
-    <ParamPanel
-      instance={instance}
-      manifest={manifest}
-      upstreamNames={upstream}
-      onChange={onChange}
-    />,
+    <QueryClientProvider client={client}>
+      <ParamPanel
+        instance={instance}
+        manifest={manifest}
+        upstreamNames={upstream}
+        onChange={onChange}
+      />
+    </QueryClientProvider>,
   );
   return { ...result, onChange };
 }

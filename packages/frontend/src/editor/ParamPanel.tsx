@@ -11,6 +11,7 @@
  * every edit up via `onChange`; the canvas owns the draft state.
  */
 
+import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { Label } from '../components/ui/label';
@@ -23,6 +24,7 @@ import {
 } from '../components/ui/select';
 import { Switch } from '../components/ui/switch';
 import { cn } from '../lib/utils';
+import { listCredentials, oauthAuthorizeUrl } from '../lib/credentials';
 import { KIND_TILE } from './tiles';
 import type { NodeInstance, NodeManifest, ParamField } from './types';
 
@@ -136,16 +138,7 @@ function FieldControl({ field, value, upstreamNames, onChange }: FieldControlPro
       );
 
     case 'credential':
-      return (
-        <button
-          type="button"
-          disabled
-          className={cn(CONTROL_CLASS, 'flex items-center justify-between text-ink-3')}
-        >
-          Connect a credential
-          <span className="text-[12px]">Coming soon</span>
-        </button>
-      );
+      return <CredentialControl value={value} onChange={onChange} />;
 
     case 'notice':
       return null; // rendered as a callout by the row, no control
@@ -161,6 +154,49 @@ function FieldControl({ field, value, upstreamNames, onChange }: FieldControlPro
         />
       );
   }
+}
+
+/** Credential param: pick a saved credential and connect OAuth2 when needed. */
+function CredentialControl({
+  value,
+  onChange,
+}: {
+  value: unknown;
+  onChange: (value: unknown) => void;
+}) {
+  const credentials = useQuery({ queryKey: ['credentials'], queryFn: listCredentials });
+  const items = credentials.data?.items ?? [];
+  const selectedId = value == null ? '' : String(value);
+  const selected = items.find((entry) => entry.id === selectedId);
+  const needsOAuth =
+    selected?.type === 'oauth2' &&
+    (selected.oauth_status === 'pending' || selected.oauth_status === 'expired');
+
+  return (
+    <div className="flex flex-col gap-2">
+      <Select value={selectedId || undefined} onValueChange={onChange}>
+        <SelectTrigger aria-label="Credential">
+          <SelectValue placeholder="Choose a credential" />
+        </SelectTrigger>
+        <SelectContent>
+          {items.map((entry) => (
+            <SelectItem key={entry.id} value={entry.id}>
+              {entry.name} ({entry.type})
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {needsOAuth && selected && (
+        <button
+          type="button"
+          className={cn(CONTROL_CLASS, 'text-left text-brand hover:bg-surface-2')}
+          onClick={() => window.location.assign(oauthAuthorizeUrl(selected.id))}
+        >
+          {selected.oauth_status === 'expired' ? 'Reconnect account' : 'Connect account'}
+        </button>
+      )}
+    </div>
+  );
 }
 
 /** JSON/collection params hold real objects in `NodeInstance.params`

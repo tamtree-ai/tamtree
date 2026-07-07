@@ -61,20 +61,40 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.skillresolver import PostgresSkillResolver
 
     settings = Settings()
+    db_engine = create_engine(settings.database_url)
+    crypto = EnvelopeCrypto(resolve_root_key(settings))
+    from tamtree_server.credentials import configure as configure_credentials
+
+    configure_credentials(engine=db_engine, crypto=crypto)
+    registry = PluginRegistry()
+    registry.discover()
     for queue in queues:
         if queue not in ALL_TASK_QUEUES:
             raise SystemExit(f"unknown task queue {queue!r}; expected one of {ALL_TASK_QUEUES}")
-    registry = PluginRegistry()
-    registry.discover()
-    db_engine = create_engine(settings.database_url)
     object_store = build_object_store(settings.object_store_url)
     flows = PostgresFlowProvider(db_engine)
-    models = PostgresModelResolver(db_engine, EnvelopeCrypto(resolve_root_key(settings)))
+    models = PostgresModelResolver(db_engine, crypto)
     # The crew harness lives in packages/ai behind the SegmentRunner seam; a
     # static import here would drag langchain/langgraph into the server
     # (§20.2 rule 3), so the boot factory resolves dynamically and the
     # runner lazy-loads the harness stack on the first crew segment.
     events = RedisRunEventStream(Redis.from_url(settings.redis_url))
+    from tamtree_ai.tool_runtime import CompositeToolRuntime
+    from tamtree_sdk.tools import ToolRuntime
+
+    from tamtree_server.idempotency import PostgresIdempotencyStore
+
+    def _idempotency_factory(workspace_id: str) -> PostgresIdempotencyStore:
+        return PostgresIdempotencyStore(db_engine, workspace_id=workspace_id)
+
+    subprocess_runtime = registry.tools()["subprocess"]
+    if not isinstance(subprocess_runtime, ToolRuntime):
+        raise SystemExit("subprocess tool runtime plugin is missing or invalid")
+
+    tool_runtime = CompositeToolRuntime(
+        code_runtime=subprocess_runtime,
+        idempotency_factory=_idempotency_factory,
+    )
     crew = importlib.import_module("tamtree_ai.worker").build_crew_runner(
         registry=registry,
         flows=flows,
@@ -85,6 +105,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         .render_as_string(hide_password=False),
         events=events,
         skills=PostgresSkillResolver(db_engine),
+        tool_runtime=tool_runtime,
     )
     return RuntimeContext(
         registry=registry,
@@ -93,6 +114,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
             namespace=namespace or settings.temporal_namespace_runs,
             task_queues=tuple(queues) or ALL_TASK_QUEUES,
             ws_max_concurrent_heavy=settings.ws_max_concurrent_heavy,
+            egress_block_private=settings.egress_block_private_effective(),
         ),
         object_store=object_store,
         flows=flows,

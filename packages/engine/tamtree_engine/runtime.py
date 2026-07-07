@@ -39,6 +39,7 @@ class EngineSettings(BaseModel):
     namespace: str = NAMESPACE_RUNS
     task_queues: tuple[str, ...] = ALL_TASK_QUEUES
     ws_max_concurrent_heavy: int = 4  # MS4; enforced when heavy activities land (P4)
+    egress_block_private: bool = False  # SEC-C1; true in prod (§18.1)
 
 
 @dataclass(frozen=True)

@@ -14,6 +14,14 @@ EXPECTED_NODES = {
     "tamtree.wait",
     "tamtree.code",
     "tamtree.http_request",
+    "tamtree.slack_post_message",
+    "tamtree.github_create_issue",
+    "tamtree.telegram_send_message",
+    "tamtree.notion_create_page",
+    "tamtree.google_sheets_append",
+    "tamtree.gmail_send",
+    "tamtree.s3_put_object",
+    "tamtree.postgres_query",
 }
 
 

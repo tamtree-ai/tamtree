@@ -2,7 +2,20 @@
 registers through the same `tamtree.nodes` / `tamtree.tools` entry points
 any third-party plugin would use (D10)."""
 
+from typing import Any
+
 from tamtree_nodes.code import CodeNode, SubprocessToolRuntime
+from tamtree_nodes.connectors import CONNECTOR_NODES
+from tamtree_nodes.connectors.launch import (
+    GitHubCreateIssueNode,
+    GmailSendNode,
+    GoogleSheetsAppendNode,
+    NotionCreatePageNode,
+    PostgresQueryNode,
+    S3PutObjectNode,
+    SlackPostMessageNode,
+    TelegramSendMessageNode,
+)
 from tamtree_nodes.http import HttpRequestNode
 from tamtree_nodes.utility import (
     CrewNode,
@@ -34,11 +47,19 @@ UtilityNode = (
     | ScheduleTriggerNode
     | CodeNode
     | HttpRequestNode
+    | SlackPostMessageNode
+    | GitHubCreateIssueNode
+    | TelegramSendMessageNode
+    | NotionCreatePageNode
+    | GoogleSheetsAppendNode
+    | GmailSendNode
+    | S3PutObjectNode
+    | PostgresQueryNode
 )
 
 # `tamtree.nodes` entry-point target: the registry registers each instance
 # under its `name` attribute.
-UTILITY_NODES: list[UtilityNode] = [
+UTILITY_NODES: list[Any] = [
     ManualTriggerNode(),
     NoOpNode(),
     SetNode(),
@@ -52,9 +73,11 @@ UTILITY_NODES: list[UtilityNode] = [
     ScheduleTriggerNode(),
     CodeNode(),
     HttpRequestNode(),
+    *CONNECTOR_NODES,
 ]
 
 __all__ = [
+    "CONNECTOR_NODES",
     "UTILITY_NODES",
     "CodeNode",
     "CrewNode",

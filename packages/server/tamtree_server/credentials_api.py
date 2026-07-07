@@ -1,0 +1,271 @@
+"""P5.2 credentials surface (§7, WS2): `/api/credentials` — write-only secret
+storage, redacted listing, credential-type registry, and test-connection.
+
+Secrets never appear in list/get responses, run data, or logs. Pattern:
+`models_api.py` session auth + envelope crypto.
+"""
+
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import datetime
+from typing import Any
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.credential_types import CREDENTIAL_TYPES, CredentialTypeSpec
+from tamtree_server.credentials import EnvelopeEncryptionProvider, test_connection
+from tamtree_server.crypto import EnvelopeCrypto
+from tamtree_server.oauth import oauth_status
+from tamtree_server.settings import Settings
+from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+
+__all__ = ["credentials_router"]
+
+credentials_router = APIRouter(prefix="/api/credentials", dependencies=[Depends(require_workspace)])
+
+
+@asynccontextmanager
+async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
+    async with deps.db.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
+            {"workspace_id": workspace_id},
+        )
+        yield conn
+
+
+def _check_uuid(value: str, what: str) -> None:
+    try:
+        uuid.UUID(value)
+    except ValueError as error:
+        raise ApiError(422, "validation_error", f"invalid {what}") from error
+
+
+def _crypto(deps: V1Deps) -> EnvelopeCrypto:
+    if deps.crypto is None:
+        raise ApiError(500, "internal", "credential crypto is unavailable")
+    return deps.crypto
+
+
+def _provider(deps: V1Deps) -> EnvelopeEncryptionProvider:
+    providers = deps.registry.credential_providers()
+    provider = providers.get("envelope")
+    if provider is None or not isinstance(provider, EnvelopeEncryptionProvider):
+        raise ApiError(500, "internal", "envelope credential provider is unavailable")
+    return provider
+
+
+class CredentialCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    type: str = Field(min_length=1, max_length=100)
+    data: dict[str, str] = Field(default_factory=dict)
+
+
+class CredentialUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    data: dict[str, str] | None = None  # absent = keep; empty dict = invalid
+
+
+class CredentialOut(BaseModel):
+    id: str
+    name: str
+    type: str
+    has_secret: bool
+    oauth_status: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class CredentialPage(BaseModel):
+    items: list[CredentialOut]
+
+
+class CredentialTypePage(BaseModel):
+    items: list[CredentialTypeSpec]
+
+
+class TestConnectionResult(BaseModel):
+    ok: bool
+    message: str
+    latency_ms: int
+
+
+_CREDENTIAL_SELECT = (
+    "SELECT id, name, type, created_at, updated_at, length(data_enc) > 0 AS has_secret,"
+    " oauth_state"
+    " FROM credentials"
+)
+
+
+async def _oauth_status_for_row(
+    provider: EnvelopeEncryptionProvider, workspace_id: str, row: Any
+) -> str | None:
+    if row.type != "oauth2":
+        return None
+    if row.oauth_state:
+        return "pending"
+    if not row.has_secret:
+        return "pending"
+    try:
+        data = await provider.get(workspace_id, str(row.id))
+    except KeyError:
+        return "pending"
+    return oauth_status(row.type, data)
+
+
+def _credential_out(row: Any, *, oauth_status_value: str | None = None) -> CredentialOut:
+    return CredentialOut(
+        id=str(row.id),
+        name=row.name,
+        type=row.type,
+        has_secret=bool(row.has_secret),
+        oauth_status=oauth_status_value,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+def _validate_payload(type_: str, data: dict[str, str]) -> None:
+    spec = CREDENTIAL_TYPES.get(type_)
+    if spec is None:
+        raise ApiError(422, "validation_error", f"unknown credential type {type_!r}")
+    skip = {"access_token", "refresh_token", "expires_at"} if type_ == "oauth2" else set()
+    for field in spec.fields:
+        if field.name in skip:
+            continue
+        if field.required and not str(data.get(field.name, "")).strip():
+            raise ApiError(422, "validation_error", f"credential field {field.name!r} is required")
+
+
+async def _fetch(conn: AsyncConnection, workspace_id: str, credential_id: str) -> Any:
+    _check_uuid(credential_id, "credential id")
+    row = (
+        await conn.execute(
+            text(f"{_CREDENTIAL_SELECT} WHERE id = :id AND workspace_id = :ws"),
+            {"id": credential_id, "ws": workspace_id},
+        )
+    ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"credential {credential_id} not found")
+    return row
+
+
+@credentials_router.get("/types")
+async def list_credential_types() -> CredentialTypePage:
+    return CredentialTypePage(items=list(CREDENTIAL_TYPES.values()))
+
+
+@credentials_router.get("")
+async def list_credentials(ctx: WorkspaceDep, deps: DepsDep) -> CredentialPage:
+    provider = _provider(deps)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        rows = (
+            await conn.execute(
+                text(f"{_CREDENTIAL_SELECT} WHERE workspace_id = :ws ORDER BY name"),
+                {"ws": ctx.workspace_id},
+            )
+        ).all()
+    items: list[CredentialOut] = []
+    for row in rows:
+        status = await _oauth_status_for_row(provider, ctx.workspace_id, row)
+        items.append(_credential_out(row, oauth_status_value=status))
+    return CredentialPage(items=items)
+
+
+@credentials_router.post("", status_code=201)
+async def create_credential(
+    body: CredentialCreate, ctx: WorkspaceDep, deps: DepsDep
+) -> CredentialOut:
+    _validate_payload(body.type, body.data)
+    provider = _provider(deps)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        existing = (
+            await conn.execute(
+                text("SELECT id FROM credentials WHERE workspace_id = :ws AND name = :name"),
+                {"ws": ctx.workspace_id, "name": body.name},
+            )
+        ).first()
+        if existing is not None:
+            raise ApiError(409, "conflict", f"a credential named {body.name!r} already exists")
+        credential_id = await provider.create(
+            conn, ctx.workspace_id, name=body.name, type_=body.type, data=body.data
+        )
+        row = await _fetch(conn, ctx.workspace_id, credential_id)
+    status = await _oauth_status_for_row(provider, ctx.workspace_id, row)
+    return _credential_out(row, oauth_status_value=status)
+
+
+@credentials_router.put("/{credential_id}")
+async def update_credential(
+    credential_id: str, body: CredentialUpdate, ctx: WorkspaceDep, deps: DepsDep
+) -> CredentialOut:
+    provider = _provider(deps)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = await _fetch(conn, ctx.workspace_id, credential_id)
+        if body.name is not None and body.name != row.name:
+            clash = (
+                await conn.execute(
+                    text(
+                        "SELECT id FROM credentials WHERE workspace_id = :ws AND name = :name"
+                        " AND id != :id"
+                    ),
+                    {"ws": ctx.workspace_id, "name": body.name, "id": credential_id},
+                )
+            ).first()
+            if clash is not None:
+                raise ApiError(409, "conflict", f"a credential named {body.name!r} already exists")
+            await conn.execute(
+                text(
+                    "UPDATE credentials SET name = :name, updated_at = now()"
+                    " WHERE id = :id AND workspace_id = :ws"
+                ),
+                {"name": body.name, "id": credential_id, "ws": ctx.workspace_id},
+            )
+        if body.data is not None:
+            _validate_payload(row.type, body.data)
+            await provider.put(ctx.workspace_id, credential_id, body.data)
+        row = await _fetch(conn, ctx.workspace_id, credential_id)
+    status = await _oauth_status_for_row(provider, ctx.workspace_id, row)
+    return _credential_out(row, oauth_status_value=status)
+
+
+@credentials_router.delete("/{credential_id}", status_code=204)
+async def delete_credential(credential_id: str, ctx: WorkspaceDep, deps: DepsDep) -> None:
+    provider = _provider(deps)
+    try:
+        await provider.delete(ctx.workspace_id, credential_id)
+    except KeyError as error:
+        raise ApiError(404, "not_found", str(error)) from error
+
+
+@credentials_router.post("/{credential_id}/test")
+async def test_credential(
+    credential_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> TestConnectionResult:
+    provider = _provider(deps)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = await _fetch(conn, ctx.workspace_id, credential_id)
+    try:
+        data = await provider.get(ctx.workspace_id, credential_id)
+    except KeyError as error:
+        raise ApiError(404, "not_found", str(error)) from error
+    settings = Settings()
+    ok, message, latency_ms = await test_connection(
+        type_=row.type,
+        data=data,
+        block_private=settings.egress_block_private_effective(),
+    )
+    return TestConnectionResult(ok=ok, message=message, latency_ms=latency_ms)
+
+
+def assert_response_has_no_secrets(payload: str) -> None:
+    """Test helper: fail if a serialized response smells like a stored secret."""
+    lowered = payload.lower()
+    for needle in ("sk-live", "api_key", "password", "token"):
+        if needle in lowered and f'"{needle}":' in lowered:
+            raise AssertionError(f"response leaked secret field {needle!r}")

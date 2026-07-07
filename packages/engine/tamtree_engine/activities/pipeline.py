@@ -10,7 +10,7 @@ import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 from tamtree_sdk import AuditEntry, BinaryRef, FlowDefinition, Item, NodeInstance, NodeManifest
@@ -21,6 +21,8 @@ from tamtree_sdk.events import (
     StepStartEvent,
     TokenEvent,
 )
+from tamtree_sdk.extensions import CredentialProvider
+from tamtree_sdk.http_client import SafeHttpClient
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.pricing import step_cost_usd
 from temporalio import activity
@@ -160,6 +162,10 @@ class PipelineActivities:
 
     def _output_key(self, run: RunInput, node_id: str) -> str:
         return step_output_key(run.workspace_id, run.run_id, self._step_id(run, node_id))
+
+    def _credential_provider(self) -> CredentialProvider | None:
+        providers = self._ctx.registry.credential_providers()
+        return providers.get("envelope")
 
     async def _definition(self, run: RunInput) -> FlowDefinition:
         if run.flow_version == 0:
@@ -430,6 +436,8 @@ class PipelineActivities:
             store=self._store(),
             models=self._ctx.models,
             publish=self._publish,
+            credential_provider=self._credential_provider(),
+            egress_block_private=self._ctx.settings.egress_block_private,
         )
         step_index = definition.nodes_in_order.index(inp.node_id)
         started = time.monotonic()
@@ -754,7 +762,8 @@ class _NodeExecutionContext:
     """§17.3 context bound to one `run_node` invocation. `ctx.param` resolves
     `{{ }}` expressions (§6.7) against the first input item, or per-item when
     one is given (§6.6). Credentials (P3) are not wired yet and fail loudly;
-    `http()` hands out a plain bounded client until SafeHttpClient (SEC-C1)."""
+    `http()` returns SafeHttpClient (SEC-C1); credentials resolve via the
+    envelope ``CredentialProvider`` registered at worker boot (P5.2)."""
 
     def __init__(
         self,
@@ -766,6 +775,9 @@ class _NodeExecutionContext:
         store: ObjectStore,
         models: ModelResolver | None = None,
         publish: Callable[["RunEvent"], Awaitable[None]] | None = None,
+        credential_provider: CredentialProvider | None = None,
+        egress_block_private: bool = False,
+        egress_allowlist: list[str] | None = None,
     ) -> None:
         self.run_id = run.run_id
         self.node_id = node.id
@@ -780,7 +792,10 @@ class _NodeExecutionContext:
         self._store = store
         self._models = models
         self._publish = publish
-        self._http: httpx.AsyncClient | None = None
+        self._credential_provider = credential_provider
+        self._egress_block_private = egress_block_private
+        self._egress_allowlist = list(egress_allowlist or [])
+        self._http: SafeHttpClient | None = None
 
     def input_items(self, port: str = "main") -> list[Item]:
         return list(self._inputs.get(port, []))
@@ -804,14 +819,20 @@ class _NodeExecutionContext:
         return resolve(self._node.params.get(name), scope)
 
     async def credential(self, type_: str) -> dict[str, str]:
-        raise NotImplementedError("credential store lands at P3.1")
+        credential_id = self._node.credentials.get(type_)
+        if not credential_id:
+            raise KeyError(f"no credential bound for type {type_!r}")
+        if self._credential_provider is None:
+            raise RuntimeError("credential provider is not configured on this worker")
+        return await self._credential_provider.get(self.workspace_id, credential_id)
 
     def http(self) -> httpx.AsyncClient:
-        # Plain client with a bounded timeout; the SSRF/egress-policy
-        # SafeHttpClient (SEC-C1, §7.1.C) replaces this construction.
         if self._http is None:
-            self._http = httpx.AsyncClient(timeout=30.0, follow_redirects=True)
-        return self._http
+            self._http = SafeHttpClient(
+                block_private=self._egress_block_private,
+                egress_allowlist=self._egress_allowlist,
+            )
+        return cast(httpx.AsyncClient, self._http)
 
     async def aclose(self) -> None:
         if self._http is not None:

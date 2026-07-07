@@ -15,7 +15,7 @@ origin do the rest); CORS allows only the `TAMTREE_PUBLIC_URL` origin.
 
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -33,23 +33,39 @@ from tamtree_server.auth import (
     studio_router,
 )
 from tamtree_server.budgets_api import budgets_router
+from tamtree_server.credentials import configure as configure_credentials
+from tamtree_server.credentials_api import credentials_router
+from tamtree_server.crypto import EnvelopeCrypto, resolve_root_key
 from tamtree_server.db import create_engine, ensure_default_workspace
+from tamtree_server.oauth_api import oauth_router
 from tamtree_server.personas_api import personas_router
+from tamtree_server.plugins_api import plugins_router
 from tamtree_server.policies_api import policies_router
 from tamtree_server.settings import Settings
 from tamtree_server.studio import studio_flows_router
+from tamtree_server.v1 import ApiError, V1Deps
+from tamtree_server.v1 import router as v1_router
+from tamtree_server.webhook import webhook_router
+
+_McpLifespan = Callable[[FastAPI], AbstractAsyncContextManager[None]]
+_mcp_lifespan_impl: _McpLifespan | None = None
+try:
+    from tamtree_server.mcp_server import mcp_lifespan as _loaded_mcp_lifespan
+
+    _mcp_lifespan_impl = _loaded_mcp_lifespan
+except ModuleNotFoundError:  # kernel-only boot (§20.1)
+    pass
 
 try:
     # §20.1: these surfaces are backed by the AI plugin (`tamtree_ai`); the
     # kernel environment boots without it, so they mount only when present.
     from tamtree_server.models_api import models_router
     from tamtree_server.skills_api import skills_router
+    from tamtree_server.tools_api import tools_router
 except ModuleNotFoundError:  # kernel-only boot (tamtree-kernel-smoke)
     models_router = None  # type: ignore[assignment]
     skills_router = None  # type: ignore[assignment]
-from tamtree_server.v1 import ApiError, V1Deps
-from tamtree_server.v1 import router as v1_router
-from tamtree_server.webhook import webhook_router
+    tools_router = None  # type: ignore[assignment]
 
 logger = logging.getLogger("tamtree.server")
 
@@ -68,8 +84,17 @@ CSRF_VALUE = "studio"
 
 
 @asynccontextmanager
+async def _kernel_mcp_lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """No-op when the MCP SDK is absent (§20.1 kernel-smoke)."""
+    yield
+
+
+@asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = Settings()
+    engine = create_engine(settings.database_url)
+    crypto = EnvelopeCrypto(resolve_root_key(settings))
+    configure_credentials(engine=engine, crypto=crypto)
     registry = PluginRegistry()
     registry.discover()
     # Session auth replaces the OSS default hooks (P2.2, §17.7).
@@ -78,7 +103,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.registry = registry
     app.state.settings = settings
 
-    engine = create_engine(settings.database_url)
     if getattr(app.state, "auth", None) is None:
         app.state.auth = AuthDeps(
             db=engine,
@@ -92,30 +116,34 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspace_id = None
     app.state.default_workspace_id = workspace_id
 
-    if getattr(app.state, "v1", None) is None and workspace_id is not None:
-        from redis.asyncio import Redis
-        from tamtree_engine.temporal import connect
+    mcp_lifespan = _mcp_lifespan_impl if _mcp_lifespan_impl is not None else _kernel_mcp_lifespan
+    async with mcp_lifespan(app):
+        if getattr(app.state, "v1", None) is None and workspace_id is not None:
+            from redis.asyncio import Redis
+            from tamtree_engine.temporal import connect
 
-        from tamtree_server.events import RedisRunEventStream
-        from tamtree_server.objectstore import build_object_store
+            from tamtree_server.events import RedisRunEventStream
+            from tamtree_server.objectstore import build_object_store
 
-        try:
-            temporal = await connect(settings.temporal_address, settings.temporal_namespace_runs)
-        except Exception as exc:  # Temporal may not be up yet in dev
-            logger.warning("temporal unavailable at boot; /v1 runs will fail: %s", exc)
-            temporal = None
-        from tamtree_server.crypto import EnvelopeCrypto, resolve_root_key
+            try:
+                temporal = await connect(
+                    settings.temporal_address,
+                    settings.temporal_namespace_runs,
+                )
+            except Exception as exc:  # Temporal may not be up yet in dev
+                logger.warning("temporal unavailable at boot; /v1 runs will fail: %s", exc)
+                temporal = None
 
-        app.state.v1 = V1Deps(
-            db=engine,
-            registry=registry,
-            workspace_id=str(workspace_id),
-            temporal=temporal,
-            events=RedisRunEventStream(Redis.from_url(settings.redis_url)),
-            object_store=build_object_store(settings.object_store_url),
-            crypto=EnvelopeCrypto(resolve_root_key(settings)),
-        )
-    yield
+            app.state.v1 = V1Deps(
+                db=engine,
+                registry=registry,
+                workspace_id=str(workspace_id),
+                temporal=temporal,
+                events=RedisRunEventStream(Redis.from_url(settings.redis_url)),
+                object_store=build_object_store(settings.object_store_url),
+                crypto=crypto,
+            )
+        yield
     await engine.dispose()
 
 
@@ -144,8 +172,13 @@ def create_app(
     app.include_router(personas_router)  # personas CRUD (P4.7)
     app.include_router(policies_router)  # policies CRUD (P4.7)
     app.include_router(budgets_router)  # budgets + usage summary (P4.9)
+    app.include_router(credentials_router)  # credentials store (P5.2)
+    app.include_router(oauth_router)  # OAuth2 authorize/callback (P5.3)
     if skills_router is not None:
         app.include_router(skills_router)  # skills CRUD (P4.8)
+    if tools_router is not None:
+        app.include_router(tools_router)  # tools + MCP servers (P5.5)
+    app.include_router(plugins_router)  # community node plugins (P5.7)
     app.include_router(webhook_router)  # public trigger ingress (P3.2)
 
     @app.middleware("http")

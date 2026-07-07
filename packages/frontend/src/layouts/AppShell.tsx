@@ -15,6 +15,7 @@ import {
   Gauge,
   GitBranch,
   Home,
+  KeyRound,
   ListChecks,
   LogOut,
   Moon,
@@ -69,7 +70,9 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     label: 'Connect',
     items: [
       { to: '/tools', label: 'Tools & MCP', icon: Wrench },
+      { to: '/plugins', label: 'Community nodes', icon: Boxes },
       { to: '/models', label: 'Models', icon: Cpu },
+      { to: '/credentials', label: 'Credentials', icon: KeyRound },
     ],
   },
 ];
@@ -106,6 +109,7 @@ function initialsOf(name: string, email: string): string {
 function crumbFor(pathname: string): string {
   if (pathname.startsWith('/settings')) return 'Settings';
   if (pathname.startsWith('/budgets')) return 'Budgets';
+  if (pathname.startsWith('/credentials')) return 'Credentials';
   for (const group of NAV_GROUPS) {
     for (const item of group.items) {
       if (pathname === item.to || pathname.startsWith(`${item.to}/`)) return item.label;

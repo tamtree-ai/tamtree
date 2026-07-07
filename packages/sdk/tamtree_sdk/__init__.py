@@ -56,6 +56,7 @@ from tamtree_sdk.hooks import (
     WorkspaceContext,
     WorkspaceResolver,
 )
+from tamtree_sdk.http_client import SafeHttpClient
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.items import BinaryRef, Item
 from tamtree_sdk.manifest import (
@@ -66,6 +67,7 @@ from tamtree_sdk.manifest import (
     ParamOption,
     PortSpec,
 )
+from tamtree_sdk.nodes import ProgrammaticNode
 from tamtree_sdk.plugin_manifest import (
     PluginCapabilities,
     PluginContracts,
@@ -140,9 +142,11 @@ __all__ = [
     "PluginRefusedError",
     "PluginRegistry",
     "PortSpec",
+    "ProgrammaticNode",
     "RunCompleteEvent",
     "RunEvent",
     "RunFailedEvent",
+    "SafeHttpClient",
     "ScoredChunk",
     "SkillDocument",
     "SkillSource",

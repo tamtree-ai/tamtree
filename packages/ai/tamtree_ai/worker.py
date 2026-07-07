@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING, Any
 from tamtree_sdk import PluginRegistry
 
 if TYPE_CHECKING:
+    from tamtree_sdk.tools import ToolRuntime
+
     from tamtree_ai.harness import (
         CrewSegmentRunner,
         FlowSource,
@@ -40,6 +42,7 @@ class LazyCrewSegmentRunner:
         database_url: str,
         events: Any | None = None,
         skills: "SkillStore | None" = None,
+        tool_runtime: "ToolRuntime | None" = None,
     ) -> None:
         self._registry = registry
         self._flows = flows
@@ -48,6 +51,7 @@ class LazyCrewSegmentRunner:
         self._database_url = database_url
         self._events = events
         self._skills = skills
+        self._tool_runtime = tool_runtime
         self._runner: CrewSegmentRunner | None = None
         self._lock = asyncio.Lock()
 
@@ -60,10 +64,6 @@ class LazyCrewSegmentRunner:
         from tamtree_ai.checkpointer import TenantCheckpointer
         from tamtree_ai.harness import CrewSegmentRunner
 
-        # §10.3 part 1: the checkpointer tables live in the dedicated
-        # `threads` schema, reached via the connection's search_path. The
-        # dedicated `tamtree_threads` role + grants land with the threads
-        # migration at P4 exit; dev/test connect as the app role.
         pool: AsyncConnectionPool[AsyncConnection[DictRow]] = AsyncConnectionPool(
             self._database_url,
             open=False,
@@ -87,6 +87,7 @@ class LazyCrewSegmentRunner:
             threads=threads,
             events=self._events,
             skills=self._skills,
+            tool_runtime=self._tool_runtime,
         )
 
     async def run_segment(
@@ -107,6 +108,7 @@ def build_crew_runner(
     database_url: str,
     events: Any | None = None,
     skills: "SkillStore | None" = None,
+    tool_runtime: "ToolRuntime | None" = None,
 ) -> LazyCrewSegmentRunner:
     """The worker-boot entry point (`tamtree_server.cli` resolves it via
     importlib). `database_url` is a plain psycopg conninfo/DSN — the caller
@@ -119,4 +121,5 @@ def build_crew_runner(
         database_url=database_url,
         events=events,
         skills=skills,
+        tool_runtime=tool_runtime,
     )

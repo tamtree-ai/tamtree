@@ -116,6 +116,7 @@ class PluginRegistry:
         self._families: dict[str, dict[str, object]] = {g: {} for g in ENTRY_POINT_GROUPS}
         self._hooks: dict[str, object] = {}
         self._plugins: dict[str, LoadedPlugin] = {}
+        self._node_plugins: dict[str, str] = {}
 
     # -- discovery ---------------------------------------------------------
 
@@ -157,6 +158,10 @@ class PluginRegistry:
         implementations = target if isinstance(target, list | tuple) else [target]
         for implementation in implementations:
             instance = implementation() if isinstance(implementation, type) else implementation
+            if group == GROUP_NODES:
+                node_manifest = getattr(instance, "manifest", None)
+                if node_manifest is not None and getattr(node_manifest, "abstract", False):
+                    continue
             name = str(getattr(instance, "name", entry_point.name))
             self.register(group, name, instance, plugin=manifest.name)
 
@@ -206,6 +211,8 @@ class PluginRegistry:
                 f"{protocol.__name__} contract for group {group!r}"
             )
         self._families[group][name] = implementation
+        if group == GROUP_NODES:
+            self._node_plugins[name] = plugin
 
     def register_hook(self, hook: HookName, implementation: object) -> None:
         protocol = _HOOK_PROTOCOLS[hook]
@@ -220,6 +227,10 @@ class PluginRegistry:
 
     def plugins(self) -> dict[str, LoadedPlugin]:
         return dict(self._plugins)
+
+    def node_plugins(self) -> dict[str, str]:
+        """Map registered node name → owning plugin manifest name."""
+        return dict(self._node_plugins)
 
     def nodes(self) -> dict[str, Node]:
         return cast(dict[str, Node], dict(self._families[GROUP_NODES]))

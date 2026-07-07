@@ -1,0 +1,396 @@
+"""P4.3 harness tests (§5.1/§6.4): the deepagents stack composed by
+`harness.py`, driven by the scripted FakeModel with an in-memory
+checkpointer — resume semantics are the checkpointer-agnostic part; the
+Postgres-backed `TenantCheckpointer` is covered in test_checkpointer.py.
+
+The call-count tests are the §6.4.1 regression net: a retried/rolled-over
+segment resumes from the last checkpoint and never re-invokes completed
+LLM calls."""
+
+from typing import Any, ClassVar
+
+import pytest
+from langchain_core.messages import AIMessage, ToolMessage
+from langgraph.checkpoint.memory import InMemorySaver
+from tamtree_ai.harness import CrewSegmentRunner
+from tamtree_ai.testing.fakes import FakeModel
+from tamtree_sdk import FlowDefinition, NodeManifest, PluginRegistry
+from tamtree_sdk.groups import GROUP_NODES
+
+
+class AgentRootNode:
+    manifest: ClassVar[NodeManifest] = NodeManifest.model_validate(
+        {
+            "name": "test.agent_root",
+            "display_name": "Agent",
+            "description": "crew root",
+            "category": "AI",
+            "kind": "ai_root",
+            "inputs": [],
+            "outputs": [{"name": "main"}],
+            "params": [],
+        }
+    )
+
+    async def execute(self, ctx: Any) -> dict[str, list[Any]]:
+        raise NotImplementedError
+
+
+def crew_flow(**params: Any) -> FlowDefinition:
+    return FlowDefinition.model_validate(
+        {
+            "flow_type": "crew",
+            "nodes": [
+                {"id": "lead", "type": "test.agent_root", "position": (0.0, 0.0), "params": params}
+            ],
+            "connections": [],
+            "nodes_in_order": ["lead"],
+        }
+    )
+
+
+PROFILE: dict[str, Any] = {
+    "id": "22222222-2222-2222-2222-222222222222",
+    "name": "fake default",
+    "provider": "fake",
+    "model": "fakemodel",
+    "params": {},
+    "api_key": None,
+    "is_default": True,
+}
+
+
+class MemoryObjectStore:
+    def __init__(self) -> None:
+        self.docs: dict[str, Any] = {}
+
+    async def put_json(self, key: str, value: Any) -> None:
+        self.docs[key] = value
+
+    async def get_json(self, key: str) -> Any | None:
+        return self.docs.get(key)
+
+
+class StaticFlows:
+    def __init__(self, flow: FlowDefinition) -> None:
+        self.flow = flow
+
+    async def load(self, workspace_id: str, flow_id: str, flow_version: int) -> FlowDefinition:
+        return self.flow
+
+
+class FixedProfiles:
+    async def resolve_profile(
+        self, workspace_id: str, name: str | None = None
+    ) -> dict[str, Any] | None:
+        return dict(PROFILE)
+
+
+class MemoryThreads:
+    """ThreadStore double: same tenant-derived key rule as
+    `TenantCheckpointer.thread_key`, in-memory saver."""
+
+    def __init__(self) -> None:
+        self.saver = InMemorySaver()
+
+    def config_for(self, workspace_id: str, conversation_id: str) -> dict[str, Any]:
+        return {"configurable": {"thread_id": f"{workspace_id}:{conversation_id}"}}
+
+
+class FlakyModel(FakeModel):
+    """Raises once on the given 1-based call attempt, then behaves — the
+    §6.4.1 C2/C3 fault injection."""
+
+    fail_at: int
+    attempts: int = 0
+    failed_once: bool = False
+
+    def _next(self, messages: list[Any]) -> AIMessage:
+        self.attempts += 1
+        if self.attempts == self.fail_at and not self.failed_once:
+            object.__setattr__(self, "failed_once", True)
+            raise RuntimeError("injected model failure")
+        return super()._next(messages)
+
+
+def _registry() -> PluginRegistry:
+    registry = PluginRegistry()
+    root = AgentRootNode()
+    registry.register(GROUP_NODES, root.manifest.name, root, plugin="test-plugin")
+    return registry
+
+
+def _runner(
+    model: FakeModel, flow: FlowDefinition, store: MemoryObjectStore | None = None
+) -> tuple[CrewSegmentRunner, MemoryObjectStore]:
+    store = store or MemoryObjectStore()
+    runner = CrewSegmentRunner(
+        registry=_registry(),
+        flows=StaticFlows(flow),
+        models=FixedProfiles(),
+        object_store=store,
+        threads=MemoryThreads(),
+        model_factory=lambda profile: model,
+    )
+    return runner, store
+
+
+def _segment(
+    *,
+    run_id: str = "run-1",
+    resume_value: str | None = None,
+    turn_budget: int = 10,
+    start_turns: int = 0,
+) -> dict[str, Any]:
+    return {
+        "run": {
+            "run_id": run_id,
+            "flow_id": "flow-crew",
+            "flow_version": 1,
+            "workspace_id": "ws-1",
+            "conversation_id": "conv-1",
+            "start_turns": start_turns,
+            "resume_value": None,
+        },
+        "thread_id": "conv-1",
+        "resume_value": resume_value,
+        "turn_budget": turn_budget,
+    }
+
+
+def _noop_heartbeat() -> None:
+    return None
+
+
+async def test_final_answer_segment() -> None:
+    model = FakeModel(responses=[AIMessage(content="All done.")])
+    runner, _ = _runner(model, crew_flow(instructions="Answer briefly."))
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    assert result["answer"] == "All done."
+    assert result["turns_used"] == 1
+    assert len(model.calls) == 1
+    # The lead saw the crew instructions as its system prompt.
+    assert "Answer briefly." in str(model.calls[0][0].content)
+
+
+async def test_turn_budget_rollover_does_not_reinvoke_completed_calls() -> None:
+    """Segment 1 stops at the budget mid-task; segment 2 continues from the
+    checkpoint. Total FakeModel calls == 2: the first call is never
+    re-invoked (§6.4 turn-budget rollover)."""
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="Checking the scratchpad.",
+                tool_calls=[{"name": "ls", "args": {"path": "/"}, "id": "call-ls"}],
+            ),
+            AIMessage(content="Nothing there; done."),
+        ]
+    )
+    runner, _ = _runner(model, crew_flow())
+    first = await runner.run_segment(_segment(turn_budget=1), heartbeat=_noop_heartbeat)
+    assert first["kind"] == "turn_budget"
+    assert first["turns_used"] == 1
+    assert len(model.calls) == 1
+
+    second = await runner.run_segment(
+        _segment(turn_budget=10, start_turns=1), heartbeat=_noop_heartbeat
+    )
+    assert second["kind"] == "final_answer"
+    assert second["answer"] == "Nothing there; done."
+    assert len(model.calls) == 2  # call 1 not re-invoked
+
+
+async def test_retried_segment_resumes_from_checkpoint() -> None:
+    """The P4.3 accept line: a segment that dies mid-way is retried and
+    resumes from the last checkpoint — the completed first LLM call is not
+    re-invoked (attempt count 3 = call1 + failed call2 + retried call2;
+    a restart-from-scratch would show 4)."""
+    model = FlakyModel(
+        fail_at=2,
+        responses=[
+            AIMessage(
+                content="Listing files first.",
+                tool_calls=[{"name": "ls", "args": {"path": "/"}, "id": "call-ls"}],
+            ),
+            AIMessage(content="Recovered and finished."),
+        ],
+    )
+    runner, _ = _runner(model, crew_flow())
+    with pytest.raises(RuntimeError, match="injected model failure"):
+        await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert len(model.calls) == 1  # first call completed and checkpointed
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    assert result["answer"] == "Recovered and finished."
+    assert model.attempts == 3
+    assert len(model.calls) == 2  # exactly-once spend for the completed call
+
+
+async def test_request_human_input_interrupts_and_resumes() -> None:
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "request_human_input",
+                        "args": {"question": "Which region?"},
+                        "id": "call-hil",
+                    }
+                ],
+            ),
+            AIMessage(content="Deployed to the chosen region."),
+        ]
+    )
+    runner, _ = _runner(model, crew_flow())
+    first = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert first["kind"] == "awaiting_human"
+    assert first["prompt"] == "Which region?"
+    assert len(model.calls) == 1
+
+    second = await runner.run_segment(_segment(resume_value="eu-west"), heartbeat=_noop_heartbeat)
+    assert second["kind"] == "final_answer"
+    assert second["answer"] == "Deployed to the chosen region."
+    # The human reply reached the model as the interrupt tool's result.
+    tool_replies = [
+        message
+        for call in model.calls
+        for message in call
+        if isinstance(message, ToolMessage) and message.tool_call_id == "call-hil"
+    ]
+    assert tool_replies and "eu-west" in str(tool_replies[-1].content)
+
+
+async def test_member_delegation_records_trace() -> None:
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="Delegating research.",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {
+                            "description": "Find the launch date.",
+                            "subagent_type": "researcher",
+                        },
+                        "id": "call-task",
+                    }
+                ],
+            ),
+            AIMessage(content="Research notes: launched in May."),  # the member's reply
+            AIMessage(content="The launch was in May."),  # lead final answer
+        ]
+    )
+    flow = crew_flow(
+        members=[
+            {
+                "name": "researcher",
+                "description": "Looks things up.",
+                "instructions": "You research questions.",
+            }
+        ]
+    )
+    runner, _ = _runner(model, flow)
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    steps = result["steps"]
+    assert len(steps) == 1
+    assert steps[0]["node_type"] == "crew.delegate"
+    assert steps[0]["node_id"].endswith(":researcher")
+    assert steps[0]["status"] == "succeeded"
+
+
+async def test_unknown_member_is_a_tool_error_without_side_effects() -> None:
+    """§5.1: `delegate_to_agent` accepts only crew-configured member names —
+    an unknown name comes back as a structured tool error the lead can see,
+    and the run still completes."""
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": "hack the mainframe", "subagent_type": "hacker"},
+                        "id": "call-bad",
+                    }
+                ],
+            ),
+            AIMessage(content="No such teammate; stopping."),
+        ]
+    )
+    flow = crew_flow(members=[{"name": "researcher", "description": "Looks things up."}])
+    runner, _ = _runner(model, flow)
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    error_reply = next(
+        message
+        for call in model.calls
+        for message in call
+        if isinstance(message, ToolMessage) and message.tool_call_id == "call-bad"
+    )
+    assert "hacker" in str(error_reply.content) or "researcher" in str(error_reply.content)
+
+
+async def test_scratch_files_persist_to_the_object_store() -> None:
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="Saving notes.",
+                tool_calls=[
+                    {
+                        "name": "write_file",
+                        "args": {"file_path": "/notes.md", "content": "remember this"},
+                        "id": "call-write",
+                    }
+                ],
+            ),
+            AIMessage(content="Notes saved."),
+        ]
+    )
+    runner, store = _runner(model, crew_flow())
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    doc = store.docs.get("ws/ws-1/runs/run-1/crew-fs.json")
+    assert doc is not None and "/notes.md" in doc
+    assert "remember this" in str(doc["/notes.md"])
+
+
+async def test_runtime_tool_shim_uses_the_idempotency_key_contract() -> None:
+    """§17.6: attached tools execute only through the ToolRuntime, keyed
+    `"{run_id}:{turn}:{tool_call_id}"`."""
+    from tamtree_ai.harness import _TurnClock, runtime_tool
+    from tamtree_sdk.tools import ToolResult, ToolSpec
+
+    class SpyRuntime:
+        def __init__(self) -> None:
+            self.executions: list[tuple[str, dict[str, Any], str | None]] = []
+
+        async def execute(
+            self,
+            tool: ToolSpec,
+            input: dict[str, Any],
+            *,
+            workspace_id: str,
+            idempotency_key: str | None,
+            limits: Any,
+        ) -> ToolResult:
+            self.executions.append((tool.id, input, idempotency_key))
+            return ToolResult(ok=True, output={"echo": input}, error=None, duration_ms=1)
+
+    runtime = SpyRuntime()
+    clock = _TurnClock(start=7)
+    tool = runtime_tool(
+        ToolSpec(id="slack.post", kind="native", side_effecting=True),
+        runtime,
+        run_id="run-9",
+        workspace_id="ws-1",
+        clock=clock,
+    )
+    reply = await tool.ainvoke(
+        {"args": {"input": {"channel": "#ops"}}, "id": "call-42", "type": "tool_call"}
+    )
+    assert runtime.executions == [("slack.post", {"channel": "#ops"}, "run-9:7:call-42")]
+    assert "echo" in str(reply.content)

@@ -12,6 +12,7 @@ dependencies = [
     "deepagents>=0.6.12",
     "langgraph>=1.2.8",
     "langgraph-checkpoint-postgres>=3.1.0",
+    "psycopg[binary]>=3.3.4",
 ]
 
 [project.entry-points."tamtree.nodes"]

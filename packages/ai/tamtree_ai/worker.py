@@ -1,0 +1,106 @@
+"""ai-worker boot glue: builds the `RuntimeContext.crew` segment runner.
+
+The server resolves this module dynamically (importlib) — a static import
+would drag langchain/langgraph into `tamtree_server` and break §20.2
+rule 3. The runner is also lazy internally: langchain, langgraph and the
+Postgres thread store load on the FIRST crew segment, so engine workers
+that only ever run pipelines never pay for (or load) the harness stack.
+"""
+
+import asyncio
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
+
+from tamtree_sdk import PluginRegistry
+
+if TYPE_CHECKING:
+    from tamtree_ai.harness import CrewSegmentRunner, FlowSource, ObjectStore, ProfileSource
+
+__all__ = ["LazyCrewSegmentRunner", "build_crew_runner"]
+
+
+class LazyCrewSegmentRunner:
+    """Engine `SegmentRunner` implementation that assembles the real
+    `CrewSegmentRunner` (thread-store pool + `TenantCheckpointer.setup`)
+    on first use."""
+
+    def __init__(
+        self,
+        *,
+        registry: PluginRegistry,
+        flows: "FlowSource",
+        models: "ProfileSource",
+        object_store: "ObjectStore",
+        database_url: str,
+    ) -> None:
+        self._registry = registry
+        self._flows = flows
+        self._models = models
+        self._object_store = object_store
+        self._database_url = database_url
+        self._runner: CrewSegmentRunner | None = None
+        self._lock = asyncio.Lock()
+
+    async def _build(self) -> "CrewSegmentRunner":
+        from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+        from psycopg import AsyncConnection
+        from psycopg.rows import DictRow, dict_row
+        from psycopg_pool import AsyncConnectionPool
+
+        from tamtree_ai.checkpointer import TenantCheckpointer
+        from tamtree_ai.harness import CrewSegmentRunner
+
+        # §10.3 part 1: the checkpointer tables live in the dedicated
+        # `threads` schema, reached via the connection's search_path. The
+        # dedicated `tamtree_threads` role + grants land with the threads
+        # migration at P4 exit; dev/test connect as the app role.
+        pool: AsyncConnectionPool[AsyncConnection[DictRow]] = AsyncConnectionPool(
+            self._database_url,
+            open=False,
+            connection_class=AsyncConnection[DictRow],
+            kwargs={
+                "autocommit": True,
+                "options": "-c search_path=threads",
+                "row_factory": dict_row,
+            },
+        )
+        await pool.open()
+        async with pool.connection() as conn:
+            await conn.execute("CREATE SCHEMA IF NOT EXISTS threads")
+        threads = TenantCheckpointer(AsyncPostgresSaver(pool))
+        await threads.setup()
+        return CrewSegmentRunner(
+            registry=self._registry,
+            flows=self._flows,
+            models=self._models,
+            object_store=self._object_store,
+            threads=threads,
+        )
+
+    async def run_segment(
+        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+    ) -> dict[str, Any]:
+        async with self._lock:
+            if self._runner is None:
+                self._runner = await self._build()
+        return await self._runner.run_segment(segment, heartbeat=heartbeat)
+
+
+def build_crew_runner(
+    *,
+    registry: PluginRegistry,
+    flows: "FlowSource",
+    models: "ProfileSource",
+    object_store: "ObjectStore",
+    database_url: str,
+) -> LazyCrewSegmentRunner:
+    """The worker-boot entry point (`tamtree_server.cli` resolves it via
+    importlib). `database_url` is a plain psycopg conninfo/DSN — the caller
+    strips any SQLAlchemy driver suffix."""
+    return LazyCrewSegmentRunner(
+        registry=registry,
+        flows=flows,
+        models=models,
+        object_store=object_store,
+        database_url=database_url,
+    )

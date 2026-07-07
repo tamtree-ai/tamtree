@@ -43,7 +43,10 @@ def _run_webhook(host: str, port: int, reload: bool) -> None:
 def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeContext":
     """Boot-time composition (§6.5): discover plugins once, snapshot settings,
     and hand the worker its §6.2 run store + §6.10 event stream."""
+    import importlib
+
     from redis.asyncio import Redis
+    from sqlalchemy.engine import make_url
     from tamtree_engine import ALL_TASK_QUEUES, EngineSettings, RuntimeContext
     from tamtree_sdk import PluginRegistry
 
@@ -63,6 +66,22 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     registry = PluginRegistry()
     registry.discover()
     db_engine = create_engine(settings.database_url)
+    object_store = build_object_store(settings.object_store_url)
+    flows = PostgresFlowProvider(db_engine)
+    models = PostgresModelResolver(db_engine, EnvelopeCrypto(resolve_root_key(settings)))
+    # The crew harness lives in packages/ai behind the SegmentRunner seam; a
+    # static import here would drag langchain/langgraph into the server
+    # (§20.2 rule 3), so the boot factory resolves dynamically and the
+    # runner lazy-loads the harness stack on the first crew segment.
+    crew = importlib.import_module("tamtree_ai.worker").build_crew_runner(
+        registry=registry,
+        flows=flows,
+        models=models,
+        object_store=object_store,
+        database_url=make_url(settings.database_url)
+        .set(drivername="postgresql")
+        .render_as_string(hide_password=False),
+    )
     return RuntimeContext(
         registry=registry,
         settings=EngineSettings(
@@ -71,14 +90,15 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
             task_queues=tuple(queues) or ALL_TASK_QUEUES,
             ws_max_concurrent_heavy=settings.ws_max_concurrent_heavy,
         ),
-        object_store=build_object_store(settings.object_store_url),
-        flows=PostgresFlowProvider(db_engine),
+        object_store=object_store,
+        flows=flows,
         runs=PostgresRunStore(db_engine),
         events=RedisRunEventStream(Redis.from_url(settings.redis_url)),
         # Same root key as the API (§7): the worker decrypts model credentials
         # sealed by /api/models. With an ephemeral dev key both processes must
         # share TAMTREE_ROOT_KEY for stored keys to resolve.
-        models=PostgresModelResolver(db_engine, EnvelopeCrypto(resolve_root_key(settings))),
+        models=models,
+        crew=crew,
     )
 
 

@@ -1,0 +1,151 @@
+"""§10.3 `TenantCheckpointer` against real Postgres (testcontainers): the
+`threads`-schema carve-out, tenant-derived thread keys (workspace A can
+never rehydrate workspace B's thread from a shared conversation_id), the
+GDPR erase path, and §10.4 pruning."""
+
+from collections.abc import AsyncIterator, Iterator
+
+import pytest
+from langchain_core.messages import AIMessage
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from psycopg import AsyncConnection
+from psycopg.rows import dict_row
+from tamtree_ai.checkpointer import TenantCheckpointer
+from tamtree_ai.harness import CrewSegmentRunner
+from tamtree_ai.testing.fakes import FakeModel
+from testcontainers.postgres import PostgresContainer
+from tests.test_harness import (
+    FixedProfiles,
+    MemoryObjectStore,
+    StaticFlows,
+    _registry,
+    _segment,
+    crew_flow,
+)
+
+
+@pytest.fixture(scope="module")
+def pg_url() -> Iterator[str]:
+    with PostgresContainer("postgres:16-alpine") as container:
+        host = container.get_container_host_ip()
+        port = container.get_exposed_port(5432)
+        yield (
+            f"postgresql://{container.username}:{container.password}"
+            f"@{host}:{port}/{container.dbname}"
+        )
+
+
+@pytest.fixture
+async def checkpointer(pg_url: str) -> AsyncIterator[TenantCheckpointer]:
+    # Part 1 of the carve-out: the checkpointer tables live in the
+    # dedicated `threads` schema — here via the connection's search_path.
+    setup = await AsyncConnection.connect(pg_url, autocommit=True)
+    await setup.execute("CREATE SCHEMA IF NOT EXISTS threads")
+    await setup.close()
+    conn = await AsyncConnection.connect(
+        pg_url, autocommit=True, options="-c search_path=threads", row_factory=dict_row
+    )
+    saver = AsyncPostgresSaver(conn)
+    tenant = TenantCheckpointer(saver)
+    await tenant.setup()
+    try:
+        yield tenant
+    finally:
+        await conn.close()
+
+
+def _runner(model: FakeModel, threads: TenantCheckpointer) -> CrewSegmentRunner:
+    return CrewSegmentRunner(
+        registry=_registry(),
+        flows=StaticFlows(crew_flow()),
+        models=FixedProfiles(),
+        object_store=MemoryObjectStore(),
+        threads=threads,
+        model_factory=lambda profile: model,
+    )
+
+
+def _noop() -> None:
+    return None
+
+
+async def test_tables_live_in_the_threads_schema(
+    checkpointer: TenantCheckpointer, pg_url: str
+) -> None:
+    conn = await AsyncConnection.connect(pg_url)
+    result = await conn.execute(
+        "SELECT table_schema FROM information_schema.tables WHERE table_name = 'checkpoints'"
+    )
+    rows = await result.fetchall()
+    await conn.close()
+    assert rows == [("threads",)]
+
+
+async def test_thread_keys_are_tenant_derived(checkpointer: TenantCheckpointer) -> None:
+    """Two workspaces sharing a conversation_id can never address each
+    other's thread (the §10.3 key-derivation validation)."""
+    model_a = FakeModel(responses=[AIMessage(content="workspace A answer")])
+    runner_a = _runner(model_a, checkpointer)
+    result_a = await runner_a.run_segment(_segment(run_id="run-a"), heartbeat=_noop)
+    assert result_a["kind"] == "final_answer"
+
+    # Same conversation_id, different workspace: a brand-new thread — the
+    # model sees the fresh initial message, not workspace A's history.
+    model_b = FakeModel(responses=[AIMessage(content="workspace B answer")])
+    runner_b = _runner(model_b, checkpointer)
+    seg_b = _segment(run_id="run-b")
+    seg_b["run"]["workspace_id"] = "ws-2"
+    result_b = await runner_b.run_segment(seg_b, heartbeat=_noop)
+    assert result_b["kind"] == "final_answer"
+    history_b = [str(message.content) for message in model_b.calls[0]]
+    assert not any("workspace A answer" in text for text in history_b)
+
+
+async def test_erase_conversation_forgets_the_thread(checkpointer: TenantCheckpointer) -> None:
+    model = FakeModel(
+        responses=[AIMessage(content="first answer"), AIMessage(content="second answer")]
+    )
+    runner = _runner(model, checkpointer)
+    await runner.run_segment(_segment(run_id="run-erase"), heartbeat=_noop)
+
+    await checkpointer.erase_conversation("ws-1", "conv-1")
+
+    # Erase -> a later segment on that conversation starts empty (§10.3).
+    await runner.run_segment(_segment(run_id="run-erase-2"), heartbeat=_noop)
+    history = [str(message.content) for message in model.calls[-1]]
+    assert not any("first answer" in text for text in history)
+
+
+async def test_prune_keeps_the_thread_resumable(
+    checkpointer: TenantCheckpointer, pg_url: str
+) -> None:
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="scratch check",
+                tool_calls=[{"name": "ls", "args": {"path": "/"}, "id": "call-ls"}],
+            ),
+            AIMessage(content="midway"),
+            AIMessage(content="final after prune"),
+        ]
+    )
+    runner = _runner(model, checkpointer)
+    seg = _segment(run_id="run-prune", turn_budget=2)
+    seg["run"]["conversation_id"] = "conv-prune"
+    seg["thread_id"] = "conv-prune"
+    await runner.run_segment(seg, heartbeat=_noop)
+
+    thread_key = TenantCheckpointer.thread_key("ws-1", "conv-prune")
+    await checkpointer.prune(thread_key, keep_last=1)
+
+    conn = await AsyncConnection.connect(pg_url, options="-c search_path=threads")
+    result = await conn.execute(
+        "SELECT count(*) FROM checkpoints WHERE thread_id = %s", (thread_key,)
+    )
+    row = await result.fetchone()
+    await conn.close()
+    assert row is not None and row[0] == 1
+
+    # The conversation still resumes correctly from the surviving checkpoint.
+    resumed = await runner.run_segment(dict(seg, turn_budget=10), heartbeat=_noop)
+    assert resumed["kind"] == "final_answer"

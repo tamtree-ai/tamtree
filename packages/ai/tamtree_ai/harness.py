@@ -1,0 +1,465 @@
+"""§5.1 harness composition — the ONE seam that builds the deepagents
+middleware stack from crew config, and the `run_crew_segment` body behind
+the engine's `SegmentRunner` dict seam (§6.4).
+
+Adopted (§5.1): todo-list middleware, filesystem middleware over
+`ObjectStoreBackend`, summarization middleware, subagent middleware with
+crew members as **named** subagents (`delegate_to_agent` = the harness
+`task` tool constrained to that list; ad-hoc general-purpose subagents are
+off unless the crew opts in), HiL middleware (side-effecting tool
+approval) plus a `request_human_input` interrupt tool. Built here: model
+access through the `providers.py` adapter only, tool execution through
+`ToolRuntime` shims (idempotency key `"{run_id}:{turn}:{tool_call_id}"`),
+durability through `TenantCheckpointer` (§10.3 — checkpoint per superstep,
+so a retried segment resumes instead of re-spending, §6.4.1).
+
+Nothing outside `packages/ai` imports deepagents/langchain (§20.2 rule 3);
+the engine reaches this through `RuntimeContext.crew`. The LangGraph
+stream -> §17.4 `RunEvent` adapter lands at P4.6.
+"""
+
+import json
+from collections.abc import Callable
+from typing import Annotated, Any, Protocol, runtime_checkable
+
+from deepagents.middleware import FilesystemMiddleware, SubAgentMiddleware
+from deepagents.middleware.patch_tool_calls import PatchToolCallsMiddleware
+from deepagents.middleware.subagents import GENERAL_PURPOSE_SUBAGENT, SubAgent
+from deepagents.middleware.summarization import create_summarization_middleware
+from langchain.agents import create_agent
+from langchain.agents.middleware import (
+    HumanInTheLoopMiddleware,
+    InterruptOnConfig,
+    TodoListMiddleware,
+)
+from langchain.agents.middleware.types import AgentMiddleware
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.tools import BaseTool, InjectedToolCallId, StructuredTool
+from langgraph.types import Command, interrupt
+from pydantic import BaseModel, Field
+from tamtree_sdk import FlowDefinition, PluginRegistry
+from tamtree_sdk.tools import ToolLimits, ToolRuntime, ToolSpec
+
+from tamtree_ai.fsbackend import ObjectStoreBackend, crew_fs_key
+from tamtree_ai.models import ModelProfile
+from tamtree_ai.providers import get_chat_model
+
+__all__ = [
+    "CrewConfig",
+    "CrewSegmentRunner",
+    "MemberConfig",
+    "crew_config_from_flow",
+    "request_human_input",
+    "runtime_tool",
+]
+
+_AI_ROOT_KIND = "ai_root"
+
+# Duplicated object-store key shapes (the engine's stores.py owns the
+# originals; §20.2 rule 1 makes engine and ai siblings, so the *format* is
+# the contract, not the function).
+_DRAFT_DEFINITION_KEY = "ws/{workspace_id}/runs/{run_id}/definition.json"
+_TRIGGER_INPUT_KEY = "ws/{workspace_id}/runs/{run_id}/trigger.json"
+
+
+# -- seams (structural twins of the engine protocols) -----------------------
+
+
+@runtime_checkable
+class ObjectStore(Protocol):
+    async def put_json(self, key: str, value: Any) -> None: ...
+
+    async def get_json(self, key: str) -> Any | None: ...
+
+
+@runtime_checkable
+class FlowSource(Protocol):
+    async def load(self, workspace_id: str, flow_id: str, flow_version: int) -> FlowDefinition: ...
+
+
+@runtime_checkable
+class ProfileSource(Protocol):
+    async def resolve_profile(
+        self, workspace_id: str, name: str | None = None
+    ) -> dict[str, Any] | None: ...
+
+
+@runtime_checkable
+class ThreadStore(Protocol):
+    """What the runner needs from `TenantCheckpointer` (§10.3): the saver
+    for graph compilation and tenant-derived thread configs."""
+
+    @property
+    def saver(self) -> Any: ...
+
+    def config_for(self, workspace_id: str, conversation_id: str) -> dict[str, Any]: ...
+
+
+# -- crew config -------------------------------------------------------------
+
+
+class MemberConfig(BaseModel):
+    """One named crew member -> one named subagent (§5.1)."""
+
+    name: str
+    description: str = ""
+    instructions: str = ""
+    model_profile: str | None = None
+
+
+class CrewConfig(BaseModel):
+    """Harness-shaped crew config from the Agent root node's params (the
+    loop-control knobs stay engine-side in `CrewSpec`)."""
+
+    instructions: str = "You are the lead agent of this crew."
+    model_profile: str | None = None  # None = workspace default
+    members: list[MemberConfig] = Field(default_factory=list)
+    # §5.1: ad-hoc general-purpose subagents are off by default.
+    allow_general_subagents: bool = False
+    tools: list[ToolSpec] = Field(default_factory=list)
+
+
+def crew_config_from_flow(definition: FlowDefinition, registry: PluginRegistry) -> CrewConfig:
+    """The crew's Agent root node (manifest kind `ai_root`) carries the
+    harness config in its params — same discovery rule as the engine's
+    `load_crew`."""
+    manifests = {name: impl.manifest for name, impl in registry.nodes().items()}
+    for node in definition.nodes:
+        manifest = manifests.get(node.type)
+        if manifest is not None and manifest.kind == _AI_ROOT_KIND:
+            return CrewConfig.model_validate(
+                {
+                    key: value
+                    for key, value in node.params.items()
+                    if key in CrewConfig.model_fields and value not in (None, "")
+                }
+            )
+    raise ValueError("crew flow has no Agent root node")
+
+
+# -- HiL + tool shims ---------------------------------------------------------
+
+
+def request_human_input(question: str) -> str:
+    """Ask the human operator a question and wait for their reply. Use this
+    when you are missing information only a human can provide."""
+    reply = interrupt({"kind": "input", "prompt": question})
+    return str(reply)
+
+
+def _human_input_tool() -> BaseTool:
+    return StructuredTool.from_function(
+        func=request_human_input,
+        name="request_human_input",
+        description=request_human_input.__doc__ or "",
+    )
+
+
+class _TurnClock:
+    """Shared mutable turn counter: the segment loop advances it, tool
+    shims read it for the §17.6 idempotency key."""
+
+    def __init__(self, start: int = 0) -> None:
+        self.turn = start
+
+
+def runtime_tool(
+    spec: ToolSpec,
+    runtime: ToolRuntime,
+    *,
+    run_id: str,
+    workspace_id: str,
+    clock: _TurnClock,
+    description: str = "",
+    limits: ToolLimits | None = None,
+) -> BaseTool:
+    """A langchain tool that executes through the `ToolRuntime` (§17.6) —
+    never directly. The idempotency key `"{run_id}:{turn}:{tool_call_id}"`
+    makes replays after activity retries collapse to one execution (C5)."""
+
+    async def _execute(
+        input: dict[str, Any],
+        tool_call_id: Annotated[str, InjectedToolCallId],
+    ) -> str:
+        result = await runtime.execute(
+            spec,
+            input,
+            workspace_id=workspace_id,
+            idempotency_key=f"{run_id}:{clock.turn}:{tool_call_id}",
+            limits=limits or ToolLimits(),
+        )
+        if not result.ok:
+            return json.dumps({"error": result.error})
+        return json.dumps({"output": result.output, "deduplicated": result.deduplicated})
+
+    return StructuredTool.from_function(
+        coroutine=_execute,
+        name=spec.id,
+        description=description or f"Execute the {spec.id} tool.",
+    )
+
+
+# -- segment payloads (dict twins of the engine models) -----------------------
+
+
+class _SegmentRun(BaseModel):
+    run_id: str
+    flow_id: str
+    flow_version: int
+    workspace_id: str
+    conversation_id: str
+    start_turns: int = 0
+    resume_value: str | None = None
+
+
+class _SegmentInput(BaseModel):
+    run: _SegmentRun
+    thread_id: str
+    resume_value: str | None = None
+    turn_budget: int
+
+
+# -- the runner ---------------------------------------------------------------
+
+
+class CrewSegmentRunner:
+    """`RuntimeContext.crew` implementation: one call = one §6.4 segment on
+    the deepagents harness, checkpointed per superstep under the
+    tenant-derived thread key."""
+
+    def __init__(
+        self,
+        *,
+        registry: PluginRegistry,
+        flows: FlowSource,
+        models: ProfileSource,
+        object_store: ObjectStore,
+        threads: ThreadStore,
+        tool_runtime: ToolRuntime | None = None,
+        model_factory: Callable[[dict[str, Any]], BaseChatModel] | None = None,
+    ) -> None:
+        self._registry = registry
+        self._flows = flows
+        self._models = models
+        self._store = object_store
+        self._threads = threads
+        self._tool_runtime = tool_runtime
+        self._model_factory = model_factory or (
+            lambda profile: get_chat_model(ModelProfile.model_validate(profile))
+        )
+
+    async def _definition(self, run: _SegmentRun) -> FlowDefinition:
+        if run.flow_version == 0:
+            data = await self._store.get_json(
+                _DRAFT_DEFINITION_KEY.format(workspace_id=run.workspace_id, run_id=run.run_id)
+            )
+            if data is None:
+                raise ValueError(f"draft run {run.run_id} has no definition snapshot")
+            return FlowDefinition.model_validate(data)
+        return await self._flows.load(run.workspace_id, run.flow_id, run.flow_version)
+
+    async def _model_for(self, workspace_id: str, profile_name: str | None) -> BaseChatModel:
+        profile = await self._models.resolve_profile(workspace_id, profile_name)
+        if profile is None:
+            raise ValueError(f"no model profile {profile_name!r} (or workspace default)")
+        return self._model_factory(profile)
+
+    def _tools(self, config: CrewConfig, run: _SegmentRun, clock: _TurnClock) -> list[BaseTool]:
+        tools: list[BaseTool] = [_human_input_tool()]
+        for spec in config.tools:
+            if self._tool_runtime is None:
+                raise ValueError("crew has tools attached but no ToolRuntime is wired")
+            tools.append(
+                runtime_tool(
+                    spec,
+                    self._tool_runtime,
+                    run_id=run.run_id,
+                    workspace_id=run.workspace_id,
+                    clock=clock,
+                )
+            )
+        return tools
+
+    async def _build_graph(
+        self,
+        config: CrewConfig,
+        run: _SegmentRun,
+        backend: ObjectStoreBackend,
+        clock: _TurnClock,
+    ) -> Any:
+        lead_model = await self._model_for(run.workspace_id, config.model_profile)
+        middleware: list[AgentMiddleware[Any, Any, Any]] = [
+            TodoListMiddleware(),
+            FilesystemMiddleware(backend=backend),
+        ]
+        subagents: list[SubAgent] = []
+        for member in config.members:
+            member_model = (
+                await self._model_for(run.workspace_id, member.model_profile)
+                if member.model_profile
+                else lead_model
+            )
+            subagents.append(
+                SubAgent(
+                    name=member.name,
+                    description=member.description or f"Crew member {member.name}.",
+                    system_prompt=member.instructions or f"You are {member.name}.",
+                    model=member_model,
+                    tools=[],
+                )
+            )
+        if config.allow_general_subagents:  # per-crew opt-in (§5.1)
+            subagents.append(
+                SubAgent({**GENERAL_PURPOSE_SUBAGENT, "model": lead_model, "tools": []})
+            )
+        if subagents:
+            middleware.append(SubAgentMiddleware(backend=backend, subagents=subagents))
+        middleware.extend(
+            [
+                # Thresholds/cheap-profile come from ContextBudgeter config
+                # at P4.7; the adopted middleware defaults hold until then.
+                create_summarization_middleware(lead_model, backend),
+                PatchToolCallsMiddleware(),  # dangling tool-call repair (§5.1)
+            ]
+        )
+        side_effecting: dict[str, bool | InterruptOnConfig] = {
+            spec.id: True for spec in config.tools if spec.side_effecting
+        }
+        if side_effecting:
+            # WS4/§6.8: approval gate before side-effecting tools.
+            middleware.append(HumanInTheLoopMiddleware(interrupt_on=side_effecting))
+        return create_agent(
+            model=lead_model,
+            tools=self._tools(config, run, clock),
+            system_prompt=config.instructions,
+            middleware=middleware,
+            checkpointer=self._threads.saver,
+        )
+
+    async def _initial_message(self, run: _SegmentRun) -> str:
+        doc = await self._store.get_json(
+            _TRIGGER_INPUT_KEY.format(workspace_id=run.workspace_id, run_id=run.run_id)
+        )
+        if isinstance(doc, dict):
+            for items in doc.values():
+                for item in items if isinstance(items, list) else []:
+                    payload = item.get("json") if isinstance(item, dict) else None
+                    if isinstance(payload, dict):
+                        for key in ("message", "text", "prompt"):
+                            if isinstance(payload.get(key), str) and payload[key]:
+                                return str(payload[key])
+                        return json.dumps(payload)
+        return "Begin the task."
+
+    @staticmethod
+    def _pending_interrupt(state: Any) -> Any | None:
+        for task in getattr(state, "tasks", ()) or ():
+            interrupts = getattr(task, "interrupts", ()) or ()
+            if interrupts:
+                return interrupts[0]
+        return None
+
+    async def run_segment(
+        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+    ) -> dict[str, Any]:
+        seg = _SegmentInput.model_validate(segment)
+        run = seg.run
+        definition = await self._definition(run)
+        config = crew_config_from_flow(definition, self._registry)
+
+        fs_key = crew_fs_key(run.workspace_id, run.run_id)
+        backend = ObjectStoreBackend(await self._store.get_json(fs_key) or {})
+        clock = _TurnClock(run.start_turns)
+        graph = await self._build_graph(config, run, backend, clock)
+        thread_cfg = self._threads.config_for(run.workspace_id, seg.thread_id)
+
+        state = await graph.aget_state(thread_cfg)
+        pending = self._pending_interrupt(state)
+        has_checkpoint = bool(getattr(state, "values", None))
+        input_: Any
+        if pending is not None:
+            # Resume = `Command(resume=value)` against the same thread (§6.4);
+            # timeout_default arrives here exactly like a human reply.
+            input_ = Command(resume=seg.resume_value if seg.resume_value is not None else "")
+        elif not has_checkpoint:
+            input_ = {
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": seg.resume_value or await self._initial_message(run),
+                    }
+                ]
+            }
+        elif seg.resume_value is not None:
+            input_ = {"messages": [{"role": "user", "content": seg.resume_value}]}
+        else:
+            input_ = None  # continue from the last checkpoint (turn-budget rollover)
+
+        turns_used = 0
+        delegations: list[str] = []
+        interrupted = False
+        stream = graph.astream(input_, config=thread_cfg, stream_mode="updates")
+        try:
+            async for update in stream:
+                heartbeat()  # per superstep (§6.5)
+                if "__interrupt__" in update:
+                    interrupted = True
+                    break
+                for payload in update.values():
+                    messages = payload.get("messages") if isinstance(payload, dict) else None
+                    for message in messages or []:
+                        if isinstance(message, AIMessage):
+                            turns_used += 1  # one lead model call = one turn
+                            clock.turn += 1
+                            for call in message.tool_calls:
+                                if call.get("name") == "task":
+                                    member = str(
+                                        call.get("args", {}).get("subagent_type", "unknown")
+                                    )
+                                    delegations.append(member)
+                if backend.dirty:
+                    await self._store.put_json(fs_key, backend.files)
+                    backend.dirty = False
+                if turns_used >= seg.turn_budget:
+                    break
+        finally:
+            # Breaking at the budget must not leave the run loop (and its
+            # pending checkpoint write) dangling on the saver connection.
+            await stream.aclose()
+
+        if backend.dirty:
+            await self._store.put_json(fs_key, backend.files)
+            backend.dirty = False
+
+        state = await graph.aget_state(thread_cfg)
+        pending = self._pending_interrupt(state)
+        result: dict[str, Any] = {"turns_used": turns_used}
+        if pending is not None or interrupted:
+            value = getattr(pending, "value", None) if pending is not None else None
+            prompt = value.get("prompt") if isinstance(value, dict) else None
+            result |= {"kind": "awaiting_human", "prompt": str(prompt or "Waiting for you.")}
+        elif getattr(state, "next", ()):
+            result |= {"kind": "turn_budget"}
+        else:
+            answer = next(
+                (
+                    str(message.content)
+                    for message in reversed(state.values.get("messages", []))
+                    if isinstance(message, AIMessage) and message.content
+                ),
+                "",
+            )
+            result |= {"kind": "final_answer", "answer": answer}
+        result["steps"] = [
+            {
+                "run_id": run.run_id,
+                "workspace_id": run.workspace_id,
+                "node_id": f"delegate:{run.start_turns + index}:{member}",
+                "node_type": "crew.delegate",
+                "step_index": run.start_turns + index,
+                "status": "succeeded",
+            }
+            for index, member in enumerate(delegations)
+        ]
+        return result

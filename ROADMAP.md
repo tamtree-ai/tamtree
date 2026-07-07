@@ -257,6 +257,50 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 
 ## Session notes
 
+**2026-07-08 — Branch integration + P6 foundations (P6.1a schema/CRUD +
+P6.2 pgvector adapter). P6.1/P6.2 checkboxes still open.**
+Merged `p5/connectors` into `main` (only conflict: two non-overlapping
+helper methods in `activities/pipeline.py` — kept both); gates green on the
+integrated tree. Then landed the P6 knowledge foundations:
+- **P6.1a** — migration `0013` (`knowledge_bases`, `kb_documents`,
+  `kb_chunks`; `CREATE EXTENSION vector`; workspace_id + FORCE RLS on all
+  three; STORED tsvector generated column + GIN; grants app-CRUD /
+  engine+ai-write). `/api/knowledge-bases` CRUD (name-unique → 409; changing
+  `embed_profile` clears `embed_dim` so the next ingest reindexes).
+  `test_knowledge_api.py` (6) incl. RLS isolation. Test containers moved to
+  `pgvector/pgvector:pg16` (conftest + the dedicated round-trip cluster in
+  `test_migration_0002.py`). OpenAPI snapshot regenerated (KB schemas only).
+- **P6.2** — `PgVectorAdapter` (§17.5) in `packages/server`, registered via
+  `tamtree.plugins` (`configure(engine=)` at boot, like the envelope
+  credential provider). Dense = exact cosine; keyword = `plainto_tsquery`
+  over tsvector; hybrid = **RRF (k=60) fused in one SQL statement**
+  (`native_hybrid=True`). Embeddings cross the wire as pgvector literal
+  strings — no pgvector Python bindings. `test_pgvector_adapter.py` (3) incl.
+  the tenant-leakage property against the NOBYPASSRLS `tamtree_engine` role.
+Gates green: **669 pytest / 122 vitest**, ruff/format/mypy/lint-imports
+clean, `make kernel-smoke` PASS.
+**Deviation (recorded):** `kb_chunks.embedding` is a **dimensionless**
+`vector` (fake profile = 8 dims, OpenAI = 1536), so dense search is exact
+cosine — a fixed-dim HNSW index over a shared dimensionless column isn't
+expressible and per-KB index DDL needs owner privileges the §10.1 worker
+roles lack. ANN indexing lands with the multi-adapter/perf work (**P6.3**).
+**Still open to tick P6.1/P6.2** (next session, in order):
+1. **P6.1b (large, 4-package):** `KnowledgeSource` `upload`+`url` (+ parse
+   txt/md/PDF via `pypdf`, chunk ~800 tok/15% overlap) in `packages/nodes`
+   (`tamtree.knowledge_sources`); new engine seams `Embedder`
+   (ai-worker-injected, resolves the KB's embed profile → LiteLLM aembedding)
+   and `KbStore` (server impl: load KB config + document, set status /
+   embed_dim); `KbIngestWorkflow` + activities on the **tamtree-system**
+   namespace (fetch → parse → chunk → embed → `adapter.upsert`); document
+   CRUD (upload bytes → object store `content_ref`; url) + ingest trigger
+   (start the workflow on tamtree-system) + reindex-on-embedding-change;
+   Temporal time-skipping integration test.
+2. **P6.2b:** managed `knowledge.search(kb, query, k)` tool through the
+   normal `ToolRuntime` path (available to crews); capture retrieved chunk
+   ids per step (feeds P7.1 groundedness).
+3. **P6.1c:** KnowledgePage UI (KB CRUD + documents + ingestion status +
+   reindex) — replaces the `/knowledge` Placeholder.
+
 **2026-07-07 (twelfth session) — P4.10 Batch B complete; P4.10 ticked.**
 Crew-as-node (P4.10b) and pipeline-as-tool (P4.10c) implemented end-to-end
 and tested. Nesting shares the parent `run_id`; `RunInput.step_prefix`

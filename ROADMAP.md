@@ -121,9 +121,9 @@
 - [x] P4.3 `CrewWorkflow` + `run_crew_segment` → §6.4 + §5.1 adoption matrix (implement pseudocode **exactly**) *(built + component gates green; live dev-stack verify still postponed per user instruction — see 2026-07-07 P4.3 session note)*
   - Build: deepagents harness composed in `packages/ai/harness.py` per §5.1 — todo-list middleware, filesystem middleware over a custom `ObjectStoreBackend`, summarization middleware (ContextBudgeter config), subagent middleware with crew members as **named** subagents (= `delegate_to_agent`), HiL middleware; tools via `ToolRuntime` shims with keys `run_id:turn:tool_call_id`; `PostgresSaver` `thread_id=conversation_id`; segment returns on final answer / interrupt / turn budget (`segment_max_turns` default 10)
   - Accept: FakeModel call-count test proves a retried segment resumes from the last checkpoint and does **not** re-invoke completed LLM calls; Continue-As-New at 40 turns (time-skipping); member delegation trace recorded in `run_steps`; import-linter proves nothing outside `packages/ai` imports `deepagents`/`langchain`
-- [ ] P4.4 Conversation routing → §6.9 (implement algorithm **exactly**)
+- [x] P4.4 Conversation routing → §6.9 (implement algorithm **exactly**) *(built + component gates green; live verify still postponed — see 2026-07-07 fifth-session note)*
   - Accept: race tests — two concurrent messages (row lock serializes), message-vs-completion (stale pointer falls through to new workflow); `finalize_conversation` clears the pointer
-- [ ] P4.5 HiL: `interrupt()` + Signal park/resume; `kind: input|approval`; approval gate before side-effecting tools; `human_input_timeout` policy
+- [x] P4.5 HiL: `interrupt()` + Signal park/resume; `kind: input|approval`; approval gate before side-effecting tools; `human_input_timeout` policy *(built + component gates green — see 2026-07-07 fifth-session note)*
   - Accept: parked workflow holds no activity (time-skipping assertion); resume continues at the exact interrupt node; approved tool executes once (idempotency)
 - [ ] P4.6 Event adapter + chat panel: LangGraph stream → `RunEvent`s (§17.4) → SSE; chat UI bubbles per the WS5 event table (token/think/act/observe/awaiting_human/human_message/guardrail badge/usage), input enabled only on `awaiting_human`
 - [ ] P4.7 Prompt assembly → WS3 order ①–⑧ incl. fixed harness-injected sections (byte-identical determinism test); personas CRUD+UI; policies compile to preamble; `ContextBudgeter` (crews: config for the harness summarization middleware; single-call agent nodes: rolling summary via cheap profile); prompt-cache prefix markers
@@ -240,6 +240,61 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-07 (fifth session) — P4.4 conversation routing + P4.5 HiL
+landed.** Two commits (`c258d8c`, `dd5362f`): ① **P4.4 (§6.9 exactly)**:
+`POST /v1/conversations` (crew flows only, 409 otherwise) +
+`POST /v1/conversations/{cid}/message` — `SELECT … FOR UPDATE OF c`
+serializes racing messages; a live `current_workflow_id` gets the
+`human_input` signal; `RPCError NOT_FOUND` (covers not-found AND
+already-completed) nulls the stale pointer and falls through to a fresh
+`CrewWorkflow` (`id=conv-{cid}-{run_id}`, run row `trigger_type='chat'`,
+first message via `CrewRunInput.resume_value` so §6.12-scenario-3
+pending interrupts on the thread also resume); 202 `{run_id}` (signal
+path derives the run id from the pointer suffix). `finalize_conversation`
+activity runs on both terminal paths of `CrewWorkflow`;
+`PostgresRunStore.clear_conversation` is **compare-and-swap on the
+workflow id** so a successor's pointer survives a late finalize.
+Migration `0007` grants conversations INSERT/UPDATE to `tamtree_engine`
+(the /v1 role); crew flows now get `task_queue='tq-crew'` at creation
+(§6.11). Bug found by the real store's lifecycle guard: `load_crew` now
+transitions queued→running (finalize previously jumped
+queued→succeeded — only the spy store had let it pass). Accept: full
+API→Postgres→Temporal(time-skipping)→tq-crew-worker race tests
+(concurrent messages → ONE run row, loser's message resumes the parked
+workflow; stale pointer re-points; pointer cleared at end; second burst
+= new workflow, same thread_id) + CAS unit test. ② **P4.5 (HiL over the
+P4.3 plumbing)**: `SegmentResult.human_kind: input|approval` +
+`pending_tool {name,args}` — the harness classifies pending interrupts
+(HITLRequest → approval, `request_human_input` → input). Resume format:
+`HumanMessage.{decision,edited_args}` + `resume_payload()`;
+`ResumeValue = str|dict` flows through CrewRunInput/CrewSegmentInput and
+Continue-As-New; the harness maps decisions onto
+`HumanInTheLoopMiddleware`'s HITLResponse (approve / edit substitutes
+arguments / reject+message / respond), applying the one decision to
+every gated call of the turn, and **anything that is not an explicit
+decision rejects** (SEC-F3: the gate never auto-approves — including
+the park-timeout path, which now resumes approvals with
+`{"decision":"reject","message":timeout_default}` instead of injected
+text). Channel trust: `CrewRunInput.untrusted_channel` (message route
+sets it from `conversations.end_user_id`; API-key traffic trusted; the
+HiL middleware is built only for untrusted runs);
+`ToolSpec.allow_autonomous` is the per-attachment opt-out (the audit
+entry for flag flips lands with the agents tables, P4.7/P4.8, since the
+flag currently rides flow-definition params). API: `MessageIn` accepts
+`decision`/`edited_args` on the same §6.9 signal path. Accept lines all
+tested: parked workflow shows **no pending activity** in
+`handle.describe()` (time-skipping); approve resumes at the exact
+interrupt node (FakeModel call-count 2, first call never re-invoked)
+and the tool executes **once** through the idempotency-keyed
+ToolRuntime; reject and plain-text-on-approval never execute; trusted
+channel and allow_autonomous execute directly; edit substitutes args
+end-to-end. Gates: ruff+format, mypy --strict (141 files), lint-imports
+(5 kept), pytest 543 (engine 349 · ai 65 · server ~87 · sdk/nodes).
+**Still postponed (user instruction):** full `make gates`,
+`make kernel-smoke`, live dev-stack verify (now incl. a live crew chat
+via `/v1/conversations` once P4.6 gives it SSE), models-page design
+shots, CI check. Next: P4.6 event adapter + chat panel.
 
 **2026-07-07 (fourth session) — P4.3 crew harness landed; e2e verify still
 postponed.** Two commits (`4c4ed2a`, `4ec8995`): ① **Engine**:

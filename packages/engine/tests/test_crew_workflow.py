@@ -27,7 +27,7 @@ from tamtree_engine.lifecycle import RunLifecycleStatus
 from tamtree_engine.temporal import create_worker
 from tamtree_sdk import FlowDefinition, NodeManifest, PluginRegistry
 from tamtree_sdk.groups import GROUP_NODES
-from temporalio.client import Client
+from temporalio.client import Client, WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
@@ -88,6 +88,7 @@ class SpyRunStore:
     def __init__(self) -> None:
         self.steps: list[StepRecord] = []
         self.transitions: list[tuple[str, RunLifecycleStatus]] = []
+        self.cleared: list[tuple[str, str]] = []  # (conversation_id, workflow_id)
 
     async def transition_run(
         self,
@@ -101,6 +102,11 @@ class SpyRunStore:
 
     async def record_step(self, record: StepRecord) -> None:
         self.steps.append(record)
+
+    async def clear_conversation(
+        self, workspace_id: str, conversation_id: str, *, workflow_id: str
+    ) -> None:
+        self.cleared.append((conversation_id, workflow_id))
 
     async def create_triggered_run(
         self, workspace_id: str, flow_id: str, trigger_type: str, *, idempotency_key: str
@@ -269,6 +275,38 @@ async def test_delegation_trace_lands_in_run_steps(client: Client) -> None:
     assert output.status == "succeeded"
     assert [step.node_id for step in runs.steps] == ["delegate:1:researcher"]
     assert runs.steps[0].node_type == "crew.delegate"
+
+
+async def test_finalize_clears_the_conversation_pointer(client: Client) -> None:
+    """§6.9: `finalize_conversation` runs at workflow end and clears
+    `current_workflow_id` — keyed to this workflow's own id so the store's
+    compare-and-swap can protect a successor's pointer."""
+    runner = ScriptedRunner([{"kind": "final_answer", "turns_used": 1, "answer": "done"}])
+    ctx, runs = _runtime(runner, crew_flow())
+    run = RUN.model_copy(update={"run_id": "run-crew-fc"})
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        await client.execute_workflow(
+            CrewWorkflow.run, run, id="conv-conv-1-run-crew-fc", task_queue=TQ_DEFAULT
+        )
+    assert runs.cleared == [("conv-1", "conv-conv-1-run-crew-fc")]
+
+
+async def test_failed_run_also_clears_the_conversation_pointer(client: Client) -> None:
+    class ExplodingRunner:
+        async def run_segment(
+            self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+        ) -> dict[str, Any]:
+            raise ApplicationError("harness blew up", non_retryable=True)
+
+    ctx, runs = _runtime(ExplodingRunner(), crew_flow())  # type: ignore[arg-type]
+    run = RUN.model_copy(update={"run_id": "run-crew-ff"})
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        with pytest.raises(WorkflowFailureError):
+            await client.execute_workflow(
+                CrewWorkflow.run, run, id="conv-conv-1-run-crew-ff", task_queue=TQ_DEFAULT
+            )
+    assert runs.cleared == [("conv-1", "conv-conv-1-run-crew-ff")]
+    assert ("run-crew-ff", "failed") in runs.transitions
 
 
 async def test_load_crew_reads_root_node_params() -> None:

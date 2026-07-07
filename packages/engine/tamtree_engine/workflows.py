@@ -19,6 +19,7 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_engine.models import (
         CrewRunInput,
         CrewSegmentInput,
+        FinalizeConversationInput,
         FinalizeRunInput,
         HumanMessage,
         NodeStepInput,
@@ -193,13 +194,27 @@ class CrewWorkflow:
     def human_input(self, msg: HumanMessage) -> None:
         self._inbox.append(msg)
 
-    async def _finalize(self, fin: FinalizeRunInput) -> RunOutput:
-        return await workflow.execute_activity_method(
+    async def _finalize(self, fin: FinalizeRunInput, conversation_id: str) -> RunOutput:
+        output = await workflow.execute_activity_method(
             PipelineActivities.finalize_run,
             fin,
             start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
             retry_policy=_HOUSEKEEPING_RETRY,
         )
+        # §6.9 finalize_conversation: clear the routing pointer so the next
+        # message starts a fresh workflow instead of signaling a finished one
+        # (the stale-pointer fallback covers the gap either way).
+        await workflow.execute_activity_method(
+            CrewActivities.finalize_conversation,
+            FinalizeConversationInput(
+                workspace_id=fin.run.workspace_id,
+                conversation_id=conversation_id,
+                workflow_id=workflow.info().workflow_id,
+            ),
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+        return output
 
     @workflow.run
     async def run(self, inp: CrewRunInput) -> RunOutput:
@@ -236,7 +251,8 @@ class CrewWorkflow:
                 )
             except ActivityError as error:
                 await self._finalize(
-                    FinalizeRunInput(run=run, status="failed", error=_error_message(error))
+                    FinalizeRunInput(run=run, status="failed", error=_error_message(error)),
+                    inp.conversation_id,
                 )
                 raise
             turns += seg.turns_used
@@ -257,4 +273,6 @@ class CrewWorkflow:
             # seg.kind == "turn_budget": loop continues with a fresh segment
             if turns >= _CONTINUE_AS_NEW_TURNS:
                 workflow.continue_as_new(inp.next_segment(turns, resume))
-        return await self._finalize(FinalizeRunInput(run=run, status="succeeded"))
+        return await self._finalize(
+            FinalizeRunInput(run=run, status="succeeded"), inp.conversation_id
+        )

@@ -27,7 +27,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_engine import (
     TERMINAL_STATUSES,
+    TQ_CREW,
+    CrewRunInput,
+    CrewWorkflow,
     FlowValidationError,
+    HumanMessage,
     ObjectStore,
     PipelineWorkflow,
     RunInput,
@@ -37,6 +41,7 @@ from tamtree_sdk import FlowDefinition, PluginRegistry
 from tamtree_sdk.ids import uuid7
 from temporalio.client import Client as TemporalClient
 from temporalio.exceptions import WorkflowAlreadyStartedError
+from temporalio.service import RPCError, RPCStatusCode
 
 from tamtree_server.crypto import EnvelopeCrypto
 from tamtree_server.events import TERMINAL_EVENTS, RedisRunEventStream
@@ -307,14 +312,19 @@ async def create_flow(body: FlowCreate, deps: DepsDep) -> FlowOut:
     async with _tx(deps) as conn:
         await conn.execute(
             text(
-                "INSERT INTO flows (id, workspace_id, name, flow_type, draft_definition)"
-                " VALUES (:id, :workspace_id, :name, :flow_type, CAST(:definition AS jsonb))"
+                "INSERT INTO flows (id, workspace_id, name, flow_type, task_queue,"
+                " draft_definition)"
+                " VALUES (:id, :workspace_id, :name, :flow_type, :task_queue,"
+                " CAST(:definition AS jsonb))"
             ),
             {
                 "id": flow_id,
                 "workspace_id": deps.workspace_id,
                 "name": body.name,
                 "flow_type": body.definition.flow_type,
+                # §6.11: crews default to tq-crew so long-held segments never
+                # queue in front of two-second pipelines.
+                "task_queue": TQ_CREW if body.definition.flow_type == "crew" else "tq-default",
                 "definition": json.dumps(body.definition.model_dump(mode="json", by_alias=True)),
             },
         )
@@ -538,6 +548,182 @@ async def get_run(run_id: str, deps: DepsDep) -> RunOut:
 async def get_run_steps(run_id: str, deps: DepsDep) -> StepPage:
     detail = await _fetch_run_detail(deps, run_id)
     return StepPage(items=detail.steps, next_cursor=None)
+
+
+# -- conversations (§6.9) ----------------------------------------------------
+
+
+class ConversationCreate(BaseModel):
+    flow_id: str
+
+
+class ConversationOut(BaseModel):
+    id: str
+    flow_id: str
+    current_workflow_id: str | None
+    created_at: datetime
+
+
+class MessageIn(BaseModel):
+    content: str
+
+
+class MessageAccepted(BaseModel):
+    run_id: str
+
+
+def _conversation_out(row: Any) -> ConversationOut:
+    return ConversationOut(
+        id=str(row.id),
+        flow_id=str(row.flow_id),
+        current_workflow_id=row.current_workflow_id,
+        created_at=row.created_at,
+    )
+
+
+@router.post("/conversations", status_code=201)
+async def create_conversation(body: ConversationCreate, deps: DepsDep) -> ConversationOut:
+    """One durable chat thread on a crew flow (§6.12: the conversation
+    outlives every workflow it routes to)."""
+    async with _tx(deps) as conn:
+        flow = (
+            await conn.execute(
+                text("SELECT id, flow_type FROM flows WHERE id = :id"), {"id": body.flow_id}
+            )
+        ).first()
+        if flow is None:
+            raise ApiError(404, "not_found", f"flow {body.flow_id} not found")
+        if flow.flow_type != "crew":
+            raise ApiError(409, "conflict", "conversations require a crew flow")
+        conversation_id = str(uuid7())
+        await conn.execute(
+            text(
+                "INSERT INTO conversations (id, workspace_id, flow_id)"
+                " VALUES (:id, :workspace_id, :flow_id)"
+            ),
+            {"id": conversation_id, "workspace_id": deps.workspace_id, "flow_id": body.flow_id},
+        )
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT id, flow_id, current_workflow_id, created_at"
+                    " FROM conversations WHERE id = :id"
+                ),
+                {"id": conversation_id},
+            )
+        ).first()
+    return _conversation_out(row)
+
+
+@router.get("/conversations/{conversation_id}")
+async def get_conversation(conversation_id: str, deps: DepsDep) -> ConversationOut:
+    async with _tx(deps) as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT id, flow_id, current_workflow_id, created_at"
+                    " FROM conversations WHERE id = :id"
+                ),
+                {"id": conversation_id},
+            )
+        ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"conversation {conversation_id} not found")
+    return _conversation_out(row)
+
+
+@router.post("/conversations/{conversation_id}/message", status_code=202)
+async def post_conversation_message(
+    conversation_id: str, body: MessageIn, deps: DepsDep
+) -> MessageAccepted:
+    """§6.9 conversation routing, implemented exactly: the row lock
+    serializes racing messages; a live workflow gets the `human_input`
+    signal; a NULL or stale pointer starts a fresh `CrewWorkflow` bound to
+    the same thread."""
+    if deps.temporal is None:
+        raise ApiError(500, "internal", "temporal is unavailable")
+    async with _tx(deps) as conn:
+        # 1. Row lock — serializes racing messages (message-vs-message).
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT c.id, c.flow_id, c.current_workflow_id, c.end_user_id,"
+                    " f.task_queue, v.version"
+                    " FROM conversations c"
+                    " JOIN flows f ON f.id = c.flow_id"
+                    " LEFT JOIN flow_versions v ON v.id = f.active_version_id"
+                    " WHERE c.id = :id FOR UPDATE OF c"
+                ),
+                {"id": conversation_id},
+            )
+        ).first()
+        if row is None:
+            raise ApiError(404, "not_found", f"conversation {conversation_id} not found")
+        workflow_id: str | None = row.current_workflow_id
+        # 2. Live pointer -> signal; NotFound/AlreadyCompleted -> stale
+        #    pointer, fall through (message-vs-completion).
+        if workflow_id is not None:
+            try:
+                await deps.temporal.get_workflow_handle(workflow_id).signal(
+                    CrewWorkflow.human_input, HumanMessage(content=body.content)
+                )
+            except RPCError as error:
+                if error.status != RPCStatusCode.NOT_FOUND:
+                    raise
+                workflow_id = None
+        # 3. No (live) workflow -> create the run and start one.
+        if workflow_id is None:
+            if row.version is None:
+                raise ApiError(409, "conflict", f"flow {row.flow_id} has no published version")
+            run_id = str(uuid7())
+            await conn.execute(
+                text(
+                    "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
+                    " trigger_type, conversation_id)"
+                    " VALUES (:id, :workspace_id, :flow_id, :version, 'queued', 'chat',"
+                    " :conversation_id)"
+                ),
+                {
+                    "id": run_id,
+                    "workspace_id": deps.workspace_id,
+                    "flow_id": str(row.flow_id),
+                    "version": int(row.version),
+                    "conversation_id": conversation_id,
+                },
+            )
+            workflow_id = f"conv-{conversation_id}-{run_id}"
+            with contextlib.suppress(WorkflowAlreadyStartedError):
+                await deps.temporal.start_workflow(
+                    CrewWorkflow.run,
+                    CrewRunInput(
+                        run_id=run_id,
+                        flow_id=str(row.flow_id),
+                        flow_version=int(row.version),
+                        workspace_id=deps.workspace_id,
+                        conversation_id=conversation_id,
+                        resume_value=body.content,
+                    ),
+                    id=workflow_id,
+                    task_queue=str(row.task_queue),
+                )
+            await conn.execute(
+                text(
+                    "UPDATE conversations SET current_workflow_id = :workflow_id,"
+                    " last_active_at = now(), updated_at = now() WHERE id = :id"
+                ),
+                {"workflow_id": workflow_id, "id": conversation_id},
+            )
+        else:
+            run_id = workflow_id.removeprefix(f"conv-{conversation_id}-")
+            await conn.execute(
+                text(
+                    "UPDATE conversations SET last_active_at = now(), updated_at = now()"
+                    " WHERE id = :id"
+                ),
+                {"id": conversation_id},
+            )
+    # 4. COMMIT (the context manager) -> 202 {run_id}.
+    return MessageAccepted(run_id=run_id)
 
 
 @router.get("/openapi.json", include_in_schema=False)

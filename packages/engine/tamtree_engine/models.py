@@ -14,6 +14,7 @@ __all__ = [
     "CrewSegmentInput",
     "CrewSpec",
     "EmitOutputInput",
+    "FinalizeConversationInput",
     "FinalizeRunInput",
     "HumanMessage",
     "NodeRole",
@@ -171,6 +172,16 @@ class FinalizeRunInput(BaseModel):
     status: RunStatus
     failed_node_id: str | None = None
     error: str | None = None
+
+
+class FinalizeConversationInput(BaseModel):
+    """§6.9: clear `conversations.current_workflow_id` at workflow end —
+    only when it still points at this workflow (a racing message may have
+    already started a successor whose pointer must survive)."""
+
+    workspace_id: str
+    conversation_id: str
+    workflow_id: str
 
 
 class StepRecord(BaseModel):

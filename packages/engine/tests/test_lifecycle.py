@@ -88,6 +88,11 @@ class FakeRunStore:
     async def record_step(self, record: StepRecord) -> None:
         self.steps.append(record)
 
+    async def clear_conversation(
+        self, workspace_id: str, conversation_id: str, *, workflow_id: str
+    ) -> None:
+        return None  # lifecycle tests never route conversations
+
     async def create_triggered_run(
         self, workspace_id: str, flow_id: str, trigger_type: str, *, idempotency_key: str
     ) -> TriggeredRun | None:

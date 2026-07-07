@@ -123,3 +123,49 @@ async def test_wrong_workspace_context_sees_no_run(
     _, run_id = seeded_run
     with pytest.raises(LookupError):  # RLS: other-workspace context -> 0 rows
         await store.transition_run(str(uuid.uuid4()), run_id, "running")
+
+
+async def test_clear_conversation_is_compare_and_swap(
+    store: PostgresRunStore, seeded_run: tuple[str, str], admin_engine: AsyncEngine
+) -> None:
+    """§6.9 finalize_conversation: only the workflow the pointer still
+    names may NULL it — a successor's pointer survives a late finalize."""
+    ws_id, _ = seeded_run
+    conversation_id = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        flow = (
+            await conn.execute(
+                text("SELECT flow_id FROM runs WHERE workspace_id = :ws"), {"ws": ws_id}
+            )
+        ).first()
+        assert flow is not None
+        await conn.execute(
+            text(
+                "INSERT INTO conversations (id, workspace_id, flow_id, current_workflow_id)"
+                " VALUES (:id, :ws, :flow, 'conv-x-old')"
+            ),
+            {"id": conversation_id, "ws": ws_id, "flow": str(flow.flow_id)},
+        )
+
+    # A finalize from a workflow the pointer no longer names: no-op.
+    await store.clear_conversation(ws_id, conversation_id, workflow_id="conv-x-stale")
+    async with admin_engine.connect() as conn:
+        row = (
+            await conn.execute(
+                text("SELECT current_workflow_id FROM conversations WHERE id = :id"),
+                {"id": conversation_id},
+            )
+        ).first()
+    assert row is not None and row.current_workflow_id == "conv-x-old"
+
+    # The named workflow clears it; a retry is an idempotent no-op.
+    await store.clear_conversation(ws_id, conversation_id, workflow_id="conv-x-old")
+    await store.clear_conversation(ws_id, conversation_id, workflow_id="conv-x-old")
+    async with admin_engine.connect() as conn:
+        row = (
+            await conn.execute(
+                text("SELECT current_workflow_id FROM conversations WHERE id = :id"),
+                {"id": conversation_id},
+            )
+        ).first()
+    assert row is not None and row.current_workflow_id is None

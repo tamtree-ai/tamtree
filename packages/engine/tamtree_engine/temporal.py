@@ -133,6 +133,7 @@ def create_worker(client: Client, ctx: RuntimeContext, task_queue: str) -> Worke
             pipeline.finalize_run,
             crew.load_crew,
             crew.run_crew_segment,
+            crew.finalize_conversation,
         ],
         workflow_runner=_WORKFLOW_RUNNER,
     )

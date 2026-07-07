@@ -114,6 +114,14 @@ class RunStore(Protocol):
 
     async def record_step(self, record: "StepRecord") -> None: ...
 
+    async def clear_conversation(
+        self, workspace_id: str, conversation_id: str, *, workflow_id: str
+    ) -> None:
+        """§6.9 `finalize_conversation`: NULL `current_workflow_id` iff it
+        still equals `workflow_id` — compare-and-swap so a finishing workflow
+        never clobbers the pointer a racing message just re-wrote."""
+        ...
+
     async def create_triggered_run(
         self, workspace_id: str, flow_id: str, trigger_type: str, *, idempotency_key: str
     ) -> "TriggeredRun | None":

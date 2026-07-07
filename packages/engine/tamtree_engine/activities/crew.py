@@ -15,6 +15,7 @@ from tamtree_engine.models import (
     CrewRunInput,
     CrewSegmentInput,
     CrewSpec,
+    FinalizeConversationInput,
     SegmentResult,
     StepRecord,
 )
@@ -116,6 +117,8 @@ class CrewActivities:
             )
             if root.params.get(key) not in (None, "")
         }
+        if self._ctx.runs is not None:  # queued -> running; a retry is a no-op
+            await self._ctx.runs.transition_run(run.workspace_id, run.run_id, "running")
         return CrewSpec.model_validate(knobs)
 
     @activity.defn
@@ -135,3 +138,15 @@ class CrewActivities:
             if self._ctx.runs is not None:
                 await self._ctx.runs.record_step(StepRecord.model_validate(raw))
         return SegmentResult.model_validate(result)
+
+    @activity.defn
+    async def finalize_conversation(self, inp: FinalizeConversationInput) -> None:
+        """§6.9: clear `conversations.current_workflow_id` at workflow end.
+        Compare-and-swap on the workflow id (the store enforces it) so a
+        successor workflow's pointer is never clobbered; idempotent under
+        at-least-once retries."""
+        if self._ctx.runs is None:
+            raise ApplicationError("worker booted without a run store", non_retryable=True)
+        await self._ctx.runs.clear_conversation(
+            inp.workspace_id, inp.conversation_id, workflow_id=inp.workflow_id
+        )

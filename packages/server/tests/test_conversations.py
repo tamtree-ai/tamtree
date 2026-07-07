@@ -1,0 +1,357 @@
+"""P4.4 acceptance (§6.9): conversation routing implemented exactly —
+the row lock serializes racing messages onto one workflow, a stale
+pointer falls through to a fresh workflow, and `finalize_conversation`
+clears the pointer at workflow end. Real vertical: API -> Postgres ->
+Temporal (time-skipping) -> tq-crew worker with a scripted SegmentRunner
+behind the harness seam."""
+
+import asyncio
+import uuid
+from collections.abc import AsyncIterator, Callable
+from typing import Any, ClassVar
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine import TQ_CREW, EngineSettings, InMemoryObjectStore, RuntimeContext
+from tamtree_engine.temporal import create_worker
+from tamtree_sdk import NodeManifest, PluginRegistry
+from tamtree_sdk.groups import GROUP_NODES
+from tamtree_server.app import create_app
+from tamtree_server.flowprovider import PostgresFlowProvider
+from tamtree_server.runstore import PostgresRunStore
+from tamtree_server.v1 import V1Deps
+from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.testing import WorkflowEnvironment
+
+
+class AgentRootNode:
+    """Registry stand-in for the crew's Agent root (kind ai_root)."""
+
+    manifest: ClassVar[NodeManifest] = NodeManifest.model_validate(
+        {
+            "name": "test.agent_root",
+            "display_name": "Agent",
+            "description": "crew root",
+            "category": "AI",
+            "kind": "ai_root",
+            "inputs": [],
+            "outputs": [{"name": "main"}],
+            "params": [],
+        }
+    )
+
+    async def execute(self, ctx: Any) -> dict[str, list[Any]]:
+        raise NotImplementedError
+
+
+CREW_DEFINITION: dict[str, Any] = {
+    "flow_type": "crew",
+    "nodes": [{"id": "lead", "type": "test.agent_root", "position": [0.0, 0.0], "params": {}}],
+    "connections": [],
+    "nodes_in_order": ["lead"],
+}
+
+
+class ParkThenAnswerRunner:
+    """SegmentRunner double: each run's first segment parks on
+    awaiting_human; the resumed segment finishes. `calls` records every
+    `resume_value` so tests can assert which message reached which
+    segment."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self._seen_runs: set[str] = set()
+
+    async def run_segment(
+        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+    ) -> dict[str, Any]:
+        heartbeat()
+        self.calls.append(segment)
+        run_id = str(segment["run"]["run_id"])
+        if run_id not in self._seen_runs:
+            self._seen_runs.add(run_id)
+            return {"kind": "awaiting_human", "turns_used": 1, "prompt": "Waiting for you."}
+        return {
+            "kind": "final_answer",
+            "turns_used": 1,
+            "answer": f"echo:{segment['resume_value']}",
+        }
+
+
+class AnswerImmediatelyRunner:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    async def run_segment(
+        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+    ) -> dict[str, Any]:
+        heartbeat()
+        self.calls.append(segment)
+        return {"kind": "final_answer", "turns_used": 1, "answer": "done"}
+
+
+@pytest.fixture(scope="module")
+async def temporal_env() -> AsyncIterator[WorkflowEnvironment]:
+    environment = await WorkflowEnvironment.start_time_skipping(
+        data_converter=pydantic_data_converter
+    )
+    try:
+        yield environment
+    finally:
+        await environment.shutdown()
+
+
+@pytest.fixture(scope="module")
+def registry() -> PluginRegistry:
+    reg = PluginRegistry()
+    reg.discover()
+    root = AgentRootNode()
+    reg.register(GROUP_NODES, root.manifest.name, root, plugin="test-plugin")
+    return reg
+
+
+@pytest.fixture
+async def workspace_id(admin_engine: AsyncEngine) -> str:
+    ws_id = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :slug, :slug)"),
+            {"id": ws_id, "slug": f"conv-{ws_id[:8]}"},
+        )
+    return ws_id
+
+
+def _stack(
+    temporal_env: WorkflowEnvironment,
+    registry: PluginRegistry,
+    db: AsyncEngine,
+    workspace_id: str,
+    runner: Any,
+) -> tuple[FastAPI, RuntimeContext]:
+    worker_ctx = RuntimeContext(
+        registry=registry,
+        settings=EngineSettings(),
+        object_store=InMemoryObjectStore(),
+        flows=PostgresFlowProvider(db),
+        runs=PostgresRunStore(db),
+        crew=runner,
+    )
+    app = create_app(
+        V1Deps(
+            db=db,
+            registry=registry,
+            workspace_id=workspace_id,
+            temporal=temporal_env.client,
+        )
+    )
+    return app, worker_ctx
+
+
+async def _client(app: FastAPI) -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+
+
+async def _create_crew_conversation(api: httpx.AsyncClient) -> str:
+    flow = await api.post("/v1/flows", json={"name": "crew", "definition": CREW_DEFINITION})
+    assert flow.status_code == 201, flow.text
+    assert flow.json()["task_queue"] == TQ_CREW  # §6.11 crew default routing
+    conversation = await api.post("/v1/conversations", json={"flow_id": flow.json()["id"]})
+    assert conversation.status_code == 201, conversation.text
+    body: dict[str, Any] = conversation.json()
+    assert body["current_workflow_id"] is None
+    return str(body["id"])
+
+
+async def _pointer(db: AsyncEngine, workspace_id: str, conversation_id: str) -> str | None:
+    async with db.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        row = (
+            await conn.execute(
+                text("SELECT current_workflow_id FROM conversations WHERE id = :id"),
+                {"id": conversation_id},
+            )
+        ).first()
+    assert row is not None
+    pointer: str | None = row.current_workflow_id
+    return pointer
+
+
+async def _await_pointer_cleared(db: AsyncEngine, workspace_id: str, conversation_id: str) -> None:
+    for _ in range(200):
+        if await _pointer(db, workspace_id, conversation_id) is None:
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("finalize_conversation never cleared current_workflow_id")
+
+
+async def test_message_starts_workflow_and_finalize_clears_pointer(
+    temporal_env: WorkflowEnvironment,
+    registry: PluginRegistry,
+    engine_role_engine: AsyncEngine,
+    workspace_id: str,
+) -> None:
+    """First message -> 202 {run_id}, pointer set to conv-{cid}-{run_id};
+    the run completes and `finalize_conversation` clears the pointer."""
+    runner = AnswerImmediatelyRunner()
+    app, worker_ctx = _stack(temporal_env, registry, engine_role_engine, workspace_id, runner)
+    async with (
+        await _client(app) as api,
+        create_worker(temporal_env.client, worker_ctx, TQ_CREW),
+    ):
+        conversation_id = await _create_crew_conversation(api)
+        response = await api.post(
+            f"/v1/conversations/{conversation_id}/message", json={"content": "hello"}
+        )
+        assert response.status_code == 202, response.text
+        run_id = response.json()["run_id"]
+        workflow_id = f"conv-{conversation_id}-{run_id}"
+
+        await temporal_env.client.get_workflow_handle(workflow_id).result()
+        await _await_pointer_cleared(engine_role_engine, workspace_id, conversation_id)
+        # The first segment saw the message as the thread's opening input.
+        assert runner.calls[0]["resume_value"] == "hello"
+        assert runner.calls[0]["thread_id"] == conversation_id
+
+
+async def test_concurrent_messages_serialize_onto_one_workflow(
+    temporal_env: WorkflowEnvironment,
+    registry: PluginRegistry,
+    engine_role_engine: AsyncEngine,
+    workspace_id: str,
+) -> None:
+    """The §6.9 race test: two racing messages -> the row lock serializes
+    them; exactly one workflow starts, the loser signals it."""
+    runner = ParkThenAnswerRunner()
+    app, worker_ctx = _stack(temporal_env, registry, engine_role_engine, workspace_id, runner)
+    async with (
+        await _client(app) as api,
+        create_worker(temporal_env.client, worker_ctx, TQ_CREW),
+    ):
+        conversation_id = await _create_crew_conversation(api)
+        first, second = await asyncio.gather(
+            api.post(f"/v1/conversations/{conversation_id}/message", json={"content": "msg-a"}),
+            api.post(f"/v1/conversations/{conversation_id}/message", json={"content": "msg-b"}),
+        )
+        assert first.status_code == 202 and second.status_code == 202
+        # Serialized: both messages ride ONE workflow (one run row).
+        assert first.json()["run_id"] == second.json()["run_id"]
+        run_id = first.json()["run_id"]
+        async with engine_role_engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            runs = (
+                await conn.execute(
+                    text("SELECT id FROM runs WHERE conversation_id = :id"),
+                    {"id": conversation_id},
+                )
+            ).all()
+        assert [str(row.id) for row in runs] == [run_id]
+
+        output = await temporal_env.client.get_workflow_handle(
+            f"conv-{conversation_id}-{run_id}"
+        ).result()
+        assert output["status"] == "succeeded"
+        # The starter's message opened the thread; the loser's message
+        # resumed the parked workflow via the human_input signal.
+        resumes = [call["resume_value"] for call in runner.calls]
+        assert sorted(resumes) == ["msg-a", "msg-b"]
+
+
+async def test_stale_pointer_falls_through_to_a_new_workflow(
+    temporal_env: WorkflowEnvironment,
+    registry: PluginRegistry,
+    engine_role_engine: AsyncEngine,
+    workspace_id: str,
+) -> None:
+    """The message-vs-completion race: the pointer names a workflow Temporal
+    no longer knows -> NotFound on signal -> fall through to a fresh
+    workflow and re-point the conversation."""
+    runner = AnswerImmediatelyRunner()
+    app, worker_ctx = _stack(temporal_env, registry, engine_role_engine, workspace_id, runner)
+    async with (
+        await _client(app) as api,
+        create_worker(temporal_env.client, worker_ctx, TQ_CREW),
+    ):
+        conversation_id = await _create_crew_conversation(api)
+        stale = f"conv-{conversation_id}-{uuid.uuid4()}"
+        async with engine_role_engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            await conn.execute(
+                text("UPDATE conversations SET current_workflow_id = :wf WHERE id = :id"),
+                {"wf": stale, "id": conversation_id},
+            )
+        response = await api.post(
+            f"/v1/conversations/{conversation_id}/message", json={"content": "still there?"}
+        )
+        assert response.status_code == 202, response.text
+        run_id = response.json()["run_id"]
+        pointer = await _pointer(engine_role_engine, workspace_id, conversation_id)
+        assert pointer == f"conv-{conversation_id}-{run_id}"
+        assert pointer != stale  # re-pointed to the NEW workflow
+        await temporal_env.client.get_workflow_handle(pointer).result()
+        await _await_pointer_cleared(engine_role_engine, workspace_id, conversation_id)
+
+
+async def test_second_conversation_burst_reuses_the_thread(
+    temporal_env: WorkflowEnvironment,
+    registry: PluginRegistry,
+    engine_role_engine: AsyncEngine,
+    workspace_id: str,
+) -> None:
+    """§6.12 scenario 2: after the first workflow ends and the pointer is
+    cleared, the next message starts a NEW workflow bound to the SAME
+    thread_id (the conversation id)."""
+    runner = AnswerImmediatelyRunner()
+    app, worker_ctx = _stack(temporal_env, registry, engine_role_engine, workspace_id, runner)
+    async with (
+        await _client(app) as api,
+        create_worker(temporal_env.client, worker_ctx, TQ_CREW),
+    ):
+        conversation_id = await _create_crew_conversation(api)
+        first = await api.post(
+            f"/v1/conversations/{conversation_id}/message", json={"content": "burst one"}
+        )
+        run_1 = first.json()["run_id"]
+        await temporal_env.client.get_workflow_handle(f"conv-{conversation_id}-{run_1}").result()
+        await _await_pointer_cleared(engine_role_engine, workspace_id, conversation_id)
+
+        second = await api.post(
+            f"/v1/conversations/{conversation_id}/message", json={"content": "burst two"}
+        )
+        run_2 = second.json()["run_id"]
+        assert run_2 != run_1
+        await temporal_env.client.get_workflow_handle(f"conv-{conversation_id}-{run_2}").result()
+        assert [call["thread_id"] for call in runner.calls] == [conversation_id, conversation_id]
+        assert runner.calls[1]["resume_value"] == "burst two"
+
+
+async def test_conversation_requires_a_crew_flow(
+    temporal_env: WorkflowEnvironment,
+    registry: PluginRegistry,
+    engine_role_engine: AsyncEngine,
+    workspace_id: str,
+) -> None:
+    app, _ = _stack(temporal_env, registry, engine_role_engine, workspace_id, None)
+    pipeline = {
+        "flow_type": "pipeline",
+        "nodes": [{"id": "start", "type": "tamtree.manual_trigger", "position": [0.0, 0.0]}],
+        "connections": [],
+        "nodes_in_order": ["start"],
+    }
+    async with await _client(app) as api:
+        flow = await api.post("/v1/flows", json={"name": "pipe", "definition": pipeline})
+        response = await api.post("/v1/conversations", json={"flow_id": flow.json()["id"]})
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "conflict"
+        missing = await api.post(
+            f"/v1/conversations/{uuid.uuid4()}/message", json={"content": "hi"}
+        )
+        assert missing.status_code == 404

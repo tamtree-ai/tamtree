@@ -98,6 +98,23 @@ class PostgresRunStore:
                     params,
                 )
 
+    async def clear_conversation(
+        self, workspace_id: str, conversation_id: str, *, workflow_id: str
+    ) -> None:
+        """§6.9 `finalize_conversation`: compare-and-swap NULL — only the
+        workflow the pointer still names may clear it, so a successor
+        started by a racing message keeps its pointer. Idempotent (a retry
+        matches zero rows)."""
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            await conn.execute(
+                text(
+                    "UPDATE conversations SET current_workflow_id = NULL, updated_at = now()"
+                    " WHERE id = :id AND current_workflow_id = :workflow_id"
+                ),
+                {"id": conversation_id, "workflow_id": workflow_id},
+            )
+
     async def create_triggered_run(
         self, workspace_id: str, flow_id: str, trigger_type: str, *, idempotency_key: str
     ) -> TriggeredRun | None:

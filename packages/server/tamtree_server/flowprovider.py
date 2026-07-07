@@ -4,6 +4,7 @@ tenant context — never the mutable draft."""
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine import PublishedFlow
 from tamtree_sdk import FlowDefinition
 
 __all__ = ["PostgresFlowProvider"]
@@ -31,3 +32,26 @@ class PostgresFlowProvider:
         if row is None:
             raise LookupError(f"no flow {flow_id!r} version {flow_version}")
         return FlowDefinition.model_validate(row.definition)
+
+    async def resolve_published(self, workspace_id: str, flow_id: str) -> PublishedFlow | None:
+        """P4.10 nesting: the flow's active published version and its routing
+        queue, joined from `flows.active_version_id`. None when the flow was
+        never published (crew-as-node / pipeline-as-tool then fails loudly)."""
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
+                {"workspace_id": workspace_id},
+            )
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT v.version, f.task_queue FROM flows f"
+                        " JOIN flow_versions v ON v.id = f.active_version_id"
+                        " WHERE f.id = :flow_id"
+                    ),
+                    {"flow_id": flow_id},
+                )
+            ).first()
+        if row is None:
+            return None
+        return PublishedFlow(version=int(row.version), task_queue=str(row.task_queue))

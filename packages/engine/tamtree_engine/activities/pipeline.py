@@ -33,6 +33,7 @@ from tamtree_engine.models import (
     FinalizeRunInput,
     NodeRole,
     NodeStepInput,
+    PersistCrewNodeOutputInput,
     PersistErrorOutputInput,
     PlanEdge,
     PlanNode,
@@ -50,9 +51,9 @@ from tamtree_engine.stores import (
     ModelResolver,
     ObjectStore,
     draft_definition_key,
+    nested_trigger_input_key,
     run_options_key,
     step_output_key,
-    trigger_input_key,
 )
 
 if TYPE_CHECKING:
@@ -61,8 +62,8 @@ if TYPE_CHECKING:
 __all__ = ["CREW_NODE_TYPES", "WAIT_NODE_TYPES", "PipelineActivities"]
 
 # Reserved core node types the workflow treats specially (§6.3): Wait is a
-# durable timer, crews run as child workflows (P4.9). The P1.7 utility-node
-# package must register the Wait node under this name.
+# durable timer, crews run as child workflows (crew-as-node, P4.10b). The P1.7
+# utility-node package registers both under these names.
 WAIT_NODE_TYPES = frozenset({"tamtree.wait"})
 CREW_NODE_TYPES = frozenset({"tamtree.crew"})
 
@@ -147,6 +148,18 @@ class PipelineActivities:
 
     def _manifests(self) -> dict[str, NodeManifest]:
         return {name: impl.manifest for name, impl in self._ctx.registry.nodes().items()}
+
+    @staticmethod
+    def _step_id(run: RunInput, node_id: str) -> str:
+        """P4.10 nesting: a nested run shares the parent's `run_id`, so its
+        object-store keys and `run_steps` rows are namespaced by the run's
+        `step_prefix` to keep them from colliding with the parent's (and each
+        other's). Empty prefix → the raw node id, so top-level runs and every
+        existing key shape are unchanged."""
+        return run.step_prefix + node_id
+
+    def _output_key(self, run: RunInput, node_id: str) -> str:
+        return step_output_key(run.workspace_id, run.run_id, self._step_id(run, node_id))
 
     async def _definition(self, run: RunInput) -> FlowDefinition:
         if run.flow_version == 0:
@@ -243,7 +256,7 @@ class PipelineActivities:
         pre-completed StepResult (P3.4): downstream input loading and `$node()`
         reads find the doc exactly as if the node had run."""
         items = definition.pinned_data[node.id]
-        ref = step_output_key(run.workspace_id, run.run_id, node.id)
+        ref = self._output_key(run, node.id)
         await self._store().put_json(
             ref, {"main": [item.model_dump(mode="json", by_alias=True) for item in items]}
         )
@@ -251,7 +264,7 @@ class PipelineActivities:
             StepRecord(
                 run_id=run.run_id,
                 workspace_id=run.workspace_id,
-                node_id=node.id,
+                node_id=self._step_id(run, node.id),
                 node_type=node.type,
                 step_index=definition.nodes_in_order.index(node.id),
                 status="succeeded",
@@ -311,16 +324,7 @@ class PipelineActivities:
             if node.id in included and _is_pinned(node)
         ]
         nodes = [
-            PlanNode(
-                id=node.id,
-                type=node.type,
-                role=_node_role(node, manifests[node.type]),
-                wait_seconds=_wait_seconds(node) if node.type in WAIT_NODE_TYPES else 0.0,
-                timeout_s=node.settings.timeout_s,
-                retry_on_fail=node.settings.retry_on_fail,
-                max_retries=node.settings.max_retries,
-                on_error=node.settings.on_error,
-            )
+            await self._plan_node(run, node, manifests[node.type])
             for node in plan.nodes_in_order
             if node.id in included and not _is_pinned(node)
         ]
@@ -337,6 +341,45 @@ class PipelineActivities:
             await self._ctx.runs.transition_run(run.workspace_id, run.run_id, "running")
         return WorkflowPlan(
             task_queue=TQ_DEFAULT, nodes=nodes, edges=edges, precompleted=precompleted
+        )
+
+    async def _plan_node(
+        self, run: RunInput, node: NodeInstance, manifest: NodeManifest
+    ) -> PlanNode:
+        """One `PlanNode` for the workflow (§6.3). A crew-as-node (P4.10b)
+        resolves its referenced crew flow to the currently published version
+        and its §6.11 queue here, so the workflow starts the child
+        `CrewWorkflow` from history alone — no further activity round-trip."""
+        role = _node_role(node, manifest)
+        crew_flow_id = crew_flow_version = crew_task_queue = None
+        if role == "crew":
+            ref = node.params.get("crew_flow_id")
+            if not ref:
+                raise ApplicationError(
+                    f"crew node {node.id!r} has no crew_flow_id param", non_retryable=True
+                )
+            published = await self._flows().resolve_published(run.workspace_id, str(ref))
+            if published is None:
+                raise ApplicationError(
+                    f"crew node {node.id!r} references crew flow {ref!r}, which has no"
+                    " published version",
+                    non_retryable=True,
+                )
+            crew_flow_id = str(ref)
+            crew_flow_version = published.version
+            crew_task_queue = published.task_queue
+        return PlanNode(
+            id=node.id,
+            type=node.type,
+            role=role,
+            wait_seconds=_wait_seconds(node) if node.type in WAIT_NODE_TYPES else 0.0,
+            timeout_s=node.settings.timeout_s,
+            retry_on_fail=node.settings.retry_on_fail,
+            max_retries=node.settings.max_retries,
+            on_error=node.settings.on_error,
+            crew_flow_id=crew_flow_id,
+            crew_flow_version=crew_flow_version,
+            crew_task_queue=crew_task_queue,
         )
 
     @activity.defn
@@ -366,10 +409,12 @@ class PipelineActivities:
             )
         inputs = await self._load_inputs(inp.run, definition, manifests, inp.node_id)
         if manifests[node.type].kind == "trigger":
-            # Triggered runs (P3.2): the ingress persisted the inbound
-            # payload at run creation; inject it as the trigger node's input.
+            # Triggered runs (P3.2): the ingress persisted the inbound payload
+            # at run creation; inject it as the trigger node's input. A nested
+            # pipeline-as-tool call (P4.10c) stages its input under the
+            # prefixed key instead of clobbering the parent's trigger doc.
             doc = await self._store().get_json(
-                trigger_input_key(inp.run.workspace_id, inp.run.run_id)
+                nested_trigger_input_key(inp.run.workspace_id, inp.run.run_id, inp.run.step_prefix)
             )
             if isinstance(doc, dict):
                 for port, raw_items in doc.items():
@@ -392,7 +437,7 @@ class PipelineActivities:
             StepRecord(
                 run_id=inp.run.run_id,
                 workspace_id=inp.run.workspace_id,
-                node_id=inp.node_id,
+                node_id=self._step_id(inp.run, inp.node_id),
                 node_type=node.type,
                 step_index=step_index,
                 status="running",
@@ -420,7 +465,7 @@ class PipelineActivities:
                 StepRecord(
                     run_id=inp.run.run_id,
                     workspace_id=inp.run.workspace_id,
-                    node_id=inp.node_id,
+                    node_id=self._step_id(inp.run, inp.node_id),
                     node_type=node.type,
                     step_index=step_index,
                     status="failed",
@@ -449,7 +494,7 @@ class PipelineActivities:
         finally:
             await exec_ctx.aclose()
         activity.heartbeat()
-        ref = step_output_key(inp.run.workspace_id, inp.run.run_id, inp.node_id)
+        ref = self._output_key(inp.run, inp.node_id)
         await self._store().put_json(
             ref,
             {
@@ -463,7 +508,7 @@ class PipelineActivities:
             StepRecord(
                 run_id=inp.run.run_id,
                 workspace_id=inp.run.workspace_id,
-                node_id=inp.node_id,
+                node_id=self._step_id(inp.run, inp.node_id),
                 node_type=node.type,
                 step_index=step_index,
                 status="succeeded",
@@ -518,7 +563,7 @@ class PipelineActivities:
     async def persist_error_output(self, inp: PersistErrorOutputInput) -> StepResult:
         """Materialize the §6.6 error item for continue/error_output routing:
         `continue` emits it on "main", `error_output` on the "error" port."""
-        ref = step_output_key(inp.run.workspace_id, inp.run.run_id, inp.node_id)
+        ref = self._output_key(inp.run, inp.node_id)
         item = {"json": {"error": {"code": inp.code, "message": inp.message}}, "binary": None}
         await self._store().put_json(ref, {inp.port: [item]})
         definition = await self._definition(inp.run)
@@ -527,7 +572,7 @@ class PipelineActivities:
             StepRecord(
                 run_id=inp.run.run_id,
                 workspace_id=inp.run.workspace_id,
-                node_id=inp.node_id,
+                node_id=self._step_id(inp.run, inp.node_id),
                 node_type=node.type,
                 step_index=definition.nodes_in_order.index(inp.node_id),
                 status="failed",
@@ -544,6 +589,37 @@ class PipelineActivities:
         )
 
     @activity.defn
+    async def persist_crew_node_output(self, inp: PersistCrewNodeOutputInput) -> StepResult:
+        """P4.10b: a crew-as-node child's final answer, persisted as the crew
+        node's "main" output — one text Item, the same shape any node emits,
+        so downstream input loading and `$node()` reads stay uniform. The
+        child's own delegation/usage steps already ledgered under the shared
+        run (prefixed), so no usage is re-recorded here."""
+        ref = self._output_key(inp.run, inp.node_id)
+        item = {"json": {"answer": inp.answer}, "binary": None}
+        await self._store().put_json(ref, {"main": [item]})
+        definition = await self._definition(inp.run)
+        await self._record_step(
+            StepRecord(
+                run_id=inp.run.run_id,
+                workspace_id=inp.run.workspace_id,
+                node_id=self._step_id(inp.run, inp.node_id),
+                node_type="tamtree.crew",
+                step_index=definition.nodes_in_order.index(inp.node_id),
+                status="succeeded",
+                output_ref=ref,
+            )
+        )
+        return StepResult(
+            step_id=inp.node_id,
+            status="succeeded",
+            output_ref=ref,
+            items_count=1,
+            emitted_ports=["main"],
+            budget_exceeded=await self._budget_exceeded(inp.run.workspace_id),
+        )
+
+    @activity.defn
     async def emit_output(self, inp: EmitOutputInput) -> None:
         """Deliver to the run's destination (§6.5). No configured deliverer
         (editor test runs, CLI) is a no-op; webhook/API destinations land at
@@ -557,7 +633,19 @@ class PipelineActivities:
     async def finalize_run(self, inp: FinalizeRunInput) -> RunOutput:
         """Terminal bookkeeping (§6.2): the worker writes the terminal
         status (single writer), emits the §17.4 terminal event, and starts
-        the stream's post-terminal TTL. Idempotent under retries."""
+        the stream's post-terminal TTL. Idempotent under retries.
+
+        P4.10 nesting: a nested pipeline-as-tool call shares the parent run
+        row and stream, so it records no terminal status, event, or audit —
+        the parent owns the run's lifecycle. It still returns the outcome so
+        the calling crew workflow can propagate a budget cancel."""
+        if inp.run.nested:
+            return RunOutput(
+                run_id=inp.run.run_id,
+                status=inp.status,
+                failed_node_id=inp.failed_node_id,
+                error=inp.error,
+            )
         error: dict[str, str] | None = None
         if inp.status == "failed" or (inp.status == "cancelled" and inp.error):
             error = {"message": inp.error or "", "node_id": inp.failed_node_id or ""}
@@ -607,7 +695,7 @@ class PipelineActivities:
     async def _load_output_items(self, run: RunInput, node_id: str, port: str) -> list[Item] | None:
         """One upstream node's items on one port; None when the node has no
         output doc (skipped/pruned/not yet run)."""
-        doc = await self._store().get_json(step_output_key(run.workspace_id, run.run_id, node_id))
+        doc = await self._store().get_json(self._output_key(run, node_id))
         if doc is None:
             return None
         return [Item.model_validate(raw) for raw in doc.get(port, [])]

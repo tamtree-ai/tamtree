@@ -133,6 +133,7 @@ def test_every_utility_node_declares_a_valid_manifest() -> None:
         "tamtree.merge",
         "tamtree.filter",
         "tamtree.wait",
+        "tamtree.crew",
         "tamtree.code",
         "tamtree.http_request",
     }

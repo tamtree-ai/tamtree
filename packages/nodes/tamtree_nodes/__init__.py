@@ -5,6 +5,7 @@ any third-party plugin would use (D10)."""
 from tamtree_nodes.code import CodeNode, SubprocessToolRuntime
 from tamtree_nodes.http import HttpRequestNode
 from tamtree_nodes.utility import (
+    CrewNode,
     FilterNode,
     IfNode,
     ManualTriggerNode,
@@ -28,6 +29,7 @@ UtilityNode = (
     | MergeNode
     | FilterNode
     | WaitNode
+    | CrewNode
     | WebhookTriggerNode
     | ScheduleTriggerNode
     | CodeNode
@@ -45,6 +47,7 @@ UTILITY_NODES: list[UtilityNode] = [
     MergeNode(),
     FilterNode(),
     WaitNode(),
+    CrewNode(),
     WebhookTriggerNode(),
     ScheduleTriggerNode(),
     CodeNode(),
@@ -54,6 +57,7 @@ UTILITY_NODES: list[UtilityNode] = [
 __all__ = [
     "UTILITY_NODES",
     "CodeNode",
+    "CrewNode",
     "FilterNode",
     "HttpRequestNode",
     "IfNode",

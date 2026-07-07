@@ -1,35 +1,54 @@
-"""§6.3 `PipelineWorkflow` — the normative pseudocode, implemented exactly.
+"""§6.3 `PipelineWorkflow` / §6.4 `CrewWorkflow` — the normative pseudocode,
+implemented exactly.
 
 Workflow code is deterministic: it walks the stored order, branches only on
 `StepResult` fields, sleeps durable timers for Wait nodes, and delegates
-every side effect to the §6.5 activities. Crew-as-node runs as a child
-workflow from P4.9; until then it fails the run explicitly.
+every side effect to the §6.5 activities. Nesting (P4.10) composes the two
+primitives as child workflows sharing the parent run row: a pipeline step can
+be a crew (crew-as-node) and a crew turn can call a pipeline as a tool
+(pipeline-as-tool). A nested child skips terminal bookkeeping — the parent
+owns the run's lifecycle — and a nested budget trip cancels the whole run at
+the boundary.
 """
 
 import contextlib
 from datetime import timedelta
+from typing import Any
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ActivityError, ApplicationError, WorkflowAlreadyStartedError
+from temporalio.exceptions import (
+    ActivityError,
+    ApplicationError,
+    ChildWorkflowError,
+    WorkflowAlreadyStartedError,
+)
 
 with workflow.unsafe.imports_passed_through():
     from tamtree_engine.activities.crew import CrewActivities
     from tamtree_engine.activities.pipeline import PipelineActivities
     from tamtree_engine.models import (
+        MAX_NESTING_DEPTH,
+        CollectPipelineCallInput,
         CrewRunInput,
         CrewSegmentInput,
         FinalizeConversationInput,
         FinalizeRunInput,
         HumanMessage,
         NodeStepInput,
+        PersistCrewNodeOutputInput,
         PersistErrorOutputInput,
+        PipelineCallPlan,
+        PipelineCallResult,
         PlanNode,
+        PreparePipelineCallInput,
         RunInput,
         RunOutput,
+        RunStatus,
         ScheduleFireInput,
         SegmentResult,
         StepResult,
+        WorkflowPlan,
     )
 
 __all__ = ["CrewWorkflow", "PipelineWorkflow", "ScheduleFireWorkflow"]
@@ -124,10 +143,46 @@ class PipelineWorkflow:
                     step_id=node.id, status="succeeded", emitted_ports=["main"]
                 )
                 continue
-            if node.role == "crew":  # crew-as-node child workflow lands P4.9
-                raise ApplicationError(
-                    "crew-as-node is not implemented until P4.9", non_retryable=True
+            if node.role == "crew":  # crew-as-node child workflow (P4.10b)
+                child = await self._run_crew_child(inp, plan, node)
+                if child.status == "cancelled" and child.error == "budget_exceeded":
+                    return await self._finalize_budget_cancel(inp)
+                if child.status == "failed":
+                    if node.on_error == "stop":
+                        await workflow.execute_activity_method(
+                            PipelineActivities.finalize_run,
+                            FinalizeRunInput(
+                                run=inp,
+                                status="failed",
+                                failed_node_id=node.id,
+                                error=child.error,
+                            ),
+                            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                            retry_policy=_HOUSEKEEPING_RETRY,
+                        )
+                        raise ApplicationError(child.error or "crew node failed")
+                    results[node.id] = await workflow.execute_activity_method(
+                        PipelineActivities.persist_error_output,
+                        PersistErrorOutputInput(
+                            run=inp,
+                            node_id=node.id,
+                            port="main" if node.on_error == "continue" else "error",
+                            code="CREW_ERROR",
+                            message=child.error or "crew node failed",
+                        ),
+                        start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                        retry_policy=_HOUSEKEEPING_RETRY,
+                    )
+                    continue
+                results[node.id] = await workflow.execute_activity_method(
+                    PipelineActivities.persist_crew_node_output,
+                    PersistCrewNodeOutputInput(run=inp, node_id=node.id, answer=child.answer or ""),
+                    start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                    retry_policy=_HOUSEKEEPING_RETRY,
                 )
+                if results[node.id].budget_exceeded:
+                    return await self._finalize_budget_cancel(inp)
+                continue
             step_activity = (
                 PipelineActivities.run_agent_step
                 if node.role == "agent"
@@ -172,18 +227,56 @@ class PipelineWorkflow:
                 # P4.9 kill-switch: the step's ledger write tipped the
                 # workspace budget — cancel at this step boundary instead of
                 # dispatching any further activity.
-                return await workflow.execute_activity_method(
-                    PipelineActivities.finalize_run,
-                    FinalizeRunInput(run=inp, status="cancelled", error="budget_exceeded"),
-                    start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
-                    retry_policy=_HOUSEKEEPING_RETRY,
-                )
+                return await self._finalize_budget_cancel(inp)
         return await workflow.execute_activity_method(
             PipelineActivities.finalize_run,
             FinalizeRunInput(run=inp, status="succeeded"),
             start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
             retry_policy=_HOUSEKEEPING_RETRY,
         )
+
+    async def _finalize_budget_cancel(self, inp: RunInput) -> RunOutput:
+        """P4.9/P4.10 kill-switch: cancel the run at a boundary. For a nested
+        pipeline `finalize_run` records nothing (the parent owns the run row)
+        but still returns `cancelled`, so the calling crew propagates up."""
+        return await workflow.execute_activity_method(
+            PipelineActivities.finalize_run,
+            FinalizeRunInput(run=inp, status="cancelled", error="budget_exceeded"),
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+
+    async def _run_crew_child(self, inp: RunInput, plan: WorkflowPlan, node: PlanNode) -> RunOutput:
+        """P4.10b crew-as-node: run the referenced crew as a child workflow
+        that shares this run's row (prefixed steps, synthetic thread). A
+        child failure comes back as a `failed` RunOutput so the node's
+        on_error matrix applies uniformly; the depth guard refuses runaway
+        recursion before spinning a child up."""
+        if inp.step_prefix.count(".") >= MAX_NESTING_DEPTH:
+            return RunOutput(
+                run_id=inp.run_id,
+                status="failed",
+                error=f"max nesting depth {MAX_NESTING_DEPTH} exceeded at crew node {node.id!r}",
+            )
+        prefix = f"{inp.step_prefix}{node.id}."
+        try:
+            return await workflow.execute_child_workflow(
+                CrewWorkflow.run,
+                CrewRunInput(
+                    run_id=inp.run_id,
+                    flow_id=node.crew_flow_id or "",
+                    flow_version=node.crew_flow_version or 0,
+                    workspace_id=inp.workspace_id,
+                    step_prefix=prefix,
+                    # Synthetic thread: a stable, run-scoped conversation id so
+                    # the nested crew's checkpoints never touch a real thread.
+                    conversation_id=f"{inp.run_id}:{prefix}",
+                ),
+                id=f"run-{inp.run_id}-{prefix}",
+                task_queue=node.crew_task_queue or plan.task_queue,
+            )
+        except ChildWorkflowError as error:
+            return RunOutput(run_id=inp.run_id, status="failed", error=str(error.cause or error))
 
 
 @workflow.defn
@@ -226,6 +319,47 @@ class CrewWorkflow:
         )
         return output
 
+    async def _finish(
+        self,
+        inp: CrewRunInput,
+        run: RunInput,
+        status: RunStatus,
+        *,
+        error: str | None = None,
+        answer: str | None = None,
+    ) -> RunOutput:
+        """Terminal path (§6.4). A nested crew-as-node (P4.10b) shares the
+        parent run row and has a synthetic thread, so it records no terminal
+        status or conversation pointer — it returns the outcome (with the
+        final answer) for the parent pipeline to persist as the node output."""
+        if inp.nested:
+            return RunOutput(run_id=inp.run_id, status=status, error=error, answer=answer)
+        output = await self._finalize(
+            FinalizeRunInput(run=run, status=status, error=error), inp.conversation_id
+        )
+        return output.model_copy(update={"answer": answer})
+
+    async def _run_pipeline_child(self, inp: CrewRunInput, plan: PipelineCallPlan) -> RunOutput:
+        """P4.10c pipeline-as-tool: run the referenced pipeline as a child
+        workflow sharing this run's row (prefixed steps). A child failure
+        comes back as `failed` so the tool tells the agent instead of
+        crashing the crew."""
+        try:
+            return await workflow.execute_child_workflow(
+                PipelineWorkflow.run,
+                RunInput(
+                    run_id=inp.run_id,
+                    flow_id=plan.flow_id,
+                    flow_version=plan.flow_version,
+                    workspace_id=inp.workspace_id,
+                    step_prefix=plan.step_prefix,
+                ),
+                id=f"run-{inp.run_id}-{plan.step_prefix}",
+                task_queue=plan.task_queue,
+            )
+        except ChildWorkflowError as error:
+            return RunOutput(run_id=inp.run_id, status="failed", error=str(error.cause or error))
+
     @workflow.run
     async def run(self, inp: CrewRunInput) -> RunOutput:
         # finalize_run takes the plain §6.2 run coordinates.
@@ -234,6 +368,7 @@ class CrewWorkflow:
             flow_id=inp.flow_id,
             flow_version=inp.flow_version,
             workspace_id=inp.workspace_id,
+            step_prefix=inp.step_prefix,
         )
         crew = await workflow.execute_activity_method(
             CrewActivities.load_crew,
@@ -242,6 +377,7 @@ class CrewWorkflow:
             retry_policy=RetryPolicy(maximum_attempts=5),
         )
         turns, resume = inp.start_turns, inp.resume_value  # set on Continue-As-New
+        answer: str | None = None
         while turns < crew.max_iterations:
             try:
                 seg: SegmentResult = await workflow.execute_activity_method(
@@ -261,22 +397,32 @@ class CrewWorkflow:
                     retry_policy=RetryPolicy(maximum_attempts=3),  # safe: checkpoint-resume (§5.1)
                 )
             except ActivityError as error:
-                await self._finalize(
-                    FinalizeRunInput(run=run, status="failed", error=_error_message(error)),
-                    inp.conversation_id,
-                )
+                if not inp.nested:  # nested: let the parent finalize the shared run
+                    await self._finalize(
+                        FinalizeRunInput(run=run, status="failed", error=_error_message(error)),
+                        inp.conversation_id,
+                    )
                 raise
             turns += seg.turns_used
             resume = None
             if seg.budget_exceeded:
                 # P4.9 kill-switch: cancel at the segment boundary — never
                 # start another segment once the workspace budget is spent.
-                return await self._finalize(
-                    FinalizeRunInput(run=run, status="cancelled", error="budget_exceeded"),
-                    inp.conversation_id,
-                )
+                return await self._finish(inp, run, "cancelled", error="budget_exceeded")
             if seg.kind == "final_answer":
+                answer = seg.answer
                 break
+            if seg.kind == "pipeline_call":
+                # P4.10c: the lead agent called `run_pipeline`. Run the child
+                # pipeline (shared run, prefixed steps) and resume the parked
+                # segment with its result — or an error for the agent to react.
+                outcome = await self._pipeline_call_resume(inp, run, seg, turns)
+                if isinstance(outcome, RunOutput):  # nested budget cancel propagated up
+                    return outcome
+                resume = outcome
+                if turns >= _CONTINUE_AS_NEW_TURNS:
+                    workflow.continue_as_new(inp.next_segment(turns, resume))
+                continue
             if seg.kind == "awaiting_human":
                 try:
                     # Parked: zero compute until the signal or the timeout.
@@ -298,6 +444,41 @@ class CrewWorkflow:
             # seg.kind == "turn_budget": loop continues with a fresh segment
             if turns >= _CONTINUE_AS_NEW_TURNS:
                 workflow.continue_as_new(inp.next_segment(turns, resume))
-        return await self._finalize(
-            FinalizeRunInput(run=run, status="succeeded"), inp.conversation_id
+        return await self._finish(inp, run, "succeeded", answer=answer)
+
+    async def _pipeline_call_resume(
+        self, inp: CrewRunInput, run: RunInput, seg: SegmentResult, ordinal: int
+    ) -> "dict[str, Any] | RunOutput":
+        """P4.10c: run one `run_pipeline` call and return the value the parked
+        segment resumes with — `{"output": [...]}` on success, `{"error": …}`
+        when the flow is unpublished, the call fails, or the depth cap is hit.
+        A nested budget cancel returns a `RunOutput` for the caller to
+        propagate up instead of a resume value."""
+        call = seg.pipeline_call or {}
+        if inp.step_prefix.count(".") >= MAX_NESTING_DEPTH:
+            return {"error": f"max nesting depth {MAX_NESTING_DEPTH} exceeded"}
+        plan: PipelineCallPlan = await workflow.execute_activity_method(
+            CrewActivities.prepare_pipeline_call,
+            PreparePipelineCallInput(
+                run=inp,
+                ordinal=ordinal,
+                flow_id=str(call.get("flow_id", "")),
+                input=call.get("input"),
+            ),
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
         )
+        if plan.error is not None:
+            return {"error": plan.error}
+        child = await self._run_pipeline_child(inp, plan)
+        if child.status == "cancelled" and child.error == "budget_exceeded":
+            return await self._finish(inp, run, "cancelled", error="budget_exceeded")
+        if child.status == "failed":
+            return {"error": child.error or "pipeline call failed"}
+        result: PipelineCallResult = await workflow.execute_activity_method(
+            CrewActivities.collect_pipeline_call,
+            CollectPipelineCallInput(run=inp, call=plan),
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+        return {"output": result.output}

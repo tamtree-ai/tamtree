@@ -160,6 +160,9 @@ class StaticFlowProvider:
     async def load(self, workspace_id: str, flow_id: str, flow_version: int) -> FlowDefinition:
         return self._definition
 
+    async def resolve_published(self, workspace_id: str, flow_id: str) -> Any | None:
+        return None  # no nesting in these tests
+
 
 FLOW = FlowDefinition.model_validate(
     {

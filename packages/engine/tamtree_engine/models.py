@@ -11,6 +11,8 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 __all__ = [
+    "MAX_NESTING_DEPTH",
+    "CollectPipelineCallInput",
     "CrewRunInput",
     "CrewSegmentInput",
     "CrewSpec",
@@ -23,9 +25,14 @@ __all__ = [
     "NodeRole",
     "NodeStepInput",
     "OnError",
+    "PersistCrewNodeOutputInput",
     "PersistErrorOutputInput",
+    "PipelineCallPlan",
+    "PipelineCallResult",
     "PlanEdge",
     "PlanNode",
+    "PreparePipelineCallInput",
+    "PublishedFlow",
     "ResumeValue",
     "RunInput",
     "RunOutput",
@@ -43,7 +50,13 @@ __all__ = [
 RunStatus = Literal["succeeded", "failed", "cancelled"]
 OnError = Literal["stop", "continue", "error_output"]
 NodeRole = Literal["standard", "agent", "crew", "wait"]
-SegmentKind = Literal["final_answer", "awaiting_human", "turn_budget"]
+SegmentKind = Literal["final_answer", "awaiting_human", "turn_budget", "pipeline_call"]
+
+# P4.10: nesting levels a run may compose (pipeline → crew → pipeline → …).
+# Each nested child appends one dot-terminated segment to `step_prefix`, so
+# the load activities count dots to refuse runaway recursion (a crew calling
+# a pipeline that embeds the calling crew would otherwise loop forever).
+MAX_NESTING_DEPTH = 3
 HumanKind = Literal["input", "approval"]  # §6.8 payload kinds
 HumanDecision = Literal["approve", "edit", "reject", "respond"]
 # What a segment resumes on (§6.8): a plain reply for `input`, a decision
@@ -72,12 +85,26 @@ class TriggeredRun(BaseModel):
 
 
 class RunInput(BaseModel):
-    """§6.2: a workflow is started with only these four fields."""
+    """§6.2: a workflow is started with only these four fields.
+
+    P4.10 nesting: `step_prefix` is empty for a top-level run. A nested child
+    (crew-as-node, pipeline-as-tool) shares the parent's run row and carries a
+    dot-terminated prefix (`"support."`, `"pipe3."`, composed across levels)
+    that namespaces its step records, output docs, and trigger doc — so child
+    cost lands on the parent run's ledger and keys never collide. Nested
+    workflows skip `finalize_run`/`finalize_conversation`: the parent owns
+    the run row's terminal status.
+    """
 
     run_id: str
     flow_id: str
     flow_version: int
     workspace_id: str
+    step_prefix: str = ""
+
+    @property
+    def nested(self) -> bool:
+        return bool(self.step_prefix)
 
 
 class CrewRunInput(RunInput):
@@ -159,6 +186,10 @@ class SegmentResult(BaseModel):
     prompt: str | None = None
     human_kind: HumanKind | None = None
     pending_tool: dict[str, Any] | None = None
+    # P4.10c pipeline-as-tool: the harness `run_pipeline` interrupt payload
+    # ({"flow_id", "input"}) when kind == "pipeline_call" — the workflow runs
+    # the child `PipelineWorkflow` and resumes the segment with its result.
+    pipeline_call: dict[str, Any] | None = None
     # P4.9 kill-switch: set by `run_crew_segment` after the segment's ledger
     # write; the workflow finalizes `cancelled` instead of looping on.
     budget_exceeded: bool = False
@@ -187,6 +218,9 @@ class RunOutput(BaseModel):
     status: RunStatus
     failed_node_id: str | None = None
     error: str | None = None
+    # P4.10b: a nested crew's final answer — the parent pipeline persists it
+    # as the crew node's "main" output so downstream nodes can read it.
+    answer: str | None = None
 
 
 class NodeStepInput(BaseModel):
@@ -204,6 +238,65 @@ class PersistErrorOutputInput(BaseModel):
     port: Literal["main", "error"]
     code: str
     message: str
+
+
+class PersistCrewNodeOutputInput(BaseModel):
+    """P4.10b: after a crew-as-node child completes, the parent pipeline
+    persists the crew's final answer as the node's "main" output doc — the
+    same shape any node's output takes, so downstream input loading and
+    `$node()` reads stay uniform."""
+
+    run: RunInput
+    node_id: str
+    answer: str
+
+
+class PreparePipelineCallInput(BaseModel):
+    """P4.10c: resolve + stage one `run_pipeline` tool call. `ordinal` is the
+    crew workflow's turn count at the call — deterministic and strictly
+    increasing, so it keys the child's step prefix and workflow id."""
+
+    run: CrewRunInput
+    ordinal: int
+    flow_id: str
+    input: dict[str, Any] | str | None = None
+
+
+class PipelineCallPlan(BaseModel):
+    """What `prepare_pipeline_call` hands back: the pinned child coordinates
+    plus the composed step prefix the child's writes are namespaced under.
+    `error` is set (and the child is not run) when the referenced flow has no
+    published version — the crew resumes the segment with the error so the
+    lead agent can react instead of failing the whole run."""
+
+    flow_id: str
+    flow_version: int = 0
+    task_queue: str = ""
+    step_prefix: str = ""
+    error: str | None = None
+
+
+class CollectPipelineCallInput(BaseModel):
+    run: CrewRunInput
+    call: PipelineCallPlan
+
+
+class PipelineCallResult(BaseModel):
+    """What the segment resumes with: the "main" item payloads of the last
+    child node that emitted output (`output_ref` names the doc). A pipeline
+    result is a small structured value, so it rides history directly — the
+    lead agent's `run_pipeline` tool returns it to the model."""
+
+    output_ref: str | None = None
+    output: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class PublishedFlow(BaseModel):
+    """`FlowProvider.resolve_published` result (P4.10): the currently
+    published version and the queue the flow routes to (§6.11)."""
+
+    version: int
+    task_queue: str
 
 
 class EmitOutputInput(BaseModel):
@@ -275,6 +368,12 @@ class PlanNode(BaseModel):
     retry_on_fail: bool = False
     max_retries: int = 3
     on_error: OnError = "stop"
+    # P4.10b crew-as-node: the referenced crew flow, pinned to its published
+    # version (and its §6.11 queue) by `load_execution_plan` — the workflow
+    # starts the child `CrewWorkflow` from these without further I/O.
+    crew_flow_id: str | None = None
+    crew_flow_version: int | None = None
+    crew_task_queue: str | None = None
 
 
 class PlanEdge(BaseModel):

@@ -13,6 +13,7 @@ from typing import Any, ClassVar
 from tamtree_sdk import ExecutionContext, Item, NodeManifest
 
 __all__ = [
+    "CrewNode",
     "FilterNode",
     "IfNode",
     "ManualTriggerNode",
@@ -285,3 +286,32 @@ class WaitNode:
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         return {"main": ctx.input_items()}
+
+
+class CrewNode:
+    """Registered as `tamtree.crew` — the reserved type the engine runs as a
+    child `CrewWorkflow` (crew-as-node, §6.3/P4.10b), not as an activity. It
+    references a published crew flow by id; the workflow pins that flow's
+    version and routes the child to `tq-crew`. The crew's final answer lands
+    as this node's "main" output. `execute()` never runs (the workflow
+    intercepts the "crew" role before dispatching an activity), but mirrors
+    the WaitNode pattern of failing loudly if it somehow does."""
+
+    name: ClassVar[str] = "tamtree.crew"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.crew",
+        display_name="Crew",
+        description="Runs a crew as one pipeline step; its answer becomes this step's output.",
+        params=[
+            {
+                "name": "crew_flow_id",
+                "label": "Crew",
+                "type": "string",
+                "required": True,
+                "description": "The published crew flow to run at this step.",
+            }
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        raise AssertionError("crew nodes run as child workflows, not activities")

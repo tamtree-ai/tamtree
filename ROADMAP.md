@@ -133,12 +133,13 @@
 - [x] P4.9 Cost + budgets: token/cost per step → `usage_ledger`; budgets + kill-switch (new runs → 402 `budget_exceeded`, in-flight cancelled at next step/segment boundary) *(product repo `4da3e30`)*
   - Build: migration `0010` partitioned append-only `usage_ledger` + per-workspace `budgets`; `report_usage`/`step_cost_usd` on pipeline + crew step paths; ledger insert + `finalize_run` rollup to `runs.total_cost_usd`; real `UsageEvent`/`RunCompleteEvent` values; `RunStore.budget_exceeded` at step/segment boundaries; `check_budget` 402 on `run_flow`, conversation start, webhook; schedule fires skip when over budget; `/api/budgets` + `/api/usage/summary`
   - Accept: `test_cost_budget.py` (6) — priced steps, rollup, pipeline/crew kill-switch cancel; `test_budgets_api.py` (7) — budget CRUD + usage summary rollup
-- [ ] P4.10 Nesting + budgets UI *(Batch A done — uncommitted WIP; Batch B not started — see HANDOVER.md)*
+- [x] P4.10 Nesting + budgets UI *(Batch A + Batch B done — gates green; see 2026-07-07 twelfth-session note)*
   - [x] **P4.10a Budgets UI + 402 surface** — `BudgetsPage`, `lib/budgets.ts`, `/budgets` route + nav, plain-language 402 in run-trigger UI; SEC-H1 audit on kill-switch cancel (`budget.kill_switch`)
     - Accept: vitest +13 (116 total); `test_budget_402.py` (4); gates green (611 pytest / 116 vitest)
-  - [ ] **P4.10b Crew-as-node** — child `CrewWorkflow` on `TQ_CREW`, shared parent `run_id`, skip nested finalize
-  - [ ] **P4.10c Pipeline-as-tool** — `pipeline_call` park kind, harness `run_pipeline`, child `PipelineWorkflow` + resume; cost rollup to parent
-    - Accept (P4.10b+c): time-skipping nested rollup + pipeline-as-tool round-trip + nested budget-cancel
+  - [x] **P4.10b Crew-as-node** — `tamtree.crew` node (`crew_flow_id` → published version pinned by `load_execution_plan` via `FlowProvider.resolve_published`); `PipelineWorkflow` runs child `CrewWorkflow` on `TQ_CREW` sharing the parent `run_id`; nested steps namespaced by `RunInput.step_prefix`; synthetic thread id; nested skips `finalize_run`/`finalize_conversation`; crew answer persisted as node output (`persist_crew_node_output`); on_error matrix + depth cap (`MAX_NESTING_DEPTH=3`)
+  - [x] **P4.10c Pipeline-as-tool** — harness `run_pipeline` interrupt tool → `SegmentResult.kind="pipeline_call"`; `CrewWorkflow` stages+runs child `PipelineWorkflow` (`prepare_pipeline_call`/`collect_pipeline_call`), resumes the segment with the child output; child cost rolls up to the parent ledger; unpublished-flow/failed-call resume with an error the agent can react to
+    - Accept (P4.10b+c): `test_nesting.py` (4) — crew-as-node rollup + downstream read, crew-as-node budget cancel, pipeline-as-tool round-trip + rollup, pipeline-as-tool budget cancel; `test_harness.py` +1 (`run_pipeline` interrupt/resume); gates green (616 pytest / 116 vitest)
+    - Deferred: a *seed* crew-as-node example (Support Assistant embedded in a pipeline) needs the seed to publish the crew and resolve `crew_flow_id` post-insert — the dev seed installs unpublished drafts with generated ids, so a hardcoded example can't resolve at runtime. Capability + tests land here; the wired demo waits on seed publish/resolve (P9-era seed work).
 - [ ] P4.11 P4 exit verified (full FakeModel CI suite; nightly live smoke on one API model + Ollama configured)
 
 ## P5 — Connectors & MCP (WS2)
@@ -248,6 +249,23 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-07 (twelfth session) — P4.10 Batch B complete; P4.10 ticked.**
+Crew-as-node (P4.10b) and pipeline-as-tool (P4.10c) implemented end-to-end
+and tested. Nesting shares the parent `run_id`; `RunInput.step_prefix`
+namespaces every nested step record and object-store key so child cost rolls
+onto the parent ledger without id collisions. Crew-as-node: `tamtree.crew`
+node pins its referenced crew's published version (`FlowProvider.resolve_published`),
+`PipelineWorkflow` runs a child `CrewWorkflow` (synthetic thread, skipped
+finalize), the crew answer becomes the node output; on_error matrix + depth
+cap. Pipeline-as-tool: harness `run_pipeline` interrupt → `pipeline_call`
+segment kind; `CrewWorkflow` stages/runs a child `PipelineWorkflow` and
+resumes the segment with its output. Nested budget trip cancels the whole run
+at the boundary (one SEC-H1 audit at the top level). New: `test_nesting.py`
+(4), `test_harness.py` +1. Gates green: **616 pytest / 116 vitest**, ruff /
+mypy / import-linter clean. **Deferred:** a wired seed crew-as-node demo (needs
+seed to publish the crew + resolve `crew_flow_id`). Next: **P4.11** P4 exit
+verify (+ standing Step-0 end-to-end verification).
 
 **2026-07-07 (eleventh session) — P4.10 Batch A complete.** Budgets UI,
 402 integration tests, kill-switch audit event. Gates green (611 pytest /

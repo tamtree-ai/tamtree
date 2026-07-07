@@ -132,6 +132,9 @@ class StaticFlowProvider:
     async def load(self, workspace_id: str, flow_id: str, flow_version: int) -> FlowDefinition:
         return FLOW
 
+    async def resolve_published(self, workspace_id: str, flow_id: str) -> Any | None:
+        return None  # no nesting in these tests
+
 
 @pytest.fixture(scope="module")
 async def env() -> AsyncIterator[WorkflowEnvironment]:

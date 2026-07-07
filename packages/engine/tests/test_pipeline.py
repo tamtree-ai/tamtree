@@ -123,6 +123,14 @@ class StaticFlowProvider:
     async def load(self, workspace_id: str, flow_id: str, flow_version: int) -> FlowDefinition:
         return self.flows[(flow_id, flow_version)]
 
+    async def resolve_published(self, workspace_id: str, flow_id: str) -> Any | None:
+        versions = [v for (fid, v) in self.flows if fid == flow_id]
+        if not versions:
+            return None
+        from tamtree_engine import PublishedFlow
+
+        return PublishedFlow(version=max(versions), task_queue="tq-default")
+
 
 class SpyDeliverer:
     def __init__(self) -> None:
@@ -358,9 +366,11 @@ async def test_large_payload_flows_through_refs_not_history(client: Client) -> N
     assert len(item.json_["blob"]) == BLOB_BYTES
 
 
-async def test_crew_as_node_fails_explicitly_until_p4(client: Client) -> None:
+async def test_crew_node_without_flow_ref_fails_at_plan(client: Client) -> None:
+    """A crew-as-node must name the crew flow to run (P4.10b); the happy path
+    and cost rollup live in test_nesting.py, which wires a real crew child."""
     flow = _flow(
-        nodes=[{"id": "crew", "type": "tamtree.crew"}],
+        nodes=[{"id": "crew", "type": "tamtree.crew"}],  # no crew_flow_id param
         connections=[],
         order=["crew"],
     )
@@ -373,7 +383,9 @@ async def test_crew_as_node_fails_explicitly_until_p4(client: Client) -> None:
                 id="wf-run-crew",
                 task_queue=TQ_DEFAULT,
             )
-    assert "P4.9" in str(excinfo.value.cause)
+    # ApplicationError ("... has no crew_flow_id param") under the ActivityError.
+    activity_error = excinfo.value.cause
+    assert "crew_flow_id" in str(getattr(activity_error, "cause", activity_error))
 
 
 async def test_emit_output_delivers_via_seam_with_idempotency_key() -> None:

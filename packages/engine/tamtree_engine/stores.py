@@ -21,7 +21,7 @@ from tamtree_engine.lifecycle import RunLifecycleStatus
 if TYPE_CHECKING:
     from tamtree_sdk.events import RunEvent, TokenEvent
 
-    from tamtree_engine.models import StepRecord, TriggeredRun, UsageTotals
+    from tamtree_engine.models import PublishedFlow, StepRecord, TriggeredRun, UsageTotals
 
 __all__ = [
     "EventPublisher",
@@ -34,6 +34,7 @@ __all__ = [
     "RunStore",
     "SegmentRunner",
     "draft_definition_key",
+    "nested_trigger_input_key",
     "run_options_key",
     "step_output_key",
     "trigger_input_key",
@@ -70,6 +71,16 @@ def trigger_input_key(workspace_id: str, run_id: str) -> str:
     return f"ws/{workspace_id}/runs/{run_id}/trigger.json"
 
 
+def nested_trigger_input_key(workspace_id: str, run_id: str, step_prefix: str) -> str:
+    """P4.10 pipeline-as-tool: a nested pipeline shares the parent's run row,
+    so its trigger payload cannot use the parent's `trigger.json`. The step
+    prefix (dot-terminated, unique per call) namespaces it. Empty prefix →
+    the plain top-level key, so top-level runs are unaffected."""
+    if not step_prefix:
+        return trigger_input_key(workspace_id, run_id)
+    return f"ws/{workspace_id}/runs/{run_id}/nested/{step_prefix}trigger.json"
+
+
 @runtime_checkable
 class ObjectStore(Protocol):
     async def put_json(self, key: str, value: Any) -> None: ...
@@ -87,6 +98,14 @@ class FlowProvider(Protocol):
     workspace so DB-backed providers read under the RLS tenant context."""
 
     async def load(self, workspace_id: str, flow_id: str, flow_version: int) -> FlowDefinition: ...
+
+    async def resolve_published(self, workspace_id: str, flow_id: str) -> "PublishedFlow | None":
+        """P4.10 nesting: pin a referenced flow to its currently published
+        version and §6.11 queue — the crew-as-node child and the
+        pipeline-as-tool call both compose by reference against the live
+        publish. None when the flow has no published version (the caller
+        fails the step loudly rather than running a stale draft)."""
+        ...
 
 
 @runtime_checkable
@@ -203,6 +222,20 @@ class InMemoryFlowProvider:
             return self.flows[(flow_id, flow_version)]
         except KeyError as error:
             raise LookupError(f"no flow {flow_id!r} version {flow_version}") from error
+
+    async def resolve_published(self, workspace_id: str, flow_id: str) -> "PublishedFlow | None":
+        """The highest registered version stands in for "the published one";
+        its `flow_type` picks the §6.11 queue (crews on `tq-crew`)."""
+        from tamtree_engine.models import PublishedFlow
+        from tamtree_engine.runtime import TQ_CREW, TQ_DEFAULT
+
+        versions = [version for (fid, version) in self.flows if fid == flow_id]
+        if not versions:
+            return None
+        version = max(versions)
+        definition = self.flows[(flow_id, version)]
+        task_queue = TQ_CREW if definition.flow_type == "crew" else TQ_DEFAULT
+        return PublishedFlow(version=version, task_queue=task_queue)
 
 
 class InMemoryObjectStore:

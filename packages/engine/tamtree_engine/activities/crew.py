@@ -7,25 +7,49 @@ validation, the per-workspace heavy-activity cap (MS4), heartbeating, and
 the delegation-trace `run_steps` writes.
 """
 
-from tamtree_sdk import FlowDefinition
+from typing import Any
+
+from tamtree_sdk import FlowDefinition, Item
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from tamtree_engine.models import (
+    CollectPipelineCallInput,
     CrewRunInput,
     CrewSegmentInput,
     CrewSpec,
     FinalizeConversationInput,
+    PipelineCallPlan,
+    PipelineCallResult,
+    PreparePipelineCallInput,
     SegmentResult,
     StepRecord,
 )
 from tamtree_engine.runtime import RuntimeContext
-from tamtree_engine.stores import SegmentRunner, draft_definition_key
+from tamtree_engine.stores import (
+    SegmentRunner,
+    draft_definition_key,
+    nested_trigger_input_key,
+    step_output_key,
+)
 
 __all__ = ["CrewActivities", "WorkspaceHeavyLimiter"]
 
 # Manifest kind that marks the crew's Agent root node (WS5 cluster pattern).
 _AI_ROOT_KIND = "ai_root"
+
+
+def _trigger_item(value: dict[str, Any] | str | None) -> dict[str, Any]:
+    """Wrap a `run_pipeline` tool argument as the child pipeline's trigger
+    Item (§6.5 trigger-input shape). A dict becomes the item payload; a
+    string is carried under `text`; None is an empty payload."""
+    if isinstance(value, dict):
+        payload: dict[str, Any] = value
+    elif isinstance(value, str):
+        payload = {"text": value}
+    else:
+        payload = {}
+    return Item.model_validate({"json": payload}).model_dump(mode="json", by_alias=True)
 
 
 class WorkspaceHeavyLimiter:
@@ -117,7 +141,9 @@ class CrewActivities:
             )
             if root.params.get(key) not in (None, "")
         }
-        if self._ctx.runs is not None:  # queued -> running; a retry is a no-op
+        # A nested crew-as-node (P4.10b) shares the parent run row, already
+        # `running` — the parent owns its lifecycle, so skip the transition.
+        if not run.nested and self._ctx.runs is not None:  # queued -> running; retry no-op
             await self._ctx.runs.transition_run(run.workspace_id, run.run_id, "running")
         return CrewSpec.model_validate(knobs)
 
@@ -136,7 +162,15 @@ class CrewActivities:
             self._limiter.release(workspace_id)
         for raw in result.pop("steps", []) or []:
             if self._ctx.runs is not None:
-                await self._ctx.runs.record_step(StepRecord.model_validate(raw))
+                record = StepRecord.model_validate(raw)
+                if inp.run.step_prefix:
+                    # Nested crew-as-node: namespace the delegation/usage steps
+                    # so they land on the parent run's ledger without colliding
+                    # with the parent's own step ids (P4.10b).
+                    record = record.model_copy(
+                        update={"node_id": inp.run.step_prefix + record.node_id}
+                    )
+                await self._ctx.runs.record_step(record)
         segment = SegmentResult.model_validate(result)
         if self._ctx.runs is not None and await self._ctx.runs.budget_exceeded(workspace_id):
             # P4.9 kill-switch: the segment's usage step just ledgered — the
@@ -155,3 +189,53 @@ class CrewActivities:
         await self._ctx.runs.clear_conversation(
             inp.workspace_id, inp.conversation_id, workflow_id=inp.workflow_id
         )
+
+    # -- P4.10c pipeline-as-tool ------------------------------------------
+
+    @activity.defn
+    async def prepare_pipeline_call(self, inp: PreparePipelineCallInput) -> PipelineCallPlan:
+        """Resolve + stage one `run_pipeline` tool call (§6.4). Pin the
+        referenced pipeline flow to its published version and queue, compose
+        the child's step prefix from the crew's turn ordinal (deterministic,
+        strictly increasing → unique per call), and stage the tool arguments
+        as the child's trigger input. An unpublished flow returns an `error`
+        the crew hands back to the agent — never a failed run."""
+        if self._ctx.flows is None:
+            raise ApplicationError("worker booted without a flow provider", non_retryable=True)
+        published = await self._ctx.flows.resolve_published(inp.run.workspace_id, inp.flow_id)
+        if published is None:
+            return PipelineCallPlan(
+                flow_id=inp.flow_id,
+                error=f"no published pipeline flow {inp.flow_id!r} to call",
+            )
+        step_prefix = f"{inp.run.step_prefix}pipe{inp.ordinal}."
+        if self._ctx.object_store is not None:
+            await self._ctx.object_store.put_json(
+                nested_trigger_input_key(inp.run.workspace_id, inp.run.run_id, step_prefix),
+                {"main": [_trigger_item(inp.input)]},
+            )
+        return PipelineCallPlan(
+            flow_id=inp.flow_id,
+            flow_version=published.version,
+            task_queue=published.task_queue,
+            step_prefix=step_prefix,
+        )
+
+    @activity.defn
+    async def collect_pipeline_call(self, inp: CollectPipelineCallInput) -> PipelineCallResult:
+        """Read the child pipeline's result for the resuming segment: the
+        "main" items of the last node (in stored order) that produced an
+        output doc under the call's prefix — empty when nothing was emitted."""
+        if self._ctx.object_store is None or self._ctx.flows is None:
+            return PipelineCallResult()
+        definition = await self._ctx.flows.load(
+            inp.run.workspace_id, inp.call.flow_id, inp.call.flow_version
+        )
+        for node_id in reversed(definition.nodes_in_order):
+            key = step_output_key(
+                inp.run.workspace_id, inp.run.run_id, inp.call.step_prefix + node_id
+            )
+            doc = await self._ctx.object_store.get_json(key)
+            if isinstance(doc, dict) and doc.get("main"):
+                return PipelineCallResult(output_ref=key, output=list(doc["main"]))
+        return PipelineCallResult()

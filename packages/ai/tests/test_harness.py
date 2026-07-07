@@ -379,6 +379,44 @@ async def test_request_human_input_interrupts_and_resumes() -> None:
     assert tool_replies and "eu-west" in str(tool_replies[-1].content)
 
 
+async def test_run_pipeline_interrupts_and_resumes_with_result() -> None:
+    """P4.10c: the lead's `run_pipeline` call parks the segment as a
+    `pipeline_call`; the workflow's child-pipeline result comes back as the
+    tool's return value on resume."""
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "run_pipeline",
+                        "args": {"flow_id": "flow-etl", "input": {"q": "orders"}},
+                        "id": "call-pipe",
+                    }
+                ],
+            ),
+            AIMessage(content="The pipeline returned 3 rows."),
+        ]
+    )
+    runner, _ = _runner(model, crew_flow())
+    first = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert first["kind"] == "pipeline_call"
+    assert first["pipeline_call"] == {"flow_id": "flow-etl", "input": {"q": "orders"}}
+    assert len(model.calls) == 1
+
+    resume = {"output": [{"json": {"rows": 3}, "binary": None}]}
+    second = await runner.run_segment(_segment(resume_value=resume), heartbeat=_noop_heartbeat)
+    assert second["kind"] == "final_answer"
+    # The pipeline result reached the model as the run_pipeline tool's output.
+    tool_replies = [
+        message
+        for call in model.calls
+        for message in call
+        if isinstance(message, ToolMessage) and message.tool_call_id == "call-pipe"
+    ]
+    assert tool_replies and "rows" in str(tool_replies[-1].content)
+
+
 async def test_member_delegation_records_trace() -> None:
     model = FakeModel(
         responses=[

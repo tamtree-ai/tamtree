@@ -60,6 +60,7 @@ __all__ = [
     "MemberConfig",
     "crew_config_from_flow",
     "request_human_input",
+    "run_pipeline",
     "runtime_tool",
 ]
 
@@ -184,6 +185,25 @@ def _human_input_tool() -> BaseTool:
         func=request_human_input,
         name="request_human_input",
         description=request_human_input.__doc__ or "",
+    )
+
+
+def run_pipeline(flow_id: str, input: dict[str, Any] | None = None) -> str:
+    """Run a saved pipeline flow as a tool and return its result (P4.10c
+    pipeline-as-tool). Hand a deterministic sub-procedure — an ETL, a lookup,
+    a fixed transform — to a pipeline instead of doing it step by step
+    yourself. `flow_id` is the pipeline to run; `input` is passed to its
+    trigger. The engine runs the pipeline as a child of this run and resumes
+    you with its output."""
+    result = interrupt({"kind": "pipeline_call", "flow_id": flow_id, "input": input})
+    return json.dumps(result)
+
+
+def _run_pipeline_tool() -> BaseTool:
+    return StructuredTool.from_function(
+        func=run_pipeline,
+        name="run_pipeline",
+        description=run_pipeline.__doc__ or "",
     )
 
 
@@ -331,7 +351,10 @@ class CrewSegmentRunner:
         return self._model_factory(profile)
 
     def _tools(self, config: CrewConfig, run: _SegmentRun, clock: _TurnClock) -> list[BaseTool]:
-        tools: list[BaseTool] = [_human_input_tool()]
+        # Every crew can ask a human (§6.8) and delegate a deterministic
+        # sub-procedure to a pipeline (P4.10c); both park the segment via an
+        # interrupt the workflow drives.
+        tools: list[BaseTool] = [_human_input_tool(), _run_pipeline_tool()]
         for spec in config.tools:
             if self._tool_runtime is None:
                 raise ValueError("crew has tools attached but no ToolRuntime is wired")
@@ -445,6 +468,16 @@ class CrewSegmentRunner:
         return None
 
     @staticmethod
+    def _pipeline_call_view(pending: Any) -> dict[str, Any] | None:
+        """The `run_pipeline` interrupt payload ({"flow_id", "input"}) when
+        the pending interrupt is a pipeline-as-tool call (P4.10c) — None for
+        every other interrupt kind."""
+        value = getattr(pending, "value", None)
+        if isinstance(value, dict) and value.get("kind") == "pipeline_call":
+            return {"flow_id": value.get("flow_id"), "input": value.get("input")}
+        return None
+
+    @staticmethod
     def _interrupt_view(pending: Any) -> tuple[str, str, dict[str, Any] | None]:
         """(human_kind, prompt, pending_tool) for a pending interrupt
         (§6.8): the HiL middleware's HITLRequest is an `approval`; the
@@ -462,11 +495,14 @@ class CrewSegmentRunner:
     @classmethod
     def _resume_command(cls, pending: Any, value: str | dict[str, Any] | None) -> Command[Any]:
         """Map the seam's resume value onto what the interrupt expects
-        (§6.8). `input` interrupts take the reply text. `approval` gates
-        take a HITLResponse decision list — one decision applied to every
-        gated call of the turn; anything that is not an explicit decision
-        (plain text, a timeout default) REJECTS: the gate never
+        (§6.8). A pipeline-as-tool call resumes with the child's result dict
+        verbatim (P4.10c). `input` interrupts take the reply text. `approval`
+        gates take a HITLResponse decision list — one decision applied to
+        every gated call of the turn; anything that is not an explicit
+        decision (plain text, a timeout default) REJECTS: the gate never
         auto-approves (SEC-F3)."""
+        if cls._pipeline_call_view(pending) is not None:
+            return Command(resume=value if value is not None else {})
         kind, _, tool = cls._interrupt_view(pending)
         if kind != "approval":
             if isinstance(value, dict):
@@ -552,12 +588,13 @@ class CrewSegmentRunner:
             nonlocal pending_interrupt
             state_now = await graph.aget_state(thread_cfg)
             pending = self._pending_interrupt(state_now)
-            if pending is not None:
-                pending_interrupt = self._interrupt_view(pending)
-                human_kind, prompt, pending_tool = pending_interrupt
-                await emitter.on_awaiting_human(
-                    kind=human_kind, prompt=prompt, payload=pending_tool
-                )
+            if pending is None or self._pipeline_call_view(pending) is not None:
+                # A pipeline-as-tool call is not a human wait — no
+                # awaiting_human event; the workflow drives it (P4.10c).
+                return
+            pending_interrupt = self._interrupt_view(pending)
+            human_kind, prompt, pending_tool = pending_interrupt
+            await emitter.on_awaiting_human(kind=human_kind, prompt=prompt, payload=pending_tool)
 
         stream = graph.astream(input_, config=thread_cfg, stream_mode="updates")
         token_token = set_token_sink(emitter.on_token_delta)
@@ -597,7 +634,12 @@ class CrewSegmentRunner:
         state = await graph.aget_state(thread_cfg)
         pending = self._pending_interrupt(state)
         result: dict[str, Any] = {"turns_used": turns_used}
-        if pending is not None or interrupted:
+        pipeline_call = self._pipeline_call_view(pending) if pending is not None else None
+        if pipeline_call is not None:
+            # P4.10c: parked on a `run_pipeline` call — the workflow runs the
+            # child pipeline and resumes this segment with its result.
+            result |= {"kind": "pipeline_call", "pipeline_call": pipeline_call}
+        elif pending is not None or interrupted:
             if pending_interrupt is not None:
                 human_kind, prompt, pending_tool = pending_interrupt
             elif pending is not None:

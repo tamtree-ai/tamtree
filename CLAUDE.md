@@ -24,6 +24,8 @@ pnpm lint && pnpm typecheck && pnpm test && pnpm build   # when JS is touched
 - Message format: `type(scope): Px.y summary` (see ROADMAP executor protocol).
 - **Do not add `Co-Authored-By`, `Generated with`, or any other AI-attribution
   trailers to commit messages or PR bodies.**
+- **Do not commit or push as "Cursor Agent"** (or any other AI git identity) —
+  never change git config; commits and pushes use the user's normal identity.
 
 ## Checkpoint protocol (do not skip)
 

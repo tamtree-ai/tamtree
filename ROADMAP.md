@@ -118,7 +118,7 @@
 - [x] P4.1 Model layer: `model_profiles` + `model_pricing` (seeded) + LiteLLM Router built from DB; models UI (add key/local endpoint, test connection); thin wrapper `packages/ai/providers.py` incl. the `BaseChatModel` adapter over the Router (§5.1 — the harness's only model entry point) *(deferred server tests for /api/models + crypto landed 2026-07-07 later session — see session note)*
   - Accept: FakeModel fixture (§13) lands here (drop-in behind the adapter); pricing math tokens→USD unit tests
 - [x] P4.2 AI nodes: LLM Chat (streaming `TokenEvent`s), Embed, Classify/Extract (JSON-schema structured output, schema-validation retry ×1) *(built + component gates green; live dev-stack verify + design shots postponed per user instruction — see 2026-07-07 P4.2 session note)*
-- [ ] P4.3 `CrewWorkflow` + `run_crew_segment` → §6.4 + §5.1 adoption matrix (implement pseudocode **exactly**)
+- [x] P4.3 `CrewWorkflow` + `run_crew_segment` → §6.4 + §5.1 adoption matrix (implement pseudocode **exactly**) *(built + component gates green; live dev-stack verify still postponed per user instruction — see 2026-07-07 P4.3 session note)*
   - Build: deepagents harness composed in `packages/ai/harness.py` per §5.1 — todo-list middleware, filesystem middleware over a custom `ObjectStoreBackend`, summarization middleware (ContextBudgeter config), subagent middleware with crew members as **named** subagents (= `delegate_to_agent`), HiL middleware; tools via `ToolRuntime` shims with keys `run_id:turn:tool_call_id`; `PostgresSaver` `thread_id=conversation_id`; segment returns on final answer / interrupt / turn budget (`segment_max_turns` default 10)
   - Accept: FakeModel call-count test proves a retried segment resumes from the last checkpoint and does **not** re-invoke completed LLM calls; Continue-As-New at 40 turns (time-skipping); member delegation trace recorded in `run_steps`; import-linter proves nothing outside `packages/ai` imports `deepagents`/`langchain`
 - [ ] P4.4 Conversation routing → §6.9 (implement algorithm **exactly**)
@@ -240,6 +240,65 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-07 (fourth session) — P4.3 crew harness landed; e2e verify still
+postponed.** Two commits (`4c4ed2a`, `4ec8995`): ① **Engine**:
+`CrewWorkflow` implements the §6.4 pseudocode exactly (load_crew → segment
+loop with `turn_budget=min(segment_max_turns, max_iterations - turns)`,
+`human_input` signal + parked `wait_condition` with `timeout_default` on
+timeout, Continue-As-New at the fixed 40-turn threshold carrying
+`(start_turns, resume)` via `CrewRunInput.next_segment`, finalize_run
+terminal bookkeeping incl. failed-finalize on segment ActivityError —
+a deliberate addition to the pseudocode so runs never stick in `running`).
+`CrewActivities.load_crew` reads loop knobs (`max_iterations`,
+`segment_max_turns`, `human_input_timeout_s`, `timeout_default`) from the
+crew flow's Agent-root (`kind: ai_root`) node params with the same
+draft-snapshot rule as pipelines; `run_crew_segment` delegates to the new
+`RuntimeContext.crew` **SegmentRunner** seam (dict in/out — deepagents
+stays inside packages/ai, rule 3), records the returned delegation trace
+into `run_steps`, and enforces MS4 via `WorkspaceHeavyLimiter` (fail-fast
+retryable `WorkspaceBusyError`). `TQ_CREW` added to the queue set.
+8 engine tests (time-skipping): final answer, budget rollover, signal
+resume, park-timeout default, CAN-at-40 observed via the follow-on run's
+`start_turns=40`, delegation-trace persistence, load_crew params, limiter.
+② **AI**: `harness.py` composes the §5.1 stack in one seam —
+`create_agent` + TodoListMiddleware, FilesystemMiddleware over the new
+**ObjectStoreBackend** (in-memory FileData dict persisted per superstep to
+`ws/{ws}/runs/{run}/crew-fs.json`), SubAgentMiddleware with members as
+named subagents (unknown member → structured tool error; GP subagents
+per-crew opt-in via `allow_general_subagents`), deepagents summarization,
+PatchToolCallsMiddleware, HiL middleware over side-effecting tools, and a
+`request_human_input` interrupt tool; ToolRuntime shims key
+`{run_id}:{turn}:{tool_call_id}`. `CrewSegmentRunner` runs one segment:
+`Command(resume)` against a pending interrupt / trigger-doc initial
+message / None-input rollover; breaks the update stream at the budget
+(explicit `aclose()` — breaking without it leaves a dangling pipeline op
+on the saver connection); returns kind + turns_used + prompt/answer +
+StepRecord-shaped `steps`. `checkpointer.py` = §10.3 `TenantCheckpointer`
+verbatim (+ `setup`/`prune` SQL, `adelete_thread` erase). `worker.py`
+`LazyCrewSegmentRunner`: the server wires `RuntimeContext.crew` via
+**importlib** (static import would drag langchain into tamtree_server) and
+langchain/langgraph load only on the first crew segment. **Deps (§5
+policy): deepagents 0.6.12, langgraph 1.2.8, langgraph-checkpoint 4.1.1,
+langgraph-checkpoint-postgres 3.1.0, langchain 1.3.11, psycopg[binary]
+3.3.4** (uv.lock pins; psycopg is BSD-3 — the LGPL concern is libpq
+dynamic linking only, same posture as the asyncpg note). 12 ai tests:
+FakeModel call-count checkpoint-resume with fault injection (the accept
+line: attempt count 3, completed call never re-invoked), budget-rollover
+call counts, interrupt/resume with the human reply reaching the model,
+delegation trace, unknown-member error, scratch-fs persistence, §17.6
+idempotency-key shim, and TenantCheckpointer on real Postgres (threads
+schema, cross-workspace thread isolation from a shared conversation_id,
+GDPR erase, prune-keeps-resumable). **Deviations/notes:** crew config
+(instructions/model_profile/members/tools) rides the Agent-root node
+params until the WS3 `agents` tables land (P4.7/P4.8); the dedicated
+`tamtree_threads` role + grants migration is deferred to the P4 exit
+(dev creates `threads` schema at ai-worker boot); §17.4 event streaming
+from the harness is P4.6's event adapter; the §6.4.1 chaos suite
+(`tests/chaos/`) remains its own deliverable. **Still postponed (user
+instruction):** full `make gates` (frontend), `make kernel-smoke`, live
+dev-stack crew run + models-page design shots, CI check for
+`f2777f6..4ec8995`.
 
 **2026-07-07 (third session) — P4.1 deferred tests + P4.2 AI nodes landed;
 e2e verify postponed.** Three commits (`c4fdbe2`, `b157765`, `d0189f1`):

@@ -42,9 +42,7 @@ Temporal DBs (`temporal`, `temporal_visibility`) were **not** snapshotted — in
 cd ~/sites/tamtree
 rm -rf .tamtree/objects
 mkdir -p .tamtree
-tar -xzf snapshots/pre-p5/objects.tgz -C .tamtree
-# if tarball root is objects/:
-# tar -xzf snapshots/pre-p5/objects.tgz -C .tamtree
+tar -xzf snapshots/pre-p5/objects.tgz -C .
 ```
 
 ## Full rollback (code + data)

@@ -27,6 +27,16 @@ export class ApiError extends Error {
   }
 }
 
+/** Plain-language copy when P4.9 rejects a new run at the budget gate. */
+export const BUDGET_EXCEEDED_MESSAGE = 'Monthly budget reached';
+
+export function runTriggerErrorMessage(cause: unknown): string {
+  if (cause instanceof ApiError && cause.code === 'budget_exceeded') {
+    return BUDGET_EXCEEDED_MESSAGE;
+  }
+  return cause instanceof Error ? cause.message : 'Something went wrong.';
+}
+
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 export async function api<T>(

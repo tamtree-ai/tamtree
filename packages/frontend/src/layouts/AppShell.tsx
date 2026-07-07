@@ -24,6 +24,7 @@ import {
   Sparkles,
   Sun,
   Theater,
+  Wallet,
   Wrench,
 } from 'lucide-react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
@@ -104,6 +105,7 @@ function initialsOf(name: string, email: string): string {
 
 function crumbFor(pathname: string): string {
   if (pathname.startsWith('/settings')) return 'Settings';
+  if (pathname.startsWith('/budgets')) return 'Budgets';
   for (const group of NAV_GROUPS) {
     for (const item of group.items) {
       if (pathname === item.to || pathname.startsWith(`${item.to}/`)) return item.label;
@@ -175,6 +177,7 @@ export function AppShell() {
           ))}
         </nav>
         <div className="mt-auto border-t border-hairline pt-3.5">
+          <SidebarLink item={{ to: '/budgets', label: 'Budgets', icon: Wallet }} />
           <SidebarLink item={{ to: '/settings', label: 'Settings', icon: Settings }} />
           <div className="flex items-center gap-2.5 px-2.5 pt-2.5">
             <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-brand text-[12.5px] font-bold text-white">

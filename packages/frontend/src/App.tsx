@@ -1,7 +1,7 @@
 /**
  * WS5 route map: /login /dashboard /flows /flows/{id}/edit /runs /runs/{id}
  * /agents /agents/{id} /tools /models /skills /personas /policies /guardrails
- * /knowledge /evals /settings/* — everything except /login and /register
+ * /knowledge /evals /budgets /settings/* — everything except /login and /register
  * sits behind the session gate inside the studio shell.
  */
 
@@ -9,6 +9,7 @@ import { Navigate, Route, Routes } from 'react-router';
 
 import { AppShell } from './layouts/AppShell';
 import { RequireSession } from './lib/session';
+import { BudgetsPage } from './pages/BudgetsPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { FlowEditorPage } from './pages/FlowEditorPage';
 import { FlowsPage } from './pages/FlowsPage';
@@ -63,6 +64,7 @@ export function App() {
             path="/evals"
             element={<Placeholder title="Evaluations" lands="the trust layer (P7.3)" />}
           />
+          <Route path="/budgets" element={<BudgetsPage />} />
           <Route
             path="/settings/*"
             element={<Placeholder title="Settings" lands="the admin surface (P9.3)" />}

@@ -6,6 +6,7 @@ from typing import Any, ClassVar
 
 import pytest
 from tamtree_engine import (
+    TERMINAL_STATUSES,
     EngineSettings,
     FinalizeRunInput,
     IllegalRunTransition,
@@ -15,7 +16,6 @@ from tamtree_engine import (
     RunInput,
     RuntimeContext,
     StepRecord,
-    TERMINAL_STATUSES,
     TriggeredRun,
     UsageTotals,
     validate_transition,

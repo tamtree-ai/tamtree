@@ -13,7 +13,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 import httpx
-from tamtree_sdk import BinaryRef, FlowDefinition, Item, NodeInstance, NodeManifest
+from tamtree_sdk import AuditEntry, BinaryRef, FlowDefinition, Item, NodeInstance, NodeManifest
 from tamtree_sdk.events import (
     RunCompleteEvent,
     RunFailedEvent,
@@ -172,6 +172,26 @@ class PipelineActivities:
         if self._ctx.runs is None:
             return False
         return await self._ctx.runs.budget_exceeded(workspace_id)
+
+    async def _audit_budget_kill(self, inp: FinalizeRunInput) -> None:
+        """SEC-H1: a budget kill-switch trip is a security-relevant event —
+        record it through the §17.7 audit sink. Workers booted without hooks
+        (bare test registries) skip the entry rather than failing the
+        finalize activity."""
+        try:
+            sink = self._ctx.registry.audit_sink()
+        except KeyError:
+            return
+        await sink.record(
+            AuditEntry(
+                workspace_id=inp.run.workspace_id,
+                principal="system:engine",
+                action="budget.kill_switch",
+                resource_type="run",
+                resource_id=inp.run.run_id,
+                detail={"flow_id": inp.run.flow_id, "flow_version": inp.run.flow_version},
+            )
+        )
 
     async def _price_usage(self, records: list[dict[str, Any]]) -> "_StepUsage":
         """Sum the step's `report_usage` records and price them against the
@@ -545,6 +565,8 @@ class PipelineActivities:
             await self._ctx.runs.transition_run(
                 inp.run.workspace_id, inp.run.run_id, inp.status, error=error
             )
+        if inp.status == "cancelled" and inp.error == "budget_exceeded":
+            await self._audit_budget_kill(inp)
         if inp.status == "failed":
             await self._publish(
                 RunFailedEvent(
@@ -558,9 +580,7 @@ class PipelineActivities:
         else:
             total_cost = 0.0
             if self._ctx.runs is not None:  # §6.5 record_usage: ledger rollup
-                totals = await self._ctx.runs.usage_totals(
-                    inp.run.workspace_id, inp.run.run_id
-                )
+                totals = await self._ctx.runs.usage_totals(inp.run.workspace_id, inp.run.run_id)
                 total_cost = float(totals.total_cost_usd)
             await self._publish(
                 RunCompleteEvent(

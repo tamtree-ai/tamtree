@@ -130,12 +130,15 @@
 - [x] P4.8 Skills (D6) → WS3 *(built + component gates green — see 2026-07-07 seventh-session note; `git` source lands P9.6, full async scan P7.8)*
   - Build: `skills`/`skill_versions` model, SKILL.md format (frontmatter `name`,`description` + body), attach with pinned `skill_version_id`, composition at position ④, Skills UI screen; skills arrive via `SkillSource` implementations (§17.8) — v1 ships `inline` here, `git` lands with P9.6, community sources via `tamtree.skill_sources`; **all sources land in quarantine** (a source cannot bypass it); **interim synchronous scan** (secret patterns + entropy + size) setting `clean|quarantined` — full async scan lands P7.8; quarantined skills cannot attach
   - Accept: composition-order test incl. skills; quarantined-attach rejected with 409; pending state blocks attach
-- [x] P4.9 Cost + budgets: token/cost per step → `usage_ledger`; budgets + kill-switch (new runs → 402 `budget_exceeded`, in-flight cancelled at next step/segment boundary) *(built in product repo WIP, uncommitted — see 2026-07-07 ninth-session note; 13 tests green; gates lint/format + commit still open)*
+- [x] P4.9 Cost + budgets: token/cost per step → `usage_ledger`; budgets + kill-switch (new runs → 402 `budget_exceeded`, in-flight cancelled at next step/segment boundary) *(product repo `4da3e30`)*
   - Build: migration `0010` partitioned append-only `usage_ledger` + per-workspace `budgets`; `report_usage`/`step_cost_usd` on pipeline + crew step paths; ledger insert + `finalize_run` rollup to `runs.total_cost_usd`; real `UsageEvent`/`RunCompleteEvent` values; `RunStore.budget_exceeded` at step/segment boundaries; `check_budget` 402 on `run_flow`, conversation start, webhook; schedule fires skip when over budget; `/api/budgets` + `/api/usage/summary`
   - Accept: `test_cost_budget.py` (6) — priced steps, rollup, pipeline/crew kill-switch cancel; `test_budgets_api.py` (7) — budget CRUD + usage summary rollup
-- [ ] P4.10 Nesting + budgets UI: crew-as-node + pipeline-as-tool as child workflows (cost rolls up to the parent run); remaining budgets surface *(split from P4.9 — see ninth-session note)*
-  - Build: replace crew-as-node stub with `execute_child_workflow(CrewWorkflow…)` sharing parent `run_id` (skip nested `finalize_run`); pipeline-as-tool via segment park `kind=pipeline_call` + harness `run_pipeline` tool + child `PipelineWorkflow`; `BudgetsPage` + `lib/budgets.ts` (month-to-date usage, set/clear budget, 402 in run-trigger UI); server 402 integration tests; optional SEC-H1 audit row on kill-switch trip; `make gates` green + product-repo commit
-  - Accept: time-skipping tests — crew-as-node happy path + cost rollup, pipeline-as-tool round-trip, nested budget-cancel; Support Assistant crew-as-node example runs on `tq-crew`
+- [ ] P4.10 Nesting + budgets UI *(Batch A done — uncommitted WIP; Batch B not started — see HANDOVER.md)*
+  - [x] **P4.10a Budgets UI + 402 surface** — `BudgetsPage`, `lib/budgets.ts`, `/budgets` route + nav, plain-language 402 in run-trigger UI; SEC-H1 audit on kill-switch cancel (`budget.kill_switch`)
+    - Accept: vitest +13 (116 total); `test_budget_402.py` (4); gates green (611 pytest / 116 vitest)
+  - [ ] **P4.10b Crew-as-node** — child `CrewWorkflow` on `TQ_CREW`, shared parent `run_id`, skip nested finalize
+  - [ ] **P4.10c Pipeline-as-tool** — `pipeline_call` park kind, harness `run_pipeline`, child `PipelineWorkflow` + resume; cost rollup to parent
+    - Accept (P4.10b+c): time-skipping nested rollup + pipeline-as-tool round-trip + nested budget-cancel
 - [ ] P4.11 P4 exit verified (full FakeModel CI suite; nightly live smoke on one API model + Ollama configured)
 
 ## P5 — Connectors & MCP (WS2)
@@ -246,14 +249,13 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 
 ## Session notes
 
+**2026-07-07 (eleventh session) — P4.10 Batch A complete.** Budgets UI,
+402 integration tests, kill-switch audit event. Gates green (611 pytest /
+116 vitest). ~19 uncommitted paths on top of `4da3e30`. Batch B (crew-as-node,
+pipeline-as-tool) not started — resume with Fable. User to commit Batch A WIP.
+
 **2026-07-07 (ninth session, roadmap split) — P4.9 ticked for cost/budgets
-backend; nesting + budgets UI → P4.10; old P4.10 exit verify → P4.11.** Product
-repo `~/sites/tamtree` has ~27 paths of uncommitted WIP: migration `0010`,
-engine cost capture + kill-switch, budgets API, SDK/AI pricing plumbing — 13
-tests green (`test_cost_budget.py` 6, `test_budgets_api.py` 7). `make gates`
-still red on ruff lint/format only; no frontend, no nesting, no product-repo
-commit. Next: P4.10 lint/format → gates → `BudgetsPage` + 402 tests →
-crew-as-node + pipeline-as-tool (Fable-led).
+backend; nesting + budgets UI → P4.10; old P4.10 exit verify → P4.11.**
 
 **2026-07-07 (seventh session) — P4.8 skills (D6) landed (hybrid Fable
 directs / Composer 2.5 executes).** ① **Storage/CRUD (Composer)**: migration

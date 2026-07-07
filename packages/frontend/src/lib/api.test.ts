@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { api, ApiError } from './api';
+import { api, ApiError, runTriggerErrorMessage } from './api';
 
 function mockFetch(status: number, body: unknown) {
   const response = new Response(JSON.stringify(body), {
@@ -46,5 +46,18 @@ describe('api', () => {
     const failure = await api('/api/flows').catch((error: unknown) => error);
     expect((failure as ApiError).code).toBe('internal');
     expect((failure as ApiError).status).toBe(502);
+  });
+
+  it('maps budget_exceeded to plain-language run-trigger copy', async () => {
+    mockFetch(402, {
+      error: {
+        code: 'budget_exceeded',
+        message: "the workspace's monthly budget is spent — new runs are rejected",
+      },
+    });
+    const failure = await api('/api/flows/x/test-run', { method: 'POST' }).catch(
+      (error: unknown) => error,
+    );
+    expect(runTriggerErrorMessage(failure)).toBe('Monthly budget reached');
   });
 });

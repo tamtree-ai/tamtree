@@ -15,7 +15,7 @@ import { PublishControls } from '../editor/PublishControls';
 import { applyRunEvent, newRunProgress, type RunProgress } from '../editor/run';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { useRunStream } from '../hooks/useRunStream';
-import { api } from '../lib/api';
+import { api, runTriggerErrorMessage } from '../lib/api';
 import {
   activateFlow,
   deactivateFlow,
@@ -164,7 +164,7 @@ export function FlowEditorPage() {
         )}
         {run.isError && (
           <span className="truncate text-[12.5px] text-critical-ink">
-            {run.error instanceof Error ? run.error.message : 'Couldn’t start the run.'}
+            {runTriggerErrorMessage(run.error)}
           </span>
         )}
         {progress && progress.status !== 'running' && (

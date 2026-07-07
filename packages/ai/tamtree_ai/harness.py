@@ -539,9 +539,7 @@ class CrewSegmentRunner:
         delegations: list[str] = []
         interrupted = False
         # P4.9: everything in the segment prices at the lead profile's rate.
-        lead_profile = await self._models.resolve_profile(
-            run.workspace_id, config.model_profile
-        )
+        lead_profile = await self._models.resolve_profile(run.workspace_id, config.model_profile)
         rates = None
         if lead_profile is not None:
             rates = await self._models.resolve_pricing(

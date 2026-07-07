@@ -13,6 +13,7 @@ from typing import Any, ClassVar
 
 import pytest
 from tamtree_engine import (
+    TQ_DEFAULT,
     CrewRunInput,
     CrewWorkflow,
     EngineSettings,
@@ -25,13 +26,19 @@ from tamtree_engine import (
     RunInput,
     RuntimeContext,
     StepRecord,
-    TQ_DEFAULT,
     TriggeredRun,
     UsageTotals,
 )
 from tamtree_engine.lifecycle import RunLifecycleStatus, validate_transition
 from tamtree_engine.temporal import create_worker
-from tamtree_sdk import ExecutionContext, FlowDefinition, Item, NodeManifest, PluginRegistry
+from tamtree_sdk import (
+    AuditEntry,
+    ExecutionContext,
+    FlowDefinition,
+    Item,
+    NodeManifest,
+    PluginRegistry,
+)
 from tamtree_sdk.events import RunEvent, TokenEvent
 from tamtree_sdk.groups import GROUP_NODES
 from temporalio.client import Client
@@ -107,6 +114,14 @@ class PricedResolver:
         if (provider, model) != ("fake", "fake-model"):
             return None
         return {"input_per_1k": Decimal("0.003"), "output_per_1k": Decimal("0.015")}
+
+
+class RecordingAuditSink:
+    def __init__(self) -> None:
+        self.entries: list[AuditEntry] = []
+
+    async def record(self, entry: AuditEntry) -> None:
+        self.entries.append(entry)
 
 
 class CollectingPublisher:
@@ -252,6 +267,8 @@ def client(env: WorkflowEnvironment) -> Client:
 
 async def test_pipeline_cancels_at_the_next_step_boundary(client: Client) -> None:
     _, ctx, runs, _ = _wired(limit=Decimal("0.01"))  # first step trips it
+    audit = RecordingAuditSink()
+    ctx.registry.register_hook("audit_sink", audit)
     async with create_worker(client, ctx, TQ_DEFAULT):
         output = await client.execute_workflow(
             PipelineWorkflow.run,
@@ -264,6 +281,10 @@ async def test_pipeline_cancels_at_the_next_step_boundary(client: Client) -> Non
     # Node "b" never ran: only node "a" has step writes.
     assert {record.node_id for record in runs.steps} == {"a"}
     assert runs.transitions[-1] == "cancelled"
+    # SEC-H1: the kill-switch trip landed in the audit trail.
+    trips = [entry for entry in audit.entries if entry.action == "budget.kill_switch"]
+    assert len(trips) == 1
+    assert (trips[0].workspace_id, trips[0].resource_id) == (RUN.workspace_id, RUN.run_id)
 
 
 async def test_pipeline_under_budget_runs_to_completion(client: Client) -> None:

@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Button } from '../components/ui/button';
 import { useRunStream } from '../hooks/useRunStream';
+import { runTriggerErrorMessage } from '../lib/api';
 import {
   createConversation,
   postConversationMessage,
@@ -52,7 +53,7 @@ export function CrewChatPanel({ flowId }: CrewChatPanelProps) {
     if (bootstrapped.current) return;
     bootstrapped.current = true;
     void ensureConversation().catch((cause: unknown) => {
-      setError(cause instanceof Error ? cause.message : 'Could not start a test conversation.');
+      setError(runTriggerErrorMessage(cause));
     });
   }, [ensureConversation]);
 
@@ -108,7 +109,7 @@ export function CrewChatPanel({ flowId }: CrewChatPanelProps) {
           return { ...base, messages: current.messages, usage: current.usage };
         });
       } catch (cause: unknown) {
-        setError(cause instanceof Error ? cause.message : 'Message failed.');
+        setError(runTriggerErrorMessage(cause));
       } finally {
         setPending(false);
       }

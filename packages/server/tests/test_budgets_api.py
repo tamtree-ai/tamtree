@@ -98,9 +98,7 @@ async def test_get_budget_empty(api: tuple[httpx.AsyncClient, str]) -> None:
 
 async def test_put_budget_creates(api: tuple[httpx.AsyncClient, str]) -> None:
     client, _ = api
-    response = await client.put(
-        "/api/budgets", json={"monthly_limit_usd": "100.50"}, headers=CSRF
-    )
+    response = await client.put("/api/budgets", json={"monthly_limit_usd": "100.50"}, headers=CSRF)
     assert response.status_code == 200, response.text
     budget = response.json()["budget"]
     assert float(budget["monthly_limit_usd"]) == 100.5
@@ -141,9 +139,7 @@ async def test_put_budget_invalid_limit_rejected(api: tuple[httpx.AsyncClient, s
     assert zero.status_code == 422
     assert zero.json()["error"]["code"] == "validation_error"
 
-    negative = await client.put(
-        "/api/budgets", json={"monthly_limit_usd": "-5"}, headers=CSRF
-    )
+    negative = await client.put("/api/budgets", json={"monthly_limit_usd": "-5"}, headers=CSRF)
     assert negative.status_code == 422
     assert negative.json()["error"]["code"] == "validation_error"
 
@@ -184,9 +180,7 @@ async def test_usage_summary_reflects_ledger_and_budget(
     await _insert_usage(
         admin_engine, workspace_id, tokens_in=200, tokens_out=25, cost_usd="2.250000"
     )
-    put = await client.put(
-        "/api/budgets", json={"monthly_limit_usd": "500"}, headers=CSRF
-    )
+    put = await client.put("/api/budgets", json={"monthly_limit_usd": "500"}, headers=CSRF)
     assert put.status_code == 200, put.text
 
     response = await client.get("/api/usage/summary")

@@ -71,9 +71,7 @@ def upgrade() -> None:
     )
     # Serves the store's exactly-once guard (one ledger row per run/node
     # under at-least-once activity retries).
-    op.execute(
-        "CREATE INDEX usage_ledger_run_id_node_id_idx ON usage_ledger (run_id, node_id)"
-    )
+    op.execute("CREATE INDEX usage_ledger_run_id_node_id_idx ON usage_ledger (run_id, node_id)")
 
     op.execute(
         """

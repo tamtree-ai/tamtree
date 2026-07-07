@@ -58,7 +58,7 @@
   - Build: `engine/expressions/` — `{{ }}` tokenizer + interpolation, `ast.parse(mode="eval")` allowlist walker, wrapper objects for `$json $binary $item $node $now $today $env $workflow $execution $params`
   - Accept: escape suite (dunders, import, lambda, comprehension, walrus, builtins reach-through, unknown names → `ExpressionError`); whole-string type preservation; missing keys → `None`; whitelist functions/methods exactly per §6.7
 - [x] P1.5 `PipelineWorkflow` + activities → §6.3, §6.5, §6.6
-  - Build: workflow per pseudocode (branch pruning, `on_error` matrix, Wait = `workflow.sleep`, crew-as-node stub raising `NotImplemented` until P4.9); activities `load_execution_plan`, `run_node`, `emit_output`, `finalize_run` with §6.5 timeout/retry defaults; **refs-not-payloads** (`StepResult` only through history)
+  - Build: workflow per pseudocode (branch pruning, `on_error` matrix, Wait = `workflow.sleep`, crew-as-node stub raising `NotImplemented` until P4.10); activities `load_execution_plan`, `run_node`, `emit_output`, `finalize_run` with §6.5 timeout/retry defaults; **refs-not-payloads** (`StepResult` only through history)
   - Accept: replay test (no nondeterminism error on re-execution of recorded history); error-path matrix (stop/continue/error_output × retry_on_fail); Wait node advances via time-skipping; a >2 MB item payload flows through refs without workflow failure
 - [x] P1.6 Run persistence + events → §6.2, §6.10, §17.4
   - Build: `runs`/`run_steps` lifecycle (worker = single status writer), Redis pub/sub publisher with per-run monotonic `seq`, replay buffer (512 events / 900 s TTL)
@@ -130,8 +130,13 @@
 - [x] P4.8 Skills (D6) → WS3 *(built + component gates green — see 2026-07-07 seventh-session note; `git` source lands P9.6, full async scan P7.8)*
   - Build: `skills`/`skill_versions` model, SKILL.md format (frontmatter `name`,`description` + body), attach with pinned `skill_version_id`, composition at position ④, Skills UI screen; skills arrive via `SkillSource` implementations (§17.8) — v1 ships `inline` here, `git` lands with P9.6, community sources via `tamtree.skill_sources`; **all sources land in quarantine** (a source cannot bypass it); **interim synchronous scan** (secret patterns + entropy + size) setting `clean|quarantined` — full async scan lands P7.8; quarantined skills cannot attach
   - Accept: composition-order test incl. skills; quarantined-attach rejected with 409; pending state blocks attach
-- [ ] P4.9 Cost + nesting: token/cost per step → `usage_ledger`; budgets + kill-switch (new runs → 402 `budget_exceeded`, in-flight cancelled at next step boundary); crew-as-node + pipeline-as-tool as child workflows (cost rolls up to the parent run)
-- [ ] P4.10 P4 exit verified (full FakeModel CI suite; nightly live smoke on one API model + Ollama configured)
+- [x] P4.9 Cost + budgets: token/cost per step → `usage_ledger`; budgets + kill-switch (new runs → 402 `budget_exceeded`, in-flight cancelled at next step/segment boundary) *(built in product repo WIP, uncommitted — see 2026-07-07 ninth-session note; 13 tests green; gates lint/format + commit still open)*
+  - Build: migration `0010` partitioned append-only `usage_ledger` + per-workspace `budgets`; `report_usage`/`step_cost_usd` on pipeline + crew step paths; ledger insert + `finalize_run` rollup to `runs.total_cost_usd`; real `UsageEvent`/`RunCompleteEvent` values; `RunStore.budget_exceeded` at step/segment boundaries; `check_budget` 402 on `run_flow`, conversation start, webhook; schedule fires skip when over budget; `/api/budgets` + `/api/usage/summary`
+  - Accept: `test_cost_budget.py` (6) — priced steps, rollup, pipeline/crew kill-switch cancel; `test_budgets_api.py` (7) — budget CRUD + usage summary rollup
+- [ ] P4.10 Nesting + budgets UI: crew-as-node + pipeline-as-tool as child workflows (cost rolls up to the parent run); remaining budgets surface *(split from P4.9 — see ninth-session note)*
+  - Build: replace crew-as-node stub with `execute_child_workflow(CrewWorkflow…)` sharing parent `run_id` (skip nested `finalize_run`); pipeline-as-tool via segment park `kind=pipeline_call` + harness `run_pipeline` tool + child `PipelineWorkflow`; `BudgetsPage` + `lib/budgets.ts` (month-to-date usage, set/clear budget, 402 in run-trigger UI); server 402 integration tests; optional SEC-H1 audit row on kill-switch trip; `make gates` green + product-repo commit
+  - Accept: time-skipping tests — crew-as-node happy path + cost rollup, pipeline-as-tool round-trip, nested budget-cancel; Support Assistant crew-as-node example runs on `tq-crew`
+- [ ] P4.11 P4 exit verified (full FakeModel CI suite; nightly live smoke on one API model + Ollama configured)
 
 ## P5 — Connectors & MCP (WS2)
 
@@ -241,6 +246,15 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 
 ## Session notes
 
+**2026-07-07 (ninth session, roadmap split) — P4.9 ticked for cost/budgets
+backend; nesting + budgets UI → P4.10; old P4.10 exit verify → P4.11.** Product
+repo `~/sites/tamtree` has ~27 paths of uncommitted WIP: migration `0010`,
+engine cost capture + kill-switch, budgets API, SDK/AI pricing plumbing — 13
+tests green (`test_cost_budget.py` 6, `test_budgets_api.py` 7). `make gates`
+still red on ruff lint/format only; no frontend, no nesting, no product-repo
+commit. Next: P4.10 lint/format → gates → `BudgetsPage` + 402 tests →
+crew-as-node + pipeline-as-tool (Fable-led).
+
 **2026-07-07 (seventh session) — P4.8 skills (D6) landed (hybrid Fable
 directs / Composer 2.5 executes).** ① **Storage/CRUD (Composer)**: migration
 `0009` `skills`/`skill_versions` (`skill_scan_status pending|clean|quarantined`,
@@ -273,8 +287,8 @@ SkillsPage with SKILL.md scaffold pre-fill, plain-language badges
 Gates: ruff+format, mypy --strict (163 files), lint-imports (5 kept),
 pytest 592, pnpm 103; OpenAPI snapshot regenerated (Skill component
 schemas only). **Still postponed (user instruction):** kernel-smoke, live
-dev-stack verify, models-page shots, CI check. Next: P4.9 cost + nesting
-(Fable-led per handover).
+dev-stack verify, models-page shots, CI check. Next: P4.10 nesting + budgets UI
+(Fable-led per handover; P4.9 cost/budgets backend built, uncommitted).
 
 **2026-07-07 (sixth session) — P4.6 event adapter + chat panel and P4.7
 prompt assembly landed (hybrid Fable directs / Composer executes). ①

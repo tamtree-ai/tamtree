@@ -223,6 +223,12 @@ class LlmChatNode:
                 if delta:
                     parts.append(delta)
                     await ctx.emit_event(_token_event(ctx, delta))
+            ctx.report_usage(
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                provider=profile.provider,
+                model=profile.model,
+            )
             outputs.append(
                 Item.model_validate(
                     {
@@ -268,6 +274,14 @@ class EmbedNode:
             else:
                 response = await routers.get(profile).aembedding(model=profile.name, input=[text])
                 embedding = [float(value) for value in response.data[0]["embedding"]]
+                usage = getattr(response, "usage", None)
+                if usage is not None:
+                    ctx.report_usage(
+                        tokens_in=int(getattr(usage, "prompt_tokens", 0) or 0),
+                        tokens_out=0,
+                        provider=profile.provider,
+                        model=profile.model,
+                    )
             outputs.append(
                 Item.model_validate(
                     {

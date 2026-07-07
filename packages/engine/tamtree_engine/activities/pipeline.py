@@ -9,6 +9,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -21,6 +22,7 @@ from tamtree_sdk.events import (
     TokenEvent,
 )
 from tamtree_sdk.ids import uuid7
+from tamtree_sdk.pricing import step_cost_usd
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
@@ -87,7 +89,15 @@ def _wait_seconds(node: NodeInstance) -> float:
 
 
 def _step_complete_event(
-    run_id: str, step_id: str, status: str, duration_ms: int, *, output_ref: str | None
+    run_id: str,
+    step_id: str,
+    status: str,
+    duration_ms: int,
+    *,
+    output_ref: str | None,
+    tokens_in: int = 0,
+    tokens_out: int = 0,
+    cost_usd: float = 0.0,
 ) -> StepCompleteEvent:
     return StepCompleteEvent(
         run_id=run_id,
@@ -97,10 +107,24 @@ def _step_complete_event(
         status=status,
         duration_ms=duration_ms,
         output_ref=output_ref,
-        tokens_in=0,
-        tokens_out=0,
-        cost_usd=0.0,
+        tokens_in=tokens_in,
+        tokens_out=tokens_out,
+        cost_usd=cost_usd,
     )
+
+
+class _StepUsage:
+    """P4.9: one step's usage as `_execute_step` prices it — the summed
+    `report_usage` records with the (single) provider/model that priced them."""
+
+    __slots__ = ("cost_usd", "model", "provider", "tokens_in", "tokens_out")
+
+    def __init__(self) -> None:
+        self.tokens_in = 0
+        self.tokens_out = 0
+        self.cost_usd = Decimal(0)
+        self.provider = ""
+        self.model = ""
 
 
 class PipelineActivities:
@@ -141,6 +165,34 @@ class PipelineActivities:
     async def _record_step(self, record: StepRecord) -> None:
         if self._ctx.runs is not None:
             await self._ctx.runs.record_step(record)
+
+    async def _budget_exceeded(self, workspace_id: str) -> bool:
+        """P4.9 kill-switch check at the step boundary — piggybacks on the
+        step activity so the workflow never needs an extra activity call."""
+        if self._ctx.runs is None:
+            return False
+        return await self._ctx.runs.budget_exceeded(workspace_id)
+
+    async def _price_usage(self, records: list[dict[str, Any]]) -> "_StepUsage":
+        """Sum the step's `report_usage` records and price them against the
+        `model_pricing` book (§10.2). An unpriced model still counts tokens —
+        the ledger row lands with cost 0 rather than dropping the usage."""
+        usage = _StepUsage()
+        for record in records:
+            usage.tokens_in += int(record["tokens_in"])
+            usage.tokens_out += int(record["tokens_out"])
+            usage.provider = record["provider"] or usage.provider
+            usage.model = record["model"] or usage.model
+        if (usage.tokens_in or usage.tokens_out) and self._ctx.models is not None:
+            pricing = await self._ctx.models.resolve_pricing(usage.provider, usage.model)
+            if pricing is not None:
+                usage.cost_usd = step_cost_usd(
+                    usage.tokens_in,
+                    usage.tokens_out,
+                    input_per_1k=pricing["input_per_1k"],
+                    output_per_1k=pricing["output_per_1k"],
+                )
+        return usage
 
     async def _publish(self, event: "RunEvent") -> None:
         """§6.10 delivery split: token deltas ride the best-effort channel,
@@ -341,6 +393,9 @@ class PipelineActivities:
             outputs = await impl.execute(exec_ctx)
         except Exception as error:
             duration_ms = int((time.monotonic() - started) * 1000)
+            # Tokens burned by the failing attempt are real spend: price and
+            # ledger them on the failed step too (P4.9).
+            usage = await self._price_usage(exec_ctx.usage)
             await self._record_step(
                 StepRecord(
                     run_id=inp.run.run_id,
@@ -351,11 +406,23 @@ class PipelineActivities:
                     status="failed",
                     duration_ms=duration_ms,
                     error={"code": type(error).__name__, "message": str(error)},
+                    tokens_in=usage.tokens_in,
+                    tokens_out=usage.tokens_out,
+                    cost_usd=usage.cost_usd,
+                    provider=usage.provider,
+                    model=usage.model,
                 )
             )
             await self._publish(
                 _step_complete_event(
-                    inp.run.run_id, inp.node_id, "failed", duration_ms, output_ref=None
+                    inp.run.run_id,
+                    inp.node_id,
+                    "failed",
+                    duration_ms,
+                    output_ref=None,
+                    tokens_in=usage.tokens_in,
+                    tokens_out=usage.tokens_out,
+                    cost_usd=float(usage.cost_usd),
                 )
             )
             raise
@@ -371,6 +438,7 @@ class PipelineActivities:
             },
         )
         duration_ms = int((time.monotonic() - started) * 1000)
+        usage = await self._price_usage(exec_ctx.usage)
         await self._record_step(
             StepRecord(
                 run_id=inp.run.run_id,
@@ -381,11 +449,23 @@ class PipelineActivities:
                 status="succeeded",
                 output_ref=ref,
                 duration_ms=duration_ms,
+                tokens_in=usage.tokens_in,
+                tokens_out=usage.tokens_out,
+                cost_usd=usage.cost_usd,
+                provider=usage.provider,
+                model=usage.model,
             )
         )
         await self._publish(
             _step_complete_event(
-                inp.run.run_id, inp.node_id, "succeeded", duration_ms, output_ref=ref
+                inp.run.run_id,
+                inp.node_id,
+                "succeeded",
+                duration_ms,
+                output_ref=ref,
+                tokens_in=usage.tokens_in,
+                tokens_out=usage.tokens_out,
+                cost_usd=float(usage.cost_usd),
             )
         )
         return StepResult(
@@ -393,7 +473,10 @@ class PipelineActivities:
             status="succeeded",
             output_ref=ref,
             items_count=sum(len(items) for items in outputs.values()),
+            tokens=usage.tokens_in + usage.tokens_out,
+            cost_usd=float(usage.cost_usd),
             emitted_ports=sorted(port for port, items in outputs.items() if items),
+            budget_exceeded=await self._budget_exceeded(inp.run.workspace_id),
         )
 
     @activity.defn
@@ -456,7 +539,7 @@ class PipelineActivities:
         status (single writer), emits the §17.4 terminal event, and starts
         the stream's post-terminal TTL. Idempotent under retries."""
         error: dict[str, str] | None = None
-        if inp.status == "failed":
+        if inp.status == "failed" or (inp.status == "cancelled" and inp.error):
             error = {"message": inp.error or "", "node_id": inp.failed_node_id or ""}
         if self._ctx.runs is not None:
             await self._ctx.runs.transition_run(
@@ -473,6 +556,12 @@ class PipelineActivities:
                 )
             )
         else:
+            total_cost = 0.0
+            if self._ctx.runs is not None:  # §6.5 record_usage: ledger rollup
+                totals = await self._ctx.runs.usage_totals(
+                    inp.run.workspace_id, inp.run.run_id
+                )
+                total_cost = float(totals.total_cost_usd)
             await self._publish(
                 RunCompleteEvent(
                     run_id=inp.run.run_id,
@@ -481,7 +570,7 @@ class PipelineActivities:
                     status=inp.status,
                     output_ref=None,  # run-level output assembly lands at P1.8
                     duration_ms=0,
-                    total_cost_usd=0.0,
+                    total_cost_usd=total_cost,
                 )
             )
         if self._ctx.events is not None:
@@ -575,6 +664,7 @@ class _NodeExecutionContext:
         self.workspace_id = run.workspace_id
         self.logger = logging.getLogger(f"tamtree.run.{run.run_id}.{node.id}")
         self.events: list[RunEvent] = []
+        self.usage: list[dict[str, Any]] = []  # §17.3 report_usage records (P4.9)
         self._run = run
         self._node = node
         self._inputs = inputs
@@ -647,6 +737,21 @@ class _NodeExecutionContext:
         self.events.append(event)
         if self._publish is not None:
             await self._publish(event)
+
+    def report_usage(
+        self, *, tokens_in: int, tokens_out: int, provider: str = "", model: str = ""
+    ) -> None:
+        """§17.3 (P4.9): buffer the node's token counts; `_execute_step`
+        prices them and writes the step's `usage_ledger` row — deliberately
+        not the event stream, which may be disabled."""
+        self.usage.append(
+            {
+                "tokens_in": tokens_in,
+                "tokens_out": tokens_out,
+                "provider": provider,
+                "model": model,
+            }
+        )
 
     async def model_profile(self, name: str | None = None) -> dict[str, Any]:
         if self._models is None:

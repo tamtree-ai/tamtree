@@ -28,6 +28,7 @@ class FakeExecutionContext:
         self.workspace_id = workspace_id
         self.logger = logging.getLogger("tamtree.testing")
         self.events: list[RunEvent] = []
+        self.usage: list[dict[str, Any]] = []
         self._inputs = inputs if inputs is not None else {"main": []}
         self._params = params or {}
         self._credentials = credentials or {}
@@ -68,6 +69,18 @@ class FakeExecutionContext:
 
     async def emit_event(self, event: RunEvent) -> None:
         self.events.append(event)
+
+    def report_usage(
+        self, *, tokens_in: int, tokens_out: int, provider: str = "", model: str = ""
+    ) -> None:
+        self.usage.append(
+            {
+                "tokens_in": tokens_in,
+                "tokens_out": tokens_out,
+                "provider": provider,
+                "model": model,
+            }
+        )
 
     async def model_profile(self, name: str | None = None) -> dict[str, Any]:
         if name is not None:

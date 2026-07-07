@@ -202,6 +202,32 @@ def _pinned_skill_versions(definition: FlowDefinition, registry: PluginRegistry)
     return pinned
 
 
+async def check_budget(conn: AsyncConnection, workspace_id: str) -> None:
+    """P4.9 budget gate (§11.1): once month-to-date `usage_ledger` spend
+    reaches the workspace's enabled budget, new runs are rejected with 402
+    `budget_exceeded`. Runs inside the caller's workspace-scoped transaction.
+    In-flight runs are cancelled by the workflow-side kill-switch instead."""
+    row = (
+        await conn.execute(
+            text(
+                "SELECT b.monthly_limit_usd <= ("
+                " SELECT COALESCE(SUM(l.cost_usd), 0) FROM usage_ledger l"
+                " WHERE l.workspace_id = b.workspace_id"
+                " AND l.created_at >= date_trunc('month', now())"
+                ") AS exceeded"
+                " FROM budgets b WHERE b.workspace_id = :ws AND b.enabled"
+            ),
+            {"ws": workspace_id},
+        )
+    ).first()
+    if row is not None and row.exceeded:
+        raise ApiError(
+            402,
+            "budget_exceeded",
+            "the workspace's monthly budget is spent — new runs are rejected",
+        )
+
+
 async def _check_skill_attachments(
     conn: AsyncConnection, definition: FlowDefinition, registry: PluginRegistry
 ) -> None:
@@ -527,6 +553,7 @@ async def run_flow(flow_id: str, request: Request, response: Response, deps: Dep
             ).first()
             if existing is not None:  # replay returns the original run (§11.1)
                 return await _fetch_run_detail(deps, str(existing.id))
+        await check_budget(conn, deps.workspace_id)  # P4.9: 402 before the INSERT
     run_id = str(uuid7())
     try:
         async with _tx(deps) as conn:
@@ -769,6 +796,9 @@ async def post_conversation_message(
         if workflow_id is None:
             if row.version is None:
                 raise ApiError(409, "conflict", f"flow {row.flow_id} has no published version")
+            # P4.9: a fresh CrewWorkflow is a new run — gate it; a signal to
+            # a live workflow rides on (the kill-switch cancels in-flight).
+            await check_budget(conn, deps.workspace_id)
             run_id = str(uuid7())
             await conn.execute(
                 text(

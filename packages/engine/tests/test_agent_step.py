@@ -88,6 +88,9 @@ class FixedResolver:
     ) -> dict[str, Any] | None:
         return dict(PROFILE) if name in (None, PROFILE["name"]) else None
 
+    async def resolve_pricing(self, provider: str, model: str) -> dict[str, Any] | None:
+        return None  # unpriced: steps ledger tokens with cost 0
+
 
 class SpyEvents:
     def __init__(self) -> None:

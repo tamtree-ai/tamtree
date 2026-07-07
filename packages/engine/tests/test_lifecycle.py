@@ -6,7 +6,6 @@ from typing import Any, ClassVar
 
 import pytest
 from tamtree_engine import (
-    TERMINAL_STATUSES,
     EngineSettings,
     FinalizeRunInput,
     IllegalRunTransition,
@@ -16,7 +15,9 @@ from tamtree_engine import (
     RunInput,
     RuntimeContext,
     StepRecord,
+    TERMINAL_STATUSES,
     TriggeredRun,
+    UsageTotals,
     validate_transition,
 )
 from tamtree_engine.lifecycle import RunLifecycleStatus
@@ -87,6 +88,12 @@ class FakeRunStore:
 
     async def record_step(self, record: StepRecord) -> None:
         self.steps.append(record)
+
+    async def budget_exceeded(self, workspace_id: str) -> bool:
+        return False  # no budget configured in these tests
+
+    async def usage_totals(self, workspace_id: str, run_id: str) -> UsageTotals:
+        return UsageTotals()
 
     async def clear_conversation(
         self, workspace_id: str, conversation_id: str, *, workflow_id: str

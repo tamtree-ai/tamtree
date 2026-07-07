@@ -49,6 +49,7 @@ from tamtree_engine.models import (
     StepRecord,
     StepResult,
     TriggeredRun,
+    UsageTotals,
     WorkflowPlan,
 )
 from tamtree_engine.runtime import (
@@ -139,6 +140,7 @@ __all__ = [
     "StepRecord",
     "StepResult",
     "TriggeredRun",
+    "UsageTotals",
     "ValidationIssue",
     "WorkflowPlan",
     "WorkspaceHeavyLimiter",

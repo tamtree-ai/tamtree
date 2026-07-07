@@ -32,13 +32,21 @@ from tamtree_server.auth import (
     resolve_jwt_secret,
     studio_router,
 )
+from tamtree_server.budgets_api import budgets_router
 from tamtree_server.db import create_engine, ensure_default_workspace
-from tamtree_server.models_api import models_router
 from tamtree_server.personas_api import personas_router
 from tamtree_server.policies_api import policies_router
 from tamtree_server.settings import Settings
-from tamtree_server.skills_api import skills_router
 from tamtree_server.studio import studio_flows_router
+
+try:
+    # §20.1: these surfaces are backed by the AI plugin (`tamtree_ai`); the
+    # kernel environment boots without it, so they mount only when present.
+    from tamtree_server.models_api import models_router
+    from tamtree_server.skills_api import skills_router
+except ModuleNotFoundError:  # kernel-only boot (tamtree-kernel-smoke)
+    models_router = None  # type: ignore[assignment]
+    skills_router = None  # type: ignore[assignment]
 from tamtree_server.v1 import ApiError, V1Deps
 from tamtree_server.v1 import router as v1_router
 from tamtree_server.webhook import webhook_router
@@ -131,10 +139,13 @@ def create_app(
     app.include_router(auth_router)
     app.include_router(studio_router)
     app.include_router(studio_flows_router)
-    app.include_router(models_router)  # model profiles + price book (P4.1)
+    if models_router is not None:
+        app.include_router(models_router)  # model profiles + price book (P4.1)
     app.include_router(personas_router)  # personas CRUD (P4.7)
     app.include_router(policies_router)  # policies CRUD (P4.7)
-    app.include_router(skills_router)  # skills CRUD (P4.8)
+    app.include_router(budgets_router)  # budgets + usage summary (P4.9)
+    if skills_router is not None:
+        app.include_router(skills_router)  # skills CRUD (P4.8)
     app.include_router(webhook_router)  # public trigger ingress (P3.2)
 
     @app.middleware("http")

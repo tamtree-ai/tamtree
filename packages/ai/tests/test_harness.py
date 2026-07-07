@@ -86,6 +86,9 @@ class FixedProfiles:
     ) -> dict[str, Any] | None:
         return dict(PROFILE)
 
+    async def resolve_pricing(self, provider: str, model: str) -> dict[str, Any] | None:
+        return None  # unpriced: segment cost stays 0
+
 
 class MemoryThreads:
     """ThreadStore double: same tenant-derived key rule as

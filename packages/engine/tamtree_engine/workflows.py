@@ -168,6 +168,16 @@ class PipelineWorkflow:
                     start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
                     retry_policy=_HOUSEKEEPING_RETRY,
                 )
+            if results[node.id].budget_exceeded:
+                # P4.9 kill-switch: the step's ledger write tipped the
+                # workspace budget — cancel at this step boundary instead of
+                # dispatching any further activity.
+                return await workflow.execute_activity_method(
+                    PipelineActivities.finalize_run,
+                    FinalizeRunInput(run=inp, status="cancelled", error="budget_exceeded"),
+                    start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                    retry_policy=_HOUSEKEEPING_RETRY,
+                )
         return await workflow.execute_activity_method(
             PipelineActivities.finalize_run,
             FinalizeRunInput(run=inp, status="succeeded"),
@@ -244,6 +254,7 @@ class CrewWorkflow:
                             crew.segment_max_turns,  # default 10
                             crew.max_iterations - turns,
                         ),
+                        segment_seq=turns,  # deterministic usage-step key (P4.9)
                     ),
                     start_to_close_timeout=timedelta(minutes=30),
                     heartbeat_timeout=timedelta(seconds=90),
@@ -257,6 +268,13 @@ class CrewWorkflow:
                 raise
             turns += seg.turns_used
             resume = None
+            if seg.budget_exceeded:
+                # P4.9 kill-switch: cancel at the segment boundary — never
+                # start another segment once the workspace budget is spent.
+                return await self._finalize(
+                    FinalizeRunInput(run=run, status="cancelled", error="budget_exceeded"),
+                    inp.conversation_id,
+                )
             if seg.kind == "final_answer":
                 break
             if seg.kind == "awaiting_human":

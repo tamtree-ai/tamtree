@@ -5,6 +5,7 @@ fields.
 """
 
 from collections.abc import Mapping
+from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -35,6 +36,7 @@ __all__ = [
     "StepRecord",
     "StepResult",
     "TriggeredRun",
+    "UsageTotals",
     "WorkflowPlan",
 ]
 
@@ -139,6 +141,10 @@ class CrewSegmentInput(BaseModel):
     thread_id: str
     resume_value: ResumeValue = None
     turn_budget: int
+    # P4.9: the workflow's turn count when this segment starts — a
+    # deterministic per-segment ordinal that keys the segment's usage step
+    # (`crew-usage:{segment_seq}`) so at-least-once retries stay idempotent.
+    segment_seq: int = 0
 
 
 class SegmentResult(BaseModel):
@@ -153,6 +159,9 @@ class SegmentResult(BaseModel):
     prompt: str | None = None
     human_kind: HumanKind | None = None
     pending_tool: dict[str, Any] | None = None
+    # P4.9 kill-switch: set by `run_crew_segment` after the segment's ledger
+    # write; the workflow finalizes `cancelled` instead of looping on.
+    budget_exceeded: bool = False
 
 
 class StepResult(BaseModel):
@@ -167,6 +176,10 @@ class StepResult(BaseModel):
     tokens: int = 0
     cost_usd: float = 0.0
     emitted_ports: list[str] = Field(default_factory=list)
+    # P4.9 kill-switch: True when this step's ledger write tipped the
+    # workspace over an enabled budget — the workflow cancels at the next
+    # step boundary instead of dispatching further activities.
+    budget_exceeded: bool = False
 
 
 class RunOutput(BaseModel):
@@ -218,7 +231,12 @@ class FinalizeConversationInput(BaseModel):
 
 class StepRecord(BaseModel):
     """One `run_steps` write (§6.2). Keyed by (run_id, node_id) so
-    at-least-once retries upsert the same row instead of duplicating it."""
+    at-least-once retries upsert the same row instead of duplicating it.
+
+    P4.9: token/cost fields feed the `usage_ledger` — the store writes the
+    ledger row in the same transaction as the step upsert, exactly once per
+    (run_id, node_id). `cost_usd` is Decimal (activity-side only, never
+    through workflow history) so numeric(12,6) round-trips without drift."""
 
     run_id: str
     workspace_id: str
@@ -229,6 +247,20 @@ class StepRecord(BaseModel):
     output_ref: str | None = None
     duration_ms: int | None = None
     error: dict[str, str] | None = None
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cost_usd: Decimal = Decimal(0)
+    provider: str = ""
+    model: str = ""
+
+
+class UsageTotals(BaseModel):
+    """P4.9 run-level rollup as `finalize_run` reads it back (§6.5
+    `record_usage`): the SUM over the run's `run_steps` usage columns."""
+
+    tokens_in: int = 0
+    tokens_out: int = 0
+    total_cost_usd: Decimal = Decimal(0)
 
 
 class PlanNode(BaseModel):

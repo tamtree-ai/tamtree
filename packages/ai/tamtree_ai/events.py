@@ -14,6 +14,7 @@ import json
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar, Token
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any, Literal, Protocol, runtime_checkable
 
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
@@ -26,6 +27,7 @@ from tamtree_sdk.events import (
     TokenEvent,
     UsageEvent,
 )
+from tamtree_sdk.pricing import step_cost_usd
 
 __all__ = [
     "CrewEventEmitter",
@@ -95,15 +97,46 @@ def _observe_summary(content: Any) -> str:
 
 
 class CrewEventEmitter:
-    """Stateful per-segment emitter: tracks iteration and cumulative usage."""
+    """Stateful per-segment emitter: tracks iteration and cumulative usage.
 
-    def __init__(self, *, run_id: str, sink: EventSink | None) -> None:
+    `rates` is the lead profile's `model_pricing` row as
+    `{"input_per_1k": Decimal, "output_per_1k": Decimal}` (P4.9) — member
+    calls price at the lead's rate in v1. None leaves cost at 0."""
+
+    def __init__(
+        self,
+        *,
+        run_id: str,
+        sink: EventSink | None,
+        rates: dict[str, Decimal] | None = None,
+    ) -> None:
         self._run_id = run_id
         self._sink = sink
+        self._rates = rates
         self._iteration = 0
         self._tokens_in = 0
         self._tokens_out = 0
         self._streamed_this_turn = False
+
+    @property
+    def tokens_in(self) -> int:
+        return self._tokens_in
+
+    @property
+    def tokens_out(self) -> int:
+        return self._tokens_out
+
+    @property
+    def cost_usd(self) -> Decimal:
+        """Cumulative segment cost at the configured rates (P4.9)."""
+        if self._rates is None or not (self._tokens_in or self._tokens_out):
+            return Decimal(0)
+        return step_cost_usd(
+            self._tokens_in,
+            self._tokens_out,
+            input_per_1k=self._rates["input_per_1k"],
+            output_per_1k=self._rates["output_per_1k"],
+        )
 
     async def _publish(self, event: RunEvent) -> None:
         if self._sink is None:
@@ -132,7 +165,7 @@ class CrewEventEmitter:
                     ts=_now(),
                     tokens_in=self._tokens_in,
                     tokens_out=self._tokens_out,
-                    cost_usd=0.0,
+                    cost_usd=float(self.cost_usd),
                 )
             )
         for call in message.tool_calls or []:

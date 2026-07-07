@@ -15,7 +15,13 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
-from tamtree_engine import RunLifecycleStatus, StepRecord, TriggeredRun, validate_transition
+from tamtree_engine import (
+    RunLifecycleStatus,
+    StepRecord,
+    TriggeredRun,
+    UsageTotals,
+    validate_transition,
+)
 from tamtree_engine.lifecycle import TERMINAL_STATUSES
 from tamtree_sdk.ids import uuid7
 
@@ -57,7 +63,17 @@ class PostgresRunStore:
             if status == "running":
                 sets += ", started_at = COALESCE(started_at, now())"
             if status in TERMINAL_STATUSES:
-                sets += ", completed_at = now()"
+                # P4.9 §6.5 record_usage: roll the per-step usage up onto the
+                # run row in the same terminal transition.
+                sets += (
+                    ", completed_at = now()"
+                    ", tokens_in = (SELECT COALESCE(SUM(tokens_in), 0)"
+                    "   FROM run_steps WHERE run_id = :run_id)"
+                    ", tokens_out = (SELECT COALESCE(SUM(tokens_out), 0)"
+                    "   FROM run_steps WHERE run_id = :run_id)"
+                    ", total_cost_usd = (SELECT COALESCE(SUM(cost_usd), 0)"
+                    "   FROM run_steps WHERE run_id = :run_id)"
+                )
             if error is not None:
                 sets += ", error = CAST(:error AS jsonb)"
                 params["error"] = _as_json(error)
@@ -76,12 +92,16 @@ class PostgresRunStore:
                 "output_ref": record.output_ref,
                 "duration_ms": record.duration_ms,
                 "error": _as_json(record.error) if record.error is not None else None,
+                "tokens_in": record.tokens_in,
+                "tokens_out": record.tokens_out,
+                "cost_usd": record.cost_usd,
             }
             updated = await conn.execute(
                 text(
                     "UPDATE run_steps SET status = :status, output_ref = :output_ref,"
                     " duration_ms = :duration_ms, error = CAST(:error AS jsonb),"
-                    " updated_at = now()"
+                    " tokens_in = :tokens_in, tokens_out = :tokens_out,"
+                    " cost_usd = :cost_usd, updated_at = now()"
                     " WHERE run_id = :run_id AND node_id = :node_id"
                 ),
                 params,
@@ -90,13 +110,75 @@ class PostgresRunStore:
                 await conn.execute(
                     text(
                         "INSERT INTO run_steps (run_id, workspace_id, step_index, node_id,"
-                        " node_type, status, output_ref, duration_ms, error)"
+                        " node_type, status, output_ref, duration_ms, error,"
+                        " tokens_in, tokens_out, cost_usd)"
                         " VALUES (:run_id, :workspace_id, :step_index, :node_id,"
                         " :node_type, :status, :output_ref, :duration_ms,"
-                        " CAST(:error AS jsonb))"
+                        " CAST(:error AS jsonb), :tokens_in, :tokens_out, :cost_usd)"
                     ),
                     params,
                 )
+            if record.tokens_in or record.tokens_out or record.cost_usd:
+                # P4.9 append-only ledger row, in the same transaction as the
+                # step write and exactly once per (run_id, node_id) — the
+                # NOT EXISTS guard absorbs at-least-once activity retries.
+                # (Retried attempts that fail before recording under-count;
+                # the final recorded attempt is what ledgers.)
+                await conn.execute(
+                    text(
+                        "INSERT INTO usage_ledger (workspace_id, run_id, node_id,"
+                        " provider, model, tokens_in, tokens_out, cost_usd)"
+                        " SELECT :workspace_id, :run_id, :node_id, :provider,"
+                        " :model, :tokens_in, :tokens_out, :cost_usd"
+                        " WHERE NOT EXISTS (SELECT 1 FROM usage_ledger"
+                        " WHERE run_id = :run_id AND node_id = :node_id)"
+                    ),
+                    params | {"provider": record.provider, "model": record.model},
+                )
+
+    async def budget_exceeded(self, workspace_id: str) -> bool:
+        """P4.9 kill-switch check: month-to-date `usage_ledger` spend against
+        the workspace's enabled budget. One round trip; the ledger sum only
+        runs when an enabled budget row exists."""
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT b.monthly_limit_usd <= ("
+                        " SELECT COALESCE(SUM(l.cost_usd), 0) FROM usage_ledger l"
+                        " WHERE l.workspace_id = b.workspace_id"
+                        " AND l.created_at >= date_trunc('month', now())"
+                        ") AS exceeded"
+                        " FROM budgets b WHERE b.workspace_id = :ws AND b.enabled"
+                    ),
+                    {"ws": workspace_id},
+                )
+            ).first()
+        return bool(row.exceeded) if row is not None else False
+
+    async def usage_totals(self, workspace_id: str, run_id: str) -> UsageTotals:
+        """P4.9 §6.5 record_usage read-back: the run's summed step usage."""
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT COALESCE(SUM(tokens_in), 0) AS tokens_in,"
+                        " COALESCE(SUM(tokens_out), 0) AS tokens_out,"
+                        " COALESCE(SUM(cost_usd), 0) AS total_cost_usd"
+                        " FROM run_steps WHERE run_id = :run_id"
+                    ),
+                    {"run_id": run_id},
+                )
+            ).first()
+        if row is None:
+            return UsageTotals()
+        return UsageTotals(
+            tokens_in=int(row.tokens_in),
+            tokens_out=int(row.tokens_out),
+            total_cost_usd=row.total_cost_usd,
+        )
 
     async def clear_conversation(
         self, workspace_id: str, conversation_id: str, *, workflow_id: str
@@ -123,6 +205,10 @@ class PostgresRunStore:
         (a Schedule can fire mid-deactivation; skip, don't fail). The
         idempotency key (unique per fire) makes activity retries replay the
         original run instead of starting a second one."""
+        if await self.budget_exceeded(workspace_id):
+            # P4.9: schedule/webhook fires have no HTTP surface for a 402 —
+            # the fire is skipped exactly like an inactive flow.
+            return None
         async with self._engine.begin() as conn:
             await self._begin(conn, workspace_id)
             flow = (

@@ -137,7 +137,12 @@ class CrewActivities:
         for raw in result.pop("steps", []) or []:
             if self._ctx.runs is not None:
                 await self._ctx.runs.record_step(StepRecord.model_validate(raw))
-        return SegmentResult.model_validate(result)
+        segment = SegmentResult.model_validate(result)
+        if self._ctx.runs is not None and await self._ctx.runs.budget_exceeded(workspace_id):
+            # P4.9 kill-switch: the segment's usage step just ledgered — the
+            # workflow cancels at this boundary instead of looping on.
+            segment = segment.model_copy(update={"budget_exceeded": True})
+        return segment
 
     @activity.defn
     async def finalize_conversation(self, inp: FinalizeConversationInput) -> None:

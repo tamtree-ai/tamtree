@@ -1,0 +1,199 @@
+"""P4.9 budgets & usage studio API tests: `/api/budgets` CRUD (single
+per-workspace row, upsert semantics) and `/api/usage/summary` month-to-date
+rollup over `usage_ledger`."""
+
+import uuid
+from collections.abc import AsyncIterator
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_sdk import PluginRegistry
+from tamtree_server.app import create_app
+from tamtree_server.auth import AuthDeps
+from tamtree_server.v1 import V1Deps
+
+CSRF = {"X-Tamtree-Client": "studio"}
+
+
+@pytest.fixture
+def budgets_app(app_engine: AsyncEngine) -> FastAPI:
+    return create_app(
+        V1Deps(
+            db=app_engine,
+            registry=PluginRegistry(),
+            workspace_id=str(uuid.uuid4()),
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="budgets-test-secret-0123456789abcdef"),
+    )
+
+
+@pytest.fixture
+async def api(budgets_app: FastAPI) -> AsyncIterator[tuple[httpx.AsyncClient, str]]:
+    """A session-authenticated client plus its workspace id."""
+    transport = httpx.ASGITransport(app=budgets_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        register = await client.post(
+            "/api/auth/register",
+            json={
+                "name": "Budgets Tester",
+                "email": f"budgets-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert register.status_code == 201, register.text
+        yield client, register.json()["workspace_id"]
+
+
+async def _insert_usage(
+    admin_engine: AsyncEngine,
+    workspace_id: str,
+    *,
+    tokens_in: int,
+    tokens_out: int,
+    cost_usd: str,
+) -> None:
+    """Seed one usage_ledger row for the workspace, straight past RLS as the
+    admin role — mirrors what tamtree_engine writes after a run step."""
+    run_id, flow_id = str(uuid.uuid4()), str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO flows (id, workspace_id, name) VALUES (:id, :ws, 'usage flow')"),
+            {"id": flow_id, "ws": workspace_id},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO runs (id, workspace_id, flow_id, status, trigger_type)"
+                " VALUES (:id, :ws, :flow, 'queued', 'api')"
+            ),
+            {"id": run_id, "ws": workspace_id, "flow": flow_id},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO usage_ledger"
+                " (workspace_id, run_id, node_id, provider, model,"
+                " tokens_in, tokens_out, cost_usd)"
+                " VALUES (:ws, :run, 'node-1', 'openai', 'gpt-test',"
+                " :tokens_in, :tokens_out, :cost_usd)"
+            ),
+            {
+                "ws": workspace_id,
+                "run": run_id,
+                "tokens_in": tokens_in,
+                "tokens_out": tokens_out,
+                "cost_usd": cost_usd,
+            },
+        )
+
+
+async def test_get_budget_empty(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    response = await client.get("/api/budgets")
+    assert response.status_code == 200
+    assert response.json() == {"budget": None}
+
+
+async def test_put_budget_creates(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    response = await client.put(
+        "/api/budgets", json={"monthly_limit_usd": "100.50"}, headers=CSRF
+    )
+    assert response.status_code == 200, response.text
+    budget = response.json()["budget"]
+    assert float(budget["monthly_limit_usd"]) == 100.5
+    assert budget["enabled"] is True
+    assert budget["created_at"]
+    assert budget["updated_at"]
+
+    fetched = await client.get("/api/budgets")
+    assert fetched.status_code == 200
+    assert float(fetched.json()["budget"]["monthly_limit_usd"]) == 100.5
+
+
+async def test_put_budget_updates_existing_row(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    first = await client.put(
+        "/api/budgets", json={"monthly_limit_usd": "50", "enabled": True}, headers=CSRF
+    )
+    assert first.status_code == 200, first.text
+    created_at = first.json()["budget"]["created_at"]
+
+    second = await client.put(
+        "/api/budgets", json={"monthly_limit_usd": "75", "enabled": False}, headers=CSRF
+    )
+    assert second.status_code == 200, second.text
+    budget = second.json()["budget"]
+    assert float(budget["monthly_limit_usd"]) == 75
+    assert budget["enabled"] is False
+    # Same per-workspace row — created_at is stable across the upsert.
+    assert budget["created_at"] == created_at
+
+    fetched = await client.get("/api/budgets")
+    assert float(fetched.json()["budget"]["monthly_limit_usd"]) == 75
+
+
+async def test_put_budget_invalid_limit_rejected(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    zero = await client.put("/api/budgets", json={"monthly_limit_usd": "0"}, headers=CSRF)
+    assert zero.status_code == 422
+    assert zero.json()["error"]["code"] == "validation_error"
+
+    negative = await client.put(
+        "/api/budgets", json={"monthly_limit_usd": "-5"}, headers=CSRF
+    )
+    assert negative.status_code == 422
+    assert negative.json()["error"]["code"] == "validation_error"
+
+
+async def test_delete_budget_clears_row(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    put = await client.put("/api/budgets", json={"monthly_limit_usd": "10"}, headers=CSRF)
+    assert put.status_code == 200, put.text
+
+    deleted = await client.delete("/api/budgets", headers=CSRF)
+    assert deleted.status_code == 204
+
+    fetched = await client.get("/api/budgets")
+    assert fetched.status_code == 200
+    assert fetched.json() == {"budget": None}
+
+
+async def test_usage_summary_empty(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    response = await client.get("/api/usage/summary")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["tokens_in"] == 0
+    assert body["tokens_out"] == 0
+    assert float(body["cost_usd"]) == 0
+    assert body["budget"] is None
+    assert len(body["month"]) == 7  # "YYYY-MM"
+    assert body["month"][4] == "-"
+
+
+async def test_usage_summary_reflects_ledger_and_budget(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    client, workspace_id = api
+    await _insert_usage(
+        admin_engine, workspace_id, tokens_in=100, tokens_out=50, cost_usd="1.500000"
+    )
+    await _insert_usage(
+        admin_engine, workspace_id, tokens_in=200, tokens_out=25, cost_usd="2.250000"
+    )
+    put = await client.put(
+        "/api/budgets", json={"monthly_limit_usd": "500"}, headers=CSRF
+    )
+    assert put.status_code == 200, put.text
+
+    response = await client.get("/api/usage/summary")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["tokens_in"] == 300
+    assert body["tokens_out"] == 75
+    assert float(body["cost_usd"]) == 3.75
+    assert body["budget"] is not None
+    assert float(body["budget"]["monthly_limit_usd"]) == 500

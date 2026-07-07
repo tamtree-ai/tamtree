@@ -71,6 +71,7 @@ from tamtree_server.v1 import (
     _page_query,
     _run_out,
     _validate_definition,
+    check_budget,
     create_conversation,
     post_conversation_message,
 )
@@ -503,6 +504,7 @@ async def test_run(
         definition = FlowDefinition.model_validate(draft)
         # A skill scan may have flipped since the draft was saved (P4.8).
         await _check_skill_attachments(conn, definition, deps.registry)
+        await check_budget(conn, ctx.workspace_id)  # P4.9: 402 before the run
     _validate_definition(definition, deps.registry)
     start_node_id = body.start_node_id if body is not None else None
     if start_node_id is not None:

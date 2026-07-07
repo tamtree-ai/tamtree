@@ -40,6 +40,15 @@ class ExecutionContext(Protocol):
 
     async def emit_event(self, event: "RunEvent") -> None: ...
 
+    def report_usage(
+        self, *, tokens_in: int, tokens_out: int, provider: str = "", model: str = ""
+    ) -> None: ...
+
+    # P4.9 cost capture: nodes that call an LLM report token counts (and the
+    # provider/model that priced them) so the engine writes the step's
+    # `usage_ledger` row — usage must reach the ledger even when the event
+    # stream is disabled, so it never rides `emit_event`.
+
     async def model_profile(self, name: str | None = None) -> dict[str, Any]: ...
 
     # One `model_profiles` row as a plain dict (id/name/provider/model/params/

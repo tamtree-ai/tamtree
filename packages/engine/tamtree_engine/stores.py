@@ -21,7 +21,7 @@ from tamtree_engine.lifecycle import RunLifecycleStatus
 if TYPE_CHECKING:
     from tamtree_sdk.events import RunEvent, TokenEvent
 
-    from tamtree_engine.models import StepRecord, TriggeredRun
+    from tamtree_engine.models import StepRecord, TriggeredRun, UsageTotals
 
 __all__ = [
     "EventPublisher",
@@ -114,6 +114,17 @@ class RunStore(Protocol):
 
     async def record_step(self, record: "StepRecord") -> None: ...
 
+    async def budget_exceeded(self, workspace_id: str) -> bool:
+        """P4.9 kill-switch check, run at every step boundary: True when the
+        workspace's month-to-date `usage_ledger` spend has reached an enabled
+        budget's monthly limit. No budget row (or a disabled one) is False."""
+        ...
+
+    async def usage_totals(self, workspace_id: str, run_id: str) -> "UsageTotals":
+        """P4.9 rollup read-back (§6.5 `record_usage`): the SUM over the
+        run's `run_steps` usage columns, for the terminal event."""
+        ...
+
     async def clear_conversation(
         self, workspace_id: str, conversation_id: str, *, workflow_id: str
     ) -> None:
@@ -144,6 +155,12 @@ class ModelResolver(Protocol):
     async def resolve_profile(
         self, workspace_id: str, name: str | None = None
     ) -> dict[str, Any] | None: ...
+
+    async def resolve_pricing(self, provider: str, model: str) -> dict[str, Any] | None:
+        """P4.9: the `model_pricing` price-book row for a provider/model as
+        `{"input_per_1k": Decimal, "output_per_1k": Decimal}` — None when the
+        model is unpriced (the step's usage still ledgers with cost 0)."""
+        ...
 
 
 @runtime_checkable

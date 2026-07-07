@@ -26,7 +26,7 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tamtree_server.events import TERMINAL_EVENTS
 from tamtree_server.studio import _tx
-from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+from tamtree_server.v1 import ApiError, DepsDep, V1Deps, check_budget
 
 __all__ = ["webhook_router"]
 
@@ -140,6 +140,7 @@ async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Respons
     input_ref = trigger_input_key(workspace_id, run_id)
     await deps.object_store.put_json(input_ref, {"main": [await _trigger_item(request)]})
     async with _tx(deps, workspace_id) as conn:
+        await check_budget(conn, workspace_id)  # P4.9: 402 before the INSERT
         await conn.execute(
             text(
                 "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"

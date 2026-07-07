@@ -93,6 +93,11 @@ class ProfileSource(Protocol):
         self, workspace_id: str, name: str | None = None
     ) -> dict[str, Any] | None: ...
 
+    async def resolve_pricing(self, provider: str, model: str) -> dict[str, Any] | None:
+        """P4.9: `{"input_per_1k": Decimal, "output_per_1k": Decimal}` from
+        the price book — None leaves segment cost at 0."""
+        ...
+
 
 @runtime_checkable
 class SkillStore(Protocol):
@@ -247,6 +252,7 @@ class _SegmentInput(BaseModel):
     # ({"decision", "message"?, "args"?}) for `approval` gates (§6.8).
     resume_value: str | dict[str, Any] | None = None
     turn_budget: int
+    segment_seq: int = 0  # deterministic usage-step key (P4.9)
 
 
 # -- the runner ---------------------------------------------------------------
@@ -532,7 +538,16 @@ class CrewSegmentRunner:
         turns_used = 0
         delegations: list[str] = []
         interrupted = False
-        emitter = CrewEventEmitter(run_id=run.run_id, sink=self._events)
+        # P4.9: everything in the segment prices at the lead profile's rate.
+        lead_profile = await self._models.resolve_profile(
+            run.workspace_id, config.model_profile
+        )
+        rates = None
+        if lead_profile is not None:
+            rates = await self._models.resolve_pricing(
+                str(lead_profile["provider"]), str(lead_profile["model"])
+            )
+        emitter = CrewEventEmitter(run_id=run.run_id, sink=self._events, rates=rates)
         pending_interrupt: tuple[str, str, dict[str, Any] | None] | None = None
 
         async def _emit_interrupt() -> None:
@@ -623,4 +638,23 @@ class CrewSegmentRunner:
             }
             for index, member in enumerate(delegations)
         ]
+        if emitter.tokens_in or emitter.tokens_out:
+            # P4.9: the segment's spend as one usage step — keyed by the
+            # workflow's deterministic `segment_seq` so at-least-once retries
+            # upsert (and ledger) exactly once per segment.
+            result["steps"].append(
+                {
+                    "run_id": run.run_id,
+                    "workspace_id": run.workspace_id,
+                    "node_id": f"crew-usage:{seg.segment_seq}",
+                    "node_type": "crew.usage",
+                    "step_index": seg.segment_seq,
+                    "status": "succeeded",
+                    "tokens_in": emitter.tokens_in,
+                    "tokens_out": emitter.tokens_out,
+                    "cost_usd": str(emitter.cost_usd),
+                    "provider": str(lead_profile["provider"]) if lead_profile else "",
+                    "model": str(lead_profile["model"]) if lead_profile else "",
+                }
+            )
         return result

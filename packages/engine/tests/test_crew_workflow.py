@@ -11,7 +11,6 @@ from typing import Any, ClassVar
 
 import pytest
 from tamtree_engine import (
-    TQ_DEFAULT,
     CrewActivities,
     CrewRunInput,
     CrewWorkflow,
@@ -22,6 +21,8 @@ from tamtree_engine import (
     RunOutput,
     RuntimeContext,
     StepRecord,
+    TQ_DEFAULT,
+    UsageTotals,
     WorkspaceHeavyLimiter,
 )
 from tamtree_engine.lifecycle import RunLifecycleStatus
@@ -103,6 +104,12 @@ class SpyRunStore:
 
     async def record_step(self, record: StepRecord) -> None:
         self.steps.append(record)
+
+    async def budget_exceeded(self, workspace_id: str) -> bool:
+        return False  # no budget configured in these tests
+
+    async def usage_totals(self, workspace_id: str, run_id: str) -> UsageTotals:
+        return UsageTotals()
 
     async def clear_conversation(
         self, workspace_id: str, conversation_id: str, *, workflow_id: str

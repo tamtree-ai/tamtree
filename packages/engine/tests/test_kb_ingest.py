@@ -1,0 +1,139 @@
+"""P6.1 KbIngestWorkflow: orchestration over the KbStore + Ingestor seams.
+
+The heavy pipeline and DB writes live behind seams, so these tests prove the
+workflow shape — prepare → run → complete on success, and prepare → run →
+fail (then re-raise) when ingestion errors — with time-skipping and fakes."""
+
+import contextlib
+from collections.abc import AsyncIterator
+
+import pytest
+from tamtree_engine import EngineSettings, RuntimeContext
+from tamtree_engine.models import (
+    IngestPlan,
+    IngestResult,
+    KbIngestComplete,
+    KbIngestFail,
+    KbIngestInput,
+)
+from tamtree_engine.runtime import TQ_DEFAULT
+from tamtree_engine.temporal import create_worker
+from tamtree_engine.workflows import KbIngestWorkflow
+from tamtree_sdk import PluginRegistry
+from temporalio.client import Client, WorkflowFailureError
+from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.exceptions import ApplicationError
+from temporalio.testing import WorkflowEnvironment
+
+
+class FakeKbStore:
+    def __init__(self) -> None:
+        self.events: list[tuple[str, str]] = []
+        self.completed: list[KbIngestComplete] = []
+        self.failed: list[KbIngestFail] = []
+
+    async def prepare_ingest(self, workspace_id: str, document_id: str) -> IngestPlan:
+        self.events.append(("prepare", document_id))
+        return IngestPlan(
+            workspace_id=workspace_id,
+            kb_id="kb-1",
+            document_id=document_id,
+            embed_profile="fake",
+            chunk_target_tokens=800,
+            chunk_overlap_pct=15,
+            source_kind="upload",
+            source_config={"content_ref": "obj-1"},
+        )
+
+    async def complete_ingest(
+        self, workspace_id: str, document_id: str, *, chunk_count: int
+    ) -> None:
+        self.events.append(("complete", document_id))
+        self.completed.append(
+            KbIngestComplete(
+                workspace_id=workspace_id, document_id=document_id, chunk_count=chunk_count
+            )
+        )
+
+    async def fail_ingest(self, workspace_id: str, document_id: str, *, error: str) -> None:
+        self.events.append(("fail", document_id))
+        self.failed.append(
+            KbIngestFail(workspace_id=workspace_id, document_id=document_id, error=error)
+        )
+
+
+class FakeIngestor:
+    def __init__(self, *, result: IngestResult | None = None, error: str | None = None) -> None:
+        self._result = result or IngestResult(chunk_count=3, embed_dim=8)
+        self._error = error
+        self.calls = 0
+
+    async def ingest(self, plan: IngestPlan) -> IngestResult:
+        self.calls += 1
+        if self._error is not None:
+            raise ApplicationError(self._error, non_retryable=True)
+        return self._result
+
+
+def _ctx(kb: FakeKbStore, ingestor: FakeIngestor) -> RuntimeContext:
+    return RuntimeContext(
+        registry=PluginRegistry(),
+        settings=EngineSettings(),
+        knowledge=kb,
+        ingestor=ingestor,
+    )
+
+
+@pytest.fixture(scope="module")
+async def env() -> AsyncIterator[WorkflowEnvironment]:
+    environment = await WorkflowEnvironment.start_time_skipping(
+        data_converter=pydantic_data_converter
+    )
+    try:
+        yield environment
+    finally:
+        await environment.shutdown()
+
+
+@pytest.fixture
+def client(env: WorkflowEnvironment) -> Client:
+    return env.client
+
+
+@contextlib.asynccontextmanager
+async def _worker(client: Client, ctx: RuntimeContext) -> AsyncIterator[None]:
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        yield
+
+
+async def test_ingest_success_records_ready(client: Client) -> None:
+    kb = FakeKbStore()
+    ingestor = FakeIngestor(result=IngestResult(chunk_count=5, embed_dim=8))
+    async with _worker(client, _ctx(kb, ingestor)):
+        result = await client.execute_workflow(
+            KbIngestWorkflow.run,
+            KbIngestInput(workspace_id="ws-1", document_id="doc-1"),
+            id="kb-ingest-ok",
+            task_queue=TQ_DEFAULT,
+        )
+    assert result.chunk_count == 5
+    assert ingestor.calls == 1
+    assert [name for name, _ in kb.events] == ["prepare", "complete"]
+    assert kb.completed[0].chunk_count == 5
+    assert kb.failed == []
+
+
+async def test_ingest_failure_records_error_and_raises(client: Client) -> None:
+    kb = FakeKbStore()
+    ingestor = FakeIngestor(error="parse blew up")
+    async with _worker(client, _ctx(kb, ingestor)):
+        with pytest.raises(WorkflowFailureError):
+            await client.execute_workflow(
+                KbIngestWorkflow.run,
+                KbIngestInput(workspace_id="ws-1", document_id="doc-2"),
+                id="kb-ingest-fail",
+                task_queue=TQ_DEFAULT,
+            )
+    assert [name for name, _ in kb.events] == ["prepare", "fail"]
+    assert "parse blew up" in kb.failed[0].error
+    assert kb.completed == []

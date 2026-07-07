@@ -14,6 +14,8 @@ from tamtree_sdk import PluginRegistry
 from tamtree_engine.stores import (
     EventPublisher,
     FlowProvider,
+    Ingestor,
+    KbStore,
     ModelResolver,
     ObjectStore,
     OutputDeliverer,
@@ -57,3 +59,5 @@ class RuntimeContext:
     events: EventPublisher | None = None  # §6.10 lifecycle stream + token channel
     models: ModelResolver | None = None  # model-profile source for AI nodes (P4.2)
     crew: SegmentRunner | None = None  # deepagents harness seam (P4.3, §6.4)
+    knowledge: KbStore | None = None  # KB ingest lifecycle writer (P6.1)
+    ingestor: Ingestor | None = None  # KB ingest pipeline seam (P6.1)

@@ -22,6 +22,11 @@ __all__ = [
     "HumanDecision",
     "HumanKind",
     "HumanMessage",
+    "IngestPlan",
+    "IngestResult",
+    "KbIngestComplete",
+    "KbIngestFail",
+    "KbIngestInput",
     "NodeRole",
     "NodeStepInput",
     "OnError",
@@ -410,3 +415,48 @@ class WorkflowPlan(BaseModel):
 
     def node(self, node_id: str) -> PlanNode:
         return next(node for node in self.nodes if node.id == node_id)
+
+
+# -- P6.1 knowledge ingestion (tamtree-system) ---------------------------------
+
+
+class KbIngestInput(BaseModel):
+    """`KbIngestWorkflow` argument (and `prepare_ingest` input): which document
+    in which workspace to ingest. The workflow shares no run_id with the run
+    engine — ingestion is system-namespace work, not a user run."""
+
+    workspace_id: str
+    document_id: str
+
+
+class IngestPlan(BaseModel):
+    """What `prepare_ingest` reads from the KB + document rows so the heavy
+    `run_ingest` activity can fetch → parse → chunk → embed → upsert without
+    another DB round-trip. `source_config` is the KnowledgeSource's config
+    (e.g. `{content_ref, mime_type}` for upload, `{url}` for url)."""
+
+    workspace_id: str
+    kb_id: str
+    document_id: str
+    embed_profile: str
+    chunk_target_tokens: int
+    chunk_overlap_pct: int
+    source_kind: str
+    source_config: dict[str, Any] = Field(default_factory=dict)
+
+
+class IngestResult(BaseModel):
+    chunk_count: int
+    embed_dim: int
+
+
+class KbIngestComplete(BaseModel):
+    workspace_id: str
+    document_id: str
+    chunk_count: int
+
+
+class KbIngestFail(BaseModel):
+    workspace_id: str
+    document_id: str
+    error: str

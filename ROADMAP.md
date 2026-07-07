@@ -140,7 +140,10 @@
   - [x] **P4.10c Pipeline-as-tool** — harness `run_pipeline` interrupt tool → `SegmentResult.kind="pipeline_call"`; `CrewWorkflow` stages+runs child `PipelineWorkflow` (`prepare_pipeline_call`/`collect_pipeline_call`), resumes the segment with the child output; child cost rolls up to the parent ledger; unpublished-flow/failed-call resume with an error the agent can react to
     - Accept (P4.10b+c): `test_nesting.py` (4) — crew-as-node rollup + downstream read, crew-as-node budget cancel, pipeline-as-tool round-trip + rollup, pipeline-as-tool budget cancel; `test_harness.py` +1 (`run_pipeline` interrupt/resume); gates green (616 pytest / 116 vitest)
     - Deferred: a *seed* crew-as-node example (Support Assistant embedded in a pipeline) needs the seed to publish the crew and resolve `crew_flow_id` post-insert — the dev seed installs unpublished drafts with generated ids, so a hardcoded example can't resolve at runtime. Capability + tests land here; the wired demo waits on seed publish/resolve (P9-era seed work).
-- [ ] P4.11 P4 exit verified (full FakeModel CI suite; nightly live smoke on one API model + Ollama configured)
+- [ ] P4.11 P4 exit verified (full FakeModel CI suite; nightly live smoke on one API model + Ollama configured) *(automated exit met — see 2026-07-07 twelfth-session note; **manual browser verify remains**)*
+  - [x] Full FakeModel gate suite green: 616 pytest / 116 vitest; `make kernel-smoke` PASS (§20.1 zero-plugin boot)
+  - [x] Nightly live smoke **configured**: `ci.yml` `live-smoke` job (schedule-only, `if: github.event_name == 'schedule'`) starts Ollama + supplies one API model from secrets/vars; `packages/ai/tests/test_live_smoke.py` (marker `live_smoke`, gated on `TAMTREE_LIVE_SMOKE=1`, self-skips per missing credential) — fully skipped on PR/`make gates`, so the deterministic path stays offline
+  - [ ] **Manual (standing Step-0, still postponed):** Skills + crew-HiL **browser** verify (no automated spec yet; needs `make dev` + `uv run tamtree worker` + a crafted HiL crew run + Playwright authoring); P4.1 models-page design shots. Backend HiL/Skills paths are covered by `test_crew_workflow.py` + `test_harness.py` + frontend vitest; the browser walk-through is the gap.
 
 ## P5 — Connectors & MCP (WS2)
 
@@ -264,8 +267,19 @@ resumes the segment with its output. Nested budget trip cancels the whole run
 at the boundary (one SEC-H1 audit at the top level). New: `test_nesting.py`
 (4), `test_harness.py` +1. Gates green: **616 pytest / 116 vitest**, ruff /
 mypy / import-linter clean. **Deferred:** a wired seed crew-as-node demo (needs
-seed to publish the crew + resolve `crew_flow_id`). Next: **P4.11** P4 exit
-verify (+ standing Step-0 end-to-end verification).
+seed to publish the crew + resolve `crew_flow_id`).
+
+**P4.11 (same session) — automated exit met; manual browser verify remains.**
+Full FakeModel suite green (616 pytest / 116 vitest); `make kernel-smoke` PASS.
+Nightly live smoke **configured**: added the `live-smoke` CI job (schedule-only
+cron `0 7 * * *`; starts Ollama, one API model from `secrets.LIVE_API_KEY` +
+`vars.LIVE_*`) and `packages/ai/tests/test_live_smoke.py` (marker `live_smoke`,
+gated on `TAMTREE_LIVE_SMOKE=1`, self-skips per missing credential; fully
+skipped on PR/`make gates`). **Still pending (standing Step-0):** the Skills +
+crew-HiL *browser* verify (no Playwright spec yet; the existing `e2e/journey.spec.ts`
+only covers the P2 pipeline build/run) and P4.1 models-page design shots — both
+need the interactive dev stack. P4.11 checkbox left open until the browser walk
+lands.
 
 **2026-07-07 (eleventh session) — P4.10 Batch A complete.** Budgets UI,
 402 integration tests, kill-switch audit event. Gates green (611 pytest /

@@ -168,3 +168,6 @@ forbidden_modules = [
 testpaths = ["packages"]
 addopts = ["--import-mode=importlib"]
 asyncio_mode = "auto"
+markers = [
+    "live_smoke: nightly live-model smoke — real network; gated on TAMTREE_LIVE_SMOKE=1 (P4.11)",
+]

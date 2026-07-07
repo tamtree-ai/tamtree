@@ -203,7 +203,10 @@ def main(argv: list[str] | None = None) -> int:
     worker = subparsers.add_parser("worker", help="run a Temporal worker (P1.3)")
     worker.add_argument(
         "--queues",
-        default="tq-default,tq-heavy,tq-io",
+        # Mirrors tamtree_engine.runtime.ALL_TASK_QUEUES — tq-crew must be
+        # included or `CrewWorkflow` runs (chat, crew-as-node) never get a
+        # poller and sit `queued` forever (P4.11 browser-verify finding).
+        default="tq-default,tq-crew,tq-heavy,tq-io",
         help="comma-separated task queues to serve",
     )
     worker.add_argument("--namespace", default=None, help="Temporal namespace override")

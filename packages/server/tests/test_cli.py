@@ -30,3 +30,16 @@ async def test_db_upgrade_stamped_head(migrated_db: str) -> None:
 def test_worker_rejects_unknown_queue() -> None:
     with pytest.raises(SystemExit, match="unknown task queue 'tq-bogus'"):
         main(["worker", "--queues", "tq-bogus"])
+
+
+def test_worker_default_queues_include_tq_crew(monkeypatch: pytest.MonkeyPatch) -> None:
+    """P4.11 browser-verify finding: `tamtree worker` with no `--queues` must
+    still poll `tq-crew`, or every `CrewWorkflow` run (chat, crew-as-node)
+    sits `queued` forever — no worker ever picks it up."""
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(
+        "tamtree_server.cli._run_worker",
+        lambda queues, namespace: captured.update(queues=queues, namespace=namespace),
+    )
+    assert main(["worker"]) == 0
+    assert captured["queues"] == ["tq-default", "tq-crew", "tq-heavy", "tq-io"]

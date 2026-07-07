@@ -40,12 +40,18 @@ class UploadKnowledgeSource:
         self, config: dict[str, Any], ctx: IngestContext
     ) -> AsyncIterator[SourceDocument]:
         content_ref = str(config["content_ref"])
-        yield SourceDocument(
-            uri=str(config.get("filename") or content_ref),
-            mime_type=str(config.get("mime_type") or "text/plain"),
-            content_ref=content_ref,
-            metadata={"filename": str(config.get("filename") or "")},
-        )
+        filename = str(config.get("filename") or "")
+        mime = str(config.get("mime_type") or "text/plain")
+
+        async def generate() -> AsyncIterator[SourceDocument]:
+            yield SourceDocument(
+                uri=filename or content_ref,
+                mime_type=mime,
+                content_ref=content_ref,
+                metadata={"filename": filename},
+            )
+
+        return generate()
 
 
 class UrlKnowledgeSource:
@@ -76,9 +82,13 @@ class UrlKnowledgeSource:
             if owns_client:
                 await client.aclose()
         content_ref = await ctx.put_object(data, mime)
-        yield SourceDocument(
-            uri=url, mime_type=mime, content_ref=content_ref, metadata={"url": url}
-        )
+
+        async def generate() -> AsyncIterator[SourceDocument]:
+            yield SourceDocument(
+                uri=url, mime_type=mime, content_ref=content_ref, metadata={"url": url}
+            )
+
+        return generate()
 
 
 KNOWLEDGE_SOURCES = [UploadKnowledgeSource, UrlKnowledgeSource]

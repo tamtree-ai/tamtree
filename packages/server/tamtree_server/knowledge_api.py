@@ -6,9 +6,12 @@ KB config surface; documents, ingestion, and the managed `knowledge.search`
 tool live alongside the `KbIngestWorkflow`.
 """
 
+import base64
+import binascii
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
@@ -195,3 +198,208 @@ async def delete_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
         if result.first() is None:
             raise ApiError(404, "not_found", f"knowledge base {kb_id} not found")
     return Response(status_code=204)
+
+
+# -- documents + ingestion -----------------------------------------------------
+
+
+class DocumentCreate(BaseModel):
+    source_kind: Literal["upload", "url"]
+    url: str | None = None  # url kind
+    text: str | None = None  # upload kind — inline text
+    content_base64: str | None = None  # upload kind — binary
+    filename: str = ""
+    mime_type: str = "text/plain"
+
+
+class DocumentOut(BaseModel):
+    id: str
+    kb_id: str
+    source_kind: str
+    uri: str
+    mime_type: str
+    status: str
+    error: str
+    chunk_count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class DocumentPage(BaseModel):
+    items: list[DocumentOut]
+
+
+def _document_out(row: object) -> DocumentOut:
+    r = row
+    return DocumentOut(
+        id=str(r.id),  # type: ignore[attr-defined]
+        kb_id=str(r.kb_id),  # type: ignore[attr-defined]
+        source_kind=str(r.source_kind),  # type: ignore[attr-defined]
+        uri=str(r.uri or ""),  # type: ignore[attr-defined]
+        mime_type=str(r.mime_type or ""),  # type: ignore[attr-defined]
+        status=str(r.status),  # type: ignore[attr-defined]
+        error=str(r.error or ""),  # type: ignore[attr-defined]
+        chunk_count=int(r.chunk_count),  # type: ignore[attr-defined]
+        created_at=r.created_at,  # type: ignore[attr-defined]
+        updated_at=r.updated_at,  # type: ignore[attr-defined]
+    )
+
+
+_DOC_SELECT = (
+    "SELECT id, kb_id, source_kind, uri, mime_type, status, error, chunk_count,"
+    " created_at, updated_at FROM kb_documents"
+)
+
+
+async def _kb_exists(conn: AsyncConnection, kb_id: str) -> None:
+    row = (
+        await conn.execute(text("SELECT 1 FROM knowledge_bases WHERE id = :id"), {"id": kb_id})
+    ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"knowledge base {kb_id} not found")
+
+
+async def _trigger_ingest(deps: V1Deps, workspace_id: str, document_id: str) -> None:
+    """Fire `KbIngestWorkflow` on the tamtree-system namespace (best-effort: a
+    dev/test boot without the system client leaves the document `pending`)."""
+    if deps.temporal_system is None:
+        return
+    from tamtree_engine.models import KbIngestInput
+    from tamtree_engine.runtime import TQ_HEAVY
+    from tamtree_engine.workflows import KbIngestWorkflow
+
+    await deps.temporal_system.start_workflow(
+        KbIngestWorkflow.run,
+        KbIngestInput(workspace_id=workspace_id, document_id=document_id),
+        id=f"kb-ingest-{document_id}-{uuid7()}",
+        task_queue=TQ_HEAVY,
+    )
+
+
+@knowledge_router.get("/{kb_id}/documents")
+async def list_documents(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> DocumentPage:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _kb_exists(conn, kb_id)
+        rows = (
+            await conn.execute(
+                text(f"{_DOC_SELECT} WHERE kb_id = :kb ORDER BY created_at DESC"), {"kb": kb_id}
+            )
+        ).all()
+    return DocumentPage(items=[_document_out(row) for row in rows])
+
+
+@knowledge_router.post("/{kb_id}/documents", status_code=201)
+async def create_document(
+    kb_id: str, body: DocumentCreate, ctx: WorkspaceDep, deps: DepsDep
+) -> DocumentOut:
+    if body.source_kind == "url":
+        if not body.url:
+            raise ApiError(422, "validation_error", "url is required for a url document")
+        source_config: dict[str, object] = {"url": body.url}
+        uri = body.url
+        mime_type = body.mime_type
+    else:  # upload — store the bytes now; ingestion reads them back by content_ref
+        data = _upload_bytes(body)
+        if deps.object_store is None:
+            raise ApiError(500, "internal", "object store unavailable")
+        content_ref = f"kb/{ctx.workspace_id}/{kb_id}/{uuid7()}"
+        await deps.object_store.put_bytes(content_ref, data)
+        source_config = {
+            "content_ref": content_ref,
+            "mime_type": body.mime_type,
+            "filename": body.filename,
+        }
+        uri = body.filename or content_ref
+        mime_type = body.mime_type
+
+    document_id = str(uuid7())
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _kb_exists(conn, kb_id)
+        await conn.execute(
+            text(
+                "INSERT INTO kb_documents"
+                " (id, workspace_id, kb_id, source_kind, source_config, uri, mime_type)"
+                " VALUES (:id, :ws, :kb, :kind, CAST(:config AS jsonb), :uri, :mime)"
+            ),
+            {
+                "id": document_id,
+                "ws": ctx.workspace_id,
+                "kb": kb_id,
+                "kind": body.source_kind,
+                "config": _json(source_config),
+                "uri": uri,
+                "mime": mime_type,
+            },
+        )
+        row = (
+            await conn.execute(text(f"{_DOC_SELECT} WHERE id = :id"), {"id": document_id})
+        ).first()
+    if row is None:
+        raise ApiError(500, "internal", "document create failed")
+    await _trigger_ingest(deps, ctx.workspace_id, document_id)
+    return _document_out(row)
+
+
+@knowledge_router.post("/{kb_id}/documents/{document_id}/reingest")
+async def reingest_document(
+    kb_id: str, document_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> DocumentOut:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = (
+            await conn.execute(
+                text(f"{_DOC_SELECT} WHERE id = :id AND kb_id = :kb"),
+                {"id": document_id, "kb": kb_id},
+            )
+        ).first()
+        if row is None:
+            raise ApiError(404, "not_found", f"document {document_id} not found")
+    await _trigger_ingest(deps, ctx.workspace_id, document_id)
+    return _document_out(row)
+
+
+@knowledge_router.delete(
+    "/{kb_id}/documents/{document_id}", status_code=204, response_class=Response
+)
+async def delete_document(
+    kb_id: str, document_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> Response:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        result = await conn.execute(
+            text("DELETE FROM kb_documents WHERE id = :id AND kb_id = :kb RETURNING id"),
+            {"id": document_id, "kb": kb_id},
+        )
+        if result.first() is None:
+            raise ApiError(404, "not_found", f"document {document_id} not found")
+    return Response(status_code=204)
+
+
+@knowledge_router.post("/{kb_id}/reindex")
+async def reindex_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> DocumentPage:
+    """Re-ingest every document (e.g. after an embedding-profile change)."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _kb_exists(conn, kb_id)
+        rows = (
+            await conn.execute(
+                text(f"{_DOC_SELECT} WHERE kb_id = :kb ORDER BY created_at DESC"), {"kb": kb_id}
+            )
+        ).all()
+    for row in rows:
+        await _trigger_ingest(deps, ctx.workspace_id, str(row.id))
+    return DocumentPage(items=[_document_out(row) for row in rows])
+
+
+def _upload_bytes(body: DocumentCreate) -> bytes:
+    if body.content_base64 is not None:
+        try:
+            return base64.b64decode(body.content_base64, validate=True)
+        except (binascii.Error, ValueError) as error:
+            raise ApiError(422, "validation_error", "content_base64 is not valid base64") from error
+    if body.text is not None:
+        return body.text.encode("utf-8")
+    raise ApiError(422, "validation_error", "an upload document needs text or content_base64")
+
+
+def _json(value: dict[str, object]) -> str:
+    import json
+
+    return json.dumps(value)

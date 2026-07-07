@@ -86,6 +86,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_sdk.tools import ToolRuntime
 
     from tamtree_server.idempotency import PostgresIdempotencyStore
+    from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor
 
     def _idempotency_factory(workspace_id: str) -> PostgresIdempotencyStore:
         return PostgresIdempotencyStore(db_engine, workspace_id=workspace_id)
@@ -128,6 +129,8 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         # share TAMTREE_ROOT_KEY for stored keys to resolve.
         models=models,
         crew=crew,
+        knowledge=PostgresKbStore(db_engine),
+        ingestor=ServerIngestor(registry=registry, object_store=object_store, models=models),
     )
 
 

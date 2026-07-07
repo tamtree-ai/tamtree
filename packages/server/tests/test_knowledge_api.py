@@ -2,6 +2,7 @@
 uniqueness, embed-profile change clears embed_dim, and RLS cross-tenant
 isolation (a KB in workspace A is invisible to workspace B)."""
 
+import base64
 import uuid
 from collections.abc import AsyncIterator
 
@@ -10,6 +11,7 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_sdk import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
@@ -21,7 +23,13 @@ CSRF = {"X-Tamtree-Client": "studio"}
 @pytest.fixture
 def ws_app(app_engine: AsyncEngine) -> FastAPI:
     return create_app(
-        V1Deps(db=app_engine, registry=PluginRegistry(), workspace_id=str(uuid.uuid4())),
+        V1Deps(
+            db=app_engine,
+            registry=PluginRegistry(),
+            workspace_id=str(uuid.uuid4()),
+            object_store=InMemoryObjectStore(),
+            # temporal_system is None → ingest is not fired; documents stay pending.
+        ),
         auth=AuthDeps(db=app_engine, jwt_secret="p6-test-secret-0123456789abcdef"),
     )
 
@@ -151,3 +159,80 @@ async def test_rls_isolates_across_workspaces(ws_app: FastAPI) -> None:
     finally:
         await alice.aclose()
         await bob.aclose()
+
+
+async def _create_kb(api: httpx.AsyncClient, name: str = "Docs KB") -> str:
+    kb = await api.post(
+        "/api/knowledge-bases", json={"name": name, "embed_profile": "fake"}, headers=CSRF
+    )
+    assert kb.status_code == 201, kb.text
+    return str(kb.json()["id"])
+
+
+async def test_url_document_crud(api: httpx.AsyncClient) -> None:
+    kb_id = await _create_kb(api)
+    created = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={"source_kind": "url", "url": "https://example.com/policy.txt"},
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    doc = created.json()
+    assert doc["source_kind"] == "url"
+    assert doc["uri"] == "https://example.com/policy.txt"
+    assert doc["status"] == "pending"  # no system Temporal client in tests
+
+    listed = await api.get(f"/api/knowledge-bases/{kb_id}/documents")
+    assert [d["id"] for d in listed.json()["items"]] == [doc["id"]]
+
+    reingest = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents/{doc['id']}/reingest", headers=CSRF
+    )
+    assert reingest.status_code == 200
+
+    deleted = await api.delete(f"/api/knowledge-bases/{kb_id}/documents/{doc['id']}", headers=CSRF)
+    assert deleted.status_code == 204
+    assert (await api.get(f"/api/knowledge-bases/{kb_id}/documents")).json()["items"] == []
+
+
+async def test_upload_document_stores_bytes(api: httpx.AsyncClient) -> None:
+    kb_id = await _create_kb(api, "Upload KB")
+    # inline text
+    text_doc = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={"source_kind": "upload", "text": "hello handbook", "filename": "handbook.md"},
+        headers=CSRF,
+    )
+    assert text_doc.status_code == 201, text_doc.text
+    assert text_doc.json()["uri"] == "handbook.md"
+
+    # base64 binary
+    payload = base64.b64encode(b"binary bytes").decode()
+    bin_doc = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={"source_kind": "upload", "content_base64": payload, "filename": "data.bin"},
+        headers=CSRF,
+    )
+    assert bin_doc.status_code == 201, bin_doc.text
+
+
+async def test_upload_requires_content(api: httpx.AsyncClient) -> None:
+    kb_id = await _create_kb(api, "Empty KB")
+    resp = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={"source_kind": "upload", "filename": "x.txt"},
+        headers=CSRF,
+    )
+    assert resp.status_code == 422
+
+
+async def test_reindex_returns_documents(api: httpx.AsyncClient) -> None:
+    kb_id = await _create_kb(api, "Reindex KB")
+    await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={"source_kind": "url", "url": "https://example.com/a.txt"},
+        headers=CSRF,
+    )
+    reindex = await api.post(f"/api/knowledge-bases/{kb_id}/reindex", headers=CSRF)
+    assert reindex.status_code == 200
+    assert len(reindex.json()["items"]) == 1

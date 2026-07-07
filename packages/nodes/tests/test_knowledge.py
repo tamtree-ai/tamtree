@@ -5,7 +5,6 @@ from typing import Any
 
 import httpx
 import pypdf
-import pytest
 from tamtree_nodes.knowledge import (
     UploadKnowledgeSource,
     UrlKnowledgeSource,
@@ -68,13 +67,11 @@ def test_parse_pdf_routes_through_pypdf() -> None:
 async def test_upload_source_points_at_existing_ref() -> None:
     source = UploadKnowledgeSource()
     ctx = FakeIngestContext()
-    docs = [
-        doc
-        async for doc in source.fetch(
-            {"content_ref": "obj-42", "filename": "handbook.md", "mime_type": "text/markdown"},
-            ctx,
-        )
-    ]
+    iterator = await source.fetch(
+        {"content_ref": "obj-42", "filename": "handbook.md", "mime_type": "text/markdown"},
+        ctx,
+    )
+    docs = [doc async for doc in iterator]
     assert len(docs) == 1
     assert docs[0].content_ref == "obj-42"
     assert docs[0].mime_type == "text/markdown"
@@ -85,7 +82,8 @@ async def test_url_source_fetches_and_stores() -> None:
     response = httpx.Response(200, content=b"hello world", headers={"content-type": "text/plain"})
     source = UrlKnowledgeSource(client=FakeHttpClient(response))  # type: ignore[arg-type]
     ctx = FakeIngestContext()
-    docs = [doc async for doc in source.fetch({"url": "https://example.com/doc.txt"}, ctx)]
+    iterator = await source.fetch({"url": "https://example.com/doc.txt"}, ctx)
+    docs = [doc async for doc in iterator]
     assert len(docs) == 1
     assert docs[0].uri == "https://example.com/doc.txt"
     assert docs[0].mime_type == "text/plain"

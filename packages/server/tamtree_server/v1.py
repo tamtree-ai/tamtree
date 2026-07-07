@@ -100,6 +100,7 @@ class V1Deps:
     events: RedisRunEventStream | None = None
     object_store: ObjectStore | None = None  # draft-run snapshots + output reads (P2.6)
     crypto: EnvelopeCrypto | None = None  # credential envelope crypto (P4.1, §7)
+    temporal_system: TemporalClient | None = None  # tamtree-system ns (KB ingest, P6.1)
 
 
 def _deps(request: Request) -> V1Deps:

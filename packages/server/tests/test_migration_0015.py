@@ -10,8 +10,9 @@ new-published-version repoint, the tool-FK guard, and idempotency.
 import importlib.util
 import json
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 import tamtree_server
@@ -26,12 +27,12 @@ _MIGRATION = (
 )
 
 
-def _load_run_migration():
+def _load_run_migration() -> Callable[[Any], None]:
     spec = importlib.util.spec_from_file_location("m0015", _MIGRATION)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.run_migration
+    return module.run_migration  # type: ignore[no-any-return]
 
 
 @pytest.fixture
@@ -42,7 +43,7 @@ def sync_engine(migrated_db: str) -> Iterator[Engine]:
     engine.dispose()
 
 
-def _crew_def(params: dict) -> dict:
+def _crew_def(params: dict[str, Any]) -> dict[str, Any]:
     return {
         "flow_type": "crew",
         "nodes": [
@@ -176,6 +177,7 @@ def test_migration_converts_inline_config(sync_engine: Engine) -> None:
         new_version = conn.execute(
             text("SELECT version, definition FROM flow_versions WHERE id = :id"), {"id": active}
         ).first()
+        assert new_version is not None
         assert new_version.version == 2
         assert new_version.definition["nodes"][0]["params"]["agent_id"] == agent_id
         old = conn.execute(

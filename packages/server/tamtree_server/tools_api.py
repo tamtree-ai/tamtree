@@ -197,6 +197,7 @@ def _tool_spec(row: Any) -> ToolSpec:
         side_effecting=bool(row["side_effecting"]),
         endpoint=row.get("endpoint"),
         entrypoint=row.get("entrypoint") or row.get("mcp_tool_name"),
+        mcp_server_id=str(row["mcp_server_id"]) if row.get("mcp_server_id") else None,
     )
 
 
@@ -317,7 +318,7 @@ async def test_tool(
                 await conn.execute(
                     text(
                         "SELECT id, kind::text, side_effecting, endpoint, entrypoint,"
-                        " mcp_tool_name, review_status::text FROM tools"
+                        " mcp_tool_name, mcp_server_id, review_status::text FROM tools"
                         " WHERE id = :id AND workspace_id = :workspace_id"
                     ),
                     {"id": tool_id, "workspace_id": ctx.workspace_id},

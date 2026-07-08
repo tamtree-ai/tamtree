@@ -36,7 +36,7 @@ _SKILLS_SQL = text(
 
 _TOOLS_SQL = text(
     "SELECT t.id, t.kind::text AS kind, t.side_effecting, t.endpoint, t.entrypoint,"
-    " t.mcp_tool_name"
+    " t.mcp_tool_name, t.mcp_server_id"
     " FROM agent_tools at JOIN tools t ON t.id = at.tool_id"
     " WHERE at.agent_version_id = :vid ORDER BY at.attach_order"
 )
@@ -75,6 +75,7 @@ class PostgresAgentResolver:
                     "side_effecting": bool(row.side_effecting),
                     "endpoint": row.endpoint,
                     "entrypoint": row.entrypoint or row.mcp_tool_name,
+                    "mcp_server_id": str(row.mcp_server_id) if row.mcp_server_id else None,
                 }
                 for row in (await conn.execute(_TOOLS_SQL, {"vid": version_id})).all()
             ]

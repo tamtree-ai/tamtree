@@ -9,11 +9,13 @@ duplicated per entry point.
 
 from __future__ import annotations
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_ai.tool_runtime import CompositeToolRuntime
 from tamtree_sdk import PluginRegistry
-from tamtree_sdk.tools import ToolRuntime
+from tamtree_sdk.tools import ToolRuntime, ToolSpec
 
+from tamtree_server.credentials import credential_auth_headers
 from tamtree_server.crypto import EnvelopeCrypto
 from tamtree_server.idempotency import PostgresIdempotencyStore
 from tamtree_server.knowledge_search import ENTRYPOINT as KNOWLEDGE_SEARCH
@@ -21,6 +23,38 @@ from tamtree_server.knowledge_search import KnowledgeSearchRuntime
 from tamtree_server.modelresolver import PostgresModelResolver
 
 __all__ = ["build_tool_runtime"]
+
+
+def _build_mcp_auth_resolver(db_engine: AsyncEngine, registry: PluginRegistry):
+    """A resolver that turns an mcp_external tool into the auth headers of its
+    server's stored credential — read fresh on each call (OAuth auto-refreshes),
+    never held on the ToolSpec."""
+    provider = registry.credential_providers().get("envelope")
+
+    async def resolve(tool: ToolSpec, workspace_id: str) -> dict[str, str]:
+        server_id = tool.mcp_server_id
+        if not server_id or provider is None:
+            return {}
+        async with db_engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT s.credential_id, c.type::text AS auth_type"
+                        " FROM mcp_servers s LEFT JOIN credentials c ON c.id = s.credential_id"
+                        " WHERE s.id = :id AND s.workspace_id = :ws"
+                    ),
+                    {"id": server_id, "ws": workspace_id},
+                )
+            ).first()
+        if row is None or row.credential_id is None:
+            return {}
+        data = await provider.get(workspace_id, str(row.credential_id))
+        return credential_auth_headers(str(row.auth_type), data)
+
+    return resolve
 
 
 def build_tool_runtime(
@@ -46,4 +80,5 @@ def build_tool_runtime(
                 engine=db_engine, registry=registry, models=resolver
             )
         },
+        mcp_auth_resolver=_build_mcp_auth_resolver(db_engine, registry),
     )

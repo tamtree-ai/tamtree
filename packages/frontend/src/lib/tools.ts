@@ -13,9 +13,15 @@ export interface McpServer {
   last_sync_at: string | null;
   last_error: string | null;
   tool_count: number;
+  auth_type: string;
+  credential_id: string | null;
+  // Present only right after registering an OAuth2 server: redirect here to sign in.
+  authorize_url?: string | null;
   created_at: string;
   updated_at: string;
 }
+
+export type McpAuthType = 'none' | 'api_key' | 'bearer' | 'oauth2';
 
 export interface Tool {
   id: string;
@@ -45,6 +51,9 @@ export interface ToolTestResult {
 export interface McpServerCreate {
   name: string;
   url: string;
+  auth_type?: McpAuthType;
+  // Secret fields for the chosen auth type (never returned by the API).
+  auth?: Record<string, string>;
 }
 
 export interface SyncResult {

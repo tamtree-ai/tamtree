@@ -21,6 +21,7 @@ import {
   listMcpServers,
   listTools,
   syncMcpServer,
+  type McpAuthType,
   type McpServer,
   type Tool,
 } from '../lib/tools';
@@ -86,7 +87,38 @@ function riskBadge(tool: Tool) {
   );
 }
 
-const EMPTY_FORM = { name: '', url: '' };
+interface AuthField {
+  name: string;
+  label: string;
+  secret?: boolean;
+  required?: boolean;
+  placeholder?: string;
+}
+
+// Minimal per-auth-type field sets (mirrors the backend credential types).
+const AUTH_FIELDS: Record<Exclude<McpAuthType, 'none'>, AuthField[]> = {
+  api_key: [
+    { name: 'api_key', label: 'API key', secret: true, required: true },
+    { name: 'header_name', label: 'Header name (optional)', placeholder: 'Authorization' },
+  ],
+  bearer: [{ name: 'token', label: 'Token', secret: true, required: true }],
+  oauth2: [
+    { name: 'client_id', label: 'Client ID', required: true },
+    { name: 'client_secret', label: 'Client secret', secret: true, required: true },
+    { name: 'authorize_url', label: 'Authorize URL', required: true, placeholder: 'https://…/authorize' },
+    { name: 'token_url', label: 'Token URL', required: true, placeholder: 'https://…/token' },
+    { name: 'scopes', label: 'Scopes (optional)', placeholder: 'read write' },
+  ],
+};
+
+interface ConnectForm {
+  name: string;
+  url: string;
+  auth_type: McpAuthType;
+  auth: Record<string, string>;
+}
+
+const EMPTY_FORM: ConnectForm = { name: '', url: '', auth_type: 'none', auth: {} };
 
 export function ToolsPage() {
   const queryClient = useQueryClient();
@@ -112,8 +144,20 @@ export function ToolsPage() {
   };
 
   const connect = useMutation({
-    mutationFn: () => createMcpServer({ name: form.name.trim(), url: form.url.trim() }),
-    onSuccess: () => {
+    mutationFn: () =>
+      createMcpServer({
+        name: form.name.trim(),
+        url: form.url.trim(),
+        auth_type: form.auth_type,
+        auth: form.auth_type === 'none' ? undefined : form.auth,
+      }),
+    onSuccess: (server) => {
+      // OAuth2: hand the browser off to the provider; the callback returns to
+      // the app, then the user syncs the server to pull its tools.
+      if (server.authorize_url) {
+        window.location.href = server.authorize_url;
+        return;
+      }
       setForm(EMPTY_FORM);
       setConnecting(false);
       invalidate();
@@ -169,7 +213,12 @@ export function ToolsPage() {
 
   const serverItems = servers.data?.items ?? [];
   const mcpEndpoint = `${window.location.origin}/v1/mcp`;
-  const canConnect = form.name.trim() !== '' && form.url.trim() !== '';
+  const authOk =
+    form.auth_type === 'none' ||
+    AUTH_FIELDS[form.auth_type].every(
+      (field) => !field.required || (form.auth[field.name] ?? '').trim() !== '',
+    );
+  const canConnect = form.name.trim() !== '' && form.url.trim() !== '' && authOk;
 
   const mutationError =
     (sync.isError && 'Couldn’t sync that server — check it’s reachable and try again.') ||
@@ -225,10 +274,53 @@ export function ToolsPage() {
               />
             </div>
           </div>
-          <p className="mt-3 text-[12px] text-ink-3">
-            Works with public servers today. Servers that need a sign-in or an API key aren&apos;t
-            supported yet.
-          </p>
+          <div className="mt-4 flex flex-col gap-1.5">
+            <Label htmlFor="mcp-auth">Authentication</Label>
+            <select
+              id="mcp-auth"
+              className="rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+              value={form.auth_type}
+              onChange={(event) =>
+                setForm({ ...form, auth_type: event.target.value as McpAuthType, auth: {} })
+              }
+            >
+              <option value="none">None — public server</option>
+              <option value="api_key">API key</option>
+              <option value="bearer">Bearer token</option>
+              <option value="oauth2">OAuth 2.0 — sign in</option>
+            </select>
+          </div>
+
+          {form.auth_type !== 'none' && (
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              {AUTH_FIELDS[form.auth_type].map((field) => (
+                <div key={field.name} className="flex flex-col gap-1.5">
+                  <Label htmlFor={`auth-${field.name}`}>{field.label}</Label>
+                  <Input
+                    id={`auth-${field.name}`}
+                    type={field.secret ? 'password' : 'text'}
+                    placeholder={field.placeholder}
+                    autoComplete="off"
+                    value={form.auth[field.name] ?? ''}
+                    onChange={(event) =>
+                      setForm({
+                        ...form,
+                        auth: { ...form.auth, [field.name]: event.target.value },
+                      })
+                    }
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+
+          {form.auth_type === 'oauth2' && (
+            <p className="mt-3 text-[12px] text-ink-3">
+              You&apos;ll be sent to sign in, then brought back. Afterwards, hit{' '}
+              <b>Sync</b> on the server to pull in its tools.
+            </p>
+          )}
+
           {connect.isError && (
             <p className="mt-3 text-sm text-critical-ink">
               Couldn&apos;t connect —{' '}
@@ -237,7 +329,7 @@ export function ToolsPage() {
           )}
           <div className="mt-4 flex justify-end">
             <Button type="submit" disabled={!canConnect || connect.isPending}>
-              Connect &amp; sync
+              {form.auth_type === 'oauth2' ? 'Save & sign in' : 'Connect & sync'}
             </Button>
           </div>
         </form>

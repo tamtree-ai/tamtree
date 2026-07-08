@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 from urllib.parse import urlparse
@@ -77,13 +77,26 @@ async def list_remote_tools(
         return [tool_snapshot(tool) for tool in listed.tools]
 
 
+# Resolves a server's stored credential into auth headers at call time, given
+# the tool and its workspace. Injected by the server/worker wiring so this
+# package stays free of DB/credential concerns — and so secrets never live on
+# the ToolSpec or in graph state.
+AuthResolver = Callable[[ToolSpec, str], Awaitable[dict[str, str]]]
+
+
 class McpHttpToolRuntime:
     """§17.6 `ToolRuntime` for `kind='mcp_external'`."""
 
     name = "mcp_http"
 
-    def __init__(self, *, http_client: httpx.AsyncClient | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        http_client: httpx.AsyncClient | None = None,
+        auth_resolver: AuthResolver | None = None,
+    ) -> None:
         self._http_client = http_client
+        self._auth_resolver = auth_resolver
 
     async def execute(
         self,
@@ -94,7 +107,7 @@ class McpHttpToolRuntime:
         idempotency_key: str | None,
         limits: ToolLimits,
     ) -> ToolResult:
-        del workspace_id, idempotency_key, limits
+        del idempotency_key, limits
         started = time.monotonic()
         endpoint = tool.endpoint
         if not endpoint:
@@ -105,9 +118,18 @@ class McpHttpToolRuntime:
         except ValueError as error:
             return _fail(str(error), started)
 
+        headers: dict[str, str] = {}
+        if self._auth_resolver is not None:
+            try:
+                headers = await self._auth_resolver(tool, workspace_id)
+            except Exception as error:  # a broken credential shouldn't crash the run
+                return _fail(f"could not resolve MCP credentials: {error}", started)
+
         payload = {key: value for key, value in input.items() if not key.startswith("__")}
         try:
-            async with _open_session(endpoint, http_client=self._http_client) as session:
+            async with _open_session(
+                endpoint, http_client=self._http_client, headers=headers or None
+            ) as session:
                 response = await session.call_tool(str(mcp_tool_name), payload)
         except (ValueError, httpx.HTTPError) as error:
             return _fail(str(error), started)

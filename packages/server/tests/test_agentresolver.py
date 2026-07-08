@@ -154,6 +154,7 @@ async def test_resolve_agent_full(admin_engine: AsyncEngine) -> None:
             "side_effecting": False,
             "endpoint": None,
             "entrypoint": "do.thing",
+            "mcp_server_id": None,
         }
     ]
 

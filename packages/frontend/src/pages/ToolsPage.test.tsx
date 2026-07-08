@@ -32,6 +32,8 @@ const server = (overrides: Partial<McpServer>): McpServer => ({
   last_sync_at: '2026-07-07T10:00:00',
   last_error: null,
   tool_count: 3,
+  auth_type: 'none',
+  credential_id: null,
   created_at: '2026-07-07T10:00:00',
   updated_at: '2026-07-07T10:00:00',
   ...overrides,
@@ -150,6 +152,30 @@ describe('ToolsPage', () => {
       expect(JSON.parse(String(posted?.[1]?.body))).toEqual({
         name: 'CRM tools',
         url: 'https://mcp.example.com/mcp',
+        auth_type: 'none',
+      });
+    });
+  });
+
+  it('sends API-key auth when connecting a private server', async () => {
+    const fetchMock = stubApi([]);
+    mount();
+    await screen.findByText('No tools yet.');
+    fireEvent.click(screen.getByRole('button', { name: 'Connect MCP server' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Private' } });
+    fireEvent.change(screen.getByLabelText('Server URL'), {
+      target: { value: 'https://mcp.example.com/mcp' },
+    });
+    fireEvent.change(screen.getByLabelText('Authentication'), { target: { value: 'api_key' } });
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'sek-123' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Connect & sync' }));
+    await vi.waitFor(() => {
+      const posted = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST');
+      expect(JSON.parse(String(posted?.[1]?.body))).toEqual({
+        name: 'Private',
+        url: 'https://mcp.example.com/mcp',
+        auth_type: 'api_key',
+        auth: { api_key: 'sek-123' },
       });
     });
   });

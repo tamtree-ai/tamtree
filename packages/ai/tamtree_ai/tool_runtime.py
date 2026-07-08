@@ -5,7 +5,7 @@ from typing import Any
 
 from tamtree_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
 
-from tamtree_ai.mcp_client import McpHttpToolRuntime
+from tamtree_ai.mcp_client import AuthResolver, McpHttpToolRuntime
 
 __all__ = ["CompositeToolRuntime"]
 
@@ -25,9 +25,10 @@ class CompositeToolRuntime:
         idempotency_factory: IdempotencyFactory | None = None,
         http_client: Any | None = None,
         native_runtimes: dict[str, ToolRuntime] | None = None,
+        mcp_auth_resolver: AuthResolver | None = None,
     ) -> None:
         self._subprocess = code_runtime
-        self._mcp = McpHttpToolRuntime(http_client=http_client)
+        self._mcp = McpHttpToolRuntime(http_client=http_client, auth_resolver=mcp_auth_resolver)
         self._idempotency_factory = idempotency_factory
         # Managed native tools (e.g. knowledge.search, P6.2) keyed by entrypoint.
         self._native = dict(native_runtimes or {})

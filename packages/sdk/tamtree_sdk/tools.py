@@ -27,6 +27,10 @@ class ToolSpec(BaseModel):
     allow_autonomous: bool = False
     endpoint: str | None = None  # mcp_external
     entrypoint: str | None = None  # native/community/code
+    # mcp_external: the registered server this tool belongs to, so the runtime
+    # can resolve the server's stored credential (auth headers) at call time
+    # without the secret ever entering the ToolSpec / graph state.
+    mcp_server_id: str | None = None
 
 
 class ToolResult(BaseModel):

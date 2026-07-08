@@ -71,6 +71,45 @@ async def test_mcp_runtime_calls_remote_tool() -> None:
         assert "echo:hi" in json.dumps(result.output)
 
 
+async def test_mcp_runtime_injects_resolved_auth_headers() -> None:
+    captured: dict[str, Any] = {}
+
+    def _fake_open(url: str, *, http_client: Any = None, headers: Any = None) -> Any:
+        captured["headers"] = headers
+        cm = AsyncMock()
+        session = AsyncMock()
+        session.call_tool.return_value = type(
+            "Response",
+            (),
+            {"content": [type("Block", (), {"text": "ok"})()], "isError": False},
+        )()
+        cm.__aenter__.return_value = session
+        return cm
+
+    async def resolver(tool: ToolSpec, workspace_id: str) -> dict[str, str]:
+        assert tool.mcp_server_id == "srv-1"
+        assert workspace_id == "ws_test"
+        return {"Authorization": "Bearer secret-token"}
+
+    with patch("tamtree_ai.mcp_client._open_session", side_effect=_fake_open):
+        runtime = McpHttpToolRuntime(auth_resolver=resolver)
+        result = await runtime.execute(
+            ToolSpec(
+                id="t",
+                kind="mcp_external",
+                endpoint="https://fixture.test/mcp",
+                entrypoint="echo",
+                mcp_server_id="srv-1",
+            ),
+            {},
+            workspace_id="ws_test",
+            idempotency_key=None,
+            limits=ToolLimits(),
+        )
+    assert result.ok is True
+    assert captured["headers"] == {"Authorization": "Bearer secret-token"}
+
+
 async def test_composite_runtime_deduplicates_side_effects() -> None:
     calls = 0
 

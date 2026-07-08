@@ -122,7 +122,9 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         models=models,
         crew=crew,
         knowledge=PostgresKbStore(db_engine),
-        ingestor=ServerIngestor(registry=registry, object_store=object_store, models=models),
+        ingestor=ServerIngestor(
+            engine=db_engine, registry=registry, object_store=object_store, models=models
+        ),
     )
 
 

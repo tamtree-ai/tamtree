@@ -88,7 +88,9 @@ async def test_ingest_upload_end_to_end(
     assert plan.source_kind == "upload"
     assert plan.chunk_target_tokens == 40
 
-    ingestor = ServerIngestor(registry=registry, object_store=store, models=FakeModels())
+    ingestor = ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    )
     result = await ingestor.ingest(plan)
     assert result.chunk_count > 1  # 100 words at 40/chunk with overlap → several chunks
     assert result.embed_dim == 8  # fake embedding dims
@@ -125,7 +127,9 @@ async def test_reingest_replaces_chunks(
     store = InMemoryObjectStore()
     await store.put_bytes("REF", (" ".join(f"a{i}" for i in range(100))).encode())
     plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
-    ingestor = ServerIngestor(registry=registry, object_store=store, models=FakeModels())
+    ingestor = ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    )
     first = await ingestor.ingest(plan)
 
     # Re-ingest the same document (idempotent replace) → chunk count unchanged.

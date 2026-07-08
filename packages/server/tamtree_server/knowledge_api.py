@@ -8,6 +8,7 @@ tool live alongside the `KbIngestWorkflow`.
 
 import base64
 import binascii
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -22,8 +23,40 @@ from tamtree_sdk.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+from tamtree_server.vectorstores import UnknownVectorStoreError, resolve_adapter
 
 __all__ = ["knowledge_router"]
+
+_log = logging.getLogger(__name__)
+
+
+def _validate_store(deps: V1Deps, name: str) -> None:
+    """Reject a KB whose vector store no adapter provides (§17.5) with a 422
+    listing the registered stores."""
+    try:
+        resolve_adapter(deps.registry, name)
+    except UnknownVectorStoreError as error:
+        raise ApiError(422, "validation_error", str(error)) from error
+
+
+async def _best_effort_purge(
+    deps: V1Deps, workspace_id: str, kb_id: str, vector_store: str
+) -> None:
+    """Drop a KB's vectors from its (previous) store before the row is deleted
+    or repointed. External stores have no DB cascade; pgvector is cascaded
+    anyway, so this is harmless duplicate work there. Never fails the request —
+    the store may be down or since-unregistered."""
+    try:
+        adapter = resolve_adapter(deps.registry, vector_store)
+        await adapter.delete(workspace_id, kb_id)
+    except Exception:  # best-effort cleanup: a store failure must not fail the op
+        _log.warning(
+            "best-effort vector purge failed for kb %s on store %r",
+            kb_id,
+            vector_store,
+            exc_info=True,
+        )
+
 
 knowledge_router = APIRouter(
     prefix="/api/knowledge-bases", dependencies=[Depends(require_workspace)]
@@ -47,6 +80,7 @@ class KbCreate(BaseModel):
     chunk_target_tokens: int = Field(default=800, ge=64, le=4000)
     chunk_overlap_pct: int = Field(default=15, ge=0, le=50)
     retriever_mode: str = Field(default="hybrid", pattern="^(hybrid|dense|keyword)$")
+    vector_store: str = "pgvector"
 
 
 class KbUpdate(BaseModel):
@@ -56,6 +90,7 @@ class KbUpdate(BaseModel):
     chunk_target_tokens: int | None = Field(default=None, ge=64, le=4000)
     chunk_overlap_pct: int | None = Field(default=None, ge=0, le=50)
     retriever_mode: str | None = Field(default=None, pattern="^(hybrid|dense|keyword)$")
+    vector_store: str | None = None
 
 
 class KbOut(BaseModel):
@@ -67,6 +102,7 @@ class KbOut(BaseModel):
     chunk_target_tokens: int
     chunk_overlap_pct: int
     retriever_mode: str
+    vector_store: str
     document_count: int
     chunk_count: int
     created_at: datetime
@@ -79,7 +115,7 @@ class KbPage(BaseModel):
 
 _SELECT = (
     "SELECT k.id, k.name, k.description, k.embed_profile, k.embed_dim,"
-    " k.chunk_target_tokens, k.chunk_overlap_pct, k.retriever_mode,"
+    " k.chunk_target_tokens, k.chunk_overlap_pct, k.retriever_mode, k.vector_store,"
     " k.created_at, k.updated_at,"
     " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id) AS document_count,"
     " (SELECT count(*) FROM kb_chunks c WHERE c.kb_id = k.id) AS chunk_count"
@@ -98,6 +134,7 @@ def _kb_out(row: object) -> KbOut:
         chunk_target_tokens=int(r.chunk_target_tokens),  # type: ignore[attr-defined]
         chunk_overlap_pct=int(r.chunk_overlap_pct),  # type: ignore[attr-defined]
         retriever_mode=str(r.retriever_mode),  # type: ignore[attr-defined]
+        vector_store=str(r.vector_store),  # type: ignore[attr-defined]
         document_count=int(r.document_count),  # type: ignore[attr-defined]
         chunk_count=int(r.chunk_count),  # type: ignore[attr-defined]
         created_at=r.created_at,  # type: ignore[attr-defined]
@@ -121,6 +158,7 @@ async def list_kbs(ctx: WorkspaceDep, deps: DepsDep) -> KbPage:
 
 @knowledge_router.post("", status_code=201)
 async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
+    _validate_store(deps, body.vector_store)
     kb_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
         try:
@@ -128,9 +166,9 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                 text(
                     "INSERT INTO knowledge_bases"
                     " (id, workspace_id, name, description, embed_profile,"
-                    " chunk_target_tokens, chunk_overlap_pct, retriever_mode)"
+                    " chunk_target_tokens, chunk_overlap_pct, retriever_mode, vector_store)"
                     " VALUES (:id, :workspace_id, :name, :description, :embed_profile,"
-                    " :chunk_target_tokens, :chunk_overlap_pct, :retriever_mode)"
+                    " :chunk_target_tokens, :chunk_overlap_pct, :retriever_mode, :vector_store)"
                 ),
                 {
                     "id": kb_id,
@@ -141,6 +179,7 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     "chunk_target_tokens": body.chunk_target_tokens,
                     "chunk_overlap_pct": body.chunk_overlap_pct,
                     "retriever_mode": body.retriever_mode,
+                    "vector_store": body.vector_store,
                 },
             )
         except IntegrityError as error:
@@ -159,10 +198,12 @@ async def get_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
 @knowledge_router.patch("/{kb_id}")
 async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
     fields = body.model_dump(exclude_none=True)
+    if "vector_store" in fields:
+        _validate_store(deps, fields["vector_store"])
     async with _tx(deps, ctx.workspace_id) as conn:
         existing = (
             await conn.execute(
-                text("SELECT embed_profile FROM knowledge_bases WHERE id = :id"),
+                text("SELECT embed_profile, vector_store FROM knowledge_bases WHERE id = :id"),
                 {"id": kb_id},
             )
         ).first()
@@ -173,6 +214,14 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
             # embed_dim so the next ingest (or a reindex) re-establishes it (P6.1b).
             if "embed_profile" in fields and fields["embed_profile"] != existing.embed_profile:
                 fields["embed_dim"] = 0
+            # Repointing the KB at a different store has the same reindex
+            # semantics; also drop the old store's now-orphaned vectors.
+            store_changed = (
+                "vector_store" in fields and fields["vector_store"] != existing.vector_store
+            )
+            if store_changed:
+                fields["embed_dim"] = 0
+                await _best_effort_purge(deps, ctx.workspace_id, kb_id, str(existing.vector_store))
             assignments = ", ".join(f"{key} = :{key}" for key in fields)
             try:
                 await conn.execute(
@@ -192,11 +241,17 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
 @knowledge_router.delete("/{kb_id}", status_code=204, response_class=Response)
 async def delete_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
     async with _tx(deps, ctx.workspace_id) as conn:
-        result = await conn.execute(
-            text("DELETE FROM knowledge_bases WHERE id = :id RETURNING id"), {"id": kb_id}
-        )
-        if result.first() is None:
+        existing = (
+            await conn.execute(
+                text("SELECT vector_store FROM knowledge_bases WHERE id = :id"), {"id": kb_id}
+            )
+        ).first()
+        if existing is None:
             raise ApiError(404, "not_found", f"knowledge base {kb_id} not found")
+        # External stores have no DB cascade — purge their vectors first (pgvector
+        # is cascaded by the row delete below, so this is harmless there).
+        await _best_effort_purge(deps, ctx.workspace_id, kb_id, str(existing.vector_store))
+        await conn.execute(text("DELETE FROM knowledge_bases WHERE id = :id"), {"id": kb_id})
     return Response(status_code=204)
 
 

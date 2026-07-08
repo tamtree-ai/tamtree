@@ -8,7 +8,8 @@ so FORCE RLS on `kb_chunks` denies cross-workspace rows even if a caller
 forgets the `kb_id` filter. Embeddings cross the wire as pgvector literal
 strings (`[a,b,c]::vector`), so the adapter needs no pgvector Python bindings.
 
-- dense: exact cosine (`<=>`) — see migration 0013 on why ANN indexing waits
+- dense: cosine (`<=>`) — HNSW-accelerated for known embedding widths (P6.3),
+  exact scan otherwise
 - keyword: `plainto_tsquery` over the STORED tsvector (GIN-indexed)
 - hybrid: reciprocal-rank fusion (k=60) computed in one SQL statement
 """
@@ -29,7 +30,48 @@ from tamtree_sdk.vectorstore import (
 
 __all__ = ["PgVectorAdapter", "configure", "register"]
 
+# Embedding widths that migration 0017 gives a partial HNSW expression index
+# (`kb_chunks_hnsw_d{D}`). Kept in sync with that migration's HNSW_DIMS by hand.
+# 8 is the deterministic fake dev/test profile; the rest are common production
+# widths. A dimension outside this set falls back to exact cosine scan.
+_HNSW_DIMS: frozenset[int] = frozenset({8, 384, 512, 768, 1024, 1536, 3072})
+# pgvector's HNSW index over `vector` caps at 2000 dims; wider embeddings index
+# the `halfvec` projection instead (mirrors migration 0017's HNSW_MAX_VECTOR_DIM).
+_HNSW_MAX_VECTOR_DIM = 2000
+
 _engine: AsyncEngine | None = None
+
+
+def _dense_order_expr(dim: int) -> tuple[str, str]:
+    """SQL `(order_expr, extra_predicate)` for a dense cosine ranking.
+
+    For a width with an HNSW index (0017) the ordering casts the dimensionless
+    column to the indexed projection (`vector({dim})`, or `halfvec({dim})` above
+    the 2000-dim `vector` HNSW cap) and the predicate restricts to that width —
+    both exactly matching the partial expression index so the planner can use
+    it. `{dim}` is interpolated as a literal int (it comes from `len(embedding)`,
+    never user input; a bind param cannot parametrize a cast's type). Any other
+    width keeps the original exact-scan expression over the whole column.
+    """
+    if dim in _HNSW_DIMS:
+        vec_type = "halfvec" if dim > _HNSW_MAX_VECTOR_DIM else "vector"
+        expr = f"(embedding::{vec_type}({dim})) <=> CAST(:q AS {vec_type}({dim}))"
+        return expr, f" AND vector_dims(embedding) = {dim}"
+    return "embedding <=> CAST(:q AS vector)", ""
+
+
+def _dense_sql(dim: int) -> str:
+    """The adapter's dense-search statement for an embedding of width `dim`
+    (binds `:q`, `:kb`, `:ws`, `:k`). Factored out so the HNSW proof test can
+    `EXPLAIN` the exact SQL the adapter runs."""
+    order_expr, predicate = _dense_order_expr(dim)
+    return (
+        "SELECT id, document_id, ord, text, metadata,"
+        f" 1 - ({order_expr}) AS score"
+        " FROM kb_chunks"
+        f" WHERE kb_id = :kb AND workspace_id = :ws AND embedding IS NOT NULL{predicate}"
+        f" ORDER BY {order_expr} LIMIT :k"
+    )
 
 
 def configure(*, engine: AsyncEngine) -> None:
@@ -149,13 +191,7 @@ class PgVectorAdapter(VectorStoreAdapterBase):
             await self._scoped(conn, workspace_id)
             rows = (
                 await conn.execute(
-                    text(
-                        "SELECT id, document_id, ord, text, metadata,"
-                        " 1 - (embedding <=> CAST(:q AS vector)) AS score"
-                        " FROM kb_chunks"
-                        " WHERE kb_id = :kb AND workspace_id = :ws AND embedding IS NOT NULL"
-                        " ORDER BY embedding <=> CAST(:q AS vector) LIMIT :k"
-                    ),
+                    text(_dense_sql(len(embedding))),
                     {"q": _vector_literal(embedding), "kb": kb_id, "ws": workspace_id, "k": k},
                 )
             ).all()
@@ -197,6 +233,8 @@ class PgVectorAdapter(VectorStoreAdapterBase):
         """RRF (k=60) fused in one SQL statement: rank the dense and keyword
         candidate lists, sum 1/(k+rank) per chunk, return the top k."""
         candidates = max(k * 4, 20)
+        # HNSW-accelerated dense ranking for known widths; exact scan otherwise.
+        dense_expr, dense_predicate = _dense_order_expr(len(embedding))
         async with self._engine.begin() as conn:
             await self._scoped(conn, workspace_id)
             rows = (
@@ -204,10 +242,11 @@ class PgVectorAdapter(VectorStoreAdapterBase):
                     text(
                         "WITH dense AS ("
                         "  SELECT id, row_number() OVER ("
-                        "    ORDER BY embedding <=> CAST(:q AS vector)) AS rnk"
+                        f"    ORDER BY {dense_expr}) AS rnk"
                         "  FROM kb_chunks"
                         "  WHERE kb_id = :kb AND workspace_id = :ws AND embedding IS NOT NULL"
-                        "  ORDER BY embedding <=> CAST(:q AS vector) LIMIT :cand"
+                        f"{dense_predicate}"
+                        f"  ORDER BY {dense_expr} LIMIT :cand"
                         "), kw AS ("
                         "  SELECT c.id, row_number() OVER ("
                         "    ORDER BY ts_rank_cd(c.text_search, q) DESC, c.id) AS rnk"

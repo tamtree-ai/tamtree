@@ -15,6 +15,8 @@ from tamtree_sdk import PluginRegistry
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.vectorstore import Chunk, VectorStoreAdapter
 
+from tamtree_server.vectorstores import resolve_adapter
+
 __all__ = ["PostgresKbStore", "ServerIngestor"]
 
 _MAX_ERROR_LEN = 500
@@ -137,18 +139,39 @@ class ServerIngestor:
     never load them."""
 
     def __init__(
-        self, *, registry: PluginRegistry, object_store: ObjectStore, models: ModelResolver
+        self,
+        *,
+        engine: AsyncEngine,
+        registry: PluginRegistry,
+        object_store: ObjectStore,
+        models: ModelResolver,
     ) -> None:
+        # `engine` is needed only to read the KB's `vector_store` (§17.5): the
+        # heavy `IngestPlan` is an engine-package model this batch cannot extend
+        # (§20.2), so the store name is looked up here rather than carried on it.
+        self._engine = engine
         self._registry = registry
         self._object_store = object_store
         self._models = models
 
-    def _adapter(self) -> VectorStoreAdapter:
-        adapters = self._registry.vector_stores()
-        adapter = adapters.get("pgvector")
-        if adapter is None:
-            raise RuntimeError("no pgvector vector-store adapter registered")
-        return adapter
+    async def _adapter(self, workspace_id: str, kb_id: str) -> VectorStoreAdapter:
+        """Resolve the KB's configured vector store (§17.5). Raises
+        `UnknownVectorStoreError` when the store is unregistered, which fails
+        the ingest activity (surfaced to the KB as an ingest error)."""
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            store = (
+                await conn.execute(
+                    text(
+                        "SELECT vector_store FROM knowledge_bases"
+                        " WHERE id = :kb AND workspace_id = :ws"
+                    ),
+                    {"kb": kb_id, "ws": workspace_id},
+                )
+            ).scalar_one()
+        return resolve_adapter(self._registry, str(store))
 
     async def ingest(self, plan: IngestPlan) -> IngestResult:
         from tamtree_ai.embeddings import embed_texts
@@ -158,7 +181,7 @@ class ServerIngestor:
         source = sources.get(plan.source_kind)
         if source is None:
             raise RuntimeError(f"no knowledge source for kind {plan.source_kind!r}")
-        adapter = self._adapter()
+        adapter = await self._adapter(plan.workspace_id, plan.kb_id)
         ctx = _IngestContext(self._object_store, plan.workspace_id, plan.kb_id)
 
         texts: list[str] = []

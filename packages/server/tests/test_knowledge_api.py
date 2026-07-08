@@ -5,6 +5,7 @@ isolation (a KB in workspace A is invisible to workspace B)."""
 import base64
 import uuid
 from collections.abc import AsyncIterator
+from typing import Any
 
 import httpx
 import pytest
@@ -13,6 +14,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_sdk import PluginRegistry
+from tamtree_sdk.groups import GROUP_VECTOR_STORES
+from tamtree_sdk.vectorstore import Chunk, ScoredChunk, VectorStoreAdapterBase
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.v1 import V1Deps
@@ -20,12 +23,63 @@ from tamtree_server.v1 import V1Deps
 CSRF = {"X-Tamtree-Client": "studio"}
 
 
+class _FakeStore(VectorStoreAdapterBase):
+    """Minimal observable adapter for the two-store repoint test: records the
+    (workspace, kb) pairs it is asked to delete so the purge is checkable."""
+
+    def __init__(self) -> None:
+        self.deleted: list[tuple[str, str]] = []
+
+    async def ensure_collection(self, workspace_id: str, kb_id: str, dim: int) -> None:
+        return None
+
+    async def upsert(self, workspace_id: str, kb_id: str, chunks: list[Chunk]) -> None:
+        return None
+
+    async def delete(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        *,
+        document_id: str | None = None,
+        chunk_ids: list[str] | None = None,
+    ) -> None:
+        self.deleted.append((workspace_id, kb_id))
+
+    async def dense_search(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        embedding: list[float],
+        k: int,
+        filters: dict[str, Any] | None = None,
+    ) -> list[ScoredChunk]:
+        return []
+
+    async def keyword_search(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        query: str,
+        k: int,
+        filters: dict[str, Any] | None = None,
+    ) -> list[ScoredChunk]:
+        return []
+
+
 @pytest.fixture
 def ws_app(app_engine: AsyncEngine) -> FastAPI:
+    # Register the pgvector adapter so the vector_store validation (P6.3) accepts
+    # the default 'pgvector' on create/patch and DELETE can purge its vectors.
+    from tamtree_server.pgvector_adapter import configure as configure_pgvector
+
+    configure_pgvector(engine=app_engine)
+    registry = PluginRegistry()
+    registry.discover()
     return create_app(
         V1Deps(
             db=app_engine,
-            registry=PluginRegistry(),
+            registry=registry,
             workspace_id=str(uuid.uuid4()),
             object_store=InMemoryObjectStore(),
             # temporal_system is None → ingest is not fired; documents stay pending.
@@ -70,6 +124,7 @@ async def test_kb_crud_roundtrip(api: httpx.AsyncClient) -> None:
     assert kb["chunk_target_tokens"] == 800
     assert kb["chunk_overlap_pct"] == 15
     assert kb["retriever_mode"] == "hybrid"
+    assert kb["vector_store"] == "pgvector"  # P6.3 default store
     assert kb["document_count"] == 0 and kb["chunk_count"] == 0
 
     listed = await api.get("/api/knowledge-bases")
@@ -135,6 +190,70 @@ async def test_changing_embed_profile_clears_dim(
     assert patched.status_code == 200, patched.text
     # New profile invalidates existing vectors → dim reset for the next ingest.
     assert patched.json()["embed_dim"] == 0
+
+
+async def test_unknown_vector_store_rejected_on_create(api: httpx.AsyncClient) -> None:
+    resp = await api.post(
+        "/api/knowledge-bases",
+        json={"name": "Bad store", "embed_profile": "fake", "vector_store": "qdrant"},
+        headers=CSRF,
+    )
+    assert resp.status_code == 422, resp.text
+    assert "qdrant" in resp.json()["error"]["message"]
+
+
+async def test_unknown_vector_store_rejected_on_patch(api: httpx.AsyncClient) -> None:
+    kb = (
+        await api.post(
+            "/api/knowledge-bases",
+            json={"name": "Repoint", "embed_profile": "fake"},
+            headers=CSRF,
+        )
+    ).json()
+    resp = await api.patch(
+        f"/api/knowledge-bases/{kb['id']}",
+        json={"vector_store": "chroma"},
+        headers=CSRF,
+    )
+    assert resp.status_code == 422, resp.text
+    assert "chroma" in resp.json()["error"]["message"]
+
+
+async def test_changing_vector_store_clears_dim_and_purges_old(
+    ws_app: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    # A second registered store lets us exercise a real repoint: a KB on the
+    # observable fake store is moved to pgvector, so we can assert both the
+    # reindex semantics (embed_dim cleared) and the best-effort purge of the
+    # *old* store.
+    fake = _FakeStore()
+    ws_app.state.v1.registry.register(GROUP_VECTOR_STORES, "memory", fake, plugin="test-fake")
+    client = await _register(ws_app)
+    try:
+        kb = (
+            await client.post(
+                "/api/knowledge-bases",
+                json={"name": "Repoint OK", "embed_profile": "fake", "vector_store": "memory"},
+                headers=CSRF,
+            )
+        ).json()
+        assert kb["vector_store"] == "memory"
+        async with admin_engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE knowledge_bases SET embed_dim = 8 WHERE id = :id"), {"id": kb["id"]}
+            )
+        patched = await client.patch(
+            f"/api/knowledge-bases/{kb['id']}",
+            json={"vector_store": "pgvector"},
+            headers=CSRF,
+        )
+        assert patched.status_code == 200, patched.text
+        assert patched.json()["vector_store"] == "pgvector"
+        assert patched.json()["embed_dim"] == 0  # store changed → reindex
+        # The old (fake) store was purged of this KB's vectors, best-effort.
+        assert any(kb["id"] == purged_kb for _ws, purged_kb in fake.deleted)
+    finally:
+        await client.aclose()
 
 
 async def test_missing_kb_is_404(api: httpx.AsyncClient) -> None:

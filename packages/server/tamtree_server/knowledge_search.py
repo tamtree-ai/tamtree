@@ -17,6 +17,8 @@ from tamtree_sdk import PluginRegistry
 from tamtree_sdk.tools import ToolLimits, ToolResult, ToolSpec
 from tamtree_sdk.vectorstore import ScoredChunk, VectorStoreAdapter
 
+from tamtree_server.vectorstores import UnknownVectorStoreError, resolve_adapter
+
 __all__ = ["KnowledgeSearchRuntime"]
 
 ENTRYPOINT = "knowledge.search"
@@ -36,11 +38,10 @@ class KnowledgeSearchRuntime:
         self._registry = registry
         self._models = models
 
-    def _adapter(self) -> VectorStoreAdapter:
-        adapter = self._registry.vector_stores().get("pgvector")
-        if adapter is None:
-            raise RuntimeError("no pgvector vector-store adapter registered")
-        return adapter
+    def _adapter(self, vector_store: str) -> VectorStoreAdapter:
+        """Resolve the KB's configured vector store (§17.5). An unregistered
+        store is surfaced by the caller as a tool-level failure, not a crash."""
+        return resolve_adapter(self._registry, vector_store)
 
     async def execute(
         self,
@@ -66,8 +67,8 @@ class KnowledgeSearchRuntime:
             row = (
                 await conn.execute(
                     text(
-                        "SELECT embed_profile, retriever_mode FROM knowledge_bases"
-                        " WHERE id = :kb AND workspace_id = :ws"
+                        "SELECT embed_profile, retriever_mode, vector_store"
+                        " FROM knowledge_bases WHERE id = :kb AND workspace_id = :ws"
                     ),
                     {"kb": kb_id, "ws": workspace_id},
                 )
@@ -76,7 +77,10 @@ class KnowledgeSearchRuntime:
             return self._fail(f"knowledge base {kb_id!r} not found", start)
         mode = requested_mode or str(row.retriever_mode)
 
-        adapter = self._adapter()
+        try:
+            adapter = self._adapter(str(row.vector_store))
+        except UnknownVectorStoreError as error:
+            return self._fail(str(error), start)
         try:
             scored = await self._search(
                 adapter, workspace_id, kb_id, query, k, mode, str(row.embed_profile or "")

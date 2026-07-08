@@ -1158,6 +1158,11 @@
             "pattern": "^(hybrid|dense|keyword)$",
             "title": "Retriever Mode",
             "type": "string"
+          },
+          "vector_store": {
+            "default": "pgvector",
+            "title": "Vector Store",
+            "type": "string"
           }
         },
         "required": [
@@ -1217,6 +1222,10 @@
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "vector_store": {
+            "title": "Vector Store",
+            "type": "string"
           }
         },
         "required": [
@@ -1228,6 +1237,7 @@
           "chunk_target_tokens",
           "chunk_overlap_pct",
           "retriever_mode",
+          "vector_store",
           "document_count",
           "chunk_count",
           "created_at",
@@ -1326,6 +1336,17 @@
               }
             ],
             "title": "Retriever Mode"
+          },
+          "vector_store": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vector Store"
           }
         },
         "title": "KbUpdate",
@@ -1351,6 +1372,24 @@
       },
       "McpServerCreate": {
         "properties": {
+          "auth": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Auth",
+            "type": "object"
+          },
+          "auth_type": {
+            "default": "none",
+            "enum": [
+              "none",
+              "api_key",
+              "bearer",
+              "oauth2"
+            ],
+            "title": "Auth Type",
+            "type": "string"
+          },
           "name": {
             "maxLength": 200,
             "minLength": 1,
@@ -1373,10 +1412,37 @@
       },
       "McpServerOut": {
         "properties": {
+          "auth_type": {
+            "default": "none",
+            "title": "Auth Type",
+            "type": "string"
+          },
+          "authorize_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authorize Url"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "credential_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
           },
           "id": {
             "title": "Id",
@@ -3005,6 +3071,13 @@
             "title": "Description",
             "type": "string"
           },
+          "egress_allowlist": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Egress Allowlist",
+            "type": "array"
+          },
           "endpoint": {
             "anyOf": [
               {
@@ -3041,6 +3114,11 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "input_schema": {
+            "additionalProperties": true,
+            "title": "Input Schema",
+            "type": "object"
           },
           "kind": {
             "title": "Kind",
@@ -3112,6 +3190,19 @@
         "title": "ToolPage",
         "type": "object"
       },
+      "ToolPatch": {
+        "properties": {
+          "side_effecting": {
+            "title": "Side Effecting",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "side_effecting"
+        ],
+        "title": "ToolPatch",
+        "type": "object"
+      },
       "ToolSpec": {
         "properties": {
           "allow_autonomous": {
@@ -3155,6 +3246,17 @@
             "title": "Kind",
             "type": "string"
           },
+          "mcp_server_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mcp Server Id"
+          },
           "side_effecting": {
             "default": false,
             "title": "Side Effecting",
@@ -3166,6 +3268,68 @@
           "kind"
         ],
         "title": "ToolSpec",
+        "type": "object"
+      },
+      "ToolTestRequest": {
+        "properties": {
+          "confirm_side_effects": {
+            "default": false,
+            "title": "Confirm Side Effects",
+            "type": "boolean"
+          },
+          "input": {
+            "additionalProperties": true,
+            "title": "Input",
+            "type": "object"
+          }
+        },
+        "title": "ToolTestRequest",
+        "type": "object"
+      },
+      "ToolTestResult": {
+        "properties": {
+          "deduplicated": {
+            "default": false,
+            "title": "Deduplicated",
+            "type": "boolean"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "output": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output"
+          }
+        },
+        "required": [
+          "ok",
+          "duration_ms"
+        ],
+        "title": "ToolTestResult",
         "type": "object"
       },
       "UsageSummaryOut": {

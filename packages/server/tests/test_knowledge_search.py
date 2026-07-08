@@ -74,7 +74,9 @@ async def _seed_and_ingest(
         "REF", b"apple banana cherry date elderberry fig grape honeydew kiwi lemon"
     )
     plan = await PostgresKbStore(engine_role).prepare_ingest(ws, doc)
-    await ServerIngestor(registry=registry, object_store=store, models=FakeModels()).ingest(plan)
+    await ServerIngestor(
+        engine=engine_role, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
     return ws, kb
 
 

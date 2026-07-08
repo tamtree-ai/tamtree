@@ -17,6 +17,7 @@ from tamtree_engine.stores import (
     ModelResolver,
     ObjectStore,
     OutputDeliverer,
+    PluginGate,
     RunStore,
     SegmentRunner,
 )
@@ -57,3 +58,4 @@ class RuntimeContext:
     events: EventPublisher | None = None  # §6.10 lifecycle stream + token channel
     models: ModelResolver | None = None  # model-profile source for AI nodes (P4.2)
     crew: SegmentRunner | None = None  # deepagents harness seam (P4.3, §6.4)
+    plugins: PluginGate | None = None  # §17.8 per-workspace plugin enablement (P5.7)

@@ -25,7 +25,7 @@ from tamtree_engine import (
 from tamtree_engine.lifecycle import TERMINAL_STATUSES
 from tamtree_sdk.ids import uuid7
 
-__all__ = ["PostgresRunStore"]
+__all__ = ["PostgresPluginGate", "PostgresRunStore"]
 
 
 class PostgresRunStore:
@@ -256,6 +256,34 @@ class PostgresRunStore:
                 flow_version=int(flow.version),
                 task_queue=str(flow.task_queue),
             )
+
+
+class PostgresPluginGate:
+    """§17.8 `PluginGate` backed by `workspace_plugins`: the plugins a
+    workspace has explicitly disabled. Read once per step by the worker so an
+    in-flight run stops using a node whose plugin was turned off mid-run. The
+    single-column read runs under the RLS tenant context, like every other
+    engine query (§10.1)."""
+
+    def __init__(self, engine: AsyncEngine) -> None:
+        self._engine = engine
+
+    async def disabled_plugins(self, workspace_id: str) -> frozenset[str]:
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
+                {"workspace_id": workspace_id},
+            )
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT plugin_name FROM workspace_plugins"
+                        " WHERE workspace_id = :ws AND enabled = false"
+                    ),
+                    {"ws": workspace_id},
+                )
+            ).all()
+        return frozenset(str(row.plugin_name) for row in rows)
 
 
 def _as_json(value: dict[str, str]) -> str:

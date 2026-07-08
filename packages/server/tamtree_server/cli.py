@@ -56,7 +56,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.flowprovider import PostgresFlowProvider
     from tamtree_server.modelresolver import PostgresModelResolver
     from tamtree_server.objectstore import build_object_store
-    from tamtree_server.runstore import PostgresRunStore
+    from tamtree_server.runstore import PostgresPluginGate, PostgresRunStore
     from tamtree_server.settings import Settings
     from tamtree_server.skillresolver import PostgresSkillResolver
 
@@ -122,6 +122,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         object_store=object_store,
         flows=flows,
         runs=PostgresRunStore(db_engine),
+        plugins=PostgresPluginGate(db_engine),
         events=events,
         # Same root key as the API (§7): the worker decrypts model credentials
         # sealed by /api/models. With an ephemeral dev key both processes must

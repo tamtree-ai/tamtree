@@ -31,6 +31,7 @@ __all__ = [
     "ModelResolver",
     "ObjectStore",
     "OutputDeliverer",
+    "PluginGate",
     "RunStore",
     "SegmentRunner",
     "draft_definition_key",
@@ -161,6 +162,18 @@ class RunStore(Protocol):
         per `idempotency_key` (at-least-once activity retries must not start
         two runs for one fire)."""
         ...
+
+
+@runtime_checkable
+class PluginGate(Protocol):
+    """§17.8 per-workspace plugin enablement, read at step execution. A
+    community/plugin node may be disabled for a workspace after a run has
+    already started; the worker checks this at the step boundary so an
+    in-flight run stops using a node whose plugin was turned off. Returns the
+    set of plugin manifest names explicitly disabled for the workspace (core
+    OSS plugins are never listed)."""
+
+    async def disabled_plugins(self, workspace_id: str) -> frozenset[str]: ...
 
 
 @runtime_checkable

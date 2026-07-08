@@ -403,6 +403,23 @@ class PipelineActivities:
         assembly (P4.7) wrap this seam later."""
         return await self._execute_step(inp)
 
+    async def _ensure_plugin_enabled(self, workspace_id: str, node_type: str) -> None:
+        """Refuse a step whose owning plugin was disabled for the workspace
+        after the run started (§17.8). One indexed read per step, only when a
+        plugin gate is wired and the node maps to a plugin (core OSS nodes map
+        to a plugin never listed as disabled, so the check is a fast miss)."""
+        if self._ctx.plugins is None:
+            return
+        plugin = self._ctx.registry.node_plugins().get(node_type)
+        if plugin is None:
+            return
+        if plugin in await self._ctx.plugins.disabled_plugins(workspace_id):
+            raise ApplicationError(
+                f"This step uses a node from the {plugin!r} plugin, which is turned off "
+                f"for this workspace. Turn the plugin back on to run this flow.",
+                non_retryable=True,
+            )
+
     async def _execute_step(self, inp: NodeStepInput) -> StepResult:
         activity.heartbeat()
         definition = await self._definition(inp.run)
@@ -413,6 +430,7 @@ class PipelineActivities:
             raise ApplicationError(
                 f"no node implementation registered for {node.type!r}", non_retryable=True
             )
+        await self._ensure_plugin_enabled(inp.run.workspace_id, node.type)
         inputs = await self._load_inputs(inp.run, definition, manifests, inp.node_id)
         if manifests[node.type].kind == "trigger":
             # Triggered runs (P3.2): the ingress persisted the inbound payload

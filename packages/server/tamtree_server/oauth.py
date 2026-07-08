@@ -157,8 +157,11 @@ def oauth_status(type_: str, data: dict[str, str]) -> str | None:
     except ValueError:
         return _OAUTH_STATUS_CONNECTED
     if expires_at <= int(time.time()) + _REFRESH_SKEW_SECONDS:
+        # A refresh token means the access token silently auto-refreshes on the
+        # next use (`maybe_refresh_oauth_tokens`), so no user action is needed —
+        # only a token with no refresh path truly needs a reconnect.
         if data.get("refresh_token", "").strip():
-            return _OAUTH_STATUS_EXPIRED
+            return _OAUTH_STATUS_CONNECTED
         return _OAUTH_STATUS_EXPIRED
     return _OAUTH_STATUS_CONNECTED
 
@@ -206,10 +209,18 @@ async def maybe_refresh_oauth_tokens(
         return data
     if expires_at > int(time.time()) + _REFRESH_SKEW_SECONDS:
         return data
+    token_url = data.get("token_url", "").strip()
+    client_id = data.get("client_id", "").strip()
+    client_secret = data.get("client_secret", "").strip()
+    if not (token_url and client_id and client_secret):
+        # No IdP config to refresh against (legacy or partial credential) —
+        # leave the expired token untouched so it surfaces as needing a
+        # reconnect rather than raising a KeyError on the read path.
+        return data
     refreshed = await refresh_access_token(
-        token_url=data["token_url"],
-        client_id=data["client_id"],
-        client_secret=data["client_secret"],
+        token_url=token_url,
+        client_id=client_id,
+        client_secret=client_secret,
         refresh_token=refresh,
         block_private=block_private,
     )

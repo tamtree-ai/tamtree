@@ -240,8 +240,47 @@ def test_oauth_status_states() -> None:
         "access_token": "tok",
         "expires_at": str(int(time.time()) + 3600),
     }
-    expired = {"access_token": "tok", "expires_at": "1", "refresh_token": "r"}
+    # Expired but with a refresh token -> auto-refreshes silently, so it reads
+    # as connected (no reconnect prompt); without one it needs a reconnect.
+    refreshable = {"access_token": "tok", "expires_at": "1", "refresh_token": "r"}
+    expired = {"access_token": "tok", "expires_at": "1"}
     assert oauth_status("api_key", {}) is None
     assert oauth_status("oauth2", {"client_id": "x"}) == "pending"
     assert oauth_status("oauth2", connected) == "connected"
+    assert oauth_status("oauth2", refreshable) == "connected"
     assert oauth_status("oauth2", expired) == "expired"
+
+
+async def test_maybe_refresh_missing_idp_config_does_not_raise() -> None:
+    """A refreshable-looking credential lacking token_url/client_id/secret must
+    degrade to the untouched (expired) token instead of raising KeyError."""
+    from tamtree_server.oauth import maybe_refresh_oauth_tokens
+
+    data = {"access_token": "tok", "expires_at": "1", "refresh_token": "r"}
+    result = await maybe_refresh_oauth_tokens(data, block_private=False)
+    assert result == data
+
+
+async def test_maybe_refresh_uses_refresh_token_when_config_present(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With full IdP config, an expired token is refreshed via the mock IdP."""
+    from tamtree_server import oauth
+
+    idp = MockIdpTransport()
+    monkeypatch.setattr(
+        oauth,
+        "SafeHttpClient",
+        lambda **kwargs: httpx.AsyncClient(transport=idp, base_url="http://idp"),
+    )
+    data = {
+        "access_token": "stale",
+        "expires_at": "1",
+        "refresh_token": "refresh-mock",
+        "token_url": "http://idp/token",
+        "client_id": "client-1",
+        "client_secret": "secret-1",
+    }
+    result = await oauth.maybe_refresh_oauth_tokens(data, block_private=False)
+    assert result["access_token"] == "access-refreshed"
+    assert result["refresh_token"] == "refresh-mock"  # preserved across refresh

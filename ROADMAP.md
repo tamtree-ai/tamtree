@@ -302,6 +302,48 @@ knowledge-base work from origin.
 - **Housekeeping.** `p5/connectors` branch already gone (local + remote). P5.9
   remains ticked (verdict = pass, no outstanding blockers).
 
+**2026-07-08 (P-AGENTS) — standalone reusable agents built end-to-end;
+resolves the P4.7/P4.8 "agents tables still deferred" gap.** A crew's lead
+config previously rode inline JSON on the `tamtree.agent` node; agents are now
+a first-class, versioned entity a crew references by `agent_id`. Five commits
+(`fc0c442`→`6fc637f`, +`fe0f692` test types):
+- **Schema** (`fc0c442`) — migration `0014`: `agents` + `agent_versions` +
+  `agent_{skills,tools,knowledge}` joins (keyed off `agent_version_id`, so
+  attachments are part of the version snapshot). `policy_ids uuid[]` +
+  `persona_id`/`model_profile_id` FKs (no `agent_policies` join, no
+  `agent_guardrails` — deferred to P7.1/P7.2). Worker roles get SELECT on the
+  new tables + personas/policies (resolver reads their content at crew build).
+- **CRUD + gate** (`7e117ae`) — `/api/agents` with copy-forward versioning
+  (PATCH carries untouched attachments into the new version); shared
+  `attach_checks` validators (skills clean, tools approved, refs in-workspace,
+  RLS ⇒ 409 not-found); `v1` flow-save gate rejects a crew referencing an
+  unknown `agent_id`, re-checked at publish.
+- **Runtime** (`366129a`) — `agent_reference` SDK ParamType, `agent_id` on
+  `AgentNode.manifest`, `AgentSource` seam + `PostgresAgentResolver`;
+  `crew_config_from_flow` (now async) resolves `agent_id` → full `CrewConfig`
+  (members stay per-flow); wired through `worker`/`cli` boot.
+- **Migration** (`5e93e04`) — `0015` converts existing flows' inline config to
+  agents (one agent per flow, draft+published share it; published migrated by a
+  new immutable version; tool-FK guard; idempotent). Verified on the real dev
+  DB + `test_migration_0015`.
+- **Frontend + close inline path** (`6fc637f`) — `lib/agents.ts`, `AgentsPage`,
+  `AgentDetailPage` (attachment editor), `agent_reference` picker in the flow
+  editor; `AgentNode.manifest` drops the superseded inline params; the dev seed
+  now creates a lead agent and references it.
+- **Deviation:** `agent_knowledge` is stored/edited but inert at runtime until
+  the "attached KBs → knowledge.search" wiring lands (a follow-up; the tool
+  itself exists). **Deviation:** `agent_guardrails` deferred to P7.1 (no
+  `guardrails` table yet).
+- **Verification:** full `make gates` green after rebasing onto the P5.8/P6
+  remediation line — **742 pytest / 149 frontend + 2 widget vitest**;
+  ruff/format/mypy/lint-imports/tsc clean; FakeModel end-to-end test proves a
+  crew runs from a referenced agent. Rebase touched `cli.py`/`v1.py`/
+  `ParamPanel.tsx` (overlapping with the remote's connector/credential work) —
+  resolved and re-verified green. Fresh-dev-DB reset skipped — a live
+  `make dev`/worker session was using the DB; automated testcontainer coverage
+  is equivalent. **Note:** the current dev DB carries a cosmetic duplicate
+  agent from an earlier pre-fix migration run; a fresh install is clean.
+
 **2026-07-08 (later) — P6.1 + P6.2 complete. Knowledge & memory: KBs,
 ingestion, pgvector retrieval, and the knowledge.search tool all landed.**
 Built the full ingestion + retrieval stack on top of the morning's

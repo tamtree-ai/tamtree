@@ -25,9 +25,11 @@ async def sync_mcp_server(
     server_id: str,
     url: str,
     http_client: Any | None = None,
+    headers: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Pull remote tools, upsert rows, flag drift for re-approval."""
-    remote = await list_remote_tools(url, http_client=http_client)
+    """Pull remote tools, upsert rows, flag drift for re-approval. `headers`
+    carries the server's resolved auth (Bearer / API-key) for private servers."""
+    remote = await list_remote_tools(url, http_client=http_client, headers=headers)
     created = 0
     updated = 0
     pending = 0

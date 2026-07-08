@@ -138,6 +138,133 @@ async def test_register_and_list_mcp_tools(api: tuple[httpx.AsyncClient, str]) -
     assert any(item["name"] == "echo" for item in tools)
 
 
+# -- MCP server auth: api-key / bearer / oauth2 (P5.2/P5.3) -------------------
+
+
+def _capture_sync(monkeypatch: pytest.MonkeyPatch, captured: dict[str, Any]) -> None:
+    """Replace sync_mcp_server with a fake that records the auth headers it was
+    handed (and marks the server healthy), without hitting a real MCP server."""
+    import tamtree_server.tools_api as tools_api
+
+    async def _sync(
+        conn: Any, *, workspace_id: str, server_id: str, url: str,
+        headers: dict[str, str] | None = None, **kwargs: Any,
+    ) -> dict[str, int]:
+        del workspace_id, url, kwargs
+        captured["called"] = True
+        captured["headers"] = headers
+        await conn.execute(
+            text(
+                "UPDATE mcp_servers SET status = 'healthy', last_sync_at = now(),"
+                " updated_at = now() WHERE id = :id"
+            ),
+            {"id": server_id},
+        )
+        return {"created": 0, "updated": 0, "pending_review": 0, "total": 0}
+
+    monkeypatch.setattr(tools_api, "sync_mcp_server", _sync)
+
+
+@pytest.mark.asyncio
+async def test_register_api_key_server_injects_header(
+    api: tuple[httpx.AsyncClient, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _ = api
+    captured: dict[str, Any] = {}
+    _capture_sync(monkeypatch, captured)
+    resp = await client.post(
+        "/api/mcp-servers",
+        json={
+            "name": "Private CRM",
+            "url": "https://mcp.example.com/mcp",
+            "auth_type": "api_key",
+            "auth": {"api_key": "sek-123", "header_name": "X-API-Key"},
+        },
+        headers=CSRF,
+    )
+    resp.raise_for_status()
+    body = resp.json()
+    assert body["auth_type"] == "api_key"
+    assert body["credential_id"]
+    assert body["authorize_url"] is None
+    assert captured["headers"] == {"X-API-Key": "sek-123"}
+    assert "sek-123" not in resp.text  # secret never echoed
+    servers = (await client.get("/api/mcp-servers")).json()["items"]
+    assert any(server["auth_type"] == "api_key" for server in servers)
+
+
+@pytest.mark.asyncio
+async def test_register_bearer_server_injects_header(
+    api: tuple[httpx.AsyncClient, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _ = api
+    captured: dict[str, Any] = {}
+    _capture_sync(monkeypatch, captured)
+    resp = await client.post(
+        "/api/mcp-servers",
+        json={
+            "name": "Bearer server",
+            "url": "https://mcp.example.com/mcp",
+            "auth_type": "bearer",
+            "auth": {"token": "tok-abc"},
+        },
+        headers=CSRF,
+    )
+    resp.raise_for_status()
+    assert captured["headers"] == {"Authorization": "Bearer tok-abc"}
+
+
+@pytest.mark.asyncio
+async def test_register_oauth2_server_defers_sync(
+    api: tuple[httpx.AsyncClient, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _ = api
+    captured: dict[str, Any] = {}
+    _capture_sync(monkeypatch, captured)
+    resp = await client.post(
+        "/api/mcp-servers",
+        json={
+            "name": "OAuth server",
+            "url": "https://mcp.example.com/mcp",
+            "auth_type": "oauth2",
+            "auth": {
+                "client_id": "cid",
+                "client_secret": "csec",
+                "authorize_url": "https://idp.example.com/authorize",
+                "token_url": "https://idp.example.com/token",
+            },
+        },
+        headers=CSRF,
+    )
+    resp.raise_for_status()
+    body = resp.json()
+    assert body["auth_type"] == "oauth2"
+    assert body["credential_id"]
+    assert body["authorize_url"] == f"/api/credentials/{body['credential_id']}/authorize"
+    assert body["tool_count"] == 0
+    assert "called" not in captured  # sync deferred until the OAuth flow completes
+    assert "csec" not in resp.text
+
+
+@pytest.mark.asyncio
+async def test_register_missing_auth_field_rejected(
+    api: tuple[httpx.AsyncClient, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _ = api
+    _capture_sync(monkeypatch, {})
+    resp = await client.post(
+        "/api/mcp-servers",
+        json={
+            "name": "Bad api key",
+            "url": "https://mcp.example.com/mcp",
+            "auth_type": "api_key",
+            "auth": {},  # missing the required api_key field
+        },
+        headers=CSRF,
+    )
+    assert resp.status_code == 422
+
+
 # -- tool detail / status filter / governance / Inspector ---------------------
 
 

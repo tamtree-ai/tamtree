@@ -45,11 +45,13 @@ async def _open_session(
     url: str,
     *,
     http_client: httpx.AsyncClient | None = None,
+    headers: dict[str, str] | None = None,
 ) -> AsyncIterator[ClientSession]:
     owns_client = http_client is None
     client = http_client or httpx.AsyncClient(
         timeout=httpx.Timeout(30.0, read=300.0),
         follow_redirects=False,
+        headers=headers or None,
     )
     try:
         async with (
@@ -67,9 +69,10 @@ async def list_remote_tools(
     url: str,
     *,
     http_client: httpx.AsyncClient | None = None,
+    headers: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     endpoint = assert_https_mcp_url(url)
-    async with _open_session(endpoint, http_client=http_client) as session:
+    async with _open_session(endpoint, http_client=http_client, headers=headers) as session:
         listed = await session.list_tools()
         return [tool_snapshot(tool) for tool in listed.tools]
 

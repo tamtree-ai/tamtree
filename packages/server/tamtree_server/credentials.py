@@ -22,7 +22,12 @@ from tamtree_server.crypto import EnvelopeCrypto
 if TYPE_CHECKING:
     from tamtree_sdk.registry import PluginRegistry
 
-__all__ = ["EnvelopeEncryptionProvider", "configure", "register"]
+__all__ = [
+    "EnvelopeEncryptionProvider",
+    "configure",
+    "credential_auth_headers",
+    "register",
+]
 
 _engine: AsyncEngine | None = None
 _crypto: EnvelopeCrypto | None = None
@@ -154,6 +159,28 @@ class EnvelopeEncryptionProvider:
         return credential_id
 
 
+def credential_auth_headers(type_: str, data: dict[str, str]) -> dict[str, str]:
+    """The outbound HTTP auth header(s) a credential contributes to a request.
+    Empty for a public/unknown credential or an OAuth credential that has not
+    completed its flow yet (no access token). Single source of truth for auth
+    headers across `test_connection`, the MCP client, and connectors."""
+    if type_ == "bearer":
+        token = data.get("token", "").strip()
+        return {"Authorization": f"Bearer {token}"} if token else {}
+    if type_ == "basic_auth":
+        import base64
+
+        raw = f"{data.get('username', '')}:{data.get('password', '')}".encode()
+        return {"Authorization": f"Basic {base64.b64encode(raw).decode()}"}
+    if type_ == "api_key":
+        header = data.get("header_name") or "Authorization"
+        return {header: data.get("api_key", "")}
+    if type_ == "oauth2":
+        token = data.get("access_token", "").strip()
+        return {"Authorization": f"Bearer {token}"} if token else {}
+    return {}
+
+
 async def test_connection(
     *,
     type_: str,
@@ -172,24 +199,9 @@ async def test_connection(
         if all(data.get(name) for name in required):
             return True, "stored — add a test URL to probe live connectivity", 0
         return False, "required secret fields are missing", 0
-    headers: dict[str, str] = {}
-    if type_ == "bearer":
-        headers["Authorization"] = f"Bearer {data.get('token', '')}"
-    elif type_ == "basic_auth":
-        import base64
-
-        user = data.get("username", "")
-        password = data.get("password", "")
-        token = base64.b64encode(f"{user}:{password}".encode()).decode()
-        headers["Authorization"] = f"Basic {token}"
-    elif type_ == "api_key":
-        header = data.get("header_name") or "Authorization"
-        headers[header] = data.get("api_key", "")
-    elif type_ == "oauth2":
-        token = data.get("access_token", "").strip()
-        if not token:
-            return False, "not connected — complete the OAuth flow first", 0
-        headers["Authorization"] = f"Bearer {token}"
+    if type_ == "oauth2" and not data.get("access_token", "").strip():
+        return False, "not connected — complete the OAuth flow first", 0
+    headers = credential_auth_headers(type_, data)
     started = time.monotonic()
     client = SafeHttpClient(block_private=block_private)
     try:

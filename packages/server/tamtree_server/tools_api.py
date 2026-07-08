@@ -7,11 +7,12 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_ai.mcp_client import assert_https_mcp_url
 from tamtree_ai.mcp_sync import sync_mcp_server
@@ -20,6 +21,8 @@ from tamtree_sdk.ids import uuid7
 from tamtree_sdk.tools import ToolLimits, ToolRuntime, ToolSpec
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.credentials import credential_auth_headers
+from tamtree_server.credentials_api import _provider, _validate_payload
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 __all__ = ["tools_router"]
@@ -71,9 +74,34 @@ def _check_uuid(value: str, what: str) -> None:
         raise ApiError(422, "validation_error", f"invalid {what}") from error
 
 
+async def _server_auth_headers(
+    deps: V1Deps, workspace_id: str, credential_id: str | None
+) -> dict[str, str]:
+    """Resolve a server's stored credential into outbound auth headers. Reads
+    the secret at call time (never persisted alongside the server) and lets the
+    provider auto-refresh OAuth tokens on the way through."""
+    if not credential_id:
+        return {}
+    async with _tx(deps, workspace_id) as conn:
+        row = (
+            await conn.execute(
+                text("SELECT type::text FROM credentials WHERE id = :id AND workspace_id = :ws"),
+                {"id": credential_id, "ws": workspace_id},
+            )
+        ).first()
+    if row is None:
+        return {}
+    data = await _provider(deps).get(workspace_id, credential_id)
+    return credential_auth_headers(str(row.type), data)
+
+
 class McpServerCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     url: str = Field(min_length=1, max_length=2000)
+    auth_type: Literal["none", "api_key", "bearer", "oauth2"] = "none"
+    # Secret fields for the chosen auth type (e.g. {"api_key": "..."} or the
+    # OAuth2 client_id/client_secret/authorize_url/token_url). Never echoed back.
+    auth: dict[str, str] = Field(default_factory=dict)
 
 
 class McpServerOut(BaseModel):
@@ -84,12 +112,44 @@ class McpServerOut(BaseModel):
     last_sync_at: datetime | None
     last_error: str | None
     tool_count: int = 0
+    auth_type: str = "none"
+    credential_id: str | None = None
+    # Present only right after registering an OAuth2 server: the studio redirects
+    # the browser here to complete sign-in, then re-syncs.
+    authorize_url: str | None = None
     created_at: datetime
     updated_at: datetime
 
 
 class McpServerPage(BaseModel):
     items: list[McpServerOut]
+
+
+# One projection for every place that returns an McpServerOut. `auth_type` comes
+# from the linked credential's type ('none' when the server is public).
+_MCP_SERVER_SELECT = (
+    "SELECT s.id, s.name, s.url, s.status::text, s.last_sync_at, s.last_error,"
+    " s.created_at, s.updated_at, s.credential_id, c.type::text AS auth_type,"
+    " (SELECT count(*) FROM tools t WHERE t.mcp_server_id = s.id) AS tool_count"
+    " FROM mcp_servers s LEFT JOIN credentials c ON c.id = s.credential_id"
+)
+
+
+def _mcp_server_out(row: Any, *, authorize_url: str | None = None) -> McpServerOut:
+    return McpServerOut(
+        id=str(row["id"]),
+        name=str(row["name"]),
+        url=str(row["url"]),
+        status=str(row["status"]),
+        last_sync_at=row["last_sync_at"],
+        last_error=row["last_error"],
+        tool_count=int(row["tool_count"]),
+        auth_type=str(row["auth_type"]) if row["auth_type"] else "none",
+        credential_id=str(row["credential_id"]) if row["credential_id"] else None,
+        authorize_url=authorize_url,
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )
 
 
 class ToolOut(BaseModel):
@@ -305,107 +365,99 @@ async def list_mcp_servers(ctx: WorkspaceDep, deps: DepsDep) -> McpServerPage:
         rows = (
             (
                 await conn.execute(
-                    text(
-                        "SELECT s.id, s.name, s.url, s.status::text, s.last_sync_at, s.last_error,"
-                        " s.created_at, s.updated_at,"
-                        " (SELECT count(*) FROM tools t WHERE t.mcp_server_id = s.id) AS tool_count"
-                        " FROM mcp_servers s"
-                        " WHERE s.workspace_id = :workspace_id"
-                        " ORDER BY s.name"
-                    ),
-                    {"workspace_id": ctx.workspace_id},
+                    text(_MCP_SERVER_SELECT + " WHERE s.workspace_id = :ws ORDER BY s.name"),
+                    {"ws": ctx.workspace_id},
                 )
             )
             .mappings()
             .all()
         )
-    return McpServerPage(
-        items=[
-            McpServerOut(
-                id=str(row["id"]),
-                name=str(row["name"]),
-                url=str(row["url"]),
-                status=str(row["status"]),
-                last_sync_at=row["last_sync_at"],
-                last_error=row["last_error"],
-                tool_count=int(row["tool_count"]),
-                created_at=row["created_at"],
-                updated_at=row["updated_at"],
-            )
-            for row in rows
-        ]
-    )
+    return McpServerPage(items=[_mcp_server_out(row) for row in rows])
 
 
 @tools_router.post("/mcp-servers", status_code=201)
 async def create_mcp_server(
     body: McpServerCreate, ctx: WorkspaceDep, deps: DepsDep
 ) -> McpServerOut:
+    """Register an MCP server (SEC-F4: editor+). For a private server we first
+    store the secret as a credential, then sync with its auth headers. OAuth2
+    servers defer the sync until the browser completes the returned authorize
+    URL (there is no access token yet)."""
+    _require_role(ctx, _EDITOR_ROLES)
     try:
         url = assert_https_mcp_url(body.url)
     except ValueError as error:
         raise ApiError(422, "validation_error", str(error)) from error
+    if body.auth_type != "none":
+        _validate_payload(body.auth_type, body.auth)
 
     server_id = str(uuid7())
+    credential_id: str | None = None
+    authorize_url: str | None = None
+    headers: dict[str, str] = {}
+    defer_sync = body.auth_type == "oauth2"
+
     async with _tx(deps, ctx.workspace_id) as conn:
+        if body.auth_type != "none":
+            try:
+                credential_id = await _provider(deps).create(
+                    conn,
+                    ctx.workspace_id,
+                    name=f"MCP · {body.name.strip()}",
+                    type_=body.auth_type,
+                    data=body.auth,
+                )
+            except IntegrityError as error:
+                raise ApiError(
+                    409, "conflict", "a credential for that server name already exists"
+                ) from error
+            if body.auth_type in ("api_key", "bearer"):
+                headers = credential_auth_headers(body.auth_type, body.auth)
+            if defer_sync:
+                authorize_url = f"/api/credentials/{credential_id}/authorize"
+
         await conn.execute(
             text(
-                "INSERT INTO mcp_servers (id, workspace_id, name, url)"
-                " VALUES (:id, :workspace_id, :name, :url)"
+                "INSERT INTO mcp_servers (id, workspace_id, name, url, credential_id)"
+                " VALUES (:id, :workspace_id, :name, :url, :credential_id)"
             ),
             {
                 "id": server_id,
                 "workspace_id": ctx.workspace_id,
                 "name": body.name.strip(),
                 "url": url,
+                "credential_id": credential_id,
             },
         )
-        try:
-            await sync_mcp_server(
-                conn,
-                workspace_id=ctx.workspace_id,
-                server_id=server_id,
-                url=url,
-            )
-        except Exception as error:
-            await conn.execute(
-                text(
-                    "UPDATE mcp_servers SET status = 'error', last_error = :error,"
-                    " updated_at = now() WHERE id = :id"
-                ),
-                {"id": server_id, "error": str(error)[:500]},
-            )
-            raise ApiError(502, "upstream_error", f"MCP sync failed: {error}") from error
+        if not defer_sync:
+            try:
+                await sync_mcp_server(
+                    conn,
+                    workspace_id=ctx.workspace_id,
+                    server_id=server_id,
+                    url=url,
+                    headers=headers,
+                )
+            except Exception as error:
+                await conn.execute(
+                    text(
+                        "UPDATE mcp_servers SET status = 'error', last_error = :error,"
+                        " updated_at = now() WHERE id = :id"
+                    ),
+                    {"id": server_id, "error": str(error)[:500]},
+                )
+                raise ApiError(502, "upstream_error", f"MCP sync failed: {error}") from error
         row = (
             (
                 await conn.execute(
-                    text(
-                        "SELECT id, name, url, status::text, last_sync_at, last_error,"
-                        " created_at, updated_at FROM mcp_servers WHERE id = :id"
-                    ),
+                    text(_MCP_SERVER_SELECT + " WHERE s.id = :id"),
                     {"id": server_id},
                 )
             )
             .mappings()
             .one()
         )
-        tool_count = (
-            await conn.execute(
-                text("SELECT count(*) FROM tools WHERE mcp_server_id = :id"),
-                {"id": server_id},
-            )
-        ).scalar_one()
-    return McpServerOut(
-        id=str(row["id"]),
-        name=str(row["name"]),
-        url=str(row["url"]),
-        status=str(row["status"]),
-        last_sync_at=row["last_sync_at"],
-        last_error=row["last_error"],
-        tool_count=int(tool_count),
-        created_at=row["created_at"],
-        updated_at=row["updated_at"],
-    )
+    return _mcp_server_out(row, authorize_url=authorize_url)
 
 
 @tools_router.post("/mcp-servers/{server_id}/sync")
@@ -416,7 +468,7 @@ async def resync_mcp_server(server_id: str, ctx: WorkspaceDep, deps: DepsDep) ->
             (
                 await conn.execute(
                     text(
-                        "SELECT url FROM mcp_servers"
+                        "SELECT url, credential_id FROM mcp_servers"
                         " WHERE id = :id AND workspace_id = :workspace_id"
                     ),
                     {"id": server_id, "workspace_id": ctx.workspace_id},
@@ -427,12 +479,15 @@ async def resync_mcp_server(server_id: str, ctx: WorkspaceDep, deps: DepsDep) ->
         )
         if row is None:
             raise ApiError(404, "not_found", "MCP server not found")
+        credential_id = str(row["credential_id"]) if row["credential_id"] else None
+        headers = await _server_auth_headers(deps, ctx.workspace_id, credential_id)
         try:
             stats = await sync_mcp_server(
                 conn,
                 workspace_id=ctx.workspace_id,
                 server_id=server_id,
                 url=str(row["url"]),
+                headers=headers,
             )
         except Exception as error:
             await conn.execute(

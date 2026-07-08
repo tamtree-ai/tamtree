@@ -1,9 +1,13 @@
 """P5.6 launch connector contract tests."""
 
+import base64
+import json
+
 import httpx
 import pytest
 from tamtree_nodes.connectors.launch import (
     GitHubCreateIssueNode,
+    GmailSendNode,
     GoogleSheetsAppendNode,
     NotionCreatePageNode,
     PostgresQueryNode,
@@ -75,6 +79,212 @@ async def test_google_sheets_append() -> None:
     )
     outputs = await kit.run()
     assert outputs["main"][0].json_["body"]["updates"]["updatedRows"] == 1
+
+
+# -- Gmail (Gmail API over ctx.http()) -----------------------------------
+
+
+async def test_gmail_send_builds_message() -> None:
+    kit = (
+        NodeTestKit(GmailSendNode())
+        .params(to="alice@example.com", subject="Hi", body="Hello there")
+        .credentials({"google_api": {"access_token": "ya29.test"}})
+        .responses([httpx.Response(200, json={"id": "msg-1"})])
+    )
+    outputs = await kit.run()
+    request = kit.assert_request(
+        0,
+        method="POST",
+        url="https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        headers={"Authorization": "Bearer ya29.test"},
+    )
+    decoded = base64.urlsafe_b64decode(json.loads(request.content)["raw"]).decode()
+    assert "To: alice@example.com" in decoded
+    assert "Subject: Hi" in decoded
+    assert "Hello there" in decoded
+    assert outputs["main"][0].json_["body"]["id"] == "msg-1"
+
+
+async def test_gmail_send_surfaces_api_error() -> None:
+    kit = (
+        NodeTestKit(GmailSendNode())
+        .params(to="a@b.com", subject="s", body="b")
+        .credentials({"google_api": {"access_token": "ya29.test"}})
+        .responses([httpx.Response(403, json={"error": {"message": "insufficientPermissions"}})])
+    )
+    outputs = await kit.run()
+    item = outputs["main"][0].json_
+    assert item["status"] == 403
+    assert item["body"]["error"]["message"] == "insufficientPermissions"
+
+
+async def test_gmail_send_requires_token() -> None:
+    kit = (
+        NodeTestKit(GmailSendNode())
+        .params(to="a@b.com", subject="s", body="b")
+        .credentials({"google_api": {}})
+        .responses([httpx.Response(200, json={})])
+    )
+    with pytest.raises(ValueError, match="missing"):
+        await kit.run()
+
+
+# -- S3 (boto3, stubbed) --------------------------------------------------
+
+
+class _FakeS3Client:
+    def __init__(self) -> None:
+        self.put_calls: list[dict[str, object]] = []
+
+    def put_object(self, **kwargs: object) -> dict[str, str]:
+        self.put_calls.append(kwargs)
+        return {"ETag": "etag-1"}
+
+
+async def test_s3_put_object_uploads(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _FakeS3Client()
+    created: dict[str, object] = {}
+
+    def fake_client(service: str, **kwargs: object) -> _FakeS3Client:
+        created["service"] = service
+        created["kwargs"] = kwargs
+        return fake
+
+    monkeypatch.setattr("tamtree_nodes.connectors.launch.boto3.client", fake_client)
+    kit = (
+        NodeTestKit(S3PutObjectNode())
+        .params(bucket="my-bucket", key="path/to/obj", body="hello")
+        .credentials(
+            {"aws_s3": {"access_key_id": "AK", "secret_access_key": "SK", "region": "eu-west-1"}}
+        )
+    )
+    outputs = await kit.run()
+
+    assert created["service"] == "s3"
+    kwargs = created["kwargs"]
+    assert isinstance(kwargs, dict)
+    assert kwargs["aws_access_key_id"] == "AK"
+    assert kwargs["region_name"] == "eu-west-1"
+    assert kwargs["endpoint_url"] is None
+    assert fake.put_calls == [{"Bucket": "my-bucket", "Key": "path/to/obj", "Body": b"hello"}]
+    assert outputs["main"][0].json_ == {"bucket": "my-bucket", "key": "path/to/obj", "ok": True}
+
+
+async def test_s3_put_object_propagates_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _Raising(_FakeS3Client):
+        def put_object(self, **kwargs: object) -> dict[str, str]:
+            raise RuntimeError("AccessDenied")
+
+    monkeypatch.setattr(
+        "tamtree_nodes.connectors.launch.boto3.client", lambda service, **kwargs: _Raising()
+    )
+    kit = (
+        NodeTestKit(S3PutObjectNode())
+        .params(bucket="b", key="k", body="x")
+        .credentials({"aws_s3": {"access_key_id": "AK", "secret_access_key": "SK"}})
+    )
+    with pytest.raises(RuntimeError, match="AccessDenied"):
+        await kit.run()
+
+
+# -- Postgres (psycopg, stubbed) ------------------------------------------
+
+
+class _FakeColumn:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+
+class _FakeCursor:
+    def __init__(self, rows: list[tuple[object, ...]], description: list[_FakeColumn]) -> None:
+        self._rows = rows
+        self.description = description
+        self.executed: list[str] = []
+
+    def __enter__(self) -> "_FakeCursor":
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        return None
+
+    def execute(self, sql: str) -> None:
+        self.executed.append(sql)
+
+    def fetchall(self) -> list[tuple[object, ...]]:
+        return self._rows
+
+
+class _FakeConn:
+    def __init__(self, cursor: _FakeCursor) -> None:
+        self._cursor = cursor
+        self.read_only: bool | None = None
+
+    def __enter__(self) -> "_FakeConn":
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        return None
+
+    def cursor(self) -> _FakeCursor:
+        return self._cursor
+
+
+async def test_postgres_query_reads_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    cursor = _FakeCursor(
+        rows=[(1, "alice"), (2, "bob")],
+        description=[_FakeColumn("id"), _FakeColumn("name")],
+    )
+    conn = _FakeConn(cursor)
+    captured: dict[str, str] = {}
+
+    def fake_connect(conninfo: str) -> _FakeConn:
+        captured["conninfo"] = conninfo
+        return conn
+
+    monkeypatch.setattr("tamtree_nodes.connectors.launch.psycopg.connect", fake_connect)
+    kit = (
+        NodeTestKit(PostgresQueryNode())
+        .params(query="SELECT id, name FROM users")
+        .credentials(
+            {
+                "postgres": {
+                    "host": "127.0.0.1",
+                    "port": "5432",
+                    "database": "app",
+                    "username": "u",
+                    "password": "p",
+                }
+            }
+        )
+    )
+    outputs = await kit.run()
+
+    assert conn.read_only is True  # Fix 1: server-enforced read-only transaction
+    assert cursor.executed == ["SELECT id, name FROM users"]
+    assert "host=127.0.0.1" in captured["conninfo"]
+    assert outputs["main"][0].json_["rows"] == [
+        {"id": 1, "name": "alice"},
+        {"id": 2, "name": "bob"},
+    ]
+
+
+async def test_postgres_query_propagates_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _RaisingCursor(_FakeCursor):
+        def execute(self, sql: str) -> None:
+            raise RuntimeError("syntax error at or near")
+
+    cursor = _RaisingCursor(rows=[], description=[])
+    monkeypatch.setattr(
+        "tamtree_nodes.connectors.launch.psycopg.connect",
+        lambda conninfo: _FakeConn(cursor),
+    )
+    kit = (
+        NodeTestKit(PostgresQueryNode())
+        .params(query="SELECT bad")
+        .credentials({"postgres": {"host": "127.0.0.1", "port": "5432"}})
+    )
+    with pytest.raises(RuntimeError, match="syntax error"):
+        await kit.run()
 
 
 # -- egress policy for non-HTTP connectors (SEC-C1/C2) --------------------

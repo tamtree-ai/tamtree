@@ -137,7 +137,7 @@ export function AgentDetailPage() {
   const personas = useQuery({ queryKey: ['personas'], queryFn: listPersonas });
   const policies = useQuery({ queryKey: ['policies'], queryFn: listPolicies });
   const skills = useQuery({ queryKey: ['skills'], queryFn: listSkills });
-  const tools = useQuery({ queryKey: ['tools'], queryFn: listTools });
+  const tools = useQuery({ queryKey: ['tools'], queryFn: () => listTools() });
   const kbs = useQuery({ queryKey: ['knowledge-bases'], queryFn: listKnowledgeBases });
 
   const [form, setForm] = useState<FormState | null>(null);

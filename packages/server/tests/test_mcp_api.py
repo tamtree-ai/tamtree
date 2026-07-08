@@ -14,6 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.ids import uuid7
+from tamtree_sdk.tools import ToolResult
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps, generate_api_key
 from tamtree_server.credentials import configure as configure_credentials
@@ -135,6 +136,190 @@ async def test_register_and_list_mcp_tools(api: tuple[httpx.AsyncClient, str]) -
     assert body["status"] == "healthy"
     tools = (await client.get("/api/tools")).json()["items"]
     assert any(item["name"] == "echo" for item in tools)
+
+
+# -- tool detail / status filter / governance / Inspector ---------------------
+
+
+class _FakeRuntime:
+    """Records the execute() call so endpoint gating/idempotency can be asserted
+    without hitting a real MCP server (the runtime itself is tested in
+    packages/ai/tests/test_mcp.py)."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    async def execute(
+        self,
+        tool: Any,
+        input: dict[str, Any],
+        *,
+        workspace_id: str,
+        idempotency_key: str | None,
+        limits: Any,
+    ) -> ToolResult:
+        self.calls.append({"input": input, "idempotency_key": idempotency_key})
+        return ToolResult(ok=True, output={"echoed": input}, error=None, duration_ms=1)
+
+
+async def _seed_tool(
+    engine: AsyncEngine,
+    *,
+    workspace_id: str,
+    name: str,
+    side_effecting: bool,
+    review_status: str = "approved",
+) -> str:
+    tool_id = str(uuid7())
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO tools ("
+                " id, workspace_id, name, description, kind, side_effecting,"
+                " endpoint, entrypoint, input_schema, review_status"
+                ") VALUES ("
+                " :id, :ws, :name, '', 'mcp_external', :se, 'https://fixture.test/mcp',"
+                " :name, '{\"type\": \"object\"}'::jsonb, CAST(:rs AS tool_review_status)"
+                ")"
+            ),
+            {
+                "id": tool_id,
+                "ws": workspace_id,
+                "name": name,
+                "se": side_effecting,
+                "rs": review_status,
+            },
+        )
+    return tool_id
+
+
+@pytest.mark.asyncio
+async def test_list_tools_status_filter(
+    api: tuple[httpx.AsyncClient, str], app_engine: AsyncEngine
+) -> None:
+    client, workspace_id = api
+    await _seed_tool(
+        app_engine,
+        workspace_id=workspace_id,
+        name="drifted",
+        side_effecting=True,
+        review_status="pending_review",
+    )
+    approved = (await client.get("/api/tools")).json()["items"]
+    assert all(item["name"] != "drifted" for item in approved)
+    all_tools = (await client.get("/api/tools?status=all")).json()["items"]
+    assert any(item["name"] == "drifted" for item in all_tools)
+    pending = (await client.get("/api/tools?status=pending_review")).json()["items"]
+    assert [item["name"] for item in pending] == ["drifted"]
+    assert (await client.get("/api/tools?status=bogus")).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_list_tools_exposes_schema(
+    api: tuple[httpx.AsyncClient, str], app_engine: AsyncEngine
+) -> None:
+    client, workspace_id = api
+    await _seed_tool(app_engine, workspace_id=workspace_id, name="schematic", side_effecting=False)
+    items = (await client.get("/api/tools")).json()["items"]
+    tool = next(item for item in items if item["name"] == "schematic")
+    assert tool["input_schema"] == {"type": "object"}
+    assert tool["egress_allowlist"] == []
+
+
+def test_require_role_gates_admin_actions() -> None:
+    from tamtree_sdk.hooks import WorkspaceContext
+    from tamtree_server.tools_api import _ADMIN_ROLES, _EDITOR_ROLES, _require_role
+    from tamtree_server.v1 import ApiError
+
+    viewer = WorkspaceContext(workspace_id="w", principal="user:x", role="viewer", scopes=["*"])
+    with pytest.raises(ApiError):
+        _require_role(viewer, _ADMIN_ROLES)
+    editor = WorkspaceContext(workspace_id="w", principal="user:x", role="editor", scopes=["*"])
+    with pytest.raises(ApiError):
+        _require_role(editor, _ADMIN_ROLES)
+    _require_role(editor, _EDITOR_ROLES)  # editor may drive the Inspector
+
+
+@pytest.mark.asyncio
+async def test_patch_tool_flips_risk(
+    api: tuple[httpx.AsyncClient, str], app_engine: AsyncEngine
+) -> None:
+    client, workspace_id = api
+    tool_id = await _seed_tool(
+        app_engine, workspace_id=workspace_id, name="writer", side_effecting=True
+    )
+    resp = await client.patch(f"/api/tools/{tool_id}", json={"side_effecting": False}, headers=CSRF)
+    resp.raise_for_status()
+    assert resp.json()["side_effecting"] is False
+    # Persisted (and reflected in the approved list projection).
+    tool = next(
+        item for item in (await client.get("/api/tools")).json()["items"] if item["id"] == tool_id
+    )
+    assert tool["side_effecting"] is False
+
+
+@pytest.mark.asyncio
+async def test_test_tool_readonly_runs(
+    api: tuple[httpx.AsyncClient, str], tools_app: FastAPI, app_engine: AsyncEngine
+) -> None:
+    client, workspace_id = api
+    runtime = _FakeRuntime()
+    tools_app.state.tool_runtime = runtime
+    tool_id = await _seed_tool(
+        app_engine, workspace_id=workspace_id, name="echo2", side_effecting=False
+    )
+    resp = await client.post(
+        f"/api/tools/{tool_id}/test", json={"input": {"x": 1}}, headers=CSRF
+    )
+    resp.raise_for_status()
+    body = resp.json()
+    assert body["ok"] is True
+    assert body["output"] == {"echoed": {"x": 1}}
+    assert runtime.calls[0]["idempotency_key"] is None  # read-only: no key
+
+
+@pytest.mark.asyncio
+async def test_test_tool_side_effecting_requires_confirm(
+    api: tuple[httpx.AsyncClient, str], tools_app: FastAPI, app_engine: AsyncEngine
+) -> None:
+    client, workspace_id = api
+    runtime = _FakeRuntime()
+    tools_app.state.tool_runtime = runtime
+    tool_id = await _seed_tool(
+        app_engine, workspace_id=workspace_id, name="writer2", side_effecting=True
+    )
+    no_confirm = await client.post(f"/api/tools/{tool_id}/test", json={"input": {}}, headers=CSRF)
+    assert no_confirm.status_code == 422
+    assert runtime.calls == []  # never executed
+    confirmed = await client.post(
+        f"/api/tools/{tool_id}/test",
+        json={"input": {}, "confirm_side_effects": True},
+        headers=CSRF,
+    )
+    confirmed.raise_for_status()
+    assert runtime.calls[0]["idempotency_key"].startswith("test:")
+
+
+@pytest.mark.asyncio
+async def test_test_tool_pending_review_blocked(
+    api: tuple[httpx.AsyncClient, str], tools_app: FastAPI, app_engine: AsyncEngine
+) -> None:
+    client, workspace_id = api
+    runtime = _FakeRuntime()
+    tools_app.state.tool_runtime = runtime
+    tool_id = await _seed_tool(
+        app_engine,
+        workspace_id=workspace_id,
+        name="drift2",
+        side_effecting=False,
+        review_status="pending_review",
+    )
+    resp = await client.post(f"/api/tools/{tool_id}/test", json={"input": {}}, headers=CSRF)
+    assert resp.status_code == 409
+    assert runtime.calls == []
 
 
 @pytest.mark.asyncio

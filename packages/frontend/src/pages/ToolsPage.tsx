@@ -1,8 +1,9 @@
 /**
  * /tools — everything your agents can *do*: built-in tools, workflows exposed
- * as tools, and tools pulled in from external MCP servers (P5.5). Register an
- * MCP server, review what it offers, and share your own published workflows as
- * MCP tools at /v1/mcp.
+ * as tools, and tools pulled in from external MCP servers (P5.5). Search and
+ * filter the catalog, click a tool to inspect its parameters and test-run it,
+ * register MCP servers (with rug-pull review), and share your own published
+ * workflows as MCP tools at /v1/mcp.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -11,6 +12,8 @@ import { useMemo, useState } from 'react';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
+import { useSession } from '../lib/session';
+import { comesFrom, toolSource, type ToolSourceKey } from '../lib/tool-display';
 import {
   approveMcpServer,
   createMcpServer,
@@ -21,29 +24,23 @@ import {
   type McpServer,
   type Tool,
 } from '../lib/tools';
+import { ToolDetailDrawer } from './ToolDetailDrawer';
 
-type Source = 'all' | 'builtin' | 'mcp' | 'workflow';
+type SourceFilter = 'all' | ToolSourceKey;
+type RiskFilter = 'all' | 'readonly' | 'approval';
 
-const FILTERS: { key: Source; label: string }[] = [
+const SOURCE_FILTERS: { key: SourceFilter; label: string }[] = [
   { key: 'all', label: 'All tools' },
   { key: 'builtin', label: 'Built-in' },
   { key: 'mcp', label: 'From MCP servers' },
   { key: 'workflow', label: 'Workflows as tools' },
 ];
 
-/** Which bucket a tool belongs to, derived from the API row (no field
- *  invented): MCP tools carry a server id, workflow tools carry a flow id. */
-export function toolSource(tool: Tool): Exclude<Source, 'all'> {
-  if (tool.mcp_server_id) return 'mcp';
-  if (tool.flow_id) return 'workflow';
-  return 'builtin';
-}
-
-function comesFrom(tool: Tool): string {
-  if (tool.mcp_server_id) return `MCP · ${tool.mcp_server_name ?? 'server'}`;
-  if (tool.flow_id) return 'Workflow as tool';
-  return 'Built-in';
-}
+const RISK_FILTERS: { key: RiskFilter; label: string }[] = [
+  { key: 'all', label: 'Any risk' },
+  { key: 'readonly', label: 'Read-only' },
+  { key: 'approval', label: 'Needs approval' },
+];
 
 function serverStatusBadge(status: string) {
   if (status === 'healthy') {
@@ -93,11 +90,21 @@ const EMPTY_FORM = { name: '', url: '' };
 
 export function ToolsPage() {
   const queryClient = useQueryClient();
-  const tools = useQuery({ queryKey: ['tools'], queryFn: listTools });
+  const session = useSession();
+  const canGovern = session.data?.role === 'owner' || session.data?.role === 'admin';
+
+  // status=all so the review banner can count drifted/suspended tools; the
+  // table itself shows only approved tools (what agents can actually use).
+  const tools = useQuery({ queryKey: ['tools', 'all'], queryFn: () => listTools('all') });
   const servers = useQuery({ queryKey: ['mcp-servers'], queryFn: listMcpServers });
+
   const [connecting, setConnecting] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
-  const [filter, setFilter] = useState<Source>('all');
+  const [source, setSource] = useState<SourceFilter>('all');
+  const [risk, setRisk] = useState<RiskFilter>('all');
+  const [search, setSearch] = useState('');
+  const [selected, setSelected] = useState<Tool | null>(null);
+  const [syncSummary, setSyncSummary] = useState<string | null>(null);
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['tools'] });
@@ -112,14 +119,21 @@ export function ToolsPage() {
       invalidate();
     },
   });
-
   const sync = useMutation({
     mutationFn: (id: string) => syncMcpServer(id),
-    onSuccess: invalidate,
+    onSuccess: (data) => {
+      setSyncSummary(
+        `Synced — ${data.created} new · ${data.updated} updated · ${data.pending_review} need review`,
+      );
+      invalidate();
+    },
   });
   const approve = useMutation({
     mutationFn: (id: string) => approveMcpServer(id),
-    onSuccess: invalidate,
+    onSuccess: () => {
+      setSyncSummary('Changes approved — those tools are live again.');
+      invalidate();
+    },
   });
   const remove = useMutation({
     mutationFn: (id: string) => deleteMcpServer(id),
@@ -127,13 +141,31 @@ export function ToolsPage() {
   });
 
   const allTools = useMemo(() => tools.data?.items ?? [], [tools.data]);
+  const approvedTools = useMemo(
+    () => allTools.filter((tool) => tool.review_status === 'approved'),
+    [allTools],
+  );
+  const reviewCount = allTools.length - approvedTools.length;
+
   const counts = useMemo(() => {
-    const base: Record<Source, number> = { all: allTools.length, builtin: 0, mcp: 0, workflow: 0 };
-    for (const tool of allTools) base[toolSource(tool)] += 1;
+    const base: Record<SourceFilter, number> = { all: approvedTools.length, builtin: 0, mcp: 0, workflow: 0 };
+    for (const tool of approvedTools) base[toolSource(tool)] += 1;
     return base;
-  }, [allTools]);
-  const visibleTools =
-    filter === 'all' ? allTools : allTools.filter((tool) => toolSource(tool) === filter);
+  }, [approvedTools]);
+
+  const visibleTools = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    return approvedTools.filter((tool) => {
+      if (source !== 'all' && toolSource(tool) !== source) return false;
+      if (risk === 'readonly' && tool.side_effecting) return false;
+      if (risk === 'approval' && !tool.side_effecting) return false;
+      if (needle) {
+        const hay = `${tool.name} ${tool.description} ${tool.mcp_server_name ?? ''}`.toLowerCase();
+        if (!hay.includes(needle)) return false;
+      }
+      return true;
+    });
+  }, [approvedTools, source, risk, search]);
 
   const serverItems = servers.data?.items ?? [];
   const mcpEndpoint = `${window.location.origin}/v1/mcp`;
@@ -211,16 +243,60 @@ export function ToolsPage() {
         </form>
       )}
 
-      <div className="mt-6 flex flex-wrap gap-1 border-b border-hairline" role="tablist">
-        {FILTERS.map((entry) => {
-          const active = filter === entry.key;
+      {reviewCount > 0 && (
+        <div className="mt-6 flex items-start gap-2 rounded border border-warning-soft bg-warning-soft/40 px-4 py-3 text-[13px] text-warning-ink">
+          <span aria-hidden>⚠️</span>
+          <div>
+            <span className="font-semibold">
+              {reviewCount} {reviewCount === 1 ? 'tool has' : 'tools have'} changed and need your
+              review.
+            </span>{' '}
+            Agents can’t use them until an admin re-approves the server below.
+          </div>
+        </div>
+      )}
+
+      {/* Search + risk facet */}
+      <div className="mt-6 flex flex-wrap items-center gap-3">
+        <Input
+          className="max-w-xs"
+          placeholder="Search tools…"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          aria-label="Search tools"
+        />
+        <div className="flex gap-1">
+          {RISK_FILTERS.map((entry) => {
+            const active = risk === entry.key;
+            return (
+              <button
+                key={entry.key}
+                type="button"
+                onClick={() => setRisk(entry.key)}
+                className={
+                  active
+                    ? 'rounded-full bg-brand-soft px-3 py-1 text-[12px] font-semibold text-brand-ink'
+                    : 'rounded-full px-3 py-1 text-[12px] font-medium text-ink-3 hover:text-ink-2'
+                }
+              >
+                {entry.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Source tabs */}
+      <div className="mt-3 flex flex-wrap gap-1 border-b border-hairline" role="tablist">
+        {SOURCE_FILTERS.map((entry) => {
+          const active = source === entry.key;
           return (
             <button
               key={entry.key}
               type="button"
               role="tab"
               aria-selected={active}
-              onClick={() => setFilter(entry.key)}
+              onClick={() => setSource(entry.key)}
               className={
                 active
                   ? 'border-b-2 border-brand px-3 py-2 text-[13px] font-semibold text-ink'
@@ -241,7 +317,7 @@ export function ToolsPage() {
       )}
       {mutationError && <p className="mt-4 text-sm text-critical-ink">{mutationError}</p>}
 
-      {tools.data && allTools.length === 0 && (
+      {tools.data && approvedTools.length === 0 && (
         <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-hairline-2 bg-surface px-6 py-16 text-center">
           <p className="text-sm text-ink-2">No tools yet.</p>
           <p className="mt-1 text-xs text-ink-3">
@@ -253,7 +329,7 @@ export function ToolsPage() {
         </div>
       )}
 
-      {tools.data && allTools.length > 0 && (
+      {tools.data && approvedTools.length > 0 && (
         <div className="mt-4 overflow-hidden rounded border border-hairline bg-surface shadow-card">
           <table className="w-full text-left text-[13.5px]">
             <thead>
@@ -267,12 +343,16 @@ export function ToolsPage() {
               {visibleTools.length === 0 ? (
                 <tr>
                   <td colSpan={3} className="px-4.5 py-8 text-center text-ink-3">
-                    No tools in this group yet.
+                    No tools match your filters.
                   </td>
                 </tr>
               ) : (
                 visibleTools.map((tool) => (
-                  <tr key={tool.id} className="border-b border-hairline last:border-b-0">
+                  <tr
+                    key={tool.id}
+                    onClick={() => setSelected(tool)}
+                    className="cursor-pointer border-b border-hairline last:border-b-0 hover:bg-surface-2"
+                  >
                     <td className="px-4.5 py-3">
                       <div className="font-medium text-ink">{tool.name}</div>
                       <div className="mt-0.5 text-[12px] text-ink-3">
@@ -298,13 +378,21 @@ export function ToolsPage() {
           servers={serverItems}
           loading={servers.isLoading}
           error={servers.isError}
+          note={syncSummary}
           onSync={(id) => sync.mutate(id)}
           onApprove={(id) => approve.mutate(id)}
           onRemove={(id) => remove.mutate(id)}
           busy={sync.isPending || approve.isPending || remove.isPending}
         />
-        <ShareWorkflows endpoint={mcpEndpoint} tools={allTools} />
+        <ShareWorkflows endpoint={mcpEndpoint} tools={approvedTools} />
       </div>
+
+      <ToolDetailDrawer
+        tool={selected}
+        open={selected !== null}
+        onClose={() => setSelected(null)}
+        canGovern={canGovern}
+      />
     </div>
   );
 }
@@ -313,6 +401,7 @@ function ConnectedServers({
   servers,
   loading,
   error,
+  note,
   onSync,
   onApprove,
   onRemove,
@@ -321,6 +410,7 @@ function ConnectedServers({
   servers: McpServer[];
   loading: boolean;
   error: boolean;
+  note: string | null;
   onSync: (id: string) => void;
   onApprove: (id: string) => void;
   onRemove: (id: string) => void;
@@ -332,6 +422,7 @@ function ConnectedServers({
         <h2 className="text-sm font-semibold text-ink">Connected MCP servers</h2>
       </div>
       <div className="divide-y divide-hairline">
+        {note && <p className="px-4.5 py-2 text-[12px] text-ink-3">{note}</p>}
         {loading && <p className="px-4.5 py-6 text-sm text-ink-3">Loading…</p>}
         {error && (
           <p className="px-4.5 py-6 text-sm text-critical-ink">

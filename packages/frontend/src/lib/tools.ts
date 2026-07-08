@@ -29,7 +29,17 @@ export interface Tool {
   endpoint: string | null;
   entrypoint: string | null;
   flow_id: string | null;
+  input_schema: Record<string, unknown>;
+  egress_allowlist: string[];
   spec: ToolSpec;
+}
+
+export interface ToolTestResult {
+  ok: boolean;
+  output: Record<string, unknown> | null;
+  error: string | null;
+  duration_ms: number;
+  deduplicated: boolean;
 }
 
 export interface McpServerCreate {
@@ -44,7 +54,19 @@ export interface SyncResult {
   total: number;
 }
 
-export const listTools = () => api<{ items: Tool[] }>('/api/tools');
+export type ToolStatusFilter = 'all' | 'approved' | 'pending_review' | 'suspended';
+
+export const listTools = (status?: ToolStatusFilter) =>
+  api<{ items: Tool[] }>(status ? `/api/tools?status=${status}` : '/api/tools');
+
+export const testTool = (id: string, input: Record<string, unknown>, confirmSideEffects = false) =>
+  api<ToolTestResult>(`/api/tools/${id}/test`, {
+    method: 'POST',
+    body: { input, confirm_side_effects: confirmSideEffects },
+  });
+
+export const setToolRisk = (id: string, sideEffecting: boolean) =>
+  api<Tool>(`/api/tools/${id}`, { method: 'PATCH', body: { side_effecting: sideEffecting } });
 
 export const listMcpServers = () => api<{ items: McpServer[] }>('/api/mcp-servers');
 

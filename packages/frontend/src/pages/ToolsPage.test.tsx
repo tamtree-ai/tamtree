@@ -18,6 +18,8 @@ const tool = (overrides: Partial<Tool>): Tool => ({
   endpoint: null,
   entrypoint: null,
   flow_id: null,
+  input_schema: {},
+  egress_allowlist: [],
   spec: { id: '01980000-0000-7000-8000-000000000001', kind: 'mcp_external', side_effecting: false },
   ...overrides,
 });
@@ -35,7 +37,7 @@ const server = (overrides: Partial<McpServer>): McpServer => ({
   ...overrides,
 });
 
-function stubApi(tools: Tool[], servers: McpServer[] = []) {
+function stubApi(tools: Tool[], servers: McpServer[] = [], role?: string) {
   const json = (body: unknown, status = 200) =>
     Promise.resolve(
       new Response(JSON.stringify(body), {
@@ -45,7 +47,10 @@ function stubApi(tools: Tool[], servers: McpServer[] = []) {
     );
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    if (url.endsWith('/api/tools')) return json({ items: tools });
+    if (url.includes('/api/auth/me')) {
+      return role ? json({ id: 'u1', email: 'a@b.c', name: 'A', workspace_id: 'w', workspace_name: 'W', role }) : json({ error: { code: 'unauthorized', message: 'no' } }, 401);
+    }
+    if (url.includes('/api/tools')) return json({ items: tools });
     if (url.endsWith('/api/mcp-servers') && init?.method === 'POST') {
       return json(server({ name: 'New server' }), 201);
     }
@@ -85,8 +90,40 @@ describe('ToolsPage', () => {
     mount();
     expect(await screen.findByText('search_issues')).toBeInTheDocument();
     expect(screen.getByText('MCP · crm.acme.internal')).toBeInTheDocument();
-    expect(screen.getByText('Needs approval')).toBeInTheDocument();
-    expect(screen.getByText('Read-only')).toBeInTheDocument();
+    // "Needs approval" / "Read-only" appear both as risk filters and as badges.
+    expect(screen.getAllByText('Needs approval').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Read-only').length).toBeGreaterThan(0);
+  });
+
+  it('searches the catalog by name', async () => {
+    stubApi([
+      tool({ id: 't1', name: 'search_crm' }),
+      tool({ id: 't2', name: 'send_email' }),
+    ]);
+    mount();
+    expect(await screen.findByText('search_crm')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Search tools'), { target: { value: 'email' } });
+    expect(screen.queryByText('search_crm')).not.toBeInTheDocument();
+    expect(screen.getByText('send_email')).toBeInTheDocument();
+  });
+
+  it('opens the inspector drawer when a tool row is clicked', async () => {
+    stubApi([
+      tool({
+        id: 't1',
+        name: 'search_crm',
+        input_schema: {
+          type: 'object',
+          properties: { query: { type: 'string', description: 'what to look up' } },
+          required: ['query'],
+        },
+      }),
+    ]);
+    mount();
+    fireEvent.click(await screen.findByText('search_crm'));
+    expect(await screen.findByText('Test this tool')).toBeInTheDocument();
+    expect(screen.getByText('what to look up')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Run' })).toBeInTheDocument();
   });
 
   it('shows the empty state with a connect call-to-action', async () => {
@@ -148,7 +185,7 @@ describe('ToolsPage', () => {
   it('filters the catalog when switching tabs', async () => {
     stubApi([
       tool({ id: 't1', name: 'search_crm', mcp_server_id: 's1', mcp_server_name: 'CRM' }),
-      tool({ id: 't2', name: 'weekly_digest', flow_id: 'f1', kind: 'native', entrypoint: 'run_digest' }),
+      tool({ id: 't2', name: 'weekly_digest', flow_id: 'f1', kind: 'workflow', entrypoint: 'run_digest' }),
     ]);
     mount();
     expect(await screen.findByText('search_crm')).toBeInTheDocument();
@@ -159,6 +196,17 @@ describe('ToolsPage', () => {
     fireEvent.click(screen.getByRole('tab', { name: /Workflows as tools/ }));
     expect(screen.queryByText('search_crm')).not.toBeInTheDocument();
     expect(screen.getAllByText('weekly_digest')).toHaveLength(2);
+  });
+
+  it('warns when tools need review', async () => {
+    stubApi([
+      tool({ id: 't1', name: 'ok_tool' }),
+      tool({ id: 't2', name: 'drifted_tool', review_status: 'pending_review' }),
+    ]);
+    mount();
+    expect(await screen.findByText(/need your review/)).toBeInTheDocument();
+    // The drifted tool is kept out of the usable catalog table.
+    expect(screen.queryByText('drifted_tool')).not.toBeInTheDocument();
   });
 
   it('shows connected servers with pending review and approve action', async () => {

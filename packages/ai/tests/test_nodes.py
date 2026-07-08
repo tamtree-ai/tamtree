@@ -65,25 +65,18 @@ def test_ai_nodes_are_ai_root_single_call_nodes() -> None:
 def test_agent_manifest_matches_crew_config_and_spec() -> None:
     manifest = AgentNode.manifest
     param_names = [field.name for field in manifest.params]
+    # P-AGENTS: the lead's config lives on the referenced agent (agent_id);
+    # only crew composition (members) + loop knobs stay on the node.
     assert param_names == [
-        "agent_id",  # P-AGENTS: reference a reusable agent for the lead
-        "instructions",
-        "model_profile",
+        "agent_id",
         "members",
-        "tools",
-        "skills",
-        "allow_general_subagents",
         "max_iterations",
         "segment_max_turns",
         "human_input_timeout_s",
         "timeout_default",
     ]
     defaults = {field.name: field.default for field in manifest.params}
-    assert defaults["instructions"] == "You are the lead agent of this crew."
     assert defaults["members"] == []
-    assert defaults["tools"] == []
-    assert defaults["skills"] == []  # pinned skill_version_ids, slot ④ order (P4.8)
-    assert defaults["allow_general_subagents"] is False
     assert defaults["max_iterations"] == 40
     assert defaults["segment_max_turns"] == 10
     assert defaults["human_input_timeout_s"] == 86_400.0

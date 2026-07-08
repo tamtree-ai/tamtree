@@ -119,45 +119,15 @@ class AgentNode:
                 "type": "agent_reference",
                 "description": (
                     "Reference a reusable agent; its instructions, model, persona,"
-                    " policies, skills, tools, and knowledge define the lead. Leave"
-                    " blank to configure the lead inline below."
+                    " policies, skills, tools, and knowledge define the lead."
                 ),
             },
-            {
-                "name": "instructions",
-                "label": "Instructions",
-                "type": "string",
-                "default": "You are the lead agent of this crew.",
-            },
-            _PROFILE_PARAM,
             {
                 "name": "members",
                 "label": "Members",
                 "type": "json",
                 "default": [],
                 "description": "Named crew members; each becomes a delegate subagent.",
-            },
-            {
-                "name": "tools",
-                "label": "Tools",
-                "type": "json",
-                "default": [],
-                "description": "Additional tools available to the lead agent.",
-            },
-            {
-                "name": "skills",
-                "label": "Skills",
-                "type": "json",
-                "default": [],
-                "description": (
-                    "Pinned skill version ids, composed into the prompt in this order."
-                ),
-            },
-            {
-                "name": "allow_general_subagents",
-                "label": "Allow general subagents",
-                "type": "boolean",
-                "default": False,
             },
             {
                 "name": "max_iterations",

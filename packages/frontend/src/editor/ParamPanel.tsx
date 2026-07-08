@@ -25,6 +25,7 @@ import {
 } from '../components/ui/select';
 import { Switch } from '../components/ui/switch';
 import { cn } from '../lib/utils';
+import { listAgents } from '../lib/agents';
 import { listCredentials, listCredentialTypes, oauthAuthorizeUrl } from '../lib/credentials';
 import { KIND_TILE } from './tiles';
 import type { CredentialRequirement, NodeInstance, NodeManifest, ParamField } from './types';
@@ -141,6 +142,9 @@ function FieldControl({ field, value, upstreamNames, onChange }: FieldControlPro
     case 'credential':
       return <CredentialControl value={value} onChange={onChange} />;
 
+    case 'agent_reference':
+      return <AgentReferenceControl value={value} onChange={onChange} />;
+
     case 'notice':
       return null; // rendered as a callout by the row, no control
 
@@ -244,6 +248,47 @@ function CredentialSlotRow({
         credentialType={requirement.type}
         label={label}
       />
+    </div>
+  );
+}
+
+/** Agent-reference param (P-AGENTS): pick a reusable agent for the crew lead,
+ *  with a shortcut to open it in a new tab (edit once, every crew updates). */
+function AgentReferenceControl({
+  value,
+  onChange,
+}: {
+  value: unknown;
+  onChange: (value: unknown) => void;
+}) {
+  const agents = useQuery({ queryKey: ['agents'], queryFn: listAgents });
+  const items = agents.data?.items ?? [];
+  const selectedId = value == null ? '' : String(value);
+
+  return (
+    <div className="flex flex-col gap-2">
+      <Select value={selectedId || undefined} onValueChange={onChange}>
+        <SelectTrigger aria-label="Agent">
+          <SelectValue placeholder="Choose an agent" />
+        </SelectTrigger>
+        <SelectContent>
+          {items.map((agent) => (
+            <SelectItem key={agent.id} value={agent.id}>
+              {agent.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {selectedId && (
+        <a
+          href={`/agents/${selectedId}`}
+          target="_blank"
+          rel="noreferrer"
+          className={cn(CONTROL_CLASS, 'text-left text-brand hover:bg-surface-2')}
+        >
+          Edit this agent →
+        </a>
+      )}
     </div>
   );
 }

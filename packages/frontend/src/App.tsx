@@ -9,6 +9,8 @@ import { Navigate, Route, Routes } from 'react-router';
 
 import { AppShell } from './layouts/AppShell';
 import { RequireSession } from './lib/session';
+import { AgentDetailPage } from './pages/AgentDetailPage';
+import { AgentsPage } from './pages/AgentsPage';
 import { BudgetsPage } from './pages/BudgetsPage';
 import { CredentialsPage } from './pages/CredentialsPage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -40,14 +42,8 @@ export function App() {
           <Route path="/flows/:id/edit" element={<FlowEditorPage />} />
           <Route path="/runs" element={<RunsPage />} />
           <Route path="/runs/:id" element={<RunDetailPage />} />
-          <Route
-            path="/agents"
-            element={<Placeholder title="Agents" lands="the AI core (P4)" />}
-          />
-          <Route
-            path="/agents/:id"
-            element={<Placeholder title="Agent detail" lands="the AI core (P4)" />}
-          />
+          <Route path="/agents" element={<AgentsPage />} />
+          <Route path="/agents/:id" element={<AgentDetailPage />} />
           <Route path="/tools" element={<ToolsPage />} />
           <Route path="/plugins" element={<PluginsPage />} />
           <Route path="/models" element={<ModelsPage />} />

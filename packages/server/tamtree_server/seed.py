@@ -24,6 +24,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_engine import TQ_CREW, TQ_DEFAULT
 from tamtree_sdk import FlowDefinition, PluginRegistry
+from tamtree_sdk.ids import uuid7
 
 from tamtree_server.v1 import _validate_definition
 
@@ -98,6 +99,39 @@ async def _ensure_workspace(conn: AsyncConnection) -> str:
         )
     ).one()
     return str(row.id)
+
+
+async def _attach_seed_agent(
+    conn: AsyncConnection, workspace_id: str, flow_name: str, definition: FlowDefinition
+) -> None:
+    """Create a reusable lead agent for a seeded crew and point its Agent-root
+    node at it (P-AGENTS), so a fresh install shows the reference model rather
+    than inline config."""
+    root = next((node for node in definition.nodes if node.type == "tamtree.agent"), None)
+    if root is None or root.params.get("agent_id"):
+        return
+    agent_id, version_id = str(uuid7()), str(uuid7())
+    await conn.execute(
+        text("INSERT INTO agents (id, workspace_id, name) VALUES (:id, :ws, :name)"),
+        {"id": agent_id, "ws": workspace_id, "name": f"{flow_name} lead"},
+    )
+    await conn.execute(
+        text(
+            "INSERT INTO agent_versions (id, workspace_id, agent_id, version, instructions)"
+            " VALUES (:id, :ws, :aid, 1, :ins)"
+        ),
+        {
+            "id": version_id,
+            "ws": workspace_id,
+            "aid": agent_id,
+            "ins": "You are the lead agent of this crew. Help the user and delegate when useful.",
+        },
+    )
+    await conn.execute(
+        text("UPDATE agents SET active_version_id = :vid WHERE id = :id"),
+        {"vid": version_id, "id": agent_id},
+    )
+    root.params["agent_id"] = agent_id
 
 
 async def _ensure_profile(
@@ -214,6 +248,10 @@ async def seed_dev(
             if exists:
                 flows_existing += 1
                 continue
+            if definition.flow_type == "crew":
+                # Fresh installs demonstrate the reference model: the crew lead
+                # is a reusable agent, not inline config (P-AGENTS).
+                await _attach_seed_agent(conn, workspace_id, name, definition)
             flow_type = definition.flow_type
             task_queue = TQ_CREW if flow_type == "crew" else TQ_DEFAULT
             await conn.execute(

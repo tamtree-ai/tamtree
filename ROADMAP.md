@@ -257,6 +257,43 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 
 ## Session notes
 
+**2026-07-09 — P6.3 Batch A (lead: Fable, implementation delegated to Opus).
+P6.3 checkbox still open — Qdrant batch pending.** Scope decision: per the
+normative §14.1 cut line, **Chroma + OpenSearch adapters move to v1.1**
+(pgvector + Qdrant stay; §17.5 Protocol unchanged) — same precedent as the
+P5.1 declarative-executor deferral. Landed (`95c0e40`):
+- **Migration 0017** — `knowledge_bases.vector_store` (default `pgvector`) +
+  partial HNSW expression indexes on `kb_chunks` per known embedding width
+  {8,384,512,768,1024,1536,3072} (`WHERE vector_dims(embedding)=D` over
+  `embedding::vector(D)`), resolving the P6.2 ANN deferral: the migration runs
+  as schema owner, so the worker-privilege blocker is gone. Widths >2000 use
+  the `halfvec` projection (pgvector HNSW cap on `vector` is 2000 dims).
+- **Per-KB store seam** — `vectorstores.resolve_adapter()`; `knowledge.search`,
+  `ServerIngestor`, and KB CRUD resolve the KB's named store via the registry
+  (§20.2 rule 4 — no concrete imports). KB API: `vector_store` field, 422 on
+  unregistered store, store-change ⇒ reindex semantics + best-effort old-store
+  purge; KB delete purges external stores (no DB cascade there).
+- **PgVectorAdapter** — dense/hybrid SQL casts to the indexed projection for
+  supported widths; EXPLAIN test proves `kb_chunks_hnsw_d8` is used; ANN/exact
+  parity test; unsupported dims keep exact cosine scan.
+- **Conformance suite** — `test_vectorstore_conformance.py`, parametrized
+  `VectorStoreHarness` (upsert/update, dense/keyword/hybrid, deletes,
+  ensure_collection, empty-KB, k-limit, 3-mode tenant leakage). Qdrant plugs in
+  next batch; Chroma/OpenSearch at v1.1.
+- **Deviations:** migration is 0017 (0016 was taken by the MCP-credential
+  batch); `vector_store` is read server-side at ingest time rather than carried
+  on the engine’s `IngestPlan` (engine untouched per §20.2); OpenAPI snapshot
+  regen absorbed stale `ToolTest*` drift the MCP batches left uncommitted.
+- **Also:** `799625a` repaired main’s gates (2 ruff-format files + 2 mypy
+  errors from the MCP auth batches — main was red at `0d91c99`).
+- **Verification (run by lead, not just the implementer):** ruff/format/mypy
+  clean, **768 pytest passed / 3 skipped**.
+- **Next (Batch B, spec ready in planning-repo HANDOVER):** Qdrant adapter
+  (optional extra, lazy import, `TAMTREE_QDRANT_URL`, collection-per-(ws,kb)
+  isolation, uuid5 point-id mapping) + qdrant testcontainer harness in the
+  conformance suite + `GET /api/vector-stores` + KnowledgePage storage picker;
+  then tick P6.3.
+
 **2026-07-08 — P5 remediation + signed P5.8 lead review. VERDICT: PASS (no
 blocking findings).** The original P5 (Connectors & MCP), authored by Cursor
 Composer on `p5/connectors` and merged with defects, was remediated in place on

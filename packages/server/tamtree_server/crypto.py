@@ -16,15 +16,16 @@ Blob layout (both the wrapped DEK and `credentials.data_enc`):
 import logging
 import secrets
 from hashlib import sha256
+from typing import Any
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from tamtree_server.settings import Settings
 
-__all__ = ["EnvelopeCrypto", "resolve_root_key"]
+__all__ = ["EnvelopeCrypto", "resolve_previous_root_key", "resolve_root_key"]
 
 logger = logging.getLogger("tamtree.crypto")
 
@@ -55,6 +56,16 @@ def resolve_root_key(settings: Settings) -> bytes:
     return sha256(secrets.token_bytes(48)).digest()
 
 
+def resolve_previous_root_key(settings: Settings) -> bytes | None:
+    """SEC-B2: the prior root key (from `TAMTREE_ROOT_KEY_PREVIOUS`) used to
+    unwrap DEKs not yet re-wrapped by `tamtree keys rotate-root`. Returns
+    `None` outside a rotation window (the var is unset)."""
+    key = settings.root_key_previous
+    if not key:
+        return None
+    return sha256(key.encode()).digest()
+
+
 def _seal(key: bytes, plaintext: bytes) -> bytes:
     nonce = secrets.token_bytes(_NONCE_BYTES)
     return _VERSION + nonce + AESGCM(key).encrypt(nonce, plaintext, None)
@@ -72,11 +83,38 @@ class EnvelopeCrypto:
     that already carries the workspace's RLS context (`app.workspace_id`) —
     the `workspace_keys` policy scopes reads to it."""
 
-    def __init__(self, root_key: bytes) -> None:
+    def __init__(self, root_key: bytes, *, previous_root_key: bytes | None = None) -> None:
         if len(root_key) != 32:
             raise ValueError("root key must be 32 bytes (use resolve_root_key)")
+        if previous_root_key is not None and len(previous_root_key) != 32:
+            raise ValueError("previous root key must be 32 bytes (use resolve_previous_root_key)")
         self._root_key = root_key
+        self._previous_root_key = previous_root_key
         self._deks: dict[str, bytes] = {}
+
+    @staticmethod
+    def _opens(key: bytes, wrapped: bytes) -> bool:
+        try:
+            _open(key, wrapped)
+        except (InvalidTag, ValueError):
+            return False
+        return True
+
+    def _unwrap_dek(self, wrapped: bytes) -> bytes:
+        """SEC-B2: unwrap a stored DEK under the current root key, falling back
+        to `TAMTREE_ROOT_KEY_PREVIOUS` for rows a `rotate-root` has not yet
+        re-wrapped."""
+        wrapped = bytes(wrapped)
+        try:
+            return _open(self._root_key, wrapped)
+        except (InvalidTag, ValueError):
+            if self._previous_root_key is not None:
+                return _open(self._previous_root_key, wrapped)
+            raise
+
+    def invalidate(self, workspace_id: str) -> None:
+        """Drop the cached sealing DEK (after a `rotate-dek` mints a new one)."""
+        self._deks.pop(workspace_id, None)
 
     async def _dek(self, conn: AsyncConnection, workspace_id: str) -> bytes:
         """Return the newest active DEK for sealing new payloads."""
@@ -104,7 +142,7 @@ class EnvelopeCrypto:
                 {"ws": workspace_id, "dek": _seal(self._root_key, secrets.token_bytes(32))},
             )
             row = (await conn.execute(select, {"ws": workspace_id})).one()
-        dek = _open(self._root_key, bytes(row.dek_wrapped))
+        dek = self._unwrap_dek(bytes(row.dek_wrapped))
         self._deks[workspace_id] = dek
         return dek
 
@@ -121,7 +159,7 @@ class EnvelopeCrypto:
         deks: list[bytes] = []
         for row in rows:
             try:
-                deks.append(_open(self._root_key, bytes(row.dek_wrapped)))
+                deks.append(self._unwrap_dek(bytes(row.dek_wrapped)))
             except (ValueError, InvalidTag):
                 continue
         if not deks:
@@ -142,3 +180,131 @@ class EnvelopeCrypto:
         if last_error is not None:
             raise last_error
         raise ValueError("no workspace DEK available for decryption")
+
+    # -- SEC-B2 rotation ------------------------------------------------------
+
+    async def rotate_root(
+        self, engine: AsyncEngine, *, workspace_ids: list[str] | None = None
+    ) -> int:
+        """`tamtree keys rotate-root`: re-wrap every workspace DEK under the
+        current root key (bumping `root_key_version`). A DEK already wrapped
+        under the current key is skipped, so the operation is idempotent and a
+        re-run after a partial/crashed rotation completes cleanly. Returns the
+        number of DEKs re-wrapped. Requires `TAMTREE_ROOT_KEY_PREVIOUS`.
+
+        `workspace_ids` scopes the rotation to a subset (default: every
+        workspace); the CLI rotates all, but a caller can migrate one tenant."""
+        if workspace_ids is None:
+            async with engine.begin() as conn:
+                workspace_ids = [
+                    str(row)
+                    for row in (await conn.execute(text("SELECT id FROM workspaces"))).scalars()
+                ]
+        rewrapped = 0
+        for workspace_id in workspace_ids:
+            async with engine.begin() as conn:
+                await conn.execute(
+                    text("SELECT set_config('app.workspace_id', :ws, true)"),
+                    {"ws": str(workspace_id)},
+                )
+                rows = (
+                    await conn.execute(
+                        text("SELECT id, dek_wrapped FROM workspace_keys WHERE workspace_id = :ws"),
+                        {"ws": str(workspace_id)},
+                    )
+                ).all()
+                for row in rows:
+                    wrapped = bytes(row.dek_wrapped)
+                    if self._opens(self._root_key, wrapped):
+                        continue  # already re-wrapped — idempotent skip
+                    if self._previous_root_key is None:
+                        raise RuntimeError(
+                            "a DEK is not wrapped under the current root key and"
+                            " TAMTREE_ROOT_KEY_PREVIOUS is unset — cannot rotate"
+                        )
+                    dek = _open(self._previous_root_key, wrapped)
+                    await conn.execute(
+                        text(
+                            "UPDATE workspace_keys SET dek_wrapped = :dek,"
+                            " root_key_version = root_key_version + 1, updated_at = now()"
+                            " WHERE id = :id"
+                        ),
+                        {"dek": _seal(self._root_key, dek), "id": row.id},
+                    )
+                    rewrapped += 1
+        self._deks.clear()
+        return rewrapped
+
+    async def rotate_dek(self, engine: AsyncEngine, workspace_id: str) -> int:
+        """`tamtree keys rotate-dek --workspace <id>`: mint a fresh active DEK
+        (older rows kept `active=false` so their ciphertexts still decrypt) and
+        re-encrypt the workspace's credentials under it in batches of 100. The
+        re-encryption is a full resumable pass — re-running after a crash
+        re-seals every credential under the newest active DEK, losing or
+        double-encrypting none. Returns the number of credentials re-encrypted."""
+        new_dek = secrets.token_bytes(32)
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            version = (
+                await conn.execute(
+                    text(
+                        "SELECT COALESCE(MAX(root_key_version), 1) FROM workspace_keys"
+                        " WHERE workspace_id = :ws"
+                    ),
+                    {"ws": workspace_id},
+                )
+            ).scalar_one()
+            await conn.execute(
+                text(
+                    "UPDATE workspace_keys SET active = false, updated_at = now()"
+                    " WHERE workspace_id = :ws AND active"
+                ),
+                {"ws": workspace_id},
+            )
+            await conn.execute(
+                text(
+                    "INSERT INTO workspace_keys"
+                    " (workspace_id, dek_wrapped, root_key_version, active)"
+                    " VALUES (:ws, :dek, :version, true)"
+                ),
+                {"ws": workspace_id, "dek": _seal(self._root_key, new_dek), "version": version},
+            )
+        self.invalidate(workspace_id)
+        return await self._reencrypt_credentials(engine, workspace_id, new_dek)
+
+    async def _reencrypt_credentials(
+        self, engine: AsyncEngine, workspace_id: str, target_dek: bytes
+    ) -> int:
+        migrated = 0
+        cursor: Any = None
+        while True:
+            async with engine.begin() as conn:
+                await conn.execute(
+                    text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+                )
+                where = " AND id > :cursor" if cursor is not None else ""
+                params = {"ws": workspace_id} | ({"cursor": cursor} if cursor is not None else {})
+                rows = (
+                    await conn.execute(
+                        text(
+                            "SELECT id, data_enc FROM credentials WHERE workspace_id = :ws"
+                            f"{where} ORDER BY id LIMIT 100"
+                        ),
+                        params,
+                    )
+                ).all()
+                if not rows:
+                    return migrated
+                for row in rows:
+                    plaintext = await self.decrypt(conn, workspace_id, bytes(row.data_enc))
+                    await conn.execute(
+                        text(
+                            "UPDATE credentials SET data_enc = :data, updated_at = now()"
+                            " WHERE id = :id"
+                        ),
+                        {"data": _seal(target_dek, plaintext.encode()), "id": row.id},
+                    )
+                    migrated += 1
+                cursor = rows[-1].id

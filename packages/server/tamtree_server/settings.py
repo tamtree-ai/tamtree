@@ -23,6 +23,10 @@ class Settings(BaseSettings):
     log_level: str = Field(default="info", validation_alias="TAMTREE_LOG_LEVEL")
     jwt_secret: str = Field(default="", validation_alias="TAMTREE_JWT_SECRET")
     root_key: str = Field(default="", validation_alias="TAMTREE_ROOT_KEY")
+    # SEC-B2 root rotation: during a `tamtree keys rotate-root` the operator
+    # sets the previous root key here so DEKs still wrapped under it stay
+    # decryptable until they are re-wrapped.
+    root_key_previous: str = Field(default="", validation_alias="TAMTREE_ROOT_KEY_PREVIOUS")
     public_url: str = Field(default="http://localhost:5173", validation_alias="TAMTREE_PUBLIC_URL")
     temporal_address: str = Field(
         default="localhost:7233", validation_alias="TAMTREE_TEMPORAL_ADDRESS"

@@ -172,6 +172,46 @@ def _run_flow_file(path: str) -> int:
     return asyncio.run(_execute())
 
 
+def _rotate_keys(keys_command: str, workspace_id: str | None) -> int:
+    """SEC-B2 (§7.1.B): `tamtree keys rotate-root` re-wraps every DEK under the
+    current `TAMTREE_ROOT_KEY` (with `TAMTREE_ROOT_KEY_PREVIOUS` still set);
+    `tamtree keys rotate-dek --workspace <id>` mints a fresh DEK and
+    re-encrypts that workspace's credentials. Both are idempotent/resumable."""
+    import asyncio
+
+    from tamtree_server.crypto import (
+        EnvelopeCrypto,
+        resolve_previous_root_key,
+        resolve_root_key,
+    )
+    from tamtree_server.db import create_engine
+    from tamtree_server.settings import Settings
+
+    settings = Settings()
+    crypto = EnvelopeCrypto(
+        resolve_root_key(settings), previous_root_key=resolve_previous_root_key(settings)
+    )
+
+    async def _run() -> None:
+        engine = create_engine(settings.database_url)
+        try:
+            if keys_command == "rotate-root":
+                count = await crypto.rotate_root(engine)
+                print(f"re-wrapped {count} data-encryption key(s) under the current root key")
+            else:
+                assert workspace_id is not None
+                count = await crypto.rotate_dek(engine, workspace_id)
+                print(
+                    f"rotated the DEK for workspace {workspace_id};"
+                    f" re-encrypted {count} credential(s)"
+                )
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_run())
+    return 0
+
+
 def _seed(ollama: bool) -> int:
     """Dev fixtures (P2.9). The prod refusal runs before anything connects
     (SEC-A3 boot-refusal pattern) — the acceptance is a non-zero exit."""
@@ -243,6 +283,12 @@ def main(argv: list[str] | None = None) -> int:
     seed.add_argument("--dev", action="store_true", required=True, help="confirm dev seeding")
     seed.add_argument("--ollama", action="store_true", help="also add a local Ollama profile")
 
+    keys = subparsers.add_parser("keys", help="credential key rotation (SEC-B2)")
+    keys_sub = keys.add_subparsers(dest="keys_command", required=True)
+    keys_sub.add_parser("rotate-root", help="re-wrap all DEKs under the current root key")
+    rotate_dek = keys_sub.add_parser("rotate-dek", help="rotate one workspace's DEK")
+    rotate_dek.add_argument("--workspace", required=True, help="workspace id to rotate")
+
     args = parser.parse_args(argv)
     if args.command == "api":
         _run_api(args.host, args.port, args.reload)
@@ -256,6 +302,8 @@ def main(argv: list[str] | None = None) -> int:
         return _run_flow_file(args.flow)
     elif args.command == "seed":
         return _seed(args.ollama)
+    elif args.command == "keys":
+        return _rotate_keys(args.keys_command, getattr(args, "workspace", None))
     return 0
 
 

@@ -305,8 +305,14 @@ class PostgresQueryNode(ProgrammaticNode):
         outputs: list[Item] = []
         for item in ctx.input_items() or [Item()]:
             query = str(ctx.param("query", item=item))
-            if not query.strip().lower().startswith("select"):
-                raise ValueError("only SELECT queries are allowed in v1")
+            # Friendly early error only — a leading verb we can't run read-only
+            # is almost always a mistake. The real guard is the READ ONLY
+            # transaction below: Postgres itself rejects any write the query
+            # (or a CTE / trailing statement inside it) attempts, so a clever
+            # `WITH x AS (DELETE …)` never gets past the server.
+            lowered = query.lstrip().lower()
+            if not (lowered.startswith("select") or lowered.startswith("with")):
+                raise ValueError("only read-only SELECT queries are allowed")
 
             def _run(sql: str = query) -> list[dict[str, Any]]:
                 conninfo = (
@@ -314,10 +320,16 @@ class PostgresQueryNode(ProgrammaticNode):
                     f"dbname={cred.get('database')} user={cred.get('username')} "
                     f"password={cred.get('password')}"
                 )
-                with psycopg.connect(conninfo) as conn, conn.cursor() as cur:
-                    cur.execute(sql)
-                    columns = [desc.name for desc in cur.description or []]
-                    rows = cur.fetchall()
+                # `read_only=True` makes Postgres open the transaction with
+                # SET TRANSACTION READ ONLY, so any write is rejected by the
+                # server. psycopg's extended-protocol `execute` also sends a
+                # single command, so a `SELECT …; DROP …` is rejected too.
+                with psycopg.connect(conninfo) as conn:
+                    conn.read_only = True
+                    with conn.cursor() as cur:
+                        cur.execute(sql)
+                        columns = [desc.name for desc in cur.description or []]
+                        rows = cur.fetchall()
                 return [dict(zip(columns, row, strict=False)) for row in rows]
 
             rows = await asyncio.to_thread(_run)

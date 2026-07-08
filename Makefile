@@ -22,7 +22,14 @@ infra-down:
 	$(COMPOSE) down
 
 dev: ## run the API (hot reload) and the Vite dev server (proxies /api)
-	@trap 'kill 0' EXIT; \
+	@for port in 8000 5173; do \
+		pids="$$(lsof -ti tcp:$$port 2>/dev/null || true)"; \
+		if [ -n "$$pids" ]; then \
+			echo "Killing existing process(es) on port $$port: $$pids"; \
+			kill -9 $$pids; \
+		fi; \
+	done; \
+	trap 'kill 0' EXIT; \
 	uv run tamtree api --reload & \
 	pnpm --filter @tamtree/frontend dev & \
 	wait

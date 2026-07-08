@@ -45,7 +45,7 @@ async def _tool_runtime(request: Request, deps: V1Deps) -> ToolRuntime:
     """The composite ToolRuntime, built once per process and cached on app
     state. Same wiring the worker uses (`tool_runtime_wiring.build_tool_runtime`)
     so a test-run behaves identically to a real run."""
-    runtime = getattr(request.app.state, "tool_runtime", None)
+    runtime: ToolRuntime | None = getattr(request.app.state, "tool_runtime", None)
     if runtime is not None:
         return runtime
     if deps.crypto is None:
@@ -256,9 +256,7 @@ class ToolPatch(BaseModel):
 
 
 @tools_router.patch("/tools/{tool_id}")
-async def update_tool(
-    tool_id: str, body: ToolPatch, ctx: WorkspaceDep, deps: DepsDep
-) -> ToolOut:
+async def update_tool(tool_id: str, body: ToolPatch, ctx: WorkspaceDep, deps: DepsDep) -> ToolOut:
     """SEC-F4: an admin marks a tool read-only (`side_effecting=false`) or
     needs-approval (`true`). Admins/owners only — it relaxes a safety gate."""
     _check_uuid(tool_id, "tool_id")

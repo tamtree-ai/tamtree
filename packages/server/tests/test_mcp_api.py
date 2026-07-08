@@ -147,8 +147,13 @@ def _capture_sync(monkeypatch: pytest.MonkeyPatch, captured: dict[str, Any]) -> 
     import tamtree_server.tools_api as tools_api
 
     async def _sync(
-        conn: Any, *, workspace_id: str, server_id: str, url: str,
-        headers: dict[str, str] | None = None, **kwargs: Any,
+        conn: Any,
+        *,
+        workspace_id: str,
+        server_id: str,
+        url: str,
+        headers: dict[str, str] | None = None,
+        **kwargs: Any,
     ) -> dict[str, int]:
         del workspace_id, url, kwargs
         captured["called"] = True
@@ -309,7 +314,7 @@ async def _seed_tool(
                 " endpoint, entrypoint, input_schema, review_status"
                 ") VALUES ("
                 " :id, :ws, :name, '', 'mcp_external', :se, 'https://fixture.test/mcp',"
-                " :name, '{\"type\": \"object\"}'::jsonb, CAST(:rs AS tool_review_status)"
+                ' :name, \'{"type": "object"}\'::jsonb, CAST(:rs AS tool_review_status)'
                 ")"
             ),
             {
@@ -398,9 +403,7 @@ async def test_test_tool_readonly_runs(
     tool_id = await _seed_tool(
         app_engine, workspace_id=workspace_id, name="echo2", side_effecting=False
     )
-    resp = await client.post(
-        f"/api/tools/{tool_id}/test", json={"input": {"x": 1}}, headers=CSRF
-    )
+    resp = await client.post(f"/api/tools/{tool_id}/test", json={"input": {"x": 1}}, headers=CSRF)
     resp.raise_for_status()
     body = resp.json()
     assert body["ok"] is True

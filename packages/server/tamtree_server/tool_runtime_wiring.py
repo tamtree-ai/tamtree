@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_ai.mcp_client import AuthResolver
 from tamtree_ai.tool_runtime import CompositeToolRuntime
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.tools import ToolRuntime, ToolSpec
@@ -25,7 +26,7 @@ from tamtree_server.modelresolver import PostgresModelResolver
 __all__ = ["build_tool_runtime"]
 
 
-def _build_mcp_auth_resolver(db_engine: AsyncEngine, registry: PluginRegistry):
+def _build_mcp_auth_resolver(db_engine: AsyncEngine, registry: PluginRegistry) -> AuthResolver:
     """A resolver that turns an mcp_external tool into the auth headers of its
     server's stored credential — read fresh on each call (OAuth auto-refreshes),
     never held on the ToolSpec."""

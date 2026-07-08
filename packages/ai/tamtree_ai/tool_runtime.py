@@ -24,10 +24,13 @@ class CompositeToolRuntime:
         code_runtime: ToolRuntime | None = None,
         idempotency_factory: IdempotencyFactory | None = None,
         http_client: Any | None = None,
+        native_runtimes: dict[str, ToolRuntime] | None = None,
     ) -> None:
         self._subprocess = code_runtime
         self._mcp = McpHttpToolRuntime(http_client=http_client)
         self._idempotency_factory = idempotency_factory
+        # Managed native tools (e.g. knowledge.search, P6.2) keyed by entrypoint.
+        self._native = dict(native_runtimes or {})
 
     def _store(self, workspace_id: str) -> Any | None:
         if self._idempotency_factory is None:
@@ -69,6 +72,14 @@ class CompositeToolRuntime:
                 )
         elif tool.kind == "mcp_external":
             result = await self._mcp.execute(
+                tool,
+                input,
+                workspace_id=workspace_id,
+                idempotency_key=None,
+                limits=limits,
+            )
+        elif tool.kind == "native" and tool.entrypoint in self._native:
+            result = await self._native[tool.entrypoint].execute(
                 tool,
                 input,
                 workspace_id=workspace_id,

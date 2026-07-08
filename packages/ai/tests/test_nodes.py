@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 from tamtree_ai import nodes as ai_nodes
+from tamtree_ai.embeddings import fake_embedding
 from tamtree_ai.models import FAKE_RESPONSE
 from tamtree_ai.nodes import (
     AI_NODES,
@@ -18,7 +19,6 @@ from tamtree_ai.nodes import (
     EmbedNode,
     ExtractNode,
     LlmChatNode,
-    _fake_embedding,
 )
 from tamtree_sdk.events import TokenEvent
 from tamtree_sdk.testing import FakeExecutionContext
@@ -148,9 +148,9 @@ async def test_embed_fake_provider_is_deterministic() -> None:
     outputs = await EmbedNode().execute(_ctx({"text": "hello world"}))
     [item] = outputs["main"]
     assert item.json_["dims"] == ai_nodes.FAKE_EMBED_DIMS
-    assert item.json_["embedding"] == _fake_embedding("hello world")
+    assert item.json_["embedding"] == fake_embedding("hello world")
     assert all(-1.0 <= value <= 1.0 for value in item.json_["embedding"])
-    assert _fake_embedding("hello world") != _fake_embedding("goodbye world")
+    assert fake_embedding("hello world") != fake_embedding("goodbye world")
 
 
 # -- Classify / Extract -----------------------------------------------------------

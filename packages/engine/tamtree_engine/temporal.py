@@ -22,9 +22,14 @@ with workflow.unsafe.imports_passed_through():
     from temporalio.worker import Worker
     from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner, SandboxRestrictions
 
-    from tamtree_engine.activities import CrewActivities, PipelineActivities
+    from tamtree_engine.activities import CrewActivities, KbIngestActivities, PipelineActivities
     from tamtree_engine.runtime import RuntimeContext
-    from tamtree_engine.workflows import CrewWorkflow, PipelineWorkflow, ScheduleFireWorkflow
+    from tamtree_engine.workflows import (
+        CrewWorkflow,
+        KbIngestWorkflow,
+        PipelineWorkflow,
+        ScheduleFireWorkflow,
+    )
 
 # tamtree packages are deterministic from workflow code (the kernel does no
 # I/O at import time); without this the sandbox re-validates their whole
@@ -102,7 +107,13 @@ class HelloWorkflow:
         )
 
 
-WORKFLOWS: list[type] = [CrewWorkflow, HelloWorkflow, PipelineWorkflow, ScheduleFireWorkflow]
+WORKFLOWS: list[type] = [
+    CrewWorkflow,
+    HelloWorkflow,
+    KbIngestWorkflow,
+    PipelineWorkflow,
+    ScheduleFireWorkflow,
+]
 
 
 async def connect(address: str, namespace: str) -> Client:
@@ -118,6 +129,7 @@ def create_worker(client: Client, ctx: RuntimeContext, task_queue: str) -> Worke
     system = SystemActivities(ctx)
     pipeline = PipelineActivities(ctx)
     crew = CrewActivities(ctx)
+    kb_ingest = KbIngestActivities(ctx)
     return Worker(
         client,
         task_queue=task_queue,
@@ -137,6 +149,10 @@ def create_worker(client: Client, ctx: RuntimeContext, task_queue: str) -> Worke
             crew.finalize_conversation,
             crew.prepare_pipeline_call,
             crew.collect_pipeline_call,
+            kb_ingest.prepare_ingest,
+            kb_ingest.run_ingest,
+            kb_ingest.complete_ingest,
+            kb_ingest.fail_ingest,
         ],
         workflow_runner=_WORKFLOW_RUNNER,
     )

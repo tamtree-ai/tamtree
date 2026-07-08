@@ -21,13 +21,22 @@ from tamtree_engine.lifecycle import RunLifecycleStatus
 if TYPE_CHECKING:
     from tamtree_sdk.events import RunEvent, TokenEvent
 
-    from tamtree_engine.models import PublishedFlow, StepRecord, TriggeredRun, UsageTotals
+    from tamtree_engine.models import (
+        IngestPlan,
+        IngestResult,
+        PublishedFlow,
+        StepRecord,
+        TriggeredRun,
+        UsageTotals,
+    )
 
 __all__ = [
     "EventPublisher",
     "FileObjectStore",
     "FlowProvider",
     "InMemoryObjectStore",
+    "Ingestor",
+    "KbStore",
     "ModelResolver",
     "ObjectStore",
     "OutputDeliverer",
@@ -208,6 +217,33 @@ class SegmentRunner(Protocol):
     async def run_segment(
         self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
     ) -> dict[str, Any]: ...
+
+
+@runtime_checkable
+class KbStore(Protocol):
+    """P6.1 knowledge-base lifecycle writer for `KbIngestWorkflow`. Owns the
+    document status machine (pending → ingesting → ready/error) and reads the
+    KB + document config the ingest needs; the heavy pipeline lives behind the
+    `Ingestor` seam so this stays a thin DB seam (implemented in the server)."""
+
+    async def prepare_ingest(self, workspace_id: str, document_id: str) -> "IngestPlan": ...
+
+    async def complete_ingest(
+        self, workspace_id: str, document_id: str, *, chunk_count: int
+    ) -> None: ...
+
+    async def fail_ingest(self, workspace_id: str, document_id: str, *, error: str) -> None: ...
+
+
+@runtime_checkable
+class Ingestor(Protocol):
+    """P6.1 the heavy ingest pipeline for one document: fetch (via the
+    registry's `KnowledgeSource`) → parse → chunk → embed → `ensure_collection`
+    + `upsert` through the workspace's `VectorStoreAdapter`. Implemented in the
+    server (it composes nodes' parse/chunk, the AI embedder, and registry
+    lookups), so the engine never imports the AI/nodes stacks (§20.2)."""
+
+    async def ingest(self, plan: "IngestPlan") -> "IngestResult": ...
 
 
 @runtime_checkable

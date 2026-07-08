@@ -26,6 +26,7 @@ from temporalio.exceptions import (
 
 with workflow.unsafe.imports_passed_through():
     from tamtree_engine.activities.crew import CrewActivities
+    from tamtree_engine.activities.knowledge import KbIngestActivities
     from tamtree_engine.activities.pipeline import PipelineActivities
     from tamtree_engine.models import (
         MAX_NESTING_DEPTH,
@@ -35,6 +36,10 @@ with workflow.unsafe.imports_passed_through():
         FinalizeConversationInput,
         FinalizeRunInput,
         HumanMessage,
+        IngestResult,
+        KbIngestComplete,
+        KbIngestFail,
+        KbIngestInput,
         NodeStepInput,
         PersistCrewNodeOutputInput,
         PersistErrorOutputInput,
@@ -51,7 +56,13 @@ with workflow.unsafe.imports_passed_through():
         WorkflowPlan,
     )
 
-__all__ = ["CrewWorkflow", "PipelineWorkflow", "ScheduleFireWorkflow"]
+__all__ = ["CrewWorkflow", "KbIngestWorkflow", "PipelineWorkflow", "ScheduleFireWorkflow"]
+
+_INGEST_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=2), backoff_coefficient=2.0, maximum_attempts=3
+)
+_INGEST_TIMEOUT = timedelta(minutes=30)
+_INGEST_HEARTBEAT = timedelta(seconds=90)
 
 _CONTINUE_AS_NEW_TURNS = 40  # §6.4: Continue-As-New threshold (fixed)
 
@@ -482,3 +493,53 @@ class CrewWorkflow:
             retry_policy=_HOUSEKEEPING_RETRY,
         )
         return {"output": result.output}
+
+
+@workflow.defn
+class KbIngestWorkflow:
+    """P6.1 durable KB document ingestion (tamtree-system namespace). Flips the
+    document to `ingesting`, runs the heavy fetch → parse → chunk → embed →
+    upsert pipeline (retried, heartbeated), and records the terminal status
+    (`ready` + chunk_count, or `error`) so the KB UI reflects progress even
+    across worker restarts. Ingestion shares no run row with the run engine —
+    it is system work, not a user run."""
+
+    @workflow.run
+    async def run(self, inp: KbIngestInput) -> IngestResult:
+        plan = await workflow.execute_activity_method(
+            KbIngestActivities.prepare_ingest,
+            inp,
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+        try:
+            result: IngestResult = await workflow.execute_activity_method(
+                KbIngestActivities.run_ingest,
+                plan,
+                start_to_close_timeout=_INGEST_TIMEOUT,
+                heartbeat_timeout=_INGEST_HEARTBEAT,
+                retry_policy=_INGEST_RETRY,
+            )
+        except ActivityError as error:
+            await workflow.execute_activity_method(
+                KbIngestActivities.fail_ingest,
+                KbIngestFail(
+                    workspace_id=inp.workspace_id,
+                    document_id=inp.document_id,
+                    error=_error_message(error),
+                ),
+                start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                retry_policy=_HOUSEKEEPING_RETRY,
+            )
+            raise
+        await workflow.execute_activity_method(
+            KbIngestActivities.complete_ingest,
+            KbIngestComplete(
+                workspace_id=inp.workspace_id,
+                document_id=inp.document_id,
+                chunk_count=result.chunk_count,
+            ),
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+        return result

@@ -13,9 +13,7 @@ adapter (`providers.py`) is the P4.3 crew harness's entry point — pulling
 it in here would drag langchain into every worker that only runs pipelines.
 """
 
-import hashlib
 import json
-import struct
 from datetime import UTC, datetime
 from typing import Any, ClassVar
 
@@ -25,10 +23,12 @@ from tamtree_sdk import ExecutionContext, Item, NodeManifest
 from tamtree_sdk.events import TokenEvent
 from tamtree_sdk.manifest import PortSpec
 
+from tamtree_ai.embeddings import FAKE_EMBED_DIMS, fake_embedding
 from tamtree_ai.models import FAKE_PROVIDER, ModelProfile, build_router
 
 __all__ = [
     "AI_NODES",
+    "FAKE_EMBED_DIMS",
     "AgentNode",
     "ClassifyNode",
     "EmbedNode",
@@ -36,7 +36,6 @@ __all__ = [
     "LlmChatNode",
 ]
 
-FAKE_EMBED_DIMS = 8
 _MAX_SCHEMA_ATTEMPTS = 2  # first call + one validation retry (WS4 `schema` row)
 
 
@@ -243,14 +242,6 @@ class LlmChatNode:
         return {"main": outputs}
 
 
-def _fake_embedding(text: str) -> list[float]:
-    """§13 determinism: a stable pseudo-embedding from the text alone, so
-    fake-profile runs are reproducible with zero network."""
-    digest = hashlib.sha256(text.encode()).digest()
-    ints = struct.unpack(f">{FAKE_EMBED_DIMS}I", digest)
-    return [round(value / 0xFFFFFFFF * 2 - 1, 6) for value in ints]
-
-
 class EmbedNode:
     name: ClassVar[str] = "tamtree.embed"
     manifest: ClassVar[NodeManifest] = _manifest(
@@ -270,7 +261,7 @@ class EmbedNode:
             profile = await _resolve_profile(ctx, item)
             text = _require_text(ctx, "text", item)
             if profile.provider == FAKE_PROVIDER:
-                embedding = _fake_embedding(text)
+                embedding = fake_embedding(text)
             else:
                 response = await routers.get(profile).aembedding(model=profile.name, input=[text])
                 embedding = [float(value) for value in response.data[0]["embedding"]]

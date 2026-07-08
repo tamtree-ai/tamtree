@@ -137,12 +137,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             except Exception as exc:  # Temporal may not be up yet in dev
                 logger.warning("temporal unavailable at boot; /v1 runs will fail: %s", exc)
                 temporal = None
+            try:
+                temporal_system = await connect(
+                    settings.temporal_address,
+                    settings.temporal_namespace_system,
+                )
+            except Exception as exc:  # system ns backs KB ingest (P6.1)
+                logger.warning("temporal system ns unavailable; KB ingest will not fire: %s", exc)
+                temporal_system = None
 
             app.state.v1 = V1Deps(
                 db=engine,
                 registry=registry,
                 workspace_id=str(workspace_id),
                 temporal=temporal,
+                temporal_system=temporal_system,
                 events=RedisRunEventStream(Redis.from_url(settings.redis_url)),
                 object_store=build_object_store(settings.object_store_url),
                 crypto=crypto,

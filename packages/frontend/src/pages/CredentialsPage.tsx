@@ -130,6 +130,9 @@ export function CredentialsPage() {
                   ))}
                 </SelectContent>
               </Select>
+              {selectedType.description && (
+                <p className="text-[12px] text-ink-3">{selectedType.description}</p>
+              )}
             </div>
             {selectedType.fields.map((field) => (
               <div key={field.name} className="flex flex-col gap-1.5">
@@ -146,6 +149,11 @@ export function CredentialsPage() {
               </div>
             ))}
           </div>
+          {create.isError && (
+            <p className="mt-3 text-sm text-critical-ink">
+              {create.error instanceof Error ? create.error.message : 'Something went wrong.'}
+            </p>
+          )}
           <div className="mt-4 flex justify-end gap-2">
             <Button type="submit" disabled={!canSave || create.isPending}>
               {selectedType.auth_kind === 'oauth2' ? 'Save & connect' : 'Save credential'}
@@ -154,79 +162,95 @@ export function CredentialsPage() {
         </form>
       )}
 
-      <div className="mt-8 overflow-hidden rounded border border-hairline bg-surface shadow-card">
-        <table className="w-full text-left text-sm">
-          <thead className="border-b border-hairline bg-surface-2 text-ink-3">
-            <tr>
-              <th className="px-4 py-3 font-medium">Name</th>
-              <th className="px-4 py-3 font-medium">Type</th>
-              <th className="px-4 py-3 font-medium">Secret</th>
-              <th className="px-4 py-3 font-medium">Status</th>
-              <th className="px-4 py-3 font-medium">Health</th>
-              <th className="px-4 py-3" />
-            </tr>
-          </thead>
-          <tbody>
-            {(credentials.data?.items ?? []).map((row) => {
-              const probe = testResults[row.id];
-              const needsOAuth =
-                row.type === 'oauth2' &&
-                (row.oauth_status === 'pending' || row.oauth_status === 'expired');
-              return (
-                <tr key={row.id} className="border-b border-hairline last:border-0">
-                  <td className="px-4 py-3 font-medium text-ink">{row.name}</td>
-                  <td className="px-4 py-3 text-ink-2">{row.type}</td>
-                  <td className="px-4 py-3 text-ink-2">
-                    {row.has_secret ? 'Saved' : 'Missing'}
-                  </td>
-                  <td className="px-4 py-3 text-ink-2">
-                    {row.type === 'oauth2' ? oauthStatusLabel(row.oauth_status) : '—'}
-                  </td>
-                  <td className="px-4 py-3 text-ink-2">
-                    {probe ? (probe.ok ? 'Working' : probe.message) : '—'}
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <div className="flex justify-end gap-2">
-                      {needsOAuth && (
+      {(credentials.isLoading || types.isLoading) && (
+        <p className="mt-6 text-sm text-ink-3">Loading…</p>
+      )}
+      {(credentials.isError || types.isError) && (
+        <p className="mt-6 text-sm text-critical-ink">
+          Couldn&apos;t load your credentials — refresh to try again.
+        </p>
+      )}
+
+      {credentials.data && credentials.data.items.length === 0 && !adding && (
+        <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-hairline-2 bg-surface px-6 py-16 text-center">
+          <p className="text-sm text-ink-2">No credentials yet.</p>
+          <p className="mt-1 text-xs text-ink-3">
+            Add one so your workflows can sign in to the services they work with.
+          </p>
+          <Button className="mt-4" variant="soft" onClick={() => setAdding(true)}>
+            Add your first credential
+          </Button>
+        </div>
+      )}
+
+      {credentials.data && credentials.data.items.length > 0 && (
+        <div className="mt-8 overflow-hidden rounded border border-hairline bg-surface shadow-card">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-hairline bg-surface-2 text-ink-3">
+              <tr>
+                <th className="px-4 py-3 font-medium">Name</th>
+                <th className="px-4 py-3 font-medium">Type</th>
+                <th className="px-4 py-3 font-medium">Secret</th>
+                <th className="px-4 py-3 font-medium">Status</th>
+                <th className="px-4 py-3 font-medium">Health</th>
+                <th className="px-4 py-3" />
+              </tr>
+            </thead>
+            <tbody>
+              {credentials.data.items.map((row) => {
+                const probe = testResults[row.id];
+                const needsOAuth =
+                  row.type === 'oauth2' &&
+                  (row.oauth_status === 'pending' || row.oauth_status === 'expired');
+                return (
+                  <tr key={row.id} className="border-b border-hairline last:border-0">
+                    <td className="px-4 py-3 font-medium text-ink">{row.name}</td>
+                    <td className="px-4 py-3 text-ink-2">{row.type}</td>
+                    <td className="px-4 py-3 text-ink-2">
+                      {row.has_secret ? 'Saved' : 'Missing'}
+                    </td>
+                    <td className="px-4 py-3 text-ink-2">
+                      {row.type === 'oauth2' ? oauthStatusLabel(row.oauth_status) : '—'}
+                    </td>
+                    <td className="px-4 py-3 text-ink-2">
+                      {probe ? (probe.ok ? 'Working' : probe.message) : '—'}
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <div className="flex justify-end gap-2">
+                        {needsOAuth && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => window.location.assign(oauthAuthorizeUrl(row.id))}
+                          >
+                            {row.oauth_status === 'expired' ? 'Reconnect' : 'Connect'}
+                          </Button>
+                        )}
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() => window.location.assign(oauthAuthorizeUrl(row.id))}
+                          onClick={() => test.mutate(row.id)}
+                          disabled={test.isPending || needsOAuth}
                         >
-                          {row.oauth_status === 'expired' ? 'Reconnect' : 'Connect'}
+                          Test
                         </Button>
-                      )}
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => test.mutate(row.id)}
-                        disabled={test.isPending || needsOAuth}
-                      >
-                        Test
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => remove.mutate(row.id)}
-                        disabled={remove.isPending}
-                      >
-                        Remove
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-            {!credentials.isLoading && (credentials.data?.items.length ?? 0) === 0 && (
-              <tr>
-                <td colSpan={6} className="px-4 py-8 text-center text-ink-3">
-                  No credentials yet. Add one to connect workflows to external services.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => remove.mutate(row.id)}
+                          disabled={remove.isPending}
+                        >
+                          Remove
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }

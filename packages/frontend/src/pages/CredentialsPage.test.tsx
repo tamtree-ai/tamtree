@@ -130,4 +130,61 @@ describe('CredentialsPage', () => {
     expect(await screen.findByText('Reconnect required')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Reconnect' })).toBeInTheDocument();
   });
+
+  it('shows an empty-state call to action that opens the add form', async () => {
+    stubApi([]);
+    mount();
+    expect(await screen.findByText('No credentials yet.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add your first credential' }));
+    expect(await screen.findByLabelText('Name')).toBeInTheDocument();
+    expect(screen.queryByText('No credentials yet.')).not.toBeInTheDocument();
+  });
+
+  it('shows an error state when the list cannot load', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ error: { code: 'internal', message: 'boom' } }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+    mount();
+    expect(await screen.findByText(/Couldn.t load your credentials/)).toBeInTheDocument();
+  });
+
+  it('describes the selected credential type in the add form', async () => {
+    stubApi([]);
+    mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Add credential' }));
+    expect(await screen.findByText('Secret token')).toBeInTheDocument();
+  });
+
+  it('surfaces a create failure in the form', async () => {
+    const json = (body: unknown, status = 200) =>
+      Promise.resolve(
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/types')) return json({ items: types });
+        if (init?.method === 'POST') {
+          return json({ error: { code: 'validation_error', message: 'Name already used' } }, 422);
+        }
+        return json({ items: [] });
+      }),
+    );
+    mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Add credential' }));
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Stripe' } });
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'sk-test' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save credential' }));
+    expect(await screen.findByText('Name already used')).toBeInTheDocument();
+  });
 });

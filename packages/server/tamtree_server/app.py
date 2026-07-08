@@ -24,6 +24,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.cors import CORSMiddleware
 from tamtree_sdk import PluginRegistry
 
+from tamtree_server.agents_api import agents_router
 from tamtree_server.auth import (
     AuthDeps,
     SessionAuthProvider,
@@ -193,6 +194,7 @@ def create_app(
         app.include_router(tools_router)  # tools + MCP servers (P5.5)
     app.include_router(plugins_router)  # community node plugins (P5.7)
     app.include_router(knowledge_router)  # knowledge bases CRUD (P6.1)
+    app.include_router(agents_router)  # agents CRUD (P-AGENTS)
     app.include_router(webhook_router)  # public trigger ingress (P3.2)
 
     @app.middleware("http")

@@ -249,45 +249,67 @@ async def check_budget(conn: AsyncConnection, workspace_id: str) -> None:
         )
 
 
-async def _check_skill_attachments(
+def _pinned_agent_ids(definition: FlowDefinition, registry: PluginRegistry) -> list[str]:
+    """`agent_id`s referenced by Agent root nodes (one per crew flow today)."""
+    manifests = {name: impl.manifest for name, impl in registry.nodes().items()}
+    ids: list[str] = []
+    for node in definition.nodes:
+        manifest = manifests.get(node.type)
+        if manifest is None or manifest.kind != "ai_root":
+            continue
+        raw = node.params.get("agent_id")
+        if raw:
+            ids.append(str(raw))
+    return ids
+
+
+async def _check_agent_attachment(
     conn: AsyncConnection, definition: FlowDefinition, registry: PluginRegistry
 ) -> None:
-    """P4.8 (WS3/D6): a pinned skill version must exist and be
-    `scan_status=clean` — `pending` blocks attach, `quarantined` rejects
-    with 409. Runs inside the caller's workspace-scoped transaction so RLS
-    keeps foreign versions invisible (they surface as not-found)."""
-    pinned = _pinned_skill_versions(definition, registry)
-    if not pinned:
+    """A crew's Agent root may reference a standalone agent by `agent_id`
+    (P-AGENTS): it must exist in this workspace with a published active
+    version. RLS keeps foreign-workspace ids invisible (surface as 409
+    not-found). Re-checked at publish so an agent deleted after draft-save
+    can't ship."""
+    ids = _pinned_agent_ids(definition, registry)
+    if not ids:
         return
-    for version_id in pinned:
+    for agent_id in ids:
         try:
-            uuid.UUID(version_id)
+            uuid.UUID(agent_id)
         except ValueError as error:
-            raise ApiError(
-                422, "validation_error", f"invalid skill version id {version_id!r}"
-            ) from error
+            raise ApiError(422, "validation_error", f"invalid agent id {agent_id!r}") from error
     rows = (
         await conn.execute(
             text(
-                "SELECT v.id, s.name, v.scan_status FROM skill_versions v"
-                " JOIN skills s ON s.id = v.skill_id"
-                " WHERE v.id = ANY(CAST(:ids AS uuid[]))"
+                "SELECT id FROM agents WHERE id = ANY(CAST(:ids AS uuid[]))"
+                " AND active_version_id IS NOT NULL"
             ),
-            {"ids": pinned},
+            {"ids": ids},
         )
     ).all()
-    by_id = {str(row.id): row for row in rows}
-    for version_id in pinned:
-        row = by_id.get(version_id)
-        if row is None:
-            raise ApiError(409, "conflict", f"skill version {version_id} not found")
-        if row.scan_status != "clean":
-            raise ApiError(
-                409,
-                "conflict",
-                f"skill {row.name!r} is {row.scan_status} and cannot be attached"
-                " until it scans clean",
-            )
+    found = {str(row.id) for row in rows}
+    for agent_id in ids:
+        if agent_id not in found:
+            raise ApiError(409, "conflict", f"agent {agent_id} not found")
+
+
+async def _check_skill_attachments(
+    conn: AsyncConnection, definition: FlowDefinition, registry: PluginRegistry
+) -> None:
+    """Validate a flow's Agent-root attachments before it is saved or
+    published: pinned skill versions must be `scan_status=clean` — `pending`
+    blocks attach, `quarantined` rejects with 409 (WS3/D6) — and a referenced
+    standalone `agent_id` must exist (P-AGENTS). Runs inside the caller's
+    workspace-scoped transaction so RLS keeps foreign rows invisible (they
+    surface as not-found). Named for its original skill role; it is the single
+    gate every flow create/update/publish/test-run already calls."""
+    # Function-level import: attach_checks imports ApiError from this module,
+    # so importing it at call time (not module load) avoids the cycle.
+    from tamtree_server.attach_checks import check_skill_versions
+
+    await check_skill_versions(conn, _pinned_skill_versions(definition, registry))
+    await _check_agent_attachment(conn, definition, registry)
 
 
 def _page_query(limit: int, cursor: str | None) -> tuple[int, str | None]:

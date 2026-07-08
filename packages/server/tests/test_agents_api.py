@@ -1,0 +1,283 @@
+"""P-AGENTS.2 agents CRUD tests — roundtrip, copy-forward versioning,
+list-replace vs. scalar-clear PATCH semantics, attachment validation, name
+uniqueness, and RLS cross-tenant isolation."""
+
+import uuid
+from collections.abc import AsyncIterator
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine.stores import InMemoryObjectStore
+from tamtree_sdk import PluginRegistry
+from tamtree_server.app import create_app
+from tamtree_server.auth import AuthDeps
+from tamtree_server.v1 import V1Deps
+
+CSRF = {"X-Tamtree-Client": "studio"}
+SKILL_MD = "---\nname: refunds\ndescription: Refund rules.\n---\nRefunds within 30 days.\n"
+
+
+@pytest.fixture
+def ws_app(app_engine: AsyncEngine) -> FastAPI:
+    return create_app(
+        V1Deps(
+            db=app_engine,
+            registry=PluginRegistry(),
+            workspace_id=str(uuid.uuid4()),
+            object_store=InMemoryObjectStore(),
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="agents-test-secret-0123456789abcd"),
+    )
+
+
+async def _register(app: FastAPI) -> tuple[httpx.AsyncClient, str]:
+    transport = httpx.ASGITransport(app=app)
+    client = httpx.AsyncClient(transport=transport, base_url="http://test")
+    register = await client.post(
+        "/api/auth/register",
+        json={
+            "name": "Agent Tester",
+            "email": f"ag-{uuid.uuid4().hex[:10]}@example.com",
+            "password": "correct horse ok",
+        },
+        headers=CSRF,
+    )
+    assert register.status_code == 201, register.text
+    return client, str(register.json()["workspace_id"])
+
+
+@pytest.fixture
+async def api(ws_app: FastAPI) -> AsyncIterator[tuple[httpx.AsyncClient, str]]:
+    client, workspace_id = await _register(ws_app)
+    yield client, workspace_id
+    await client.aclose()
+
+
+async def _seed_skill(
+    admin_engine: AsyncEngine,
+    workspace_id: str,
+    *,
+    name: str = "refunds",
+    scan_status: str = "clean",
+) -> str:
+    skill_id, version_id = str(uuid.uuid4()), str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO skills (id, workspace_id, name) VALUES (:id, :ws, :name)"),
+            {"id": skill_id, "ws": workspace_id, "name": name},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO skill_versions (id, workspace_id, skill_id, version, content_md,"
+                " scan_status) VALUES (:id, :ws, :sid, 1, :md, CAST(:st AS skill_scan_status))"
+            ),
+            {
+                "id": version_id,
+                "ws": workspace_id,
+                "sid": skill_id,
+                "md": SKILL_MD,
+                "st": scan_status,
+            },
+        )
+        await conn.execute(
+            text("UPDATE skills SET active_version_id = :vid WHERE id = :id"),
+            {"vid": version_id, "id": skill_id},
+        )
+    return version_id
+
+
+async def _seed_tool(
+    admin_engine: AsyncEngine, workspace_id: str, *, name: str = "lookup", review: str = "approved"
+) -> str:
+    tool_id = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO tools (id, workspace_id, name, kind, review_status)"
+                " VALUES (:id, :ws, :name, CAST('native' AS tool_kind),"
+                " CAST(:review AS tool_review_status))"
+            ),
+            {"id": tool_id, "ws": workspace_id, "name": name, "review": review},
+        )
+    return tool_id
+
+
+async def _seed_persona(
+    admin_engine: AsyncEngine, workspace_id: str, *, name: str = "voice"
+) -> str:
+    persona_id, version_id = str(uuid.uuid4()), str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO personas (id, workspace_id, name) VALUES (:id, :ws, :name)"),
+            {"id": persona_id, "ws": workspace_id, "name": name},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO persona_versions (id, workspace_id, persona_id, version, content_md)"
+                " VALUES (:id, :ws, :pid, 1, 'Warm and brief.')"
+            ),
+            {"id": version_id, "ws": workspace_id, "pid": persona_id},
+        )
+        await conn.execute(
+            text("UPDATE personas SET active_version_id = :vid WHERE id = :id"),
+            {"vid": version_id, "id": persona_id},
+        )
+    return persona_id
+
+
+async def test_crud_roundtrip(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    created = await client.post(
+        "/api/agents",
+        json={"name": "Support Lead", "instructions": "Help customers."},
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    agent = created.json()
+    assert agent["name"] == "Support Lead"
+    assert agent["instructions"] == "Help customers."
+    assert agent["version"] == 1
+    assert agent["skill_version_ids"] == []
+
+    listed = await client.get("/api/agents")
+    assert any(item["id"] == agent["id"] for item in listed.json()["items"])
+
+    got = await client.get(f"/api/agents/{agent['id']}")
+    assert got.status_code == 200 and got.json()["id"] == agent["id"]
+
+    deleted = await client.delete(f"/api/agents/{agent['id']}", headers=CSRF)
+    assert deleted.status_code == 204
+    assert (await client.get("/api/agents")).json()["items"] == []
+
+
+async def test_duplicate_name_conflicts(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    body = {"name": "Dup"}
+    assert (await client.post("/api/agents", json=body, headers=CSRF)).status_code == 201
+    second = await client.post("/api/agents", json=body, headers=CSRF)
+    assert second.status_code == 409, second.text
+
+
+async def test_missing_agent_is_404(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    assert (await client.get(f"/api/agents/{uuid.uuid4()}")).status_code == 404
+
+
+async def test_create_with_clean_skill_and_persona(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    client, workspace_id = api
+    skill = await _seed_skill(admin_engine, workspace_id)
+    persona = await _seed_persona(admin_engine, workspace_id)
+    created = await client.post(
+        "/api/agents",
+        json={"name": "Grounded", "skill_version_ids": [skill], "persona_id": persona},
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["skill_version_ids"] == [skill]
+    assert body["persona_id"] == persona
+    assert body["persona_name"] == "voice"
+
+
+async def test_create_rejects_quarantined_skill(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    client, workspace_id = api
+    skill = await _seed_skill(admin_engine, workspace_id, name="leaky", scan_status="quarantined")
+    created = await client.post(
+        "/api/agents", json={"name": "Bad", "skill_version_ids": [skill]}, headers=CSRF
+    )
+    assert created.status_code == 409, created.text
+    assert "quarantined" in created.json()["error"]["message"]
+
+
+async def test_create_rejects_unapproved_tool(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    client, workspace_id = api
+    tool = await _seed_tool(admin_engine, workspace_id, review="pending_review")
+    created = await client.post(
+        "/api/agents", json={"name": "Tooly", "tool_ids": [tool]}, headers=CSRF
+    )
+    assert created.status_code == 409, created.text
+    assert "pending" in created.json()["error"]["message"]
+
+
+async def test_create_rejects_unknown_persona(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    created = await client.post(
+        "/api/agents", json={"name": "Ghost", "persona_id": str(uuid.uuid4())}, headers=CSRF
+    )
+    assert created.status_code == 409, created.text
+
+
+async def test_patch_copies_forward_attachments(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    """Changing only instructions bumps a version whose skills mirror the prior one."""
+    client, workspace_id = api
+    skill = await _seed_skill(admin_engine, workspace_id)
+    agent = (
+        await client.post(
+            "/api/agents",
+            json={"name": "Evolving", "skill_version_ids": [skill]},
+            headers=CSRF,
+        )
+    ).json()
+    patched = await client.patch(
+        f"/api/agents/{agent['id']}", json={"instructions": "New guidance."}, headers=CSRF
+    )
+    assert patched.status_code == 200, patched.text
+    body = patched.json()
+    assert body["version"] == 2
+    assert body["instructions"] == "New guidance."
+    assert body["skill_version_ids"] == [skill]  # copied forward
+
+
+async def test_patch_list_replace_and_scalar_clear(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    client, workspace_id = api
+    skill = await _seed_skill(admin_engine, workspace_id)
+    persona = await _seed_persona(admin_engine, workspace_id)
+    agent = (
+        await client.post(
+            "/api/agents",
+            json={"name": "Full", "skill_version_ids": [skill], "persona_id": persona},
+            headers=CSRF,
+        )
+    ).json()
+
+    # Omitting a list leaves it unchanged; sending [] detaches.
+    name_only = await client.patch(
+        f"/api/agents/{agent['id']}", json={"name": "Renamed"}, headers=CSRF
+    )
+    assert name_only.json()["skill_version_ids"] == [skill]
+    assert name_only.json()["version"] == 1  # name alone does not bump a version
+
+    detached = await client.patch(
+        f"/api/agents/{agent['id']}",
+        json={"skill_version_ids": [], "persona_id": ""},
+        headers=CSRF,
+    )
+    assert detached.status_code == 200, detached.text
+    assert detached.json()["skill_version_ids"] == []
+    assert detached.json()["persona_id"] is None
+    assert detached.json()["version"] == 2
+
+
+async def test_rls_isolates_across_workspaces(ws_app: FastAPI) -> None:
+    alice, _ = await _register(ws_app)
+    bob, _ = await _register(ws_app)
+    try:
+        agent = (await alice.post("/api/agents", json={"name": "Alice Agent"}, headers=CSRF)).json()
+        assert (await bob.get("/api/agents")).json()["items"] == []
+        assert (await bob.get(f"/api/agents/{agent['id']}")).status_code == 404
+    finally:
+        await alice.aclose()
+        await bob.aclose()

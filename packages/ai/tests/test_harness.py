@@ -12,7 +12,7 @@ from typing import Any, ClassVar
 import pytest
 from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
-from tamtree_ai.harness import CrewSegmentRunner
+from tamtree_ai.harness import CrewSegmentRunner, crew_config_from_flow
 from tamtree_ai.testing.fakes import FakeModel
 from tamtree_sdk import FlowDefinition, NodeManifest, PluginRegistry
 from tamtree_sdk.events import RunEvent, TokenEvent
@@ -140,6 +140,16 @@ class StaticSkills:
         ]
 
 
+class StaticAgents:
+    """AgentSource double: fixed `CrewConfig`-shaped dicts keyed by agent id."""
+
+    def __init__(self, agents: dict[str, dict[str, Any]]) -> None:
+        self.agents = agents
+
+    async def resolve_agent(self, workspace_id: str, agent_id: str) -> dict[str, Any] | None:
+        return self.agents.get(agent_id)
+
+
 def _runner(
     model: FakeModel,
     flow: FlowDefinition,
@@ -147,6 +157,7 @@ def _runner(
     tool_runtime: Any = None,
     events: Any = None,
     skills: Any = None,
+    agents: Any = None,
 ) -> tuple[CrewSegmentRunner, MemoryObjectStore]:
     store = store or MemoryObjectStore()
     runner = CrewSegmentRunner(
@@ -159,6 +170,7 @@ def _runner(
         model_factory=lambda profile: model,
         events=events,
         skills=skills,
+        agents=agents,
     )
     return runner, store
 
@@ -735,3 +747,75 @@ async def test_event_adapter_emits_lifecycle_and_tokens() -> None:
     second = await runner.run_segment(_segment(resume_value="eu-west"), heartbeat=_noop_heartbeat)
     assert second["kind"] == "final_answer"
     assert "".join(token.delta for token in events.tokens) == "Done in eu-west."
+
+
+# -- P-AGENTS: crew config from a referenced standalone agent -----------------
+
+
+async def test_agent_id_resolves_full_crew_config() -> None:
+    """An `agent_id` on the Agent root loads instructions/model/persona/
+    policies/skills/tools from the standalone agent (P-AGENTS)."""
+    agents = StaticAgents(
+        {
+            "agent-1": {
+                "instructions": "Be a support lead.",
+                "model_profile": "prod sonnet",
+                "persona": "Warm and brief.",
+                "policies": ["Never promise dates."],
+                "allow_general_subagents": True,
+                "skills": ["skill-v1"],
+                "tools": [{"id": "tool-1", "kind": "native", "side_effecting": False}],
+            }
+        }
+    )
+    config = await crew_config_from_flow(
+        crew_flow(agent_id="agent-1"), _registry(), agents=agents, workspace_id="ws-1"
+    )
+    assert config.instructions == "Be a support lead."
+    assert config.model_profile == "prod sonnet"
+    assert config.persona == "Warm and brief."
+    assert config.policies == ["Never promise dates."]
+    assert config.allow_general_subagents is True
+    assert config.skills == ["skill-v1"]
+    assert [tool.id for tool in config.tools] == ["tool-1"]
+
+
+async def test_members_always_come_from_node_params_even_with_agent_id() -> None:
+    """Crew composition stays per-flow: members ride the node, never the
+    referenced agent (decision 1)."""
+    agents = StaticAgents({"agent-1": {"instructions": "Lead."}})
+    config = await crew_config_from_flow(
+        crew_flow(
+            agent_id="agent-1",
+            members=[{"name": "Billing", "instructions": "Handle billing."}],
+        ),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+    assert config.instructions == "Lead."
+    assert [member.name for member in config.members] == ["Billing"]
+
+
+async def test_agent_id_without_source_fails_loud() -> None:
+    with pytest.raises(ValueError, match="no AgentSource is wired"):
+        await crew_config_from_flow(crew_flow(agent_id="agent-1"), _registry())
+
+
+async def test_unknown_agent_id_fails() -> None:
+    with pytest.raises(ValueError, match="not found"):
+        await crew_config_from_flow(
+            crew_flow(agent_id="ghost"), _registry(), agents=StaticAgents({}), workspace_id="ws-1"
+        )
+
+
+async def test_agent_reference_runs_end_to_end() -> None:
+    """Through the runner: a crew whose lead is a referenced agent runs a
+    segment and the agent's instructions reach the system prompt."""
+    model = FakeModel(responses=[AIMessage(content="All done.")])
+    agents = StaticAgents({"agent-1": {"instructions": "Answer briefly."}})
+    runner, _ = _runner(model, crew_flow(agent_id="agent-1"), agents=agents)
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    assert result["answer"] == "All done."
+    assert "Answer briefly." in str(model.calls[0][0].content)

@@ -1,0 +1,176 @@
+"""P-AGENTS.4 PostgresAgentResolver: resolves a standalone agent's active
+version into the CrewConfig-shaped dict the harness consumes — persona/policy
+content joined through their active versions, skills/tools in attach order.
+(SQL correctness; the agents-table worker grant is proven in test_agent_attach.)
+"""
+
+import uuid
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_server.agentresolver import PostgresAgentResolver
+
+
+async def _seed_workspace(engine: AsyncEngine) -> str:
+    ws = str(uuid.uuid4())
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, 'agentres', :slug)"),
+            {"id": ws, "slug": f"agentres-{ws[:8]}"},
+        )
+    return ws
+
+
+async def _seed_versioned(engine: AsyncEngine, ws: str, table: str, content: str) -> str:
+    """Seed a persona/policy-style parent + active version; return parent id."""
+    parent_id, version_id = str(uuid.uuid4()), str(uuid.uuid4())
+    fk = "persona_id" if table == "personas" else "policy_id"
+    versions = "persona_versions" if table == "personas" else "policy_versions"
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(f"INSERT INTO {table} (id, workspace_id, name) VALUES (:id, :ws, :name)"),
+            {"id": parent_id, "ws": ws, "name": f"{table}-{parent_id[:8]}"},
+        )
+        await conn.execute(
+            text(
+                f"INSERT INTO {versions} (id, workspace_id, {fk}, version, content_md)"
+                f" VALUES (:id, :ws, :pid, 1, :md)"
+            ),
+            {"id": version_id, "ws": ws, "pid": parent_id, "md": content},
+        )
+        await conn.execute(
+            text(f"UPDATE {table} SET active_version_id = :vid WHERE id = :id"),
+            {"vid": version_id, "id": parent_id},
+        )
+    return parent_id
+
+
+async def _seed_skill(engine: AsyncEngine, ws: str) -> str:
+    skill_id, version_id = str(uuid.uuid4()), str(uuid.uuid4())
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO skills (id, workspace_id, name) VALUES (:id, :ws, :n)"),
+            {"id": skill_id, "ws": ws, "n": f"skill-{skill_id[:8]}"},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO skill_versions (id, workspace_id, skill_id, version, content_md,"
+                " scan_status) VALUES (:id, :ws, :sid, 1, 'body', 'clean')"
+            ),
+            {"id": version_id, "ws": ws, "sid": skill_id},
+        )
+    return version_id
+
+
+async def _seed_tool(engine: AsyncEngine, ws: str) -> str:
+    tool_id = str(uuid.uuid4())
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO tools (id, workspace_id, name, kind, side_effecting, entrypoint)"
+                " VALUES (:id, :ws, :n, CAST('native' AS tool_kind), false, 'do.thing')"
+            ),
+            {"id": tool_id, "ws": ws, "n": f"tool-{tool_id[:8]}"},
+        )
+    return tool_id
+
+
+async def _seed_agent(
+    engine: AsyncEngine,
+    ws: str,
+    *,
+    persona_id: str,
+    policy_ids: list[str],
+    skill_version_ids: list[str],
+    tool_ids: list[str],
+) -> str:
+    agent_id, version_id = str(uuid.uuid4()), str(uuid.uuid4())
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO agents (id, workspace_id, name) VALUES (:id, :ws, 'Lead')"),
+            {"id": agent_id, "ws": ws},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO agent_versions (id, workspace_id, agent_id, version, instructions,"
+                " persona_id, policy_ids, allow_general_subagents)"
+                " VALUES (:id, :ws, :aid, 1, 'Be helpful.', :pid, CAST(:pol AS uuid[]), true)"
+            ),
+            {"id": version_id, "ws": ws, "aid": agent_id, "pid": persona_id, "pol": policy_ids},
+        )
+        for order, sv in enumerate(skill_version_ids):
+            await conn.execute(
+                text(
+                    "INSERT INTO agent_skills (id, workspace_id, agent_version_id,"
+                    " skill_version_id, attach_order) VALUES (:id, :ws, :vid, :sv, :o)"
+                ),
+                {"id": str(uuid.uuid4()), "ws": ws, "vid": version_id, "sv": sv, "o": order},
+            )
+        for order, tid in enumerate(tool_ids):
+            await conn.execute(
+                text(
+                    "INSERT INTO agent_tools (id, workspace_id, agent_version_id, tool_id,"
+                    " attach_order) VALUES (:id, :ws, :vid, :tid, :o)"
+                ),
+                {"id": str(uuid.uuid4()), "ws": ws, "vid": version_id, "tid": tid, "o": order},
+            )
+        await conn.execute(
+            text("UPDATE agents SET active_version_id = :vid WHERE id = :id"),
+            {"vid": version_id, "id": agent_id},
+        )
+    return agent_id
+
+
+async def test_resolve_agent_full(admin_engine: AsyncEngine) -> None:
+    ws = await _seed_workspace(admin_engine)
+    persona = await _seed_versioned(admin_engine, ws, "personas", "Warm and brief.")
+    policy_a = await _seed_versioned(admin_engine, ws, "policies", "Policy A.")
+    policy_b = await _seed_versioned(admin_engine, ws, "policies", "Policy B.")
+    skill_1 = await _seed_skill(admin_engine, ws)
+    skill_2 = await _seed_skill(admin_engine, ws)
+    tool = await _seed_tool(admin_engine, ws)
+    agent_id = await _seed_agent(
+        admin_engine,
+        ws,
+        persona_id=persona,
+        policy_ids=[policy_a, policy_b],
+        skill_version_ids=[skill_1, skill_2],
+        tool_ids=[tool],
+    )
+
+    resolved = await PostgresAgentResolver(admin_engine).resolve_agent(ws, agent_id)
+    assert resolved is not None
+    assert resolved["instructions"] == "Be helpful."
+    assert resolved["model_profile"] is None  # none attached => workspace default
+    assert resolved["persona"] == "Warm and brief."
+    assert resolved["policies"] == ["Policy A.", "Policy B."]  # array order preserved
+    assert resolved["allow_general_subagents"] is True
+    assert resolved["skills"] == [skill_1, skill_2]  # attach order preserved
+    assert resolved["tools"] == [
+        {
+            "id": tool,
+            "kind": "native",
+            "side_effecting": False,
+            "endpoint": None,
+            "entrypoint": "do.thing",
+        }
+    ]
+
+
+async def test_resolve_unknown_agent_is_none(admin_engine: AsyncEngine) -> None:
+    ws = await _seed_workspace(admin_engine)
+    assert await PostgresAgentResolver(admin_engine).resolve_agent(ws, str(uuid.uuid4())) is None
+
+
+@pytest.mark.usefixtures("admin_engine")
+async def test_resolve_agent_without_active_version_is_none(admin_engine: AsyncEngine) -> None:
+    ws = await _seed_workspace(admin_engine)
+    agent_id = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO agents (id, workspace_id, name) VALUES (:id, :ws, 'Draft')"),
+            {"id": agent_id, "ws": ws},
+        )
+    # active_version_id is NULL => the head join finds nothing.
+    assert await PostgresAgentResolver(admin_engine).resolve_agent(ws, agent_id) is None

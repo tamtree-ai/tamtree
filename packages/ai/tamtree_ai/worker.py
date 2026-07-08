@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from tamtree_sdk.tools import ToolRuntime
 
     from tamtree_ai.harness import (
+        AgentSource,
         CrewSegmentRunner,
         FlowSource,
         ObjectStore,
@@ -42,6 +43,7 @@ class LazyCrewSegmentRunner:
         database_url: str,
         events: Any | None = None,
         skills: "SkillStore | None" = None,
+        agents: "AgentSource | None" = None,
         tool_runtime: "ToolRuntime | None" = None,
     ) -> None:
         self._registry = registry
@@ -51,6 +53,7 @@ class LazyCrewSegmentRunner:
         self._database_url = database_url
         self._events = events
         self._skills = skills
+        self._agents = agents
         self._tool_runtime = tool_runtime
         self._runner: CrewSegmentRunner | None = None
         self._lock = asyncio.Lock()
@@ -87,6 +90,7 @@ class LazyCrewSegmentRunner:
             threads=threads,
             events=self._events,
             skills=self._skills,
+            agents=self._agents,
             tool_runtime=self._tool_runtime,
         )
 
@@ -108,6 +112,7 @@ def build_crew_runner(
     database_url: str,
     events: Any | None = None,
     skills: "SkillStore | None" = None,
+    agents: "AgentSource | None" = None,
     tool_runtime: "ToolRuntime | None" = None,
 ) -> LazyCrewSegmentRunner:
     """The worker-boot entry point (`tamtree_server.cli` resolves it via
@@ -121,5 +126,6 @@ def build_crew_runner(
         database_url=database_url,
         events=events,
         skills=skills,
+        agents=agents,
         tool_runtime=tool_runtime,
     )

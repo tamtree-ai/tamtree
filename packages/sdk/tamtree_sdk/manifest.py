@@ -25,6 +25,7 @@ ParamType = Literal[
     "json",
     "code",
     "credential",
+    "agent_reference",
     "notice",
     "collection",
 ]

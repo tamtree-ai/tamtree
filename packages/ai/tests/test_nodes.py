@@ -66,6 +66,7 @@ def test_agent_manifest_matches_crew_config_and_spec() -> None:
     manifest = AgentNode.manifest
     param_names = [field.name for field in manifest.params]
     assert param_names == [
+        "agent_id",  # P-AGENTS: reference a reusable agent for the lead
         "instructions",
         "model_profile",
         "members",

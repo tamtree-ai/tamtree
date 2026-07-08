@@ -114,6 +114,16 @@ class AgentNode:
         inputs=[{"name": "main"}] + [port.model_dump() for port in _AI_ATTACHMENT_PORTS],
         params=[
             {
+                "name": "agent_id",
+                "label": "Agent",
+                "type": "agent_reference",
+                "description": (
+                    "Reference a reusable agent; its instructions, model, persona,"
+                    " policies, skills, tools, and knowledge define the lead. Leave"
+                    " blank to configure the lead inline below."
+                ),
+            },
+            {
                 "name": "instructions",
                 "label": "Instructions",
                 "type": "string",

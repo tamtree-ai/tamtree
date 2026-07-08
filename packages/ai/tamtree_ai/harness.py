@@ -111,6 +111,18 @@ class SkillStore(Protocol):
 
 
 @runtime_checkable
+class AgentSource(Protocol):
+    """Resolves a standalone agent's active version into a `CrewConfig`-shaped
+    dict (P-AGENTS): `instructions`, `model_profile` (name), `persona`
+    (content_md), `policies` (list[content_md]), `allow_general_subagents`,
+    `tools` (ToolSpec-shaped dicts), `skills` (skill_version_ids in attach
+    order). `members` is not included — crew composition stays per-flow.
+    Returns None if the agent or its active version is gone."""
+
+    async def resolve_agent(self, workspace_id: str, agent_id: str) -> dict[str, Any] | None: ...
+
+
+@runtime_checkable
 class ThreadStore(Protocol):
     """What the runner needs from `TenantCheckpointer` (§10.3): the saver
     for graph compilation and tenant-derived thread configs."""
@@ -152,22 +164,44 @@ class CrewConfig(BaseModel):
     context_budgeter: ContextBudgeter | None = None
 
 
-def crew_config_from_flow(definition: FlowDefinition, registry: PluginRegistry) -> CrewConfig:
-    """The crew's Agent root node (manifest kind `ai_root`) carries the
-    harness config in its params — same discovery rule as the engine's
-    `load_crew`."""
+async def crew_config_from_flow(
+    definition: FlowDefinition,
+    registry: PluginRegistry,
+    *,
+    agents: "AgentSource | None" = None,
+    workspace_id: str | None = None,
+) -> CrewConfig:
+    """The crew's Agent root node (manifest kind `ai_root`) supplies the harness
+    config — same discovery rule as the engine's `load_crew`. When the node sets
+    `agent_id`, the config is loaded from that standalone agent through the
+    `AgentSource` seam (P-AGENTS); `members` still comes from the node, because
+    crew composition is per-flow (decision 1). Otherwise the node's own params
+    carry the config (legacy inline path)."""
     manifests = {name: impl.manifest for name, impl in registry.nodes().items()}
     for node in definition.nodes:
         manifest = manifests.get(node.type)
-        if manifest is not None and manifest.kind == _AI_ROOT_KIND:
-            return CrewConfig.model_validate(
-                {
-                    key: value
-                    for key, value in node.params.items()
-                    if key in CrewConfig.model_fields and value not in (None, "")
-                }
-            )
+        if manifest is None or manifest.kind != _AI_ROOT_KIND:
+            continue
+        agent_id = node.params.get("agent_id")
+        if agent_id:
+            if agents is None or workspace_id is None:
+                raise ValueError("crew references an agent but no AgentSource is wired")
+            resolved = await agents.resolve_agent(workspace_id, str(agent_id))
+            if resolved is None:
+                raise ValueError(f"agent {agent_id!r} not found (or has no published version)")
+            data = dict(resolved)
+            data["members"] = node.params.get("members", [])  # per-flow (decision 1)
+            return _crew_config(data)
+        return _crew_config(node.params)
     raise ValueError("crew flow has no Agent root node")
+
+
+def _crew_config(source: dict[str, Any]) -> CrewConfig:
+    """Build a `CrewConfig` from a field source, dropping blanks so model
+    defaults apply (shared by the agent-reference and inline paths)."""
+    return CrewConfig.model_validate(
+        {k: v for k, v in source.items() if k in CrewConfig.model_fields and v not in (None, "")}
+    )
 
 
 # -- HiL + tool shims ---------------------------------------------------------
@@ -295,6 +329,7 @@ class CrewSegmentRunner:
         model_factory: Callable[[dict[str, Any]], BaseChatModel] | None = None,
         events: EventSink | None = None,
         skills: SkillStore | None = None,
+        agents: AgentSource | None = None,
     ) -> None:
         self._registry = registry
         self._flows = flows
@@ -304,6 +339,7 @@ class CrewSegmentRunner:
         self._tool_runtime = tool_runtime
         self._events = events
         self._skills = skills
+        self._agents = agents
         self._model_factory = model_factory or (
             lambda profile: get_chat_model(ModelProfile.model_validate(profile))
         )
@@ -535,7 +571,9 @@ class CrewSegmentRunner:
         seg = _SegmentInput.model_validate(segment)
         run = seg.run
         definition = await self._definition(run)
-        config = crew_config_from_flow(definition, self._registry)
+        config = await crew_config_from_flow(
+            definition, self._registry, agents=self._agents, workspace_id=run.workspace_id
+        )
 
         fs_key = crew_fs_key(run.workspace_id, run.run_id)
         backend = ObjectStoreBackend(await self._store.get_json(fs_key) or {})

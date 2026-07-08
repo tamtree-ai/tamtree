@@ -50,6 +50,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_engine import ALL_TASK_QUEUES, EngineSettings, RuntimeContext
     from tamtree_sdk import PluginRegistry
 
+    from tamtree_server.agentresolver import PostgresAgentResolver
     from tamtree_server.crypto import EnvelopeCrypto, resolve_root_key
     from tamtree_server.db import create_engine
     from tamtree_server.events import RedisRunEventStream
@@ -116,6 +117,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         .render_as_string(hide_password=False),
         events=events,
         skills=PostgresSkillResolver(db_engine),
+        agents=PostgresAgentResolver(db_engine),
         tool_runtime=tool_runtime,
     )
     return RuntimeContext(

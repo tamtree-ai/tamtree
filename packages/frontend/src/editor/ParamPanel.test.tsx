@@ -1,16 +1,35 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
+import type { Credential, CredentialTypeSpec } from '../lib/credentials';
 import { isFieldVisible, ParamPanel, parseJsonParam } from './ParamPanel';
 import {
   DEFAULT_NODE_SETTINGS,
+  type CredentialRequirement,
   type NodeInstance,
   type NodeManifest,
   type ParamField,
 } from './types';
 
-function panel(params: ParamField[], values: Record<string, unknown> = {}, upstream: string[] = []) {
+interface PanelOptions {
+  /** Manifest-level credential slots (§17.2 `NodeManifest.credentials`). */
+  slots?: CredentialRequirement[];
+  /** Existing `NodeInstance.credentials` bindings (slot type -> id). */
+  bound?: Record<string, string>;
+  /** Workspace credentials returned by /api/credentials. */
+  credentials?: Credential[];
+  /** Type registry returned by /api/credentials/types. */
+  credentialTypes?: CredentialTypeSpec[];
+}
+
+function panel(
+  params: ParamField[],
+  values: Record<string, unknown> = {},
+  upstream: string[] = [],
+  options: PanelOptions = {},
+) {
   const manifest: NodeManifest = {
     name: 'tamtree.demo',
     display_name: 'Demo Step',
@@ -20,6 +39,7 @@ function panel(params: ParamField[], values: Record<string, unknown> = {}, upstr
     inputs: [],
     outputs: [],
     params,
+    ...(options.slots ? { credentials: options.slots } : {}),
   };
   const instance: NodeInstance = {
     id: 'demo_1',
@@ -28,30 +48,43 @@ function panel(params: ParamField[], values: Record<string, unknown> = {}, upstr
     params: values,
     position: [0, 0],
     settings: DEFAULT_NODE_SETTINGS,
-    credentials: {},
+    credentials: options.bound ?? {},
   };
   const onChange = vi.fn();
+  const onCredentialChange = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  vi.stubGlobal(
-    'fetch',
-    vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ items: [] }), {
+  const json = (body: unknown) =>
+    Promise.resolve(
+      new Response(JSON.stringify(body), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       }),
-    ),
+    );
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/api/credentials/types')) {
+        return json({ items: options.credentialTypes ?? [] });
+      }
+      if (url.endsWith('/api/credentials')) return json({ items: options.credentials ?? [] });
+      return json({ items: [] });
+    }),
   );
   const result = render(
     <QueryClientProvider client={client}>
-      <ParamPanel
-        instance={instance}
-        manifest={manifest}
-        upstreamNames={upstream}
-        onChange={onChange}
-      />
+      <MemoryRouter>
+        <ParamPanel
+          instance={instance}
+          manifest={manifest}
+          upstreamNames={upstream}
+          onChange={onChange}
+          onCredentialChange={onCredentialChange}
+        />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
-  return { ...result, onChange };
+  return { ...result, onChange, onCredentialChange };
 }
 
 // One field of each ParamField.type, snapshotted in isolation so a control's
@@ -185,5 +218,74 @@ describe('json param commit', () => {
     expect(onChange).not.toHaveBeenCalled(); // commit is on blur, not per keystroke
     fireEvent.blur(textarea);
     expect(onChange).toHaveBeenCalledWith('body', { a: 1 });
+  });
+});
+
+describe('manifest credential slots', () => {
+  const slack: Credential = {
+    id: '01980000-0000-7000-8000-00000000c001',
+    name: 'Team Slack',
+    type: 'slack_api',
+    has_secret: true,
+    created_at: '2026-07-07T10:00:00',
+    updated_at: '2026-07-07T10:00:00',
+  };
+  const stripe: Credential = {
+    id: '01980000-0000-7000-8000-00000000c002',
+    name: 'Stripe key',
+    type: 'api_key',
+    has_secret: true,
+    created_at: '2026-07-07T10:00:00',
+    updated_at: '2026-07-07T10:00:00',
+  };
+  const registry: CredentialTypeSpec[] = [
+    {
+      type: 'slack_api',
+      display_name: 'Slack API',
+      description: 'Bot token for your Slack workspace',
+      auth_kind: 'api_key',
+      fields: [],
+    },
+  ];
+
+  it('renders a labelled dropdown for a declared credential slot', async () => {
+    panel([], {}, [], {
+      slots: [{ type: 'slack_api', required: true }],
+      credentials: [slack, stripe],
+      credentialTypes: registry,
+    });
+    // Label comes from the credential type registry, in plain language.
+    expect(await screen.findByRole('combobox', { name: 'Slack API' })).toBeInTheDocument();
+  });
+
+  it('falls back to the raw slot type when the registry has no entry', () => {
+    panel([], {}, [], { slots: [{ type: 'custom_api' }] });
+    expect(screen.getByRole('combobox', { name: 'custom_api' })).toBeInTheDocument();
+  });
+
+  it('links to /credentials to create a new credential', () => {
+    panel([], {}, [], { slots: [{ type: 'slack_api' }], credentialTypes: registry });
+    const link = screen.getByRole('link', { name: 'Create new…' });
+    expect(link).toHaveAttribute('href', '/credentials');
+  });
+
+  it('hints when no saved credentials match the slot type', async () => {
+    panel([], {}, [], {
+      slots: [{ type: 'slack_api' }],
+      credentials: [stripe], // wrong type — filtered out of the dropdown
+      credentialTypes: registry,
+    });
+    expect(await screen.findByText(/Nothing saved for this yet/)).toBeInTheDocument();
+  });
+
+  it('renders slots alongside params with a divider', () => {
+    const { container } = panel([FIELDS.string], {}, [], { slots: [{ type: 'slack_api' }] });
+    expect(container.querySelector('hr')).toBeInTheDocument();
+    expect(screen.getByText('Name')).toBeInTheDocument();
+  });
+
+  it('matches the snapshot for a credential slot row', () => {
+    const { container } = panel([], {}, [], { slots: [{ type: 'slack_api', required: true }] });
+    expect(container).toMatchSnapshot();
   });
 });

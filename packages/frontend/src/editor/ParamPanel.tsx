@@ -13,6 +13,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
+import { Link } from 'react-router';
 
 import { Label } from '../components/ui/label';
 import {
@@ -24,9 +25,9 @@ import {
 } from '../components/ui/select';
 import { Switch } from '../components/ui/switch';
 import { cn } from '../lib/utils';
-import { listCredentials, oauthAuthorizeUrl } from '../lib/credentials';
+import { listCredentials, listCredentialTypes, oauthAuthorizeUrl } from '../lib/credentials';
 import { KIND_TILE } from './tiles';
-import type { NodeInstance, NodeManifest, ParamField } from './types';
+import type { CredentialRequirement, NodeInstance, NodeManifest, ParamField } from './types';
 
 /** A field is visible unless a `display_options.show` clause excludes it: for
  *  each named sibling param, the current value must be one of the listed
@@ -156,16 +157,25 @@ function FieldControl({ field, value, upstreamNames, onChange }: FieldControlPro
   }
 }
 
-/** Credential param: pick a saved credential and connect OAuth2 when needed. */
+/** Credential picker: choose a saved credential (optionally only those of one
+ *  type) and connect OAuth2 when needed. Shared by `credential`-type params
+ *  and the manifest-level credential slots. */
 function CredentialControl({
   value,
   onChange,
+  credentialType,
+  label = 'Credential',
 }: {
   value: unknown;
   onChange: (value: unknown) => void;
+  /** Restrict the choices to credentials of this type (a manifest slot). */
+  credentialType?: string;
+  label?: string;
 }) {
   const credentials = useQuery({ queryKey: ['credentials'], queryFn: listCredentials });
-  const items = credentials.data?.items ?? [];
+  const items = (credentials.data?.items ?? []).filter(
+    (entry) => !credentialType || entry.type === credentialType,
+  );
   const selectedId = value == null ? '' : String(value);
   const selected = items.find((entry) => entry.id === selectedId);
   const needsOAuth =
@@ -175,7 +185,7 @@ function CredentialControl({
   return (
     <div className="flex flex-col gap-2">
       <Select value={selectedId || undefined} onValueChange={onChange}>
-        <SelectTrigger aria-label="Credential">
+        <SelectTrigger aria-label={label}>
           <SelectValue placeholder="Choose a credential" />
         </SelectTrigger>
         <SelectContent>
@@ -195,6 +205,45 @@ function CredentialControl({
           {selected.oauth_status === 'expired' ? 'Reconnect account' : 'Connect account'}
         </button>
       )}
+      <p className="text-[12px] text-ink-3">
+        {items.length === 0 && 'Nothing saved for this yet. '}
+        <Link to="/credentials" className="font-semibold text-brand hover:underline">
+          Create new…
+        </Link>
+      </p>
+    </div>
+  );
+}
+
+/** One manifest-level credential slot (§17.2 `NodeManifest.credentials`): a
+ *  labelled dropdown of the workspace credentials matching the slot's type,
+ *  bound into `NodeInstance.credentials[type]` by the canvas. */
+function CredentialSlotRow({
+  requirement,
+  value,
+  onChange,
+}: {
+  requirement: CredentialRequirement;
+  value: string | null;
+  onChange: (credentialId: string) => void;
+}) {
+  const types = useQuery({ queryKey: ['credential-types'], queryFn: listCredentialTypes });
+  const label =
+    types.data?.items.find((entry) => entry.type === requirement.type)?.display_name ??
+    requirement.type;
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label>
+        {label}
+        {(requirement.required ?? true) && <span className="ml-0.5 text-critical-ink">*</span>}
+      </Label>
+      <CredentialControl
+        value={value}
+        onChange={(next) => onChange(String(next))}
+        credentialType={requirement.type}
+        label={label}
+      />
     </div>
   );
 }
@@ -335,6 +384,8 @@ export interface ParamPanelProps {
   /** Display names of steps feeding the selected node (for expression hints). */
   upstreamNames: string[];
   onChange: (name: string, value: unknown) => void;
+  /** Binds a manifest credential slot into `NodeInstance.credentials[type]`. */
+  onCredentialChange?: (type: string, credentialId: string) => void;
   /** Partial execution (P3.4): run the flow from this step only. */
   onRunFrom?: () => void;
   runFromDisabled?: boolean;
@@ -345,6 +396,7 @@ export function ParamPanel({
   manifest,
   upstreamNames,
   onChange,
+  onCredentialChange,
   onRunFrom,
   runFromDisabled,
 }: ParamPanelProps) {
@@ -359,6 +411,7 @@ export function ParamPanel({
   const tile = KIND_TILE[manifest.kind];
   const values = instance.params;
   const visible = manifest.params.filter((field) => isFieldVisible(field, values));
+  const slots = manifest.credentials ?? [];
 
   return (
     <aside className="flex h-full w-full flex-col border-l border-hairline bg-surface">
@@ -390,7 +443,16 @@ export function ParamPanel({
       </header>
 
       <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
-        {visible.length === 0 ? (
+        {slots.map((requirement) => (
+          <CredentialSlotRow
+            key={`${instance.id}:credential:${requirement.type}`}
+            requirement={requirement}
+            value={instance.credentials[requirement.type] ?? null}
+            onChange={(credentialId) => onCredentialChange?.(requirement.type, credentialId)}
+          />
+        ))}
+        {slots.length > 0 && visible.length > 0 && <hr className="border-hairline" />}
+        {visible.length === 0 && slots.length === 0 ? (
           <p className="text-[13px] text-ink-3">This step has nothing to configure.</p>
         ) : (
           visible.map((field) => (

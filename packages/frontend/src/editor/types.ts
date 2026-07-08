@@ -54,6 +54,13 @@ export interface ParamField {
   load_options_method?: string | null;
 }
 
+/** §17.2: a connector's account slot — `NodeInstance.credentials` maps the
+ *  requirement's `type` to a stored credential id. */
+export interface CredentialRequirement {
+  type: string;
+  required?: boolean;
+}
+
 export interface NodeManifest {
   name: string;
   display_name: string;
@@ -63,6 +70,8 @@ export interface NodeManifest {
   inputs: PortSpec[];
   outputs: PortSpec[];
   params: ParamField[];
+  /** Credential slots the node declares (may be absent on older fixtures). */
+  credentials?: CredentialRequirement[];
 }
 
 export interface NodeSettings {

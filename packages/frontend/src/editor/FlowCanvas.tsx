@@ -265,6 +265,31 @@ function FlowCanvasInner({
     [selectedId, setNodes],
   );
 
+  /* Manifest credential slots bind like params, but into the §17.10
+   * `NodeInstance.credentials` map (slot type -> stored credential id). */
+  const onCredentialChange = useCallback(
+    (type: string, credentialId: string) => {
+      if (!selectedId) return;
+      setNodes((current) =>
+        current.map((node) =>
+          node.id === selectedId
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  instance: {
+                    ...node.data.instance,
+                    credentials: { ...node.data.instance.credentials, [type]: credentialId },
+                  },
+                },
+              }
+            : node,
+        ),
+      );
+    },
+    [selectedId, setNodes],
+  );
+
   return (
     <div
       className={
@@ -320,6 +345,7 @@ function FlowCanvasInner({
           manifest={selected?.data.manifest ?? null}
           upstreamNames={upstreamNames}
           onChange={onParamChange}
+          onCredentialChange={onCredentialChange}
           onRunFrom={onRunFrom && selectedId ? () => onRunFrom(selectedId) : undefined}
           runFromDisabled={runPending}
         />

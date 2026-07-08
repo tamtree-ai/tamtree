@@ -21,9 +21,12 @@ and replace the OSS `NullAuthProvider` / `DefaultWorkspaceResolver`
 registrations at boot (last registration wins).
 """
 
+import hashlib
+import hmac
 import logging
 import secrets
 import time
+import uuid
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Annotated, Any
@@ -47,7 +50,10 @@ __all__ = [
     "LoginThrottle",
     "SessionAuthProvider",
     "SessionWorkspaceResolver",
+    "api_key_context",
     "auth_router",
+    "generate_api_key",
+    "hash_api_key",
     "require_workspace",
     "resolve_jwt_secret",
     "session_context",
@@ -72,6 +78,79 @@ _HASHER = PasswordHasher(
 _DUMMY_HASH = _HASHER.hash(secrets.token_urlsafe(16))
 
 _INVALID_CREDENTIALS = (401, "unauthorized", "Invalid email or password")
+
+
+# -- API-key auth (SEC-A5) ----------------------------------------------------
+
+# The `/v1` header surface authenticates with `Authorization: Bearer <token>`
+# where the token is `ttk_<workspace_id>_<secret>`. Carrying the workspace in
+# the token lets the `api_keys` lookup run under that workspace's RLS scope —
+# a key can therefore only ever match a row of its own workspace.
+API_KEY_SCHEME = "ttk"
+API_KEY_PREFIX_LEN = 8
+
+
+def hash_api_key(token: str) -> bytes:
+    """SEC-A5 digest: SHA-256 of the presented token, compared against the
+    stored `api_keys.key_hash` with `hmac.compare_digest`."""
+    return hashlib.sha256(token.encode()).digest()
+
+
+def generate_api_key(workspace_id: str) -> tuple[str, str, bytes]:
+    """Mint a key bound to one workspace. Returns the plaintext token (shown
+    exactly once at creation), its indexed `prefix`, and the `key_hash` to
+    persist."""
+    secret = secrets.token_urlsafe(32)
+    token = f"{API_KEY_SCHEME}_{workspace_id}_{secret}"
+    return token, secret[:API_KEY_PREFIX_LEN], hash_api_key(token)
+
+
+def _split_api_key(token: str) -> tuple[str, str] | None:
+    parts = token.split("_", 2)
+    if len(parts) != 3 or parts[0] != API_KEY_SCHEME:
+        return None
+    workspace_id, secret = parts[1], parts[2]
+    if len(secret) < API_KEY_PREFIX_LEN:
+        return None
+    try:
+        uuid.UUID(workspace_id)  # guard the RLS `::uuid` cast below
+    except ValueError:
+        return None
+    return workspace_id, secret
+
+
+async def api_key_context(engine: AsyncEngine, token: str) -> WorkspaceContext | None:
+    """SEC-A5 verification for `/v1`: resolve the workspace from the token,
+    look up live keys by `prefix` under that workspace's RLS scope, and match
+    on a timing-safe digest comparison. Returns `None` for any malformed,
+    unknown, or revoked key."""
+    parsed = _split_api_key(token)
+    if parsed is None:
+        return None
+    workspace_id, secret = parsed
+    expected = hash_api_key(token)
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT key_hash, scopes FROM api_keys"
+                    " WHERE prefix = :prefix AND revoked_at IS NULL"
+                ),
+                {"prefix": secret[:API_KEY_PREFIX_LEN]},
+            )
+        ).all()
+    for row in rows:
+        if hmac.compare_digest(bytes(row.key_hash), expected):
+            return WorkspaceContext(
+                workspace_id=workspace_id,
+                principal=f"api_key:{secret[:API_KEY_PREFIX_LEN]}",
+                role=None,
+                scopes=list(row.scopes),
+            )
+    return None
 
 
 def _validate_password(password: str) -> None:

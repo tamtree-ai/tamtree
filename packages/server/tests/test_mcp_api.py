@@ -1,7 +1,8 @@
-"""P5.5 MCP studio API + idempotency store tests."""
+"""P5.5 MCP studio API + idempotency store tests + `/v1/mcp` auth (SEC-A5)."""
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -14,10 +15,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.ids import uuid7
 from tamtree_server.app import create_app
-from tamtree_server.auth import AuthDeps
+from tamtree_server.auth import AuthDeps, generate_api_key
 from tamtree_server.credentials import configure as configure_credentials
 from tamtree_server.crypto import EnvelopeCrypto
 from tamtree_server.idempotency import PostgresIdempotencyStore
+from tamtree_server.mcp_server import mcp_lifespan
 from tamtree_server.v1 import V1Deps
 
 CSRF = {"X-Tamtree-Client": "studio"}
@@ -147,3 +149,170 @@ async def test_postgres_idempotency_store(app_engine: AsyncEngine) -> None:
     assert await store.get("missing") is None
     await store.put("run1:t1", {"status": "sent"}, 3600)
     assert await store.get("run1:t1") == {"status": "sent"}
+
+
+# -- /v1/mcp API-key auth + tenant scoping (SEC-A5) ---------------------------
+
+_MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+_MCP_INIT = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+        "protocolVersion": "2025-06-18",
+        "capabilities": {},
+        "clientInfo": {"name": "test", "version": "1"},
+    },
+}
+
+
+async def _seed_workspace(engine: AsyncEngine) -> str:
+    workspace_id = str(uuid.uuid4())
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, 'mcp', :slug)"),
+            {"id": workspace_id, "slug": f"mcp-{uuid.uuid4().hex[:10]}"},
+        )
+    return workspace_id
+
+
+async def _seed_published_pipeline(engine: AsyncEngine, workspace_id: str, name: str) -> str:
+    flow_id, version_id = str(uuid7()), str(uuid7())
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO flows (id, workspace_id, name, flow_type)"
+                " VALUES (:id, :ws, :name, 'pipeline')"
+            ),
+            {"id": flow_id, "ws": workspace_id, "name": name},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO flow_versions (id, workspace_id, flow_id, version, definition)"
+                " VALUES (:id, :ws, :fid, 1, '{}'::jsonb)"
+            ),
+            {"id": version_id, "ws": workspace_id, "fid": flow_id},
+        )
+        await conn.execute(
+            text("UPDATE flows SET active_version_id = :vid WHERE id = :fid"),
+            {"vid": version_id, "fid": flow_id},
+        )
+    return flow_id
+
+
+async def _issue_api_key(engine: AsyncEngine, workspace_id: str) -> str:
+    token, prefix, key_hash = generate_api_key(workspace_id)
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO api_keys (workspace_id, name, key_hash, prefix)"
+                " VALUES (:ws, 'mcp', :hash, :prefix)"
+            ),
+            {"ws": workspace_id, "hash": key_hash, "prefix": prefix},
+        )
+    return token
+
+
+def _sse_payloads(body: str) -> list[dict[str, Any]]:
+    return [json.loads(line[6:]) for line in body.splitlines() if line.startswith("data: ")]
+
+
+async def _post_mcp(app: FastAPI, token: str | None, message: dict[str, Any]) -> httpx.Response:
+    """Send one JSON-RPC message to `/v1/mcp` (auth is checked before the MCP
+    handshake, so a rejected key never reaches `initialize`)."""
+    headers = dict(_MCP_HEADERS)
+    if token is not None:
+        headers["Authorization"] = f"Bearer {token}"
+    transport = httpx.ASGITransport(app=app)
+    async with (
+        mcp_lifespan(app),
+        httpx.AsyncClient(transport=transport, base_url=PUBLIC_URL) as http,
+    ):
+        return await http.post("/v1/mcp", headers=headers, json=message)
+
+
+async def _mcp_op(app: FastAPI, token: str, message: dict[str, Any]) -> dict[str, Any]:
+    """Initialize a stateless session then run one op, returning its result."""
+    headers = dict(_MCP_HEADERS, Authorization=f"Bearer {token}")
+    transport = httpx.ASGITransport(app=app)
+    async with (
+        mcp_lifespan(app),
+        httpx.AsyncClient(transport=transport, base_url=PUBLIC_URL) as http,
+    ):
+        await http.post("/v1/mcp", headers=headers, json=_MCP_INIT)
+        response = await http.post("/v1/mcp", headers=headers, json=message)
+    payloads = _sse_payloads(response.text)
+    assert payloads, response.text
+    return dict(payloads[-1]["result"])
+
+
+@pytest.mark.asyncio
+async def test_mcp_rejects_missing_and_invalid_key(tools_app: FastAPI) -> None:
+    no_key = await _post_mcp(tools_app, None, _MCP_INIT)
+    assert no_key.status_code == 401
+    bad_key = await _post_mcp(tools_app, "ttk_not-a-uuid_deadbeefsecret", _MCP_INIT)
+    assert bad_key.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_mcp_lists_only_own_workspace_flows(
+    tools_app: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    ws_a = await _seed_workspace(admin_engine)
+    ws_b = await _seed_workspace(admin_engine)
+    await _seed_published_pipeline(admin_engine, ws_a, "alpha")
+    await _seed_published_pipeline(admin_engine, ws_b, "beta")
+    token_a = await _issue_api_key(admin_engine, ws_a)
+
+    result = await _mcp_op(tools_app, token_a, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    names = [tool["name"] for tool in result["tools"]]
+    assert any("alpha" in name for name in names), names
+    assert not any("beta" in name for name in names), names
+
+
+@pytest.mark.asyncio
+async def test_mcp_cannot_execute_other_workspace_flow(
+    tools_app: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    ws_a = await _seed_workspace(admin_engine)
+    ws_b = await _seed_workspace(admin_engine)
+    await _seed_published_pipeline(admin_engine, ws_a, "alpha")
+    flow_b = await _seed_published_pipeline(admin_engine, ws_b, "beta")
+    token_a = await _issue_api_key(admin_engine, ws_a)
+
+    # Workspace A holds a key; it names workspace B's flow tool directly.
+    tool_b = f"flow_beta_{flow_b[:8]}"
+    result = await _mcp_op(
+        tools_app,
+        token_a,
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": tool_b, "arguments": {"input": {}}},
+        },
+    )
+    text_out = json.dumps(result)
+    assert "unknown tool" in text_out, text_out
+
+
+@pytest.mark.asyncio
+async def test_mcp_revoked_key_rejected(tools_app: FastAPI, admin_engine: AsyncEngine) -> None:
+    workspace_id = await _seed_workspace(admin_engine)
+    token, prefix, key_hash = generate_api_key(workspace_id)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO api_keys (workspace_id, name, key_hash, prefix, revoked_at)"
+                " VALUES (:ws, 'revoked', :hash, :prefix, now())"
+            ),
+            {"ws": workspace_id, "hash": key_hash, "prefix": prefix},
+        )
+    response = await _post_mcp(tools_app, token, _MCP_INIT)
+    assert response.status_code == 401

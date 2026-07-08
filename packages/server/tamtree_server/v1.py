@@ -62,9 +62,14 @@ __all__ = ["ApiError", "V1Deps", "router"]
 
 router = APIRouter(prefix="/v1")
 if _mcp_http_endpoint is not None:
+    # `mcp_http_endpoint` is a callable *instance*, so `Route` treats it as a
+    # raw ASGI app (`Route` wraps only functions/methods as `func(request)`
+    # handlers) and the `mcp` StreamableHTTP manager gets the untouched
+    # `(scope, receive, send)`. The full `/v1/mcp` path is spelled out because
+    # a manually inserted route bypasses the router's `/v1` prefix.
     router.routes.insert(
         0,
-        Route("/mcp", endpoint=_mcp_http_endpoint, methods=["GET", "POST", "DELETE"]),
+        Route("/v1/mcp", endpoint=_mcp_http_endpoint, methods=["GET", "POST", "DELETE"]),
     )
 
 DEFAULT_PAGE_LIMIT = 50

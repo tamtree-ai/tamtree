@@ -22,7 +22,7 @@ from tamtree_sdk.events import (
     TokenEvent,
 )
 from tamtree_sdk.extensions import CredentialProvider
-from tamtree_sdk.http_client import SafeHttpClient
+from tamtree_sdk.http_client import SafeHttpClient, check_egress_host
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.pricing import step_cost_usd
 from temporalio import activity
@@ -833,6 +833,14 @@ class _NodeExecutionContext:
                 egress_allowlist=self._egress_allowlist,
             )
         return cast(httpx.AsyncClient, self._http)
+
+    async def validate_egress(self, host: str, port: int = 0) -> None:
+        await check_egress_host(
+            host,
+            port or 443,
+            block_private=self._egress_block_private,
+            egress_allowlist=self._egress_allowlist,
+        )
 
     async def aclose(self) -> None:
         if self._http is not None:

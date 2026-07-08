@@ -1,13 +1,17 @@
 """P5.6 launch connector contract tests."""
 
 import httpx
+import pytest
 from tamtree_nodes.connectors.launch import (
     GitHubCreateIssueNode,
     GoogleSheetsAppendNode,
     NotionCreatePageNode,
+    PostgresQueryNode,
+    S3PutObjectNode,
     SlackPostMessageNode,
     TelegramSendMessageNode,
 )
+from tamtree_sdk.http_client import EgressPolicyError
 from tamtree_sdk.testing import NodeTestKit
 
 
@@ -71,3 +75,46 @@ async def test_google_sheets_append() -> None:
     )
     outputs = await kit.run()
     assert outputs["main"][0].json_["body"]["updates"]["updatedRows"] == 1
+
+
+# -- egress policy for non-HTTP connectors (SEC-C1/C2) --------------------
+
+
+async def test_postgres_query_rejects_internal_host() -> None:
+    kit = (
+        NodeTestKit(PostgresQueryNode())
+        .params(query="SELECT 1")
+        .credentials(
+            {
+                "postgres": {
+                    "host": "169.254.169.254",
+                    "port": "5432",
+                    "database": "db",
+                    "username": "u",
+                    "password": "p",
+                }
+            }
+        )
+        .egress(block_private=True)
+    )
+    with pytest.raises(EgressPolicyError, match="blocked"):
+        await kit.run()
+
+
+async def test_s3_put_object_rejects_internal_endpoint() -> None:
+    kit = (
+        NodeTestKit(S3PutObjectNode())
+        .params(bucket="b", key="k", body="x")
+        .credentials(
+            {
+                "aws_s3": {
+                    "access_key_id": "a",
+                    "secret_access_key": "s",
+                    "endpoint_url": "http://169.254.169.254:9000",
+                }
+            }
+        )
+        .egress(block_private=True)
+    )
+    with pytest.raises(EgressPolicyError, match="blocked"):
+        await kit.run()

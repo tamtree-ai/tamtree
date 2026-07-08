@@ -6,6 +6,7 @@ import asyncio
 import base64
 from email.message import EmailMessage
 from typing import Any, ClassVar
+from urllib.parse import urlparse
 
 import boto3  # type: ignore[import-untyped]
 import psycopg
@@ -259,6 +260,13 @@ class S3PutObjectNode(ProgrammaticNode):
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         cred = await ctx.credential("aws_s3")
+        # A custom endpoint (MinIO, a proxy, an SSRF pivot) bypasses ctx.http(),
+        # so validate it under the same egress policy before connecting. AWS's
+        # own regional endpoints (no endpoint_url) are trusted and skipped.
+        endpoint_url = cred.get("endpoint_url") or None
+        if endpoint_url:
+            parsed = urlparse(endpoint_url)
+            await ctx.validate_egress(parsed.hostname or "", parsed.port or 443)
         outputs: list[Item] = []
         for item in ctx.input_items() or [Item()]:
             bucket = ctx.param("bucket", item=item)
@@ -275,6 +283,7 @@ class S3PutObjectNode(ProgrammaticNode):
                     aws_access_key_id=cred.get("access_key_id"),
                     aws_secret_access_key=cred.get("secret_access_key"),
                     region_name=cred.get("region") or "us-east-1",
+                    endpoint_url=endpoint_url,
                 )
                 client.put_object(
                     Bucket=bucket_name,
@@ -302,6 +311,11 @@ class PostgresQueryNode(ProgrammaticNode):
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         cred = await ctx.credential("postgres")
+        # psycopg connects directly (never ctx.http()), so the host would
+        # otherwise skip the SSRF layer — validate it under the same policy
+        # before connecting so an internal/metadata host is refused.
+        port = cred.get("port") or 5432
+        await ctx.validate_egress(str(cred.get("host") or ""), int(port))
         outputs: list[Item] = []
         for item in ctx.input_items() or [Item()]:
             query = str(ctx.param("query", item=item))

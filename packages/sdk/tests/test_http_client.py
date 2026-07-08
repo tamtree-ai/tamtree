@@ -4,7 +4,7 @@ import ipaddress
 
 import httpx
 import pytest
-from tamtree_sdk.http_client import EgressPolicyError, SafeHttpClient
+from tamtree_sdk.http_client import EgressPolicyError, SafeHttpClient, check_egress_host
 
 
 @pytest.mark.asyncio
@@ -66,6 +66,42 @@ async def test_egress_allowlist_allows_subdomain() -> None:
     client = SafeHttpClient(block_private=False, egress_allowlist=["api.example.com"])
     with pytest.raises(OSError):
         await client.request("GET", "http://v1.api.example.com:1/")
+
+
+@pytest.mark.asyncio
+async def test_check_egress_host_rejects_private() -> None:
+    with pytest.raises(EgressPolicyError, match="blocked"):
+        await check_egress_host("127.0.0.1", 5432, block_private=True)
+
+
+@pytest.mark.asyncio
+async def test_check_egress_host_allows_public() -> None:
+    await check_egress_host("8.8.8.8", 443, block_private=True)  # no raise
+
+
+@pytest.mark.asyncio
+async def test_check_egress_host_override_honored() -> None:
+    await check_egress_host("127.0.0.1", 5432, block_private=False)  # no raise
+
+
+@pytest.mark.asyncio
+async def test_check_egress_host_enforces_allowlist() -> None:
+    with pytest.raises(EgressPolicyError, match="allowlist"):
+        await check_egress_host(
+            "evil.example", block_private=False, egress_allowlist=["api.example.com"]
+        )
+
+
+@pytest.mark.asyncio
+async def test_check_egress_host_rejects_metadata_literal() -> None:
+    with pytest.raises(EgressPolicyError, match="blocked"):
+        await check_egress_host("169.254.169.254", 80, block_private=True)
+
+
+@pytest.mark.asyncio
+async def test_check_egress_host_rejects_empty() -> None:
+    with pytest.raises(EgressPolicyError, match="empty"):
+        await check_egress_host("", 443, block_private=True)
 
 
 def test_ip_blocked_covers_cgnat_and_ula() -> None:

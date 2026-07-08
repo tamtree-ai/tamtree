@@ -22,6 +22,8 @@ class FakeExecutionContext:
         params: dict[str, Any] | None = None,
         credentials: dict[str, dict[str, str]] | None = None,
         model_profiles: dict[str, dict[str, Any]] | None = None,
+        egress_block_private: bool = False,
+        egress_allowlist: list[str] | None = None,
     ) -> None:
         self.run_id = run_id
         self.node_id = node_id
@@ -35,6 +37,8 @@ class FakeExecutionContext:
         self._model_profiles = model_profiles or {}
         self._binaries: dict[str, bytes] = {}
         self._http: httpx.AsyncClient | None = None
+        self._egress_block_private = egress_block_private
+        self._egress_allowlist = list(egress_allowlist or [])
 
     def input_items(self, port: str = "main") -> list[Item]:
         return list(self._inputs.get(port, []))
@@ -49,6 +53,16 @@ class FakeExecutionContext:
         if self._http is None:
             self._http = httpx.AsyncClient()
         return self._http
+
+    async def validate_egress(self, host: str, port: int = 0) -> None:
+        from tamtree_sdk.http_client import check_egress_host
+
+        await check_egress_host(
+            host,
+            port or 443,
+            block_private=self._egress_block_private,
+            egress_allowlist=self._egress_allowlist,
+        )
 
     async def put_binary(
         self, data: bytes, mime_type: str, file_name: str | None = None

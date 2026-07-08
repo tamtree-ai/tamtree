@@ -16,7 +16,12 @@ from urllib.parse import urlparse, urlunparse
 
 import httpx
 
-__all__ = ["EgressPolicyError", "ResponseTooLargeError", "SafeHttpClient"]
+__all__ = [
+    "EgressPolicyError",
+    "ResponseTooLargeError",
+    "SafeHttpClient",
+    "check_egress_host",
+]
 
 _DEFAULT_TIMEOUT = 30.0
 _DEFAULT_MAX_BYTES = 25 * 1024 * 1024
@@ -73,6 +78,29 @@ def _check_resolved(
         if _ip_blocked(addr, block_private=block_private):
             raise EgressPolicyError(f"egress to {host!r} ({ip_str}) is blocked")
     return addresses[0][1]
+
+
+async def check_egress_host(
+    host: str,
+    port: int = 443,
+    *,
+    block_private: bool = True,
+    egress_allowlist: list[str] | None = None,
+) -> None:
+    """Apply the SEC-C1/C2 egress policy to a bare hostname (SSRF guard for
+    non-HTTP connectors like S3 and Postgres, which never touch ``ctx.http()``).
+
+    Resolves ``host`` and rejects private/loopback/link-local/metadata ranges
+    unless ``block_private`` is False, and enforces ``egress_allowlist`` — the
+    same checks ``SafeHttpClient`` runs on a URL, so there is one egress policy.
+    Raises ``EgressPolicyError`` when the host is disallowed.
+    """
+    if not host:
+        raise EgressPolicyError("host must not be empty")
+    if not _host_allowed(host, list(egress_allowlist or [])):
+        raise EgressPolicyError(f"host {host!r} is not on the egress allowlist")
+    addresses = await _resolve_host(host, port)
+    _check_resolved(host, addresses, block_private=block_private)
 
 
 async def _read_bounded(response: httpx.Response, max_bytes: int) -> bytes:

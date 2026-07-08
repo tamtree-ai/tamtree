@@ -175,6 +175,8 @@ class NodeTestKit:
         self._inputs: dict[str, list[Item]] = {"main": []}
         self._params: dict[str, Any] = {}
         self._credentials: dict[str, dict[str, str]] = {}
+        self._egress_block_private = False
+        self._egress_allowlist: list[str] = []
         self._responses: list[httpx.Response] = []
         self._cassette_path: Path | None = None
         self._expected_cassette: Cassette | None = None
@@ -204,6 +206,13 @@ class NodeTestKit:
         self._credentials = dict(credentials)
         return self
 
+    def egress(self, *, block_private: bool = False, allowlist: list[str] | None = None) -> Self:
+        """Configure the SEC-C1/C2 egress policy `ctx.validate_egress` enforces
+        (for non-HTTP connectors like S3/Postgres)."""
+        self._egress_block_private = block_private
+        self._egress_allowlist = list(allowlist or [])
+        return self
+
     def responses(self, responses: list[httpx.Response]) -> Self:
         self._responses = list(responses)
         self._recording = RecordingTransport(self._responses)
@@ -215,6 +224,8 @@ class NodeTestKit:
             inputs=self._inputs,
             params=self._params,
             credentials=self._credentials,
+            egress_block_private=self._egress_block_private,
+            egress_allowlist=self._egress_allowlist,
         )
 
     async def run(self) -> dict[str, list[Item]]:

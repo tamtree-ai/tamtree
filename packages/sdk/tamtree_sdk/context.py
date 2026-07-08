@@ -32,6 +32,12 @@ class ExecutionContext(Protocol):
 
     def http(self) -> httpx.AsyncClient: ...  # SafeHttpClient in production (SEC-C1/C2)
 
+    async def validate_egress(self, host: str, port: int = 0) -> None: ...
+
+    # SEC-C1/C2 egress check for non-HTTP connectors (S3, Postgres): resolves
+    # `host` and rejects private/loopback/metadata ranges under the same policy
+    # `http()` applies to URLs. Raises EgressPolicyError when disallowed.
+
     async def put_binary(
         self, data: bytes, mime_type: str, file_name: str | None = None
     ) -> BinaryRef: ...

@@ -208,7 +208,10 @@ export function KnowledgePage() {
           </ul>
 
           {selected ? (
+            // Keyed by id so switching KBs remounts — otherwise the settings /
+            // doc form keep the previous KB's state (and Save would write it).
             <KnowledgeBaseDetail
+              key={selected.id}
               kb={selected}
               onDeleted={() => removeKb.mutate(selected.id)}
               deleting={removeKb.isPending}
@@ -468,11 +471,16 @@ function RetrievalSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => 
             id={`ret-min-${kb.id}`}
             type="number"
             min={0}
-            step={0.05}
+            step={0.01}
             placeholder="none"
             value={minScore}
             onChange={(event) => setMinScore(event.target.value)}
           />
+          <p className="text-[11px] text-ink-3">
+            {mode === 'hybrid'
+              ? 'Blends ranks — scores are tiny (~0–0.03). Leave blank unless you know the scale.'
+              : 'Drops results scoring below this. Leave blank for no floor.'}
+          </p>
         </div>
       </div>
       {filterKeys.length > 0 && (

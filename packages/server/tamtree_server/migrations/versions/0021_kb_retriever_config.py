@@ -33,7 +33,12 @@ def upgrade() -> None:
         " CONSTRAINT knowledge_bases_retriever_top_k_check"
         " CHECK (retriever_top_k BETWEEN 1 AND 50)"
     )
-    op.execute("ALTER TABLE knowledge_bases ADD COLUMN retriever_min_score double precision")
+    op.execute(
+        "ALTER TABLE knowledge_bases"
+        " ADD COLUMN retriever_min_score double precision"
+        " CONSTRAINT knowledge_bases_retriever_min_score_check"
+        " CHECK (retriever_min_score IS NULL OR retriever_min_score >= 0)"
+    )
     op.execute(
         "ALTER TABLE knowledge_bases"
         " ADD COLUMN retriever_filters jsonb NOT NULL DEFAULT '{}'::jsonb"

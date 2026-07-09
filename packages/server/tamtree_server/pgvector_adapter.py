@@ -271,11 +271,11 @@ class PgVectorAdapter(VectorStoreAdapterBase):
                     text(
                         "WITH dense AS ("
                         "  SELECT id, row_number() OVER ("
-                        f"    ORDER BY {dense_expr}) AS rnk"
+                        f"    ORDER BY {dense_expr}, id) AS rnk"
                         "  FROM kb_chunks"
                         "  WHERE kb_id = :kb AND workspace_id = :ws AND embedding IS NOT NULL"
                         f"{dense_predicate}{dense_filter}"
-                        f"  ORDER BY {dense_expr} LIMIT :cand"
+                        f"  ORDER BY {dense_expr}, id LIMIT :cand"
                         "), kw AS ("
                         "  SELECT c.id, row_number() OVER ("
                         "    ORDER BY ts_rank_cd(c.text_search, q) DESC, c.id) AS rnk"

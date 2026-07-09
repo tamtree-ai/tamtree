@@ -87,8 +87,7 @@ class KnowledgeSearchRuntime:
             return self._fail(f"knowledge base {kb_id!r} not found", start)
         mode = requested_mode or str(row.retriever_mode)
         # Per-call k falls back to the KB default, then clamps to [1, 50].
-        requested_k = input.get("k")
-        k = min(max(int(requested_k) if requested_k else int(row.retriever_top_k), _MIN_K), _MAX_K)
+        k = _as_k(input.get("k"), row.retriever_top_k)
         # Per-call filters merge over the KB defaults (call keys win).
         filters = {**_as_filters(row.retriever_filters), **_as_filters(input.get("filters"))}
         threshold = _as_threshold(input.get("threshold"), row.retriever_min_score)
@@ -159,6 +158,19 @@ class KnowledgeSearchRuntime:
 
     def _fail(self, message: str, start: float) -> ToolResult:
         return ToolResult(ok=False, output=None, error=message, duration_ms=_elapsed_ms(start))
+
+
+def _as_k(call_value: object, kb_default: object) -> int:
+    """The effective result count: the per-call `k` if numeric, else the KB's
+    `retriever_top_k`, clamped to [1, 50]. A non-numeric `k` (a bad tool arg)
+    falls back to the default rather than raising."""
+    for candidate in (call_value, kb_default):
+        if isinstance(candidate, (int, float, str)):
+            try:
+                return min(max(int(candidate), _MIN_K), _MAX_K)
+            except (TypeError, ValueError):
+                continue
+    return _MIN_K
 
 
 def _as_filters(value: object) -> dict[str, Any]:

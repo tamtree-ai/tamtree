@@ -16,7 +16,7 @@ from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -74,20 +74,12 @@ async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]
         yield conn
 
 
-# Retriever-filter values are metadata equality matches; only JSON scalars make
-# sense as a `metadata @> {...}` containment key (P6.7). Reject anything else at
-# the edge so a bad filter is a clean 422, never a downstream SQL/Qdrant error.
-_FilterScalar = str | int | float | bool
-
-
-def _validate_filters(value: dict[str, object] | None) -> dict[str, object]:
-    if value is None:
-        return {}
-    for key, item in value.items():
-        # bool is a subclass of int — allowed; lists/dicts/None are not.
-        if not isinstance(item, (str, int, float, bool)):
-            raise ValueError(f"retriever_filters[{key!r}] must be a string, number, or boolean")
-    return value
+# Retriever-filter values are metadata equality matches. Only string / integer /
+# boolean scalars are allowed (P6.7): the typed field rejects anything else as a
+# clean 422, and these are exactly the types both the pgvector jsonb `@>` filter
+# and the Qdrant `MatchValue` accept — floats are excluded because Qdrant's
+# MatchValue rejects them and float equality on metadata is fragile anyway.
+_FilterScalar = str | int | bool
 
 
 class KbCreate(BaseModel):
@@ -102,11 +94,6 @@ class KbCreate(BaseModel):
     retriever_filters: dict[str, _FilterScalar] = Field(default_factory=dict)
     vector_store: str = "pgvector"
 
-    @field_validator("retriever_filters")
-    @classmethod
-    def _check_filters(cls, value: dict[str, object]) -> dict[str, object]:
-        return _validate_filters(value)
-
 
 class KbUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
@@ -119,11 +106,6 @@ class KbUpdate(BaseModel):
     retriever_min_score: float | None = Field(default=None, ge=0)
     retriever_filters: dict[str, _FilterScalar] | None = None
     vector_store: str | None = None
-
-    @field_validator("retriever_filters")
-    @classmethod
-    def _check_filters(cls, value: dict[str, object] | None) -> dict[str, object] | None:
-        return None if value is None else _validate_filters(value)
 
 
 class KbOut(BaseModel):
@@ -253,6 +235,11 @@ async def get_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
 @knowledge_router.patch("/{kb_id}")
 async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
     fields = body.model_dump(exclude_none=True)
+    # retriever_min_score is the one genuinely-nullable field: an explicit `null`
+    # clears the floor. `exclude_none` drops it, so restore it when the client
+    # actually sent it (distinguished from "field omitted" via model_fields_set).
+    if "retriever_min_score" in body.model_fields_set and body.retriever_min_score is None:
+        fields["retriever_min_score"] = None
     if "vector_store" in fields:
         _validate_store(deps, fields["vector_store"])
     async with _tx(deps, ctx.workspace_id) as conn:

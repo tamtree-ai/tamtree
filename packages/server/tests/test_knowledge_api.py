@@ -204,6 +204,16 @@ async def test_retriever_config_defaults_roundtrip_and_validation(api: httpx.Asy
     assert patched.json()["retriever_filters"] == {"lang": "fr"}
     assert patched.json()["retriever_min_score"] == 0.25  # untouched
 
+    # An explicit null clears the score floor back to no-floor.
+    cleared = await api.patch(
+        f"/api/knowledge-bases/{kb['id']}",
+        json={"retriever_min_score": None},
+        headers=CSRF,
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["retriever_min_score"] is None
+    assert cleared.json()["retriever_top_k"] == 3  # untouched
+
     # Out-of-range top-k and a non-scalar filter value are clean 422s.
     bad_k = await api.post(
         "/api/knowledge-bases",

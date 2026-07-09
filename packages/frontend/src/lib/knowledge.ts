@@ -6,6 +6,16 @@
 
 import { api } from './api';
 
+/** The three retrieval strategies a KB / search call can use (§17.5). */
+export const RETRIEVER_MODES = ['hybrid', 'dense', 'keyword'] as const;
+export type RetrieverMode = (typeof RETRIEVER_MODES)[number];
+
+export const RETRIEVER_MODE_LABEL: Record<RetrieverMode, string> = {
+  hybrid: 'Hybrid (meaning + keywords)',
+  dense: 'Meaning (semantic)',
+  keyword: 'Keywords only',
+};
+
 export interface KnowledgeBase {
   id: string;
   name: string;
@@ -15,6 +25,9 @@ export interface KnowledgeBase {
   chunk_target_tokens: number;
   chunk_overlap_pct: number;
   retriever_mode: string;
+  retriever_top_k: number;
+  retriever_min_score: number | null;
+  retriever_filters: Record<string, string | number | boolean>;
   vector_store: string;
   document_count: number;
   chunk_count: number;
@@ -28,6 +41,14 @@ export interface KnowledgeBaseCreate {
   embed_profile?: string;
   retriever_mode?: string;
   vector_store?: string;
+}
+
+/** Editable retrieval settings (P6.7). Omitted fields are left unchanged. */
+export interface KnowledgeBaseUpdate {
+  retriever_mode?: string;
+  retriever_top_k?: number;
+  retriever_min_score?: number | null;
+  retriever_filters?: Record<string, string | number | boolean>;
 }
 
 export interface VectorStoreOption {
@@ -65,6 +86,9 @@ export const listVectorStores = () =>
 
 export const createKnowledgeBase = (body: KnowledgeBaseCreate) =>
   api<KnowledgeBase>('/api/knowledge-bases', { method: 'POST', body });
+
+export const updateKnowledgeBase = (id: string, body: KnowledgeBaseUpdate) =>
+  api<KnowledgeBase>(`/api/knowledge-bases/${id}`, { method: 'PATCH', body });
 
 export const deleteKnowledgeBase = (id: string) =>
   api<void>(`/api/knowledge-bases/${id}`, { method: 'DELETE' });

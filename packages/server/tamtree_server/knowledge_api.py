@@ -8,6 +8,7 @@ tool live alongside the `KbIngestWorkflow`.
 
 import base64
 import binascii
+import json
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -15,7 +16,7 @@ from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -73,6 +74,22 @@ async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]
         yield conn
 
 
+# Retriever-filter values are metadata equality matches; only JSON scalars make
+# sense as a `metadata @> {...}` containment key (P6.7). Reject anything else at
+# the edge so a bad filter is a clean 422, never a downstream SQL/Qdrant error.
+_FilterScalar = str | int | float | bool
+
+
+def _validate_filters(value: dict[str, object] | None) -> dict[str, object]:
+    if value is None:
+        return {}
+    for key, item in value.items():
+        # bool is a subclass of int — allowed; lists/dicts/None are not.
+        if not isinstance(item, (str, int, float, bool)):
+            raise ValueError(f"retriever_filters[{key!r}] must be a string, number, or boolean")
+    return value
+
+
 class KbCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     description: str = ""
@@ -80,7 +97,15 @@ class KbCreate(BaseModel):
     chunk_target_tokens: int = Field(default=800, ge=64, le=4000)
     chunk_overlap_pct: int = Field(default=15, ge=0, le=50)
     retriever_mode: str = Field(default="hybrid", pattern="^(hybrid|dense|keyword)$")
+    retriever_top_k: int = Field(default=5, ge=1, le=50)
+    retriever_min_score: float | None = Field(default=None, ge=0)
+    retriever_filters: dict[str, _FilterScalar] = Field(default_factory=dict)
     vector_store: str = "pgvector"
+
+    @field_validator("retriever_filters")
+    @classmethod
+    def _check_filters(cls, value: dict[str, object]) -> dict[str, object]:
+        return _validate_filters(value)
 
 
 class KbUpdate(BaseModel):
@@ -90,7 +115,15 @@ class KbUpdate(BaseModel):
     chunk_target_tokens: int | None = Field(default=None, ge=64, le=4000)
     chunk_overlap_pct: int | None = Field(default=None, ge=0, le=50)
     retriever_mode: str | None = Field(default=None, pattern="^(hybrid|dense|keyword)$")
+    retriever_top_k: int | None = Field(default=None, ge=1, le=50)
+    retriever_min_score: float | None = Field(default=None, ge=0)
+    retriever_filters: dict[str, _FilterScalar] | None = None
     vector_store: str | None = None
+
+    @field_validator("retriever_filters")
+    @classmethod
+    def _check_filters(cls, value: dict[str, object] | None) -> dict[str, object] | None:
+        return None if value is None else _validate_filters(value)
 
 
 class KbOut(BaseModel):
@@ -102,6 +135,9 @@ class KbOut(BaseModel):
     chunk_target_tokens: int
     chunk_overlap_pct: int
     retriever_mode: str
+    retriever_top_k: int
+    retriever_min_score: float | None
+    retriever_filters: dict[str, object]
     vector_store: str
     document_count: int
     chunk_count: int
@@ -115,12 +151,20 @@ class KbPage(BaseModel):
 
 _SELECT = (
     "SELECT k.id, k.name, k.description, k.embed_profile, k.embed_dim,"
-    " k.chunk_target_tokens, k.chunk_overlap_pct, k.retriever_mode, k.vector_store,"
+    " k.chunk_target_tokens, k.chunk_overlap_pct, k.retriever_mode,"
+    " k.retriever_top_k, k.retriever_min_score, k.retriever_filters, k.vector_store,"
     " k.created_at, k.updated_at,"
     " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id) AS document_count,"
     " (SELECT count(*) FROM kb_chunks c WHERE c.kb_id = k.id) AS chunk_count"
     " FROM knowledge_bases k"
 )
+
+
+def _as_dict(value: object) -> dict[str, object]:
+    """A jsonb column comes back as a str (asyncpg) or already-parsed dict."""
+    if isinstance(value, str):
+        return dict(json.loads(value))
+    return dict(value) if isinstance(value, dict) else {}
 
 
 def _kb_out(row: object) -> KbOut:
@@ -134,6 +178,11 @@ def _kb_out(row: object) -> KbOut:
         chunk_target_tokens=int(r.chunk_target_tokens),  # type: ignore[attr-defined]
         chunk_overlap_pct=int(r.chunk_overlap_pct),  # type: ignore[attr-defined]
         retriever_mode=str(r.retriever_mode),  # type: ignore[attr-defined]
+        retriever_top_k=int(r.retriever_top_k),  # type: ignore[attr-defined]
+        retriever_min_score=(
+            float(r.retriever_min_score) if r.retriever_min_score is not None else None  # type: ignore[attr-defined]
+        ),
+        retriever_filters=_as_dict(r.retriever_filters),  # type: ignore[attr-defined]
         vector_store=str(r.vector_store),  # type: ignore[attr-defined]
         document_count=int(r.document_count),  # type: ignore[attr-defined]
         chunk_count=int(r.chunk_count),  # type: ignore[attr-defined]
@@ -166,9 +215,12 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                 text(
                     "INSERT INTO knowledge_bases"
                     " (id, workspace_id, name, description, embed_profile,"
-                    " chunk_target_tokens, chunk_overlap_pct, retriever_mode, vector_store)"
+                    " chunk_target_tokens, chunk_overlap_pct, retriever_mode,"
+                    " retriever_top_k, retriever_min_score, retriever_filters, vector_store)"
                     " VALUES (:id, :workspace_id, :name, :description, :embed_profile,"
-                    " :chunk_target_tokens, :chunk_overlap_pct, :retriever_mode, :vector_store)"
+                    " :chunk_target_tokens, :chunk_overlap_pct, :retriever_mode,"
+                    " :retriever_top_k, :retriever_min_score,"
+                    " CAST(:retriever_filters AS jsonb), :vector_store)"
                 ),
                 {
                     "id": kb_id,
@@ -179,6 +231,9 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     "chunk_target_tokens": body.chunk_target_tokens,
                     "chunk_overlap_pct": body.chunk_overlap_pct,
                     "retriever_mode": body.retriever_mode,
+                    "retriever_top_k": body.retriever_top_k,
+                    "retriever_min_score": body.retriever_min_score,
+                    "retriever_filters": json.dumps(body.retriever_filters),
                     "vector_store": body.vector_store,
                 },
             )
@@ -222,7 +277,19 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
             if store_changed:
                 fields["embed_dim"] = 0
                 await _best_effort_purge(deps, ctx.workspace_id, kb_id, str(existing.vector_store))
-            assignments = ", ".join(f"{key} = :{key}" for key in fields)
+            # retriever_filters is jsonb — serialize + cast; every other column
+            # binds directly.
+            if "retriever_filters" in fields:
+                fields["retriever_filters"] = json.dumps(fields["retriever_filters"])
+
+            def _assign(key: str) -> str:
+                return (
+                    "retriever_filters = CAST(:retriever_filters AS jsonb)"
+                    if key == "retriever_filters"
+                    else f"{key} = :{key}"
+                )
+
+            assignments = ", ".join(_assign(key) for key in fields)
             try:
                 await conn.execute(
                     text(

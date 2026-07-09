@@ -1348,11 +1348,50 @@
             "title": "Name",
             "type": "string"
           },
+          "retriever_filters": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "title": "Retriever Filters",
+            "type": "object"
+          },
+          "retriever_min_score": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retriever Min Score"
+          },
           "retriever_mode": {
             "default": "hybrid",
             "pattern": "^(hybrid|dense|keyword)$",
             "title": "Retriever Mode",
             "type": "string"
+          },
+          "retriever_top_k": {
+            "default": 5,
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Retriever Top K",
+            "type": "integer"
           },
           "vector_store": {
             "default": "pgvector",
@@ -1409,9 +1448,29 @@
             "title": "Name",
             "type": "string"
           },
+          "retriever_filters": {
+            "additionalProperties": true,
+            "title": "Retriever Filters",
+            "type": "object"
+          },
+          "retriever_min_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retriever Min Score"
+          },
           "retriever_mode": {
             "title": "Retriever Mode",
             "type": "string"
+          },
+          "retriever_top_k": {
+            "title": "Retriever Top K",
+            "type": "integer"
           },
           "updated_at": {
             "format": "date-time",
@@ -1432,6 +1491,9 @@
           "chunk_target_tokens",
           "chunk_overlap_pct",
           "retriever_mode",
+          "retriever_top_k",
+          "retriever_min_score",
+          "retriever_filters",
           "vector_store",
           "document_count",
           "chunk_count",
@@ -1520,6 +1582,45 @@
             ],
             "title": "Name"
           },
+          "retriever_filters": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retriever Filters"
+          },
+          "retriever_min_score": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retriever Min Score"
+          },
           "retriever_mode": {
             "anyOf": [
               {
@@ -1531,6 +1632,19 @@
               }
             ],
             "title": "Retriever Mode"
+          },
+          "retriever_top_k": {
+            "anyOf": [
+              {
+                "maximum": 50.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retriever Top K"
           },
           "vector_store": {
             "anyOf": [

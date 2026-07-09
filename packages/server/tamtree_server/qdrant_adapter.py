@@ -213,11 +213,20 @@ class QdrantAdapter(VectorStoreAdapterBase):
         k: int,
         filters: dict[str, Any] | None = None,
     ) -> list[ScoredChunk]:
+        from qdrant_client import models as qm
+
         coll = self._collection(workspace_id, kb_id)
         client = self._client
         if not await client.collection_exists(coll):
             return []
-        resp = await client.query_points(coll, query=list(embedding), limit=k, with_payload=True)
+        conditions = _metadata_conditions(filters)
+        resp = await client.query_points(
+            coll,
+            query=list(embedding),
+            limit=k,
+            with_payload=True,
+            query_filter=qm.Filter(must=conditions) if conditions else None,
+        )
         return [
             ScoredChunk(chunk=_chunk_from_payload(p.payload), score=float(p.score))
             for p in resp.points
@@ -241,16 +250,19 @@ class QdrantAdapter(VectorStoreAdapterBase):
         if not tokens:
             return []
         # Filter-grade candidate fetch: any-token presence, unscored. One
-        # MatchText per token OR'd via `should` — a single multi-word MatchText
-        # would AND the tokens and miss chunks matching only some of them.
+        # MatchText per token OR'd via `should`; a single multi-word MatchText
+        # would AND the tokens and miss chunks matching only some of them. The
+        # token-OR is nested as a *required* sub-filter in `must` so it stays
+        # mandatory alongside the P6.7 metadata equality conditions (a top-level
+        # `should` next to `must` would go optional).
+        token_or = qm.Filter(
+            should=[
+                qm.FieldCondition(key="text", match=qm.MatchText(text=token)) for token in tokens
+            ]
+        )
         points, _next = await client.scroll(
             coll,
-            scroll_filter=qm.Filter(
-                should=[
-                    qm.FieldCondition(key="text", match=qm.MatchText(text=token))
-                    for token in tokens
-                ]
-            ),
+            scroll_filter=qm.Filter(must=[token_or, *_metadata_conditions(filters)]),
             limit=max(k * 4, 20),
             with_payload=True,
             with_vectors=False,
@@ -267,6 +279,20 @@ class QdrantAdapter(VectorStoreAdapterBase):
             )
             for p in ranked[:k]
         ]
+
+
+def _metadata_conditions(filters: dict[str, Any] | None) -> list[Any]:
+    """`FieldCondition`s for a metadata equality filter (P6.7). Chunk metadata
+    rides in the `metadata` payload sub-object, so keys address `metadata.<key>`;
+    each entry is an exact `MatchValue`. Empty/None filter = no conditions."""
+    if not filters:
+        return []
+    from qdrant_client import models as qm
+
+    return [
+        qm.FieldCondition(key=f"metadata.{key}", match=qm.MatchValue(value=value))
+        for key, value in filters.items()
+    ]
 
 
 def _token_score(payload: Any, tokens: Sequence[str]) -> int:

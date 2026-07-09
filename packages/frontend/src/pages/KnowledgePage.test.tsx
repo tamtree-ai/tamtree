@@ -15,6 +15,9 @@ const kb = (overrides: Partial<KnowledgeBase>): KnowledgeBase => ({
   chunk_target_tokens: 800,
   chunk_overlap_pct: 15,
   retriever_mode: 'hybrid',
+  retriever_top_k: 5,
+  retriever_min_score: null,
+  retriever_filters: {},
   vector_store: 'pgvector',
   document_count: 1,
   chunk_count: 4,
@@ -118,6 +121,32 @@ describe('KnowledgePage', () => {
     });
     const body = JSON.parse(String((post[1] as RequestInit).body));
     expect(body).toEqual({ source_kind: 'url', url: 'https://example.com/new.md' });
+  });
+
+  it('saves retrieval settings as a PATCH', async () => {
+    const fetchMock = stubApi([kb({})], []);
+    mount();
+    fireEvent.click(await screen.findByText('Handbook'));
+    fireEvent.change(await screen.findByLabelText('Results per search'), {
+      target: { value: '9' },
+    });
+    fireEvent.change(screen.getByLabelText('Relevance floor'), { target: { value: '0.3' } });
+    fireEvent.click(screen.getByText('Save settings'));
+
+    const patch = await vi.waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([u, init]) =>
+          String(u).includes('/knowledge-bases/') && (init as RequestInit)?.method === 'PATCH',
+      );
+      if (!call) throw new Error('no PATCH yet');
+      return call;
+    });
+    const body = JSON.parse(String((patch[1] as RequestInit).body));
+    expect(body).toEqual({
+      retriever_mode: 'hybrid',
+      retriever_top_k: 9,
+      retriever_min_score: 0.3,
+    });
   });
 
   it('offers the available storage options with plain-language names', async () => {

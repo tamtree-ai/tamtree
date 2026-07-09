@@ -166,6 +166,59 @@ async def test_patch_updates_config(api: httpx.AsyncClient) -> None:
     assert patched.json()["chunk_target_tokens"] == 500
 
 
+async def test_retriever_config_defaults_roundtrip_and_validation(api: httpx.AsyncClient) -> None:
+    # Defaults (P6.7): top-k 5, no score floor, no default filters.
+    default = (
+        await api.post(
+            "/api/knowledge-bases", json={"name": "RC", "embed_profile": "fake"}, headers=CSRF
+        )
+    ).json()
+    assert default["retriever_top_k"] == 5
+    assert default["retriever_min_score"] is None
+    assert default["retriever_filters"] == {}
+
+    created = await api.post(
+        "/api/knowledge-bases",
+        json={
+            "name": "Tuned",
+            "embed_profile": "fake",
+            "retriever_top_k": 8,
+            "retriever_min_score": 0.25,
+            "retriever_filters": {"lang": "en", "tier": 1},
+        },
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    kb = created.json()
+    assert kb["retriever_top_k"] == 8
+    assert kb["retriever_min_score"] == 0.25
+    assert kb["retriever_filters"] == {"lang": "en", "tier": 1}
+
+    patched = await api.patch(
+        f"/api/knowledge-bases/{kb['id']}",
+        json={"retriever_top_k": 3, "retriever_filters": {"lang": "fr"}},
+        headers=CSRF,
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["retriever_top_k"] == 3
+    assert patched.json()["retriever_filters"] == {"lang": "fr"}
+    assert patched.json()["retriever_min_score"] == 0.25  # untouched
+
+    # Out-of-range top-k and a non-scalar filter value are clean 422s.
+    bad_k = await api.post(
+        "/api/knowledge-bases",
+        json={"name": "BadK", "embed_profile": "fake", "retriever_top_k": 99},
+        headers=CSRF,
+    )
+    assert bad_k.status_code == 422, bad_k.text
+    bad_filter = await api.post(
+        "/api/knowledge-bases",
+        json={"name": "BadF", "embed_profile": "fake", "retriever_filters": {"x": [1, 2]}},
+        headers=CSRF,
+    )
+    assert bad_filter.status_code == 422, bad_filter.text
+
+
 async def test_changing_embed_profile_clears_dim(
     api: httpx.AsyncClient, admin_engine: AsyncEngine
 ) -> None:

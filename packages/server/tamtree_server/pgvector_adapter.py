@@ -60,16 +60,32 @@ def _dense_order_expr(dim: int) -> tuple[str, str]:
     return "embedding <=> CAST(:q AS vector)", ""
 
 
-def _dense_sql(dim: int) -> str:
+def _metadata_filter(
+    filters: dict[str, object] | None, *, col: str = "metadata"
+) -> tuple[str, dict[str, object]]:
+    """SQL `(clause, params)` for a metadata equality filter (P6.7).
+
+    Jsonb containment (`{col} @> :filter`) matches a chunk whose metadata is a
+    superset of the requested `{key: value}` map. Empty/None filter = no clause.
+    The bind name is fixed (`:filter`), so the same param is reused across the
+    dense and keyword sub-queries of a hybrid search."""
+    if not filters:
+        return "", {}
+    return f" AND {col} @> CAST(:filter AS jsonb)", {"filter": _json(dict(filters))}
+
+
+def _dense_sql(dim: int, filter_clause: str = "") -> str:
     """The adapter's dense-search statement for an embedding of width `dim`
-    (binds `:q`, `:kb`, `:ws`, `:k`). Factored out so the HNSW proof test can
-    `EXPLAIN` the exact SQL the adapter runs."""
+    (binds `:q`, `:kb`, `:ws`, `:k`, plus `:filter` when `filter_clause` is set).
+    Factored out so the HNSW proof test can `EXPLAIN` the exact SQL the adapter
+    runs."""
     order_expr, predicate = _dense_order_expr(dim)
     return (
         "SELECT id, document_id, ord, text, metadata,"
         f" 1 - ({order_expr}) AS score"
         " FROM kb_chunks"
         f" WHERE kb_id = :kb AND workspace_id = :ws AND embedding IS NOT NULL{predicate}"
+        f"{filter_clause}"
         f" ORDER BY {order_expr} LIMIT :k"
     )
 
@@ -187,12 +203,19 @@ class PgVectorAdapter(VectorStoreAdapterBase):
         k: int,
         filters: dict[str, object] | None = None,
     ) -> list[ScoredChunk]:
+        filter_clause, filter_params = _metadata_filter(filters)
         async with self._engine.begin() as conn:
             await self._scoped(conn, workspace_id)
             rows = (
                 await conn.execute(
-                    text(_dense_sql(len(embedding))),
-                    {"q": _vector_literal(embedding), "kb": kb_id, "ws": workspace_id, "k": k},
+                    text(_dense_sql(len(embedding), filter_clause)),
+                    {
+                        "q": _vector_literal(embedding),
+                        "kb": kb_id,
+                        "ws": workspace_id,
+                        "k": k,
+                        **filter_params,
+                    },
                 )
             ).all()
         return [_scored(row) for row in rows]
@@ -205,6 +228,7 @@ class PgVectorAdapter(VectorStoreAdapterBase):
         k: int,
         filters: dict[str, object] | None = None,
     ) -> list[ScoredChunk]:
+        filter_clause, filter_params = _metadata_filter(filters, col="c.metadata")
         async with self._engine.begin() as conn:
             await self._scoped(conn, workspace_id)
             rows = (
@@ -214,9 +238,10 @@ class PgVectorAdapter(VectorStoreAdapterBase):
                         " ts_rank_cd(c.text_search, q) AS score"
                         " FROM kb_chunks c, plainto_tsquery('english', :query) q"
                         " WHERE c.kb_id = :kb AND c.workspace_id = :ws AND c.text_search @@ q"
+                        f"{filter_clause}"
                         " ORDER BY score DESC, c.id LIMIT :k"
                     ),
-                    {"query": query, "kb": kb_id, "ws": workspace_id, "k": k},
+                    {"query": query, "kb": kb_id, "ws": workspace_id, "k": k, **filter_params},
                 )
             ).all()
         return [_scored(row) for row in rows]
@@ -235,6 +260,10 @@ class PgVectorAdapter(VectorStoreAdapterBase):
         candidates = max(k * 4, 20)
         # HNSW-accelerated dense ranking for known widths; exact scan otherwise.
         dense_expr, dense_predicate = _dense_order_expr(len(embedding))
+        # Same metadata filter narrows both candidate lists before fusion (:filter
+        # bound once, reused in both CTEs).
+        dense_filter, filter_params = _metadata_filter(filters)
+        kw_filter, _ = _metadata_filter(filters, col="c.metadata")
         async with self._engine.begin() as conn:
             await self._scoped(conn, workspace_id)
             rows = (
@@ -245,13 +274,14 @@ class PgVectorAdapter(VectorStoreAdapterBase):
                         f"    ORDER BY {dense_expr}) AS rnk"
                         "  FROM kb_chunks"
                         "  WHERE kb_id = :kb AND workspace_id = :ws AND embedding IS NOT NULL"
-                        f"{dense_predicate}"
+                        f"{dense_predicate}{dense_filter}"
                         f"  ORDER BY {dense_expr} LIMIT :cand"
                         "), kw AS ("
                         "  SELECT c.id, row_number() OVER ("
                         "    ORDER BY ts_rank_cd(c.text_search, q) DESC, c.id) AS rnk"
                         "  FROM kb_chunks c, plainto_tsquery('english', :query) q"
                         "  WHERE c.kb_id = :kb AND c.workspace_id = :ws AND c.text_search @@ q"
+                        f"{kw_filter}"
                         "  ORDER BY ts_rank_cd(c.text_search, q) DESC, c.id LIMIT :cand"
                         "), fused AS ("
                         "  SELECT COALESCE(d.id, kw.id) AS id,"
@@ -271,6 +301,7 @@ class PgVectorAdapter(VectorStoreAdapterBase):
                         "cand": candidates,
                         "rrf_k": RRF_K,
                         "k": k,
+                        **filter_params,
                     },
                 )
             ).all()

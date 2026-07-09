@@ -237,3 +237,54 @@ async def test_hybrid_respects_k(harness: VectorStoreHarness) -> None:
     adapter, ws, kb, _doc, _chunks = await _seed_corpus(harness)
     fused = await adapter.hybrid_search(ws, kb, "cat dog revenue", [1.0, 0.0, 0.0, 0.0], 2)
     assert len(fused) <= 2
+
+
+async def _seed_labeled_corpus(
+    harness: VectorStoreHarness,
+) -> tuple[VectorStoreAdapter, str, str]:
+    """Four chunks sharing the keyword `annual` (so keyword matches all four),
+    split across a `lang` metadata tag — two `en`, two `fr`. Each has a distinct
+    one-hot embedding so dense has a defined order."""
+    adapter = harness.make_adapter()
+    ws, kb, doc = await harness.make_tenant()
+    await adapter.ensure_collection(ws, kb, 4)
+    labels = [
+        ("en", "annual report summary", [1.0, 0.0, 0.0, 0.0]),
+        ("en", "annual budget outline", [0.0, 1.0, 0.0, 0.0]),
+        ("fr", "annual rapport global", [0.0, 0.0, 1.0, 0.0]),
+        ("fr", "annual document final", [0.0, 0.0, 0.0, 1.0]),
+    ]
+    chunks = [
+        Chunk(
+            id=str(uuid.uuid4()),
+            document_id=doc,
+            ord=i,
+            text=txt,
+            embedding=emb,
+            metadata={"lang": lang},
+        )
+        for i, (lang, txt, emb) in enumerate(labels)
+    ]
+    await adapter.upsert(ws, kb, chunks)
+    return adapter, ws, kb
+
+
+async def test_metadata_filter_narrows_every_mode(harness: VectorStoreHarness) -> None:
+    """A `{lang: en}` filter restricts dense, keyword, and hybrid to en chunks —
+    even when the nearest vector / a matching keyword is on an fr chunk."""
+    adapter, ws, kb = await _seed_labeled_corpus(harness)
+    en = {"lang": "en"}
+
+    # Dense query points straight at an fr chunk; the filter still returns en only.
+    dense = await adapter.dense_search(ws, kb, [0.0, 0.0, 1.0, 0.0], 5, en)
+    assert dense and all(s.chunk.metadata.get("lang") == "en" for s in dense)
+
+    keyword = await adapter.keyword_search(ws, kb, "annual", 5, en)
+    assert len(keyword) == 2 and all(s.chunk.metadata.get("lang") == "en" for s in keyword)
+
+    hybrid = await adapter.hybrid_search(ws, kb, "annual", [0.0, 0.0, 1.0, 0.0], 5, en)
+    assert hybrid and all(s.chunk.metadata.get("lang") == "en" for s in hybrid)
+
+    # Sanity: without the filter, fr chunks are reachable (the filter is doing work).
+    unfiltered = await adapter.keyword_search(ws, kb, "annual", 5)
+    assert any(s.chunk.metadata.get("lang") == "fr" for s in unfiltered)

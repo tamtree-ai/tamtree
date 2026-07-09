@@ -21,8 +21,12 @@ import {
   listVectorStores,
   reindexKnowledgeBase,
   reingestDocument,
+  updateKnowledgeBase,
   vectorStoreLabel,
+  RETRIEVER_MODES,
+  RETRIEVER_MODE_LABEL,
   type KnowledgeBase,
+  type RetrieverMode,
 } from '../lib/knowledge';
 import { cn } from '../lib/utils';
 
@@ -299,6 +303,8 @@ function KnowledgeBaseDetail({
         </div>
       </div>
 
+      <RetrievalSettings kb={kb} onSaved={invalidate} />
+
       <form
         className="mt-5 grid gap-3 rounded border border-hairline-2 bg-canvas p-4"
         onSubmit={(event) => {
@@ -393,6 +399,98 @@ function KnowledgeBaseDetail({
           </tbody>
         </table>
       )}
+    </div>
+  );
+}
+
+/**
+ * P6.7 retrieval settings: how this KB searches by default — mode, how many
+ * chunks to return, and an optional relevance floor. Agents can still override
+ * per call; these are the defaults. Any metadata filters are shown read-only.
+ */
+function RetrievalSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => void }) {
+  const [mode, setMode] = useState<RetrieverMode>(kb.retriever_mode as RetrieverMode);
+  const [topK, setTopK] = useState(String(kb.retriever_top_k));
+  const [minScore, setMinScore] = useState(
+    kb.retriever_min_score === null ? '' : String(kb.retriever_min_score),
+  );
+
+  const save = useMutation({
+    mutationFn: () =>
+      updateKnowledgeBase(kb.id, {
+        retriever_mode: mode,
+        retriever_top_k: Number(topK),
+        retriever_min_score: minScore.trim() === '' ? null : Number(minScore),
+      }),
+    onSuccess: onSaved,
+  });
+
+  const kValid = Number.isInteger(Number(topK)) && Number(topK) >= 1 && Number(topK) <= 50;
+  const scoreValid = minScore.trim() === '' || Number(minScore) >= 0;
+  const filterKeys = Object.keys(kb.retriever_filters ?? {});
+
+  return (
+    <div className="mt-5 rounded border border-hairline-2 bg-canvas p-4">
+      <h3 className="text-[13px] font-semibold text-ink">Retrieval settings</h3>
+      <p className="mt-0.5 text-xs text-ink-3">
+        Defaults for how agents search this knowledge base. They can override these per search.
+      </p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-3">
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor={`ret-mode-${kb.id}`}>Search mode</Label>
+          <select
+            id={`ret-mode-${kb.id}`}
+            className="rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+            value={mode}
+            onChange={(event) => setMode(event.target.value as RetrieverMode)}
+          >
+            {RETRIEVER_MODES.map((value) => (
+              <option key={value} value={value}>
+                {RETRIEVER_MODE_LABEL[value]}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor={`ret-k-${kb.id}`}>Results per search</Label>
+          <Input
+            id={`ret-k-${kb.id}`}
+            type="number"
+            min={1}
+            max={50}
+            value={topK}
+            onChange={(event) => setTopK(event.target.value)}
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor={`ret-min-${kb.id}`}>Relevance floor</Label>
+          <Input
+            id={`ret-min-${kb.id}`}
+            type="number"
+            min={0}
+            step={0.05}
+            placeholder="none"
+            value={minScore}
+            onChange={(event) => setMinScore(event.target.value)}
+          />
+        </div>
+      </div>
+      {filterKeys.length > 0 && (
+        <p className="mt-2 text-xs text-ink-3">
+          Default filter: {filterKeys.map((key) => `${key}=${kb.retriever_filters[key]}`).join(', ')}
+        </p>
+      )}
+      <div className="mt-3 flex items-center gap-3">
+        <Button
+          size="sm"
+          disabled={!kValid || !scoreValid || save.isPending}
+          onClick={() => save.mutate()}
+        >
+          Save settings
+        </Button>
+        {save.isError && <span className="text-xs text-critical-ink">Couldn’t save.</span>}
+        {save.isSuccess && !save.isPending && <span className="text-xs text-good-ink">Saved</span>}
+      </div>
     </div>
   );
 }

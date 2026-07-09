@@ -2,6 +2,7 @@
 CompositeToolRuntime native path (dense / keyword / hybrid), and confirm chunk
 ids come back for per-step groundedness capture."""
 
+import json
 import uuid
 from typing import Any
 
@@ -12,8 +13,10 @@ from tamtree_ai.tool_runtime import CompositeToolRuntime
 from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.tools import ToolLimits, ToolSpec
+from tamtree_sdk.vectorstore import Chunk
 from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor
 from tamtree_server.knowledge_search import ENTRYPOINT, KnowledgeSearchRuntime
+from tamtree_server.pgvector_adapter import PgVectorAdapter
 from tamtree_server.pgvector_adapter import configure as configure_pgvector
 
 _FAKE_PROFILE: dict[str, Any] = {
@@ -160,3 +163,125 @@ async def test_missing_args_and_unknown_kb(
     )
     assert not unknown.ok
     assert unknown.error is not None and "not found" in unknown.error
+
+
+async def _seed_labeled_kb(
+    admin: AsyncEngine,
+    engine_role: AsyncEngine,
+    *,
+    top_k: int = 5,
+    min_score: float | None = None,
+    filters: dict[str, Any] | None = None,
+) -> tuple[str, str]:
+    """A keyword-mode KB (P6.7) with the given retriever config and four chunks
+    that all contain `annual`, split `en`/`fr` on a `lang` metadata tag."""
+    ws, kb, doc = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    async with admin.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :s, :s)"),
+            {"id": ws, "s": f"ws-{ws[:8]}"},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile,"
+                " retriever_mode, retriever_top_k, retriever_min_score, retriever_filters)"
+                " VALUES (:id, :ws, 'KB', 'fake', 'keyword', :k, :min, CAST(:filters AS jsonb))"
+            ),
+            {
+                "id": kb,
+                "ws": ws,
+                "k": top_k,
+                "min": min_score,
+                "filters": json.dumps(filters or {}),
+            },
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, status)"
+                " VALUES (:id, :ws, :kb, 'upload', 'ready')"
+            ),
+            {"id": doc, "ws": ws, "kb": kb},
+        )
+    adapter = PgVectorAdapter(engine_role)
+    await adapter.ensure_collection(ws, kb, 8)
+    langs = ["en", "en", "fr", "fr"]
+    await adapter.upsert(
+        ws,
+        kb,
+        [
+            Chunk(
+                id=str(uuid.uuid4()),
+                document_id=doc,
+                ord=i,
+                text=f"annual filing number {i}",
+                embedding=None,
+                metadata={"lang": lang},
+            )
+            for i, lang in enumerate(langs)
+        ],
+    )
+    return ws, kb
+
+
+async def test_kb_default_top_k_is_applied(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    ws, kb = await _seed_labeled_kb(admin_engine, engine_role_engine, top_k=2)
+    runtime = _runtime(engine_role_engine, registry)
+    # No per-call k → the KB's retriever_top_k (2) caps the four matching chunks.
+    result = await runtime.execute(
+        _SPEC,
+        {"kb_id": kb, "query": "annual"},
+        workspace_id=ws,
+        idempotency_key=None,
+        limits=_LIMITS,
+    )
+    assert result.ok, result.error
+    assert result.output is not None
+    assert len(result.output["chunks"]) == 2
+
+
+async def test_min_score_threshold_filters_low_scores(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    # A floor above every attainable keyword score removes all hits.
+    ws, kb = await _seed_labeled_kb(admin_engine, engine_role_engine, min_score=999.0)
+    runtime = _runtime(engine_role_engine, registry)
+    result = await runtime.execute(
+        _SPEC,
+        {"kb_id": kb, "query": "annual"},
+        workspace_id=ws,
+        idempotency_key=None,
+        limits=_LIMITS,
+    )
+    assert result.ok, result.error
+    assert result.output is not None and result.output["chunks"] == []
+
+
+async def test_metadata_filters_kb_default_and_per_call_override(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    # KB default filter pins retrieval to en chunks.
+    ws, kb = await _seed_labeled_kb(admin_engine, engine_role_engine, filters={"lang": "en"})
+    runtime = _runtime(engine_role_engine, registry)
+    default = await runtime.execute(
+        _SPEC,
+        {"kb_id": kb, "query": "annual"},
+        workspace_id=ws,
+        idempotency_key=None,
+        limits=_LIMITS,
+    )
+    assert default.ok and default.output is not None
+    assert default.output["chunks"] and len(default.output["chunks"]) == 2
+
+    # A per-call filter merges over the default (fr wins the lang key) → the
+    # en-default KB yields nothing for fr… unless the call re-points it.
+    override = await runtime.execute(
+        _SPEC,
+        {"kb_id": kb, "query": "annual", "filters": {"lang": "fr"}},
+        workspace_id=ws,
+        idempotency_key=None,
+        limits=_LIMITS,
+    )
+    assert override.ok and override.output is not None
+    assert len(override.output["chunks"]) == 2

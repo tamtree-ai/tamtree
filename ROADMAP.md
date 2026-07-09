@@ -175,7 +175,7 @@
 - [x] P6.4 `end_users` identity + merge endpoint (re-point FKs, concatenate history); per-end-user memory: post-conversation extraction (cheap profile) → `agent_memories(scope=user)` + vector recall block ⑤ *(shipped: end_users + end_user_identities + agent_memories tables (migration 0018, RLS + grants); get-or-create resolver + `/api/end-users` list/get/resolve/merge; pgvector `MemoryStore` (§17.8) via `tamtree.memory_stores` + `memorystores` seam; recall into block ⑤ keyed on the turn's user message; post-conversation extraction activity (best-effort, idempotent). Deviations in session note.)*
 - [x] P6.5 Long-term memory: managed `memory.read`/`memory.write` tools against the `MemoryStore` protocol (§17.8; v1 default: pgvector `agent_memories`, community stores via `tamtree.memory_stores`); `memory_mode=long_term`; `/api/memories` inspect/edit/delete *(shipped: `memory.read`/`memory.write` native tools mirroring `knowledge.search` (registry-resolved store, best-effort embed); `agent_versions.memory_mode` (migration 0019, default `long_term`, 4-value CHECK) threaded AgentSource → `CrewConfig`; P6.4 recall + extraction now gate on `memory_mode ∈ {summary, long_term}` (resolved once in the harness); `/api/memories` list/filter/get/edit/delete (RLS) + Memory UI screen + agent-editor memory-mode control. Deviations in session note.)*
 - [x] P6.6 Routing & cascades: workspace routing rules (task tier → profile list), per-node override, cascade escalation on confidence/judge fail *(backend landed c1f68c4: `routing_rules` (migration 0020, per-tier ordered profile list) + `agent_versions.model_tier`; `run_cascade` coordinator + `CascadingChatModel`; resolver `resolve_route` (pin → tier route → workspace default); crew lead + AI nodes route/fail-over; `/api/routing-rules` CRUD; no-op `ResponseJudge` seam for P7. Frontend this session: `/routing` RoutingPage (per-tier ordered model-profile editor over `/api/routing-rules`) + "Routing" nav item; `lib/routing.ts`; agent editor **model-tier** control + `agent_versions.model_tier` wired through the agents API (read/write/clear). Tiers are a fixed enum `fast|balanced|deep`; v1 escalation = error + schema signals + no-op judge seam. Deviations in session note.)*
-- [ ] P6.7 Retriever configuration surface (mode hybrid/dense/keyword, top-k, threshold, metadata filters) + labeled-corpus retrieval-quality test (RRF ≥ dense-only and ≥ FTS-only on recall@k)
+- [x] P6.7 Retriever configuration surface (mode hybrid/dense/keyword, top-k, threshold, metadata filters) + labeled-corpus retrieval-quality test (RRF ≥ dense-only and ≥ FTS-only on recall@k) *(shipped: migration 0021 adds KB `retriever_top_k`/`retriever_min_score`/`retriever_filters`; KB API + `knowledge.search` read them as defaults, each overridable per call (k/mode/threshold/filters, filters **merge** over KB defaults); metadata equality filters implemented in **both** pgvector (jsonb `@>`, incl. the fused hybrid CTEs) and Qdrant (nested-`must` FieldConditions) + shared conformance filter test; threshold is a tool-layer min-score post-filter; retrieval-quality test proves RRF recall@k strictly beats dense-only and keyword-only on a labeled corpus; KnowledgePage gains a Retrieval-settings editor. Deviations in session note.)*
 - [ ] P6.8 GDPR erase → §7, §10.3, §11.2
   - Build: `POST /api/privacy/erase` — purge a subject across runs/`run_steps` + object-store payloads, LangGraph thread store, `agent_memories` (via `MemoryStore.erase`), KB chunks, `end_users`, feedback
   - Accept: seed a subject across every store → erase → zero rows/objects remain for the subject; other subjects untouched
@@ -256,6 +256,39 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-10 — P6.7 COMPLETE — retriever config surface + retrieval-quality
+gate (lead: Opus; Fable end-review).** Opus implemented; Fable reviewed the diff
+at the end at the user's request. Delivered:
+- **KB config surface** — migration 0021 adds `retriever_top_k` (1..50, default
+  5), `retriever_min_score` (nullable score floor), `retriever_filters` (jsonb
+  metadata equality map) to `knowledge_bases`. KB API validates them (bad top-k /
+  non-scalar filter value ⇒ 422) and threads them through create/update/out.
+- **`knowledge.search` overrides** — the tool reads the KB defaults; a call may
+  override `k` (falls back to `retriever_top_k`, then clamps 1..50), `mode`,
+  `filters` (**merged over** the KB defaults, call keys win), and `threshold`
+  (falls back to `retriever_min_score`). Threshold is a **tool-layer min-score
+  post-filter** (score scale is mode-dependent), not an adapter concern.
+- **Metadata filters in the adapters** — pgvector via jsonb containment
+  (`metadata @> :filter`) in dense, keyword, **and both CTEs of the fused hybrid
+  SQL**; Qdrant via `FieldCondition`s on nested `metadata.<key>` keys, with the
+  token-OR nested as a *required* sub-filter in `must` so it stays mandatory
+  alongside the metadata conditions. Shared conformance filter test runs on both
+  stores.
+- **Retrieval-quality gate** — `test_retrieval_quality.py`: a deterministic
+  labeled corpus (fixed 4-d embeddings, exact-scan width) where each modality has
+  a blind spot; asserts mean recall@k(hybrid) ≥ dense-only, ≥ keyword-only, and
+  **strictly greater than both** (proof the RRF is recovering each blind spot).
+- **Frontend** — `KnowledgePage` gains a **Retrieval settings** editor (mode /
+  results-per-search / relevance-floor) over a new `updateKnowledgeBase` PATCH
+  client; default metadata filters shown read-only. 1 vitest.
+- **Lead decisions:** threshold lives in the tool (adapter-agnostic, since the
+  score scale differs per mode); metadata-filter **UI** is display-only in v1
+  (the filter map is fully editable via API/tool) — noted as a follow-up.
+- **Gates (lead, independent):** FE typecheck / lint / **165 vitest** / build;
+  BE ruff / format / mypy (**252 files**) / lint-imports (**5 kept, 0 broken**) /
+  **861 pytest passed, 3 skipped**. OpenAPI `/v1` snapshot regen (additive KB
+  `retriever_*` fields).
 
 **2026-07-10 — P6.6 COMPLETE — routing UI + agent tier control (lead: Opus).**
 Closes P6.6 (backend landed `c1f68c4` prior session). This slice was

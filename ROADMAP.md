@@ -289,6 +289,17 @@ at the end at the user's request. Delivered:
   BE ruff / format / mypy (**252 files**) / lint-imports (**5 kept, 0 broken**) /
   **861 pytest passed, 3 skipped**. OpenAPI `/v1` snapshot regen (additive KB
   `retriever_*` fields).
+- **Fable review (`e7fd671`):** verdict CHANGES-NEEDED → all fixed. A **blocker**
+  — the retrieval-settings form wasn't keyed by KB id, so switching KBs kept the
+  prior KB's values and Save would PATCH them onto the wrong KB (fixed with
+  `key={selected.id}`). Should-fixes: `retriever_min_score` couldn't be cleared
+  to NULL (`exclude_none` dropped the explicit null); **float** filter values
+  passed the API but broke Qdrant's `MatchValue` (dropped float from the allowed
+  scalar types + removed the redundant hand validator); relevance-floor UI got a
+  mode-aware scale hint. Nits: id tiebreak in the hybrid dense CTE, junk-proof
+  `k` parse, a `retriever_min_score >= 0` DB CHECK. Filter SQL/injection, jsonb
+  containment, Qdrant nested-must, and the quality-gate determinism were all
+  verified clean by the reviewer.
 
 **2026-07-10 — P6.6 COMPLETE — routing UI + agent tier control (lead: Opus).**
 Closes P6.6 (backend landed `c1f68c4` prior session). This slice was

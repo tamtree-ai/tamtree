@@ -18,13 +18,15 @@ import {
   documentStatusLabel,
   listDocuments,
   listKnowledgeBases,
+  listVectorStores,
   reindexKnowledgeBase,
   reingestDocument,
+  vectorStoreLabel,
   type KnowledgeBase,
 } from '../lib/knowledge';
 import { cn } from '../lib/utils';
 
-const EMPTY_KB = { name: '', description: '', embedProfile: '' };
+const EMPTY_KB = { name: '', description: '', embedProfile: '', vectorStore: 'pgvector' };
 const EMPTY_DOC = { url: '', text: '', filename: '' };
 
 function statusClass(status: string): string {
@@ -37,6 +39,7 @@ function statusClass(status: string): string {
 export function KnowledgePage() {
   const queryClient = useQueryClient();
   const kbs = useQuery({ queryKey: ['knowledge-bases'], queryFn: listKnowledgeBases });
+  const stores = useQuery({ queryKey: ['vector-stores'], queryFn: listVectorStores });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [addingKb, setAddingKb] = useState(false);
   const [kbForm, setKbForm] = useState(EMPTY_KB);
@@ -50,6 +53,7 @@ export function KnowledgePage() {
         name: kbForm.name.trim(),
         description: kbForm.description.trim(),
         embed_profile: kbForm.embedProfile.trim(),
+        vector_store: kbForm.vectorStore,
       }),
     onSuccess: (kb) => {
       setKbForm(EMPTY_KB);
@@ -114,6 +118,21 @@ export function KnowledgePage() {
                   setKbForm({ ...kbForm, embedProfile: event.target.value })
                 }
               />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="kb-store">Storage</Label>
+              <select
+                id="kb-store"
+                className="rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+                value={kbForm.vectorStore}
+                onChange={(event) => setKbForm({ ...kbForm, vectorStore: event.target.value })}
+              >
+                {(stores.data?.items ?? []).map((store) => (
+                  <option key={store.name} value={store.name}>
+                    {vectorStoreLabel(store.name)}
+                  </option>
+                ))}
+              </select>
             </div>
             <div className="flex flex-col gap-1.5 sm:col-span-2">
               <Label htmlFor="kb-desc">Description</Label>
@@ -261,7 +280,8 @@ function KnowledgeBaseDetail({
           <h2 className="text-lg font-semibold text-ink">{kb.name}</h2>
           {kb.description && <p className="mt-1 text-sm text-ink-3">{kb.description}</p>}
           <p className="mt-1 text-xs text-ink-3">
-            Embedding: {kb.embed_profile || 'workspace default'} · Retrieval: {kb.retriever_mode}
+            Embedding: {kb.embed_profile || 'workspace default'} · Retrieval: {kb.retriever_mode}{' '}
+            · Storage: {vectorStoreLabel(kb.vector_store)}
           </p>
         </div>
         <div className="flex gap-2">

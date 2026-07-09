@@ -15,6 +15,7 @@ export interface KnowledgeBase {
   chunk_target_tokens: number;
   chunk_overlap_pct: number;
   retriever_mode: string;
+  vector_store: string;
   document_count: number;
   chunk_count: number;
   created_at: string;
@@ -26,6 +27,13 @@ export interface KnowledgeBaseCreate {
   description?: string;
   embed_profile?: string;
   retriever_mode?: string;
+  vector_store?: string;
+}
+
+export interface VectorStoreOption {
+  name: string;
+  native_hybrid: boolean;
+  native_keyword: boolean;
 }
 
 export interface KbDocument {
@@ -51,6 +59,9 @@ export interface DocumentCreate {
 
 export const listKnowledgeBases = () =>
   api<{ items: KnowledgeBase[] }>('/api/knowledge-bases');
+
+export const listVectorStores = () =>
+  api<{ items: VectorStoreOption[] }>('/api/vector-stores');
 
 export const createKnowledgeBase = (body: KnowledgeBaseCreate) =>
   api<KnowledgeBase>('/api/knowledge-bases', { method: 'POST', body });
@@ -85,4 +96,14 @@ export const DOCUMENT_STATUS_LABEL: Record<string, string> = {
 
 export function documentStatusLabel(status: string): string {
   return DOCUMENT_STATUS_LABEL[status] ?? status;
+}
+
+/** Plain-language vector-store names (WS3: no raw adapter identifiers). */
+export const VECTOR_STORE_LABEL: Record<string, string> = {
+  pgvector: 'Built-in (pgvector)',
+  qdrant: 'Qdrant',
+};
+
+export function vectorStoreLabel(name: string): string {
+  return VECTOR_STORE_LABEL[name] ?? name;
 }

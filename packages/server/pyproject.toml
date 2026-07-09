@@ -19,12 +19,18 @@ dependencies = [
     "uvicorn>=0.50.0",
 ]
 
+[project.optional-dependencies]
+# External Qdrant vector store (P6.3). `pip install tamtree-server[qdrant]`;
+# the adapter lazy-imports this and stays unregistered when it is absent.
+qdrant = ["qdrant-client>=1.12"]
+
 [project.scripts]
 tamtree = "tamtree_server.cli:main"
 
 [project.entry-points."tamtree.plugins"]
 server-credentials = "tamtree_server.credentials:register"
 server-pgvector = "tamtree_server.pgvector_adapter:register"
+server-qdrant = "tamtree_server.qdrant_adapter:register"
 
 [tool.uv.sources]
 tamtree-sdk = { workspace = true }

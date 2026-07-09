@@ -3411,6 +3411,45 @@
         ],
         "title": "ValidationError",
         "type": "object"
+      },
+      "VectorStoreOut": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "native_hybrid": {
+            "title": "Native Hybrid",
+            "type": "boolean"
+          },
+          "native_keyword": {
+            "title": "Native Keyword",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "native_hybrid",
+          "native_keyword"
+        ],
+        "title": "VectorStoreOut",
+        "type": "object"
+      },
+      "VectorStorePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VectorStoreOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "VectorStorePage",
+        "type": "object"
       }
     }
   },

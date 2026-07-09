@@ -103,6 +103,32 @@ async def engine_role_engine(engine_url: str) -> AsyncIterator[AsyncEngine]:
 
 
 @pytest.fixture(scope="session")
+def qdrant_container() -> Iterator[str]:
+    """Qdrant server URL for the vector-store conformance suite (P6.3).
+
+    Resolved lazily (via `request.getfixturevalue`) only by qdrant-param runs,
+    so a pgvector-only run never starts this container. The image tag matches
+    the pinned qdrant-client so the client's startup version-compatibility
+    check stays quiet.
+    """
+    from testcontainers.core.container import DockerContainer
+    from testcontainers.core.wait_strategies import LogMessageWaitStrategy
+
+    container = (
+        DockerContainer("qdrant/qdrant:v1.18.0")
+        .with_exposed_ports(6333)
+        .waiting_for(LogMessageWaitStrategy("Qdrant HTTP listening"))
+    )
+    container.start()
+    try:
+        host = container.get_container_host_ip()
+        port = container.get_exposed_port(6333)
+        yield f"http://{host}:{port}"
+    finally:
+        container.stop()
+
+
+@pytest.fixture(scope="session")
 def redis_container() -> Iterator[RedisContainer]:
     with RedisContainer("redis:7-alpine") as container:
         yield container

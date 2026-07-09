@@ -1,10 +1,10 @@
 """P6.3 shared `VectorStoreAdapter` conformance suite (§17.5).
 
 One behavioral suite every adapter must pass, run once per registered store via
-the parametrized `harness` fixture. A new adapter (Qdrant next batch, Chroma /
-OpenSearch at v1.1) plugs in by subclassing `VectorStoreHarness` — supplying
-`make_adapter` and a `make_tenant` that does whatever store-specific seeding the
-adapter's writes require — and adding its name to the fixture's `params`.
+the parametrized `harness` fixture. A new adapter (Chroma / OpenSearch at v1.1)
+plugs in by subclassing `VectorStoreHarness` — supplying `make_adapter` and a
+`make_tenant` that does whatever store-specific seeding the adapter's writes
+require — and adding its name to the fixture's `params`.
 
 The load-bearing property is tenant isolation (§7.1): tenant B armed with tenant
 A's kb_id must retrieve nothing, through every search mode. Embeddings use a
@@ -20,6 +20,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_sdk.vectorstore import Chunk, VectorStoreAdapter
 from tamtree_server.pgvector_adapter import PgVectorAdapter
+from tamtree_server.qdrant_adapter import QdrantAdapter
 
 
 class VectorStoreHarness(ABC):
@@ -92,12 +93,39 @@ class PgVectorHarness(VectorStoreHarness):
             )
 
 
-@pytest.fixture(params=["pgvector"])
+class QdrantHarness(VectorStoreHarness):
+    name = "qdrant"
+
+    def __init__(self, url: str) -> None:
+        self._adapter = QdrantAdapter(url, None)
+
+    def make_adapter(self) -> VectorStoreAdapter:
+        return self._adapter
+
+    async def make_tenant(self) -> tuple[str, str, str]:
+        # No referential seeding: the per-(workspace, kb) collection namespace
+        # IS the tenancy model, so fresh ids are a complete tenant.
+        return str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+
+    async def established_dim(self, workspace_id: str, kb_id: str) -> int | None:
+        info = await self._adapter._client.get_collection(
+            QdrantAdapter._collection(workspace_id, kb_id)
+        )
+        # Single unnamed vector → VectorParams; anything else would be a bug.
+        size = getattr(info.config.params.vectors, "size", None)
+        return None if size is None else int(size)
+
+
+@pytest.fixture(params=["pgvector", "qdrant"])
 def harness(
     request: pytest.FixtureRequest, admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
 ) -> VectorStoreHarness:
     if request.param == "pgvector":
         return PgVectorHarness(admin_engine, engine_role_engine)
+    if request.param == "qdrant":
+        # Lazy lookup: a pgvector-only run (e.g. -k pgvector) never starts Qdrant.
+        url: str = request.getfixturevalue("qdrant_container")
+        return QdrantHarness(url)
     raise AssertionError(f"no harness for {request.param!r}")
 
 

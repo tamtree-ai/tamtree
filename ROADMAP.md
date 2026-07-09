@@ -171,7 +171,7 @@
 
 - [x] P6.1 Knowledge bases: CRUD + `KbIngestWorkflow` (tamtree-system) — fetch via `KnowledgeSource` implementations (§17.8; v1 ships `upload` + `url`, community sources via `tamtree.knowledge_sources`) → parse (txt/md/PDF via pypdf) → chunk (~800 tokens, 15 % overlap, per-KB config) → embed (per-KB profile) → adapter upsert; reindex on embedding-model change; ingestion status UI *(deviation: HNSW ANN indexing deferred to P6.3 — see session note; a system-namespace worker (`tamtree worker --namespace tamtree-system`) is required for ingestion to fire)*
 - [x] P6.2 pgvector adapter: HNSW dense + tsvector keyword + RRF (k=60) fused in SQL; managed `knowledge.search(kb, query, k)` tool through the normal `ToolRuntime` path; retrieved chunk ids captured per step (feeds P7.1 groundedness) *(dense is exact cosine in v1 — HNSW deferred to P6.3; per-step chunk-id capture surfaced in the tool result, full groundedness wiring lands P7.1)*
-- [ ] P6.3 Chroma/Qdrant/OpenSearch adapters + capability flags, all registered via `tamtree.vector_stores` entry points (§17.8); **conformance suite** (testcontainers) run against all four — identical upsert/search/delete/filter/hybrid semantics + tenant-leakage tests (workspace A can never retrieve workspace B chunks)
+- [x] P6.3 Chroma/Qdrant/OpenSearch adapters + capability flags, all registered via `tamtree.vector_stores` entry points (§17.8); **conformance suite** (testcontainers) run against all four — identical upsert/search/delete/filter/hybrid semantics + tenant-leakage tests (workspace A can never retrieve workspace B chunks) *(v1.0 ships pgvector + Qdrant per the §14.1 cut line; Chroma + OpenSearch → v1.1. Conformance suite is harness-parametrized and green for both stores incl. 3-mode tenant-leakage — see 2026-07-09 session notes)*
 - [ ] P6.4 `end_users` identity + merge endpoint (re-point FKs, concatenate history); per-end-user memory: post-conversation extraction (cheap profile) → `agent_memories(scope=user)` + vector recall block ⑤
 - [ ] P6.5 Long-term memory: managed `memory.read`/`memory.write` tools against the `MemoryStore` protocol (§17.8; v1 default: pgvector `agent_memories`, community stores via `tamtree.memory_stores`); `memory_mode=long_term`; `/api/memories` inspect/edit/delete
 - [ ] P6.6 Routing & cascades: workspace routing rules (task tier → profile list), per-node override, cascade escalation on confidence/judge fail
@@ -256,6 +256,50 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-09 — P6.3 Batch B — COMPLETE (lead: Opus, complex path delegated to
+Fable). P6.3 checkbox now closed.** The correctness-critical adapter + conformance
+work went to Fable (the stronger implementer); Opus (lead) owned the mechanical
+glue, reviewed every diff, and ran the gates independently before committing.
+Landed:
+- **Qdrant adapter** (`qdrant_adapter.py`, `VectorStoreAdapterBase`,
+  `native_hybrid=False`/`native_keyword=False` ⇒ base RRF hybrid). Tenant
+  isolation *by construction*: one collection per (workspace, kb)
+  `tt-{ws}-{kb}`; a forged cross-tenant `kb_id` addresses a collection that was
+  never created ⇒ every read `[]`, every write a no-op (the analogue of RLS for
+  an external store). Deterministic `uuid5` chunk→point mapping, original
+  chunk/doc/ord/text/metadata in the payload. `qdrant-client` is an optional
+  extra (`tamtree-server[qdrant]`), lazy-imported; `register()` no-ops when the
+  url is unset or the client is absent, so the default install is unaffected.
+- **Two defects Fable caught in the lead's draft** (both live-container proven):
+  `upsert` now guards `collection_exists` (Qdrant does not auto-create — a
+  missing collection would 500, and ingest always `ensure_collection`s first, so
+  the guard is purely the tenancy no-op); keyword candidate fetch OR's one
+  `MatchText` per token via `should` (a single multi-word `MatchText` ANDs its
+  tokens and zeroed recall whenever terms span chunks). Keyword stays
+  filter-grade (Python occurrence ranking), not BM25 — hybrid fusion only.
+- **Conformance:** `QdrantHarness` + `"qdrant"` param + session-scoped
+  `qdrant/qdrant:v1.18.0` testcontainer (image pinned to the client minor so its
+  version check stays quiet; non-deprecated `LogMessageWaitStrategy`). The
+  **same** suite is green for both stores — 16 passed incl.
+  `test_tenant_leakage_impossible[qdrant]`; qdrant container is resolved lazily
+  so a pgvector-only run never starts it.
+- **Boot wiring** (Opus): `TAMTREE_QDRANT_URL`/`_API_KEY` settings,
+  `configure_qdrant()` in `app.py` + `cli.py` next to pgvector, `server-qdrant`
+  entry point, `.env.example`.
+- **`GET /api/vector-stores`** (Opus) — registered adapters + capability flags,
+  workspace-gated; 2 tests. **Frontend** (Opus) — KnowledgePage "Storage" picker
+  fed by that endpoint, plain-language labels, store shown on KB detail; 4
+  vitest specs.
+- **Deviations:** OpenAPI `/v1` snapshot regen picked up the new
+  `VectorStoreOut`/`VectorStorePage` component schemas (studio models aggregate
+  into `/v1` components — same class as Batch A's `ToolTest*` drift; no `/v1`
+  path/behavior change).
+- **Verification (run by lead independently, not just the implementer):**
+  `ruff`/`format`/`mypy` (234 files)/`lint-imports` (5 kept, 0 broken, incl.
+  Rule 4 registry-only access) clean; full server suite green; frontend
+  typecheck/lint + 157 vitest green. Fable's "pre-existing at HEAD" and
+  snapshot-drift claims double-checked by stashing to clean `82f3edd`.
 
 **2026-07-09 — P6.3 Batch A (lead: Fable, implementation delegated to Opus).
 P6.3 checkbox still open — Qdrant batch pending.** Scope decision: per the

@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { KbDocument, KnowledgeBase } from '../lib/knowledge';
+import type { KbDocument, KnowledgeBase, VectorStoreOption } from '../lib/knowledge';
 import { KnowledgePage } from './KnowledgePage';
 
 const kb = (overrides: Partial<KnowledgeBase>): KnowledgeBase => ({
@@ -15,6 +15,7 @@ const kb = (overrides: Partial<KnowledgeBase>): KnowledgeBase => ({
   chunk_target_tokens: 800,
   chunk_overlap_pct: 15,
   retriever_mode: 'hybrid',
+  vector_store: 'pgvector',
   document_count: 1,
   chunk_count: 4,
   created_at: '2026-07-08T10:00:00',
@@ -36,6 +37,11 @@ const doc = (overrides: Partial<KbDocument>): KbDocument => ({
   ...overrides,
 });
 
+const VECTOR_STORES: VectorStoreOption[] = [
+  { name: 'pgvector', native_hybrid: true, native_keyword: true },
+  { name: 'qdrant', native_hybrid: false, native_keyword: false },
+];
+
 function stubApi(kbs: KnowledgeBase[], docs: KbDocument[]) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -48,6 +54,8 @@ function stubApi(kbs: KnowledgeBase[], docs: KbDocument[]) {
       );
     if (init?.method === 'POST' && url.endsWith('/documents')) return json(docs[0], 201);
     if (url.includes('/documents')) return json({ items: docs });
+    if (url.endsWith('/vector-stores')) return json({ items: VECTOR_STORES });
+    if (init?.method === 'POST' && url.endsWith('/knowledge-bases')) return json(kbs[0], 201);
     if (url.endsWith('/knowledge-bases')) return json({ items: kbs });
     return json({ items: kbs });
   });
@@ -110,5 +118,55 @@ describe('KnowledgePage', () => {
     });
     const body = JSON.parse(String((post[1] as RequestInit).body));
     expect(body).toEqual({ source_kind: 'url', url: 'https://example.com/new.md' });
+  });
+
+  it('offers the available storage options with plain-language names', async () => {
+    stubApi([], []);
+    mount();
+    fireEvent.click(await screen.findByText('New knowledge base'));
+    expect(await screen.findByRole('option', { name: 'Built-in (pgvector)' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: 'Qdrant' })).toBeTruthy();
+  });
+
+  it('defaults the storage choice to pgvector', async () => {
+    stubApi([], []);
+    mount();
+    fireEvent.click(await screen.findByText('New knowledge base'));
+    await screen.findByRole('option', { name: 'Built-in (pgvector)' });
+    const select = screen.getByLabelText('Storage') as HTMLSelectElement;
+    expect(select.value).toBe('pgvector');
+  });
+
+  it('sends the selected vector store when creating a knowledge base', async () => {
+    const fetchMock = stubApi([kb({})], []);
+    mount();
+    fireEvent.click(await screen.findByText('New knowledge base'));
+    await screen.findByRole('option', { name: 'Qdrant' });
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Support docs' } });
+    fireEvent.change(screen.getByLabelText('Storage'), { target: { value: 'qdrant' } });
+    fireEvent.click(screen.getByText('Create'));
+
+    const post = await vi.waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([u, init]) =>
+          String(u).endsWith('/knowledge-bases') && (init as RequestInit)?.method === 'POST',
+      );
+      if (!call) throw new Error('no POST yet');
+      return call;
+    });
+    const body = JSON.parse(String((post[1] as RequestInit).body));
+    expect(body).toEqual({
+      name: 'Support docs',
+      description: '',
+      embed_profile: '',
+      vector_store: 'qdrant',
+    });
+  });
+
+  it('shows a knowledge base’s storage with a friendly label', async () => {
+    stubApi([kb({ vector_store: 'qdrant' })], []);
+    mount();
+    fireEvent.click(await screen.findByText('Handbook'));
+    expect(await screen.findByText(/Storage: Qdrant/)).toBeTruthy();
   });
 });

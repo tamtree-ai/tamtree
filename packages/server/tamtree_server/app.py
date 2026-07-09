@@ -47,6 +47,7 @@ from tamtree_server.settings import Settings
 from tamtree_server.studio import studio_flows_router
 from tamtree_server.v1 import ApiError, V1Deps
 from tamtree_server.v1 import router as v1_router
+from tamtree_server.vectorstores_api import vector_stores_router
 from tamtree_server.webhook import webhook_router
 
 _McpLifespan = Callable[[FastAPI], AbstractAsyncContextManager[None]]
@@ -98,8 +99,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     crypto = EnvelopeCrypto(resolve_root_key(settings))
     configure_credentials(engine=engine, crypto=crypto)
     from tamtree_server.pgvector_adapter import configure as configure_pgvector
+    from tamtree_server.qdrant_adapter import configure as configure_qdrant
 
     configure_pgvector(engine=engine)
+    configure_qdrant(url=settings.qdrant_url, api_key=settings.qdrant_api_key)
     registry = PluginRegistry()
     registry.discover()
     # Session auth replaces the OSS default hooks (P2.2, §17.7).
@@ -194,6 +197,7 @@ def create_app(
         app.include_router(tools_router)  # tools + MCP servers (P5.5)
     app.include_router(plugins_router)  # community node plugins (P5.7)
     app.include_router(knowledge_router)  # knowledge bases CRUD (P6.1)
+    app.include_router(vector_stores_router)  # vector store inventory (P6.3)
     app.include_router(agents_router)  # agents CRUD (P-AGENTS)
     app.include_router(webhook_router)  # public trigger ingress (P3.2)
 

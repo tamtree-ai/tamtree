@@ -68,8 +68,10 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
 
     configure_credentials(engine=db_engine, crypto=crypto)
     from tamtree_server.pgvector_adapter import configure as configure_pgvector
+    from tamtree_server.qdrant_adapter import configure as configure_qdrant
 
     configure_pgvector(engine=db_engine)
+    configure_qdrant(url=settings.qdrant_url, api_key=settings.qdrant_api_key)
     registry = PluginRegistry()
     registry.discover()
     for queue in queues:

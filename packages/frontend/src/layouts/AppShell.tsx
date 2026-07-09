@@ -27,6 +27,7 @@ import {
   Sun,
   Theater,
   Wallet,
+  Waypoints,
   Wrench,
 } from 'lucide-react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
@@ -74,6 +75,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       { to: '/tools', label: 'Tools & MCP', icon: Wrench },
       { to: '/plugins', label: 'Community nodes', icon: Boxes },
       { to: '/models', label: 'Models', icon: Cpu },
+      { to: '/routing', label: 'Routing', icon: Waypoints },
       { to: '/credentials', label: 'Credentials', icon: KeyRound },
     ],
   },

@@ -187,6 +187,47 @@ async def test_memory_mode_defaults_sets_and_validates(
     assert bad.status_code == 422, bad.text
 
 
+async def test_model_tier_defaults_sets_clears_and_validates(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    client, _ = api
+    # Default is no routing (NULL) — pre-P6.6 behaviour (pinned / workspace default).
+    default = await client.post("/api/agents", json={"name": "NoRoute"}, headers=CSRF)
+    assert default.status_code == 201, default.text
+    assert default.json()["model_tier"] is None
+
+    explicit = await client.post(
+        "/api/agents",
+        json={"name": "Deep Thinker", "model_tier": "deep"},
+        headers=CSRF,
+    )
+    assert explicit.status_code == 201, explicit.text
+    agent = explicit.json()
+    assert agent["model_tier"] == "deep"
+
+    # PATCH to a different tier bumps a version.
+    patched = await client.patch(
+        f"/api/agents/{agent['id']}", json={"model_tier": "fast"}, headers=CSRF
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["model_tier"] == "fast"
+    assert patched.json()["version"] == 2
+
+    # Explicit null clears routing back to no-routing.
+    cleared = await client.patch(
+        f"/api/agents/{agent['id']}", json={"model_tier": None}, headers=CSRF
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["model_tier"] is None
+    assert cleared.json()["version"] == 3
+
+    # An out-of-enum tier is a clean 422, never a DB CHECK crash.
+    bad = await client.post(
+        "/api/agents", json={"name": "BadTier", "model_tier": "turbo"}, headers=CSRF
+    )
+    assert bad.status_code == 422, bad.text
+
+
 async def test_duplicate_name_conflicts(api: tuple[httpx.AsyncClient, str]) -> None:
     client, _ = api
     body = {"name": "Dup"}

@@ -18,6 +18,7 @@ const AGENT: Agent = {
   policy_ids: [],
   allow_general_subagents: false,
   memory_mode: 'long_term',
+  model_tier: null,
   skill_version_ids: [],
   tool_ids: [],
   knowledge_base_ids: [],
@@ -110,6 +111,7 @@ describe('AgentDetailPage', () => {
     expect(sent.instructions).toBe('Be brief.');
     expect(sent.model_profile_id).toBe('mp1');
     expect(sent.persona_id).toBe(''); // none selected -> detach sentinel
+    expect(sent.model_tier).toBeNull(); // no tier selected -> routing off
     expect(sent.skill_version_ids).toEqual([]);
   });
 });

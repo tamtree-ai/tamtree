@@ -174,7 +174,7 @@
 - [x] P6.3 Chroma/Qdrant/OpenSearch adapters + capability flags, all registered via `tamtree.vector_stores` entry points (§17.8); **conformance suite** (testcontainers) run against all four — identical upsert/search/delete/filter/hybrid semantics + tenant-leakage tests (workspace A can never retrieve workspace B chunks) *(v1.0 ships pgvector + Qdrant per the §14.1 cut line; Chroma + OpenSearch → v1.1. Conformance suite is harness-parametrized and green for both stores incl. 3-mode tenant-leakage — see 2026-07-09 session notes)*
 - [x] P6.4 `end_users` identity + merge endpoint (re-point FKs, concatenate history); per-end-user memory: post-conversation extraction (cheap profile) → `agent_memories(scope=user)` + vector recall block ⑤ *(shipped: end_users + end_user_identities + agent_memories tables (migration 0018, RLS + grants); get-or-create resolver + `/api/end-users` list/get/resolve/merge; pgvector `MemoryStore` (§17.8) via `tamtree.memory_stores` + `memorystores` seam; recall into block ⑤ keyed on the turn's user message; post-conversation extraction activity (best-effort, idempotent). Deviations in session note.)*
 - [x] P6.5 Long-term memory: managed `memory.read`/`memory.write` tools against the `MemoryStore` protocol (§17.8; v1 default: pgvector `agent_memories`, community stores via `tamtree.memory_stores`); `memory_mode=long_term`; `/api/memories` inspect/edit/delete *(shipped: `memory.read`/`memory.write` native tools mirroring `knowledge.search` (registry-resolved store, best-effort embed); `agent_versions.memory_mode` (migration 0019, default `long_term`, 4-value CHECK) threaded AgentSource → `CrewConfig`; P6.4 recall + extraction now gate on `memory_mode ∈ {summary, long_term}` (resolved once in the harness); `/api/memories` list/filter/get/edit/delete (RLS) + Memory UI screen + agent-editor memory-mode control. Deviations in session note.)*
-- [ ] P6.6 Routing & cascades: workspace routing rules (task tier → profile list), per-node override, cascade escalation on confidence/judge fail
+- [x] P6.6 Routing & cascades: workspace routing rules (task tier → profile list), per-node override, cascade escalation on confidence/judge fail *(backend landed c1f68c4: `routing_rules` (migration 0020, per-tier ordered profile list) + `agent_versions.model_tier`; `run_cascade` coordinator + `CascadingChatModel`; resolver `resolve_route` (pin → tier route → workspace default); crew lead + AI nodes route/fail-over; `/api/routing-rules` CRUD; no-op `ResponseJudge` seam for P7. Frontend this session: `/routing` RoutingPage (per-tier ordered model-profile editor over `/api/routing-rules`) + "Routing" nav item; `lib/routing.ts`; agent editor **model-tier** control + `agent_versions.model_tier` wired through the agents API (read/write/clear). Tiers are a fixed enum `fast|balanced|deep`; v1 escalation = error + schema signals + no-op judge seam. Deviations in session note.)*
 - [ ] P6.7 Retriever configuration surface (mode hybrid/dense/keyword, top-k, threshold, metadata filters) + labeled-corpus retrieval-quality test (RRF ≥ dense-only and ≥ FTS-only on recall@k)
 - [ ] P6.8 GDPR erase → §7, §10.3, §11.2
   - Build: `POST /api/privacy/erase` — purge a subject across runs/`run_steps` + object-store payloads, LangGraph thread store, `agent_memories` (via `MemoryStore.erase`), KB chunks, `end_users`, feedback
@@ -256,6 +256,37 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-10 — P6.6 COMPLETE — routing UI + agent tier control (lead: Opus).**
+Closes P6.6 (backend landed `c1f68c4` prior session). This slice was
+self-contained frontend + one mechanical backend field, so Opus owned it
+directly (no Fable round-trip; the correctness-critical cascade core was already
+reviewed and green). Delivered:
+- **Frontend `/routing`** — `RoutingPage` with one editor per tier
+  (`fast|balanced|deep`), each an ordered add/remove/reorder list of model
+  profiles fed from `/api/models`; Save upserts via `PUT /api/routing-rules/{tier}`
+  and **deletes the rule when the last model is removed** (empty tier ⇒ fall back
+  to pinned/workspace default). `lib/routing.ts` typed client + `MODEL_TIER_*`
+  labels/hints. "Routing" nav item (Connect group, `Waypoints` icon). Plain-language
+  copy ("tries its models in order, moving to the next if one fails"). 3 vitest.
+- **Agent editor tier control** — `AgentDetailPage` gains a **model-tier** select
+  ("Use the model above" = routing off, else Fast/Balanced/Deep) next to the
+  memory-mode control; `NONE` sentinel maps to `null` on save (turns routing off).
+- **Agents API touch-up (backend)** — `agent_versions.model_tier` was returned by
+  the resolver but **not** read/written by `/api/agents`; added it to
+  `AgentCreate/Update/Out`, `_VERSION_FIELDS`, `_VersionFields`, the version
+  insert, and the copy-forward `_merge_version` (explicit `null` clears; invalid
+  tier ⇒ clean 422 via the pydantic `Literal`, never a DB CHECK crash). Test
+  `test_model_tier_defaults_sets_clears_and_validates`; OpenAPI `/v1` snapshot
+  regen (additive `model_tier` on the three agent schemas).
+- **AI-node tier param** needed no editor change — `model_tier` is a manifest
+  `options` param, rendered by the generic `ParamPanel`.
+- **Gates (lead, independent):** frontend typecheck / lint / **164 vitest** /
+  build green; backend ruff / format / mypy (**250 files**) / lint-imports
+  (**5 kept, 0 broken**) / **854 pytest passed, 3 skipped**. Also reformatted a
+  pre-existing line-length drift in `test_routing_rules_api.py` (committed
+  unformatted in `c1f68c4`) so `ruff format --check` stays green — mechanical,
+  unrelated to routing.
 
 **2026-07-09 — P6.5 COMPLETE — long-term memory tools + `memory_mode` +
 `/api/memories` + Memory UI (lead: Opus; correctness core delegated to Fable).**

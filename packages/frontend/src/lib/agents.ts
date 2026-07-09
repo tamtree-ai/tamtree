@@ -7,6 +7,7 @@
 
 import { api } from './api';
 import type { MemoryMode } from './memories';
+import type { ModelTier } from './routing';
 
 export interface Agent {
   id: string;
@@ -20,6 +21,7 @@ export interface Agent {
   policy_ids: string[];
   allow_general_subagents: boolean;
   memory_mode: MemoryMode;
+  model_tier: ModelTier | null;
   skill_version_ids: string[];
   tool_ids: string[];
   knowledge_base_ids: string[];
@@ -35,6 +37,7 @@ export interface AgentCreate {
   policy_ids?: string[];
   allow_general_subagents?: boolean;
   memory_mode?: MemoryMode;
+  model_tier?: ModelTier | null;
   skill_version_ids?: string[];
   tool_ids?: string[];
   knowledge_base_ids?: string[];
@@ -48,6 +51,7 @@ export interface AgentUpdate {
   policy_ids?: string[];
   allow_general_subagents?: boolean;
   memory_mode?: MemoryMode;
+  model_tier?: ModelTier | null;
   skill_version_ids?: string[];
   tool_ids?: string[];
   knowledge_base_ids?: string[];

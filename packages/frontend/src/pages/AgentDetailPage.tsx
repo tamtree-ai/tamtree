@@ -29,6 +29,12 @@ import {
 } from '../lib/memories';
 import { listModelProfiles } from '../lib/models';
 import { listPersonas } from '../lib/personas';
+import {
+  MODEL_TIERS,
+  MODEL_TIER_HINT,
+  MODEL_TIER_LABEL,
+  type ModelTier,
+} from '../lib/routing';
 import { listPolicies } from '../lib/policies';
 import { listSkills } from '../lib/skills';
 import { listTools } from '../lib/tools';
@@ -47,6 +53,7 @@ interface FormState {
   knowledge_base_ids: string[];
   allow_general_subagents: boolean;
   memory_mode: MemoryMode;
+  model_tier: ModelTier | typeof NONE;
 }
 
 function toForm(agent: Agent): FormState {
@@ -61,6 +68,7 @@ function toForm(agent: Agent): FormState {
     knowledge_base_ids: agent.knowledge_base_ids,
     allow_general_subagents: agent.allow_general_subagents,
     memory_mode: agent.memory_mode,
+    model_tier: agent.model_tier ?? NONE,
   };
 }
 
@@ -77,6 +85,8 @@ function toUpdate(form: FormState): AgentUpdate {
     knowledge_base_ids: form.knowledge_base_ids,
     allow_general_subagents: form.allow_general_subagents,
     memory_mode: form.memory_mode,
+    // null turns routing off on the server; NONE is the UI's empty sentinel.
+    model_tier: form.model_tier === NONE ? null : form.model_tier,
   };
 }
 
@@ -352,6 +362,33 @@ export function AgentDetailPage() {
                 </SelectContent>
               </Select>
               <p className="text-xs text-ink-3">{MEMORY_MODE_HINT[form.memory_mode]}</p>
+            </div>
+          </Section>
+
+          <Section title="Routing">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="model-tier">Which model tier this agent uses</Label>
+              <Select
+                value={form.model_tier}
+                onValueChange={(v) => set('model_tier', v as FormState['model_tier'])}
+              >
+                <SelectTrigger id="model-tier" aria-label="Model tier">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NONE}>Use the model above</SelectItem>
+                  {MODEL_TIERS.map((tier) => (
+                    <SelectItem key={tier} value={tier}>
+                      {MODEL_TIER_LABEL[tier]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-ink-3">
+                {form.model_tier === NONE
+                  ? 'Routing off — uses the pinned model, or the workspace default.'
+                  : MODEL_TIER_HINT[form.model_tier]}
+              </p>
             </div>
           </Section>
 

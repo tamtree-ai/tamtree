@@ -45,6 +45,10 @@ _DEFAULT_INSTRUCTIONS = "You are the lead agent of this crew."
 _MemoryMode = Literal["none", "conversation", "summary", "long_term"]
 _DEFAULT_MEMORY_MODE: _MemoryMode = "long_term"
 
+# P6.6 routing tier (agent_versions.model_tier); NULL = no routing (use the
+# pinned model / workspace default). Values match the `routing_rules` tier enum.
+_ModelTier = Literal["fast", "balanced", "deep"]
+
 # Fields that live on `agent_versions`; touching any of them bumps a version.
 _VERSION_FIELDS = frozenset(
     {
@@ -54,6 +58,7 @@ _VERSION_FIELDS = frozenset(
         "policy_ids",
         "allow_general_subagents",
         "memory_mode",
+        "model_tier",
         "skill_version_ids",
         "tool_ids",
         "knowledge_base_ids",
@@ -79,6 +84,7 @@ class AgentCreate(BaseModel):
     policy_ids: list[str] = Field(default_factory=list)
     allow_general_subagents: bool = False
     memory_mode: _MemoryMode = _DEFAULT_MEMORY_MODE
+    model_tier: _ModelTier | None = None
     skill_version_ids: list[str] = Field(default_factory=list)
     tool_ids: list[str] = Field(default_factory=list)
     knowledge_base_ids: list[str] = Field(default_factory=list)
@@ -92,6 +98,7 @@ class AgentUpdate(BaseModel):
     policy_ids: list[str] | None = None
     allow_general_subagents: bool | None = None
     memory_mode: _MemoryMode | None = None
+    model_tier: _ModelTier | None = None
     skill_version_ids: list[str] | None = None
     tool_ids: list[str] | None = None
     knowledge_base_ids: list[str] | None = None
@@ -109,6 +116,7 @@ class AgentOut(BaseModel):
     policy_ids: list[str]
     allow_general_subagents: bool
     memory_mode: str
+    model_tier: str | None
     skill_version_ids: list[str]
     tool_ids: list[str]
     knowledge_base_ids: list[str]
@@ -131,6 +139,7 @@ class _VersionFields:
     policy_ids: list[str]
     allow_general_subagents: bool
     memory_mode: str
+    model_tier: str | None
     skill_version_ids: list[str]
     tool_ids: list[str]
     knowledge_base_ids: list[str]
@@ -153,6 +162,7 @@ def _agent_out(row: object) -> AgentOut:
         policy_ids=_ids(row.policy_ids),  # type: ignore[attr-defined]
         allow_general_subagents=bool(row.allow_general_subagents),  # type: ignore[attr-defined]
         memory_mode=str(row.memory_mode or _DEFAULT_MEMORY_MODE),  # type: ignore[attr-defined]
+        model_tier=str(row.model_tier) if row.model_tier else None,  # type: ignore[attr-defined]
         skill_version_ids=_ids(row.skill_version_ids),  # type: ignore[attr-defined]
         tool_ids=_ids(row.tool_ids),  # type: ignore[attr-defined]
         knowledge_base_ids=_ids(row.knowledge_base_ids),  # type: ignore[attr-defined]
@@ -170,6 +180,7 @@ _SELECT = (
     " COALESCE(v.policy_ids, '{}') AS policy_ids,"
     " COALESCE(v.allow_general_subagents, false) AS allow_general_subagents,"
     " COALESCE(v.memory_mode, 'long_term') AS memory_mode,"
+    " v.model_tier,"
     " COALESCE((SELECT array_agg(s.skill_version_id ORDER BY s.attach_order)"
     "  FROM agent_skills s WHERE s.agent_version_id = v.id), '{}') AS skill_version_ids,"
     " COALESCE((SELECT array_agg(t.tool_id ORDER BY t.attach_order)"
@@ -209,9 +220,10 @@ async def _insert_version(
         text(
             "INSERT INTO agent_versions"
             " (id, workspace_id, agent_id, version, instructions, model_profile_id,"
-            " persona_id, policy_ids, allow_general_subagents, memory_mode)"
+            " persona_id, policy_ids, allow_general_subagents, memory_mode, model_tier)"
             " VALUES (:id, :ws, :agent_id, :version, :instructions, :model_profile_id,"
-            " :persona_id, CAST(:policy_ids AS uuid[]), :allow_general_subagents, :memory_mode)"
+            " :persona_id, CAST(:policy_ids AS uuid[]), :allow_general_subagents, :memory_mode,"
+            " :model_tier)"
         ),
         {
             "id": version_id,
@@ -224,6 +236,7 @@ async def _insert_version(
             "policy_ids": list(fields.policy_ids),
             "allow_general_subagents": fields.allow_general_subagents,
             "memory_mode": fields.memory_mode,
+            "model_tier": fields.model_tier,
         },
     )
     await _insert_join(
@@ -288,6 +301,7 @@ async def create_agent(body: AgentCreate, ctx: WorkspaceDep, deps: DepsDep) -> A
         policy_ids=body.policy_ids,
         allow_general_subagents=body.allow_general_subagents,
         memory_mode=body.memory_mode,
+        model_tier=body.model_tier,
         skill_version_ids=body.skill_version_ids,
         tool_ids=body.tool_ids,
         knowledge_base_ids=body.knowledge_base_ids,
@@ -404,6 +418,10 @@ def _merge_version(body: AgentUpdate, base: object) -> _VersionFields:
         policy_ids=lst("policy_ids", base.policy_ids),  # type: ignore[attr-defined]
         allow_general_subagents=allow_general,
         memory_mode=memory_mode,
+        model_tier=scalar(
+            "model_tier",
+            str(base.model_tier) if base.model_tier else None,  # type: ignore[attr-defined]
+        ),
         skill_version_ids=lst("skill_version_ids", base.skill_version_ids),  # type: ignore[attr-defined]
         tool_ids=lst("tool_ids", base.tool_ids),  # type: ignore[attr-defined]
         knowledge_base_ids=lst("knowledge_base_ids", base.knowledge_base_ids),  # type: ignore[attr-defined]

@@ -118,9 +118,7 @@ async def test_rejects_unknown_tier_and_profile(
     api: httpx.AsyncClient, admin_engine: AsyncEngine
 ) -> None:
     await _workspace_id(api, admin_engine)
-    bad_tier = await api.put(
-        "/api/routing-rules/turbo", json={"profile_names": []}, headers=CSRF
-    )
+    bad_tier = await api.put("/api/routing-rules/turbo", json={"profile_names": []}, headers=CSRF)
     assert bad_tier.status_code == 422
     assert bad_tier.json()["error"]["code"] == "invalid_tier"
 

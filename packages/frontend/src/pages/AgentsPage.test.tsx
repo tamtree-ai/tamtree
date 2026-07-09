@@ -18,6 +18,7 @@ const agent = (overrides: Partial<Agent>): Agent => ({
   policy_ids: [],
   allow_general_subagents: false,
   memory_mode: 'long_term',
+  model_tier: null,
   skill_version_ids: [],
   tool_ids: [],
   knowledge_base_ids: [],

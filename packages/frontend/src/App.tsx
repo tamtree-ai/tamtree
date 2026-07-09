@@ -25,6 +25,7 @@ import { PluginsPage } from './pages/PluginsPage';
 import { Placeholder } from './pages/Placeholder';
 import { PoliciesPage } from './pages/PoliciesPage';
 import { RegisterPage } from './pages/RegisterPage';
+import { RoutingPage } from './pages/RoutingPage';
 import { RunDetailPage } from './pages/RunDetailPage';
 import { RunsPage } from './pages/RunsPage';
 import { SkillsPage } from './pages/SkillsPage';
@@ -48,6 +49,7 @@ export function App() {
           <Route path="/tools" element={<ToolsPage />} />
           <Route path="/plugins" element={<PluginsPage />} />
           <Route path="/models" element={<ModelsPage />} />
+          <Route path="/routing" element={<RoutingPage />} />
           <Route path="/skills" element={<SkillsPage />} />
           <Route path="/personas" element={<PersonasPage />} />
           <Route path="/policies" element={<PoliciesPage />} />

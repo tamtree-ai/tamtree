@@ -42,6 +42,22 @@
             ],
             "title": "Model Profile Id"
           },
+          "model_tier": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fast",
+                  "balanced",
+                  "deep"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Tier"
+          },
           "name": {
             "maxLength": 200,
             "minLength": 1,
@@ -139,6 +155,17 @@
             ],
             "title": "Model Profile Name"
           },
+          "model_tier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Tier"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -208,6 +235,7 @@
           "policy_ids",
           "allow_general_subagents",
           "memory_mode",
+          "model_tier",
           "skill_version_ids",
           "tool_ids",
           "knowledge_base_ids",
@@ -298,6 +326,22 @@
               }
             ],
             "title": "Model Profile Id"
+          },
+          "model_tier": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fast",
+                  "balanced",
+                  "deep"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Tier"
           },
           "name": {
             "anyOf": [

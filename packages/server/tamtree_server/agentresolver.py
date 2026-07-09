@@ -19,6 +19,7 @@ __all__ = ["PostgresAgentResolver"]
 
 _HEAD_SQL = text(
     "SELECT v.id AS version_id, v.instructions, v.allow_general_subagents,"
+    " v.memory_mode,"
     " mp.name AS model_profile_name,"
     " pv.content_md AS persona_content,"
     " v.policy_ids"
@@ -91,6 +92,7 @@ class PostgresAgentResolver:
             "persona": head.persona_content or "",
             "policies": policies,
             "allow_general_subagents": bool(head.allow_general_subagents),
+            "memory_mode": head.memory_mode,  # P6.5 recall/extraction gate
             "skills": skills,
             "tools": tools,
         }

@@ -6,6 +6,7 @@
  */
 
 import { api } from './api';
+import type { MemoryMode } from './memories';
 
 export interface Agent {
   id: string;
@@ -18,6 +19,7 @@ export interface Agent {
   persona_name: string | null;
   policy_ids: string[];
   allow_general_subagents: boolean;
+  memory_mode: MemoryMode;
   skill_version_ids: string[];
   tool_ids: string[];
   knowledge_base_ids: string[];
@@ -32,6 +34,7 @@ export interface AgentCreate {
   persona_id?: string | null;
   policy_ids?: string[];
   allow_general_subagents?: boolean;
+  memory_mode?: MemoryMode;
   skill_version_ids?: string[];
   tool_ids?: string[];
   knowledge_base_ids?: string[];
@@ -44,6 +47,7 @@ export interface AgentUpdate {
   persona_id?: string | null;
   policy_ids?: string[];
   allow_general_subagents?: boolean;
+  memory_mode?: MemoryMode;
   skill_version_ids?: string[];
   tool_ids?: string[];
   knowledge_base_ids?: string[];

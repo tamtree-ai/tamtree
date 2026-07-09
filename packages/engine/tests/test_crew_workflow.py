@@ -434,6 +434,10 @@ async def test_extraction_fires_for_end_user_run(client: Client) -> None:
     assert payload["end_user_id"] == "eu-42"
     assert payload["conversation_id"] == "conv-1"
     assert payload["workspace_id"] == "ws-1"
+    # P6.5: the flow coordinates ride along so the runner can resolve the
+    # crew config and apply the authoritative memory_mode gate.
+    assert payload["flow_id"] == "flow-crew"
+    assert payload["flow_version"] == 1
 
 
 async def test_no_extraction_without_end_user(client: Client) -> None:

@@ -10,6 +10,7 @@ import {
   BookOpen,
   Bot,
   Boxes,
+  Brain,
   CircleHelp,
   Cpu,
   Gauge,
@@ -56,6 +57,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       { to: '/skills', label: 'Skills', icon: Sparkles },
       { to: '/personas', label: 'Personas', icon: Theater },
       { to: '/knowledge', label: 'Knowledge', icon: BookOpen },
+      { to: '/memories', label: 'Memory', icon: Brain },
     ],
   },
   {

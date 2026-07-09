@@ -173,7 +173,7 @@
 - [x] P6.2 pgvector adapter: HNSW dense + tsvector keyword + RRF (k=60) fused in SQL; managed `knowledge.search(kb, query, k)` tool through the normal `ToolRuntime` path; retrieved chunk ids captured per step (feeds P7.1 groundedness) *(dense is exact cosine in v1 — HNSW deferred to P6.3; per-step chunk-id capture surfaced in the tool result, full groundedness wiring lands P7.1)*
 - [x] P6.3 Chroma/Qdrant/OpenSearch adapters + capability flags, all registered via `tamtree.vector_stores` entry points (§17.8); **conformance suite** (testcontainers) run against all four — identical upsert/search/delete/filter/hybrid semantics + tenant-leakage tests (workspace A can never retrieve workspace B chunks) *(v1.0 ships pgvector + Qdrant per the §14.1 cut line; Chroma + OpenSearch → v1.1. Conformance suite is harness-parametrized and green for both stores incl. 3-mode tenant-leakage — see 2026-07-09 session notes)*
 - [x] P6.4 `end_users` identity + merge endpoint (re-point FKs, concatenate history); per-end-user memory: post-conversation extraction (cheap profile) → `agent_memories(scope=user)` + vector recall block ⑤ *(shipped: end_users + end_user_identities + agent_memories tables (migration 0018, RLS + grants); get-or-create resolver + `/api/end-users` list/get/resolve/merge; pgvector `MemoryStore` (§17.8) via `tamtree.memory_stores` + `memorystores` seam; recall into block ⑤ keyed on the turn's user message; post-conversation extraction activity (best-effort, idempotent). Deviations in session note.)*
-- [ ] P6.5 Long-term memory: managed `memory.read`/`memory.write` tools against the `MemoryStore` protocol (§17.8; v1 default: pgvector `agent_memories`, community stores via `tamtree.memory_stores`); `memory_mode=long_term`; `/api/memories` inspect/edit/delete
+- [x] P6.5 Long-term memory: managed `memory.read`/`memory.write` tools against the `MemoryStore` protocol (§17.8; v1 default: pgvector `agent_memories`, community stores via `tamtree.memory_stores`); `memory_mode=long_term`; `/api/memories` inspect/edit/delete *(shipped: `memory.read`/`memory.write` native tools mirroring `knowledge.search` (registry-resolved store, best-effort embed); `agent_versions.memory_mode` (migration 0019, default `long_term`, 4-value CHECK) threaded AgentSource → `CrewConfig`; P6.4 recall + extraction now gate on `memory_mode ∈ {summary, long_term}` (resolved once in the harness); `/api/memories` list/filter/get/edit/delete (RLS) + Memory UI screen + agent-editor memory-mode control. Deviations in session note.)*
 - [ ] P6.6 Routing & cascades: workspace routing rules (task tier → profile list), per-node override, cascade escalation on confidence/judge fail
 - [ ] P6.7 Retriever configuration surface (mode hybrid/dense/keyword, top-k, threshold, metadata filters) + labeled-corpus retrieval-quality test (RRF ≥ dense-only and ≥ FTS-only on recall@k)
 - [ ] P6.8 GDPR erase → §7, §10.3, §11.2
@@ -256,6 +256,62 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-09 — P6.5 COMPLETE — long-term memory tools + `memory_mode` +
+`/api/memories` + Memory UI (lead: Opus; correctness core delegated to Fable).**
+Working mode as intended this time: Fable (superior implementer) built the
+correctness-sensitive slice with a tight spec; Opus scoped, reviewed the diff
+independently (verdict PASS), built the mechanical glue, ran every gate, and
+committed. Landed:
+- **Managed `memory.read`/`memory.write` tools** (`memory_tools.py`, Fable) —
+  mirror `knowledge_search.py`: resolve the workspace `MemoryStore` via the
+  registry (`memorystores.resolve_store`, §20.2 — no concrete import), embed
+  with the workspace **default** profile (best-effort; no dedicated memory-embed
+  profile in v1). `memory.read(scope, scope_key, query, k)` recalls top-k;
+  `memory.write(scope, scope_key, text, metadata)` mints a uuid7 and writes
+  (text-only degrade when embedding is unavailable — still inspectable). Scope
+  validated to `{user, entity, agent}`; unknown store / store error surface as
+  tool failures, never crashes. Wired into `tool_runtime_wiring.py`
+  `native_runtimes`. 7 tests through the composite runtime.
+- **`memory_mode` gate** (Fable) — migration **0019** adds
+  `agent_versions.memory_mode text NOT NULL DEFAULT 'long_term'` + a 4-value
+  CHECK (`none|conversation|summary|long_term`). `PostgresAgentResolver` returns
+  it; `CrewConfig.memory_mode` defaults `long_term`. P6.4 **recall (block ⑤)**
+  and **post-conversation extraction** now run only when `memory_mode ∈
+  {summary, long_term}`. Resolution lives in **one place** (the harness via
+  `crew_config_from_flow`): recall gates in `_build_graph`; the engine `_finish`
+  keeps its cheap `end_user_id` pre-filter and passes `flow_id`/`flow_version`
+  on `ExtractUserMemoryInput` so the runner's `extract_memory` self-gates. Tests
+  in `test_harness.py` (recall/extraction on-vs-off) + `test_crew_workflow.py`.
+- **`/api/memories`** (`memories_api.py`, Opus) — workspace-scoped, RLS-confined
+  list (scope/scope_key/`q` filters)/get/PATCH/DELETE over `agent_memories`
+  (`tamtree_app` DML granted back in 0018). A **text edit re-embeds** with the
+  workspace default profile, honestly degrading to text-only (embedding nulled)
+  when no profile is available so recall never returns a stale-vector row; a
+  metadata-only edit leaves the vector intact. `has_embedding` surfaced (never
+  the vector). 6 tests incl. cross-tenant isolation.
+- **Frontend** (Opus) — `MemoriesPage` (list/filter/inline-edit/delete, recall
+  badge) + `lib/memories.ts`, `/memories` route + "Memory" nav item; agents API
+  + `AgentDetailPage` gain a plain-language **memory-mode** control (4 vitest;
+  agent test mocks updated).
+- **Lead decision (recorded):** `memory_mode` default = **`long_term`**, not
+  `conversation`. Preserves the just-shipped P6.4 behavior (memory on when an
+  end_user is present) and, since recall/extraction only fire on runs with a
+  resolved `end_user_id` (untrusted-channel chats/webhooks), the extraction LLM
+  cost stays bounded to real end-user conversations. `none`/`conversation`/
+  `summary` are opt-down.
+- **Deviations:** (a) slot-⑦ *conversation-history* rendering per mode
+  (`none` = don't rehydrate, etc.) is **not** wired — P6.5 gates only long-term
+  recall+extraction per the task spec; the history/summarization behavior is a
+  follow-up. (b) memory embedding still uses the workspace default profile
+  best-effort (carried P6.4 gap). (c) memory-tool + edit-reembed spend not in
+  the P4.9 ledger (carried). (d) OpenAPI `/v1` snapshot regen absorbed the new
+  `Memory*` component schemas + `memory_mode` on the Agent schemas (additive
+  only, 134 insertions / 0 deletions; no `/v1` path/behavior change — same class
+  as prior batches).
+- **Verification (lead, independent):** ruff / format / mypy (245 files) /
+  lint-imports (5 kept, 0 broken incl. §20.2 rule 4) clean; **817 pytest passed
+  / 3 skipped**; frontend typecheck / lint / **161 vitest** / build green.
 
 **2026-07-09 — P6.4 COMPLETE — end-user identity + per-end-user memory (lead:
 Opus; Fable used as independent reviewer of the correctness-critical slice).**

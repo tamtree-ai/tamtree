@@ -341,6 +341,11 @@ class ExtractUserMemoryInput(BaseModel):
     conversation_id: str
     end_user_id: str
     run_id: str
+    # P6.5: the run's flow coordinates, so the runner can resolve the crew
+    # config and apply the authoritative `memory_mode` gate (resolution lives
+    # harness-side, never duplicated in the engine).
+    flow_id: str
+    flow_version: int
 
 
 class StepRecord(BaseModel):

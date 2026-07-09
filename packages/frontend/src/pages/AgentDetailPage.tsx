@@ -21,6 +21,12 @@ import {
 import { Switch } from '../components/ui/switch';
 import { type Agent, type AgentUpdate, getAgent, updateAgent } from '../lib/agents';
 import { listKnowledgeBases } from '../lib/knowledge';
+import {
+  MEMORY_MODES,
+  MEMORY_MODE_HINT,
+  MEMORY_MODE_LABEL,
+  type MemoryMode,
+} from '../lib/memories';
 import { listModelProfiles } from '../lib/models';
 import { listPersonas } from '../lib/personas';
 import { listPolicies } from '../lib/policies';
@@ -40,6 +46,7 @@ interface FormState {
   tool_ids: string[];
   knowledge_base_ids: string[];
   allow_general_subagents: boolean;
+  memory_mode: MemoryMode;
 }
 
 function toForm(agent: Agent): FormState {
@@ -53,6 +60,7 @@ function toForm(agent: Agent): FormState {
     tool_ids: agent.tool_ids,
     knowledge_base_ids: agent.knowledge_base_ids,
     allow_general_subagents: agent.allow_general_subagents,
+    memory_mode: agent.memory_mode,
   };
 }
 
@@ -68,6 +76,7 @@ function toUpdate(form: FormState): AgentUpdate {
     tool_ids: form.tool_ids,
     knowledge_base_ids: form.knowledge_base_ids,
     allow_general_subagents: form.allow_general_subagents,
+    memory_mode: form.memory_mode,
   };
 }
 
@@ -322,6 +331,28 @@ export function AgentDetailPage() {
               onToggle={toggle('policy_ids')}
               empty="No policies yet."
             />
+          </Section>
+
+          <Section title="Memory">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="memory-mode">How much this agent remembers</Label>
+              <Select
+                value={form.memory_mode}
+                onValueChange={(v) => set('memory_mode', v as MemoryMode)}
+              >
+                <SelectTrigger id="memory-mode" aria-label="Memory mode">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {MEMORY_MODES.map((mode) => (
+                    <SelectItem key={mode} value={mode}>
+                      {MEMORY_MODE_LABEL[mode]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-ink-3">{MEMORY_MODE_HINT[form.memory_mode]}</p>
+            </div>
           </Section>
 
           <Section title="Delegation">

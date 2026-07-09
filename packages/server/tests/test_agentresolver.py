@@ -146,6 +146,7 @@ async def test_resolve_agent_full(admin_engine: AsyncEngine) -> None:
     assert resolved["persona"] == "Warm and brief."
     assert resolved["policies"] == ["Policy A.", "Policy B."]  # array order preserved
     assert resolved["allow_general_subagents"] is True
+    assert resolved["memory_mode"] == "long_term"  # P6.5 column default
     assert resolved["skills"] == [skill_1, skill_2]  # attach order preserved
     assert resolved["tools"] == [
         {

@@ -153,6 +153,40 @@ async def test_crud_roundtrip(api: tuple[httpx.AsyncClient, str]) -> None:
     assert (await client.get("/api/agents")).json()["items"] == []
 
 
+async def test_memory_mode_defaults_sets_and_validates(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    client, _ = api
+    # Default matches the column default (P6.5): long-term memory on.
+    default = await client.post("/api/agents", json={"name": "Def"}, headers=CSRF)
+    assert default.status_code == 201, default.text
+    assert default.json()["memory_mode"] == "long_term"
+
+    explicit = await client.post(
+        "/api/agents",
+        json={"name": "Quiet", "instructions": "No memory.", "memory_mode": "none"},
+        headers=CSRF,
+    )
+    assert explicit.status_code == 201, explicit.text
+    agent = explicit.json()
+    assert agent["memory_mode"] == "none"
+
+    # PATCH bumps a version and copies instructions forward.
+    patched = await client.patch(
+        f"/api/agents/{agent['id']}", json={"memory_mode": "summary"}, headers=CSRF
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["memory_mode"] == "summary"
+    assert patched.json()["version"] == 2
+    assert patched.json()["instructions"] == "No memory."
+
+    # An out-of-enum value is a clean 422, never a DB CHECK crash.
+    bad = await client.post(
+        "/api/agents", json={"name": "Bad", "memory_mode": "forever"}, headers=CSRF
+    )
+    assert bad.status_code == 422, bad.text
+
+
 async def test_duplicate_name_conflicts(api: tuple[httpx.AsyncClient, str]) -> None:
     client, _ = api
     body = {"name": "Dup"}

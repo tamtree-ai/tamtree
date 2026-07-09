@@ -18,6 +18,7 @@ import { FlowEditorPage } from './pages/FlowEditorPage';
 import { FlowsPage } from './pages/FlowsPage';
 import { LoginPage } from './pages/LoginPage';
 import { KnowledgePage } from './pages/KnowledgePage';
+import { MemoriesPage } from './pages/MemoriesPage';
 import { ModelsPage } from './pages/ModelsPage';
 import { PersonasPage } from './pages/PersonasPage';
 import { PluginsPage } from './pages/PluginsPage';
@@ -55,6 +56,7 @@ export function App() {
             element={<Placeholder title="Guardrails" lands="the trust layer (P7)" />}
           />
           <Route path="/knowledge" element={<KnowledgePage />} />
+          <Route path="/memories" element={<MemoriesPage />} />
           <Route
             path="/evals"
             element={<Placeholder title="Evaluations" lands="the trust layer (P7.3)" />}

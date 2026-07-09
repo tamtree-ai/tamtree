@@ -2,9 +2,9 @@
 
 Both the Temporal worker (`cli.build_runtime_context`) and the studio web tier
 (the `/api/tools/{id}/test` Inspector) execute tools through the *same* runtime
-wiring — subprocess (code) + MCP HTTP + managed native tools (knowledge.search)
-with Postgres idempotency — so the composition lives here once rather than being
-duplicated per entry point.
+wiring — subprocess (code) + MCP HTTP + managed native tools (knowledge.search,
+memory.read/memory.write) with Postgres idempotency — so the composition lives
+here once rather than being duplicated per entry point.
 """
 
 from __future__ import annotations
@@ -21,6 +21,9 @@ from tamtree_server.crypto import EnvelopeCrypto
 from tamtree_server.idempotency import PostgresIdempotencyStore
 from tamtree_server.knowledge_search import ENTRYPOINT as KNOWLEDGE_SEARCH
 from tamtree_server.knowledge_search import KnowledgeSearchRuntime
+from tamtree_server.memory_tools import ENTRYPOINT_READ as MEMORY_READ
+from tamtree_server.memory_tools import ENTRYPOINT_WRITE as MEMORY_WRITE
+from tamtree_server.memory_tools import MemoryReadRuntime, MemoryWriteRuntime
 from tamtree_server.modelresolver import PostgresModelResolver
 
 __all__ = ["build_tool_runtime"]
@@ -79,7 +82,9 @@ def build_tool_runtime(
         native_runtimes={
             KNOWLEDGE_SEARCH: KnowledgeSearchRuntime(
                 engine=db_engine, registry=registry, models=resolver
-            )
+            ),
+            MEMORY_READ: MemoryReadRuntime(engine=db_engine, registry=registry, models=resolver),
+            MEMORY_WRITE: MemoryWriteRuntime(engine=db_engine, registry=registry, models=resolver),
         },
         mcp_auth_resolver=_build_mcp_auth_resolver(db_engine, registry),
     )

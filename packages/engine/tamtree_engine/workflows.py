@@ -356,10 +356,12 @@ class CrewWorkflow:
             FinalizeRunInput(run=run, status=status, error=error), inp.conversation_id
         )
         # P6.4 per-end-user memory: on a successful chat run with a resolved
-        # end user, extract durable facts into scope=user memory. Gating is on
-        # payload fields (deterministic). It runs after finalize and is
-        # best-effort in the activity, so it never affects the run's outcome.
-        # (memory_mode gating lands with the memory tools in P6.5.)
+        # end user, extract durable facts into scope=user memory. This check
+        # is a cheap deterministic pre-filter on payload fields; the
+        # authoritative memory_mode gate lives in the runner (P6.5), which
+        # resolves the crew config from the flow coordinates carried below.
+        # It runs after finalize and is best-effort in the activity, so it
+        # never affects the run's outcome.
         if status == "succeeded" and inp.end_user_id:
             try:
                 await workflow.execute_activity_method(
@@ -369,6 +371,8 @@ class CrewWorkflow:
                         conversation_id=inp.conversation_id,
                         end_user_id=inp.end_user_id,
                         run_id=inp.run_id,
+                        flow_id=inp.flow_id,
+                        flow_version=inp.flow_version,
                     ),
                     start_to_close_timeout=_MEMORY_TIMEOUT,
                     retry_policy=_MEMORY_RETRY,

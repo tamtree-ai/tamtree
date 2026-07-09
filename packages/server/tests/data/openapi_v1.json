@@ -20,6 +20,17 @@
             "title": "Knowledge Base Ids",
             "type": "array"
           },
+          "memory_mode": {
+            "default": "long_term",
+            "enum": [
+              "none",
+              "conversation",
+              "summary",
+              "long_term"
+            ],
+            "title": "Memory Mode",
+            "type": "string"
+          },
           "model_profile_id": {
             "anyOf": [
               {
@@ -101,6 +112,10 @@
             },
             "title": "Knowledge Base Ids",
             "type": "array"
+          },
+          "memory_mode": {
+            "title": "Memory Mode",
+            "type": "string"
           },
           "model_profile_id": {
             "anyOf": [
@@ -192,6 +207,7 @@
           "persona_name",
           "policy_ids",
           "allow_general_subagents",
+          "memory_mode",
           "skill_version_ids",
           "tool_ids",
           "knowledge_base_ids",
@@ -254,6 +270,23 @@
               }
             ],
             "title": "Knowledge Base Ids"
+          },
+          "memory_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "conversation",
+                  "summary",
+                  "long_term"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Mode"
           },
           "model_profile_id": {
             "anyOf": [
@@ -1677,6 +1710,107 @@
           "role"
         ],
         "title": "MeOut",
+        "type": "object"
+      },
+      "MemoryOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "embed_profile": {
+            "title": "Embed Profile",
+            "type": "string"
+          },
+          "has_embedding": {
+            "title": "Has Embedding",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "title": "Metadata",
+            "type": "object"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "scope_key": {
+            "title": "Scope Key",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "scope_key",
+          "text",
+          "embed_profile",
+          "has_embedding",
+          "metadata",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "MemoryOut",
+        "type": "object"
+      },
+      "MemoryPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "MemoryPage",
+        "type": "object"
+      },
+      "MemoryUpdate": {
+        "properties": {
+          "metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "title": "MemoryUpdate",
         "type": "object"
       },
       "MessageAccepted": {

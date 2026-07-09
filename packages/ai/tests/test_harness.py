@@ -864,10 +864,27 @@ def _mem(scope_key: str, text: str) -> MemoryRecord:
     return MemoryRecord(id="", scope="user", scope_key=scope_key, text=text, metadata={})
 
 
-def _runner_with_memory(model: FakeModel, store: FakeMemoryStore) -> CrewSegmentRunner:
-    runner, _ = _runner(model, crew_flow(instructions="Help the user."))
+def _runner_with_memory(
+    model: FakeModel, store: FakeMemoryStore, flow: FlowDefinition | None = None
+) -> CrewSegmentRunner:
+    runner, _ = _runner(model, flow or crew_flow(instructions="Help the user."))
     runner._registry.register(GROUP_MEMORY_STORES, "pgvector", store, plugin="test-plugin")
     return runner
+
+
+def _extract_payload(**overrides: Any) -> dict[str, Any]:
+    """An `ExtractUserMemoryInput` dump: P6.5 carries the flow coordinates so
+    the runner can resolve the crew config and gate on memory_mode."""
+    payload: dict[str, Any] = {
+        "workspace_id": "ws-1",
+        "conversation_id": "conv-1",
+        "end_user_id": "eu-9",
+        "run_id": "r",
+        "flow_id": "flow-crew",
+        "flow_version": 1,
+    }
+    payload.update(overrides)
+    return payload
 
 
 def _segment_for(end_user_id: str | None, message: str | None = None) -> dict[str, Any]:
@@ -928,9 +945,7 @@ async def test_extract_memory_writes_scope_user_facts() -> None:
     runner = _runner_with_memory(model, store)
     await runner.run_segment(_segment_for("eu-9"), heartbeat=_noop_heartbeat)
 
-    await runner.extract_memory(
-        {"workspace_id": "ws-1", "conversation_id": "conv-1", "end_user_id": "eu-9", "run_id": "r"}
-    )
+    await runner.extract_memory(_extract_payload())
     texts = [record.text for _, record in store.written]
     assert texts == ["Prefers email over phone.", "Lives in Berlin."]
     assert all(record.scope == "user" and record.scope_key == "eu-9" for _, record in store.written)
@@ -956,9 +971,7 @@ async def test_extract_memory_drops_preamble_and_refusals() -> None:
     store = FakeMemoryStore()
     runner = _runner_with_memory(model, store)
     await runner.run_segment(_segment_for("eu-9"), heartbeat=_noop_heartbeat)
-    await runner.extract_memory(
-        {"workspace_id": "ws-1", "conversation_id": "conv-1", "end_user_id": "eu-9", "run_id": "r"}
-    )
+    await runner.extract_memory(_extract_payload())
     assert [record.text for _, record in store.written] == [
         "Prefers email over phone.",
         "Lives in Berlin.",
@@ -978,12 +991,7 @@ async def test_extract_memory_is_idempotent_across_retries() -> None:
     store = FakeMemoryStore()
     runner = _runner_with_memory(model, store)
     await runner.run_segment(_segment_for("eu-9"), heartbeat=_noop_heartbeat)
-    payload = {
-        "workspace_id": "ws-1",
-        "conversation_id": "conv-1",
-        "end_user_id": "eu-9",
-        "run_id": "r",
-    }
+    payload = _extract_payload()
     await runner.extract_memory(payload)
     await runner.extract_memory(payload)  # the retry
     # Four write calls, but only two distinct memories survive.
@@ -1001,7 +1009,86 @@ async def test_extract_memory_noop_without_transcript() -> None:
     model = FakeModel(responses=[AIMessage(content="unused")])
     store = FakeMemoryStore()
     runner = _runner_with_memory(model, store)
-    await runner.extract_memory(
-        {"workspace_id": "ws-1", "conversation_id": "empty", "end_user_id": "eu-9", "run_id": "r"}
+    await runner.extract_memory(_extract_payload(conversation_id="empty"))
+    assert store.written == []
+
+
+# -- P6.5 memory_mode gating ---------------------------------------------------
+
+
+async def test_recall_gated_off_by_memory_mode() -> None:
+    """memory_mode "none"/"conversation" disables slot-⑤ recall entirely —
+    the store is never queried, even with an end user and matching records."""
+    for mode in ("none", "conversation"):
+        store = FakeMemoryStore([_mem("eu-7", "Prefers email over phone.")])
+        model = FakeModel(responses=[AIMessage(content="Noted.")])
+        runner = _runner_with_memory(model, store, crew_flow(memory_mode=mode))
+        await runner.run_segment(
+            _segment_for("eu-7", message="what's my contact preference?"),
+            heartbeat=_noop_heartbeat,
+        )
+        assert store.recall_queries == [], mode
+        assert "Prefers email over phone." not in str(model.calls[0][0].content), mode
+
+
+async def test_recall_attempted_for_long_term_modes() -> None:
+    """memory_mode "summary"/"long_term" keeps recall on (the P6.4 default
+    behavior)."""
+    for mode in ("summary", "long_term"):
+        store = FakeMemoryStore([_mem("eu-7", "Prefers email over phone.")])
+        model = FakeModel(responses=[AIMessage(content="Noted.")])
+        runner = _runner_with_memory(model, store, crew_flow(memory_mode=mode))
+        await runner.run_segment(
+            _segment_for("eu-7", message="what's my contact preference?"),
+            heartbeat=_noop_heartbeat,
+        )
+        assert len(store.recall_queries) == 1, mode
+        assert "Prefers email over phone." in str(model.calls[0][0].content), mode
+
+
+async def test_extract_memory_gated_off_by_memory_mode() -> None:
+    """memory_mode "none"/"conversation" skips extraction: nothing is
+    written even after a conversation with extractable facts."""
+    for mode in ("none", "conversation"):
+        model = FakeModel(
+            responses=[
+                AIMessage(content="Happy to help."),
+                AIMessage(content="never asked for facts"),
+            ]
+        )
+        store = FakeMemoryStore()
+        runner = _runner_with_memory(model, store, crew_flow(memory_mode=mode))
+        await runner.run_segment(_segment_for("eu-9"), heartbeat=_noop_heartbeat)
+        await runner.extract_memory(_extract_payload())
+        assert store.written == [], mode
+        # The extraction prompt itself was never sent.
+        assert len(model.calls) == 1, mode
+
+
+async def test_extract_memory_proceeds_for_long_term() -> None:
+    """The explicit memory_mode="long_term" (not just the default) extracts
+    scope=user facts."""
+    model = FakeModel(
+        responses=[
+            AIMessage(content="Happy to help."),
+            AIMessage(content="Lives in Berlin."),
+        ]
     )
+    store = FakeMemoryStore()
+    runner = _runner_with_memory(model, store, crew_flow(memory_mode="long_term"))
+    await runner.run_segment(_segment_for("eu-9"), heartbeat=_noop_heartbeat)
+    await runner.extract_memory(_extract_payload())
+    assert [record.text for _, record in store.written] == ["Lives in Berlin."]
+
+
+async def test_extract_memory_aborts_when_mode_unresolvable() -> None:
+    """A payload whose flow coordinates cannot resolve a crew config (e.g. a
+    missing draft snapshot) aborts the best-effort extraction — no write, no
+    raise."""
+    model = FakeModel(responses=[AIMessage(content="Happy to help.")])
+    store = FakeMemoryStore()
+    runner = _runner_with_memory(model, store)
+    await runner.run_segment(_segment_for("eu-9"), heartbeat=_noop_heartbeat)
+    # flow_version=0 routes to the draft-snapshot path; run "r" has none.
+    await runner.extract_memory(_extract_payload(flow_id="", flow_version=0))
     assert store.written == []

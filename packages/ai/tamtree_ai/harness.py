@@ -85,6 +85,11 @@ _log = logging.getLogger(__name__)
 # profile in v1 — a known gap), and both recall and extraction degrade to a
 # no-op on any failure so memory never breaks a run.
 _MEMORY_STORE = "pgvector"
+# P6.5 memory_mode gate: block-⑤ recall and post-conversation extraction run
+# only in these modes — "none"/"conversation" turn long-term memory off. The
+# mode is resolved in ONE place (here, via `crew_config_from_flow`); the
+# engine's `_finish` keeps only its cheap deterministic payload pre-filter.
+_LONG_TERM_MEMORY_MODES = frozenset({"summary", "long_term"})
 _RECALL_K = 5
 _MAX_MEMORY_FACTS = 10
 _TRANSCRIPT_CHAR_CAP = 6000
@@ -219,6 +224,9 @@ class CrewConfig(BaseModel):
     # P4.8 slot ④: pinned `skill_version_id`s in attachment order, resolved
     # through the `SkillStore` seam at graph build (D6).
     skills: list[str] = Field(default_factory=list)
+    # P6.5: gates slot-⑤ recall and post-conversation extraction (slot ⑤/⑦
+    # gate) — long-term memory is on for "summary"/"long_term" only.
+    memory_mode: str = "long_term"
     context_budgeter: ContextBudgeter | None = None
 
 
@@ -487,11 +495,12 @@ class CrewSegmentRunner:
             return ""
 
     async def extract_memory(self, payload: dict[str, Any]) -> None:
-        """Post-conversation extraction (`RuntimeContext.crew` seam): read the
-        transcript from the thread store, summarize durable facts with the
-        workspace model, embed them, and write scope=user memories. Runs after
-        the run is already terminal, so it swallows every error and never
-        raises."""
+        """Post-conversation extraction (`RuntimeContext.crew` seam): resolve
+        the crew's `memory_mode` from the payload's flow coordinates (P6.5 —
+        skip unless long-term memory is on), then read the transcript from the
+        thread store, summarize durable facts with the workspace model, embed
+        them, and write scope=user memories. Runs after the run is already
+        terminal, so it swallows every error and never raises."""
         try:
             workspace_id = str(payload["workspace_id"])
             conversation_id = str(payload["conversation_id"])
@@ -500,6 +509,23 @@ class CrewSegmentRunner:
             _log.warning("extract_memory got a malformed payload: %r", payload)
             return
         try:
+            # P6.5 memory_mode gate — the authoritative check, resolved here
+            # (the harness owns crew-config resolution) from the payload's
+            # flow coordinates. A resolution failure aborts the best-effort
+            # extraction via the enclosing except, never raises.
+            seg_run = _SegmentRun(
+                run_id=str(payload.get("run_id") or ""),
+                flow_id=str(payload.get("flow_id") or ""),
+                flow_version=int(payload.get("flow_version") or 0),
+                workspace_id=workspace_id,
+                conversation_id=conversation_id,
+            )
+            definition = await self._definition(seg_run)
+            config = await crew_config_from_flow(
+                definition, self._registry, agents=self._agents, workspace_id=workspace_id
+            )
+            if config.memory_mode not in _LONG_TERM_MEMORY_MODES:
+                return
             store = self._registry.memory_stores().get(_MEMORY_STORE)
             if store is None:
                 return
@@ -673,7 +699,11 @@ class CrewSegmentRunner:
                 persona=config.persona,
                 instructions=config.instructions,
                 skills=await self._skill_bodies(run.workspace_id, config),
-                memory_recall=await self._recall_memory(run, recall_query),
+                memory_recall=(
+                    await self._recall_memory(run, recall_query)
+                    if config.memory_mode in _LONG_TERM_MEMORY_MODES
+                    else ""
+                ),
             )
         )
         return create_agent(

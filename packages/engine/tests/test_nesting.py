@@ -109,6 +109,15 @@ class PricedResolver:
     ) -> dict[str, Any] | None:
         return None
 
+    async def resolve_route(
+        self,
+        workspace_id: str,
+        *,
+        tier: str | None = None,
+        profile_name: str | None = None,
+    ) -> list[dict[str, Any]]:
+        return []
+
     async def resolve_pricing(self, provider: str, model: str) -> dict[str, Any] | None:
         if (provider, model) != ("fake", "fake-model"):
             return None

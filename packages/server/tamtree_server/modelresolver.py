@@ -13,6 +13,8 @@ from tamtree_server.crypto import EnvelopeCrypto
 
 __all__ = ["PostgresModelResolver"]
 
+_TIERS = ("fast", "balanced", "deep")
+
 
 class PostgresModelResolver:
     def __init__(self, db: AsyncEngine, crypto: EnvelopeCrypto) -> None:
@@ -54,6 +56,55 @@ class PostgresModelResolver:
             "api_key": api_key,
             "is_default": row.is_default,
         }
+
+    async def resolve_route(
+        self,
+        workspace_id: str,
+        *,
+        tier: str | None = None,
+        profile_name: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """P6.6: the ordered model-profile candidates for one model call.
+
+        Precedence: an explicit `profile_name` pins a single profile (a
+        cascade of length one — an explicit override never routes); otherwise
+        a `tier` resolves to its routing rule's ordered profile list (names
+        that no longer resolve are skipped); if neither yields a candidate,
+        the workspace default is the sole candidate. Each dict is a resolved
+        profile (credential decrypted) — the shape `resolve_profile` returns.
+        The list is empty only when an explicit pin does not resolve (the
+        caller turns that into an error, as it does for `resolve_profile`)."""
+        if profile_name:
+            profile = await self.resolve_profile(workspace_id, profile_name)
+            return [profile] if profile is not None else []
+        if tier in _TIERS:
+            resolved: list[dict[str, Any]] = []
+            for name in await self._route_profile_names(workspace_id, tier):
+                profile = await self.resolve_profile(workspace_id, name)
+                if profile is not None:
+                    resolved.append(profile)
+            if resolved:
+                return resolved
+        default = await self.resolve_profile(workspace_id, None)
+        return [default] if default is not None else []
+
+    async def _route_profile_names(self, workspace_id: str, tier: str) -> list[str]:
+        async with self._db.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT profile_names FROM routing_rules"
+                        " WHERE workspace_id = :ws AND tier = :tier"
+                    ),
+                    {"ws": workspace_id, "tier": tier},
+                )
+            ).first()
+        if row is None or not row.profile_names:
+            return []
+        return [str(name) for name in row.profile_names]
 
     async def resolve_pricing(self, provider: str, model: str) -> dict[str, Any] | None:
         """P4.9: the global price book (§10.2 — `model_pricing` has no

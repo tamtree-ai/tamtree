@@ -20,6 +20,7 @@ __all__ = ["PostgresAgentResolver"]
 _HEAD_SQL = text(
     "SELECT v.id AS version_id, v.instructions, v.allow_general_subagents,"
     " v.memory_mode,"
+    " v.model_tier,"
     " mp.name AS model_profile_name,"
     " pv.content_md AS persona_content,"
     " v.policy_ids"
@@ -89,6 +90,7 @@ class PostgresAgentResolver:
         return {
             "instructions": head.instructions,
             "model_profile": head.model_profile_name,  # None => workspace default
+            "model_tier": head.model_tier,  # P6.6 tier routing; None => no routing
             "persona": head.persona_content or "",
             "policies": policies,
             "allow_general_subagents": bool(head.allow_general_subagents),

@@ -2643,6 +2643,65 @@
         "title": "RegisterBody",
         "type": "object"
       },
+      "RoutingRuleOut": {
+        "properties": {
+          "profile_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Profile Names",
+            "type": "array"
+          },
+          "tier": {
+            "title": "Tier",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tier",
+          "profile_names",
+          "updated_at"
+        ],
+        "title": "RoutingRuleOut",
+        "type": "object"
+      },
+      "RoutingRulePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RoutingRuleOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "RoutingRulePage",
+        "type": "object"
+      },
+      "RoutingRuleUpsert": {
+        "properties": {
+          "profile_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Profile Names",
+            "type": "array"
+          }
+        },
+        "required": [
+          "profile_names"
+        ],
+        "title": "RoutingRuleUpsert",
+        "type": "object"
+      },
       "RunDetail": {
         "properties": {
           "run": {

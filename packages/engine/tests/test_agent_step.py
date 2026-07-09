@@ -88,6 +88,16 @@ class FixedResolver:
     ) -> dict[str, Any] | None:
         return dict(PROFILE) if name in (None, PROFILE["name"]) else None
 
+    async def resolve_route(
+        self,
+        workspace_id: str,
+        *,
+        tier: str | None = None,
+        profile_name: str | None = None,
+    ) -> list[dict[str, Any]]:
+        profile = await self.resolve_profile(workspace_id, profile_name)
+        return [profile] if profile is not None else []
+
     async def resolve_pricing(self, provider: str, model: str) -> dict[str, Any] | None:
         return None  # unpriced: steps ledger tokens with cost 0
 

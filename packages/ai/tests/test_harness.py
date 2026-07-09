@@ -87,6 +87,15 @@ class FixedProfiles:
     ) -> dict[str, Any] | None:
         return dict(PROFILE)
 
+    async def resolve_route(
+        self,
+        workspace_id: str,
+        *,
+        tier: str | None = None,
+        profile_name: str | None = None,
+    ) -> list[dict[str, Any]]:
+        return [dict(PROFILE)]
+
     async def resolve_pricing(self, provider: str, model: str) -> dict[str, Any] | None:
         return None  # unpriced: segment cost stays 0
 
@@ -1092,3 +1101,45 @@ async def test_extract_memory_aborts_when_mode_unresolvable() -> None:
     # flow_version=0 routes to the draft-snapshot path; run "r" has none.
     await runner.extract_memory(_extract_payload(flow_id="", flow_version=0))
     assert store.written == []
+
+
+# -- P6.6 lead-model cascade -------------------------------------------------
+
+
+class _RouteProfiles(FixedProfiles):
+    """A resolver whose route returns `n` copies of the profile — the lead
+    then cascades across them (P6.6)."""
+
+    def __init__(self, count: int) -> None:
+        self._count = count
+
+    async def resolve_route(
+        self,
+        workspace_id: str,
+        *,
+        tier: str | None = None,
+        profile_name: str | None = None,
+    ) -> list[dict[str, Any]]:
+        return [dict(PROFILE) for _ in range(self._count)]
+
+
+async def test_model_for_wraps_a_multi_profile_route_in_a_cascade() -> None:
+    from tamtree_ai.providers import CascadingChatModel
+
+    model = FakeModel(responses=[AIMessage(content="ok")])
+    runner, _ = _runner(model, crew_flow())
+    runner._models = _RouteProfiles(2)
+    built = await runner._model_for("ws", None, "balanced")
+    assert isinstance(built, CascadingChatModel)
+    assert len(built.models) == 2
+
+
+async def test_model_for_single_profile_is_not_wrapped() -> None:
+    from tamtree_ai.providers import CascadingChatModel
+
+    model = FakeModel(responses=[AIMessage(content="ok")])
+    runner, _ = _runner(model, crew_flow())
+    runner._models = _RouteProfiles(1)
+    built = await runner._model_for("ws", None, None)
+    assert not isinstance(built, CascadingChatModel)
+    assert built is model

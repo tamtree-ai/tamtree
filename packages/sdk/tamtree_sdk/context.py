@@ -61,6 +61,15 @@ class ExecutionContext(Protocol):
     # api_key/is_default), decrypted key included; None = workspace default.
     # A dict (not a typed model) so the sdk stays free of the AI layer.
 
+    async def model_route(
+        self, *, tier: str | None = None, name: str | None = None
+    ) -> list[dict[str, Any]]: ...
+
+    # P6.6: the ordered model-profile candidates for one model call (cascade).
+    # An explicit `name` pins one profile; a `tier` resolves its workspace
+    # routing rule's ordered list; neither ⇒ the workspace default. Same dict
+    # shape as `model_profile`. Raises if the resolver yields no candidate.
+
 
 @runtime_checkable
 class Node(Protocol):

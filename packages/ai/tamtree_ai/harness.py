@@ -56,7 +56,7 @@ from tamtree_ai.events import (
 from tamtree_ai.fsbackend import ObjectStoreBackend, crew_fs_key
 from tamtree_ai.models import ModelProfile
 from tamtree_ai.prompt import ContextBudgeter, PromptAssemblyInput, assemble_system_prompt
-from tamtree_ai.providers import get_chat_model
+from tamtree_ai.providers import CascadingChatModel, get_chat_model
 from tamtree_ai.skillmd import parse_skill_markdown
 
 __all__ = [
@@ -157,6 +157,18 @@ class ProfileSource(Protocol):
         self, workspace_id: str, name: str | None = None
     ) -> dict[str, Any] | None: ...
 
+    async def resolve_route(
+        self,
+        workspace_id: str,
+        *,
+        tier: str | None = None,
+        profile_name: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """P6.6: the ordered model-profile candidates for one model call
+        (cascade). Pin (`profile_name`) → tier route → workspace default;
+        empty only when an explicit pin does not resolve."""
+        ...
+
     async def resolve_pricing(self, provider: str, model: str) -> dict[str, Any] | None:
         """P4.9: `{"input_per_1k": Decimal, "output_per_1k": Decimal}` from
         the price book — None leaves segment cost at 0."""
@@ -206,6 +218,7 @@ class MemberConfig(BaseModel):
     description: str = ""
     instructions: str = ""
     model_profile: str | None = None
+    model_tier: str | None = None  # P6.6: route this member's model (cascade)
 
 
 class CrewConfig(BaseModel):
@@ -214,6 +227,9 @@ class CrewConfig(BaseModel):
 
     instructions: str = "You are the lead agent of this crew."
     model_profile: str | None = None  # None = workspace default
+    # P6.6: `fast|balanced|deep` routes the lead through the workspace routing
+    # rule (cascade); None = no routing. An explicit `model_profile` wins.
+    model_tier: str | None = None
     members: list[MemberConfig] = Field(default_factory=list)
     # §5.1: ad-hoc general-purpose subagents are off by default.
     allow_general_subagents: bool = False
@@ -447,11 +463,24 @@ class CrewSegmentRunner:
             bodies.append(parse_skill_markdown(str(version["content_md"])).body)
         return bodies
 
-    async def _model_for(self, workspace_id: str, profile_name: str | None) -> BaseChatModel:
-        profile = await self._models.resolve_profile(workspace_id, profile_name)
-        if profile is None:
+    async def _model_for(
+        self, workspace_id: str, profile_name: str | None, tier: str | None = None
+    ) -> BaseChatModel:
+        """The lead/member chat model (P6.6). Resolves the ordered route
+        candidates (pin `profile_name` → `tier` route → workspace default);
+        a single candidate is used directly, an ordered list becomes a
+        `CascadingChatModel` that fails over (and, once the P7 judge is wired,
+        escalates) across them. The injected `model_factory` still builds one
+        model per profile — cascade just wraps them."""
+        profiles = await self._models.resolve_route(
+            workspace_id, tier=tier, profile_name=profile_name
+        )
+        if not profiles:
             raise ValueError(f"no model profile {profile_name!r} (or workspace default)")
-        return self._model_factory(profile)
+        models = [self._model_factory(profile) for profile in profiles]
+        if len(models) == 1:
+            return models[0]
+        return CascadingChatModel(models=models)
 
     # -- P6.4 per-end-user memory ----------------------------------------
 
@@ -641,7 +670,9 @@ class CrewSegmentRunner:
         clock: _TurnClock,
         recall_query: str,
     ) -> Any:
-        lead_model = await self._model_for(run.workspace_id, config.model_profile)
+        lead_model = await self._model_for(
+            run.workspace_id, config.model_profile, config.model_tier
+        )
         middleware: list[AgentMiddleware[Any, Any, Any]] = [
             TodoListMiddleware(),
             FilesystemMiddleware(backend=backend),
@@ -649,8 +680,8 @@ class CrewSegmentRunner:
         subagents: list[SubAgent] = []
         for member in config.members:
             member_model = (
-                await self._model_for(run.workspace_id, member.model_profile)
-                if member.model_profile
+                await self._model_for(run.workspace_id, member.model_profile, member.model_tier)
+                if (member.model_profile or member.model_tier)
                 else lead_model
             )
             subagents.append(
@@ -847,8 +878,14 @@ class CrewSegmentRunner:
         turns_used = 0
         delegations: list[str] = []
         interrupted = False
-        # P4.9: everything in the segment prices at the lead profile's rate.
-        lead_profile = await self._models.resolve_profile(run.workspace_id, config.model_profile)
+        # P4.9: everything in the segment prices at the lead profile's rate —
+        # the primary (first) candidate of the lead's route (P6.6). A cascade
+        # that fails over to a cheaper/pricier profile mid-segment is a flat
+        # approximation in v1, same class as the existing single-rate estimate.
+        lead_route = await self._models.resolve_route(
+            run.workspace_id, tier=config.model_tier, profile_name=config.model_profile
+        )
+        lead_profile = lead_route[0] if lead_route else None
         rates = None
         if lead_profile is not None:
             rates = await self._models.resolve_pricing(

@@ -22,6 +22,7 @@ class FakeExecutionContext:
         params: dict[str, Any] | None = None,
         credentials: dict[str, dict[str, str]] | None = None,
         model_profiles: dict[str, dict[str, Any]] | None = None,
+        routing_rules: dict[str, list[str]] | None = None,
         egress_block_private: bool = False,
         egress_allowlist: list[str] | None = None,
     ) -> None:
@@ -35,6 +36,7 @@ class FakeExecutionContext:
         self._params = params or {}
         self._credentials = credentials or {}
         self._model_profiles = model_profiles or {}
+        self._routing_rules = routing_rules or {}  # P6.6: tier -> ordered profile names
         self._binaries: dict[str, bytes] = {}
         self._http: httpx.AsyncClient | None = None
         self._egress_block_private = egress_block_private
@@ -106,6 +108,24 @@ class FakeExecutionContext:
             if profile.get("is_default"):
                 return dict(profile)
         raise KeyError("no default model profile configured")
+
+    async def model_route(
+        self, *, tier: str | None = None, name: str | None = None
+    ) -> list[dict[str, Any]]:
+        """P6.6: pin (`name`) → tier route (`routing_rules`) → workspace
+        default. Names that do not resolve are skipped, mirroring the real
+        resolver; an empty result raises, like `model_profile`."""
+        if name is not None:
+            return [await self.model_profile(name)]
+        if tier is not None and tier in self._routing_rules:
+            route: list[dict[str, Any]] = []
+            for profile_name in self._routing_rules[tier]:
+                profile = self._model_profiles.get(profile_name)
+                if profile is not None:
+                    route.append(dict(profile))
+            if route:
+                return route
+        return [await self.model_profile(None)]
 
 
 class FakeIngestContext:

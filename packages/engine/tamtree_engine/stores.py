@@ -197,6 +197,19 @@ class ModelResolver(Protocol):
         self, workspace_id: str, name: str | None = None
     ) -> dict[str, Any] | None: ...
 
+    async def resolve_route(
+        self,
+        workspace_id: str,
+        *,
+        tier: str | None = None,
+        profile_name: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """P6.6: the ordered model-profile candidates for one model call
+        (cascade). An explicit `profile_name` pins one profile; a `tier`
+        resolves its routing rule's ordered list; neither ⇒ the workspace
+        default. Empty only when an explicit pin does not resolve."""
+        ...
+
     async def resolve_pricing(self, provider: str, model: str) -> dict[str, Any] | None:
         """P4.9: the `model_pricing` price-book row for a provider/model as
         `{"input_per_1k": Decimal, "output_per_1k": Decimal}` — None when the

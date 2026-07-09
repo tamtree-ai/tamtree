@@ -9,7 +9,7 @@ Nothing outside `packages/ai` may import this module (it pulls in
 
 import json
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
-from typing import Any
+from typing import Any, cast
 
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel, LanguageModelInput
@@ -26,11 +26,17 @@ from langchain_core.runnables import Runnable
 from langchain_core.tools import BaseTool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from litellm.router import Router
-from pydantic import ConfigDict
+from pydantic import ConfigDict, PrivateAttr, field_validator
 
+from tamtree_ai.cascade import AttemptRecord, CascadeExhaustedError, CascadeOutcome, run_cascade
 from tamtree_ai.models import ModelProfile, build_router
 
-__all__ = ["TamtreeChatModel", "get_chat_model"]
+__all__ = [
+    "CascadingChatModel",
+    "TamtreeChatModel",
+    "get_cascading_chat_model",
+    "get_chat_model",
+]
 
 
 def _usage_metadata(usage: Any) -> UsageMetadata | None:
@@ -192,3 +198,217 @@ def get_chat_model(profile: ModelProfile, router: Router | None = None) -> Tamtr
     Router where one exists (workers build it once from the DB); omitting it
     builds a single-profile Router — fine for one-off calls and tests."""
     return TamtreeChatModel(router=router or build_router([profile]), model=profile.name)
+
+
+def _never_escalate(_text: str) -> bool:
+    """Default judge: every answer is adequate (v1 ships no judge; P6.6)."""
+    return False
+
+
+def _text_of(result: ChatResult) -> str:
+    """The first generation's message content as str (empty string if none)."""
+    if not result.generations:
+        return ""
+    content = result.generations[0].message.content
+    return content if isinstance(content, str) else ""
+
+
+class CascadingChatModel(BaseChatModel):
+    """Cascade over an ordered list of chat models (one per routed profile,
+    P6.6). Non-streaming calls get full cascade: try each model in order,
+    escalate to the next on a provider error OR when `should_escalate(text)`
+    says the answer is inadequate (the judge seam), accept the first adequate
+    answer (or the last if all escalate). Streaming can only fail OVER, never
+    escalate on content: once a token has been yielded it cannot be unsent, so
+    `_astream`/`_stream` try the next model ONLY when the current one raises
+    BEFORE yielding its first chunk — `should_escalate` is never consulted in
+    streaming. Records which profile answered + the attempt trail on
+    `last_outcome` for the caller's cost/telemetry rollup (streaming outcomes
+    carry `result=None`; the chunks already went to the caller).
+
+    `models` is typed `list[BaseChatModel]` so tests (and future adapters) can
+    cascade over any chat model; `get_cascading_chat_model` builds
+    `TamtreeChatModel`s, one per profile, over a single shared Router.
+    """
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    models: list[BaseChatModel]
+    should_escalate: Callable[[str], bool] = _never_escalate
+
+    # Kwargs bound by `bind_tools` (tools/tool_choice), merged into every call.
+    _bound: dict[str, Any] = PrivateAttr(default_factory=dict)
+    _last_outcome: CascadeOutcome[BaseChatModel, Any] | None = PrivateAttr(default=None)
+
+    @field_validator("models")
+    @classmethod
+    def _non_empty(cls, value: list[BaseChatModel]) -> list[BaseChatModel]:
+        if not value:
+            raise ValueError("CascadingChatModel needs at least one model")
+        return value
+
+    @property
+    def last_outcome(self) -> CascadeOutcome[BaseChatModel, Any] | None:
+        """The attempt trail of the most recent call (None before any call)."""
+        return self._last_outcome
+
+    @property
+    def _llm_type(self) -> str:
+        return "tamtree-cascade"
+
+    @property
+    def _identifying_params(self) -> dict[str, Any]:
+        return {"models": [model._llm_type for model in self.models]}
+
+    def bind_tools(
+        self,
+        tools: Sequence[dict[str, Any] | type | Callable[..., Any] | BaseTool],
+        *,
+        tool_choice: str | dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> Runnable[LanguageModelInput, AIMessage]:
+        """Bind tools by storing the formatted kwargs on a copy — they are
+        merged into every inner model's request, so each cascade attempt sees
+        the same tools (rather than wrapping each inner model in a Runnable
+        binding, which would erase its chat-model surface)."""
+        formatted = [convert_to_openai_tool(tool) for tool in tools]
+        if tool_choice is not None:
+            kwargs["tool_choice"] = tool_choice
+        bound = self.model_copy()
+        bound._bound = {**self._bound, "tools": formatted, **kwargs}
+        bound._last_outcome = None
+        return cast("Runnable[LanguageModelInput, AIMessage]", bound)
+
+    def _merged(self, kwargs: dict[str, Any]) -> dict[str, Any]:
+        return {**self._bound, **kwargs}
+
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: CallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        merged = self._merged(kwargs)
+        # Synchronous mirror of `run_cascade` (which is async-only).
+        attempts: list[AttemptRecord[BaseChatModel]] = []
+        last_error: Exception | None = None
+        last_index = len(self.models) - 1
+        for index, model in enumerate(self.models):
+            try:
+                result = model._generate(messages, stop, run_manager, **merged)
+            except Exception as error:
+                attempts.append(AttemptRecord(model, "error", str(error)))
+                last_error = error
+                continue
+            if index < last_index and self.should_escalate(_text_of(result)):
+                attempts.append(AttemptRecord(model, "escalated"))
+                continue
+            attempts.append(AttemptRecord(model, "accepted"))
+            self._last_outcome = CascadeOutcome(result, model, attempts)
+            return result
+        assert last_error is not None
+        raise last_error
+
+    async def _agenerate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: AsyncCallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        merged = self._merged(kwargs)
+
+        async def attempt(model: BaseChatModel) -> ChatResult:
+            return await model._agenerate(messages, stop, run_manager, **merged)
+
+        try:
+            outcome = await run_cascade(
+                self.models,
+                attempt,
+                should_escalate=lambda result: self.should_escalate(_text_of(result)),
+            )
+        except CascadeExhaustedError as error:
+            # Surface the underlying provider error to the caller.
+            raise error.last_error from error
+        self._last_outcome = outcome
+        return outcome.result
+
+    def _stream(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: CallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> Iterator[ChatGenerationChunk]:
+        merged = self._merged(kwargs)
+        attempts: list[AttemptRecord[BaseChatModel]] = []
+        last_error: Exception | None = None
+        for model in self.models:
+            stream = iter(model._stream(messages, stop, run_manager, **merged))
+            try:
+                first = next(stream)
+            except StopIteration:
+                # An empty stream is a successful (empty) answer, not a failure.
+                attempts.append(AttemptRecord(model, "accepted"))
+                self._last_outcome = CascadeOutcome(None, model, attempts)
+                return
+            except Exception as error:
+                attempts.append(AttemptRecord(model, "error", str(error)))
+                last_error = error
+                continue
+            attempts.append(AttemptRecord(model, "accepted"))
+            self._last_outcome = CascadeOutcome(None, model, attempts)
+            yield first
+            yield from stream  # past the first chunk, errors propagate
+            return
+        assert last_error is not None
+        raise last_error
+
+    async def _astream(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: AsyncCallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> AsyncIterator[ChatGenerationChunk]:
+        merged = self._merged(kwargs)
+        attempts: list[AttemptRecord[BaseChatModel]] = []
+        last_error: Exception | None = None
+        for model in self.models:
+            stream = model._astream(messages, stop, run_manager, **merged)
+            try:
+                first = await anext(stream)
+            except StopAsyncIteration:
+                # An empty stream is a successful (empty) answer, not a failure.
+                attempts.append(AttemptRecord(model, "accepted"))
+                self._last_outcome = CascadeOutcome(None, model, attempts)
+                return
+            except Exception as error:
+                attempts.append(AttemptRecord(model, "error", str(error)))
+                last_error = error
+                continue
+            attempts.append(AttemptRecord(model, "accepted"))
+            self._last_outcome = CascadeOutcome(None, model, attempts)
+            yield first
+            async for chunk in stream:  # past the first chunk, errors propagate
+                yield chunk
+            return
+        assert last_error is not None
+        raise last_error
+
+
+def get_cascading_chat_model(
+    profiles: list[ModelProfile],
+    router: Router | None = None,
+    *,
+    should_escalate: Callable[[str], bool] = _never_escalate,
+) -> CascadingChatModel:
+    """Build a cascading chat model from an ordered profile list. A single
+    shared Router is built across ALL profiles (routed by name) so failover
+    reuses connection pools; pass one in where the worker already built it."""
+    shared = router or build_router(profiles)
+    models: list[BaseChatModel] = [
+        TamtreeChatModel(router=shared, model=profile.name) for profile in profiles
+    ]
+    return CascadingChatModel(models=models, should_escalate=should_escalate)

@@ -916,3 +916,14 @@ class _NodeExecutionContext:
             what = f"model profile {name!r}" if name else "a default model profile"
             raise KeyError(f"workspace has no {what}")
         return profile
+
+    async def model_route(
+        self, *, tier: str | None = None, name: str | None = None
+    ) -> list[dict[str, Any]]:
+        if self._models is None:
+            raise NotImplementedError("worker booted without a model resolver")
+        profiles = await self._models.resolve_route(self.workspace_id, tier=tier, profile_name=name)
+        if not profiles:
+            what = f"model profile {name!r}" if name else "a default model profile"
+            raise KeyError(f"workspace has no {what}")
+        return profiles

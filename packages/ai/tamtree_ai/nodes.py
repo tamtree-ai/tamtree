@@ -23,6 +23,7 @@ from tamtree_sdk import ExecutionContext, Item, NodeManifest
 from tamtree_sdk.events import TokenEvent
 from tamtree_sdk.manifest import PortSpec
 
+from tamtree_ai.cascade import CascadeExhaustedError, run_cascade
 from tamtree_ai.embeddings import FAKE_EMBED_DIMS, fake_embedding
 from tamtree_ai.models import FAKE_PROVIDER, ModelProfile, build_router
 
@@ -59,6 +60,25 @@ _PROFILE_PARAM: dict[str, Any] = {
     "description": "Model profile name; blank uses the workspace default.",
 }
 
+# P6.6: a tier routes this node through the workspace routing rule (cascade).
+# A set `model_profile` pins one profile and wins over the tier.
+_TIER_PARAM: dict[str, Any] = {
+    "name": "model_tier",
+    "label": "Routing tier",
+    "type": "options",
+    "options": [
+        {"label": "Default (use model above)", "value": ""},
+        {"label": "Fast", "value": "fast"},
+        {"label": "Balanced", "value": "balanced"},
+        {"label": "Deep", "value": "deep"},
+    ],
+    "default": "",
+    "description": (
+        "Route this step through the workspace routing rule for the tier, "
+        "cascading across its models. Ignored when a specific model is set above."
+    ),
+}
+
 _AI_ATTACHMENT_PORTS: tuple[PortSpec, ...] = (
     PortSpec(name="ai_model", type="ai_model"),
     PortSpec(name="ai_tool", type="ai_tool"),
@@ -73,6 +93,20 @@ _AI_ATTACHMENT_PORTS: tuple[PortSpec, ...] = (
 async def _resolve_profile(ctx: ExecutionContext, item: Item) -> ModelProfile:
     name = ctx.param("model_profile", item=item)
     return ModelProfile.model_validate(await ctx.model_profile(name or None))
+
+
+async def _resolve_route(ctx: ExecutionContext, item: Item) -> list[ModelProfile]:
+    """P6.6: the ordered profile candidates for this item — a pinned
+    `model_profile` (single candidate), else the `model_tier` route, else the
+    workspace default. Model calls cascade across them, failing over to the
+    next on a provider error (structured nodes also fail over on a schema
+    failure). One candidate = the pre-P6.6 single-profile path."""
+    name_val = ctx.param("model_profile", item=item)
+    tier_val = ctx.param("model_tier", item=item)
+    name = str(name_val) if name_val else None
+    tier = str(tier_val) if tier_val else None
+    profiles = await ctx.model_route(tier=tier, name=name)
+    return [ModelProfile.model_validate(profile) for profile in profiles]
 
 
 class _RouterCache:
@@ -168,6 +202,7 @@ class LlmChatNode:
         description="Sends a prompt to a model and outputs the reply, streaming tokens live.",
         params=[
             _PROFILE_PARAM,
+            _TIER_PARAM,
             {"name": "system_prompt", "label": "System prompt", "type": "string", "default": ""},
             {"name": "prompt", "label": "Prompt", "type": "string", "required": True},
         ],
@@ -177,7 +212,7 @@ class LlmChatNode:
         routers = _RouterCache()
         outputs: list[Item] = []
         for item in ctx.input_items() or [Item()]:
-            profile = await _resolve_profile(ctx, item)
+            route = await _resolve_route(ctx, item)
             # LiteLLM accepts plain role/content dicts; its TypedDict union
             # is narrower than what it actually takes, hence list[Any].
             messages: list[Any] = []
@@ -186,22 +221,9 @@ class LlmChatNode:
                 messages.append({"role": "system", "content": str(system_prompt)})
             messages.append({"role": "user", "content": _require_text(ctx, "prompt", item)})
 
-            response = await routers.get(profile).acompletion(
-                model=profile.name, messages=messages, stream=True
+            profile, parts, tokens_in, tokens_out = await self._stream_reply(
+                ctx, routers, route, messages
             )
-            parts: list[str] = []
-            tokens_in = tokens_out = 0
-            async for chunk in response:
-                usage = getattr(chunk, "usage", None)
-                if usage is not None:
-                    tokens_in = int(getattr(usage, "prompt_tokens", 0) or 0)
-                    tokens_out = int(getattr(usage, "completion_tokens", 0) or 0)
-                if not chunk.choices:
-                    continue
-                delta = chunk.choices[0].delta.content or ""
-                if delta:
-                    parts.append(delta)
-                    await ctx.emit_event(_token_event(ctx, delta))
             ctx.report_usage(
                 tokens_in=tokens_in,
                 tokens_out=tokens_out,
@@ -220,6 +242,48 @@ class LlmChatNode:
                 )
             )
         return {"main": outputs}
+
+    async def _stream_reply(
+        self,
+        ctx: ExecutionContext,
+        routers: "_RouterCache",
+        route: list[ModelProfile],
+        messages: list[Any],
+    ) -> tuple[ModelProfile, list[str], int, int]:
+        """Stream a reply across the route (P6.6). Fails over to the next
+        profile only when a candidate errors BEFORE its first token — once a
+        token has streamed to the caller it cannot be unsent, so a mid-stream
+        error propagates. A single-profile route is the pre-P6.6 path."""
+        last_error: Exception | None = None
+        last_index = len(route) - 1
+        for index, profile in enumerate(route):
+            parts: list[str] = []
+            tokens_in = tokens_out = 0
+            emitted = False
+            try:
+                response = await routers.get(profile).acompletion(
+                    model=profile.name, messages=messages, stream=True
+                )
+                async for chunk in response:
+                    usage = getattr(chunk, "usage", None)
+                    if usage is not None:
+                        tokens_in = int(getattr(usage, "prompt_tokens", 0) or 0)
+                        tokens_out = int(getattr(usage, "completion_tokens", 0) or 0)
+                    if not chunk.choices:
+                        continue
+                    delta = chunk.choices[0].delta.content or ""
+                    if delta:
+                        parts.append(delta)
+                        emitted = True
+                        await ctx.emit_event(_token_event(ctx, delta))
+            except Exception as error:
+                if emitted or index == last_index:
+                    raise
+                last_error = error
+                continue
+            return profile, parts, tokens_in, tokens_out
+        assert last_error is not None
+        raise last_error
 
 
 class EmbedNode:
@@ -326,6 +390,32 @@ async def _structured_completion(
     raise ValueError(f"structured output failed schema validation after one retry: {last_error}")
 
 
+async def _structured_cascade(
+    route: list[ModelProfile],
+    routers: "_RouterCache",
+    *,
+    instruction: str,
+    text: str,
+    schema: dict[str, Any],
+) -> tuple[Any, ModelProfile]:
+    """Run `_structured_completion` across the route (P6.6): the first profile
+    whose reply passes schema validation wins; a provider error or a
+    still-invalid reply (after the in-call retry) fails over to the next
+    profile. When every candidate fails, surface the last underlying error
+    (the schema/provider message) rather than the cascade wrapper."""
+
+    async def attempt(profile: ModelProfile) -> Any:
+        return await _structured_completion(
+            routers.get(profile), profile, instruction=instruction, text=text, schema=schema
+        )
+
+    try:
+        outcome = await run_cascade(route, attempt)
+    except CascadeExhaustedError as error:
+        raise error.last_error from error
+    return outcome.result, outcome.candidate
+
+
 class ClassifyNode:
     name: ClassVar[str] = "tamtree.classify"
     manifest: ClassVar[NodeManifest] = _manifest(
@@ -334,6 +424,7 @@ class ClassifyNode:
         description="Sorts text into one of your categories.",
         params=[
             _PROFILE_PARAM,
+            _TIER_PARAM,
             {"name": "text", "label": "Text", "type": "string", "required": True},
             {
                 "name": "categories",
@@ -349,7 +440,7 @@ class ClassifyNode:
         routers = _RouterCache()
         outputs: list[Item] = []
         for item in ctx.input_items() or [Item()]:
-            profile = await _resolve_profile(ctx, item)
+            route = await _resolve_route(ctx, item)
             categories = ctx.param("categories", item=item)
             if (
                 not isinstance(categories, list)
@@ -363,11 +454,12 @@ class ClassifyNode:
                 "required": ["category"],
                 "additionalProperties": False,
             }
-            data = await _structured_completion(
-                routers.get(profile),
-                profile,
+            text = _require_text(ctx, "text", item)
+            data, profile = await _structured_cascade(
+                route,
+                routers,
                 instruction="Classify the user's text into exactly one of the given categories.",
-                text=_require_text(ctx, "text", item),
+                text=text,
                 schema=schema,
             )
             outputs.append(
@@ -386,6 +478,7 @@ class ExtractNode:
         description="Pulls structured fields out of text using your JSON schema.",
         params=[
             _PROFILE_PARAM,
+            _TIER_PARAM,
             {"name": "text", "label": "Text", "type": "string", "required": True},
             {
                 "name": "schema",
@@ -401,14 +494,14 @@ class ExtractNode:
         routers = _RouterCache()
         outputs: list[Item] = []
         for item in ctx.input_items() or [Item()]:
-            profile = await _resolve_profile(ctx, item)
+            route = await _resolve_route(ctx, item)
             schema = ctx.param("schema", item=item)
             if not isinstance(schema, dict) or not schema:
                 raise ValueError("'schema' must resolve to a JSON Schema object")
             jsonschema.Draft202012Validator.check_schema(schema)
-            data = await _structured_completion(
-                routers.get(profile),
-                profile,
+            data, profile = await _structured_cascade(
+                route,
+                routers,
                 instruction="Extract the requested fields from the user's text.",
                 text=_require_text(ctx, "text", item),
                 schema=schema,

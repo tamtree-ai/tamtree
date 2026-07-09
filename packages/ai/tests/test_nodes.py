@@ -5,6 +5,7 @@ the real LiteLLM Router with the fake provider's `mock_response` (scriptable
 via profile params since P4.2); the retry counting uses a stub router."""
 
 import json
+import uuid
 from types import SimpleNamespace
 from typing import Any
 
@@ -27,8 +28,11 @@ from tamtree_sdk.testing import FakeExecutionContext
 def _fake_profile(
     name: str = "fake default", *, is_default: bool = True, params: dict[str, Any] | None = None
 ) -> dict[str, Any]:
+    # A distinct id per name so the node's per-profile `_RouterCache` (keyed by
+    # id) builds one router per cascade candidate (P6.6).
+    ident = str(uuid.uuid5(uuid.NAMESPACE_OID, name))
     return {
-        "id": "11111111-1111-1111-1111-111111111111",
+        "id": ident,
         "name": name,
         "provider": "fake",
         "model": "fakemodel",
@@ -243,3 +247,95 @@ async def test_valid_json_wrong_schema_counts_as_invalid(scripted: Any) -> None:
     with pytest.raises(ValueError, match="after one retry"):
         await ExtractNode().execute(_ctx({"text": "x", "schema": schema}))
     assert router.calls == 2
+
+
+# -- P6.6 routing & cascades -------------------------------------------------
+
+
+class _StreamRouter:
+    """A Router whose `acompletion(stream=True)` either raises (a provider
+    failure) or yields one scripted content chunk."""
+
+    def __init__(self, *, fail: bool = False, text: str = "") -> None:
+        self.fail = fail
+        self.text = text
+        self.calls = 0
+
+    async def acompletion(self, **kwargs: Any) -> Any:
+        self.calls += 1
+        if self.fail:
+            raise RuntimeError("provider down")
+
+        async def gen() -> Any:
+            yield SimpleNamespace(
+                choices=[SimpleNamespace(delta=SimpleNamespace(content=self.text))],
+                usage=SimpleNamespace(prompt_tokens=3, completion_tokens=2),
+            )
+
+        return gen()
+
+
+def _by_profile(monkeypatch: pytest.MonkeyPatch, routers: dict[str, Any]) -> None:
+    """Route `build_router([profile])` to the stub keyed by the profile name,
+    so a cascade over two profiles gets two distinct scripted routers."""
+    monkeypatch.setattr(ai_nodes, "build_router", lambda profiles: routers[profiles[0].name])
+
+
+def _route_ctx(params: dict[str, Any]) -> FakeExecutionContext:
+    profiles = {
+        "cheap": _fake_profile("cheap", is_default=False),
+        "smart": _fake_profile("smart", is_default=False),
+    }
+    return FakeExecutionContext(
+        params={**params, "model_tier": "balanced"},
+        model_profiles=profiles,
+        routing_rules={"balanced": ["cheap", "smart"]},
+    )
+
+
+async def test_classify_cascades_to_next_profile_on_schema_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    routers = {
+        "cheap": _ScriptedRouter(["not json"]),  # invalid on both the call + retry
+        "smart": _ScriptedRouter(['{"category": "billing"}']),
+    }
+    _by_profile(monkeypatch, routers)
+    ctx = _route_ctx({"text": "refund", "categories": ["billing", "support"]})
+    outputs = await ClassifyNode().execute(ctx)
+    assert outputs["main"][0].json_["category"] == "billing"
+    assert outputs["main"][0].json_["model_profile"] == "smart"  # failed over
+    assert routers["cheap"].calls == 2  # first call + one retry, both invalid
+    assert routers["smart"].calls == 1
+
+
+async def test_structured_cascade_exhausted_raises_last_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    routers = {"cheap": _ScriptedRouter(["not json"]), "smart": _ScriptedRouter(["also bad"])}
+    _by_profile(monkeypatch, routers)
+    schema = {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}
+    with pytest.raises(ValueError, match="after one retry"):
+        await ExtractNode().execute(_route_ctx({"text": "x", "schema": schema}))
+    assert routers["cheap"].calls == 2
+    assert routers["smart"].calls == 2  # both candidates tried, then the last error surfaced
+
+
+async def test_llm_chat_fails_over_before_first_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    routers = {"cheap": _StreamRouter(fail=True), "smart": _StreamRouter(text="hello")}
+    _by_profile(monkeypatch, routers)
+    outputs = await LlmChatNode().execute(_route_ctx({"prompt": "hi"}))
+    assert outputs["main"][0].json_["text"] == "hello"
+    assert outputs["main"][0].json_["model_profile"] == "smart"
+    assert routers["cheap"].calls == 1
+    assert routers["smart"].calls == 1
+
+
+async def test_llm_chat_pinned_profile_does_not_route(monkeypatch: pytest.MonkeyPatch) -> None:
+    # An explicit model_profile wins over the tier — no cascade, "cheap" unused.
+    routers = {"cheap": _StreamRouter(fail=True), "smart": _StreamRouter(text="pinned")}
+    _by_profile(monkeypatch, routers)
+    ctx = _route_ctx({"prompt": "hi", "model_profile": "smart"})
+    outputs = await LlmChatNode().execute(ctx)
+    assert outputs["main"][0].json_["model_profile"] == "smart"
+    assert routers["cheap"].calls == 0

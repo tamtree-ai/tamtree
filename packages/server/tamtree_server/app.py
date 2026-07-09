@@ -38,6 +38,7 @@ from tamtree_server.credentials import configure as configure_credentials
 from tamtree_server.credentials_api import credentials_router
 from tamtree_server.crypto import EnvelopeCrypto, resolve_root_key
 from tamtree_server.db import create_engine, ensure_default_workspace
+from tamtree_server.endusers_api import endusers_router
 from tamtree_server.knowledge_api import knowledge_router
 from tamtree_server.oauth_api import oauth_router
 from tamtree_server.personas_api import personas_router
@@ -99,9 +100,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     crypto = EnvelopeCrypto(resolve_root_key(settings))
     configure_credentials(engine=engine, crypto=crypto)
     from tamtree_server.pgvector_adapter import configure as configure_pgvector
+    from tamtree_server.pgvector_memory import configure as configure_pgvector_memory
     from tamtree_server.qdrant_adapter import configure as configure_qdrant
 
     configure_pgvector(engine=engine)
+    configure_pgvector_memory(engine=engine)
     configure_qdrant(url=settings.qdrant_url, api_key=settings.qdrant_api_key)
     registry = PluginRegistry()
     registry.discover()
@@ -197,6 +200,7 @@ def create_app(
         app.include_router(tools_router)  # tools + MCP servers (P5.5)
     app.include_router(plugins_router)  # community node plugins (P5.7)
     app.include_router(knowledge_router)  # knowledge bases CRUD (P6.1)
+    app.include_router(endusers_router)  # end-user identity + merge (P6.4)
     app.include_router(vector_stores_router)  # vector store inventory (P6.3)
     app.include_router(agents_router)  # agents CRUD (P-AGENTS)
     app.include_router(webhook_router)  # public trigger ingress (P3.2)

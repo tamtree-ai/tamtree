@@ -218,6 +218,14 @@ class SegmentRunner(Protocol):
         self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
     ) -> dict[str, Any]: ...
 
+    async def extract_memory(self, payload: dict[str, Any]) -> None:
+        """P6.4 post-conversation per-end-user memory extraction: read the
+        conversation transcript from the thread store, summarize durable facts
+        with the workspace's model, embed them, and write scope=user memories
+        through the registry's `MemoryStore`. `payload` is an
+        `ExtractUserMemoryInput` dump. Best-effort — never raises."""
+        ...
+
 
 @runtime_checkable
 class KbStore(Protocol):

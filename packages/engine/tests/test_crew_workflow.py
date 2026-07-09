@@ -75,6 +75,7 @@ class ScriptedRunner:
     def __init__(self, script: list[dict[str, Any]]) -> None:
         self.script = list(script)
         self.calls: list[dict[str, Any]] = []
+        self.extractions: list[dict[str, Any]] = []
 
     async def run_segment(
         self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
@@ -84,6 +85,9 @@ class ScriptedRunner:
         if not self.script:
             raise AssertionError("segment script exhausted")
         return dict(self.script.pop(0))
+
+    async def extract_memory(self, payload: dict[str, Any]) -> None:
+        self.extractions.append(payload)
 
 
 class SpyRunStore:
@@ -415,6 +419,30 @@ async def test_failed_run_also_clears_the_conversation_pointer(client: Client) -
             )
     assert runs.cleared == [("conv-1", "conv-conv-1-run-crew-ff")]
     assert ("run-crew-ff", "failed") in runs.transitions
+
+
+async def test_extraction_fires_for_end_user_run(client: Client) -> None:
+    """P6.4: a successful chat run with an end user triggers the
+    post-conversation memory-extraction activity, carrying the identity."""
+    runner = ScriptedRunner([{"kind": "final_answer", "turns_used": 1, "answer": "done"}])
+    ctx, _ = _runtime(runner, crew_flow())
+    run = RUN.model_copy(update={"run_id": "run-crew-eu", "end_user_id": "eu-42"})
+    output = await _execute(client, ctx, run)
+    assert output.status == "succeeded"
+    assert len(runner.extractions) == 1
+    payload = runner.extractions[0]
+    assert payload["end_user_id"] == "eu-42"
+    assert payload["conversation_id"] == "conv-1"
+    assert payload["workspace_id"] == "ws-1"
+
+
+async def test_no_extraction_without_end_user(client: Client) -> None:
+    """No end user identity → no extraction (editor/API runs are not
+    per-end-user)."""
+    runner = ScriptedRunner([{"kind": "final_answer", "turns_used": 1, "answer": "done"}])
+    ctx, _ = _runtime(runner, crew_flow())
+    await _execute(client, ctx, RUN.model_copy(update={"run_id": "run-crew-noeu"}))
+    assert runner.extractions == []
 
 
 async def test_load_crew_reads_root_node_params() -> None:

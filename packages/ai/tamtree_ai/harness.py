@@ -19,6 +19,9 @@ stream -> §17.4 `RunEvent` adapter lands at P4.6.
 """
 
 import json
+import logging
+import re
+import uuid
 from collections.abc import Callable
 from typing import Annotated, Any, Protocol, runtime_checkable
 
@@ -39,8 +42,10 @@ from langchain_core.tools import BaseTool, InjectedToolCallId, StructuredTool
 from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field
 from tamtree_sdk import FlowDefinition, PluginRegistry
+from tamtree_sdk.extensions import MemoryRecord
 from tamtree_sdk.tools import ToolLimits, ToolRuntime, ToolSpec
 
+from tamtree_ai.embeddings import embed_texts
 from tamtree_ai.events import (
     CrewEventEmitter,
     EventSink,
@@ -71,6 +76,59 @@ _AI_ROOT_KIND = "ai_root"
 # the contract, not the function).
 _DRAFT_DEFINITION_KEY = "ws/{workspace_id}/runs/{run_id}/definition.json"
 _TRIGGER_INPUT_KEY = "ws/{workspace_id}/runs/{run_id}/trigger.json"
+
+_log = logging.getLogger(__name__)
+
+# P6.4 per-end-user memory. The store is resolved by name through the plugin
+# registry (never a concrete import — §20.2 rule 4); the embedding profile is
+# the workspace default model profile (there is no dedicated memory-embed
+# profile in v1 — a known gap), and both recall and extraction degrade to a
+# no-op on any failure so memory never breaks a run.
+_MEMORY_STORE = "pgvector"
+_RECALL_K = 5
+_MAX_MEMORY_FACTS = 10
+_TRANSCRIPT_CHAR_CAP = 6000
+# Deterministic memory ids: `write` upserts on `id`, so a stable id per
+# (workspace, end user, fact text) makes extraction idempotent under
+# at-least-once activity retries (a worker crash mid-extraction re-runs it) and
+# across re-extractions of the same durable fact — no duplicate memories.
+_MEMORY_ID_NAMESPACE = uuid.UUID("6f9b2c1e-4d3a-5b6c-8e7f-0a1b2c3d4e5f")
+_MEMORY_EXTRACTION_SYSTEM = (
+    "You extract durable facts about the user worth remembering across future "
+    "conversations — stable preferences, identity, and context (not one-off "
+    "task details or your own replies). Output one concise fact per line, no "
+    "numbering or bullets. If there is nothing durable to remember, output "
+    "nothing at all."
+)
+# Strip leading list/number markers ("- ", "* ", "• ", "1. ", "2) ") from a
+# model-emitted fact line.
+_FACT_LIST_PREFIX = re.compile(r"^[\s\-*•]*(?:\d+[.)])?\s*")
+# Lines the cheap model emits that are refusals/preamble, not durable facts.
+_NON_FACT_LINES = frozenset({"none", "none.", "n/a", "nothing", "nothing.", "no facts", "no."})
+_REFUSAL_PREFIXES = (
+    "i did not",
+    "i couldn't",
+    "i could not",
+    "i don't",
+    "i do not",
+    "here are",
+    "here is",
+    "the user did not",
+    "there are no",
+    "no durable",
+)
+
+
+def _clean_fact(raw: str) -> str | None:
+    """A durable-fact line, or None if it is empty, a heading (ends in ':'),
+    or a refusal/preamble sentence the cheap model sometimes emits."""
+    fact = _FACT_LIST_PREFIX.sub("", raw.strip()).strip()
+    if len(fact) < 3 or fact.endswith(":"):
+        return None
+    lowered = fact.lower()
+    if lowered in _NON_FACT_LINES or lowered.startswith(_REFUSAL_PREFIXES):
+        return None
+    return fact
 
 
 # -- seams (structural twins of the engine protocols) -----------------------
@@ -295,6 +353,7 @@ class _SegmentRun(BaseModel):
     workspace_id: str
     conversation_id: str
     untrusted_channel: bool = False  # SEC-F3 (§6.8)
+    end_user_id: str | None = None  # P6.4 per-end-user memory
     start_turns: int = 0
     resume_value: str | dict[str, Any] | None = None
 
@@ -386,6 +445,149 @@ class CrewSegmentRunner:
             raise ValueError(f"no model profile {profile_name!r} (or workspace default)")
         return self._model_factory(profile)
 
+    # -- P6.4 per-end-user memory ----------------------------------------
+
+    async def _current_user_message(self, seg: "_SegmentInput", run: _SegmentRun) -> str:
+        """This turn's user text for memory recall. Chat runs carry the message
+        in `resume_value` (a plain reply or a `{message}` decision) — the only
+        runs that have an `end_user_id`; other triggers put it in the
+        trigger-input doc, so `_initial_message` is the fallback."""
+        value = seg.resume_value
+        if isinstance(value, str) and value.strip():
+            return value
+        if isinstance(value, dict):
+            message = value.get("message")
+            if isinstance(message, str) and message.strip():
+                return message
+        return await self._initial_message(run)
+
+    async def _recall_memory(self, run: _SegmentRun, query: str) -> str:
+        """Block ⑤: the end user's durable facts, recalled by embedding
+        similarity to `query` (this turn's user message). Best-effort — no
+        store, no embedding profile, a blank query, or any embed/store error
+        yields an empty block so memory can never fail a run."""
+        if run.end_user_id is None or not query.strip():
+            return ""
+        try:
+            store = self._registry.memory_stores().get(_MEMORY_STORE)
+            if store is None:
+                return ""
+            profile = await self._models.resolve_profile(run.workspace_id, None)
+            if profile is None:
+                return ""
+            vectors = (await embed_texts(profile, [query])).vectors
+            if not vectors:
+                return ""
+            records = await store.recall(
+                run.workspace_id, "user", run.end_user_id, vectors[0], _RECALL_K
+            )
+            return "\n".join(f"- {r.text.strip()}" for r in records if r.text.strip())
+        except Exception:  # best-effort: memory must never break a run
+            _log.warning("memory recall failed for run %s", run.run_id, exc_info=True)
+            return ""
+
+    async def extract_memory(self, payload: dict[str, Any]) -> None:
+        """Post-conversation extraction (`RuntimeContext.crew` seam): read the
+        transcript from the thread store, summarize durable facts with the
+        workspace model, embed them, and write scope=user memories. Runs after
+        the run is already terminal, so it swallows every error and never
+        raises."""
+        try:
+            workspace_id = str(payload["workspace_id"])
+            conversation_id = str(payload["conversation_id"])
+            end_user_id = str(payload["end_user_id"])
+        except (KeyError, TypeError):
+            _log.warning("extract_memory got a malformed payload: %r", payload)
+            return
+        try:
+            store = self._registry.memory_stores().get(_MEMORY_STORE)
+            if store is None:
+                return
+            transcript = await self._conversation_transcript(workspace_id, conversation_id)
+            if not transcript:
+                return
+            profile = await self._models.resolve_profile(workspace_id, None)
+            if profile is None:
+                return
+            facts = await self._extract_facts(profile, transcript)
+            if not facts:
+                return
+            embeddings = await self._embed_facts(profile, facts)
+            profile_name = str(profile.get("name") or "")
+            for fact, embedding in zip(facts, embeddings, strict=True):
+                record_id = str(
+                    uuid.uuid5(_MEMORY_ID_NAMESPACE, f"{workspace_id}:user:{end_user_id}:{fact}")
+                )
+                await store.write(
+                    workspace_id,
+                    MemoryRecord(
+                        id=record_id,
+                        scope="user",
+                        scope_key=end_user_id,
+                        text=fact,
+                        embedding=embedding,
+                        metadata={"embed_profile": profile_name},
+                    ),
+                )
+        except Exception:  # best-effort: extraction runs after finalize
+            _log.warning(
+                "memory extraction failed for conversation %s", conversation_id, exc_info=True
+            )
+
+    async def _conversation_transcript(self, workspace_id: str, conversation_id: str) -> str:
+        """Plain-text human/assistant turns from the latest checkpoint of the
+        tenant-derived thread (the only path to the thread store, §10.3)."""
+        config = self._threads.config_for(workspace_id, conversation_id)
+        tuple_ = await self._threads.saver.aget_tuple(config)
+        if tuple_ is None:
+            return ""
+        messages = tuple_.checkpoint.get("channel_values", {}).get("messages") or []
+        lines: list[str] = []
+        for message in messages:
+            role = getattr(message, "type", "")
+            if role not in ("human", "ai"):
+                continue
+            content = getattr(message, "content", "")
+            text = (content if isinstance(content, str) else json.dumps(content)).strip()
+            if not text:
+                continue
+            lines.append(f"{'User' if role == 'human' else 'Assistant'}: {text}")
+        return "\n".join(lines)[-_TRANSCRIPT_CHAR_CAP:]
+
+    async def _extract_facts(self, profile: dict[str, Any], transcript: str) -> list[str]:
+        model = self._model_factory(profile)
+        reply = await model.ainvoke(
+            [
+                {"role": "system", "content": _MEMORY_EXTRACTION_SYSTEM},
+                {"role": "user", "content": transcript},
+            ]
+        )
+        content = getattr(reply, "content", "")
+        text = content if isinstance(content, str) else json.dumps(content)
+        facts: list[str] = []
+        for raw in text.splitlines():
+            fact = _clean_fact(raw)
+            if fact is None:
+                continue
+            facts.append(fact)
+            if len(facts) >= _MAX_MEMORY_FACTS:
+                break
+        return facts
+
+    async def _embed_facts(
+        self, profile: dict[str, Any], facts: list[str]
+    ) -> list[list[float] | None]:
+        """Embed each fact for recall; on failure store them text-only (still
+        inspectable via /api/memories in P6.5, just not vector-recalled)."""
+        try:
+            vectors = (await embed_texts(profile, facts)).vectors
+        except Exception:
+            _log.warning("fact embedding failed; storing text-only memories", exc_info=True)
+            return [None] * len(facts)
+        if len(vectors) != len(facts):
+            return [None] * len(facts)
+        return [list(vector) for vector in vectors]
+
     def _tools(self, config: CrewConfig, run: _SegmentRun, clock: _TurnClock) -> list[BaseTool]:
         # Every crew can ask a human (§6.8) and delegate a deterministic
         # sub-procedure to a pipeline (P4.10c); both park the segment via an
@@ -411,6 +613,7 @@ class CrewSegmentRunner:
         run: _SegmentRun,
         backend: ObjectStoreBackend,
         clock: _TurnClock,
+        recall_query: str,
     ) -> Any:
         lead_model = await self._model_for(run.workspace_id, config.model_profile)
         middleware: list[AgentMiddleware[Any, Any, Any]] = [
@@ -470,6 +673,7 @@ class CrewSegmentRunner:
                 persona=config.persona,
                 instructions=config.instructions,
                 skills=await self._skill_bodies(run.workspace_id, config),
+                memory_recall=await self._recall_memory(run, recall_query),
             )
         )
         return create_agent(
@@ -578,7 +782,8 @@ class CrewSegmentRunner:
         fs_key = crew_fs_key(run.workspace_id, run.run_id)
         backend = ObjectStoreBackend(await self._store.get_json(fs_key) or {})
         clock = _TurnClock(run.start_turns)
-        graph = await self._build_graph(config, run, backend, clock)
+        recall_query = await self._current_user_message(seg, run)
+        graph = await self._build_graph(config, run, backend, clock, recall_query)
         thread_cfg = self._threads.config_for(run.workspace_id, seg.thread_id)
 
         state = await graph.aget_state(thread_cfg)

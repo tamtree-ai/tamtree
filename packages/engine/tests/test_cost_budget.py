@@ -366,6 +366,9 @@ class UsageSegmentRunner:
             ],
         }
 
+    async def extract_memory(self, payload: dict[str, Any]) -> None:
+        return None
+
 
 CREW_RUN = CrewRunInput(
     run_id="run-crew-cost",

@@ -871,6 +871,9 @@ async def post_conversation_message(
                         # SEC-F3: an end-user identity marks the run
                         # untrusted-channel; API-key traffic is trusted.
                         untrusted_channel=row.end_user_id is not None,
+                        # P6.4: carry the end user so the crew recalls their
+                        # memory (block ⑤) and extraction runs at finalize.
+                        end_user_id=(str(row.end_user_id) if row.end_user_id is not None else None),
                         # §6.12 scenario 3: if the thread holds a pending
                         # interrupt from a torn-down workflow, the fresh
                         # workflow resumes it with this payload.

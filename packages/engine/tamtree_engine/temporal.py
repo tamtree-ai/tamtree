@@ -147,6 +147,7 @@ def create_worker(client: Client, ctx: RuntimeContext, task_queue: str) -> Worke
             crew.load_crew,
             crew.run_crew_segment,
             crew.finalize_conversation,
+            crew.extract_user_memory,
             crew.prepare_pipeline_call,
             crew.collect_pipeline_call,
             kb_ingest.prepare_ingest,

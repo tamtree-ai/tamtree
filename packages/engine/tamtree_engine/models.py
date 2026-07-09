@@ -121,6 +121,10 @@ class CrewRunInput(RunInput):
     # SEC-F3 (§6.8): chat/webhook runs with an end-user identity are
     # untrusted-channel — side-effecting tools gate on HiL approval.
     untrusted_channel: bool = False
+    # P6.4: the resolved end-user identity for this conversation (None for
+    # editor/API runs). Drives per-end-user memory recall (block ⑤) and the
+    # post-conversation extraction step.
+    end_user_id: str | None = None
     start_turns: int = 0
     resume_value: ResumeValue = None
 
@@ -325,6 +329,18 @@ class FinalizeConversationInput(BaseModel):
     workspace_id: str
     conversation_id: str
     workflow_id: str
+
+
+class ExtractUserMemoryInput(BaseModel):
+    """P6.4: post-conversation per-end-user memory extraction. Fired from
+    `CrewWorkflow._finish` after finalize, only for a top-level chat run that
+    resolved an `end_user_id`. The activity is best-effort — it never fails
+    the run (which is already terminal by the time this runs)."""
+
+    workspace_id: str
+    conversation_id: str
+    end_user_id: str
+    run_id: str
 
 
 class StepRecord(BaseModel):

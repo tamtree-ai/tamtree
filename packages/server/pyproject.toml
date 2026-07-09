@@ -31,6 +31,7 @@ tamtree = "tamtree_server.cli:main"
 server-credentials = "tamtree_server.credentials:register"
 server-pgvector = "tamtree_server.pgvector_adapter:register"
 server-qdrant = "tamtree_server.qdrant_adapter:register"
+server-pgvector-memory = "tamtree_server.pgvector_memory:register"
 
 [tool.uv.sources]
 tamtree-sdk = { workspace = true }

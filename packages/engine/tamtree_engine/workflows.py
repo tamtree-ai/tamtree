@@ -33,6 +33,7 @@ with workflow.unsafe.imports_passed_through():
         CollectPipelineCallInput,
         CrewRunInput,
         CrewSegmentInput,
+        ExtractUserMemoryInput,
         FinalizeConversationInput,
         FinalizeRunInput,
         HumanMessage,
@@ -68,6 +69,12 @@ _CONTINUE_AS_NEW_TURNS = 40  # §6.4: Continue-As-New threshold (fixed)
 
 _HOUSEKEEPING_TIMEOUT = timedelta(seconds=30)
 _HOUSEKEEPING_RETRY = RetryPolicy(maximum_attempts=5)
+# P6.4 memory extraction makes an LLM + embedding call, so it needs a longer
+# window than the other housekeeping activities; retries are bounded (the write
+# is idempotent on a deterministic memory id) and any final failure is swallowed
+# so a best-effort step can never fail an already-succeeded run.
+_MEMORY_TIMEOUT = timedelta(seconds=120)
+_MEMORY_RETRY = RetryPolicy(maximum_attempts=2)
 
 
 def _retry_policy_for(node: PlanNode) -> RetryPolicy:
@@ -348,6 +355,28 @@ class CrewWorkflow:
         output = await self._finalize(
             FinalizeRunInput(run=run, status=status, error=error), inp.conversation_id
         )
+        # P6.4 per-end-user memory: on a successful chat run with a resolved
+        # end user, extract durable facts into scope=user memory. Gating is on
+        # payload fields (deterministic). It runs after finalize and is
+        # best-effort in the activity, so it never affects the run's outcome.
+        # (memory_mode gating lands with the memory tools in P6.5.)
+        if status == "succeeded" and inp.end_user_id:
+            try:
+                await workflow.execute_activity_method(
+                    CrewActivities.extract_user_memory,
+                    ExtractUserMemoryInput(
+                        workspace_id=inp.workspace_id,
+                        conversation_id=inp.conversation_id,
+                        end_user_id=inp.end_user_id,
+                        run_id=inp.run_id,
+                    ),
+                    start_to_close_timeout=_MEMORY_TIMEOUT,
+                    retry_policy=_MEMORY_RETRY,
+                )
+            except ActivityError:
+                # Extraction is best-effort and runs after the run is already
+                # terminal; a timeout/exhaustion must not fail the workflow.
+                workflow.logger.warning("memory extraction activity failed", exc_info=True)
         return output.model_copy(update={"answer": answer})
 
     async def _run_pipeline_child(self, inp: CrewRunInput, plan: PipelineCallPlan) -> RunOutput:

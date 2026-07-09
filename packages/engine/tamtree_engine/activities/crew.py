@@ -18,6 +18,7 @@ from tamtree_engine.models import (
     CrewRunInput,
     CrewSegmentInput,
     CrewSpec,
+    ExtractUserMemoryInput,
     FinalizeConversationInput,
     PipelineCallPlan,
     PipelineCallResult,
@@ -189,6 +190,14 @@ class CrewActivities:
         await self._ctx.runs.clear_conversation(
             inp.workspace_id, inp.conversation_id, workflow_id=inp.workflow_id
         )
+
+    @activity.defn
+    async def extract_user_memory(self, inp: ExtractUserMemoryInput) -> None:
+        """P6.4: summarize durable facts about the end user from the finished
+        conversation and write them as scope=user memories. Runs after the run
+        is already terminal (fired from `_finish`), so it must not fail the
+        run — the runner swallows every error internally."""
+        await self._runner().extract_memory(inp.model_dump(mode="json"))
 
     # -- P4.10c pipeline-as-tool ------------------------------------------
 

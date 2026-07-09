@@ -172,7 +172,7 @@
 - [x] P6.1 Knowledge bases: CRUD + `KbIngestWorkflow` (tamtree-system) — fetch via `KnowledgeSource` implementations (§17.8; v1 ships `upload` + `url`, community sources via `tamtree.knowledge_sources`) → parse (txt/md/PDF via pypdf) → chunk (~800 tokens, 15 % overlap, per-KB config) → embed (per-KB profile) → adapter upsert; reindex on embedding-model change; ingestion status UI *(deviation: HNSW ANN indexing deferred to P6.3 — see session note; a system-namespace worker (`tamtree worker --namespace tamtree-system`) is required for ingestion to fire)*
 - [x] P6.2 pgvector adapter: HNSW dense + tsvector keyword + RRF (k=60) fused in SQL; managed `knowledge.search(kb, query, k)` tool through the normal `ToolRuntime` path; retrieved chunk ids captured per step (feeds P7.1 groundedness) *(dense is exact cosine in v1 — HNSW deferred to P6.3; per-step chunk-id capture surfaced in the tool result, full groundedness wiring lands P7.1)*
 - [x] P6.3 Chroma/Qdrant/OpenSearch adapters + capability flags, all registered via `tamtree.vector_stores` entry points (§17.8); **conformance suite** (testcontainers) run against all four — identical upsert/search/delete/filter/hybrid semantics + tenant-leakage tests (workspace A can never retrieve workspace B chunks) *(v1.0 ships pgvector + Qdrant per the §14.1 cut line; Chroma + OpenSearch → v1.1. Conformance suite is harness-parametrized and green for both stores incl. 3-mode tenant-leakage — see 2026-07-09 session notes)*
-- [ ] P6.4 `end_users` identity + merge endpoint (re-point FKs, concatenate history); per-end-user memory: post-conversation extraction (cheap profile) → `agent_memories(scope=user)` + vector recall block ⑤
+- [x] P6.4 `end_users` identity + merge endpoint (re-point FKs, concatenate history); per-end-user memory: post-conversation extraction (cheap profile) → `agent_memories(scope=user)` + vector recall block ⑤ *(shipped: end_users + end_user_identities + agent_memories tables (migration 0018, RLS + grants); get-or-create resolver + `/api/end-users` list/get/resolve/merge; pgvector `MemoryStore` (§17.8) via `tamtree.memory_stores` + `memorystores` seam; recall into block ⑤ keyed on the turn's user message; post-conversation extraction activity (best-effort, idempotent). Deviations in session note.)*
 - [ ] P6.5 Long-term memory: managed `memory.read`/`memory.write` tools against the `MemoryStore` protocol (§17.8; v1 default: pgvector `agent_memories`, community stores via `tamtree.memory_stores`); `memory_mode=long_term`; `/api/memories` inspect/edit/delete
 - [ ] P6.6 Routing & cascades: workspace routing rules (task tier → profile list), per-node override, cascade escalation on confidence/judge fail
 - [ ] P6.7 Retriever configuration surface (mode hybrid/dense/keyword, top-k, threshold, metadata filters) + labeled-corpus retrieval-quality test (RRF ≥ dense-only and ≥ FTS-only on recall@k)
@@ -256,6 +256,63 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-09 — P6.4 COMPLETE — end-user identity + per-end-user memory (lead:
+Opus; Fable used as independent reviewer of the correctness-critical slice).**
+Working-mode note: a mid-task Anthropic classifier outage blocked spawning Fable
+for the implementation, so Opus implemented the whole slice itself (holding full
+context) and then used Fable — once available — for an independent review of the
+extraction/recall diff (the pattern that caught defects in P6.3). Landed:
+- **Schema — migration 0018:** `end_users`, `end_user_identities` (channel,
+  external_id) → end_user map, and `agent_memories` (pgvector `MemoryStore`
+  backing) — all `workspace_id` + FORCE RLS + least-privilege grants. FK added
+  on `conversations.end_user_id` (bare uuid since 0002) + a column-scoped
+  `UPDATE (end_user_id)` grant to `tamtree_app` so merge can re-point it.
+- **Identity API** (`endusers_api.py`): get-or-create `resolve_end_user`
+  (idempotent per (channel, external_id); UNIQUE serializes the create race) +
+  `/api/end-users` list/get/resolve/**merge** (merge re-points conversations,
+  identities, and scope=user memories onto the survivor, deletes the source;
+  RLS ⇒ cross-workspace source is a 404). 6 tests.
+- **pgvector `MemoryStore`** (`pgvector_memory.py`, §17.8): write/recall/erase
+  over the shared dimensionless `agent_memories`; tenant isolation by RLS
+  (`app.workspace_id`), exact cosine recall filtered to the query's embedding
+  width. Registered via `tamtree.plugins` → `tamtree.memory_stores`; boot-wired
+  next to pgvector/qdrant. `memorystores.resolve_store` server-side seam. 5
+  tests incl. `test_tenant_leakage_impossible`.
+- **Recall (block ⑤)** in the harness: `end_user_id` threaded
+  `CrewRunInput`→`CrewSegmentInput.run`→`_SegmentRun` (+ v1.py message
+  endpoint); `_recall_memory` resolves the store via `self._registry`
+  **(§20.2 — no `tamtree_server` import from ai)**, embeds *this turn's user
+  message* (from `resume_value`, not the trigger-doc fallback — a bug Fable's
+  review caught), recalls top-k, renders block ⑤. Best-effort: any failure ⇒
+  empty block, never fails a run.
+- **Extraction:** `CrewActivities.extract_user_memory` (registered) fired from
+  `CrewWorkflow._finish` **after** finalize, gated on `status=="succeeded" and
+  end_user_id` (deterministic). Runner `extract_memory` reads the transcript
+  from the `TenantCheckpointer`, summarizes durable facts (workspace model),
+  embeds + writes scope=user memories via the registry store. Memory ids are
+  `uuid5(ns, ws:user:eu:fact)` ⇒ **idempotent** under at-least-once retries;
+  activity has a dedicated 120 s timeout / 2 attempts and the workflow swallows
+  `ActivityError` so a best-effort step can't fail an already-succeeded run.
+  Fact parsing strips list/number markers and drops refusal/preamble lines.
+- **Fable review verdict:** found the recall-query defect (#1, fixed) + the
+  workflow-fails-on-extraction-timeout risk (#2, fixed: dedicated timeout +
+  swallow) + fact-parse hardening (#4, fixed). Retry-dup (#3) already fixed by
+  the lead pre-review. All three fixes carry regression tests.
+- **Deviations (recorded):** (a) **no dedicated memory-embed profile** in v1 —
+  recall/extraction use the workspace default model profile and degrade to a
+  no-op if it can't embed; a workspace changing its default embedding model
+  silently drops old memories from recall (the §17.8 `MemoryStore.recall`
+  signature has no profile arg, so the dim filter is the proxy — a v1.1
+  improvement). (b) **`memory_mode` gating deferred to P6.5** — P6.4 gates
+  purely on an end_user being present. (c) **extraction/recall spend is not in
+  the P4.9 usage ledger / budget kill-switch** (lightweight; a follow-up). (d)
+  OpenAPI `/v1` snapshot regen picked up the new EndUser* component schemas
+  (additive only; no `/v1` path/behavior change — same class as prior batches).
+- **Verification (lead, independent):** ruff/format/mypy (240 files)/
+  lint-imports (5 kept, 0 broken incl. §20.2 rule 4) clean; **798 pytest passed
+  / 3 skipped**. No JS touched ⇒ frontend gates not required. **No end-users /
+  memories UI yet** — that lands with `/api/memories` in P6.5.
 
 **2026-07-09 — P6.3 Batch B — COMPLETE (lead: Opus, complex path delegated to
 Fable). P6.3 checkbox now closed.** The correctness-critical adapter + conformance

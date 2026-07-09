@@ -16,7 +16,8 @@ from tamtree_ai.harness import CrewSegmentRunner, crew_config_from_flow
 from tamtree_ai.testing.fakes import FakeModel
 from tamtree_sdk import FlowDefinition, NodeManifest, PluginRegistry
 from tamtree_sdk.events import RunEvent, TokenEvent
-from tamtree_sdk.groups import GROUP_NODES
+from tamtree_sdk.extensions import MemoryRecord
+from tamtree_sdk.groups import GROUP_MEMORY_STORES, GROUP_NODES
 
 
 class AgentRootNode:
@@ -819,3 +820,188 @@ async def test_agent_reference_runs_end_to_end() -> None:
     assert result["kind"] == "final_answer"
     assert result["answer"] == "All done."
     assert "Answer briefly." in str(model.calls[0][0].content)
+
+
+# -- P6.4 per-end-user memory -------------------------------------------------
+
+
+class FakeMemoryStore:
+    """MemoryStore double: records writes, recalls by (scope, scope_key)
+    ignoring the embedding (the harness wiring, not cosine math, is under
+    test here — real similarity is covered in test_pgvector_memory.py)."""
+
+    def __init__(self, seeded: list[MemoryRecord] | None = None) -> None:
+        self.records: list[MemoryRecord] = list(seeded or [])
+        self.written: list[tuple[str, MemoryRecord]] = []
+        self.recall_queries: list[list[float]] = []
+
+    async def write(self, workspace_id: str, record: MemoryRecord) -> None:
+        self.written.append((workspace_id, record))
+        # Upsert on id, mirroring the real store's ON CONFLICT (id) — so a
+        # deterministic memory id collapses re-writes instead of duplicating.
+        self.records = [r for r in self.records if r.id != record.id]
+        self.records.append(record)
+
+    async def recall(
+        self,
+        workspace_id: str,
+        scope: str,
+        scope_key: str,
+        query_embedding: list[float],
+        k: int,
+    ) -> list[MemoryRecord]:
+        self.recall_queries.append(query_embedding)
+        matches = [r for r in self.records if r.scope == scope and r.scope_key == scope_key]
+        return matches[:k]
+
+    async def erase(self, workspace_id: str, *, scope_key: str | None = None) -> None:
+        self.records = [
+            r for r in self.records if scope_key is not None and r.scope_key != scope_key
+        ]
+
+
+def _mem(scope_key: str, text: str) -> MemoryRecord:
+    return MemoryRecord(id="", scope="user", scope_key=scope_key, text=text, metadata={})
+
+
+def _runner_with_memory(model: FakeModel, store: FakeMemoryStore) -> CrewSegmentRunner:
+    runner, _ = _runner(model, crew_flow(instructions="Help the user."))
+    runner._registry.register(GROUP_MEMORY_STORES, "pgvector", store, plugin="test-plugin")
+    return runner
+
+
+def _segment_for(end_user_id: str | None, message: str | None = None) -> dict[str, Any]:
+    seg = _segment(resume_value=message)
+    seg["run"]["end_user_id"] = end_user_id
+    return seg
+
+
+async def test_recall_injects_memory_into_block_5() -> None:
+    """A run with an end user recalls their durable facts into prompt slot ⑤,
+    keyed on THIS turn's user message (not the trigger-doc fallback)."""
+    from tamtree_ai.embeddings import fake_embedding
+
+    store = FakeMemoryStore([_mem("eu-7", "Prefers email over phone.")])
+    model = FakeModel(responses=[AIMessage(content="Noted.")])
+    runner = _runner_with_memory(model, store)
+    await runner.run_segment(
+        _segment_for("eu-7", message="what's my contact preference?"),
+        heartbeat=_noop_heartbeat,
+    )
+    system_prompt = str(model.calls[0][0].content)
+    assert "## Memory" in system_prompt
+    assert "Prefers email over phone." in system_prompt
+    # Recall embedded the user's message, not the "Begin the task." fallback.
+    assert store.recall_queries == [fake_embedding("what's my contact preference?")]
+
+
+async def test_no_recall_without_end_user() -> None:
+    """No end user → no memory block, even with matching records present."""
+    store = FakeMemoryStore([_mem("eu-7", "Prefers email over phone.")])
+    model = FakeModel(responses=[AIMessage(content="Noted.")])
+    runner = _runner_with_memory(model, store)
+    await runner.run_segment(_segment_for(None), heartbeat=_noop_heartbeat)
+    assert "Prefers email over phone." not in str(model.calls[0][0].content)
+
+
+async def test_recall_scoped_to_this_end_user() -> None:
+    """Another end user's memory is never recalled for this one."""
+    store = FakeMemoryStore([_mem("eu-other", "Secret about someone else.")])
+    model = FakeModel(responses=[AIMessage(content="Noted.")])
+    runner = _runner_with_memory(model, store)
+    await runner.run_segment(_segment_for("eu-7"), heartbeat=_noop_heartbeat)
+    system_prompt = str(model.calls[0][0].content)
+    assert "Secret about someone else." not in system_prompt
+
+
+async def test_extract_memory_writes_scope_user_facts() -> None:
+    """After a conversation, extraction summarizes the transcript into
+    scope=user memories keyed to the end user."""
+    # Response 1 = the segment's answer; response 2 = the extracted facts.
+    model = FakeModel(
+        responses=[
+            AIMessage(content="Happy to help."),
+            AIMessage(content="Prefers email over phone.\nLives in Berlin."),
+        ]
+    )
+    store = FakeMemoryStore()
+    runner = _runner_with_memory(model, store)
+    await runner.run_segment(_segment_for("eu-9"), heartbeat=_noop_heartbeat)
+
+    await runner.extract_memory(
+        {"workspace_id": "ws-1", "conversation_id": "conv-1", "end_user_id": "eu-9", "run_id": "r"}
+    )
+    texts = [record.text for _, record in store.written]
+    assert texts == ["Prefers email over phone.", "Lives in Berlin."]
+    assert all(record.scope == "user" and record.scope_key == "eu-9" for _, record in store.written)
+
+
+async def test_extract_memory_drops_preamble_and_refusals() -> None:
+    """Numbered/bulleted markers are stripped and preamble/refusal lines are
+    dropped, so junk never lands in memory (and thus in future prompts)."""
+    model = FakeModel(
+        responses=[
+            AIMessage(content="Done."),
+            AIMessage(
+                content=(
+                    "Here are the durable facts:\n"
+                    "1. Prefers email over phone.\n"
+                    "- Lives in Berlin.\n"
+                    "I did not find anything else.\n"
+                    "None."
+                )
+            ),
+        ]
+    )
+    store = FakeMemoryStore()
+    runner = _runner_with_memory(model, store)
+    await runner.run_segment(_segment_for("eu-9"), heartbeat=_noop_heartbeat)
+    await runner.extract_memory(
+        {"workspace_id": "ws-1", "conversation_id": "conv-1", "end_user_id": "eu-9", "run_id": "r"}
+    )
+    assert [record.text for _, record in store.written] == [
+        "Prefers email over phone.",
+        "Lives in Berlin.",
+    ]
+
+
+async def test_extract_memory_is_idempotent_across_retries() -> None:
+    """At-least-once retries (a worker crash re-runs the activity) must not
+    duplicate facts: deterministic memory ids collapse the re-writes."""
+    model = FakeModel(
+        responses=[
+            AIMessage(content="Happy to help."),
+            AIMessage(content="Prefers email over phone.\nLives in Berlin."),
+            AIMessage(content="Prefers email over phone.\nLives in Berlin."),
+        ]
+    )
+    store = FakeMemoryStore()
+    runner = _runner_with_memory(model, store)
+    await runner.run_segment(_segment_for("eu-9"), heartbeat=_noop_heartbeat)
+    payload = {
+        "workspace_id": "ws-1",
+        "conversation_id": "conv-1",
+        "end_user_id": "eu-9",
+        "run_id": "r",
+    }
+    await runner.extract_memory(payload)
+    await runner.extract_memory(payload)  # the retry
+    # Four write calls, but only two distinct memories survive.
+    assert len(store.written) == 4
+    assert {record.text for record in store.records} == {
+        "Prefers email over phone.",
+        "Lives in Berlin.",
+    }
+    assert len(store.records) == 2
+
+
+async def test_extract_memory_noop_without_transcript() -> None:
+    """No thread (nothing happened) → extraction writes nothing and never
+    raises (it runs after the run is already finalized)."""
+    model = FakeModel(responses=[AIMessage(content="unused")])
+    store = FakeMemoryStore()
+    runner = _runner_with_memory(model, store)
+    await runner.extract_memory(
+        {"workspace_id": "ws-1", "conversation_id": "empty", "end_user_id": "eu-9", "run_id": "r"}
+    )
+    assert store.written == []

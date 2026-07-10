@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.guardrails import detector_tier
 
+from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
@@ -206,6 +207,38 @@ async def upsert_guardrail(
         raise ApiError(422, "unknown_detector", f"no registered guardrail detector {detector!r}")
     if body.action is not None and body.action not in _ACTIONS:
         raise ApiError(422, "invalid_action", f"action must be one of {', '.join(_ACTIONS)}")
+    # P7.2 carve-out: `policy_compliance` cannot be disabled (any role) while
+    # the workspace has a mandatory policy — the escape hatch is downgrading
+    # the policy to advisory first. The denied attempt is audited (§13).
+    if detector == "policy_compliance" and not body.enabled:
+        has_mandatory = False
+        async with _tx(deps, ctx.workspace_id) as conn:
+            has_mandatory = bool(
+                (
+                    await conn.execute(
+                        text(
+                            "SELECT EXISTS (SELECT 1 FROM policies WHERE enforcement = 'mandatory')"
+                        )
+                    )
+                ).scalar_one()
+            )
+            if has_mandatory:
+                await record_audit(
+                    conn,
+                    ctx,
+                    action="guardrail.disable",
+                    target_type="guardrail",
+                    target_id="policy_compliance",
+                    outcome="denied",
+                    metadata={"reason": "mandatory_policy_exists"},
+                )
+        if has_mandatory:
+            raise ApiError(
+                409,
+                "conflict",
+                "policy_compliance can't be turned off while a mandatory policy exists —"
+                " downgrade the policy to advisory first",
+            )
     async with _tx(deps, ctx.workspace_id) as conn:
         row = (
             await conn.execute(

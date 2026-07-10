@@ -25,6 +25,7 @@ import {
   type Policy,
   type PolicyEnforcement,
 } from '../lib/policies';
+import { useSession } from '../lib/session';
 import { cn } from '../lib/utils';
 
 const ENFORCEMENT_OPTIONS: { value: PolicyEnforcement; label: string }[] = [
@@ -51,9 +52,15 @@ function enforcementBadge(enforcement: PolicyEnforcement) {
 
 export function PoliciesPage() {
   const queryClient = useQueryClient();
+  const { data: session } = useSession();
+  const canGovern = session?.role === 'owner' || session?.role === 'admin';
   const policies = useQuery({ queryKey: ['policies'], queryFn: listPolicies });
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
+
+  const enforcementOptions = canGovern
+    ? ENFORCEMENT_OPTIONS
+    : ENFORCEMENT_OPTIONS.filter((entry) => entry.value !== 'mandatory');
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['policies'] });
 
@@ -124,13 +131,18 @@ export function PoliciesPage() {
                     <SelectValue placeholder="Choose enforcement" />
                   </SelectTrigger>
                   <SelectContent>
-                    {ENFORCEMENT_OPTIONS.map((entry) => (
+                    {enforcementOptions.map((entry) => (
                       <SelectItem key={entry.value} value={entry.value}>
                         {entry.label}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
+                {!canGovern && (
+                  <p className="text-[12px] text-ink-3">
+                    Only owners and admins can set a policy as mandatory.
+                  </p>
+                )}
               </div>
             </div>
             <div className="flex flex-col gap-1.5">
@@ -205,7 +217,15 @@ export function PoliciesPage() {
                     <Button
                       variant="ghost"
                       size="sm"
-                      disabled={remove.isPending}
+                      disabled={
+                        remove.isPending ||
+                        (policy.enforcement === 'mandatory' && !canGovern)
+                      }
+                      title={
+                        policy.enforcement === 'mandatory' && !canGovern
+                          ? 'Only owners and admins can remove a mandatory policy'
+                          : undefined
+                      }
                       onClick={() => remove.mutate(policy.id)}
                     >
                       Remove

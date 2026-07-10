@@ -22,15 +22,35 @@ async def _seed_workspace(engine: AsyncEngine) -> str:
     return ws
 
 
-async def _seed_versioned(engine: AsyncEngine, ws: str, table: str, content: str) -> str:
+async def _seed_versioned(
+    engine: AsyncEngine,
+    ws: str,
+    table: str,
+    content: str,
+    *,
+    name: str | None = None,
+    enforcement: str | None = None,
+) -> str:
     """Seed a persona/policy-style parent + active version; return parent id."""
     parent_id, version_id = str(uuid.uuid4()), str(uuid.uuid4())
     fk = "persona_id" if table == "personas" else "policy_id"
     versions = "persona_versions" if table == "personas" else "policy_versions"
+    extra_col = ", enforcement" if enforcement else ""
+    extra_val = ", :enforcement" if enforcement else ""
+    params: dict[str, str] = {
+        "id": parent_id,
+        "ws": ws,
+        "name": name or f"{table}-{parent_id[:8]}",
+    }
+    if enforcement:
+        params["enforcement"] = enforcement
     async with engine.begin() as conn:
         await conn.execute(
-            text(f"INSERT INTO {table} (id, workspace_id, name) VALUES (:id, :ws, :name)"),
-            {"id": parent_id, "ws": ws, "name": f"{table}-{parent_id[:8]}"},
+            text(
+                f"INSERT INTO {table} (id, workspace_id, name{extra_col})"
+                f" VALUES (:id, :ws, :name{extra_val})"
+            ),
+            params,
         )
         await conn.execute(
             text(
@@ -80,7 +100,7 @@ async def _seed_agent(
     engine: AsyncEngine,
     ws: str,
     *,
-    persona_id: str,
+    persona_id: str | None,
     policy_ids: list[str],
     skill_version_ids: list[str],
     tool_ids: list[str],
@@ -157,6 +177,55 @@ async def test_resolve_agent_full(admin_engine: AsyncEngine) -> None:
             "entrypoint": "do.thing",
             "mcp_server_id": None,
         }
+    ]
+
+
+async def test_mandatory_policies_auto_attach(admin_engine: AsyncEngine) -> None:
+    """P7.2: every workspace mandatory policy lands in slot ① even when the
+    agent version's policy_ids omits it — explicit first (array order), then
+    unlisted mandatory by name, de-duped by policy id."""
+    ws = await _seed_workspace(admin_engine)
+    advisory = await _seed_versioned(admin_engine, ws, "policies", "Advisory, listed.")
+    listed_mandatory = await _seed_versioned(
+        admin_engine, ws, "policies", "Mandatory, listed.", enforcement="mandatory"
+    )
+    await _seed_versioned(
+        admin_engine,
+        ws,
+        "policies",
+        "Mandatory B, unlisted.",
+        name="b-unlisted",
+        enforcement="mandatory",
+    )
+    await _seed_versioned(
+        admin_engine,
+        ws,
+        "policies",
+        "Mandatory A, unlisted.",
+        name="a-unlisted",
+        enforcement="mandatory",
+    )
+    # Another workspace's mandatory policy must never attach here.
+    other_ws = await _seed_workspace(admin_engine)
+    await _seed_versioned(
+        admin_engine, other_ws, "policies", "Other tenant.", enforcement="mandatory"
+    )
+    agent_id = await _seed_agent(
+        admin_engine,
+        ws,
+        persona_id=None,
+        policy_ids=[listed_mandatory, advisory],
+        skill_version_ids=[],
+        tool_ids=[],
+    )
+
+    resolved = await PostgresAgentResolver(admin_engine).resolve_agent(ws, agent_id)
+    assert resolved is not None
+    assert resolved["policies"] == [
+        "Mandatory, listed.",  # explicit array order, not duplicated below
+        "Advisory, listed.",
+        "Mandatory A, unlisted.",  # unlisted mandatory, ordered by name
+        "Mandatory B, unlisted.",
     ]
 
 

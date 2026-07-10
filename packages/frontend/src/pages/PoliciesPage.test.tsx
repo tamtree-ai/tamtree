@@ -79,6 +79,20 @@ describe('PoliciesPage', () => {
     expect(screen.getByText('Add your first policy')).toBeTruthy();
   });
 
+  it('hides mandatory controls for non-admins', async () => {
+    stubApi([policy({})]);
+    mount();
+    // A mandatory policy cannot be removed without the owner/admin role.
+    const remove = (await screen.findByText('Remove')).closest('button');
+    expect(remove).toBeTruthy();
+    expect((remove as HTMLButtonElement).disabled).toBe(true);
+    // The add form does not offer the mandatory enforcement option.
+    fireEvent.click(screen.getByText('New policy'));
+    expect(
+      screen.getByText('Only owners and admins can set a policy as mandatory.'),
+    ).toBeTruthy();
+  });
+
   it('creates a policy from the add form', async () => {
     const fetchMock = stubApi([]);
     mount();

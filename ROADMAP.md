@@ -188,7 +188,7 @@
 - [x] P7.1 `packages/guardrails` → WS4 detector table (implement **exactly**) *(built + gates green — see 2026-07-10 session note: full WS4 pack (4 inline + 4 async-judge detectors) as the `tamtree-guardrails` first-party plugin; kernel `GuardrailRunner` in sdk; migration 0022 (`guardrails` overrides + partitioned append-only `guardrail_events` + `agent_guardrails`); wired into `run_agent_step` (in/out + regenerate-once-then-block) and the crew harness as `awrap_model_call` middleware for lead **and** members; async tier = `run_async_guardrails` best-effort activity after agent steps / the crew final answer, resolving P6.2 chunk ids to groundedness context; `/api/guardrails` CRUD + judge-profile setting; deviations in the session note)*
   - Build: pii regex pack, injection heuristics, moderation via `guardrail_model_profile`, schema validation, groundedness (vs P6.2 captured chunks), `policy_compliance` (LLM-judge of output vs workspace policy docs — runs only when policies exist; mandatory ⇒ `block`, advisory ⇒ `allow`+event), size/format; every detector implements `GuardrailDetector` (§17.8) and loads via `tamtree.guardrails` — **the kernel ships zero detectors; the built-in pack registers as a first-party plugin**; actions `allow|redact|block|regenerate|escalate_to_human`; wired into `run_agent_step` directly + the crew harness as model-call-wrapping middleware (§5.1 — every LLM call); `guardrail_events` + `GuardrailEvent` SSE
   - Accept: adversarial suite (injection blocked, PII redacted in+out, ungrounded flagged, schema regenerate-once-then-block, escalation parks the run); local-detector latency ≤ 50 ms test; detector error → fail-open + warning event (and configurable fail-closed)
-- [ ] P7.2 Governance policies (D12) → WS3
+- [x] P7.2 Governance policies (D12) → WS3 *(built + gates green — see 2026-07-10 session note: general append-only `audit_log` (migration 0024); RBAC on `/api/policies` — mandatory create/edit/delete/downgrade owner/admin-only, editor 403, every mandatory-affecting attempt (allowed or denied) audited; mandatory **auto-attach** into slot ① via `PostgresAgentResolver`; guardrail **carve-out** in `PgGuardrailGateway.rules()` — a mandatory policy forces `policy_compliance` enabled at every scope; `/api/guardrails/policy_compliance` disable → 409 while a mandatory policy exists; FE applied-policies view (mandatory always-applied, advisory opt-in) + owner/admin gating on PoliciesPage. Correctness slice implemented by Fable 5, scoped/reviewed/gated/committed by Opus. Deviations in the session note.)*
   - Build: versioned policy documents (org/personal mission, vision, values, rules, instructions — markdown) with **`enforcement: advisory | mandatory`**; each compiles to preamble slot ① **and** hard guardrail rules; **mandatory**: auto-attach to every workspace agent (no per-agent opt-out), compiled rules cannot be disabled below workspace level, owner/admin-only create/edit/detach/downgrade (every change audit-logged), auto-attach to imported templates (P9.4); **advisory**: preamble + `policy_compliance` warning events, never blocks; Policies/Guardrails UI (workspace defaults, agent/flow overrides, applied-policies view in the agent editor)
   - Accept: policy-enforcement suite (§13) — editor role cannot detach/downgrade a mandatory policy (403 + audit row); a mandatory guardrail rule cannot be disabled per-agent/flow; advisory violation logs an event without blocking
 - [ ] P7.3 `packages/evals`: assertion catalog per WS4 (all 12 types), judge via profile with rubric + threshold, case seeding from real runs; judges implement `EvalJudge` (§17.8) and load via `tamtree.eval_judges` (built-in LLM-as-judge is the default; kernel ships zero judges)
@@ -256,6 +256,65 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-10 — P7.2 COMPLETE — governance policies (D12) (lead: Opus;
+correctness slice implemented by Fable 5, independently reviewed + gated by
+Opus).** Built on the existing P4.7 policy CRUD + P7.1 `policy_compliance`
+detector: layered enforcement, RBAC, audit, and auto-attach on top. Decisions
+confirmed **with the user** at the start: (a) build a **general** append-only
+`audit_log`, not a policy-scoped one (it also unblocks the pending GDPR-erase /
+skill-quarantine / API-key audit follow-ups); (b) delegate the correctness slice
+to Fable per the working mode. Delivered:
+- **Migration 0024 — `audit_log`** (`actor_user_id/actor_role/action/target_type/
+  target_id/outcome(success|denied)/metadata`), workspace-scoped FORCE RLS,
+  append-only (§10.1: API INSERT+SELECT, worker roles INSERT, no UPDATE/DELETE).
+  Deliberately **non-partitioned** — control-plane volume is low and no
+  partition-creation workflow exists yet (a partitioned table would silently
+  reject inserts past its pre-created months, the latent `guardrail_events` gap).
+- **`audit.py`** — `record_audit(conn, ctx, …)` writes one row inside the
+  caller's workspace-scoped tx (success rows atomic with the mutation; denied
+  rows written in their own short tx *before* the 4xx raises, so they survive
+  the rollback). Actor parsed from `ctx.principal`.
+- **RBAC + audit on `/api/policies`** — any change that creates, edits, deletes,
+  or **downgrades** a **mandatory** policy is owner/admin-only (editor ⇒ 403);
+  every such attempt (allowed or denied) is audited (`policy.create/update/
+  downgrade/delete`). Advisory-only changes keep the any-editor behavior,
+  unaudited.
+- **Mandatory auto-attach** (`agentresolver.py`) — every workspace mandatory
+  policy unions into an agent's slot ① even when `policy_ids` omits it (explicit
+  first in array order, then unlisted mandatory by name, de-duped by id).
+- **Guardrail carve-out** (`PgGuardrailGateway.rules()`) — while the workspace
+  has a mandatory policy, no override at any scope (workspace or agent) can
+  disable `policy_compliance` or soften it below the verdict's own block; the
+  merge forces it enabled with `action=None`, preserving prior fail_closed/tier/
+  config. Belt: `PUT /api/guardrails/policy_compliance {enabled:false}` ⇒ **409**
+  (+ denied audit) while a mandatory policy exists — escape hatch is downgrading
+  the policy.
+- **Frontend** — agent editor **applied-policies view** (mandatory as a
+  read-only "Always applied" block, advisory as opt-in checkboxes); PoliciesPage
+  hides the *Mandatory* enforcement option and disables mandatory-removal for
+  non-owner/admin (via `useSession`). +1 vitest.
+- **Accept suite** (`test_policy_governance.py`, +resolver test, +existing
+  `test_judges` advisory-never-blocks): editor cannot downgrade/delete/edit a
+  mandatory policy (403 + denied audit rows); owner can (success rows); create
+  mandatory requires owner/admin; advisory changes stay editor-grade + unaudited;
+  disabling `policy_compliance` conflicts (409 + audit) while mandatory exists,
+  works after downgrade; gateway forces `policy_compliance` enabled at agent +
+  workspace scope; mandatory auto-attach with cross-tenant isolation.
+- **Gates green** (lead, independent): ruff / format (274) / mypy (**271 files**)
+  / lint-imports (**5 kept, 0 broken**) / **917 pytest passed, 3 skipped**; FE
+  typecheck / lint / **166 vitest** / build. OpenAPI snapshot unchanged (no new
+  API schemas — RBAC/audit/409 don't alter the shape).
+- **Deviations / v1 gaps (non-blocking):** (a) no per-agent guardrail-override
+  *write API/UI* — the "can't disable below workspace" invariant is enforced at
+  the gateway merge regardless of how an override row arrives, and is tested
+  there; (b) `record_audit` does not yet fan out to the `AuditSink` external-sink
+  hook (a `# TODO(P9.x)` marks it — SIEM forwarder later); (c) no `GET /api/audit`
+  read surface yet (audit-view UI is P9.3 admin scope); (d) mandatory auto-attach
+  covers standalone agents via the resolver — inline crew-lead policy injection
+  and flow-level policy overrides are follow-ups (the `policy_compliance`
+  guardrail already enforces mandatory globally regardless); (e) template
+  auto-attach on import is P9.4.
 
 **2026-07-10 — P6.9 COMPLETE — P6 phase exit verified (lead: Opus).** No code —
 a verification/certification pass over `main` @ `5e2fc77` (P6.8 + P7.1 merged).

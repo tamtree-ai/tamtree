@@ -58,7 +58,9 @@ class PgGuardrailGateway:
     ) -> list[GuardrailRule]:
         """Workspace override rows, with the agent version's rows (when
         given) winning per detector — WS4 "workspace defaults, overridable
-        per agent" (the mandatory-policy carve-out lands with P7.2)."""
+        per agent". P7.2 carve-out: while the workspace has a mandatory
+        policy, no override at any scope may disable `policy_compliance` or
+        soften its action away from the verdict's own block."""
         async with self._engine.begin() as conn:
             await self._begin(conn, workspace_id)
             merged: dict[str, GuardrailRule] = {}
@@ -81,6 +83,25 @@ class PgGuardrailGateway:
                 )
                 for row in rows:
                     merged[row.detector] = self._rule(row)
+            has_mandatory = (
+                await conn.execute(
+                    text(
+                        "SELECT EXISTS (SELECT 1 FROM policies"
+                        " WHERE workspace_id = :workspace_id AND enforcement = 'mandatory')"
+                    ),
+                    {"workspace_id": workspace_id},
+                )
+            ).scalar_one()
+        if has_mandatory:
+            prior = merged.get("policy_compliance")
+            merged["policy_compliance"] = GuardrailRule(
+                detector="policy_compliance",
+                enabled=True,
+                action=None,  # the detector's own verdict blocks on mandatory
+                fail_closed=prior.fail_closed if prior is not None else False,
+                tier_override=prior.tier_override if prior is not None else None,
+                config=prior.config if prior is not None else {},
+            )
         return list(merged.values())
 
     async def judge(self, workspace_id: str) -> Callable[[str, str], Awaitable[str]] | None:

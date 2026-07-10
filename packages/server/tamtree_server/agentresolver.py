@@ -52,6 +52,17 @@ _POLICIES_SQL = text(
     " ORDER BY pid.ord"
 )
 
+# P7.2 governance: every mandatory policy auto-attaches to every workspace
+# agent — no per-agent opt-out. The explicit workspace filter is defense in
+# depth on top of RLS (worker roles are RLS-scoped anyway).
+_MANDATORY_POLICIES_SQL = text(
+    "SELECT pol.id, pvv.content_md"
+    " FROM policies pol"
+    " JOIN policy_versions pvv ON pvv.id = pol.active_version_id"
+    " WHERE pol.workspace_id = :ws AND pol.enforcement = 'mandatory'"
+    " ORDER BY pol.name"
+)
+
 
 class PostgresAgentResolver:
     def __init__(self, db: AsyncEngine) -> None:
@@ -87,6 +98,15 @@ class PostgresAgentResolver:
                 for row in (await conn.execute(_POLICIES_SQL, {"policy_ids": policy_ids})).all()
                 if row.content_md
             ]
+            # P7.2 mandatory auto-attach: union in every workspace mandatory
+            # policy the version didn't list — explicit policies first (array
+            # order), then the rest ordered by name, de-duped by policy id.
+            listed = set(policy_ids)
+            policies.extend(
+                row.content_md
+                for row in (await conn.execute(_MANDATORY_POLICIES_SQL, {"ws": workspace_id})).all()
+                if str(row.id) not in listed and row.content_md
+            )
         return {
             "instructions": head.instructions,
             "model_profile": head.model_profile_name,  # None => workspace default

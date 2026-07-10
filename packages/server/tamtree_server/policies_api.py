@@ -1,16 +1,24 @@
-"""P4.7 policies CRUD (`/api/policies`) — versioned governance markdown (D12)."""
+"""P4.7 policies CRUD (`/api/policies`) — versioned governance markdown (D12).
+
+P7.2 governance: any change that creates, edits, deletes, or downgrades a
+**mandatory** policy is owner/admin-only, and every such attempt — allowed or
+denied — writes an `audit_log` row (§13). Advisory-only changes keep the
+original any-editor behavior, unaudited.
+"""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
+from tamtree_sdk.hooks import WorkspaceContext
 from tamtree_sdk.ids import uuid7
 
+from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
@@ -19,6 +27,9 @@ __all__ = ["policies_router"]
 policies_router = APIRouter(prefix="/api/policies", dependencies=[Depends(require_workspace)])
 
 PolicyEnforcement = Literal["advisory", "mandatory"]
+
+# §7.1 roles that may touch a mandatory policy (P7.2 governance).
+_ADMIN_ROLES = {"owner", "admin"}
 
 
 @asynccontextmanager
@@ -29,6 +40,33 @@ async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]
             {"workspace_id": workspace_id},
         )
         yield conn
+
+
+async def _deny_mandatory_change(
+    deps: V1Deps,
+    ctx: WorkspaceContext,
+    *,
+    action: str,
+    target_id: str | None,
+    metadata: dict[str, Any],
+) -> None:
+    """Audit the denied attempt in its own short transaction, then 403.
+
+    Callers may hold an open transaction of their own; this one uses a second
+    pooled connection so the denied row commits even though the caller's
+    transaction rolls back when the 403 raises.
+    """
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await record_audit(
+            conn,
+            ctx,
+            action=action,
+            target_type="policy",
+            target_id=target_id,
+            outcome="denied",
+            metadata=metadata,
+        )
+    raise ApiError(403, "forbidden", "Only an owner or admin can change a mandatory policy")
 
 
 class PolicyCreate(BaseModel):
@@ -100,6 +138,14 @@ async def list_policies(ctx: WorkspaceDep, deps: DepsDep) -> PolicyPage:
 
 @policies_router.post("", status_code=201)
 async def create_policy(body: PolicyCreate, ctx: WorkspaceDep, deps: DepsDep) -> PolicyOut:
+    if body.enforcement == "mandatory" and ctx.role not in _ADMIN_ROLES:
+        await _deny_mandatory_change(
+            deps,
+            ctx,
+            action="policy.create",
+            target_id=None,
+            metadata={"name": body.name, "enforcement": "mandatory"},
+        )
     policy_id = str(uuid7())
     version_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
@@ -135,6 +181,15 @@ async def create_policy(body: PolicyCreate, ctx: WorkspaceDep, deps: DepsDep) ->
             ),
             {"version_id": version_id, "id": policy_id},
         )
+        if body.enforcement == "mandatory":
+            await record_audit(
+                conn,
+                ctx,
+                action="policy.create",
+                target_type="policy",
+                target_id=policy_id,
+                metadata={"name": body.name, "enforcement": "mandatory"},
+            )
         row = (
             await conn.execute(
                 text(
@@ -158,10 +213,30 @@ async def update_policy(
 ) -> PolicyOut:
     async with _tx(deps, ctx.workspace_id) as conn:
         current = (
-            await conn.execute(text("SELECT id FROM policies WHERE id = :id"), {"id": policy_id})
+            await conn.execute(
+                text("SELECT id, name, enforcement FROM policies WHERE id = :id"),
+                {"id": policy_id},
+            )
         ).first()
         if current is None:
             raise ApiError(404, "not_found", f"policy {policy_id} not found")
+        # P7.2: any update touching a mandatory policy (currently mandatory,
+        # or the patch promotes to mandatory) is owner/admin-only + audited.
+        was_mandatory = current.enforcement == "mandatory"
+        touches_mandatory = was_mandatory or body.enforcement == "mandatory"
+        downgrades = was_mandatory and body.enforcement == "advisory"
+        action = "policy.downgrade" if downgrades else "policy.update"
+        audit_metadata = {
+            "name": body.name or str(current.name),
+            "old_enforcement": str(current.enforcement),
+            "new_enforcement": body.enforcement or str(current.enforcement),
+        }
+        if touches_mandatory and ctx.role not in _ADMIN_ROLES:
+            # The denied row commits in its own transaction (this one rolls
+            # back empty when the 403 raises).
+            await _deny_mandatory_change(
+                deps, ctx, action=action, target_id=policy_id, metadata=audit_metadata
+            )
         if body.name is not None or body.enforcement is not None:
             await conn.execute(
                 text(
@@ -209,6 +284,15 @@ async def update_policy(
                 ),
                 {"version_id": version_id, "id": policy_id},
             )
+        if touches_mandatory:
+            await record_audit(
+                conn,
+                ctx,
+                action=action,
+                target_type="policy",
+                target_id=policy_id,
+                metadata=audit_metadata,
+            )
         row = (
             await conn.execute(
                 text(
@@ -229,9 +313,31 @@ async def update_policy(
 @policies_router.delete("/{policy_id}", status_code=204, response_class=Response)
 async def delete_policy(policy_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
     async with _tx(deps, ctx.workspace_id) as conn:
-        result = await conn.execute(
-            text("DELETE FROM policies WHERE id = :id RETURNING id"), {"id": policy_id}
-        )
-        if result.first() is None:
+        current = (
+            await conn.execute(
+                text("SELECT name, enforcement FROM policies WHERE id = :id"),
+                {"id": policy_id},
+            )
+        ).first()
+        if current is None:
             raise ApiError(404, "not_found", f"policy {policy_id} not found")
+        is_mandatory = current.enforcement == "mandatory"
+        if is_mandatory and ctx.role not in _ADMIN_ROLES:
+            await _deny_mandatory_change(
+                deps,
+                ctx,
+                action="policy.delete",
+                target_id=policy_id,
+                metadata={"name": str(current.name), "enforcement": "mandatory"},
+            )
+        await conn.execute(text("DELETE FROM policies WHERE id = :id"), {"id": policy_id})
+        if is_mandatory:
+            await record_audit(
+                conn,
+                ctx,
+                action="policy.delete",
+                target_type="policy",
+                target_id=policy_id,
+                metadata={"name": str(current.name), "enforcement": "mandatory"},
+            )
     return Response(status_code=204)

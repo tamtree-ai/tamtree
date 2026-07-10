@@ -1,0 +1,365 @@
+"""P7.2 governance accept suite (§13): mandatory-policy changes are
+owner/admin-only and every attempt (allowed or denied) writes an `audit_log`
+row; `policy_compliance` can't be disabled while a mandatory policy exists
+(API write guard + gateway carve-out). The resolver's mandatory auto-attach
+is proven in test_agentresolver; the advisory-never-blocks detector verdict
+in packages/guardrails/tests/test_judges.py.
+"""
+
+import json
+import uuid
+from typing import Any
+
+import httpx
+import pytest
+from argon2 import PasswordHasher
+from fastapi import FastAPI
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine.stores import InMemoryObjectStore
+from tamtree_sdk import PluginRegistry
+from tamtree_server.app import create_app
+from tamtree_server.auth import AuthDeps
+from tamtree_server.guardrail_gateway import PgGuardrailGateway
+from tamtree_server.v1 import V1Deps
+
+CSRF = {"X-Tamtree-Client": "studio"}
+
+# Low-cost params: login verifies then rehashes to SEC-A1 anyway.
+_TEST_HASHER = PasswordHasher(time_cost=1, memory_cost=8 * 1024, parallelism=1)
+
+
+@pytest.fixture
+def ws_app(app_engine: AsyncEngine) -> FastAPI:
+    registry = PluginRegistry()
+    registry.discover()
+    return create_app(
+        V1Deps(
+            db=app_engine,
+            registry=registry,
+            workspace_id=str(uuid.uuid4()),
+            object_store=InMemoryObjectStore(),
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="p7-test-secret-0123456789abcdef0"),
+    )
+
+
+async def _register_owner(app: FastAPI) -> tuple[httpx.AsyncClient, str]:
+    """Register a fresh owner; returns (client, workspace_id)."""
+    transport = httpx.ASGITransport(app=app)
+    client = httpx.AsyncClient(transport=transport, base_url="http://test")
+    register = await client.post(
+        "/api/auth/register",
+        json={
+            "name": "Gov Owner",
+            "email": f"gov-{uuid.uuid4().hex[:10]}@example.com",
+            "password": "correct horse ok",
+        },
+        headers=CSRF,
+    )
+    assert register.status_code == 201, register.text
+    return client, str(register.json()["workspace_id"])
+
+
+async def _login_editor(
+    app: FastAPI, admin_engine: AsyncEngine, workspace_id: str
+) -> httpx.AsyncClient:
+    """Seed an editor membership in `workspace_id` and log the user in."""
+    email = f"editor-{uuid.uuid4().hex[:10]}@example.com"
+    password = "editor pass long enough"
+    async with admin_engine.begin() as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "INSERT INTO users (email, password_hash, display_name)"
+                    " VALUES (:email, :hash, 'Gov Editor') RETURNING id"
+                ),
+                {"email": email, "hash": _TEST_HASHER.hash(password)},
+            )
+        ).one()
+        await conn.execute(
+            text(
+                "INSERT INTO workspace_memberships (workspace_id, user_id, role)"
+                " VALUES (:ws, :user, 'editor')"
+            ),
+            {"ws": workspace_id, "user": str(row.id)},
+        )
+    transport = httpx.ASGITransport(app=app)
+    client = httpx.AsyncClient(transport=transport, base_url="http://test")
+    login = await client.post(
+        "/api/auth/login", json={"email": email, "password": password}, headers=CSRF
+    )
+    assert login.status_code == 200, login.text
+    assert login.json()["role"] == "editor"
+    return client
+
+
+async def _audit_rows(admin_engine: AsyncEngine, workspace_id: str) -> list[Any]:
+    async with admin_engine.begin() as conn:
+        return list(
+            (
+                await conn.execute(
+                    text(
+                        "SELECT action, outcome, actor_role, actor_user_id,"
+                        " target_type, target_id, metadata"
+                        " FROM audit_log WHERE workspace_id = :ws ORDER BY created_at"
+                    ),
+                    {"ws": workspace_id},
+                )
+            ).all()
+        )
+
+
+def _meta(row: Any) -> dict[str, Any]:
+    metadata = row.metadata
+    parsed = json.loads(metadata) if isinstance(metadata, str) else metadata
+    assert isinstance(parsed, dict)
+    return parsed
+
+
+async def _create_policy(
+    client: httpx.AsyncClient, *, name: str, enforcement: str
+) -> httpx.Response:
+    return await client.post(
+        "/api/policies",
+        json={"name": name, "content_md": f"{name} body.", "enforcement": enforcement},
+        headers=CSRF,
+    )
+
+
+# -- RBAC + audit on /api/policies --------------------------------------------
+
+
+async def test_editor_cannot_downgrade_or_delete_mandatory(
+    ws_app: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    owner, ws = await _register_owner(ws_app)
+    editor = await _login_editor(ws_app, admin_engine, ws)
+    try:
+        created = await _create_policy(owner, name="No legal advice", enforcement="mandatory")
+        assert created.status_code == 201, created.text
+        policy_id = created.json()["id"]
+
+        downgrade = await editor.patch(
+            f"/api/policies/{policy_id}", json={"enforcement": "advisory"}, headers=CSRF
+        )
+        assert downgrade.status_code == 403
+        delete = await editor.delete(f"/api/policies/{policy_id}", headers=CSRF)
+        assert delete.status_code == 403
+        # Plain edits of a mandatory policy are gated too.
+        edit = await editor.patch(
+            f"/api/policies/{policy_id}", json={"content_md": "weaker"}, headers=CSRF
+        )
+        assert edit.status_code == 403
+
+        # Policy unchanged.
+        listed = await owner.get("/api/policies")
+        (row,) = [p for p in listed.json()["items"] if p["id"] == policy_id]
+        assert row["enforcement"] == "mandatory"
+        assert row["content_md"] == "No legal advice body."
+
+        denied = [r for r in await _audit_rows(admin_engine, ws) if r.outcome == "denied"]
+        assert sorted(r.action for r in denied) == [
+            "policy.delete",
+            "policy.downgrade",
+            "policy.update",
+        ]
+        assert all(r.actor_role == "editor" for r in denied)
+        assert all(r.target_type == "policy" and r.target_id == policy_id for r in denied)
+    finally:
+        await owner.aclose()
+        await editor.aclose()
+
+
+async def test_owner_can_downgrade_and_delete_mandatory(
+    ws_app: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    owner, ws = await _register_owner(ws_app)
+    try:
+        created = await _create_policy(owner, name="Data handling", enforcement="mandatory")
+        assert created.status_code == 201
+        policy_id = created.json()["id"]
+
+        downgrade = await owner.patch(
+            f"/api/policies/{policy_id}", json={"enforcement": "advisory"}, headers=CSRF
+        )
+        assert downgrade.status_code == 200
+        assert downgrade.json()["enforcement"] == "advisory"
+
+        # Promote back, then delete while mandatory.
+        promote = await owner.patch(
+            f"/api/policies/{policy_id}", json={"enforcement": "mandatory"}, headers=CSRF
+        )
+        assert promote.status_code == 200
+        deleted = await owner.delete(f"/api/policies/{policy_id}", headers=CSRF)
+        assert deleted.status_code == 204
+
+        rows = await _audit_rows(admin_engine, ws)
+        assert sorted((r.action, r.outcome) for r in rows) == [
+            ("policy.create", "success"),
+            ("policy.delete", "success"),
+            ("policy.downgrade", "success"),
+            ("policy.update", "success"),
+        ]
+        assert all(r.actor_role == "owner" and r.actor_user_id is not None for r in rows)
+        (downgrade_row,) = [r for r in rows if r.action == "policy.downgrade"]
+        assert _meta(downgrade_row)["old_enforcement"] == "mandatory"
+        assert _meta(downgrade_row)["new_enforcement"] == "advisory"
+    finally:
+        await owner.aclose()
+
+
+async def test_create_mandatory_requires_owner_or_admin(
+    ws_app: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    owner, ws = await _register_owner(ws_app)
+    editor = await _login_editor(ws_app, admin_engine, ws)
+    try:
+        denied = await _create_policy(editor, name="Editor tries", enforcement="mandatory")
+        assert denied.status_code == 403
+        allowed = await _create_policy(owner, name="Owner creates", enforcement="mandatory")
+        assert allowed.status_code == 201
+
+        rows = await _audit_rows(admin_engine, ws)
+        assert sorted((r.action, r.outcome) for r in rows) == [
+            ("policy.create", "denied"),
+            ("policy.create", "success"),
+        ]
+        (denied_row,) = [r for r in rows if r.outcome == "denied"]
+        assert denied_row.actor_role == "editor"
+        assert _meta(denied_row)["name"] == "Editor tries"
+        (success_row,) = [r for r in rows if r.outcome == "success"]
+        assert success_row.target_id == allowed.json()["id"]
+    finally:
+        await owner.aclose()
+        await editor.aclose()
+
+
+async def test_advisory_changes_stay_editor_grade_and_unaudited(
+    ws_app: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    owner, ws = await _register_owner(ws_app)
+    editor = await _login_editor(ws_app, admin_engine, ws)
+    try:
+        created = await _create_policy(editor, name="Tone", enforcement="advisory")
+        assert created.status_code == 201
+        policy_id = created.json()["id"]
+        edited = await editor.patch(
+            f"/api/policies/{policy_id}", json={"content_md": "Be kind."}, headers=CSRF
+        )
+        assert edited.status_code == 200
+        deleted = await editor.delete(f"/api/policies/{policy_id}", headers=CSRF)
+        assert deleted.status_code == 204
+        assert await _audit_rows(admin_engine, ws) == []
+    finally:
+        await owner.aclose()
+        await editor.aclose()
+
+
+# -- guardrails write guard + gateway carve-out --------------------------------
+
+
+async def test_disable_policy_compliance_conflicts_while_mandatory_exists(
+    ws_app: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    owner, ws = await _register_owner(ws_app)
+    try:
+        # No mandatory policy yet: disabling is allowed (control).
+        off = await owner.put(
+            "/api/guardrails/policy_compliance", json={"enabled": False}, headers=CSRF
+        )
+        assert off.status_code == 200, off.text
+
+        created = await _create_policy(owner, name="Hard rule", enforcement="mandatory")
+        assert created.status_code == 201
+        policy_id = created.json()["id"]
+
+        blocked = await owner.put(
+            "/api/guardrails/policy_compliance", json={"enabled": False}, headers=CSRF
+        )
+        assert blocked.status_code == 409
+        assert blocked.json()["error"]["code"] == "conflict"
+
+        denied = [r for r in await _audit_rows(admin_engine, ws) if r.outcome == "denied"]
+        assert [(r.action, r.target_type, r.target_id) for r in denied] == [
+            ("guardrail.disable", "guardrail", "policy_compliance")
+        ]
+
+        # Escape hatch: downgrade the policy, then disabling works again.
+        downgraded = await owner.patch(
+            f"/api/policies/{policy_id}", json={"enforcement": "advisory"}, headers=CSRF
+        )
+        assert downgraded.status_code == 200
+        off_again = await owner.put(
+            "/api/guardrails/policy_compliance", json={"enabled": False}, headers=CSRF
+        )
+        assert off_again.status_code == 200
+    finally:
+        await owner.aclose()
+
+
+async def test_gateway_forces_policy_compliance_when_mandatory_exists(
+    admin_engine: AsyncEngine,
+) -> None:
+    """An `agent_guardrails` (or `guardrails`) row disabling policy_compliance
+    is inert while the workspace has a mandatory policy."""
+    ws = str(uuid.uuid4())
+    agent_id, version_id = str(uuid.uuid4()), str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, 'gov', :slug)"),
+            {"id": ws, "slug": f"gov-{ws[:8]}"},
+        )
+        await conn.execute(
+            text("INSERT INTO agents (id, workspace_id, name) VALUES (:id, :ws, 'Lead')"),
+            {"id": agent_id, "ws": ws},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO agent_versions (id, workspace_id, agent_id, version, instructions)"
+                " VALUES (:id, :ws, :aid, 1, 'Be helpful.')"
+            ),
+            {"id": version_id, "ws": ws, "aid": agent_id},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO guardrails (workspace_id, detector, enabled)"
+                " VALUES (:ws, 'policy_compliance', false)"
+            ),
+            {"ws": ws},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO agent_guardrails"
+                " (workspace_id, agent_version_id, detector, enabled, action, fail_closed)"
+                " VALUES (:ws, :vid, 'policy_compliance', false, 'flag', true)"
+            ),
+            {"ws": ws, "vid": version_id},
+        )
+
+    gateway = PgGuardrailGateway(admin_engine)
+
+    # No mandatory policy: the disabling override applies as written.
+    rules = {r.detector: r for r in await gateway.rules(ws, agent_version_id=version_id)}
+    assert rules["policy_compliance"].enabled is False
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO policies (workspace_id, name, enforcement)"
+                " VALUES (:ws, 'Hard rule', 'mandatory')"
+            ),
+            {"ws": ws},
+        )
+
+    # Mandatory policy present: the override is inert — enabled, verdict's
+    # own action (blocks on mandatory), other knobs preserved.
+    rules = {r.detector: r for r in await gateway.rules(ws, agent_version_id=version_id)}
+    forced = rules["policy_compliance"]
+    assert forced.enabled is True
+    assert forced.action is None
+    assert forced.fail_closed is True  # kept from the agent override
+
+    # Workspace-scope disable (no agent rows in play) is inert too.
+    workspace_scope = {r.detector: r for r in await gateway.rules(ws)}
+    assert workspace_scope["policy_compliance"].enabled is True

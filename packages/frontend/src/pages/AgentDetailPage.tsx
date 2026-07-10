@@ -187,6 +187,10 @@ export function AgentDetailPage() {
     );
   }
 
+  const allPolicies = policies.data?.items ?? [];
+  const mandatoryPolicies = allPolicies.filter((p) => p.enforcement === 'mandatory');
+  const advisoryPolicies = allPolicies.filter((p) => p.enforcement !== 'mandatory');
+
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) =>
     setForm((prev) => (prev ? { ...prev, [key]: value } : prev));
   const toggle = (key: 'policy_ids' | 'skill_version_ids' | 'tool_ids' | 'knowledge_base_ids') =>
@@ -331,15 +335,40 @@ export function AgentDetailPage() {
             </Select>
           </Section>
 
-          <Section title="Policies">
+          <Section
+            title="Policies"
+            hint="Mandatory policies always apply — you can't opt out."
+          >
+            {mandatoryPolicies.length > 0 && (
+              <div className="mb-3 rounded-[8px] border border-hairline-2 bg-neutral-soft/40 p-3">
+                <p className="mb-1.5 text-[12px] font-semibold uppercase tracking-wide text-ink-3">
+                  Always applied
+                </p>
+                <ul className="flex flex-col gap-1">
+                  {mandatoryPolicies.map((policy) => (
+                    <li
+                      key={policy.id}
+                      className="flex items-center gap-2 text-[13px] text-ink-2"
+                    >
+                      <span className="rounded-full bg-critical-soft px-2 py-0.5 text-[11px] font-semibold text-critical-ink">
+                        Mandatory
+                      </span>
+                      <span>{policy.name}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <CheckboxList
-              choices={(policies.data?.items ?? []).map((policy) => ({
+              choices={advisoryPolicies.map((policy) => ({
                 value: policy.id,
                 label: policy.name,
               }))}
-              selected={form.policy_ids}
+              selected={form.policy_ids.filter((pid) =>
+                advisoryPolicies.some((policy) => policy.id === pid),
+              )}
               onToggle={toggle('policy_ids')}
-              empty="No policies yet."
+              empty="No optional policies to attach."
             />
           </Section>
 

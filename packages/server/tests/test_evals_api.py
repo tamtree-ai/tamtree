@@ -1,0 +1,377 @@
+"""P7.3 evals API tests — suite + case CRUD, assertion validation against the
+WS4 catalog, the workspace judge-profile setting, RLS cross-tenant isolation,
+and seeding a case from a real run's stored payloads."""
+
+import uuid
+from collections.abc import AsyncIterator
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine.stores import InMemoryObjectStore
+from tamtree_sdk import PluginRegistry
+from tamtree_sdk.ids import uuid7
+from tamtree_server.app import create_app
+from tamtree_server.auth import AuthDeps
+from tamtree_server.v1 import V1Deps
+
+CSRF = {"X-Tamtree-Client": "studio"}
+
+
+@pytest.fixture
+def object_store() -> InMemoryObjectStore:
+    return InMemoryObjectStore()
+
+
+@pytest.fixture
+def ws_app(app_engine: AsyncEngine, object_store: InMemoryObjectStore) -> FastAPI:
+    registry = PluginRegistry()
+    registry.discover()
+    return create_app(
+        V1Deps(
+            db=app_engine,
+            registry=registry,
+            workspace_id=str(uuid.uuid4()),
+            object_store=object_store,
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="p7-test-secret-0123456789abcdef"),
+    )
+
+
+async def _register(app: FastAPI) -> httpx.AsyncClient:
+    transport = httpx.ASGITransport(app=app)
+    client = httpx.AsyncClient(transport=transport, base_url="http://test")
+    register = await client.post(
+        "/api/auth/register",
+        json={
+            "name": "Eval Tester",
+            "email": f"eval-{uuid.uuid4().hex[:10]}@example.com",
+            "password": "correct horse ok",
+        },
+        headers=CSRF,
+    )
+    assert register.status_code == 201, register.text
+    return client
+
+
+@pytest.fixture
+async def api(ws_app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    client = await _register(ws_app)
+    yield client
+    await client.aclose()
+
+
+async def _workspace_id(api: httpx.AsyncClient, admin_engine: AsyncEngine) -> str:
+    resp = await api.post(
+        "/api/end-users",
+        json={"channel": "widget", "external_id": f"v-{uuid.uuid4().hex[:8]}"},
+        headers=CSRF,
+    )
+    assert resp.status_code == 201, resp.text
+    async with admin_engine.begin() as conn:
+        return str(
+            (
+                await conn.execute(
+                    text("SELECT workspace_id FROM end_users WHERE id = :id"),
+                    {"id": resp.json()["id"]},
+                )
+            ).scalar_one()
+        )
+
+
+async def _seed_profile(admin_engine: AsyncEngine, workspace_id: str, name: str) -> None:
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO model_profiles (workspace_id, name, provider, model)"
+                " VALUES (:ws, :name, 'fake', 'fakemodel')"
+            ),
+            {"ws": workspace_id, "name": name},
+        )
+
+
+async def test_suite_crud_round_trip(api: httpx.AsyncClient, admin_engine: AsyncEngine) -> None:
+    ws = await _workspace_id(api, admin_engine)
+    await _seed_profile(admin_engine, ws, "judge-a")
+
+    created = await api.post("/api/eval-suites", json={"name": "Refund flows"}, headers=CSRF)
+    assert created.status_code == 201, created.text
+    suite_id = created.json()["id"]
+    assert created.json()["judge_profile_name"] is None
+    assert created.json()["case_count"] == 0
+
+    listed = await api.get("/api/eval-suites")
+    assert [(s["name"], s["case_count"]) for s in listed.json()["items"]] == [("Refund flows", 0)]
+
+    got = await api.get(f"/api/eval-suites/{suite_id}")
+    assert got.status_code == 200
+    assert got.json()["name"] == "Refund flows"
+
+    patched = await api.patch(
+        f"/api/eval-suites/{suite_id}",
+        json={"description": "customer refunds", "judge_profile_name": "judge-a"},
+        headers=CSRF,
+    )
+    assert patched.status_code == 200
+    assert patched.json()["description"] == "customer refunds"
+    assert patched.json()["judge_profile_name"] == "judge-a"
+
+    cleared = await api.patch(
+        f"/api/eval-suites/{suite_id}", json={"judge_profile_name": None}, headers=CSRF
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["judge_profile_name"] is None
+
+    assert (await api.delete(f"/api/eval-suites/{suite_id}", headers=CSRF)).status_code == 204
+    assert (await api.get(f"/api/eval-suites/{suite_id}")).status_code == 404
+
+
+async def test_duplicate_and_unknown_profile(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    await _workspace_id(api, admin_engine)
+    first = await api.post("/api/eval-suites", json={"name": "dupe"}, headers=CSRF)
+    assert first.status_code == 201
+    dup = await api.post("/api/eval-suites", json={"name": "dupe"}, headers=CSRF)
+    assert dup.status_code == 409
+    assert dup.json()["error"]["code"] == "duplicate_name"
+
+    bad_create = await api.post(
+        "/api/eval-suites",
+        json={"name": "with-ghost", "judge_profile_name": "ghost"},
+        headers=CSRF,
+    )
+    assert bad_create.status_code == 422
+    assert bad_create.json()["error"]["code"] == "unknown_profile"
+
+    suite_id = first.json()["id"]
+    bad_patch = await api.patch(
+        f"/api/eval-suites/{suite_id}", json={"judge_profile_name": "ghost"}, headers=CSRF
+    )
+    assert bad_patch.status_code == 422
+    assert bad_patch.json()["error"]["code"] == "unknown_profile"
+
+
+async def test_case_crud_and_normalization(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    await _workspace_id(api, admin_engine)
+    suite = await api.post("/api/eval-suites", json={"name": "cases"}, headers=CSRF)
+    suite_id = suite.json()["id"]
+
+    created = await api.post(
+        f"/api/eval-suites/{suite_id}/cases",
+        json={
+            "name": "case-1",
+            "input": {"question": "hi"},
+            "assertions": [
+                {"type": "contains", "value": "hello"},
+                {"type": "max_tokens", "limit": 100},
+            ],
+        },
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    case_id = created.json()["id"]
+    assert created.json()["source"] == "manual"
+    assert created.json()["weight"] == 1.0
+    assert {a["type"] for a in created.json()["assertions"]} == {"contains", "max_tokens"}
+
+    listed = await api.get(f"/api/eval-suites/{suite_id}/cases")
+    assert [c["id"] for c in listed.json()["items"]] == [case_id]
+
+    # The suite now reports one case.
+    suite_now = await api.get(f"/api/eval-suites/{suite_id}")
+    assert suite_now.json()["case_count"] == 1
+
+    patched = await api.patch(
+        f"/api/eval-suites/{suite_id}/cases/{case_id}",
+        json={
+            "weight": 2.5,
+            "assertions": [{"type": "json_schema", "schema": {"type": "object"}}],
+        },
+        headers=CSRF,
+    )
+    assert patched.status_code == 200
+    assert patched.json()["weight"] == 2.5
+    # The json_schema assertion round-trips with its aliased "schema" key.
+    assert patched.json()["assertions"] == [{"type": "json_schema", "schema": {"type": "object"}}]
+
+    assert (
+        await api.delete(f"/api/eval-suites/{suite_id}/cases/{case_id}", headers=CSRF)
+    ).status_code == 204
+    assert (
+        await api.delete(f"/api/eval-suites/{suite_id}/cases/{case_id}", headers=CSRF)
+    ).status_code == 404
+
+
+async def test_invalid_assertions_rejected(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    await _workspace_id(api, admin_engine)
+    suite = await api.post("/api/eval-suites", json={"name": "bad"}, headers=CSRF)
+    suite_id = suite.json()["id"]
+
+    unknown = await api.post(
+        f"/api/eval-suites/{suite_id}/cases",
+        json={"assertions": [{"type": "sentiment"}]},
+        headers=CSRF,
+    )
+    assert unknown.status_code == 422
+    assert unknown.json()["error"]["code"] == "invalid_assertions"
+
+    bad_limit = await api.post(
+        f"/api/eval-suites/{suite_id}/cases",
+        json={"assertions": [{"type": "max_tokens", "limit": -1}]},
+        headers=CSRF,
+    )
+    assert bad_limit.status_code == 422
+    assert bad_limit.json()["error"]["code"] == "invalid_assertions"
+
+    zero_weight = await api.post(
+        f"/api/eval-suites/{suite_id}/cases",
+        json={"weight": 0},
+        headers=CSRF,
+    )
+    assert zero_weight.status_code == 422
+
+
+async def test_judge_profile_setting(api: httpx.AsyncClient, admin_engine: AsyncEngine) -> None:
+    ws = await _workspace_id(api, admin_engine)
+
+    initial = await api.get("/api/eval-suites/judge-profile")
+    assert initial.status_code == 200
+    assert initial.json()["profile_name"] is None
+
+    bad = await api.put(
+        "/api/eval-suites/judge-profile", json={"profile_name": "ghost"}, headers=CSRF
+    )
+    assert bad.status_code == 422
+    assert bad.json()["error"]["code"] == "unknown_profile"
+
+    await _seed_profile(admin_engine, ws, "wide-judge")
+    ok = await api.put(
+        "/api/eval-suites/judge-profile", json={"profile_name": "wide-judge"}, headers=CSRF
+    )
+    assert ok.status_code == 200
+    assert ok.json()["profile_name"] == "wide-judge"
+    assert (await api.get("/api/eval-suites/judge-profile")).json()["profile_name"] == "wide-judge"
+
+    cleared = await api.put(
+        "/api/eval-suites/judge-profile", json={"profile_name": None}, headers=CSRF
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["profile_name"] is None
+    assert (await api.get("/api/eval-suites/judge-profile")).json()["profile_name"] is None
+
+
+async def test_cross_tenant_isolation(ws_app: FastAPI, admin_engine: AsyncEngine) -> None:
+    client_a = await _register(ws_app)
+    client_b = await _register(ws_app)
+    try:
+        await _workspace_id(client_a, admin_engine)
+        await _workspace_id(client_b, admin_engine)
+        created = await client_a.post("/api/eval-suites", json={"name": "a-only"}, headers=CSRF)
+        assert created.status_code == 201
+        suite_id = created.json()["id"]
+        # B sees none of A's suites and cannot fetch or delete them.
+        assert (await client_b.get("/api/eval-suites")).json()["items"] == []
+        assert (await client_b.get(f"/api/eval-suites/{suite_id}")).status_code == 404
+        assert (
+            await client_b.delete(f"/api/eval-suites/{suite_id}", headers=CSRF)
+        ).status_code == 404
+    finally:
+        await client_a.aclose()
+        await client_b.aclose()
+
+
+async def _seed_run(
+    admin_engine: AsyncEngine,
+    object_store: InMemoryObjectStore,
+    workspace_id: str,
+    *,
+    with_refs: bool,
+) -> str:
+    flow_id = str(uuid7())
+    run_id = str(uuid7())
+    input_ref = f"ws/{workspace_id}/runs/{run_id}/input.json" if with_refs else None
+    output_ref = f"ws/{workspace_id}/runs/{run_id}/output.json" if with_refs else None
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO flows (id, workspace_id, name, flow_type)"
+                " VALUES (:id, :ws, :name, 'pipeline')"
+            ),
+            {"id": flow_id, "ws": workspace_id, "name": f"eval-flow-{flow_id[-12:]}"},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO runs (id, workspace_id, flow_id, status, trigger_type,"
+                " input_ref, output_ref)"
+                " VALUES (:id, :ws, :flow, 'succeeded', 'api', :input_ref, :output_ref)"
+            ),
+            {
+                "id": run_id,
+                "ws": workspace_id,
+                "flow": flow_id,
+                "input_ref": input_ref,
+                "output_ref": output_ref,
+            },
+        )
+    if with_refs:
+        assert input_ref is not None and output_ref is not None
+        await object_store.put_json(
+            input_ref, {"main": [{"json": {"question": "refund order 42?"}}]}
+        )
+        await object_store.put_json(
+            output_ref, {"answer": "Refund approved for order 42.", "meta": {"short": "ok"}}
+        )
+    return run_id
+
+
+async def test_seed_case_from_run(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, object_store: InMemoryObjectStore
+) -> None:
+    ws = await _workspace_id(api, admin_engine)
+    suite = await api.post("/api/eval-suites", json={"name": "seeded"}, headers=CSRF)
+    suite_id = suite.json()["id"]
+    run_id = await _seed_run(admin_engine, object_store, ws, with_refs=True)
+
+    seeded = await api.post(
+        f"/api/eval-suites/{suite_id}/cases/from-run/{run_id}", json={}, headers=CSRF
+    )
+    assert seeded.status_code == 201, seeded.text
+    body = seeded.json()
+    assert body["source"] == "run"
+    assert body["source_run_id"] == run_id
+    assert body["input"] == {"question": "refund order 42?"}
+    assert len(body["assertions"]) == 1
+    judge = body["assertions"][0]
+    assert judge["type"] == "judge"
+    assert judge["threshold"] == 3.5
+    assert "Refund approved for order 42." in judge["rubric"]
+
+    # Explicit assertions override the default judge seed.
+    explicit = await api.post(
+        f"/api/eval-suites/{suite_id}/cases/from-run/{run_id}",
+        json={"assertions": [{"type": "contains", "value": "refund"}]},
+        headers=CSRF,
+    )
+    assert explicit.status_code == 201
+    assert explicit.json()["assertions"] == [{"type": "contains", "value": "refund"}]
+
+    # Unknown run -> 404.
+    missing = await api.post(
+        f"/api/eval-suites/{suite_id}/cases/from-run/{uuid7()}", json={}, headers=CSRF
+    )
+    assert missing.status_code == 404
+
+    # Run without any payload refs -> 422 run_has_no_payloads.
+    bare_run = await _seed_run(admin_engine, object_store, ws, with_refs=False)
+    no_payload = await api.post(
+        f"/api/eval-suites/{suite_id}/cases/from-run/{bare_run}", json={}, headers=CSRF
+    )
+    assert no_payload.status_code == 422
+    assert no_payload.json()["error"]["code"] == "run_has_no_payloads"

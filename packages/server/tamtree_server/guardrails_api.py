@@ -184,7 +184,9 @@ async def put_judge_profile(
                     " to_jsonb(CAST(:value AS text)), true), updated_at = now()"
                     " WHERE id = NULLIF(current_setting('app.workspace_id', true), '')::uuid"
                 ),
-                {"path": f"{{{_JUDGE_SETTING}}}", "value": body.profile_name},
+                # asyncpg binds the text[] path parameter from a Python list —
+                # a "{key}" literal string raises DataError at execute time.
+                {"path": [_JUDGE_SETTING], "value": body.profile_name},
             )
         else:
             await conn.execute(

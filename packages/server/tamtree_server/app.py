@@ -39,6 +39,7 @@ from tamtree_server.credentials_api import credentials_router
 from tamtree_server.crypto import EnvelopeCrypto, resolve_root_key
 from tamtree_server.db import create_engine, ensure_default_workspace
 from tamtree_server.endusers_api import endusers_router
+from tamtree_server.evals_api import evals_router
 from tamtree_server.guardrails_api import guardrails_router
 from tamtree_server.knowledge_api import knowledge_router
 from tamtree_server.memories_api import memories_router
@@ -209,6 +210,7 @@ def create_app(
     app.include_router(privacy_router)  # GDPR subject erase (P6.8)
     app.include_router(routing_rules_router)  # model routing rules (P6.6)
     app.include_router(guardrails_router)  # guardrail rule overrides + judge profile (P7.1)
+    app.include_router(evals_router)  # eval suites + cases CRUD (P7.3)
     app.include_router(vector_stores_router)  # vector store inventory (P6.3)
     app.include_router(agents_router)  # agents CRUD (P-AGENTS)
     app.include_router(webhook_router)  # public trigger ingress (P3.2)

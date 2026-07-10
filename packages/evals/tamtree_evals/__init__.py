@@ -1,3 +1,41 @@
-"""Tamtree built-in eval judges, suites, gates, simulation."""
+"""Tamtree built-in evals pack (first-party plugin).
+
+The WS4 assertion catalog plus the default LLM-as-judge, registered through
+`tamtree.eval_judges` — the kernel ships zero judges; this pack is the
+built-in set, loaded like any community plugin (§17.8).
+"""
+
+from tamtree_sdk import EvalJudge
+
+from tamtree_evals.assertions import (
+    AnyAssertion,
+    AssertionResult,
+    CaseResult,
+    EvalContext,
+    RunResult,
+    ToolCall,
+    evaluate_case,
+    parse_assertions,
+    suite_score,
+)
+from tamtree_evals.judge import LlmJudge
 
 __version__ = "0.1.0.dev0"
+
+__all__ = [
+    "JUDGES",
+    "AnyAssertion",
+    "AssertionResult",
+    "CaseResult",
+    "EvalContext",
+    "LlmJudge",
+    "RunResult",
+    "ToolCall",
+    "evaluate_case",
+    "parse_assertions",
+    "suite_score",
+]
+
+# `tamtree.eval_judges` entry-point target — one instance per judge,
+# registered under its `name` (same convention as tamtree_guardrails.DETECTORS).
+JUDGES: list[EvalJudge] = [LlmJudge()]

@@ -191,7 +191,7 @@
 - [x] P7.2 Governance policies (D12) → WS3 *(built + gates green — see 2026-07-10 session note: general append-only `audit_log` (migration 0024); RBAC on `/api/policies` — mandatory create/edit/delete/downgrade owner/admin-only, editor 403, every mandatory-affecting attempt (allowed or denied) audited; mandatory **auto-attach** into slot ① via `PostgresAgentResolver`; guardrail **carve-out** in `PgGuardrailGateway.rules()` — a mandatory policy forces `policy_compliance` enabled at every scope; `/api/guardrails/policy_compliance` disable → 409 while a mandatory policy exists; FE applied-policies view (mandatory always-applied, advisory opt-in) + owner/admin gating on PoliciesPage. Correctness slice implemented by Fable 5, scoped/reviewed/gated/committed by Opus. Deviations in the session note.)*
   - Build: versioned policy documents (org/personal mission, vision, values, rules, instructions — markdown) with **`enforcement: advisory | mandatory`**; each compiles to preamble slot ① **and** hard guardrail rules; **mandatory**: auto-attach to every workspace agent (no per-agent opt-out), compiled rules cannot be disabled below workspace level, owner/admin-only create/edit/detach/downgrade (every change audit-logged), auto-attach to imported templates (P9.4); **advisory**: preamble + `policy_compliance` warning events, never blocks; Policies/Guardrails UI (workspace defaults, agent/flow overrides, applied-policies view in the agent editor)
   - Accept: policy-enforcement suite (§13) — editor role cannot detach/downgrade a mandatory policy (403 + audit row); a mandatory guardrail rule cannot be disabled per-agent/flow; advisory violation logs an event without blocking
-- [ ] P7.3 `packages/evals`: assertion catalog per WS4 (all 12 types), judge via profile with rubric + threshold, case seeding from real runs; judges implement `EvalJudge` (§17.8) and load via `tamtree.eval_judges` (built-in LLM-as-judge is the default; kernel ships zero judges)
+- [x] P7.3 `packages/evals`: assertion catalog per WS4 (all 12 types), judge via profile with rubric + threshold, case seeding from real runs; judges implement `EvalJudge` (§17.8) and load via `tamtree.eval_judges` (built-in LLM-as-judge is the default; kernel ships zero judges) *(built + gates green — see 2026-07-10 session note: full 12-type catalog as a pydantic discriminated union + fail-closed `evaluate_case`/`suite_score`; `LlmJudge` registered via `tamtree.eval_judges` (kernel still ships zero judges); migration 0025 `eval_suites`/`eval_cases`; `/api/eval-suites` CRUD + `eval_judge_model_profile` judge-profile endpoints + `POST …/cases/from-run/{run_id}` seeding; drive-by fix of the latent P7.1 guardrails judge-profile PUT asyncpg bug. Deviations in the session note.)*
 - [ ] P7.4 `EvalRunWorkflow` (tamtree-system): fan-out cases as child runs in simulate mode (`ToolRuntime` mock mode returns fixtures/schema-valid fakes — never real side effects); editor "Preview run" uses the same mode
 - [ ] P7.5 Promotion gates: `POST /api/flows/{id}/publish` blocked unless every gate-attached suite ≥ threshold (default 0.9); score stored on `flow_versions.eval_score`; UI shows gate result; **workspaces with mandatory policies get a policy-compliance suite auto-attached to every gate** — a violating flow version cannot publish (test)
 - [ ] P7.6 Online quality: `POST /v1/runs/{id}/feedback` → `feedback` + auto-seeded `eval_cases(source=feedback)`; `OnlineEvalWorkflow` (Schedule) samples N % of prod runs → `online_eval_samples` → `quality_rollups`; drift alert on 7-day rolling drop
@@ -256,6 +256,72 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-10 — P7.3 COMPLETE — packages/evals (WS4) (lead + core implementer:
+Fable 5; API slice implemented by Opus 4.8 from a tight spec, independently
+reviewed + gated by Fable).** The evals foundation the P7.4 `EvalRunWorkflow`
+and P7.5 promotion gates build on:
+
+- **`tamtree_evals` assertion catalog** (`assertions.py`) — all 12 WS4 types as
+  a pydantic discriminated union (`equals|contains|not_contains|regex` with an
+  optional dot-`path` into the output document; `json_schema` (falls back to
+  parsing the output text when no output document); `tool_called|tool_not_called`
+  with subset arg matchers; `max_cost_usd|max_latency_ms|max_tokens`; `no_pii`;
+  `judge` with rubric + per-assertion threshold (default 3.5 on the 1-5 scale)).
+  `parse_assertions` is the single validation seam the API reuses (422 on
+  unknown type/bad params). **Evaluation is fail-closed and never raises**: an
+  uncheckable assertion (missing metric, unwired seam, judge error) fails with
+  a detail instead of passing silently or crashing. `evaluate_case` = case
+  passes iff all assertions pass; `suite_score` = weighted pass-rate (empty
+  suite scores 0.0 — no evidence never passes a gate). `no_pii` reaches the
+  guardrail pii detector through an injected `EvalContext.pii_check` seam —
+  §20.2 forbids evals importing the guardrail pack; the runtime resolves it
+  from the registry (P7.4 wiring).
+- **`LlmJudge`** (`judge.py`) — the built-in LLM-as-judge (`name="llm"`),
+  `EvalJudge`-conformant; model call arrives through `context["chat"]` (the
+  same async `(system, user) -> str` seam shape as the guardrail judges) with
+  an optional constructor default; single-line-JSON verdict, score clamped to
+  [1, 5]. Registered via the `tamtree.eval_judges` entry point
+  (`tamtree_evals:JUDGES` + `tamtree-plugin.toml`, kinds `["eval_judge"]`) —
+  **the kernel still ships zero judges**; discovery proven in-test
+  (`registry.judges()["llm"]`). Passes the sdk `EvalJudgeContract`.
+- **Migration 0025** — `eval_suites` (UNIQUE(workspace_id, name), per-suite
+  `judge_profile_name` override) + `eval_cases` (input/assertions jsonb,
+  `weight > 0`, `source manual|run|feedback`, `source_run_id` deliberately
+  un-FK'd so a seeded case survives run retention/GDPR erase). FORCE RLS;
+  app CRUD + worker SELECT grants (`tamtree_batch` still doesn't exist — the
+  0022 deviation carries). `eval_runs`/`promotion_gates` land with P7.4/P7.5.
+- **`/api/eval-suites`** (Opus) — suite CRUD (409 duplicate name, 422 unknown
+  judge profile) + case CRUD (assertions normalized through `parse_assertions`,
+  422 `invalid_assertions`) + `GET/PUT /api/eval-suites/judge-profile`
+  (workspace `eval_judge_model_profile` setting, mirrors guardrails) +
+  **case seeding from real runs**: `POST /{suite}/cases/from-run/{run_id}` —
+  run input payload (items envelope unwrapped) becomes the case input, the
+  output document's longest text leaf becomes the reference for a default
+  `judge` assertion (rubric embeds the reference response, threshold 3.5);
+  explicit assertions in the body override; 422 `run_has_no_payloads` when
+  neither payload is readable. OpenAPI snapshot regen (additive: 9 Eval*
+  component schemas, 0 deletions).
+- **Drive-by fix (P7.1 latent bug, found by Opus):** `PUT
+  /api/guardrails/judge-profile` with a valid profile 500'd under asyncpg —
+  `jsonb_set`'s `text[]` path parameter was bound as a `"{key}"` literal
+  string instead of a Python list; the path had zero test coverage. Fixed in
+  guardrails_api + the new evals endpoint; regression proven in
+  `test_guardrails_api.py` (first testcontainers coverage on `/api/guardrails`).
+- **Tests:** 29 evals-package (all 12 types pass+fail, path targeting, arg
+  matchers, fail-closed seams, judge threshold/clamping/contract, entry-point
+  discovery) + 7 evals-API (CRUD, validation, judge-profile, cross-tenant RLS,
+  seed-from-run) + 1 guardrails regression. **Gates:** ruff / format (278) /
+  mypy (278 files) / lint-imports (5 kept, 0 broken) / **953 pytest passed,
+  3 skipped**. No JS touched.
+- **Deviations / v1 notes:** the judge model profile is resolved by the
+  *runtime*, not the package — P7.4's `EvalRunWorkflow` builds the chat
+  callable from the suite's `judge_profile_name` → workspace
+  `eval_judge_model_profile` (the storage + endpoints landed here);
+  per-assertion judge selection is by registered judge name (`judge: "llm"`),
+  not per-assertion profile. `equals` without a `path` compares output text
+  for string values and the output document for non-strings. Budget metrics
+  not captured on a run fail their assertions (fail-closed) rather than pass.
 
 **2026-07-10 — P7.2 COMPLETE — governance policies (D12) (lead: Opus;
 correctness slice implemented by Fable 5, independently reviewed + gated by

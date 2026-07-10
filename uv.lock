@@ -3207,11 +3207,17 @@ name = "tamtree-evals"
 version = "0.1.0.dev0"
 source = { editable = "packages/evals" }
 dependencies = [
+    { name = "jsonschema" },
+    { name = "pydantic" },
     { name = "tamtree-sdk" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "tamtree-sdk", editable = "packages/sdk" }]
+requires-dist = [
+    { name = "jsonschema", specifier = ">=4.21" },
+    { name = "pydantic", specifier = ">=2.9" },
+    { name = "tamtree-sdk", editable = "packages/sdk" },
+]
 
 [[package]]
 name = "tamtree-guardrails"

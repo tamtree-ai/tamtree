@@ -4,6 +4,7 @@ and seeding a case from a real run's stored payloads."""
 
 import uuid
 from collections.abc import AsyncIterator
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -16,6 +17,7 @@ from tamtree_sdk.ids import uuid7
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.v1 import V1Deps
+from temporalio.client import Client as TemporalClient
 
 CSRF = {"X-Tamtree-Client": "studio"}
 
@@ -375,3 +377,159 @@ async def test_seed_case_from_run(
     )
     assert no_payload.status_code == 422
     assert no_payload.json()["error"]["code"] == "run_has_no_payloads"
+
+
+# -- P7.4: trigger + read eval runs -------------------------------------------
+
+
+class _SpyTemporal:
+    """temporal_system double: records EvalRunWorkflow dispatches."""
+
+    def __init__(self) -> None:
+        self.started: list[dict[str, Any]] = []
+
+    async def start_workflow(self, run_fn: Any, arg: Any, *, id: str, task_queue: str) -> None:
+        self.started.append({"arg": arg, "id": id, "task_queue": task_queue})
+
+
+@pytest.fixture
+def spy_temporal() -> _SpyTemporal:
+    return _SpyTemporal()
+
+
+@pytest.fixture
+def ws_app_with_system(
+    app_engine: AsyncEngine, object_store: InMemoryObjectStore, spy_temporal: _SpyTemporal
+) -> FastAPI:
+    registry = PluginRegistry()
+    registry.discover()
+    return create_app(
+        V1Deps(
+            db=app_engine,
+            registry=registry,
+            workspace_id=str(uuid.uuid4()),
+            object_store=object_store,
+            temporal_system=cast(TemporalClient, spy_temporal),
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="p7-test-secret-0123456789abcdef"),
+    )
+
+
+@pytest.fixture
+async def api_sys(ws_app_with_system: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    client = await _register(ws_app_with_system)
+    yield client
+    await client.aclose()
+
+
+async def _seed_published_flow(admin_engine: AsyncEngine, workspace_id: str) -> str:
+    flow_id = str(uuid7())
+    version_id = str(uuid7())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO flows (id, workspace_id, name, flow_type)"
+                " VALUES (:id, :ws, :name, 'pipeline')"
+            ),
+            {"id": flow_id, "ws": workspace_id, "name": f"target-{flow_id[-8:]}"},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO flow_versions (id, workspace_id, flow_id, version, definition)"
+                " VALUES (:vid, :ws, :fid, 1, CAST('{}' AS jsonb))"
+            ),
+            {"vid": version_id, "ws": workspace_id, "fid": flow_id},
+        )
+        await conn.execute(
+            text("UPDATE flows SET active_version_id = :vid WHERE id = :fid"),
+            {"vid": version_id, "fid": flow_id},
+        )
+    return flow_id
+
+
+async def test_trigger_eval_run_validates_and_dispatches(
+    api_sys: httpx.AsyncClient, admin_engine: AsyncEngine, spy_temporal: _SpyTemporal
+) -> None:
+    ws = await _workspace_id(api_sys, admin_engine)
+    suite = await api_sys.post("/api/eval-suites", json={"name": "runnable"}, headers=CSRF)
+    suite_id = suite.json()["id"]
+    flow_id = await _seed_published_flow(admin_engine, ws)
+
+    # No cases yet -> 422.
+    empty = await api_sys.post(
+        f"/api/eval-suites/{suite_id}/run", json={"flow_id": flow_id}, headers=CSRF
+    )
+    assert empty.status_code == 422
+    assert empty.json()["error"]["code"] == "suite_has_no_cases"
+
+    case = await api_sys.post(
+        f"/api/eval-suites/{suite_id}/cases",
+        json={"input": {"message": "hi"}, "assertions": [{"type": "contains", "value": "x"}]},
+        headers=CSRF,
+    )
+    assert case.status_code == 201
+
+    # Unknown suite / unknown flow / unpublished flow.
+    missing_suite = await api_sys.post(
+        f"/api/eval-suites/{uuid7()}/run", json={"flow_id": flow_id}, headers=CSRF
+    )
+    assert missing_suite.status_code == 404
+    missing_flow = await api_sys.post(
+        f"/api/eval-suites/{suite_id}/run", json={"flow_id": str(uuid7())}, headers=CSRF
+    )
+    assert missing_flow.status_code == 404
+    unpublished = str(uuid7())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO flows (id, workspace_id, name, flow_type)"
+                " VALUES (:id, :ws, 'draft-only', 'pipeline')"
+            ),
+            {"id": unpublished, "ws": ws},
+        )
+    draft_only = await api_sys.post(
+        f"/api/eval-suites/{suite_id}/run", json={"flow_id": unpublished}, headers=CSRF
+    )
+    assert draft_only.status_code == 409
+
+    # Happy path: 202, row queued and pinned to the published version, one
+    # EvalRunWorkflow dispatched to tamtree-system.
+    accepted = await api_sys.post(
+        f"/api/eval-suites/{suite_id}/run", json={"flow_id": flow_id}, headers=CSRF
+    )
+    assert accepted.status_code == 202, accepted.text
+    body = accepted.json()
+    assert body["status"] == "queued"
+    assert body["flow_id"] == flow_id
+    assert body["flow_version"] == 1
+    assert body["score"] is None
+    assert len(spy_temporal.started) == 1
+    dispatch = spy_temporal.started[0]
+    assert dispatch["id"] == f"eval-run-{body['id']}"
+    assert dispatch["arg"].eval_run_id == body["id"]
+
+    listed = await api_sys.get(f"/api/eval-suites/{suite_id}/runs")
+    assert [item["id"] for item in listed.json()["items"]] == [body["id"]]
+
+    detail = await api_sys.get(f"/api/eval-suites/{suite_id}/runs/{body['id']}")
+    assert detail.status_code == 200
+    assert detail.json()["results"] == []
+
+    # Unknown eval run -> 404; another suite's id path -> 404.
+    assert (await api_sys.get(f"/api/eval-suites/{suite_id}/runs/{uuid7()}")).status_code == 404
+
+
+async def test_trigger_eval_run_requires_temporal(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """The default test app has no tamtree-system client: triggering must
+    fail loudly instead of leaving a forever-queued eval run."""
+    ws = await _workspace_id(api, admin_engine)
+    suite = await api.post("/api/eval-suites", json={"name": "no-temporal"}, headers=CSRF)
+    suite_id = suite.json()["id"]
+    flow_id = await _seed_published_flow(admin_engine, ws)
+    resp = await api.post(
+        f"/api/eval-suites/{suite_id}/run", json={"flow_id": flow_id}, headers=CSRF
+    )
+    assert resp.status_code == 500
+    assert "temporal" in resp.json()["error"]["message"]

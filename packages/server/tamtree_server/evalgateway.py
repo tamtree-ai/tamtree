@@ -1,0 +1,444 @@
+"""P7.4 `EvalGateway` (WS4) backed by Postgres — the server-side seam the
+`EvalRunWorkflow` activities call. Everything catalog-shaped lives here
+(§20.2 rule 4 forbids the engine importing `tamtree_evals`): assertion
+parsing, `evaluate_case`/`suite_score`, the judge chat callable (suite
+`judge_profile_name` override → workspace `eval_judge_model_profile`
+fallback, same LiteLLM glue as the guardrail judge), and the `no_pii`
+bridge to the registry's guardrail pii detector.
+
+Every statement runs inside a transaction carrying `app.workspace_id`
+(RLS, §10.1); the worker roles hold SELECT on the eval config tables,
+INSERT on `runs` (they already create scheduled runs), and UPDATE on
+`eval_runs` (0026).
+"""
+
+import json
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from tamtree_engine import (
+    EvalCaseOutcome,
+    EvalPlan,
+    ObjectStore,
+    tool_calls_key,
+    trigger_input_key,
+)
+from tamtree_evals import CaseResult, EvalContext, RunResult, ToolCall, suite_score
+from tamtree_evals import evaluate_case as evals_evaluate_case
+from tamtree_evals import parse_assertions as evals_parse_assertions
+from tamtree_sdk import PluginRegistry
+from tamtree_sdk.extensions import DetectorVerdict, GuardrailContext
+from tamtree_sdk.ids import uuid7
+
+__all__ = ["PgEvalGateway"]
+
+_JUDGE_SETTING = "eval_judge_model_profile"
+
+
+def _longest_text(doc: Any) -> str:
+    """The rendered answer of an output document: its longest string leaf
+    (mirrors `_document_texts` in the guardrails activity and the P7.3
+    seed-from-run reference extraction)."""
+    leaves: list[str] = []
+
+    def _walk(value: Any) -> None:
+        if isinstance(value, str):
+            if value:
+                leaves.append(value)
+        elif isinstance(value, dict):
+            for child in value.values():
+                _walk(child)
+        elif isinstance(value, list):
+            for child in value:
+                _walk(child)
+
+    _walk(doc)
+    return max(leaves, key=len) if leaves else ""
+
+
+def _case_input_text(case_input: dict[str, Any]) -> str:
+    """The case input as the judge sees it — the same key preference the
+    harness applies to a trigger doc (`message`/`text`/`prompt`, else the
+    whole payload as JSON)."""
+    for key in ("message", "text", "prompt"):
+        value = case_input.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return json.dumps(case_input, ensure_ascii=False) if case_input else ""
+
+
+def _as_json(value: Any, default: Any) -> Any:
+    if isinstance(value, str):
+        return json.loads(value)
+    return value if value is not None else default
+
+
+class PgEvalGateway:
+    def __init__(
+        self,
+        engine: AsyncEngine,
+        *,
+        registry: PluginRegistry,
+        object_store: ObjectStore,
+        models: Any = None,
+    ) -> None:
+        # `models` is the boot-time ModelResolver (decrypts profile keys);
+        # None disables the judge (judge assertions then fail closed).
+        self._engine = engine
+        self._registry = registry
+        self._store = object_store
+        self._models = models
+
+    @staticmethod
+    async def _begin(conn: AsyncConnection, workspace_id: str) -> None:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
+            {"workspace_id": workspace_id},
+        )
+
+    # -- plan -------------------------------------------------------------
+
+    async def load_plan(self, workspace_id: str, eval_run_id: str) -> EvalPlan:
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT r.suite_id, r.flow_id, r.flow_version, s.judge_profile_name"
+                        " FROM eval_runs r JOIN eval_suites s ON s.id = r.suite_id"
+                        " WHERE r.id = :id"
+                    ),
+                    {"id": eval_run_id},
+                )
+            ).first()
+            if row is None:
+                raise ValueError(f"eval run {eval_run_id} not found")
+            flow = (
+                await conn.execute(
+                    text("SELECT flow_type, task_queue FROM flows WHERE id = :id"),
+                    {"id": str(row.flow_id)},
+                )
+            ).first()
+            if flow is None:
+                raise ValueError(f"eval run {eval_run_id}: flow {row.flow_id} no longer exists")
+            cases = (
+                await conn.execute(
+                    text("SELECT id FROM eval_cases WHERE suite_id = :sid ORDER BY created_at"),
+                    {"sid": str(row.suite_id)},
+                )
+            ).all()
+            await conn.execute(
+                text("UPDATE eval_runs SET status = 'running' WHERE id = :id"),
+                {"id": eval_run_id},
+            )
+        return EvalPlan(
+            workspace_id=workspace_id,
+            eval_run_id=eval_run_id,
+            flow_id=str(row.flow_id),
+            flow_version=int(row.flow_version),
+            flow_type=str(flow.flow_type),
+            task_queue=str(flow.task_queue),
+            judge_profile_name=(str(row.judge_profile_name) if row.judge_profile_name else None),
+            case_ids=[str(case.id) for case in cases],
+        )
+
+    # -- child runs ---------------------------------------------------------
+
+    async def create_case_run(
+        self, workspace_id: str, *, eval_run_id: str, case_id: str, flow_id: str, flow_version: int
+    ) -> str:
+        """One queued child run per (eval_run, case), idempotent via the runs
+        table's (workspace_id, idempotency_key) uniqueness — an activity
+        retry replays the original run. The case input is staged as the
+        run's trigger doc before the row lands, so a run that starts
+        immediately always finds its input."""
+        idempotency_key = f"eval:{eval_run_id}:{case_id}"
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            existing = (
+                await conn.execute(
+                    text("SELECT id FROM runs WHERE idempotency_key = :key"),
+                    {"key": idempotency_key},
+                )
+            ).first()
+            if existing is not None:
+                return str(existing.id)
+            case = (
+                await conn.execute(
+                    text("SELECT input FROM eval_cases WHERE id = :id"), {"id": case_id}
+                )
+            ).first()
+            if case is None:
+                raise ValueError(f"eval case {case_id} not found")
+        case_input = _as_json(case.input, {})
+        run_id = str(uuid7())
+        input_ref = trigger_input_key(workspace_id, run_id)
+        await self._store.put_json(input_ref, {"main": [{"json": case_input}]})
+        try:
+            async with self._engine.begin() as conn:
+                await self._begin(conn, workspace_id)
+                await conn.execute(
+                    text(
+                        "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
+                        " trigger_type, idempotency_key, input_ref)"
+                        " VALUES (:id, :ws, :flow_id, :version, 'queued', 'eval', :key,"
+                        " :input_ref)"
+                    ),
+                    {
+                        "id": run_id,
+                        "ws": workspace_id,
+                        "flow_id": flow_id,
+                        "version": flow_version,
+                        "key": idempotency_key,
+                        "input_ref": input_ref,
+                    },
+                )
+        except IntegrityError:  # lost the retry race: replay the original
+            async with self._engine.begin() as conn:
+                await self._begin(conn, workspace_id)
+                existing = (
+                    await conn.execute(
+                        text("SELECT id FROM runs WHERE idempotency_key = :key"),
+                        {"key": idempotency_key},
+                    )
+                ).first()
+            if existing is None:
+                raise
+            return str(existing.id)
+        return run_id
+
+    # -- evaluation ---------------------------------------------------------
+
+    async def _judge_chat(
+        self, workspace_id: str, judge_profile_name: str | None
+    ) -> Callable[[str, str], Awaitable[str]] | None:
+        """The `context["chat"]` callable for `LlmJudge`: the suite's
+        profile override, else the workspace's `eval_judge_model_profile`
+        setting; None (judge assertions fail closed) when neither resolves."""
+        profile_name = judge_profile_name
+        if not profile_name:
+            async with self._engine.begin() as conn:
+                await self._begin(conn, workspace_id)
+                row = (
+                    await conn.execute(
+                        text(
+                            "SELECT settings->>:key AS profile_name"
+                            " FROM workspaces WHERE id = :workspace_id"
+                        ),
+                        {"key": _JUDGE_SETTING, "workspace_id": workspace_id},
+                    )
+                ).first()
+            profile_name = row.profile_name if row is not None else None
+        if not profile_name or self._models is None:
+            return None
+        raw = await self._models.resolve_profile(workspace_id, str(profile_name))
+        if raw is None:
+            return None
+
+        async def _complete(system: str, user: str) -> str:
+            # Lazy: litellm loads only when a judge assertion actually runs.
+            from tamtree_ai.models import ModelProfile, build_router
+
+            profile = ModelProfile.model_validate(raw)
+            router = build_router([profile])
+            response = await router.acompletion(
+                model=profile.name,
+                messages=[
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+            )
+            return str(response.choices[0].message.content or "")
+
+        return _complete
+
+    def _pii_check(self, workspace_id: str) -> Callable[[str], Awaitable[DetectorVerdict]] | None:
+        """The `no_pii` seam: the registry's guardrail pii detector, or None
+        (the assertion then fails closed with 'no pii detector wired')."""
+        detector = self._registry.guardrails().get("pii")
+        if detector is None:
+            return None
+
+        async def _check(text_: str) -> DetectorVerdict:
+            return await detector.check(
+                text_, GuardrailContext(workspace_id=workspace_id, direction="out")
+            )
+
+        return _check
+
+    async def _run_result(self, workspace_id: str, run_id: str, answer: str | None) -> RunResult:
+        """The finished child run as the evaluator sees it: output text/json
+        (the crew's final answer, or the pipeline's last output doc), the
+        simulate-recorder's tool calls, and the run's captured metrics."""
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            run = (
+                await conn.execute(
+                    text("SELECT output_ref, started_at, completed_at FROM runs WHERE id = :id"),
+                    {"id": run_id},
+                )
+            ).first()
+            usage = (
+                await conn.execute(
+                    text(
+                        "SELECT COALESCE(SUM(tokens_in + tokens_out), 0) AS tokens,"
+                        " COALESCE(SUM(cost_usd), 0) AS cost"
+                        " FROM run_steps WHERE run_id = :id"
+                    ),
+                    {"id": run_id},
+                )
+            ).first()
+            output_ref = run.output_ref if run is not None else None
+            if output_ref is None:
+                step = (
+                    await conn.execute(
+                        text(
+                            "SELECT output_ref FROM run_steps"
+                            " WHERE run_id = :id AND output_ref IS NOT NULL"
+                            " ORDER BY step_index DESC LIMIT 1"
+                        ),
+                        {"id": run_id},
+                    )
+                ).first()
+                output_ref = step.output_ref if step is not None else None
+
+        output_text = answer or ""
+        output_json: Any = None
+        if output_ref:
+            doc = await self._store.get_json(output_ref)
+            if doc is not None:
+                if not output_text:
+                    output_text = _longest_text(doc)
+                main = doc.get("main") if isinstance(doc, dict) else None
+                if isinstance(main, list) and main and isinstance(main[0], dict):
+                    output_json = main[0].get("json")
+
+        tool_calls: list[ToolCall] = []
+        recorded = await self._store.get_json(tool_calls_key(workspace_id, run_id))
+        if isinstance(recorded, list):
+            tool_calls = [
+                ToolCall(name=str(call.get("name", "")), args=dict(call.get("args") or {}))
+                for call in recorded
+                if isinstance(call, dict)
+            ]
+
+        latency_ms: int | None = None
+        if run is not None and run.started_at is not None and run.completed_at is not None:
+            latency_ms = int((run.completed_at - run.started_at).total_seconds() * 1000)
+        return RunResult(
+            output_text=output_text,
+            output_json=output_json,
+            tool_calls=tool_calls,
+            cost_usd=float(usage.cost) if usage is not None else None,
+            latency_ms=latency_ms,
+            tokens=int(usage.tokens) if usage is not None else None,
+        )
+
+    async def evaluate_case_run(
+        self,
+        workspace_id: str,
+        *,
+        case_id: str,
+        run_id: str,
+        judge_profile_name: str | None,
+        run_status: str,
+        run_error: str | None = None,
+        answer: str | None = None,
+    ) -> EvalCaseOutcome:
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            case = (
+                await conn.execute(
+                    text("SELECT name, input, assertions, weight FROM eval_cases WHERE id = :id"),
+                    {"id": case_id},
+                )
+            ).first()
+        if case is None:
+            return EvalCaseOutcome(
+                case_id=case_id, run_id=run_id, passed=False, detail="eval case no longer exists"
+            )
+        name = str(case.name or "")
+        weight = float(case.weight)
+        if run_status != "succeeded":
+            # Fail-closed (WS4): a failed/cancelled child run fails the case.
+            detail = f"case run {run_status}"
+            if run_error:
+                detail += f": {run_error}"
+            return EvalCaseOutcome(
+                case_id=case_id,
+                run_id=run_id,
+                name=name,
+                passed=False,
+                weight=weight,
+                detail=detail,
+            )
+        try:
+            assertions = evals_parse_assertions(_as_json(case.assertions, []))
+        except Exception as exc:  # fail-closed: stored assertions went stale
+            return EvalCaseOutcome(
+                case_id=case_id,
+                run_id=run_id,
+                name=name,
+                passed=False,
+                weight=weight,
+                detail=f"stored assertions failed to parse: {exc}",
+            )
+        run_result = await self._run_result(workspace_id, run_id, answer)
+        chat = await self._judge_chat(workspace_id, judge_profile_name)
+        ctx = EvalContext(
+            judges=self._registry.judges(),
+            judge_context={"chat": chat} if chat is not None else {},
+            pii_check=self._pii_check(workspace_id),
+        )
+        case_input = _as_json(case.input, {})
+        result = await evals_evaluate_case(
+            assertions,
+            run_result,
+            ctx,
+            case_input=_case_input_text(case_input if isinstance(case_input, dict) else {}),
+        )
+        return EvalCaseOutcome(
+            case_id=case_id,
+            run_id=run_id,
+            name=name,
+            passed=result.passed,
+            weight=weight,
+            results=[item.model_dump(mode="json") for item in result.results],
+        )
+
+    # -- terminal write -------------------------------------------------------
+
+    async def record_results(
+        self,
+        workspace_id: str,
+        eval_run_id: str,
+        *,
+        outcomes: list[EvalCaseOutcome],
+        error: str | None = None,
+    ) -> float:
+        score = 0.0
+        if error is None:
+            score = suite_score(
+                CaseResult(passed=outcome.passed, weight=outcome.weight) for outcome in outcomes
+            )
+        results = [outcome.model_dump(mode="json") for outcome in outcomes]
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            await conn.execute(
+                text(
+                    "UPDATE eval_runs SET status = :status, score = :score, error = :error,"
+                    " results = CAST(:results AS jsonb), completed_at = now()"
+                    " WHERE id = :id"
+                ),
+                {
+                    "status": "failed" if error is not None else "succeeded",
+                    "score": score if error is None else None,
+                    "error": error,
+                    "results": json.dumps(results),
+                    "id": eval_run_id,
+                },
+            )
+        return score

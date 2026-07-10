@@ -112,9 +112,13 @@ class StudioFlowUpdate(BaseModel):
 
 class StudioTestRunIn(BaseModel):
     """Optional test-run body (P3.4): run from this node instead of the whole
-    flow — everything upstream must be covered by pinned outputs."""
+    flow — everything upstream must be covered by pinned outputs. `simulate`
+    (P7.4) is the editor "Preview run": the same mode eval case runs use —
+    side-effecting tools return mocks and every call is recorded, so a
+    preview can never fire a real side effect."""
 
     start_node_id: str | None = None
+    simulate: bool = False
 
 
 class StudioFlowOut(BaseModel):
@@ -537,6 +541,7 @@ async def test_run(
                 flow_id=flow_id,
                 flow_version=0,
                 workspace_id=ctx.workspace_id,
+                simulate=body.simulate if body is not None else False,
             ),
             id=f"run-{run_id}",
             task_queue=str(flow.task_queue),

@@ -95,6 +95,9 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         db_engine=db_engine, registry=registry, crypto=crypto, models=models
     )
     guardrails = PgGuardrailGateway(db_engine, models=models)
+    from tamtree_server.evalgateway import PgEvalGateway
+
+    evals = PgEvalGateway(db_engine, registry=registry, object_store=object_store, models=models)
     crew = importlib.import_module("tamtree_ai.worker").build_crew_runner(
         registry=registry,
         flows=flows,
@@ -133,6 +136,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
             engine=db_engine, registry=registry, object_store=object_store, models=models
         ),
         guardrails=guardrails,
+        evals=evals,
     )
 
 

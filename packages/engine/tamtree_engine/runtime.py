@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from tamtree_sdk import PluginRegistry
 
 from tamtree_engine.stores import (
+    EvalGateway,
     EventPublisher,
     FlowProvider,
     GuardrailGateway,
@@ -65,3 +66,4 @@ class RuntimeContext:
     knowledge: KbStore | None = None  # KB ingest lifecycle writer (P6.1)
     ingestor: Ingestor | None = None  # KB ingest pipeline seam (P6.1)
     guardrails: GuardrailGateway | None = None  # WS4 rules/judge/event log (P7.1)
+    evals: EvalGateway | None = None  # WS4 eval plan/case-run/score seam (P7.4)

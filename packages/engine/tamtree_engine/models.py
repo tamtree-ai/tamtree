@@ -18,7 +18,13 @@ __all__ = [
     "CrewSegmentInput",
     "CrewSpec",
     "EmitOutputInput",
+    "EvalCaseOutcome",
+    "EvalCaseRunInput",
+    "EvalPlan",
+    "EvalRunInput",
+    "EvalRunOutput",
     "FinalizeConversationInput",
+    "FinalizeEvalRunInput",
     "FinalizeRunInput",
     "HumanDecision",
     "HumanKind",
@@ -108,6 +114,12 @@ class RunInput(BaseModel):
     flow_version: int
     workspace_id: str
     step_prefix: str = ""
+    # P7.4 simulate mode (WS4): eval case runs and editor preview runs set
+    # this so the harness swaps the ToolRuntime for the simulated one —
+    # side-effecting tools return mocks, every call is recorded, and no real
+    # side effect can happen. Carried to nested children (crew-as-node,
+    # pipeline-as-tool) so the whole run tree simulates.
+    simulate: bool = False
 
     @property
     def nested(self) -> bool:
@@ -509,3 +521,78 @@ class PrivacyEraseInput(BaseModel):
 
     workspace_id: str
     conversation_ids: list[str]
+
+
+# -- P7.4 eval runs (tamtree-system) --------------------------------------------
+
+
+class EvalRunInput(BaseModel):
+    """`EvalRunWorkflow` argument (tamtree-system, P7.4): which `eval_runs`
+    row to execute. Everything else (suite, cases, flow coordinates) is read
+    activity-side through the `EvalGateway` seam — refs-not-payloads."""
+
+    workspace_id: str
+    eval_run_id: str
+
+
+class EvalPlan(BaseModel):
+    """What `load_eval_plan` hands the workflow: the pinned target flow and
+    the case ids to fan out. Case payloads (input/assertions) stay
+    activity-side — each `run_eval_case` re-reads its case row."""
+
+    workspace_id: str
+    eval_run_id: str
+    flow_id: str
+    flow_version: int
+    flow_type: str  # "pipeline" | "crew" — picks the child workflow class
+    task_queue: str
+    judge_profile_name: str | None = None  # suite override; workspace fallback
+    case_ids: list[str] = Field(default_factory=list)
+
+
+class EvalCaseRunInput(BaseModel):
+    """One `run_eval_case` activity invocation: run this case against the
+    plan's flow as a fresh child run in simulate mode, then evaluate its
+    assertions against the finished run."""
+
+    workspace_id: str
+    eval_run_id: str
+    case_id: str
+    flow_id: str
+    flow_version: int
+    flow_type: str
+    task_queue: str
+    judge_profile_name: str | None = None
+
+
+class EvalCaseOutcome(BaseModel):
+    """One case's verdict through history: pass/fail plus the per-assertion
+    results (small dicts — details are clipped by the evals package). `detail`
+    carries a case-level failure reason when the child run itself failed,
+    timed out, or could not be evaluated (fail-closed, WS4)."""
+
+    case_id: str
+    run_id: str | None = None
+    name: str = ""
+    passed: bool = False
+    weight: float = 1.0
+    detail: str | None = None
+    results: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class FinalizeEvalRunInput(BaseModel):
+    """`finalize_eval_run` payload: the collected outcomes (the gateway
+    computes the weighted suite score and records everything on the
+    `eval_runs` row), or the load/dispatch error that failed the eval run."""
+
+    workspace_id: str
+    eval_run_id: str
+    outcomes: list[EvalCaseOutcome] = Field(default_factory=list)
+    error: str | None = None
+
+
+class EvalRunOutput(BaseModel):
+    eval_run_id: str
+    status: Literal["succeeded", "failed"]
+    score: float = 0.0
+    cases: int = 0

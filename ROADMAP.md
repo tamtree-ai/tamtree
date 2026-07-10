@@ -192,7 +192,7 @@
   - Build: versioned policy documents (org/personal mission, vision, values, rules, instructions — markdown) with **`enforcement: advisory | mandatory`**; each compiles to preamble slot ① **and** hard guardrail rules; **mandatory**: auto-attach to every workspace agent (no per-agent opt-out), compiled rules cannot be disabled below workspace level, owner/admin-only create/edit/detach/downgrade (every change audit-logged), auto-attach to imported templates (P9.4); **advisory**: preamble + `policy_compliance` warning events, never blocks; Policies/Guardrails UI (workspace defaults, agent/flow overrides, applied-policies view in the agent editor)
   - Accept: policy-enforcement suite (§13) — editor role cannot detach/downgrade a mandatory policy (403 + audit row); a mandatory guardrail rule cannot be disabled per-agent/flow; advisory violation logs an event without blocking
 - [x] P7.3 `packages/evals`: assertion catalog per WS4 (all 12 types), judge via profile with rubric + threshold, case seeding from real runs; judges implement `EvalJudge` (§17.8) and load via `tamtree.eval_judges` (built-in LLM-as-judge is the default; kernel ships zero judges) *(built + gates green — see 2026-07-10 session note: full 12-type catalog as a pydantic discriminated union + fail-closed `evaluate_case`/`suite_score`; `LlmJudge` registered via `tamtree.eval_judges` (kernel still ships zero judges); migration 0025 `eval_suites`/`eval_cases`; `/api/eval-suites` CRUD + `eval_judge_model_profile` judge-profile endpoints + `POST …/cases/from-run/{run_id}` seeding; drive-by fix of the latent P7.1 guardrails judge-profile PUT asyncpg bug. Deviations in the session note.)*
-- [ ] P7.4 `EvalRunWorkflow` (tamtree-system): fan-out cases as child runs in simulate mode (`ToolRuntime` mock mode returns fixtures/schema-valid fakes — never real side effects); editor "Preview run" uses the same mode
+- [x] P7.4 `EvalRunWorkflow` (tamtree-system): fan-out cases as child runs in simulate mode (`ToolRuntime` mock mode returns fixtures/schema-valid fakes — never real side effects); editor "Preview run" uses the same mode *(built + gates green — see 2026-07-10 session note: `EvalRunWorkflow` + `EvalActivities` in the engine, evaluation behind the server-implemented `EvalGateway` seam (§20.2 rule 4 — the engine never imports `tamtree_evals`); `RunInput.simulate` + harness `SimulatedToolRuntime` (side-effecting tools mocked, every call recorded to `toolcalls.json`); migration 0026 `eval_runs` + `eval` trigger kind; `POST /api/eval-suites/{id}/run` + runs list/get; studio test-run `simulate` flag = the editor Preview run; deviations in the session note)*
 - [ ] P7.5 Promotion gates: `POST /api/flows/{id}/publish` blocked unless every gate-attached suite ≥ threshold (default 0.9); score stored on `flow_versions.eval_score`; UI shows gate result; **workspaces with mandatory policies get a policy-compliance suite auto-attached to every gate** — a violating flow version cannot publish (test)
 - [ ] P7.6 Online quality: `POST /v1/runs/{id}/feedback` → `feedback` + auto-seeded `eval_cases(source=feedback)`; `OnlineEvalWorkflow` (Schedule) samples N % of prod runs → `online_eval_samples` → `quality_rollups`; drift alert on 7-day rolling drop
 - [ ] P7.7 Trace-to-fix: from any run step — "add as eval case" + "propose instruction edit" → `change_proposals`, applied only via publish+gate
@@ -256,6 +256,84 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-10 — P7.4 COMPLETE — `EvalRunWorkflow` + simulate mode (WS4)
+(implemented end-to-end by Fable 5).** Offline evals now execute: a suite
+runs against a flow's published version, every case as a real child run in
+simulate mode, scored back onto `eval_runs`. What P7.5's promotion gate
+needs (trigger + score read) is all in place.
+
+- **`EvalRunWorkflow` (tamtree-system, engine)** — plan → bounded fan-out
+  (semaphore 4) → finalize. Each case is one `run_eval_case` activity:
+  create the child run (idempotent per (eval_run, case) via the runs
+  table's `idempotency_key` uniqueness), start `PipelineWorkflow`/
+  `CrewWorkflow` in the **runs namespace** through a lazily connected
+  client (a Temporal child workflow cannot cross namespaces) with
+  **`REJECT_DUPLICATE`** id reuse — an activity retry that finds the child
+  already ran (even to completion) replays its result instead of executing
+  the flow twice (regression-tested); await heartbeated, bounded
+  (`CASE_RUN_TIMEOUT_S` 480 s → cancel child + fail the case closed).
+  **Fail-closed at every level (WS4):** a failed/cancelled child run, a
+  broken evaluation, or a timeout fails that *case* with detail — never
+  passes, never fails the eval run; only a plan-load failure marks the
+  `eval_runs` row `failed`. Crew children run on a run-scoped synthetic
+  conversation (the run id — a valid uuid, so `finalize_conversation`
+  CAS-matches zero rows and no real thread is touched).
+- **`EvalGateway` seam** (engine protocol, server `PgEvalGateway`) — §20.2
+  rule 4 forbids the engine importing `tamtree_evals`, so everything
+  catalog-shaped lives server-side behind the seam (the `Ingestor`
+  pattern): `load_plan` (suite/cases/flow coordinates + running flip),
+  `create_case_run` (trigger doc staged before the row lands),
+  `evaluate_case_run` (assembles `RunResult` — crew answer or pipeline
+  output doc, recorded tool calls, run_steps token/cost sums, runs-row
+  latency — builds `EvalContext` with `registry.judges()`, the judge chat
+  callable (suite `judge_profile_name` → workspace
+  `eval_judge_model_profile`, same LiteLLM glue as the guardrail judge)
+  and the registry pii detector for `no_pii`), `record_results`
+  (`suite_score` weighted pass-rate + per-case results jsonb).
+- **Simulate mode** — `RunInput.simulate` through history, carried to
+  nested children (crew-as-node, pipeline-as-tool). The harness wraps the
+  boot `ToolRuntime` in **`SimulatedToolRuntime`**: side-effecting tools
+  never reach the real runtime (deterministic
+  `{"simulated": true, "tool", "input"}` mock), read-only tools execute
+  for real, and **every call is recorded** to the run's `toolcalls.json`
+  (deduped on the §17.6 idempotency key, so segment retries never
+  double-record) — that recording is what `tool_called`/`tool_not_called`
+  assert against. Editor **"Preview run"** = `POST /api/flows/{id}/test-run
+  {"simulate": true}` — the same flag on the same `RunInput` (proven down
+  to the workflow history in test).
+- **Migration 0026** — `eval_runs` (FORCE RLS; suite FK CASCADE; `flow_id`
+  deliberately un-FK'd so history survives flow deletion; app
+  INSERT/SELECT/DELETE, workers SELECT/UPDATE) + `ALTER TYPE trigger_kind
+  ADD VALUE 'eval'` (child runs are ordinary `runs` rows).
+- **API** — `POST /api/eval-suites/{suite}/run {flow_id}` (404s, 422
+  `suite_has_no_cases`, 409 unpublished, P4.9 budget gate, 202 + dispatch
+  to tamtree-system; 500 when the system client is absent — an eval run
+  must not queue forever silently) + `GET …/runs` + `GET …/runs/{id}`
+  (results jsonb).
+- **Tests:** 4 engine workflow (fan-out with simulate asserted in the
+  child segments; broken case fails closed; plan failure marks run failed;
+  retry idempotency = one execution) + 5 harness/runtime simulate (mock +
+  record, replay dedupe, read-only delegation, non-simulate path
+  unchanged) + 4 `PgEvalGateway` testcontainers **under the worker role**
+  (grants + RLS fence, idempotent case-run creation + trigger doc,
+  assertion pass incl. judge-fails-closed, weighted score + terminal
+  writes) + 2 API + 1 studio preview-simulate. **Gates:** ruff / format /
+  mypy (283 files) / lint-imports (5 kept, 0 broken) / **968 pytest
+  passed, 3 skipped**; OpenAPI snapshot regen (additive EvalRun* schemas).
+  No JS touched.
+- **Deviations / v1 notes:** simulate intercepts the **ToolRuntime seam
+  only** (per the task line) — pipeline *connector nodes* (HTTP/Slack
+  nodes) still execute for real in a simulated pipeline; crews (the eval
+  target) are fully covered. Mock outputs are the fixed deterministic
+  document — recorded fixtures / schema-derived fakes are a v1.1 slot
+  (`ToolSpec` carries no output schema today). A simulate-mode crew can
+  still park on `request_human_input`; the case activity's timeout fails
+  it closed and cancels the child (stubbing the tool in simulate is a
+  follow-up). Judge model calls during evaluation are not usage-ledgered
+  (same class as the P7.1 guardrail judges). `eval_runs.results` stores
+  clipped assertion details inline (jsonb, bounded by the catalog's
+  detail clipping).
 
 **2026-07-10 — P7.3 COMPLETE — packages/evals (WS4) (lead + core implementer:
 Fable 5; API slice implemented by Opus 4.8 from a tight spec, independently

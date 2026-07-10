@@ -210,6 +210,7 @@ def _segment(
     turn_budget: int = 10,
     start_turns: int = 0,
     untrusted: bool = False,
+    simulate: bool = False,
 ) -> dict[str, Any]:
     return {
         "run": {
@@ -219,6 +220,7 @@ def _segment(
             "workspace_id": "ws-1",
             "conversation_id": "conv-1",
             "untrusted_channel": untrusted,
+            "simulate": simulate,
             "start_turns": start_turns,
             "resume_value": None,
         },
@@ -1146,3 +1148,105 @@ async def test_model_for_single_profile_is_not_wrapped() -> None:
     built = await runner._model_for("ws", None, None)
     assert not isinstance(built, CascadingChatModel)
     assert built is model
+
+
+# -- P7.4 simulate mode (WS4) --------------------------------------------------
+
+
+async def test_simulated_runtime_mocks_side_effecting_and_delegates_reads() -> None:
+    """Unit contract: side-effecting tools never reach the inner runtime and
+    return the deterministic mock document; read-only tools delegate; every
+    call is recorded either way."""
+    from tamtree_ai.tool_runtime import SimulatedToolRuntime
+    from tamtree_sdk.tools import ToolLimits, ToolSpec
+
+    inner = RecordingToolRuntime()
+    simulated = SimulatedToolRuntime(inner=inner)
+
+    effect = await simulated.execute(
+        ToolSpec(id="slack.post", kind="native", side_effecting=True),
+        {"channel": "#ops"},
+        workspace_id="ws-1",
+        idempotency_key="r:1:c1",
+        limits=ToolLimits(),
+    )
+    assert effect.ok
+    assert effect.output == {"simulated": True, "tool": "slack.post", "input": {"channel": "#ops"}}
+    assert inner.executions == []  # the real runtime was never touched
+
+    read = await simulated.execute(
+        ToolSpec(id="knowledge.search", kind="native", side_effecting=False),
+        {"query": "refunds"},
+        workspace_id="ws-1",
+        idempotency_key="r:1:c2",
+        limits=ToolLimits(),
+    )
+    assert read.ok
+    assert inner.executions == [("knowledge.search", {"query": "refunds"})]
+
+    assert [(c.name, c.mocked) for c in simulated.calls] == [
+        ("slack.post", True),
+        ("knowledge.search", False),
+    ]
+
+
+async def test_simulate_mode_mocks_side_effects_and_records_tool_calls() -> None:
+    """P7.4 accept line: in simulate mode a side-effecting tool call produces
+    NO real execution — the model sees the mock output, the run completes,
+    and the call lands in the run's `toolcalls.json` for the
+    `tool_called` assertions."""
+    model = _deploy_model()
+    runtime = RecordingToolRuntime()
+    runner, store = _runner(model, _deploy_flow(), tool_runtime=runtime)
+
+    result = await runner.run_segment(_segment(simulate=True), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    assert result["answer"] == "Deployed."
+    assert runtime.executions == []  # never a real side effect
+    # The model observed the simulated tool result, not an error.
+    tool_messages = [m for m in model.calls[-1] if isinstance(m, ToolMessage)]
+    assert any('"simulated": true' in str(m.content) for m in tool_messages)
+    recorded = store.docs.get("ws/ws-1/runs/run-1/toolcalls.json")
+    assert recorded == [
+        {
+            "name": "deploy",
+            "args": {"env": "prod"},
+            "key": "run-1:1:call-deploy",
+            "mocked": True,
+        }
+    ]
+
+
+async def test_simulate_mode_replay_never_double_records() -> None:
+    """A retried segment replays the same idempotency keys — the persisted
+    recording dedupes on them."""
+    runtime = RecordingToolRuntime()
+    runner, store = _runner(_deploy_model(), _deploy_flow(), tool_runtime=runtime)
+    await runner.run_segment(_segment(simulate=True), heartbeat=_noop_heartbeat)
+
+    # Same run, fresh model script — as an at-least-once activity retry would.
+    retry_runner = CrewSegmentRunner(
+        registry=_registry(),
+        flows=StaticFlows(_deploy_flow()),
+        models=FixedProfiles(),
+        object_store=store,
+        threads=MemoryThreads(),
+        tool_runtime=runtime,
+        model_factory=lambda profile: _deploy_model(),
+    )
+    await retry_runner.run_segment(_segment(simulate=True), heartbeat=_noop_heartbeat)
+    recorded = store.docs.get("ws/ws-1/runs/run-1/toolcalls.json")
+    assert recorded is not None
+    assert [c["key"] for c in recorded] == ["run-1:1:call-deploy"]  # deduped
+
+
+async def test_without_simulate_side_effecting_tool_executes_for_real() -> None:
+    """The trusted-channel non-simulate path is unchanged: the tool executes
+    through the real runtime and nothing is recorded."""
+    model = _deploy_model()
+    runtime = RecordingToolRuntime()
+    runner, store = _runner(model, _deploy_flow(), tool_runtime=runtime)
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    assert runtime.executions == [("deploy", {"env": "prod"})]
+    assert "ws/ws-1/runs/run-1/toolcalls.json" not in store.docs

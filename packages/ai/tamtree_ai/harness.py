@@ -65,6 +65,7 @@ from tamtree_ai.models import ModelProfile
 from tamtree_ai.prompt import ContextBudgeter, PromptAssemblyInput, assemble_system_prompt
 from tamtree_ai.providers import CascadingChatModel, get_chat_model
 from tamtree_ai.skillmd import parse_skill_markdown
+from tamtree_ai.tool_runtime import SimulatedToolRuntime
 
 __all__ = [
     "CrewConfig",
@@ -84,6 +85,9 @@ _AI_ROOT_KIND = "ai_root"
 # the contract, not the function).
 _DRAFT_DEFINITION_KEY = "ws/{workspace_id}/runs/{run_id}/definition.json"
 _TRIGGER_INPUT_KEY = "ws/{workspace_id}/runs/{run_id}/trigger.json"
+# P7.4 simulate mode: where the run's recorded tool calls accumulate
+# (mirrors `tamtree_engine.stores.tool_calls_key` — the eval gateway reads it).
+_TOOL_CALLS_KEY = "ws/{workspace_id}/runs/{run_id}/toolcalls.json"
 
 _log = logging.getLogger(__name__)
 
@@ -406,6 +410,7 @@ class _SegmentRun(BaseModel):
     conversation_id: str
     untrusted_channel: bool = False  # SEC-F3 (§6.8)
     end_user_id: str | None = None  # P6.4 per-end-user memory
+    simulate: bool = False  # P7.4: mock side-effecting tools, record calls
     start_turns: int = 0
     resume_value: str | dict[str, Any] | None = None
 
@@ -680,18 +685,24 @@ class CrewSegmentRunner:
             return [None] * len(facts)
         return [list(vector) for vector in vectors]
 
-    def _tools(self, config: CrewConfig, run: _SegmentRun, clock: _TurnClock) -> list[BaseTool]:
+    def _tools(
+        self,
+        config: CrewConfig,
+        run: _SegmentRun,
+        clock: _TurnClock,
+        runtime: ToolRuntime | None,
+    ) -> list[BaseTool]:
         # Every crew can ask a human (§6.8) and delegate a deterministic
         # sub-procedure to a pipeline (P4.10c); both park the segment via an
         # interrupt the workflow drives.
         tools: list[BaseTool] = [_human_input_tool(), _run_pipeline_tool()]
         for spec in config.tools:
-            if self._tool_runtime is None:
+            if runtime is None:
                 raise ValueError("crew has tools attached but no ToolRuntime is wired")
             tools.append(
                 runtime_tool(
                     spec,
-                    self._tool_runtime,
+                    runtime,
                     run_id=run.run_id,
                     workspace_id=run.workspace_id,
                     clock=clock,
@@ -744,6 +755,7 @@ class CrewSegmentRunner:
         clock: _TurnClock,
         recall_query: str,
         emitter: CrewEventEmitter,
+        tool_runtime: ToolRuntime | None,
     ) -> Any:
         lead_model = await self._model_for(
             run.workspace_id, config.model_profile, config.model_tier
@@ -830,11 +842,26 @@ class CrewSegmentRunner:
         )
         return create_agent(
             model=lead_model,
-            tools=self._tools(config, run, clock),
+            tools=self._tools(config, run, clock, tool_runtime),
             system_prompt=system_prompt,
             middleware=middleware,
             checkpointer=self._threads.saver,
         )
+
+    async def _persist_tool_calls(self, run: _SegmentRun, recorder: SimulatedToolRuntime) -> None:
+        """P7.4: merge this segment's recorded tool calls into the run's
+        `toolcalls.json`. Deduped by the deterministic §17.6 idempotency key,
+        so an activity retry that replays the segment never double-records;
+        segments run sequentially within a run, so read-modify-write is safe."""
+        key = _TOOL_CALLS_KEY.format(workspace_id=run.workspace_id, run_id=run.run_id)
+        existing = await self._store.get_json(key)
+        calls: list[dict[str, Any]] = list(existing) if isinstance(existing, list) else []
+        seen = {call.get("key") for call in calls if isinstance(call, dict) and call.get("key")}
+        for record in recorder.calls:
+            if record.key is not None and record.key in seen:
+                continue
+            calls.append(record.model_dump(mode="json"))
+        await self._store.put_json(key, calls)
 
     async def _initial_message(self, run: _SegmentRun) -> str:
         doc = await self._store.get_json(
@@ -951,7 +978,17 @@ class CrewSegmentRunner:
         # The emitter exists before the graph: the P7.1 guardrail middleware
         # publishes its decisions through it.
         emitter = CrewEventEmitter(run_id=run.run_id, sink=self._events, rates=rates)
-        graph = await self._build_graph(config, run, backend, clock, recall_query, emitter)
+        # P7.4 simulate mode: wrap the runtime so side-effecting tools return
+        # mocks (never real effects) and every call is recorded for the
+        # eval assertions.
+        recorder: SimulatedToolRuntime | None = None
+        tool_runtime = self._tool_runtime
+        if run.simulate:
+            recorder = SimulatedToolRuntime(inner=tool_runtime)
+            tool_runtime = recorder
+        graph = await self._build_graph(
+            config, run, backend, clock, recall_query, emitter, tool_runtime
+        )
         thread_cfg = self._threads.config_for(run.workspace_id, seg.thread_id)
 
         state = await graph.aget_state(thread_cfg)
@@ -1033,6 +1070,8 @@ class CrewSegmentRunner:
         if backend.dirty:
             await self._store.put_json(fs_key, backend.files)
             backend.dirty = False
+        if recorder is not None and recorder.calls:
+            await self._persist_tool_calls(run, recorder)
 
         state = await graph.aget_state(thread_cfg)
         pending = self._pending_interrupt(state)

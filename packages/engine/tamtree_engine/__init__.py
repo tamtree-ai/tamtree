@@ -1,6 +1,11 @@
 """Tamtree kernel: workflows, activities, graph model, expressions."""
 
-from tamtree_engine.activities import CrewActivities, PipelineActivities, WorkspaceHeavyLimiter
+from tamtree_engine.activities import (
+    CrewActivities,
+    EvalActivities,
+    PipelineActivities,
+    WorkspaceHeavyLimiter,
+)
 from tamtree_engine.expressions import (
     ExpressionError,
     ExpressionScope,
@@ -33,7 +38,13 @@ from tamtree_engine.models import (
     CrewSegmentInput,
     CrewSpec,
     EmitOutputInput,
+    EvalCaseOutcome,
+    EvalCaseRunInput,
+    EvalPlan,
+    EvalRunInput,
+    EvalRunOutput,
     FinalizeConversationInput,
+    FinalizeEvalRunInput,
     FinalizeRunInput,
     HumanDecision,
     HumanKind,
@@ -71,6 +82,7 @@ from tamtree_engine.runtime import (
     RuntimeContext,
 )
 from tamtree_engine.stores import (
+    EvalGateway,
     EventPublisher,
     FileObjectStore,
     FlowProvider,
@@ -85,9 +97,15 @@ from tamtree_engine.stores import (
     nested_trigger_input_key,
     run_options_key,
     step_output_key,
+    tool_calls_key,
     trigger_input_key,
 )
-from tamtree_engine.workflows import CrewWorkflow, PipelineWorkflow, ScheduleFireWorkflow
+from tamtree_engine.workflows import (
+    CrewWorkflow,
+    EvalRunWorkflow,
+    PipelineWorkflow,
+    ScheduleFireWorkflow,
+)
 
 __version__ = "0.1.0.dev0"
 
@@ -110,12 +128,21 @@ __all__ = [
     "CrewWorkflow",
     "EmitOutputInput",
     "EngineSettings",
+    "EvalActivities",
+    "EvalCaseOutcome",
+    "EvalCaseRunInput",
+    "EvalGateway",
+    "EvalPlan",
+    "EvalRunInput",
+    "EvalRunOutput",
+    "EvalRunWorkflow",
     "EventPublisher",
     "ExecutionPlan",
     "ExpressionError",
     "ExpressionScope",
     "FileObjectStore",
     "FinalizeConversationInput",
+    "FinalizeEvalRunInput",
     "FinalizeRunInput",
     "FlowProvider",
     "FlowValidationError",
@@ -170,6 +197,7 @@ __all__ = [
     "run_flow_locally",
     "run_options_key",
     "step_output_key",
+    "tool_calls_key",
     "trigger_input_key",
     "validate_flow",
     "validate_transition",

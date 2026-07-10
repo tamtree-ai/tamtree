@@ -24,6 +24,8 @@ if TYPE_CHECKING:
     from tamtree_sdk.guardrails import GuardrailEventRecord, GuardrailRule
 
     from tamtree_engine.models import (
+        EvalCaseOutcome,
+        EvalPlan,
         IngestPlan,
         IngestResult,
         PublishedFlow,
@@ -33,6 +35,7 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
+    "EvalGateway",
     "EventPublisher",
     "FileObjectStore",
     "FlowProvider",
@@ -50,6 +53,7 @@ __all__ = [
     "nested_trigger_input_key",
     "run_options_key",
     "step_output_key",
+    "tool_calls_key",
     "trigger_input_key",
 ]
 
@@ -82,6 +86,15 @@ def trigger_input_key(workspace_id: str, run_id: str) -> str:
     `input_ref`) and `run_node` injects it as the trigger node's inputs.
     Deterministic from the RunInput fields alone."""
     return f"ws/{workspace_id}/runs/{run_id}/trigger.json"
+
+
+def tool_calls_key(workspace_id: str, run_id: str) -> str:
+    """Where a simulate-mode run's recorded tool calls live (P7.4): the
+    harness appends every `ToolRuntime` call it observed (`{"name", "args",
+    "key"}`, deduped by the §17.6 idempotency key so activity retries never
+    double-record), and the eval gateway reads them back for the
+    `tool_called`/`tool_not_called` assertions."""
+    return f"ws/{workspace_id}/runs/{run_id}/toolcalls.json"
 
 
 def nested_trigger_input_key(workspace_id: str, run_id: str, step_prefix: str) -> str:
@@ -311,6 +324,62 @@ class GuardrailGateway(Protocol):
     async def policy_docs(self, workspace_id: str) -> list[dict[str, Any]]:
         """Workspace policy documents as {"name", "content", "enforcement"}
         dicts (empty when the workspace has none — policy_compliance skips)."""
+        ...
+
+
+@runtime_checkable
+class EvalGateway(Protocol):
+    """P7.4 WS4 seams for `EvalRunWorkflow`. Implemented in the server —
+    §20.2 rule 4 forbids the engine importing `tamtree_evals`, so everything
+    catalog-shaped (assertion parsing, `evaluate_case`, `suite_score`, the
+    judge chat callable) lives behind this seam, exactly like `Ingestor`
+    keeps the AI stack out of the KB ingest activities."""
+
+    async def load_plan(self, workspace_id: str, eval_run_id: str) -> "EvalPlan":
+        """Read the `eval_runs` row plus its suite's case ids and the target
+        flow's coordinates, and flip the row to `running`. Raises when the
+        eval run, suite, or flow no longer resolves (the workflow then
+        records the failure via `record_results`)."""
+        ...
+
+    async def create_case_run(
+        self, workspace_id: str, *, eval_run_id: str, case_id: str, flow_id: str, flow_version: int
+    ) -> str:
+        """Create one queued child run (trigger_type `eval`) with the case's
+        input staged as its trigger doc, and return its run id. Idempotent
+        per (eval_run_id, case_id) — an activity retry returns the original
+        run instead of starting a second one."""
+        ...
+
+    async def evaluate_case_run(
+        self,
+        workspace_id: str,
+        *,
+        case_id: str,
+        run_id: str,
+        judge_profile_name: str | None,
+        run_status: str,
+        run_error: str | None = None,
+        answer: str | None = None,
+    ) -> "EvalCaseOutcome":
+        """Assemble the finished child run as a `RunResult` (output doc /
+        answer, recorded tool calls, cost/latency/tokens) and evaluate the
+        case's assertions against it. Fail-closed: a failed/cancelled child
+        run, or anything uncheckable, produces a failed outcome with detail —
+        never a pass and never a raise."""
+        ...
+
+    async def record_results(
+        self,
+        workspace_id: str,
+        eval_run_id: str,
+        *,
+        outcomes: "list[EvalCaseOutcome]",
+        error: str | None = None,
+    ) -> float:
+        """Record the terminal eval run: weighted suite score + per-case
+        results onto the `eval_runs` row (`failed` when `error` is set, else
+        `succeeded`). Returns the recorded score. Idempotent."""
         ...
 
 

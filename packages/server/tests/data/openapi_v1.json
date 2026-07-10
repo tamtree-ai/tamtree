@@ -1237,6 +1237,192 @@
         "title": "EvalCaseUpdate",
         "type": "object"
       },
+      "EvalRunCreate": {
+        "properties": {
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "flow_id"
+        ],
+        "title": "EvalRunCreate",
+        "type": "object"
+      },
+      "EvalRunDetail": {
+        "properties": {
+          "completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "flow_version": {
+            "title": "Flow Version",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "results": {
+            "items": {},
+            "title": "Results",
+            "type": "array"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "suite_id": {
+            "title": "Suite Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "suite_id",
+          "flow_id",
+          "flow_version",
+          "status",
+          "score",
+          "error",
+          "created_at",
+          "completed_at"
+        ],
+        "title": "EvalRunDetail",
+        "type": "object"
+      },
+      "EvalRunOut": {
+        "properties": {
+          "completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "flow_version": {
+            "title": "Flow Version",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "suite_id": {
+            "title": "Suite Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "suite_id",
+          "flow_id",
+          "flow_version",
+          "status",
+          "score",
+          "error",
+          "created_at",
+          "completed_at"
+        ],
+        "title": "EvalRunOut",
+        "type": "object"
+      },
+      "EvalRunPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EvalRunOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "EvalRunPage",
+        "type": "object"
+      },
       "EvalSuiteCreate": {
         "properties": {
           "description": {
@@ -3971,8 +4157,13 @@
         "type": "object"
       },
       "StudioTestRunIn": {
-        "description": "Optional test-run body (P3.4): run from this node instead of the whole\nflow \u2014 everything upstream must be covered by pinned outputs.",
+        "description": "Optional test-run body (P3.4): run from this node instead of the whole\nflow \u2014 everything upstream must be covered by pinned outputs. `simulate`\n(P7.4) is the editor \"Preview run\": the same mode eval case runs use \u2014\nside-effecting tools return mocks and every call is recorded, so a\npreview can never fire a real side effect.",
         "properties": {
+          "simulate": {
+            "default": false,
+            "title": "Simulate",
+            "type": "boolean"
+          },
           "start_node_id": {
             "anyOf": [
               {

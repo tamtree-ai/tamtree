@@ -11,6 +11,7 @@ owns the run's lifecycle — and a nested budget trip cancels the whole run at
 the boundary.
 """
 
+import asyncio
 import contextlib
 from datetime import timedelta
 from typing import Any
@@ -26,6 +27,7 @@ from temporalio.exceptions import (
 
 with workflow.unsafe.imports_passed_through():
     from tamtree_engine.activities.crew import CrewActivities
+    from tamtree_engine.activities.evals import EvalActivities
     from tamtree_engine.activities.guardrails import GuardrailActivities
     from tamtree_engine.activities.knowledge import KbIngestActivities
     from tamtree_engine.activities.pipeline import PipelineActivities
@@ -35,8 +37,13 @@ with workflow.unsafe.imports_passed_through():
         CollectPipelineCallInput,
         CrewRunInput,
         CrewSegmentInput,
+        EvalCaseOutcome,
+        EvalCaseRunInput,
+        EvalRunInput,
+        EvalRunOutput,
         ExtractUserMemoryInput,
         FinalizeConversationInput,
+        FinalizeEvalRunInput,
         FinalizeRunInput,
         HumanMessage,
         IngestResult,
@@ -62,6 +69,7 @@ with workflow.unsafe.imports_passed_through():
 
 __all__ = [
     "CrewWorkflow",
+    "EvalRunWorkflow",
     "KbIngestWorkflow",
     "PipelineWorkflow",
     "PrivacyEraseWorkflow",
@@ -327,6 +335,7 @@ class PipelineWorkflow:
                     flow_version=node.crew_flow_version or 0,
                     workspace_id=inp.workspace_id,
                     step_prefix=prefix,
+                    simulate=inp.simulate,  # P7.4: the whole run tree simulates
                     # Synthetic thread: a stable, run-scoped conversation id so
                     # the nested crew's checkpoints never touch a real thread.
                     conversation_id=f"{inp.run_id}:{prefix}",
@@ -438,6 +447,7 @@ class CrewWorkflow:
                     flow_version=plan.flow_version,
                     workspace_id=inp.workspace_id,
                     step_prefix=plan.step_prefix,
+                    simulate=inp.simulate,  # P7.4: the whole run tree simulates
                 ),
                 id=f"run-{inp.run_id}-{plan.step_prefix}",
                 task_queue=plan.task_queue,
@@ -643,4 +653,90 @@ class PrivacyEraseWorkflow:
             inp,
             start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
             retry_policy=_HOUSEKEEPING_RETRY,
+        )
+
+
+# P7.4: per-case activity envelope — the child run itself is bounded by the
+# activity's internal CASE_RUN_TIMEOUT_S; the start-to-close covers it plus
+# the assertion pass (judge calls). One retry: run creation is idempotent per
+# (eval_run_id, case_id) and the child workflow id is deterministic.
+_EVAL_CASE_TIMEOUT = timedelta(minutes=10)
+_EVAL_CASE_RETRY = RetryPolicy(maximum_attempts=2)
+_EVAL_FAN_OUT = 4  # concurrent case runs per eval run
+
+
+@workflow.defn
+class EvalRunWorkflow:
+    """P7.4 WS4 offline evals (tamtree-system): fan the suite's cases out as
+    fresh child runs of the target flow in **simulate mode** (the harness
+    mocks side-effecting tools — never real effects), evaluate each finished
+    run against the case's assertions, and record the weighted suite score
+    on the `eval_runs` row. A failing case never fails the eval run — it
+    lands as a failed outcome (fail-closed); only a plan-load failure marks
+    the whole eval run `failed`."""
+
+    @workflow.run
+    async def run(self, inp: EvalRunInput) -> EvalRunOutput:
+        try:
+            plan = await workflow.execute_activity_method(
+                EvalActivities.load_eval_plan,
+                inp,
+                start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                retry_policy=_HOUSEKEEPING_RETRY,
+            )
+        except ActivityError as error:
+            await workflow.execute_activity_method(
+                EvalActivities.finalize_eval_run,
+                FinalizeEvalRunInput(
+                    workspace_id=inp.workspace_id,
+                    eval_run_id=inp.eval_run_id,
+                    error=_error_message(error),
+                ),
+                start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                retry_policy=_HOUSEKEEPING_RETRY,
+            )
+            raise
+
+        semaphore = asyncio.Semaphore(_EVAL_FAN_OUT)
+
+        async def _one_case(case_id: str) -> EvalCaseOutcome:
+            async with semaphore:
+                try:
+                    return await workflow.execute_activity_method(
+                        EvalActivities.run_eval_case,
+                        EvalCaseRunInput(
+                            workspace_id=plan.workspace_id,
+                            eval_run_id=plan.eval_run_id,
+                            case_id=case_id,
+                            flow_id=plan.flow_id,
+                            flow_version=plan.flow_version,
+                            flow_type=plan.flow_type,
+                            task_queue=plan.task_queue,
+                            judge_profile_name=plan.judge_profile_name,
+                        ),
+                        start_to_close_timeout=_EVAL_CASE_TIMEOUT,
+                        heartbeat_timeout=timedelta(seconds=60),
+                        retry_policy=_EVAL_CASE_RETRY,
+                    )
+                except ActivityError as error:
+                    # Fail-closed (WS4): an uncheckable case fails with
+                    # detail — it never passes and never fails the eval run.
+                    return EvalCaseOutcome(
+                        case_id=case_id, passed=False, detail=_error_message(error)
+                    )
+
+        outcomes = list(await asyncio.gather(*(_one_case(case_id) for case_id in plan.case_ids)))
+        score = await workflow.execute_activity_method(
+            EvalActivities.finalize_eval_run,
+            FinalizeEvalRunInput(
+                workspace_id=inp.workspace_id, eval_run_id=inp.eval_run_id, outcomes=outcomes
+            ),
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+        return EvalRunOutput(
+            eval_run_id=inp.eval_run_id,
+            status="succeeded",
+            score=score,
+            cases=len(outcomes),
         )

@@ -24,6 +24,7 @@ with workflow.unsafe.imports_passed_through():
 
     from tamtree_engine.activities import (
         CrewActivities,
+        EvalActivities,
         GuardrailActivities,
         KbIngestActivities,
         PipelineActivities,
@@ -31,6 +32,7 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_engine.runtime import RuntimeContext
     from tamtree_engine.workflows import (
         CrewWorkflow,
+        EvalRunWorkflow,
         KbIngestWorkflow,
         PipelineWorkflow,
         PrivacyEraseWorkflow,
@@ -115,6 +117,7 @@ class HelloWorkflow:
 
 WORKFLOWS: list[type] = [
     CrewWorkflow,
+    EvalRunWorkflow,
     HelloWorkflow,
     KbIngestWorkflow,
     PipelineWorkflow,
@@ -131,13 +134,29 @@ async def connect(address: str, namespace: str) -> Client:
     )
 
 
-def create_worker(client: Client, ctx: RuntimeContext, task_queue: str) -> Worker:
-    """One worker per task queue; activities share the boot-time context."""
+def create_worker(
+    client: Client, ctx: RuntimeContext, task_queue: str, *, eval_runs_client: Client | None = None
+) -> Worker:
+    """One worker per task queue; activities share the boot-time context.
+
+    `eval_runs_client` overrides the runs-namespace client the P7.4
+    `run_eval_case` activity starts child runs through (tests inject the
+    time-skipping environment's client); by default the activity connects
+    to `ctx.settings.temporal_address` / `tamtree-runs` on first use."""
+
+    async def _eval_runs_client() -> Client:
+        assert eval_runs_client is not None
+        return eval_runs_client
+
     system = SystemActivities(ctx)
     pipeline = PipelineActivities(ctx)
     crew = CrewActivities(ctx)
     kb_ingest = KbIngestActivities(ctx)
     guardrails = GuardrailActivities(ctx)
+    evals = EvalActivities(
+        ctx,
+        runs_client_factory=_eval_runs_client if eval_runs_client is not None else None,
+    )
     return Worker(
         client,
         task_queue=task_queue,
@@ -164,6 +183,9 @@ def create_worker(client: Client, ctx: RuntimeContext, task_queue: str) -> Worke
             kb_ingest.complete_ingest,
             kb_ingest.fail_ingest,
             guardrails.run_async_guardrails,
+            evals.load_eval_plan,
+            evals.run_eval_case,
+            evals.finalize_eval_run,
         ],
         workflow_runner=_WORKFLOW_RUNNER,
     )

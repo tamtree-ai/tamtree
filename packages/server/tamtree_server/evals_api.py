@@ -17,6 +17,7 @@ for a default `judge` assertion.
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, Response
@@ -28,7 +29,7 @@ from tamtree_evals import parse_assertions
 from tamtree_sdk.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
-from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+from tamtree_server.v1 import ApiError, DepsDep, V1Deps, check_budget
 
 __all__ = ["evals_router"]
 
@@ -110,6 +111,30 @@ class SeedFromRun(BaseModel):
 
 class JudgeProfileOut(BaseModel):
     profile_name: str | None
+
+
+class EvalRunCreate(BaseModel):
+    flow_id: str
+
+
+class EvalRunOut(BaseModel):
+    id: str
+    suite_id: str
+    flow_id: str
+    flow_version: int
+    status: str
+    score: float | None
+    error: str | None
+    created_at: datetime
+    completed_at: datetime | None
+
+
+class EvalRunDetail(EvalRunOut):
+    results: list[Any] = Field(default_factory=list)
+
+
+class EvalRunPage(BaseModel):
+    items: list[EvalRunOut]
 
 
 # -- helpers ----------------------------------------------------------------
@@ -553,3 +578,128 @@ async def seed_case_from_run(
         ).first()
     assert row is not None
     return _case_out(row)
+
+
+# -- eval runs (P7.4) ---------------------------------------------------------
+
+
+_EVAL_RUN_COLUMNS = (
+    "id, suite_id, flow_id, flow_version, status, score, error, created_at, completed_at"
+)
+
+
+def _eval_run_out(row: Any) -> EvalRunOut:
+    return EvalRunOut(
+        id=str(row.id),
+        suite_id=str(row.suite_id),
+        flow_id=str(row.flow_id),
+        flow_version=int(row.flow_version),
+        status=str(row.status),
+        score=float(row.score) if row.score is not None else None,
+        error=str(row.error) if row.error else None,
+        created_at=row.created_at,
+        completed_at=row.completed_at,
+    )
+
+
+@evals_router.post("/{suite_id}/run", status_code=202)
+async def trigger_eval_run(
+    suite_id: str, body: EvalRunCreate, ctx: WorkspaceDep, deps: DepsDep
+) -> EvalRunOut:
+    """Run the suite against a flow's published version: every case fans out
+    as a child run in simulate mode through the tamtree-system
+    `EvalRunWorkflow`. Returns 202 with the queued eval run."""
+    if deps.temporal_system is None:
+        raise ApiError(500, "internal", "temporal is unavailable")
+    eval_run_id = str(uuid7())
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _require_suite(conn, suite_id)
+        cases = (
+            await conn.execute(
+                text("SELECT COUNT(*) AS n FROM eval_cases WHERE suite_id = :id"),
+                {"id": suite_id},
+            )
+        ).scalar_one()
+        if not int(cases):
+            raise ApiError(422, "suite_has_no_cases", "add at least one case before running")
+        flow = (
+            await conn.execute(
+                text(
+                    "SELECT f.id, v.version FROM flows f"
+                    " LEFT JOIN flow_versions v ON v.id = f.active_version_id"
+                    " WHERE f.id = :id"
+                ),
+                {"id": body.flow_id},
+            )
+        ).first()
+        if flow is None:
+            raise ApiError(404, "not_found", f"flow {body.flow_id} not found")
+        if flow.version is None:
+            raise ApiError(409, "conflict", f"flow {body.flow_id} has no published version")
+        await check_budget(conn, ctx.workspace_id)  # P4.9: eval runs spend real tokens
+        row = (
+            await conn.execute(
+                text(
+                    "INSERT INTO eval_runs (id, workspace_id, suite_id, flow_id, flow_version)"
+                    " VALUES (:id, :ws, :suite_id, :flow_id, :version)"
+                    f" RETURNING {_EVAL_RUN_COLUMNS}"
+                ),
+                {
+                    "id": eval_run_id,
+                    "ws": ctx.workspace_id,
+                    "suite_id": suite_id,
+                    "flow_id": body.flow_id,
+                    "version": int(flow.version),
+                },
+            )
+        ).first()
+    assert row is not None
+    from tamtree_engine import TQ_DEFAULT, EvalRunInput
+    from tamtree_engine.workflows import EvalRunWorkflow
+
+    await deps.temporal_system.start_workflow(
+        EvalRunWorkflow.run,
+        EvalRunInput(workspace_id=ctx.workspace_id, eval_run_id=eval_run_id),
+        id=f"eval-run-{eval_run_id}",
+        task_queue=TQ_DEFAULT,
+    )
+    return _eval_run_out(row)
+
+
+@evals_router.get("/{suite_id}/runs")
+async def list_eval_runs(suite_id: str, ctx: WorkspaceDep, deps: DepsDep) -> EvalRunPage:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _require_suite(conn, suite_id)
+        rows = (
+            await conn.execute(
+                text(
+                    f"SELECT {_EVAL_RUN_COLUMNS} FROM eval_runs"
+                    " WHERE suite_id = :id ORDER BY id DESC"
+                ),
+                {"id": suite_id},
+            )
+        ).all()
+    return EvalRunPage(items=[_eval_run_out(row) for row in rows])
+
+
+@evals_router.get("/{suite_id}/runs/{eval_run_id}")
+async def get_eval_run(
+    suite_id: str, eval_run_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> EvalRunDetail:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = (
+            await conn.execute(
+                text(
+                    f"SELECT {_EVAL_RUN_COLUMNS}, results FROM eval_runs"
+                    " WHERE id = :id AND suite_id = :suite_id"
+                ),
+                {"id": eval_run_id, "suite_id": suite_id},
+            )
+        ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"eval run {eval_run_id} not found")
+    base = _eval_run_out(row)
+    results = row.results
+    if isinstance(results, str):
+        results = json.loads(results)
+    return EvalRunDetail(**base.model_dump(), results=results if isinstance(results, list) else [])

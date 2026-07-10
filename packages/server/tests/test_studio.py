@@ -5,6 +5,7 @@ object store, the per-node output endpoint, and the SSE stream (replay from
 the start and `Last-Event-ID` re-attach)."""
 
 import asyncio
+import json
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -355,6 +356,25 @@ async def test_draft_test_run_executes_the_snapshot(api: httpx.AsyncClient) -> N
 async def test_test_run_on_unknown_flow_is_404(api: httpx.AsyncClient) -> None:
     response = await api.post(f"/api/flows/{uuid.uuid4()}/test-run", headers=CSRF)
     assert response.status_code == 404
+
+
+async def test_preview_run_simulate_flag_reaches_the_workflow(
+    api: httpx.AsyncClient, temporal_env: WorkflowEnvironment
+) -> None:
+    """P7.4 editor Preview run: `{"simulate": true}` rides `RunInput` into
+    the started workflow (the harness then mocks side-effecting tools)."""
+    flow = await _create_flow(api, name="preview flow")
+    started = await api.post(
+        f"/api/flows/{flow['id']}/test-run", json={"simulate": True}, headers=CSRF
+    )
+    assert started.status_code == 202, started.text
+    run = started.json()
+    assert (await _wait_terminal(api, run["id"]))["status"] == "succeeded"
+
+    history = await temporal_env.client.get_workflow_handle(f"run-{run['id']}").fetch_history()
+    start_event = history.events[0].workflow_execution_started_event_attributes
+    run_input = json.loads(start_event.input.payloads[0].data)
+    assert run_input["simulate"] is True
 
 
 # -- pinned data + partial execution (P3.4) ---------------------------------------

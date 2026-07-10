@@ -1,13 +1,15 @@
-"""Production `ToolRuntime` wiring (P5.5): routes by `ToolSpec.kind`."""
+"""Production `ToolRuntime` wiring (P5.5): routes by `ToolSpec.kind` — plus
+the P7.4 simulate-mode wrapper (WS4)."""
 
 from collections.abc import Callable
 from typing import Any
 
+from pydantic import BaseModel, Field
 from tamtree_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
 
 from tamtree_ai.mcp_client import AuthResolver, McpHttpToolRuntime
 
-__all__ = ["CompositeToolRuntime"]
+__all__ = ["CompositeToolRuntime", "RecordedToolCall", "SimulatedToolRuntime"]
 
 _IDEMPOTENCY_TTL_S = 24 * 3600
 IdempotencyFactory = Callable[[str], Any]
@@ -102,3 +104,65 @@ class CompositeToolRuntime:
                 ttl_s=_IDEMPOTENCY_TTL_S,
             )
         return result
+
+
+class RecordedToolCall(BaseModel):
+    """One tool invocation observed in simulate mode. `key` is the §17.6
+    idempotency key (`"{run_id}:{turn}:{tool_call_id}"`) — deterministic
+    under activity retries, so persisted recordings dedupe on it."""
+
+    name: str
+    args: dict[str, Any] = Field(default_factory=dict)
+    key: str | None = None
+    mocked: bool = False
+
+
+class SimulatedToolRuntime:
+    """P7.4 simulate mode (WS4): the `ToolRuntime` eval case runs and editor
+    preview runs execute through. **Side-effecting tools never reach the real
+    runtime** — they return a deterministic mock document (`{"simulated":
+    true, "tool", "input"}`; recorded fixtures are a v1.1 slot). Read-only
+    tools still execute for real (a knowledge lookup is what the eval is
+    judging). Every call — mocked or delegated — is recorded so the
+    `tool_called`/`tool_not_called` assertions can see it."""
+
+    name = "simulated"
+
+    def __init__(self, inner: ToolRuntime | None = None) -> None:
+        self._inner = inner
+        self.calls: list[RecordedToolCall] = []
+
+    async def execute(
+        self,
+        tool: ToolSpec,
+        input: dict[str, Any],
+        *,
+        workspace_id: str,
+        idempotency_key: str | None,
+        limits: ToolLimits,
+    ) -> ToolResult:
+        record = RecordedToolCall(
+            name=tool.id, args=dict(input), key=idempotency_key, mocked=tool.side_effecting
+        )
+        self.calls.append(record)
+        if tool.side_effecting:
+            return ToolResult(
+                ok=True,
+                output={"simulated": True, "tool": tool.id, "input": dict(input)},
+                error=None,
+                duration_ms=0,
+            )
+        if self._inner is None:
+            return ToolResult(
+                ok=False,
+                output=None,
+                error="tool runtime is not configured",
+                duration_ms=0,
+            )
+        return await self._inner.execute(
+            tool,
+            input,
+            workspace_id=workspace_id,
+            idempotency_key=idempotency_key,
+            limits=limits,
+        )

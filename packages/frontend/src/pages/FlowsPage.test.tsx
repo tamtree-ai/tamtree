@@ -80,6 +80,7 @@ function stubFlowsApi() {
             definition: body.definition,
             published_version: 0,
             is_active: false,
+            publish_status: 'idle',
             created_at: '2026-07-07T10:00:00',
             updated_at: '2026-07-07T10:00:00',
           }),

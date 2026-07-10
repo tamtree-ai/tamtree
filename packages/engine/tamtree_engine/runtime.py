@@ -22,6 +22,7 @@ from tamtree_engine.stores import (
     ObjectStore,
     OutputDeliverer,
     PluginGate,
+    PromotionGateway,
     RunStore,
     SegmentRunner,
 )
@@ -67,3 +68,4 @@ class RuntimeContext:
     ingestor: Ingestor | None = None  # KB ingest pipeline seam (P6.1)
     guardrails: GuardrailGateway | None = None  # WS4 rules/judge/event log (P7.1)
     evals: EvalGateway | None = None  # WS4 eval plan/case-run/score seam (P7.4)
+    promotions: PromotionGateway | None = None  # WS4 promotion-gate finalize seam (P7.5)

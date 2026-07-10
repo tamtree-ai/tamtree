@@ -46,4 +46,17 @@ describe('PublishControls', () => {
     mount({ publishedVersion: 1, isActive: true });
     expect(screen.getByRole('switch', { name: 'Active' })).toBeChecked();
   });
+
+  it('shows a running-gate chip and disables Publish + Active while gating', () => {
+    mount({ publishedVersion: 1, isActive: false, publishStatus: 'pending_gate' });
+    expect(screen.getByText('Gate running…')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Gating…' })).toBeDisabled();
+    expect(screen.getByRole('switch', { name: 'Active' })).toBeDisabled();
+  });
+
+  it('shows a blocked chip when the last publish failed its gate', () => {
+    mount({ publishedVersion: 0, publishStatus: 'blocked' });
+    expect(screen.getByText('Gate blocked')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled();
+  });
 });

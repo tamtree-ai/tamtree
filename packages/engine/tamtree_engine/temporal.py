@@ -28,6 +28,7 @@ with workflow.unsafe.imports_passed_through():
         GuardrailActivities,
         KbIngestActivities,
         PipelineActivities,
+        PromotionActivities,
     )
     from tamtree_engine.runtime import RuntimeContext
     from tamtree_engine.workflows import (
@@ -36,6 +37,7 @@ with workflow.unsafe.imports_passed_through():
         KbIngestWorkflow,
         PipelineWorkflow,
         PrivacyEraseWorkflow,
+        PromotionWorkflow,
         ScheduleFireWorkflow,
     )
 
@@ -122,6 +124,7 @@ WORKFLOWS: list[type] = [
     KbIngestWorkflow,
     PipelineWorkflow,
     PrivacyEraseWorkflow,
+    PromotionWorkflow,
     ScheduleFireWorkflow,
 ]
 
@@ -157,6 +160,7 @@ def create_worker(
         ctx,
         runs_client_factory=_eval_runs_client if eval_runs_client is not None else None,
     )
+    promotions = PromotionActivities(ctx)
     return Worker(
         client,
         task_queue=task_queue,
@@ -186,6 +190,7 @@ def create_worker(
             evals.load_eval_plan,
             evals.run_eval_case,
             evals.finalize_eval_run,
+            promotions.finalize_promotion,
         ],
         workflow_runner=_WORKFLOW_RUNNER,
     )

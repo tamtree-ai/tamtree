@@ -45,6 +45,9 @@ from tamtree_engine import (
     TQ_CREW,
     TQ_DEFAULT,
     PipelineWorkflow,
+    PromotionGateItem,
+    PromotionInput,
+    PromotionWorkflow,
     RunInput,
     draft_definition_key,
     partial_run_nodes,
@@ -124,7 +127,12 @@ class StudioTestRunIn(BaseModel):
 class StudioFlowOut(BaseModel):
     """A flow as the editor sees it: the mutable draft, plus the published
     version number (0 = never published) for the eval-gate status line and
-    the activation state for the Active toggle."""
+    the activation state for the Active toggle.
+
+    `publish_status` reflects the latest version's promotion state (P7.5):
+    `idle` (published/none), `pending_gate` (a publish is running its gate),
+    or `blocked` (the last publish attempt failed its gate). The per-suite
+    breakdown lives on `GET /flows/{id}/publish-status`."""
 
     id: str
     name: str
@@ -132,8 +140,44 @@ class StudioFlowOut(BaseModel):
     definition: dict[str, Any] | None
     published_version: int
     is_active: bool
+    publish_status: Literal["idle", "pending_gate", "blocked"] = "idle"
     created_at: datetime
     updated_at: datetime
+
+
+class GateResultOut(BaseModel):
+    """One suite's contribution to a publish gate (P7.5)."""
+
+    suite_id: str
+    suite_name: str
+    threshold: float
+    score: float | None = None
+    run_status: str  # eval_runs.status: queued|running|succeeded|failed
+    passed: bool | None = None  # None until the eval run finishes
+
+
+class PublishStatusOut(BaseModel):
+    """Detailed gate status of a flow's latest version (P7.5): drives the
+    editor's publish banner while a gate runs and after it passes/blocks."""
+
+    version: int
+    status: Literal["none", "pending_gate", "published", "blocked", "archived"]
+    eval_score: float | None = None
+    gates: list[GateResultOut] = []
+
+
+class PromotionGateIn(BaseModel):
+    threshold: float = 0.9
+
+
+class PromotionGateOut(BaseModel):
+    suite_id: str
+    suite_name: str
+    threshold: float
+
+
+class PromotionGatePage(BaseModel):
+    items: list[PromotionGateOut]
 
 
 class StudioFlowPage(BaseModel):
@@ -168,9 +212,20 @@ class NodeOutputOut(BaseModel):
 
 _FLOW_SELECT = (
     "SELECT f.id, f.name, f.flow_type, f.draft_definition, f.task_queue, f.is_active,"
-    " f.created_at, f.updated_at, COALESCE(v.version, 0) AS published_version"
+    " f.created_at, f.updated_at, COALESCE(v.version, 0) AS published_version,"
+    " (SELECT lv.status FROM flow_versions lv WHERE lv.flow_id = f.id"
+    "  ORDER BY lv.version DESC LIMIT 1) AS latest_status"
     " FROM flows f LEFT JOIN flow_versions v ON v.id = f.active_version_id"
 )
+
+
+def _publish_status(latest_status: str | None) -> Literal["idle", "pending_gate", "blocked"]:
+    """Map the latest version's row status to the editor's publish banner."""
+    if latest_status == "pending_gate":
+        return "pending_gate"
+    if latest_status == "blocked":
+        return "blocked"
+    return "idle"
 
 
 def _flow_routing(definition: FlowDefinition) -> tuple[str, str]:
@@ -189,6 +244,7 @@ def _flow_out(row: Any) -> StudioFlowOut:
         definition=draft if draft else None,  # '{}' seed reads as "no draft yet"
         published_version=row.published_version,
         is_active=row.is_active,
+        publish_status=_publish_status(getattr(row, "latest_status", None)),
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -358,13 +414,61 @@ async def _fetch_published_definition(
     return FlowDefinition.model_validate(row.definition) if row is not None else None
 
 
+async def _gate_suites(
+    conn: AsyncConnection, workspace_id: str, flow_id: str
+) -> list[tuple[str, float]]:
+    """The eval suites gating this flow's publish (P7.5): explicitly attached
+    `promotion_gates`, plus — when the workspace has a mandatory governance
+    policy (P7.2) — every `policy_compliance` suite (default threshold 0.9).
+    Empty suites are skipped: an eval run of a suite with no cases scores 0.0
+    and would block every publish. An explicit attachment's threshold wins
+    over the policy default for the same suite."""
+    gates: dict[str, float] = {}
+    rows = (
+        await conn.execute(
+            text(
+                "SELECT g.suite_id, g.threshold FROM promotion_gates g"
+                " JOIN eval_suites s ON s.id = g.suite_id"
+                " WHERE g.flow_id = :flow_id"
+                " AND EXISTS (SELECT 1 FROM eval_cases c WHERE c.suite_id = s.id)"
+            ),
+            {"flow_id": flow_id},
+        )
+    ).all()
+    for row in rows:
+        gates[str(row.suite_id)] = float(row.threshold)
+    has_mandatory = (
+        await conn.execute(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM policies"
+                " WHERE workspace_id = :ws AND enforcement = 'mandatory')"
+            ),
+            {"ws": workspace_id},
+        )
+    ).scalar_one()
+    if has_mandatory:
+        compliance = (
+            await conn.execute(
+                text(
+                    "SELECT s.id FROM eval_suites s WHERE s.kind = 'policy_compliance'"
+                    " AND EXISTS (SELECT 1 FROM eval_cases c WHERE c.suite_id = s.id)"
+                )
+            )
+        ).all()
+        for row in compliance:
+            gates.setdefault(str(row.id), 0.9)
+    return sorted(gates.items())
+
+
 @studio_flows_router.post("/flows/{flow_id}/publish")
 async def publish_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> StudioFlowOut:
-    """Copy the draft into an immutable `flow_versions` row and move
-    `active_version_id` (§WS1). Promotion gate: no eval suites can be
-    gate-attached yet (WS4 lands P6/P7), so the gate passes vacuously —
-    the draft must still validate. An active flow re-registers its triggers
-    against the newly published version."""
+    """Copy the draft into an immutable `flow_versions` row (§WS1). Promotion
+    gate (P7.5): with no gate-attached suites the version activates inline
+    (moves `active_version_id`, re-registers an active flow's triggers). With
+    gates, the candidate lands **un-activated** (`pending_gate`) and the
+    tamtree-system `PromotionWorkflow` runs one `EvalRunWorkflow` per suite in
+    simulate mode — it activates the version only when every suite scores
+    `>= threshold`, else leaves it `blocked`. Poll `GET …/publish-status`."""
     async with _tx(deps, ctx.workspace_id) as conn:
         flow = await _fetch_flow(conn, ctx.workspace_id, flow_id)
         draft = flow.draft_definition or None
@@ -378,6 +482,10 @@ async def publish_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Studio
         # (§17.10), so triggered runs always execute every node for real.
         definition = definition.model_copy(update={"pinned_data": {}})
 
+        gates = await _gate_suites(conn, ctx.workspace_id, flow_id)
+        if gates:  # eval runs spend real tokens (P4.9)
+            await check_budget(conn, ctx.workspace_id)
+
         # Serialize concurrent publishes of the same flow (UNIQUE(flow_id, version)).
         await conn.execute(text("SELECT id FROM flows WHERE id = :id FOR UPDATE"), {"id": flow_id})
         latest = (
@@ -386,38 +494,83 @@ async def publish_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Studio
                 {"id": flow_id},
             )
         ).scalar_one()
+        candidate_version = int(latest) + 1
         version_id = str(uuid7())
         await conn.execute(
             text(
                 "INSERT INTO flow_versions"
-                " (id, workspace_id, flow_id, version, definition, published_by)"
-                " VALUES (:id, :ws, :flow_id, :version, CAST(:definition AS jsonb), :published_by)"
+                " (id, workspace_id, flow_id, version, definition, status, published_by)"
+                " VALUES (:id, :ws, :flow_id, :version, CAST(:definition AS jsonb),"
+                " :status, :published_by)"
             ),
             {
                 "id": version_id,
                 "ws": ctx.workspace_id,
                 "flow_id": flow_id,
-                "version": int(latest) + 1,
+                "version": candidate_version,
                 "definition": json.dumps(definition.model_dump(mode="json", by_alias=True)),
+                "status": "pending_gate" if gates else "published",
                 "published_by": _session_user_id(ctx),
             },
         )
-        await conn.execute(
-            text(
-                "UPDATE flows SET active_version_id = :version_id, updated_at = now()"
-                " WHERE id = :id"
-            ),
-            {"version_id": version_id, "id": flow_id},
-        )
-        if flow.is_active:
-            await register_flow_triggers(
-                conn,
-                workspace_id=ctx.workspace_id,
-                flow_id=flow_id,
-                definition=definition,
-                temporal=deps.temporal,
+
+        if not gates:
+            # No gate: activate inline (pre-P7.5 publish semantics).
+            await conn.execute(
+                text(
+                    "UPDATE flows SET active_version_id = :version_id, updated_at = now()"
+                    " WHERE id = :id"
+                ),
+                {"version_id": version_id, "id": flow_id},
+            )
+            if flow.is_active:
+                await register_flow_triggers(
+                    conn,
+                    workspace_id=ctx.workspace_id,
+                    flow_id=flow_id,
+                    definition=definition,
+                    temporal=deps.temporal,
+                )
+            row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+            return _flow_out(row)
+
+        # Gated: stage one eval run per suite against the candidate version,
+        # then dispatch the promotion workflow to run + finalize them.
+        gate_items: list[PromotionGateItem] = []
+        for suite_id, threshold in gates:
+            eval_run_id = str(uuid7())
+            await conn.execute(
+                text(
+                    "INSERT INTO eval_runs (id, workspace_id, suite_id, flow_id, flow_version)"
+                    " VALUES (:id, :ws, :suite_id, :flow_id, :version)"
+                ),
+                {
+                    "id": eval_run_id,
+                    "ws": ctx.workspace_id,
+                    "suite_id": suite_id,
+                    "flow_id": flow_id,
+                    "version": candidate_version,
+                },
+            )
+            gate_items.append(
+                PromotionGateItem(eval_run_id=eval_run_id, suite_id=suite_id, threshold=threshold)
             )
         row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+
+    if deps.temporal_system is None:
+        raise ApiError(500, "internal", "temporal is unavailable")
+    await deps.temporal_system.start_workflow(
+        PromotionWorkflow.run,
+        PromotionInput(
+            workspace_id=ctx.workspace_id,
+            flow_id=flow_id,
+            version_id=version_id,
+            candidate_version=candidate_version,
+            gates=gate_items,
+        ),
+        id=f"promotion-{version_id}",
+        task_queue=TQ_DEFAULT,
+    )
     return _flow_out(row)
 
 
@@ -462,6 +615,145 @@ async def deactivate_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Stu
         )
         row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
     return _flow_out(row)
+
+
+# -- promotion gates (P7.5) ---------------------------------------------------
+
+
+def _gate_passed(run_status: str, score: float | None, threshold: float) -> bool | None:
+    """A gate's verdict from its eval run: None while the run is still queued
+    or running; True/False once it reaches a terminal state (fail-closed)."""
+    if run_status not in ("succeeded", "failed"):
+        return None
+    return run_status == "succeeded" and score is not None and score >= threshold
+
+
+@studio_flows_router.get("/flows/{flow_id}/publish-status")
+async def get_publish_status(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> PublishStatusOut:
+    """The latest version's promotion state plus the per-suite gate breakdown
+    (P7.5). The editor polls this after publish while `status` is
+    `pending_gate` and renders the result once it settles."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        version = (
+            await conn.execute(
+                text(
+                    "SELECT version, status, eval_score FROM flow_versions"
+                    " WHERE flow_id = :fid ORDER BY version DESC LIMIT 1"
+                ),
+                {"fid": flow_id},
+            )
+        ).first()
+        if version is None:
+            return PublishStatusOut(version=0, status="none", eval_score=None, gates=[])
+        gate_rows = (
+            await conn.execute(
+                text(
+                    "SELECT er.suite_id, s.name AS suite_name, er.status AS run_status,"
+                    " er.score, COALESCE(g.threshold, 0.9) AS threshold"
+                    " FROM eval_runs er JOIN eval_suites s ON s.id = er.suite_id"
+                    " LEFT JOIN promotion_gates g"
+                    "   ON g.suite_id = er.suite_id AND g.flow_id = er.flow_id"
+                    " WHERE er.flow_id = :fid AND er.flow_version = :ver"
+                    " ORDER BY s.name"
+                ),
+                {"fid": flow_id, "ver": version.version},
+            )
+        ).all()
+    gates = [
+        GateResultOut(
+            suite_id=str(row.suite_id),
+            suite_name=row.suite_name,
+            threshold=float(row.threshold),
+            score=float(row.score) if row.score is not None else None,
+            run_status=row.run_status,
+            passed=_gate_passed(
+                row.run_status,
+                float(row.score) if row.score is not None else None,
+                float(row.threshold),
+            ),
+        )
+        for row in gate_rows
+    ]
+    return PublishStatusOut(
+        version=int(version.version),
+        status=version.status,
+        eval_score=float(version.eval_score) if version.eval_score is not None else None,
+        gates=gates,
+    )
+
+
+@studio_flows_router.get("/flows/{flow_id}/gates")
+async def list_gates(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> PromotionGatePage:
+    """The eval suites attached to this flow as publish gates (P7.5)."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT g.suite_id, s.name AS suite_name, g.threshold"
+                    " FROM promotion_gates g JOIN eval_suites s ON s.id = g.suite_id"
+                    " WHERE g.flow_id = :fid ORDER BY s.name"
+                ),
+                {"fid": flow_id},
+            )
+        ).all()
+    return PromotionGatePage(
+        items=[
+            PromotionGateOut(
+                suite_id=str(row.suite_id),
+                suite_name=row.suite_name,
+                threshold=float(row.threshold),
+            )
+            for row in rows
+        ]
+    )
+
+
+@studio_flows_router.put("/flows/{flow_id}/gates/{suite_id}")
+async def upsert_gate(
+    flow_id: str, suite_id: str, body: PromotionGateIn, ctx: WorkspaceDep, deps: DepsDep
+) -> PromotionGateOut:
+    """Attach an eval suite as a publish gate (or update its threshold).
+    Publishing then blocks unless the suite scores `>= threshold`."""
+    if not 0.0 <= body.threshold <= 1.0:
+        raise ApiError(422, "validation_error", "threshold must be between 0 and 1")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        suite = (
+            await conn.execute(
+                text("SELECT name FROM eval_suites WHERE id = :id"), {"id": suite_id}
+            )
+        ).first()
+        if suite is None:
+            raise ApiError(404, "not_found", f"eval suite {suite_id} not found")
+        await conn.execute(
+            text(
+                "INSERT INTO promotion_gates (workspace_id, flow_id, suite_id, threshold)"
+                " VALUES (:ws, :flow_id, :suite_id, :threshold)"
+                " ON CONFLICT (flow_id, suite_id)"
+                " DO UPDATE SET threshold = EXCLUDED.threshold"
+            ),
+            {
+                "ws": ctx.workspace_id,
+                "flow_id": flow_id,
+                "suite_id": suite_id,
+                "threshold": body.threshold,
+            },
+        )
+    return PromotionGateOut(suite_id=suite_id, suite_name=suite.name, threshold=body.threshold)
+
+
+@studio_flows_router.delete("/flows/{flow_id}/gates/{suite_id}", status_code=204)
+async def remove_gate(flow_id: str, suite_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
+    """Detach an eval suite from this flow's publish gate. Idempotent."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        await conn.execute(
+            text("DELETE FROM promotion_gates WHERE flow_id = :flow_id AND suite_id = :suite_id"),
+            {"flow_id": flow_id, "suite_id": suite_id},
+        )
+    return Response(status_code=204)
 
 
 # -- draft test-run ------------------------------------------------------------

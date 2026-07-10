@@ -17,7 +17,7 @@ from datetime import timedelta
 from typing import Any
 
 from temporalio import workflow
-from temporalio.common import RetryPolicy
+from temporalio.common import RetryPolicy, WorkflowIDReusePolicy
 from temporalio.exceptions import (
     ActivityError,
     ApplicationError,
@@ -31,6 +31,7 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_engine.activities.guardrails import GuardrailActivities
     from tamtree_engine.activities.knowledge import KbIngestActivities
     from tamtree_engine.activities.pipeline import PipelineActivities
+    from tamtree_engine.activities.promotions import PromotionActivities
     from tamtree_engine.models import (
         MAX_NESTING_DEPTH,
         AsyncGuardrailInput,
@@ -58,6 +59,8 @@ with workflow.unsafe.imports_passed_through():
         PlanNode,
         PreparePipelineCallInput,
         PrivacyEraseInput,
+        PromotionInput,
+        PromotionOutcome,
         RunInput,
         RunOutput,
         RunStatus,
@@ -73,6 +76,7 @@ __all__ = [
     "KbIngestWorkflow",
     "PipelineWorkflow",
     "PrivacyEraseWorkflow",
+    "PromotionWorkflow",
     "ScheduleFireWorkflow",
 ]
 
@@ -739,4 +743,48 @@ class EvalRunWorkflow:
             status="succeeded",
             score=score,
             cases=len(outcomes),
+        )
+
+
+# P7.5 promotion gate: activation is a quick DB write plus (for an active flow)
+# Temporal-Schedule re-registration; idempotent, so retries are safe.
+_PROMOTION_FINALIZE_TIMEOUT = timedelta(seconds=60)
+
+
+@workflow.defn
+class PromotionWorkflow:
+    """P7.5 WS4 promotion gate (tamtree-system): run one `EvalRunWorkflow` per
+    gate-attached suite against the candidate flow version (child workflows in
+    this namespace), then — through the `PromotionGateway` finalize activity —
+    **activate** the candidate only when every suite scored `>= threshold`,
+    else leave it `blocked`. The candidate `flow_versions` row and the
+    per-suite `eval_runs` rows are created API-side before dispatch, so this
+    workflow just orchestrates: run each eval run (idempotent by its
+    deterministic id), then finalize.
+
+    Fail-closed: a child eval run that *raises* (only a plan-load failure does
+    — a failing case never fails its eval run) still leaves a terminal
+    `eval_runs` row, which finalize reads as a failed gate. So a raised child
+    never aborts the gate; the version simply does not publish."""
+
+    @workflow.run
+    async def run(self, inp: PromotionInput) -> PromotionOutcome:
+        for gate in inp.gates:
+            try:
+                await workflow.execute_child_workflow(
+                    EvalRunWorkflow.run,
+                    EvalRunInput(workspace_id=inp.workspace_id, eval_run_id=gate.eval_run_id),
+                    id=f"eval-run-{gate.eval_run_id}",
+                    id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+                )
+            except (ChildWorkflowError, WorkflowAlreadyStartedError):
+                # A plan-load failure marked its eval_runs row `failed`; a
+                # replay may find the child already ran. Either way finalize
+                # reads the terminal row and fails the gate closed.
+                workflow.logger.warning("promotion gate eval run did not succeed", exc_info=True)
+        return await workflow.execute_activity_method(
+            PromotionActivities.finalize_promotion,
+            inp,
+            start_to_close_timeout=_PROMOTION_FINALIZE_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
         )

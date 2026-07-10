@@ -28,6 +28,8 @@ if TYPE_CHECKING:
         EvalPlan,
         IngestPlan,
         IngestResult,
+        PromotionGateItem,
+        PromotionOutcome,
         PublishedFlow,
         StepRecord,
         TriggeredRun,
@@ -381,6 +383,27 @@ class EvalGateway(Protocol):
         results onto the `eval_runs` row (`failed` when `error` is set, else
         `succeeded`). Returns the recorded score. Idempotent."""
         ...
+
+
+@runtime_checkable
+class PromotionGateway(Protocol):
+    """P7.5 WS4 seam for `PromotionWorkflow`. Implemented in the server: after
+    each gate's `EvalRunWorkflow` has run, read every gate's `eval_runs` score
+    and, when all pass their thresholds, **activate** the candidate flow
+    version (move `active_version_id`, stamp `flow_versions.eval_score`,
+    re-register triggers for an active flow) — else flip the version to
+    `blocked`. Fail-closed: a missing/failed/incomplete eval run never passes
+    its gate. Idempotent (safe to replay on activity retry)."""
+
+    async def finalize_promotion(
+        self,
+        workspace_id: str,
+        *,
+        flow_id: str,
+        version_id: str,
+        candidate_version: int,
+        gates: "list[PromotionGateItem]",
+    ) -> "PromotionOutcome": ...
 
 
 @runtime_checkable

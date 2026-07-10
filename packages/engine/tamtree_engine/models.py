@@ -596,3 +596,50 @@ class EvalRunOutput(BaseModel):
     status: Literal["succeeded", "failed"]
     score: float = 0.0
     cases: int = 0
+
+
+# -- P7.5 promotion gates (tamtree-system) --------------------------------------
+
+
+class PromotionGateItem(BaseModel):
+    """One suite gating a publish: the `eval_runs` row created for it and the
+    pass threshold. The eval-run rows are created API-side before the workflow
+    dispatches (like the P7.4 trigger endpoint), so the workflow only runs each
+    `EvalRunWorkflow` and the finalize activity reads its score."""
+
+    eval_run_id: str
+    suite_id: str
+    threshold: float = 0.9
+
+
+class PromotionInput(BaseModel):
+    """`PromotionWorkflow` argument (tamtree-system, P7.5): gate a candidate
+    flow version. Each gate's `EvalRunWorkflow` runs (as a child workflow in
+    this namespace), then the finalize activity activates the version when
+    every suite scores `>= threshold`, else flips it to `blocked`."""
+
+    workspace_id: str
+    flow_id: str
+    version_id: str  # candidate flow_versions.id (inserted as status 'pending_gate')
+    candidate_version: int
+    gates: list[PromotionGateItem] = Field(default_factory=list)
+
+
+class PromotionGateResult(BaseModel):
+    """Per-suite gate breakdown recorded on the `PromotionOutcome`."""
+
+    suite_id: str
+    eval_run_id: str
+    score: float | None = None
+    threshold: float = 0.9
+    passed: bool = False
+
+
+class PromotionOutcome(BaseModel):
+    """What `finalize_promotion` returns: whether the candidate was activated
+    and the binding (minimum) suite score, plus the per-suite breakdown.
+    Fail-closed — a missing/failed eval run never passes its gate."""
+
+    published: bool
+    eval_score: float | None = None
+    results: list[PromotionGateResult] = Field(default_factory=list)

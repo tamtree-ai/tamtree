@@ -14,6 +14,8 @@ export interface PublishControlsProps {
   isActive: boolean;
   publishPending: boolean;
   togglePending: boolean;
+  /** P7.5 promotion-gate state of the latest version. */
+  publishStatus?: 'idle' | 'pending_gate' | 'blocked';
   onPublish: () => void;
   onToggleActive: (next: boolean) => void;
 }
@@ -23,23 +25,48 @@ export function PublishControls({
   isActive,
   publishPending,
   togglePending,
+  publishStatus = 'idle',
   onPublish,
   onToggleActive,
 }: PublishControlsProps) {
   const published = publishedVersion > 0;
+  const gating = publishStatus === 'pending_gate';
+  const blocked = publishStatus === 'blocked';
+
+  let chip: { text: string; className: string; title: string };
+  if (gating) {
+    chip = {
+      text: 'Gate running…',
+      className: 'bg-warning-soft text-warning-ink',
+      title: 'A promotion gate is running its eval suites before this version publishes',
+    };
+  } else if (blocked) {
+    chip = {
+      text: 'Gate blocked',
+      className: 'bg-critical-soft text-critical-ink',
+      title: 'The last publish did not meet its eval-gate threshold and was not activated',
+    };
+  } else if (published) {
+    chip = {
+      text: `v${publishedVersion}`,
+      className: 'bg-brand-soft text-brand-ink',
+      title: `Version ${publishedVersion} is published`,
+    };
+  } else {
+    chip = {
+      text: 'Draft',
+      className: 'bg-surface-2 text-ink-3',
+      title: 'Not published yet — publish to turn this workflow on',
+    };
+  }
+
   return (
     <div className="flex items-center gap-3">
       <span
-        className={`rounded-full px-2 py-0.5 text-[12px] font-semibold ${
-          published ? 'bg-brand-soft text-brand-ink' : 'bg-surface-2 text-ink-3'
-        }`}
-        title={
-          published
-            ? `Version ${publishedVersion} is published`
-            : 'Not published yet — publish to turn this workflow on'
-        }
+        className={`rounded-full px-2 py-0.5 text-[12px] font-semibold ${chip.className}`}
+        title={chip.title}
       >
-        {published ? `v${publishedVersion}` : 'Draft'}
+        {chip.text}
       </span>
       <label
         className="flex items-center gap-1.5 text-[12.5px] font-medium text-ink-3"
@@ -48,13 +75,13 @@ export function PublishControls({
         Active
         <Switch
           checked={isActive}
-          disabled={!published || togglePending}
+          disabled={!published || togglePending || gating}
           onCheckedChange={onToggleActive}
           aria-label="Active"
         />
       </label>
-      <Button variant="soft" size="sm" onClick={onPublish} disabled={publishPending}>
-        {publishPending ? 'Publishing…' : 'Publish'}
+      <Button variant="soft" size="sm" onClick={onPublish} disabled={publishPending || gating}>
+        {publishPending ? 'Publishing…' : gating ? 'Gating…' : 'Publish'}
       </Button>
     </div>
   );

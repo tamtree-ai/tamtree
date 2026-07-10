@@ -98,6 +98,18 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.evalgateway import PgEvalGateway
 
     evals = PgEvalGateway(db_engine, registry=registry, object_store=object_store, models=models)
+    from tamtree_engine import NAMESPACE_RUNS
+    from tamtree_engine.temporal import connect as _temporal_connect
+    from temporalio.client import Client
+
+    from tamtree_server.promotiongateway import PgPromotionGateway
+
+    async def _promotion_runs_client() -> Client:
+        # Trigger re-registration on an active-flow publish lands schedules in
+        # the runs namespace (§10.3); connected lazily on first activation.
+        return await _temporal_connect(settings.temporal_address, NAMESPACE_RUNS)
+
+    promotions = PgPromotionGateway(db_engine, runs_client_factory=_promotion_runs_client)
     crew = importlib.import_module("tamtree_ai.worker").build_crew_runner(
         registry=registry,
         flows=flows,
@@ -137,6 +149,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         ),
         guardrails=guardrails,
         evals=evals,
+        promotions=promotions,
     )
 
 

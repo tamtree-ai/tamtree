@@ -1726,6 +1726,57 @@
         "title": "FlowUpdate",
         "type": "object"
       },
+      "GateResultOut": {
+        "description": "One suite's contribution to a publish gate (P7.5).",
+        "properties": {
+          "passed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passed"
+          },
+          "run_status": {
+            "title": "Run Status",
+            "type": "string"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "suite_id": {
+            "title": "Suite Id",
+            "type": "string"
+          },
+          "suite_name": {
+            "title": "Suite Name",
+            "type": "string"
+          },
+          "threshold": {
+            "title": "Threshold",
+            "type": "number"
+          }
+        },
+        "required": [
+          "suite_id",
+          "suite_name",
+          "threshold",
+          "run_status"
+        ],
+        "title": "GateResultOut",
+        "type": "object"
+      },
       "GuardrailRuleOut": {
         "properties": {
           "action": {
@@ -3446,6 +3497,101 @@
         "title": "PrivacyEraseResult",
         "type": "object"
       },
+      "PromotionGateIn": {
+        "properties": {
+          "threshold": {
+            "default": 0.9,
+            "title": "Threshold",
+            "type": "number"
+          }
+        },
+        "title": "PromotionGateIn",
+        "type": "object"
+      },
+      "PromotionGateOut": {
+        "properties": {
+          "suite_id": {
+            "title": "Suite Id",
+            "type": "string"
+          },
+          "suite_name": {
+            "title": "Suite Name",
+            "type": "string"
+          },
+          "threshold": {
+            "title": "Threshold",
+            "type": "number"
+          }
+        },
+        "required": [
+          "suite_id",
+          "suite_name",
+          "threshold"
+        ],
+        "title": "PromotionGateOut",
+        "type": "object"
+      },
+      "PromotionGatePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PromotionGateOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "PromotionGatePage",
+        "type": "object"
+      },
+      "PublishStatusOut": {
+        "description": "Detailed gate status of a flow's latest version (P7.5): drives the\neditor's publish banner while a gate runs and after it passes/blocks.",
+        "properties": {
+          "eval_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eval Score"
+          },
+          "gates": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/GateResultOut"
+            },
+            "title": "Gates",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "none",
+              "pending_gate",
+              "published",
+              "blocked",
+              "archived"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "status"
+        ],
+        "title": "PublishStatusOut",
+        "type": "object"
+      },
       "RegisterBody": {
         "properties": {
           "email": {
@@ -3922,7 +4068,7 @@
         "type": "object"
       },
       "StudioFlowOut": {
-        "description": "A flow as the editor sees it: the mutable draft, plus the published\nversion number (0 = never published) for the eval-gate status line and\nthe activation state for the Active toggle.",
+        "description": "A flow as the editor sees it: the mutable draft, plus the published\nversion number (0 = never published) for the eval-gate status line and\nthe activation state for the Active toggle.\n\n`publish_status` reflects the latest version's promotion state (P7.5):\n`idle` (published/none), `pending_gate` (a publish is running its gate),\nor `blocked` (the last publish attempt failed its gate). The per-suite\nbreakdown lives on `GET /flows/{id}/publish-status`.",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -3955,6 +4101,16 @@
           },
           "name": {
             "title": "Name",
+            "type": "string"
+          },
+          "publish_status": {
+            "default": "idle",
+            "enum": [
+              "idle",
+              "pending_gate",
+              "blocked"
+            ],
+            "title": "Publish Status",
             "type": "string"
           },
           "published_version": {

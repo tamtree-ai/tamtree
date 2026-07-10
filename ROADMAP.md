@@ -193,7 +193,7 @@
   - Accept: policy-enforcement suite (§13) — editor role cannot detach/downgrade a mandatory policy (403 + audit row); a mandatory guardrail rule cannot be disabled per-agent/flow; advisory violation logs an event without blocking
 - [x] P7.3 `packages/evals`: assertion catalog per WS4 (all 12 types), judge via profile with rubric + threshold, case seeding from real runs; judges implement `EvalJudge` (§17.8) and load via `tamtree.eval_judges` (built-in LLM-as-judge is the default; kernel ships zero judges) *(built + gates green — see 2026-07-10 session note: full 12-type catalog as a pydantic discriminated union + fail-closed `evaluate_case`/`suite_score`; `LlmJudge` registered via `tamtree.eval_judges` (kernel still ships zero judges); migration 0025 `eval_suites`/`eval_cases`; `/api/eval-suites` CRUD + `eval_judge_model_profile` judge-profile endpoints + `POST …/cases/from-run/{run_id}` seeding; drive-by fix of the latent P7.1 guardrails judge-profile PUT asyncpg bug. Deviations in the session note.)*
 - [x] P7.4 `EvalRunWorkflow` (tamtree-system): fan-out cases as child runs in simulate mode (`ToolRuntime` mock mode returns fixtures/schema-valid fakes — never real side effects); editor "Preview run" uses the same mode *(built + gates green — see 2026-07-10 session note: `EvalRunWorkflow` + `EvalActivities` in the engine, evaluation behind the server-implemented `EvalGateway` seam (§20.2 rule 4 — the engine never imports `tamtree_evals`); `RunInput.simulate` + harness `SimulatedToolRuntime` (side-effecting tools mocked, every call recorded to `toolcalls.json`); migration 0026 `eval_runs` + `eval` trigger kind; `POST /api/eval-suites/{id}/run` + runs list/get; studio test-run `simulate` flag = the editor Preview run; deviations in the session note)*
-- [ ] P7.5 Promotion gates: `POST /api/flows/{id}/publish` blocked unless every gate-attached suite ≥ threshold (default 0.9); score stored on `flow_versions.eval_score`; UI shows gate result; **workspaces with mandatory policies get a policy-compliance suite auto-attached to every gate** — a violating flow version cannot publish (test)
+- [x] P7.5 Promotion gates: `POST /api/flows/{id}/publish` blocked unless every gate-attached suite ≥ threshold (default 0.9); score stored on `flow_versions.eval_score`; UI shows gate result; **workspaces with mandatory policies get a policy-compliance suite auto-attached to every gate** — a violating flow version cannot publish (test) *(built + gates green — see 2026-07-10 session note: async-promotion model confirmed with the user; the existing studio `POST /api/flows/{id}/publish` now inserts the candidate `flow_versions` row **un-activated** (`pending_gate`) and dispatches the tamtree-system `PromotionWorkflow`, which runs one `EvalRunWorkflow` per gate-attached suite (P7.4, simulate mode) and — via the server-implemented `PromotionGateway` finalize seam — activates the version only when every suite ≥ threshold, else `blocked`; `FlowProvider.load`'s by-version resolution lets the gate eval the candidate before activation; migration 0027 `promotion_gates` + `eval_suites.kind` + `version_status` {pending_gate,blocked}; `GET …/publish-status` + gate CRUD; mandatory-policy `policy_compliance` auto-attach; editor gate chip + polling `GateStatusBanner`. Deviations in the session note.)*
 - [ ] P7.6 Online quality: `POST /v1/runs/{id}/feedback` → `feedback` + auto-seeded `eval_cases(source=feedback)`; `OnlineEvalWorkflow` (Schedule) samples N % of prod runs → `online_eval_samples` → `quality_rollups`; drift alert on 7-day rolling drop
 - [ ] P7.7 Trace-to-fix: from any run step — "add as eval case" + "propose instruction edit" → `change_proposals`, applied only via publish+gate
 - [ ] P7.8 `SkillScanWorkflow` (upgrades P4.8 interim scan): async scan in tamtree-system (secret/entropy + injection heuristics reusing P7.1 detectors + size), re-scan on edit **and** on policy change, quarantine flip detaches from agents + audit event
@@ -256,6 +256,69 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-10 — P7.5 COMPLETE — Promotion gates (WS4).** Publishing a flow now
+runs its eval gate. The **async-promotion model was confirmed with the user**
+up front (three options weighed: async workflow / synchronous inline /
+precomputed): the gate triggers real eval runs (case fan-out as child
+workflows, up to 480 s each), so awaiting that inside the publish HTTP request
+was the crux — the async workflow won.
+
+- **Publish endpoint reuse.** A real `POST /api/flows/{id}/publish` already
+  existed (studio, engine role) with a vacuous gate placeholder. It now
+  inserts the candidate `flow_versions` row **un-activated** (`pending_gate`)
+  and, if any suite gates the flow, dispatches the tamtree-system
+  `PromotionWorkflow`; with no gates it activates inline exactly as before
+  (pre-P7.5 semantics preserved — every existing publish/webhook/schedule test
+  still green). The `/v1` `_insert_version` auto-activate path is untouched —
+  real draft/publish versioning on the programmatic API stays P9.1.
+- **`PromotionWorkflow` (engine, tamtree-system)** runs one `EvalRunWorkflow`
+  (P7.4) per gate-attached suite as a **child workflow** (same namespace — no
+  cross-namespace issue), swallowing a raised child (a plan-load failure still
+  leaves a terminal `eval_runs` row the gate reads fail-closed), then calls the
+  `finalize_promotion` activity.
+- **`PromotionGateway` seam → server `PgPromotionGateway`.** finalize reads
+  each gate's `eval_runs` score (fail-closed: missing/failed/`None` never
+  passes), and when **all** pass ≥ threshold **activates** the candidate
+  (moves `active_version_id`, stamps `flow_versions.eval_score` = the binding
+  minimum score, flips `published`, re-registers triggers for an active flow
+  via an injected runs-namespace client) — else flips it `blocked`,
+  `active_version_id` untouched. Idempotent. **Key enabler:**
+  `FlowProvider.load` resolves by explicit version number, so the gate evals
+  the candidate version *before* it's ever active.
+- **Auto-attach.** A workspace with a mandatory governance policy (P7.2) gets
+  every `eval_suites.kind='policy_compliance'` suite force-added to every
+  gate — a policy-violating version can't publish (tested). Belt-and-
+  suspenders with the runtime `policy_compliance` guardrail.
+- **Migration 0027** — `promotion_gates` (RLS, `UNIQUE(flow_id, suite_id)`,
+  threshold 0..1 default 0.9), `eval_suites.kind`, `version_status` +=
+  {`pending_gate`,`blocked`}. Grants: `promotion_gates` CRUD + `eval_runs`
+  INSERT to `tamtree_engine` (the studio control plane runs under the engine
+  role, unlike the app-role evals API).
+- **API** — `GET …/publish-status` (per-suite gate breakdown), gate CRUD
+  (`GET/PUT/DELETE …/gates`), `StudioFlowOut.publish_status`.
+- **Frontend** — editor publish chip (`Gate running…` / `Gate blocked`) +
+  polling `GateStatusBanner` showing live per-suite scores; Active toggle
+  disabled while gating. The **gate-attach editor UI is deferred to the Evals
+  UI item** (suites/cases/runs) — the API is complete; suites attach via API.
+- **Tests** — 3 engine workflow + 3 gateway (testcontainers, worker role) + 4
+  studio gate API. **Gates:** ruff / format / mypy (**289**) / lint-imports
+  (**5/0**) / **978 pytest, 3 skipped**; FE typecheck / lint / **168 vitest** /
+  build; OpenAPI `/v1` snapshot regen (additive Gate/Promotion/PublishStatus
+  schemas + `publish_status`).
+
+**v1 deviations (non-blocking):** (a) an active-flow republish whose *trigger
+node config* changed relies on the injected runs client for schedule
+re-registration; run execution always resolves `active_version_id` live, so
+only Temporal-Schedule/webhook-route *changes* on an already-active flow could
+lag if that client is absent — the normal DB activation always lands. (b) The
+gate skips suites with zero cases (an empty suite scores 0.0 and would block
+every publish). (c) Mandatory-policy auto-attach only fires when a
+`policy_compliance` suite actually exists — no suite ⇒ no publish block (the
+runtime guardrail still enforces globally). (d) Gate eval runs aren't
+usage-ledgered (same class as P7.1/P7.4). (e) Publishing is Opus-inline this
+session (the coupled models↔protocol↔workflow↔gateway↔dispatch seam), not a
+Fable slice — flagged at the checkpoint.
 
 **2026-07-10 — P7.4 COMPLETE — `EvalRunWorkflow` + simulate mode (WS4)
 (implemented end-to-end by Fable 5).** Offline evals now execute: a suite

@@ -14,8 +14,36 @@ export interface StudioFlow {
   definition: FlowDefinition | null;
   published_version: number;
   is_active: boolean;
+  /** P7.5 promotion gate: `idle` (published/none), `pending_gate` (a publish
+   *  is running its gate), or `blocked` (the last publish failed its gate). */
+  publish_status: 'idle' | 'pending_gate' | 'blocked';
   created_at: string;
   updated_at: string;
+}
+
+/** One suite's contribution to a publish gate (server `GateResultOut`). */
+export interface GateResult {
+  suite_id: string;
+  suite_name: string;
+  threshold: number;
+  score: number | null;
+  run_status: string;
+  passed: boolean | null;
+}
+
+/** Detailed gate status of a flow's latest version (server `PublishStatusOut`). */
+export interface PublishStatus {
+  version: number;
+  status: 'none' | 'pending_gate' | 'published' | 'blocked' | 'archived';
+  eval_score: number | null;
+  gates: GateResult[];
+}
+
+/** A suite attached to a flow as a publish gate (server `PromotionGateOut`). */
+export interface PromotionGate {
+  suite_id: string;
+  suite_name: string;
+  threshold: number;
 }
 
 export interface RunOut {
@@ -77,6 +105,23 @@ export const updateFlow = (id: string, body: { name?: string; definition?: FlowD
 /** P3.1 lifecycle: draft → publish (immutable version) → activate (triggers on). */
 export const publishFlow = (id: string) =>
   api<StudioFlow>(`/api/flows/${id}/publish`, { method: 'POST' });
+
+/** P7.5: the latest version's gate status + per-suite breakdown. The editor
+ *  polls this after a gated publish until `status` leaves `pending_gate`. */
+export const getPublishStatus = (id: string) =>
+  api<PublishStatus>(`/api/flows/${id}/publish-status`);
+
+export const listGates = (id: string) =>
+  api<{ items: PromotionGate[] }>(`/api/flows/${id}/gates`);
+
+export const upsertGate = (id: string, suiteId: string, threshold: number) =>
+  api<PromotionGate>(`/api/flows/${id}/gates/${suiteId}`, {
+    method: 'PUT',
+    body: { threshold },
+  });
+
+export const removeGate = (id: string, suiteId: string) =>
+  api<void>(`/api/flows/${id}/gates/${suiteId}`, { method: 'DELETE' });
 
 export const activateFlow = (id: string) =>
   api<StudioFlow>(`/api/flows/${id}/activate`, { method: 'POST' });

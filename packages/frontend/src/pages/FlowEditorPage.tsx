@@ -11,6 +11,7 @@ import { Link, useParams } from 'react-router';
 
 import { Button } from '../components/ui/button';
 import { FlowCanvas } from '../editor/FlowCanvas';
+import { GateStatusBanner } from '../editor/GateStatusBanner';
 import { PublishControls } from '../editor/PublishControls';
 import { applyRunEvent, newRunProgress, type RunProgress } from '../editor/run';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
@@ -83,6 +84,12 @@ export function FlowEditorPage() {
     },
     [queryClient, id],
   );
+
+  // P7.5: a promotion gate settled server-side — refetch the flow so the
+  // toolbar chip and Active toggle reflect the published/blocked outcome.
+  const onGateSettled = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ['flow', id] });
+  }, [queryClient, id]);
 
   const save = useMutation({
     mutationFn: () => {
@@ -181,6 +188,7 @@ export function FlowEditorPage() {
           isActive={flow!.is_active}
           publishPending={publish.isPending}
           togglePending={toggleActive.isPending}
+          publishStatus={flow!.publish_status}
           onPublish={() => publish.mutate()}
           onToggleActive={(next) => toggleActive.mutate(next)}
         />
@@ -195,6 +203,11 @@ export function FlowEditorPage() {
           ▶ Test run
         </Button>
       </div>
+      <GateStatusBanner
+        flowId={id}
+        publishStatus={flow!.publish_status}
+        onSettled={onGateSettled}
+      />
       <div className="min-h-0 flex-1">
         <FlowCanvas
           flowId={id}

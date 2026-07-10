@@ -1,0 +1,81 @@
+/**
+ * GateStatusBanner — P7.5 promotion-gate feedback under the editor toolbar.
+ *
+ * When the latest version is running its gate (`pending_gate`) it polls
+ * `GET /api/flows/{id}/publish-status` and shows each suite's live score; when
+ * the gate settles it calls `onSettled` so the flow refetches (the toolbar
+ * chip flips to the published version or `blocked`). A `blocked` version keeps
+ * the last result visible so the author can see which suite fell short.
+ */
+
+import { useEffect, useRef } from 'react';
+import { useQuery } from '@tanstack/react-query';
+
+import { getPublishStatus, type GateResult } from '../lib/flows';
+
+export interface GateStatusBannerProps {
+  flowId: string;
+  publishStatus: 'idle' | 'pending_gate' | 'blocked';
+  onSettled: () => void;
+}
+
+function gateLabel(gate: GateResult): { text: string; className: string } {
+  if (gate.passed === true)
+    return { text: `${gate.score?.toFixed(2)} ✓`, className: 'text-good-ink' };
+  if (gate.passed === false)
+    return {
+      text: gate.score === null ? 'no score ✕' : `${gate.score.toFixed(2)} ✕`,
+      className: 'text-critical-ink',
+    };
+  return { text: 'running…', className: 'text-ink-3' };
+}
+
+export function GateStatusBanner({ flowId, publishStatus, onSettled }: GateStatusBannerProps) {
+  const gating = publishStatus === 'pending_gate';
+  const query = useQuery({
+    queryKey: ['publish-status', flowId],
+    queryFn: () => getPublishStatus(flowId),
+    enabled: publishStatus !== 'idle',
+    refetchInterval: gating ? 2000 : false,
+  });
+
+  // When the gate leaves pending_gate, refetch the flow so the toolbar updates.
+  const wasGating = useRef(false);
+  useEffect(() => {
+    if (query.data?.status === 'pending_gate') wasGating.current = true;
+    else if (wasGating.current && query.data) {
+      wasGating.current = false;
+      onSettled();
+    }
+  }, [query.data, onSettled]);
+
+  if (publishStatus === 'idle') return null;
+  const status = query.data;
+
+  const blocked = publishStatus === 'blocked' || status?.status === 'blocked';
+  const headline = gating
+    ? 'Running promotion gate — evaluating this version before it publishes…'
+    : blocked
+      ? 'Publish blocked — this version didn’t meet its eval gate and was not activated.'
+      : 'Promotion gate passed.';
+
+  return (
+    <div
+      className={`flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-hairline px-4 py-2 text-[12.5px] ${
+        blocked ? 'bg-critical-soft text-critical-ink' : 'bg-warning-soft text-warning-ink'
+      }`}
+    >
+      <span className="font-semibold">{headline}</span>
+      {(status?.gates ?? []).map((gate) => {
+        const label = gateLabel(gate);
+        return (
+          <span key={gate.suite_id} className="text-ink-2">
+            {gate.suite_name}{' '}
+            <span className={`font-semibold ${label.className}`}>{label.text}</span>
+            <span className="text-ink-3"> / {gate.threshold.toFixed(2)}</span>
+          </span>
+        );
+      })}
+    </div>
+  );
+}

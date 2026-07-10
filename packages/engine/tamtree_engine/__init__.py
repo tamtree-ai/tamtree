@@ -4,6 +4,7 @@ from tamtree_engine.activities import (
     CrewActivities,
     EvalActivities,
     PipelineActivities,
+    PromotionActivities,
     WorkspaceHeavyLimiter,
 )
 from tamtree_engine.expressions import (
@@ -57,6 +58,10 @@ from tamtree_engine.models import (
     PlanEdge,
     PlanNode,
     PreparePipelineCallInput,
+    PromotionGateItem,
+    PromotionGateResult,
+    PromotionInput,
+    PromotionOutcome,
     PublishedFlow,
     ResumeValue,
     RunInput,
@@ -91,6 +96,7 @@ from tamtree_engine.stores import (
     ModelResolver,
     ObjectStore,
     OutputDeliverer,
+    PromotionGateway,
     RunStore,
     SegmentRunner,
     draft_definition_key,
@@ -104,6 +110,7 @@ from tamtree_engine.workflows import (
     CrewWorkflow,
     EvalRunWorkflow,
     PipelineWorkflow,
+    PromotionWorkflow,
     ScheduleFireWorkflow,
 )
 
@@ -166,6 +173,13 @@ __all__ = [
     "PlanEdge",
     "PlanNode",
     "PreparePipelineCallInput",
+    "PromotionActivities",
+    "PromotionGateItem",
+    "PromotionGateResult",
+    "PromotionGateway",
+    "PromotionInput",
+    "PromotionOutcome",
+    "PromotionWorkflow",
     "PublishedFlow",
     "ResumeValue",
     "RunInput",

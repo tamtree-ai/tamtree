@@ -3218,11 +3218,15 @@ name = "tamtree-guardrails"
 version = "0.1.0.dev0"
 source = { editable = "packages/guardrails" }
 dependencies = [
+    { name = "jsonschema" },
     { name = "tamtree-sdk" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "tamtree-sdk", editable = "packages/sdk" }]
+requires-dist = [
+    { name = "jsonschema", specifier = ">=4.21" },
+    { name = "tamtree-sdk", editable = "packages/sdk" },
+]
 
 [[package]]
 name = "tamtree-nodes"

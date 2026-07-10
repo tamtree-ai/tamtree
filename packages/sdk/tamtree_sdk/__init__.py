@@ -48,6 +48,14 @@ from tamtree_sdk.groups import (
     ENTRY_POINT_GROUPS,
     RESERVED_ENTRY_POINT_GROUPS,
 )
+from tamtree_sdk.guardrails import (
+    GuardrailDecision,
+    GuardrailEventRecord,
+    GuardrailOutcome,
+    GuardrailRule,
+    GuardrailRunner,
+    detector_tier,
+)
 from tamtree_sdk.hooks import (
     AuditEntry,
     AuditSink,
@@ -115,8 +123,13 @@ __all__ = [
     "ExecutionContext",
     "FlowDefinition",
     "GuardrailContext",
+    "GuardrailDecision",
     "GuardrailDetector",
     "GuardrailEvent",
+    "GuardrailEventRecord",
+    "GuardrailOutcome",
+    "GuardrailRule",
+    "GuardrailRunner",
     "HttpOperationSpec",
     "HumanMessageEvent",
     "IdempotencyStore",
@@ -164,6 +177,7 @@ __all__ = [
     "VectorStoreAdapterBase",
     "WorkspaceContext",
     "WorkspaceResolver",
+    "detector_tier",
     "rrf_fuse",
     "run_event_adapter",
     "uuid7",

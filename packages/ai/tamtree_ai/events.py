@@ -21,6 +21,7 @@ from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from tamtree_sdk.events import (
     ActEvent,
     AwaitingHumanEvent,
+    GuardrailEvent,
     ObserveEvent,
     RunEvent,
     ThinkEvent,
@@ -236,6 +237,20 @@ class CrewEventEmitter:
                 kind=kind,  # type: ignore[arg-type]
                 prompt=prompt,
                 payload=payload,
+            )
+        )
+
+    async def on_guardrail(self, *, rule: str, action: str, detail: str | None) -> None:
+        """P7.1 WS4: one guardrail decision from the crew middleware — the
+        §17.4 `guardrail` event (inline badge on the affected step)."""
+        await self._publish(
+            GuardrailEvent(
+                run_id=self._run_id,
+                seq=0,
+                ts=_now(),
+                rule=rule,
+                action=action,
+                detail=detail,
             )
         )
 

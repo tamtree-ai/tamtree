@@ -1259,6 +1259,137 @@
         "title": "FlowUpdate",
         "type": "object"
       },
+      "GuardrailRuleOut": {
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
+          },
+          "detector": {
+            "title": "Detector",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "fail_closed": {
+            "default": false,
+            "title": "Fail Closed",
+            "type": "boolean"
+          },
+          "overridden": {
+            "default": false,
+            "title": "Overridden",
+            "type": "boolean"
+          },
+          "passes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Passes",
+            "type": "array"
+          },
+          "tier": {
+            "title": "Tier",
+            "type": "string"
+          },
+          "tier_override": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tier Override"
+          }
+        },
+        "required": [
+          "detector",
+          "tier",
+          "passes"
+        ],
+        "title": "GuardrailRuleOut",
+        "type": "object"
+      },
+      "GuardrailRulePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GuardrailRuleOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "GuardrailRulePage",
+        "type": "object"
+      },
+      "GuardrailRuleUpsert": {
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "fail_closed": {
+            "default": false,
+            "title": "Fail Closed",
+            "type": "boolean"
+          },
+          "tier_override": {
+            "anyOf": [
+              {
+                "enum": [
+                  "inline",
+                  "async"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tier Override"
+          }
+        },
+        "title": "GuardrailRuleUpsert",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1314,6 +1445,26 @@
           }
         },
         "title": "Item",
+        "type": "object"
+      },
+      "JudgeProfileOut": {
+        "properties": {
+          "profile_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Name"
+          }
+        },
+        "required": [
+          "profile_name"
+        ],
+        "title": "JudgeProfileOut",
         "type": "object"
       },
       "KbCreate": {

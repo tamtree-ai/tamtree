@@ -55,6 +55,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.db import create_engine
     from tamtree_server.events import RedisRunEventStream
     from tamtree_server.flowprovider import PostgresFlowProvider
+    from tamtree_server.guardrail_gateway import PgGuardrailGateway
     from tamtree_server.modelresolver import PostgresModelResolver
     from tamtree_server.objectstore import build_object_store
     from tamtree_server.runstore import PostgresPluginGate, PostgresRunStore
@@ -93,6 +94,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     tool_runtime = build_tool_runtime(
         db_engine=db_engine, registry=registry, crypto=crypto, models=models
     )
+    guardrails = PgGuardrailGateway(db_engine, models=models)
     crew = importlib.import_module("tamtree_ai.worker").build_crew_runner(
         registry=registry,
         flows=flows,
@@ -105,6 +107,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         skills=PostgresSkillResolver(db_engine),
         agents=PostgresAgentResolver(db_engine),
         tool_runtime=tool_runtime,
+        guardrails=guardrails,
     )
     return RuntimeContext(
         registry=registry,
@@ -129,6 +132,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         ingestor=ServerIngestor(
             engine=db_engine, registry=registry, object_store=object_store, models=models
         ),
+        guardrails=guardrails,
     )
 
 

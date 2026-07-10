@@ -20,6 +20,7 @@ if TYPE_CHECKING:
         AgentSource,
         CrewSegmentRunner,
         FlowSource,
+        GuardrailSource,
         ObjectStore,
         ProfileSource,
         SkillStore,
@@ -45,6 +46,7 @@ class LazyCrewSegmentRunner:
         skills: "SkillStore | None" = None,
         agents: "AgentSource | None" = None,
         tool_runtime: "ToolRuntime | None" = None,
+        guardrails: "GuardrailSource | None" = None,
     ) -> None:
         self._registry = registry
         self._flows = flows
@@ -55,6 +57,7 @@ class LazyCrewSegmentRunner:
         self._skills = skills
         self._agents = agents
         self._tool_runtime = tool_runtime
+        self._guardrails = guardrails
         self._runner: CrewSegmentRunner | None = None
         self._lock = asyncio.Lock()
 
@@ -92,9 +95,10 @@ class LazyCrewSegmentRunner:
             skills=self._skills,
             agents=self._agents,
             tool_runtime=self._tool_runtime,
+            guardrails=self._guardrails,
         )
 
-    async def _ensure(self) -> "CrewSegmentRunner":
+    async def _get(self) -> "CrewSegmentRunner":
         async with self._lock:
             if self._runner is None:
                 self._runner = await self._build()
@@ -103,16 +107,18 @@ class LazyCrewSegmentRunner:
     async def run_segment(
         self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
     ) -> dict[str, Any]:
-        runner = await self._ensure()
-        return await runner.run_segment(segment, heartbeat=heartbeat)
+        return await (await self._get()).run_segment(segment, heartbeat=heartbeat)
 
     async def extract_memory(self, payload: dict[str, Any]) -> None:
-        runner = await self._ensure()
-        await runner.extract_memory(payload)
+        """Forward the engine's `SegmentRunner.extract_memory` (P6.4). This
+        forwarding was missing until P7.1 — the real worker wiring raised
+        AttributeError (swallowed by the best-effort activity), so per-end-user
+        memory extraction silently no-oped outside tests."""
+        await (await self._get()).extract_memory(payload)
 
     async def erase_threads(self, workspace_id: str, conversation_ids: list[str]) -> None:
-        runner = await self._ensure()
-        await runner.erase_threads(workspace_id, conversation_ids)
+        """Forward the engine's `SegmentRunner.erase_threads` (P6.8 GDPR erase)."""
+        await (await self._get()).erase_threads(workspace_id, conversation_ids)
 
 
 def build_crew_runner(
@@ -126,6 +132,7 @@ def build_crew_runner(
     skills: "SkillStore | None" = None,
     agents: "AgentSource | None" = None,
     tool_runtime: "ToolRuntime | None" = None,
+    guardrails: "GuardrailSource | None" = None,
 ) -> LazyCrewSegmentRunner:
     """The worker-boot entry point (`tamtree_server.cli` resolves it via
     importlib). `database_url` is a plain psycopg conninfo/DSN — the caller
@@ -140,4 +147,5 @@ def build_crew_runner(
         skills=skills,
         agents=agents,
         tool_runtime=tool_runtime,
+        guardrails=guardrails,
     )

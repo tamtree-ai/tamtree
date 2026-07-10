@@ -43,6 +43,12 @@ from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field
 from tamtree_sdk import FlowDefinition, PluginRegistry
 from tamtree_sdk.extensions import MemoryRecord
+from tamtree_sdk.guardrails import (
+    GuardrailDecision,
+    GuardrailEventRecord,
+    GuardrailRule,
+    GuardrailRunner,
+)
 from tamtree_sdk.tools import ToolLimits, ToolRuntime, ToolSpec
 
 from tamtree_ai.embeddings import embed_texts
@@ -54,6 +60,7 @@ from tamtree_ai.events import (
     set_token_sink,
 )
 from tamtree_ai.fsbackend import ObjectStoreBackend, crew_fs_key
+from tamtree_ai.guardrail_middleware import GuardrailMiddleware
 from tamtree_ai.models import ModelProfile
 from tamtree_ai.prompt import ContextBudgeter, PromptAssemblyInput, assemble_system_prompt
 from tamtree_ai.providers import CascadingChatModel, get_chat_model
@@ -62,6 +69,7 @@ from tamtree_ai.skillmd import parse_skill_markdown
 __all__ = [
     "CrewConfig",
     "CrewSegmentRunner",
+    "GuardrailSource",
     "MemberConfig",
     "crew_config_from_flow",
     "request_human_input",
@@ -209,6 +217,23 @@ class ThreadStore(Protocol):
     def config_for(self, workspace_id: str, conversation_id: str) -> dict[str, Any]: ...
 
     async def erase_conversation(self, workspace_id: str, conversation_id: str) -> None: ...
+
+
+@runtime_checkable
+class GuardrailSource(Protocol):
+    """P7.1 WS4 seam for the crew's inline guardrail tier: the workspace's
+    rule overrides, the judge callable (from `guardrail_model_profile`), and
+    the append-only `guardrail_events` writer. Structurally the same server
+    gateway object the engine's `GuardrailGateway` sees — declared here so
+    the ai package never imports the engine (§20.2 rule 1)."""
+
+    async def rules(
+        self, workspace_id: str, *, agent_version_id: str | None = None
+    ) -> list[GuardrailRule]: ...
+
+    async def judge(self, workspace_id: str) -> Any | None: ...
+
+    async def record_event(self, record: GuardrailEventRecord) -> None: ...
 
 
 # -- crew config -------------------------------------------------------------
@@ -416,6 +441,7 @@ class CrewSegmentRunner:
         events: EventSink | None = None,
         skills: SkillStore | None = None,
         agents: AgentSource | None = None,
+        guardrails: GuardrailSource | None = None,
     ) -> None:
         self._registry = registry
         self._flows = flows
@@ -426,6 +452,7 @@ class CrewSegmentRunner:
         self._events = events
         self._skills = skills
         self._agents = agents
+        self._guardrails = guardrails
         self._model_factory = model_factory or (
             lambda profile: get_chat_model(ModelProfile.model_validate(profile))
         )
@@ -672,6 +699,43 @@ class CrewSegmentRunner:
             )
         return tools
 
+    async def _guardrail_middleware(
+        self, run: _SegmentRun, emitter: CrewEventEmitter
+    ) -> "GuardrailMiddleware | None":
+        """The WS4 inline tier for this segment (P7.1): one middleware
+        instance shared by the lead and every member, so every crew LLM call
+        gets guardrail-in/out (§5.1). None when no source is wired or no
+        detectors are installed — the pre-P7.1 stack, unchanged."""
+        source = self._guardrails
+        if source is None:
+            return None
+        detectors = self._registry.guardrails()
+        if not detectors:
+            return None
+        rules = await source.rules(run.workspace_id)
+        judge = await source.judge(run.workspace_id)
+
+        async def _emit(decision: GuardrailDecision) -> None:
+            await source.record_event(
+                GuardrailEventRecord.from_decision(
+                    decision,
+                    workspace_id=run.workspace_id,
+                    run_id=run.run_id,
+                    step_id="crew",
+                )
+            )
+            await emitter.on_guardrail(
+                rule=decision.detector, action=decision.action, detail=decision.detail
+            )
+
+        return GuardrailMiddleware(
+            runner=GuardrailRunner(detectors, rules),
+            workspace_id=run.workspace_id,
+            run_id=run.run_id,
+            emit=_emit,
+            judge=judge,
+        )
+
     async def _build_graph(
         self,
         config: CrewConfig,
@@ -679,14 +743,23 @@ class CrewSegmentRunner:
         backend: ObjectStoreBackend,
         clock: _TurnClock,
         recall_query: str,
+        emitter: CrewEventEmitter,
     ) -> Any:
         lead_model = await self._model_for(
             run.workspace_id, config.model_profile, config.model_tier
         )
+        guard = await self._guardrail_middleware(run, emitter)
         middleware: list[AgentMiddleware[Any, Any, Any]] = [
             TodoListMiddleware(),
             FilesystemMiddleware(backend=backend),
         ]
+        if guard is not None:
+            # First = outermost (§5.1): the guardrail wrap sees the final
+            # request and the final response of every lead model call.
+            middleware.insert(0, guard)
+        member_middleware: list[AgentMiddleware[Any, Any, Any]] = (
+            [guard] if guard is not None else []
+        )
         subagents: list[SubAgent] = []
         for member in config.members:
             member_model = (
@@ -701,11 +774,19 @@ class CrewSegmentRunner:
                     system_prompt=member.instructions or f"You are {member.name}.",
                     model=member_model,
                     tools=[],
+                    middleware=member_middleware,
                 )
             )
         if config.allow_general_subagents:  # per-crew opt-in (§5.1)
             subagents.append(
-                SubAgent({**GENERAL_PURPOSE_SUBAGENT, "model": lead_model, "tools": []})
+                SubAgent(
+                    {
+                        **GENERAL_PURPOSE_SUBAGENT,
+                        "model": lead_model,
+                        "tools": [],
+                        "middleware": member_middleware,
+                    }
+                )
             )
         if subagents:
             middleware.append(SubAgentMiddleware(backend=backend, subagents=subagents))
@@ -854,7 +935,23 @@ class CrewSegmentRunner:
         backend = ObjectStoreBackend(await self._store.get_json(fs_key) or {})
         clock = _TurnClock(run.start_turns)
         recall_query = await self._current_user_message(seg, run)
-        graph = await self._build_graph(config, run, backend, clock, recall_query)
+        # P4.9: everything in the segment prices at the lead profile's rate —
+        # the primary (first) candidate of the lead's route (P6.6). A cascade
+        # that fails over to a cheaper/pricier profile mid-segment is a flat
+        # approximation in v1, same class as the existing single-rate estimate.
+        lead_route = await self._models.resolve_route(
+            run.workspace_id, tier=config.model_tier, profile_name=config.model_profile
+        )
+        lead_profile = lead_route[0] if lead_route else None
+        rates = None
+        if lead_profile is not None:
+            rates = await self._models.resolve_pricing(
+                str(lead_profile["provider"]), str(lead_profile["model"])
+            )
+        # The emitter exists before the graph: the P7.1 guardrail middleware
+        # publishes its decisions through it.
+        emitter = CrewEventEmitter(run_id=run.run_id, sink=self._events, rates=rates)
+        graph = await self._build_graph(config, run, backend, clock, recall_query, emitter)
         thread_cfg = self._threads.config_for(run.workspace_id, seg.thread_id)
 
         state = await graph.aget_state(thread_cfg)
@@ -888,20 +985,6 @@ class CrewSegmentRunner:
         turns_used = 0
         delegations: list[str] = []
         interrupted = False
-        # P4.9: everything in the segment prices at the lead profile's rate —
-        # the primary (first) candidate of the lead's route (P6.6). A cascade
-        # that fails over to a cheaper/pricier profile mid-segment is a flat
-        # approximation in v1, same class as the existing single-rate estimate.
-        lead_route = await self._models.resolve_route(
-            run.workspace_id, tier=config.model_tier, profile_name=config.model_profile
-        )
-        lead_profile = lead_route[0] if lead_route else None
-        rates = None
-        if lead_profile is not None:
-            rates = await self._models.resolve_pricing(
-                str(lead_profile["provider"]), str(lead_profile["model"])
-            )
-        emitter = CrewEventEmitter(run_id=run.run_id, sink=self._events, rates=rates)
         pending_interrupt: tuple[str, str, dict[str, Any] | None] | None = None
 
         async def _emit_interrupt() -> None:

@@ -176,7 +176,7 @@
 - [x] P6.5 Long-term memory: managed `memory.read`/`memory.write` tools against the `MemoryStore` protocol (§17.8; v1 default: pgvector `agent_memories`, community stores via `tamtree.memory_stores`); `memory_mode=long_term`; `/api/memories` inspect/edit/delete *(shipped: `memory.read`/`memory.write` native tools mirroring `knowledge.search` (registry-resolved store, best-effort embed); `agent_versions.memory_mode` (migration 0019, default `long_term`, 4-value CHECK) threaded AgentSource → `CrewConfig`; P6.4 recall + extraction now gate on `memory_mode ∈ {summary, long_term}` (resolved once in the harness); `/api/memories` list/filter/get/edit/delete (RLS) + Memory UI screen + agent-editor memory-mode control. Deviations in session note.)*
 - [x] P6.6 Routing & cascades: workspace routing rules (task tier → profile list), per-node override, cascade escalation on confidence/judge fail *(backend landed c1f68c4: `routing_rules` (migration 0020, per-tier ordered profile list) + `agent_versions.model_tier`; `run_cascade` coordinator + `CascadingChatModel`; resolver `resolve_route` (pin → tier route → workspace default); crew lead + AI nodes route/fail-over; `/api/routing-rules` CRUD; no-op `ResponseJudge` seam for P7. Frontend this session: `/routing` RoutingPage (per-tier ordered model-profile editor over `/api/routing-rules`) + "Routing" nav item; `lib/routing.ts`; agent editor **model-tier** control + `agent_versions.model_tier` wired through the agents API (read/write/clear). Tiers are a fixed enum `fast|balanced|deep`; v1 escalation = error + schema signals + no-op judge seam. Deviations in session note.)*
 - [x] P6.7 Retriever configuration surface (mode hybrid/dense/keyword, top-k, threshold, metadata filters) + labeled-corpus retrieval-quality test (RRF ≥ dense-only and ≥ FTS-only on recall@k) *(shipped: migration 0021 adds KB `retriever_top_k`/`retriever_min_score`/`retriever_filters`; KB API + `knowledge.search` read them as defaults, each overridable per call (k/mode/threshold/filters, filters **merge** over KB defaults); metadata equality filters implemented in **both** pgvector (jsonb `@>`, incl. the fused hybrid CTEs) and Qdrant (nested-`must` FieldConditions) + shared conformance filter test; threshold is a tool-layer min-score post-filter; retrieval-quality test proves RRF recall@k strictly beats dense-only and keyword-only on a labeled corpus; KnowledgePage gains a Retrieval-settings editor. Deviations in session note.)*
-- [x] P6.8 GDPR erase → §7, §10.3, §11.2 *(shipped: `POST /api/privacy/erase/{end_user_id}` purges the subject across every store. Synchronous API-role fan-out (migration 0022 grants `tamtree_app` DELETE on runs/run_steps/conversations): capture the conversation/run link chain first, then delete runs (cascades `run_steps`), conversations, identity rows, `end_users`, scope=user `agent_memories` (via the registry `MemoryStore.erase`), the runs' object-store payloads (`ObjectStore.delete_prefix` over `ws/{ws}/runs/{run_id}/`), and any named `kb_document_ids` (vectors via the KB adapter, rows by cascade). The worker-only `threads` schema (§10.3) is erased by the tamtree-system `PrivacyEraseWorkflow` → `erase_threads` activity → `CrewSegmentRunner.erase_threads`, dispatched+awaited via `temporal_system`. Deviations in session note.)*
+- [x] P6.8 GDPR erase → §7, §10.3, §11.2 *(shipped: `POST /api/privacy/erase/{end_user_id}` purges the subject across every store. Synchronous API-role fan-out (migration 0023 grants `tamtree_app` DELETE on runs/run_steps/conversations): capture the conversation/run link chain first, then delete runs (cascades `run_steps`), conversations, identity rows, `end_users`, scope=user `agent_memories` (via the registry `MemoryStore.erase`), the runs' object-store payloads (`ObjectStore.delete_prefix` over `ws/{ws}/runs/{run_id}/`), and any named `kb_document_ids` (vectors via the KB adapter, rows by cascade). The worker-only `threads` schema (§10.3) is erased by the tamtree-system `PrivacyEraseWorkflow` → `erase_threads` activity → `CrewSegmentRunner.erase_threads`, dispatched+awaited via `temporal_system`. Deviations in session note.)*
   - Build: `POST /api/privacy/erase` — purge a subject across runs/`run_steps` + object-store payloads, LangGraph thread store, `agent_memories` (via `MemoryStore.erase`), KB chunks, `end_users`, feedback
   - Accept: seed a subject across every store → erase → zero rows/objects remain for the subject; other subjects untouched
 - [ ] P6.9 P6 exit verified
@@ -185,7 +185,7 @@
 
 *Exit: adversarial guardrail suite green; failing eval blocks publish; drift alert fires on score drop.*
 
-- [ ] P7.1 `packages/guardrails` → WS4 detector table (implement **exactly**)
+- [x] P7.1 `packages/guardrails` → WS4 detector table (implement **exactly**) *(built + gates green — see 2026-07-10 session note: full WS4 pack (4 inline + 4 async-judge detectors) as the `tamtree-guardrails` first-party plugin; kernel `GuardrailRunner` in sdk; migration 0022 (`guardrails` overrides + partitioned append-only `guardrail_events` + `agent_guardrails`); wired into `run_agent_step` (in/out + regenerate-once-then-block) and the crew harness as `awrap_model_call` middleware for lead **and** members; async tier = `run_async_guardrails` best-effort activity after agent steps / the crew final answer, resolving P6.2 chunk ids to groundedness context; `/api/guardrails` CRUD + judge-profile setting; deviations in the session note)*
   - Build: pii regex pack, injection heuristics, moderation via `guardrail_model_profile`, schema validation, groundedness (vs P6.2 captured chunks), `policy_compliance` (LLM-judge of output vs workspace policy docs — runs only when policies exist; mandatory ⇒ `block`, advisory ⇒ `allow`+event), size/format; every detector implements `GuardrailDetector` (§17.8) and loads via `tamtree.guardrails` — **the kernel ships zero detectors; the built-in pack registers as a first-party plugin**; actions `allow|redact|block|regenerate|escalate_to_human`; wired into `run_agent_step` directly + the crew harness as model-call-wrapping middleware (§5.1 — every LLM call); `guardrail_events` + `GuardrailEvent` SSE
   - Accept: adversarial suite (injection blocked, PII redacted in+out, ungrounded flagged, schema regenerate-once-then-block, escalation parks the run); local-detector latency ≤ 50 ms test; detector error → fail-open + warning event (and configurable fail-closed)
 - [ ] P7.2 Governance policies (D12) → WS3
@@ -260,12 +260,15 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 **2026-07-10 — P6.8 COMPLETE — GDPR erase (lead: Opus; correctness-critical
 fan-out implemented by Fable, independently reviewed + gated by Opus).** Working
 mode as intended: Opus scoped the architecture, landed the mechanical scaffolding
-(migration 0022 grants, `ObjectStore.delete_prefix`, the `SegmentRunner.erase_threads`
+(migration 0023 grants, `ObjectStore.delete_prefix`, the `SegmentRunner.erase_threads`
 seam), and confirmed the subject-key decision **with the user** (subject =
 `end_user_id`; KB via optional `kb_document_ids` since KB chunks have no
 per-subject linkage); Fable implemented the fan-out + thread workflow + tests;
 Opus reviewed the diff independently, ran every gate, regenerated the OpenAPI
-snapshot, and committed. Delivered:
+snapshot, and committed. **Merged with the concurrently-landed P7.1 (guardrails)
+after both diverged from `47fc9e3`** — my migration renumbered `0022 → 0023`
+(P7.1 took `0022` for guardrails), and gates re-run green over the merge.
+Delivered:
 - **`POST /api/privacy/erase/{end_user_id}`** (`privacy_api.py`) — verifies the
   subject (RLS ⇒ cross-workspace is 404), **captures the conversation/run link
   chain before any delete** (the FKs are `ON DELETE SET NULL`, so deleting
@@ -277,7 +280,7 @@ snapshot, and committed. Delivered:
   counts + `thread_erase_dispatched`.
 - **Role split (the crux):** no single DB role can do the whole fan-out —
   `tamtree_app` owns end_users/identities/memories/kb but **not** runs/steps/
-  conversations (worker roles do, §10.1). Migration **0022** grants `tamtree_app`
+  conversations (worker roles do, §10.1). Migration **0023** grants `tamtree_app`
   DELETE on runs/run_steps/conversations (a control-plane purge, not a run
   write). The **`threads` schema is worker-only (§10.3, normative)** — the API
   role cannot touch it — so thread erase runs on the ai-worker via the
@@ -285,14 +288,16 @@ snapshot, and committed. Delivered:
   `SegmentRunner.erase_threads` → `CrewSegmentRunner.erase_threads` (iterates
   `TenantCheckpointer.erase_conversation`), dispatched+awaited through
   `temporal_system` (mirrors `knowledge_api._trigger_ingest`).
-- **Incidental latent-bug fix (worker.py):** `LazyCrewSegmentRunner` (which is
-  what `ctx.crew` actually is) only forwarded `run_segment` — so the P6.4/P6.5
-  `extract_user_memory` activity's `self._runner().extract_memory(...)` would
-  `AttributeError` on the **real worker** (mypy misses it because `ctx.crew` is
-  wired via dynamic `importlib`; tests exercise `CrewSegmentRunner` directly).
-  Post-conversation memory extraction has therefore been **silently no-op'ing in
-  production since P6.4**. Fixed here by adding `extract_memory` + `erase_threads`
-  forwarders to the lazy wrapper. Flagged for a dedicated follow-up test.
+- **Latent-bug note (worker.py) — found independently by both sessions:**
+  `LazyCrewSegmentRunner` (what `ctx.crew` actually is) only forwarded
+  `run_segment`, so `extract_memory`/`erase_threads` would `AttributeError` on
+  the **real worker** (mypy misses it because `ctx.crew` is wired via dynamic
+  `importlib`; tests exercise `CrewSegmentRunner` directly) — meaning P6.4/P6.5
+  post-conversation memory extraction had been **silently no-op'ing in production
+  since P6.4**. **P7.1 added the `extract_memory` forwarder** (its own drive-by
+  fix, landed first); this task adds the **`erase_threads` forwarder** alongside
+  it. Both are now present. Worth a dedicated follow-up test that exercises the
+  lazy wrapper (not just `CrewSegmentRunner`).
 - **Tests:** `test_privacy_erase.py` (3) — seeds **two** subjects across every
   store (end_users/identities/conversation/run/run_step/agent_memory/kb_document/
   kb_chunk + object-store json&bytes), erases one, asserts **all counts zero for
@@ -311,10 +316,87 @@ snapshot, and committed. Delivered:
   likely) but a completeness gap — a v1.1 hardening would erase side stores
   before the identity row. (d) KB erasure is **caller-driven** via
   `kb_document_ids` (no automatic subject→chunk linkage in the schema).
-- **Gates (lead, independent):** ruff / format (258 files) / mypy (**255 files**) /
-  lint-imports (**5 kept, 0 broken**) / **867 pytest passed, 3 skipped**. OpenAPI
-  `/v1` snapshot regen (additive: `PrivacyErase*` schemas + `/api/privacy` path,
-  +56 lines). No frontend this task (backend-only per the P6.8 build line).
+- **Gates (lead, independent).** P6.8 standalone before the merge: mypy 255 /
+  867 pytest. **Post-merge with P7.1 (the committed state):** ruff / format
+  (271 files) / mypy (**268 files**) / lint-imports (**5 kept, 0 broken**) /
+  **910 pytest passed, 3 skipped**. OpenAPI `/v1` snapshot regenerated over the
+  merged app (both `PrivacyErase*` and `Guardrail*` schemas). Merge fix: P7.1's
+  `MemoryThreads` test fake gained `erase_conversation` for the extended
+  `ThreadStore` protocol. No frontend this task (backend-only per the build line).
+
+**2026-07-10 (later) — P7.1 COMPLETE — two-tier guardrails (WS4) (implemented
+by Fable 5).** Delivered:
+- **Kernel runner** — `tamtree_sdk/guardrails.py`: `GuardrailRunner` fans one
+  text through registry detectors per tier/direction, folds verdicts
+  (redactions chain; first terminal action stops); `GuardrailRule` overrides
+  (enabled/action/fail_closed/tier_override/config), `GuardrailDecision`,
+  shared `GuardrailEventRecord`. Detector errors/timeouts fail **open**
+  (warning decision) or **closed** per rule. Kernel knows zero detector names.
+- **Built-in pack** (`tamtree-guardrails` first-party plugin, entry point
+  `tamtree.guardrails`): inline `pii` (regex pack incl. Luhn cards +
+  entropy-gated secrets, redacts in+out), `injection` heuristics (strong ⇒
+  block 0.9, weak ⇒ allow+event 0.4, base64-blob smuggling), `schema`
+  (JSON-schema from rule/call config ⇒ regenerate), `size_format`; async
+  judges `moderation`, `groundedness` (skips without chunks), `injection_llm`,
+  `policy_compliance` (mandatory ⇒ block, advisory ⇒ allow+event; skips
+  without policies). Judges call `ctx.judge` (built from workspace setting
+  `workspaces.settings->>'guardrail_model_profile'`).
+- **Migration 0022** — `guardrails` (per-workspace override rows; detectors
+  are ON by default), partitioned append-only `guardrail_events` (INSERT for
+  worker roles only), `agent_guardrails` (deferred from 0014; merged per
+  detector over workspace rows by the gateway), + `GRANT SELECT ON workspaces`
+  to worker roles (judge-profile read).
+- **Engine wiring** — `run_agent_step` builds a `StepGuard`: in-pass over
+  loaded input items (per-item serialized JSON; redaction re-parses, block ⇒
+  `guardrail_blocked` ApplicationError through the normal failed-step path),
+  out-pass with regenerate-once-then-block re-invoking `impl.execute`; every
+  decision → `guardrail_events` + `GuardrailEvent` SSE. Async tier =
+  `GuardrailActivities.run_async_guardrails` (§6.5 catalog), fired best-effort
+  by `PipelineWorkflow` after each succeeded agent step (output_ref) and by
+  `CrewWorkflow` on the final answer; it collects `chunk_ids` from the output
+  doc (P6.2 capture) → `gateway.chunk_texts` → groundedness context, and
+  `policy_docs` → policy_compliance context.
+- **Crew middleware** — `GuardrailMiddleware.awrap_model_call` (outermost;
+  also attached to every member SubAgent): in-pass on messages since the last
+  assistant turn (block short-circuits with a refusal AIMessage — the model
+  never sees the input; redact rewrites), out-pass on the reply (redact /
+  regenerate-once-then-block / block ⇒ refusal / **escalate_to_human ⇒
+  `interrupt()` parks the run as awaiting_human**, resume releases).
+  `CrewSegmentRunner(guardrails=…)` + emitter `on_guardrail`.
+- **Server** — `PgGuardrailGateway` (rules merge, judge via lazy LiteLLM
+  router, event insert, chunk/policy loaders) wired into worker boot +
+  `RuntimeContext.guardrails`; `/api/guardrails` (effective list incl.
+  defaults, upsert/delete override, `judge-profile` GET/PUT).
+- **Tests** (44 new): sdk runner semantics (12), pack adversarial suite incl.
+  the ≤ 50 ms local-detector latency accept (21), engine step + async tier via
+  real workflows (7 — block/redact-in+out/regenerate×2/fail-open/fail-closed/
+  ungrounded-flagged), crew middleware via real harness segments (4 — incl.
+  escalation parks + resume releases). OpenAPI snapshot regenerated.
+
+Deviations (spec-silent shapes): detector `tier`/`priority` as optional
+ClassVars (WS4 tier table in code; default inline/100) · rules are overrides,
+not enrollment (default-on) · `flag`/`retract_and_regenerate` exist only as
+rule-side applied actions (frozen §17.8 `DetectorVerdict` untouched); v1
+records retract-and-regenerate decisions without chat-surface retraction
+(§14.1) · async `injection_llm` is a separate registry name (registry names
+are unique; the WS4 `injection` row spans both halves) · `size/format`
+registers as `size_format` · pipeline inline `escalate_to_human` halts like
+block (no parked-turn seam in single-shot steps; crew path parks) · crew
+guardrail events carry `step_id="crew"` · interrupt-resume re-executes the
+wrapped model call (langgraph replay; documented in the middleware docstring)
+· `tamtree_batch` role still pending the service split — async-tier INSERT
+grants go to the existing worker roles · **drive-by fix**:
+`LazyCrewSegmentRunner` was missing the `extract_memory` forwarding, so P6.4
+memory extraction silently no-oped in real worker wiring (AttributeError
+swallowed by the best-effort activity) — added.
+Loose ends: `/api/guardrails` + `PgGuardrailGateway` have no dedicated DB/API
+test file yet (runtime paths are covered by the 44 tests; add a
+testcontainers suite alongside the P7.2 Guardrails UI) · async in-pass
+(`injection_llm` over user input) is wired only via inline `tier_override`
+until a caller passes input text to `run_async_guardrails`.
+Next action: **P7.2** — governance policies (enforcement, auto-attach, RBAC,
+Policies/Guardrails UI; the policy→guardrail seam is ready — `policy_docs` +
+`policy_compliance` already run when policies exist).
 
 **2026-07-10 — P6.7 COMPLETE — retriever config surface + retrieval-quality
 gate (lead: Opus; Fable end-review).** Opus implemented; Fable reviewed the diff

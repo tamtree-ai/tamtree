@@ -11,7 +11,7 @@ an S3-compatible store lands with WS8.
 import json
 import re
 import shutil
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -21,6 +21,7 @@ from tamtree_engine.lifecycle import RunLifecycleStatus
 
 if TYPE_CHECKING:
     from tamtree_sdk.events import RunEvent, TokenEvent
+    from tamtree_sdk.guardrails import GuardrailEventRecord, GuardrailRule
 
     from tamtree_engine.models import (
         IngestPlan,
@@ -35,6 +36,7 @@ __all__ = [
     "EventPublisher",
     "FileObjectStore",
     "FlowProvider",
+    "GuardrailGateway",
     "InMemoryObjectStore",
     "Ingestor",
     "KbStore",
@@ -281,6 +283,35 @@ class Ingestor(Protocol):
     lookups), so the engine never imports the AI/nodes stacks (§20.2)."""
 
     async def ingest(self, plan: "IngestPlan") -> "IngestResult": ...
+
+
+@runtime_checkable
+class GuardrailGateway(Protocol):
+    """P7.1 WS4 seams for both guardrail tiers: the workspace's rule
+    overrides, the judge callable for LLM detectors (built from
+    `guardrail_model_profile`; None when unset), the append-only
+    `guardrail_events` writer, and the two async-tier context loaders
+    (chunk texts for groundedness, policy docs for policy_compliance).
+    Implemented in the server; detectors themselves come from the plugin
+    registry — this seam is config + persistence only."""
+
+    async def rules(
+        self, workspace_id: str, *, agent_version_id: str | None = None
+    ) -> list["GuardrailRule"]: ...
+
+    async def judge(self, workspace_id: str) -> Callable[[str, str], Awaitable[str]] | None:
+        """An async `(system_prompt, user_prompt) -> completion_text` bound
+        to the workspace's guardrail model profile, or None when unset."""
+        ...
+
+    async def record_event(self, record: "GuardrailEventRecord") -> None: ...
+
+    async def chunk_texts(self, workspace_id: str, chunk_ids: list[str]) -> list[str]: ...
+
+    async def policy_docs(self, workspace_id: str) -> list[dict[str, Any]]:
+        """Workspace policy documents as {"name", "content", "enforcement"}
+        dicts (empty when the workspace has none — policy_compliance skips)."""
+        ...
 
 
 @runtime_checkable

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 __all__ = [
     "MAX_NESTING_DEPTH",
+    "AsyncGuardrailInput",
     "CollectPipelineCallInput",
     "CrewRunInput",
     "CrewSegmentInput",
@@ -236,6 +237,19 @@ class RunOutput(BaseModel):
 class NodeStepInput(BaseModel):
     run: RunInput
     node_id: str
+
+
+class AsyncGuardrailInput(BaseModel):
+    """§6.5 `run_async_guardrails` payload (WS4 async tier, P7.1): the
+    response to judge arrives as either the crew's final answer (`text`) or
+    an agent step's `output_ref` (refs-not-payloads); `chunk_ids` seeds the
+    groundedness context on top of any ids found in the output document."""
+
+    run: RunInput
+    step_id: str | None = None
+    output_ref: str | None = None
+    text: str | None = None
+    chunk_ids: list[str] = Field(default_factory=list)
 
 
 class PersistErrorOutputInput(BaseModel):

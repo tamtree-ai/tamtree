@@ -25,6 +25,7 @@ from tamtree_engine.stores import (
     PromotionGateway,
     RunStore,
     SegmentRunner,
+    SkillScanGateway,
 )
 
 NAMESPACE_RUNS = "tamtree-runs"
@@ -69,3 +70,4 @@ class RuntimeContext:
     guardrails: GuardrailGateway | None = None  # WS4 rules/judge/event log (P7.1)
     evals: EvalGateway | None = None  # WS4 eval plan/case-run/score seam (P7.4)
     promotions: PromotionGateway | None = None  # WS4 promotion-gate finalize seam (P7.5)
+    skill_scans: SkillScanGateway | None = None  # WS3 async skill-scan seam (P7.8, D6)

@@ -196,8 +196,8 @@
 - [x] P7.5 Promotion gates: `POST /api/flows/{id}/publish` blocked unless every gate-attached suite ≥ threshold (default 0.9); score stored on `flow_versions.eval_score`; UI shows gate result; **workspaces with mandatory policies get a policy-compliance suite auto-attached to every gate** — a violating flow version cannot publish (test) *(built + gates green — see 2026-07-10 session note: async-promotion model confirmed with the user; the existing studio `POST /api/flows/{id}/publish` now inserts the candidate `flow_versions` row **un-activated** (`pending_gate`) and dispatches the tamtree-system `PromotionWorkflow`, which runs one `EvalRunWorkflow` per gate-attached suite (P7.4, simulate mode) and — via the server-implemented `PromotionGateway` finalize seam — activates the version only when every suite ≥ threshold, else `blocked`; `FlowProvider.load`'s by-version resolution lets the gate eval the candidate before activation; migration 0027 `promotion_gates` + `eval_suites.kind` + `version_status` {pending_gate,blocked}; `GET …/publish-status` + gate CRUD; mandatory-policy `policy_compliance` auto-attach; editor gate chip + polling `GateStatusBanner`. Deviations in the session note.)*
 - [x] P7.6 Online quality: `POST /v1/runs/{id}/feedback` → `feedback` + auto-seeded `eval_cases(source=feedback)`; `OnlineEvalWorkflow` (Schedule) samples N % of prod runs → `online_eval_samples` → `quality_rollups`; drift alert on 7-day rolling drop *(built + gates green — see 2026-07-10 session note: `POST /v1/runs/{id}/feedback` records rating 1–5 + comment, negative (≤ 2) auto-seeds a deduped `eval_cases(source='feedback')` into a lazily created "User feedback" suite; `OnlineEvalWorkflow` on an hourly tamtree-system Temporal Schedule (ensured idempotently at API boot) samples N % of completed prod runs per the `online_eval_sample_pct` workspace setting, judges each 0..1 via the workspace eval-judge profile (fail-soft error rows — observability never blocks), recomputes `quality_rollups` per (flow, version, day), and edge-triggers a drift alert (`quality_rollups.drift_alert` + `audit_log` `online_eval.drift_alert`) when the 7-day rolling score drops > `online_eval_drift_delta` below `flow_versions.eval_score`; migration 0028 (`feedback`, month-partitioned `online_eval_samples`, `quality_rollups`); `GET/PUT /api/eval-suites/online-config`, `GET /api/feedback`; GDPR erase now covers feedback (P6.8 follow-up closed). Deviations in the session note.)*
 - [x] P7.7 Trace-to-fix: from any run step — "add as eval case" + "propose instruction edit" → `change_proposals`, applied only via publish+gate *(built + gates green — see 2026-07-11 session note: per-step case seeding (`SeedFromRun.node_id` — the step's recorded output becomes the judge reference), migration 0029 `change_proposals` (draft-value snapshot, run provenance ON DELETE SET NULL, engine-role grants per the 0027 studio precedent), `/api/change-proposals` create/list/get/apply/dismiss — **apply rewrites `flows.draft_definition` only, never a `flow_versions` row**, so the fix reaches production exclusively through publish + promotion gate (P7.5); stale-draft 409 + force; agent-managed crew-lead instructions are captured with `agent_id` but never machine-applied (agent edits activate immediately and would bypass the gate — 409 points at the agent page); run-detail step actions ("Add to eval suite" / "Suggest a fix", member prefill parsed from `delegate:{turn}:{member}` step ids) + `/proposals` "Suggested fixes" page with before/after diff and apply/dismiss. Deviations in the session note.)*
-- [ ] P7.8 `SkillScanWorkflow` (upgrades P4.8 interim scan): async scan in tamtree-system (secret/entropy + injection heuristics reusing P7.1 detectors + size), re-scan on edit **and** on policy change, quarantine flip detaches from agents + audit event
-- [ ] P7.9 P7 exit verified
+- [x] P7.8 `SkillScanWorkflow` (upgrades P4.8 interim scan): async scan in tamtree-system (secret/entropy + injection heuristics reusing P7.1 detectors + size), re-scan on edit **and** on policy change, quarantine flip detaches from agents + audit event *(built + gates green — see 2026-07-11 session note: `SkillScanWorkflow` + `SkillScanActivities` (tamtree-system) behind the server-implemented `SkillScanGateway` seam (`PgSkillScanGateway` — §20.2: the engine imports neither the scan code nor the detectors); scan = the P4.8 `scan_skill_markdown` secret/entropy + 64 KB size checks reused verbatim **plus** the P7.1 `injection` detector resolved via the plugin registry (only a terminal `block` verdict quarantines); verdict + `agent_skills` detach + one `skill.quarantined` `audit_log` row commit in **one RLS transaction** on the pending/clean → quarantined flip; scan error leaves the version `pending` (still non-attachable, D6) and can never relax `quarantined`; dispatch best-effort on skill create/edit and policy create/update/delete (non-quarantined versions re-scanned); migration 0030 grant-only (worker UPDATE `skill_versions`, DELETE `agent_skills`). Deviations in the session note.)*
+- [x] P7.9 P7 exit verified *(2026-07-11 — all three exit criteria run explicitly green on `main`: **adversarial guardrail suite** (`packages/guardrails` detector suite + engine `test_guardrail_step.py` — injection blocked, PII redacted in+out, schema regenerate-once-then-block, escalation parks); **failing eval blocks publish** (`test_promotion_workflow.py` + `test_promotion_gateway.py` — below-threshold and failed eval runs leave the candidate `blocked`, fail-closed); **drift alert fires on score drop** (`test_online_eval_gateway.py::test_rollup_flags_drift_once_and_audits`). Full gate suite: ruff / format / mypy (**303**) / lint-imports (**5/0**) / **1015 pytest passed, 3 skipped**. **P7 (Trust layer) is closed.**)*
 
 ## P8 — Widgets (WS6)
 
@@ -256,6 +256,53 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-11 — P7.8 + P7.9 COMPLETE — SkillScanWorkflow + P7 exit (WS3/WS4,
+D6). P7 (Trust layer) is CLOSED.** Working mode: Opus 4.8 implemented P7.8
+end-to-end to the lead's spec (engine slice, then the server slice adapted to
+the parallel-session P7.7/Evals-UI commits); Fable 5 led, reviewed the diff
+independently, re-ran every gate, ran the exit verification, and committed.
+
+- **`SkillScanWorkflow` (tamtree-system)** mirrors `KbIngestWorkflow`: one
+  bounded `run_skill_scan` activity behind the new `SkillScanGateway` seam;
+  the error path calls `mark_scan_failed` and re-raises. The engine holds
+  only the Temporal envelope (§20.2 — no scan code, no detector imports).
+- **`PgSkillScanGateway`**: reuses the P4.8 `scan_skill_markdown`
+  (secret/entropy + 64 KB size) verbatim and folds in the P7.1 `injection`
+  guardrail detector resolved through the plugin registry; only a terminal
+  `block` verdict quarantines (weak allow+detail signals are benign-prose
+  noise). Verdict persist + `agent_skills` detach + one `skill.quarantined`
+  `audit_log` row (actor_role `system`, metadata: detached count, finding
+  rules, previous status) in **one RLS transaction**; the flip fires only on
+  pending/clean → quarantined, so a re-scan of an already-quarantined
+  version never re-detaches or re-audits. **Fail-closed (D6):** a scan error
+  leaves the version `pending` (non-attachable per `attach_checks`) and is
+  guarded to never downgrade `quarantined`.
+- **Re-scan triggers:** skill create + edit dispatch best-effort
+  (`knowledge_api` pattern; the inline interim scan still gives the
+  immediate verdict); any policy create/update/delete re-scans every
+  non-quarantined skill version in the workspace (a policy change can change
+  what a scan should reject).
+- **Migration 0030** (grant-only, 0023 style): worker roles gain UPDATE on
+  `skill_versions` + DELETE on `agent_skills` (0009/0014 gave SELECT only);
+  `audit_log` INSERT was already granted (0024).
+- **Tests (+12):** 2 engine workflow (fake gateway; failure path marks
+  failed + re-raises) + 8 gateway testcontainers under the worker role
+  (clean persist, quarantine flip detach + exactly one audit row,
+  injection-body quarantine, idempotent re-run, mark_failed leaves pending /
+  keeps quarantined, missing version skipped, RLS fence) + 2 dispatch (skill
+  create/edit + policy change, fake system client).
+- **Deviations:** size cap — the spec's 256 KB finding is subsumed by
+  `scan_skill_markdown`'s stricter existing 64 KB cap (reused, not
+  duplicated); task queue `TQ_DEFAULT` (markdown scan is fast/bounded);
+  `mark_failed`'s never-relax-quarantine guard is slightly beyond spec.
+- **P7.9 exit verification** (all explicitly re-run green, see the P7.9
+  tick): adversarial guardrail suite / failing-eval-blocks-publish /
+  drift-alert-fires, plus the full gate suite — ruff / format / mypy
+  (**303**) / lint-imports (**5/0**) / **1015 pytest, 3 skipped**; OpenAPI
+  `/v1` snapshot unchanged (no new routes). No JS touched. **The whole P7
+  phase (Trust layer) is closed.**
+
 
 **2026-07-11 — Evals UI COMPLETE (WS4/WS5; the handover item scheduled "with
 or after P7.7").** The `/evals` and `/feedback` placeholders are now real

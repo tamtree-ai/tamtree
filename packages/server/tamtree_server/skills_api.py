@@ -115,6 +115,24 @@ def _parse_and_scan(content_md: str) -> tuple[Any, ScanResult]:
     return parsed, scan
 
 
+async def _dispatch_skill_scan(deps: V1Deps, workspace_id: str, skill_version_id: str) -> None:
+    """Fire `SkillScanWorkflow` on tamtree-system (P7.8). The inline scan on
+    create/edit sets an interim verdict; this upgrades it asynchronously with
+    the injection heuristic and can flip the version to quarantined. Best-effort:
+    a dev/test boot without the system client leaves the interim verdict."""
+    if deps.temporal_system is None:
+        return
+    from tamtree_engine import TQ_DEFAULT, SkillScanInput
+    from tamtree_engine.workflows import SkillScanWorkflow
+
+    await deps.temporal_system.start_workflow(
+        SkillScanWorkflow.run,
+        SkillScanInput(workspace_id=workspace_id, skill_version_id=skill_version_id),
+        id=f"skill-scan-{skill_version_id}-{uuid7()}",
+        task_queue=TQ_DEFAULT,
+    )
+
+
 @skills_router.get("")
 async def list_skills(ctx: WorkspaceDep, deps: DepsDep) -> SkillPage:
     async with _tx(deps, ctx.workspace_id) as conn:
@@ -188,6 +206,7 @@ async def create_skill(body: SkillCreate, ctx: WorkspaceDep, deps: DepsDep) -> S
         ).first()
     if row is None:
         raise ApiError(500, "internal", "skill create failed")
+    await _dispatch_skill_scan(deps, ctx.workspace_id, version_id)
     return _skill_out(row)
 
 
@@ -258,6 +277,7 @@ async def update_skill(
         ).first()
     if row is None:
         raise ApiError(404, "not_found", f"skill {skill_id} not found")
+    await _dispatch_skill_scan(deps, ctx.workspace_id, version_id)
     return _skill_out(row)
 
 

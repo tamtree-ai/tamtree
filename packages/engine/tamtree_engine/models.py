@@ -53,6 +53,9 @@ __all__ = [
     "ScheduleFireInput",
     "SegmentKind",
     "SegmentResult",
+    "SkillScanFail",
+    "SkillScanInput",
+    "SkillScanResult",
     "StepRecord",
     "StepResult",
     "TriggeredRun",
@@ -507,6 +510,41 @@ class KbIngestComplete(BaseModel):
 class KbIngestFail(BaseModel):
     workspace_id: str
     document_id: str
+    error: str
+
+
+# -- P7.8 skill scan (tamtree-system) ------------------------------------------
+
+
+class SkillScanInput(BaseModel):
+    """`SkillScanWorkflow` argument: which skill version to (re)scan. Shares no
+    run_id with the run engine — scanning is system-namespace housekeeping (D6),
+    dispatched on skill create/edit and on a workspace policy change (P7.8)."""
+
+    workspace_id: str
+    skill_version_id: str
+
+
+class SkillScanResult(BaseModel):
+    """Outcome of one async skill scan: the recorded verdict plus, on a
+    clean/pending → quarantined flip, how many agent attachments were detached.
+    `skipped` when the version no longer exists (deleted before the scan ran)."""
+
+    skill_version_id: str
+    status: Literal["pending", "clean", "quarantined"] = "pending"
+    quarantined: bool = False  # true only on the flip *into* quarantine
+    detached: int = 0
+    findings: int = 0
+    skipped: bool = False
+
+
+class SkillScanFail(BaseModel):
+    """`mark_scan_failed` input (the workflow's error path): a scan that could
+    not complete leaves the version `pending` — fail-closed (D6), an unscannable
+    version stays non-attachable per the attach checks, never silently clean."""
+
+    workspace_id: str
+    skill_version_id: str
     error: str
 
 

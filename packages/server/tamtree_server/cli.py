@@ -110,6 +110,9 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         return await _temporal_connect(settings.temporal_address, NAMESPACE_RUNS)
 
     promotions = PgPromotionGateway(db_engine, runs_client_factory=_promotion_runs_client)
+    from tamtree_server.skillscan_gateway import PgSkillScanGateway
+
+    skill_scans = PgSkillScanGateway(db_engine, registry=registry)
     crew = importlib.import_module("tamtree_ai.worker").build_crew_runner(
         registry=registry,
         flows=flows,
@@ -150,6 +153,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         guardrails=guardrails,
         evals=evals,
         promotions=promotions,
+        skill_scans=skill_scans,
     )
 
 

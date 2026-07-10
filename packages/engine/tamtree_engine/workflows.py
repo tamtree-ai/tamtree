@@ -32,6 +32,7 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_engine.activities.knowledge import KbIngestActivities
     from tamtree_engine.activities.pipeline import PipelineActivities
     from tamtree_engine.activities.promotions import PromotionActivities
+    from tamtree_engine.activities.skillscan import SkillScanActivities
     from tamtree_engine.models import (
         MAX_NESTING_DEPTH,
         AsyncGuardrailInput,
@@ -73,6 +74,9 @@ with workflow.unsafe.imports_passed_through():
         RunStatus,
         ScheduleFireInput,
         SegmentResult,
+        SkillScanFail,
+        SkillScanInput,
+        SkillScanResult,
         StepResult,
         WorkflowPlan,
     )
@@ -86,6 +90,7 @@ __all__ = [
     "PrivacyEraseWorkflow",
     "PromotionWorkflow",
     "ScheduleFireWorkflow",
+    "SkillScanWorkflow",
 ]
 
 _INGEST_RETRY = RetryPolicy(
@@ -890,3 +895,40 @@ class OnlineEvalWorkflow:
                 continue
             result.drift_alerts += len(rollup.drift_alerts)
         return result
+
+
+@workflow.defn
+class SkillScanWorkflow:
+    """P7.8 async skill scan (tamtree-system, WS3/D6). Upgrades the P4.8 interim
+    synchronous scan: load the SKILL.md version, run the secret/entropy +
+    injection heuristics + size scan behind the `SkillScanGateway` seam, persist
+    the verdict, and — on a clean/pending → quarantined flip — detach the version
+    from every agent and write an audit row. Dispatched best-effort on skill
+    create/edit and on a workspace policy change; it shares no run row with the
+    run engine (system housekeeping, not a user run).
+
+    One bounded activity does the work (scanning markdown is fast). Fail-closed
+    (D6): if the scan cannot complete after retries, the version is left
+    `pending` — still non-attachable per the attach checks — never `clean`."""
+
+    @workflow.run
+    async def run(self, inp: SkillScanInput) -> SkillScanResult:
+        try:
+            return await workflow.execute_activity_method(
+                SkillScanActivities.run_skill_scan,
+                inp,
+                start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                retry_policy=_HOUSEKEEPING_RETRY,
+            )
+        except ActivityError as error:
+            await workflow.execute_activity_method(
+                SkillScanActivities.mark_scan_failed,
+                SkillScanFail(
+                    workspace_id=inp.workspace_id,
+                    skill_version_id=inp.skill_version_id,
+                    error=_error_message(error),
+                ),
+                start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                retry_policy=_HOUSEKEEPING_RETRY,
+            )
+            raise

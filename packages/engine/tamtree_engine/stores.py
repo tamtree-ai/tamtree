@@ -35,6 +35,7 @@ if TYPE_CHECKING:
         PromotionGateItem,
         PromotionOutcome,
         PublishedFlow,
+        SkillScanResult,
         StepRecord,
         TriggeredRun,
         UsageTotals,
@@ -55,6 +56,7 @@ __all__ = [
     "PluginGate",
     "RunStore",
     "SegmentRunner",
+    "SkillScanGateway",
     "draft_definition_key",
     "nested_trigger_input_key",
     "run_options_key",
@@ -443,6 +445,31 @@ class PromotionGateway(Protocol):
         candidate_version: int,
         gates: "list[PromotionGateItem]",
     ) -> "PromotionOutcome": ...
+
+
+@runtime_checkable
+class SkillScanGateway(Protocol):
+    """P7.8 WS3/D6 seam for `SkillScanWorkflow`. Implemented in the server: load
+    the SKILL.md version, run the secret/entropy + size scan (reusing the P4.8
+    interim scan) plus the P7.1 `injection` guardrail heuristic over the body,
+    persist the verdict, and — on a clean/pending → quarantined flip — detach the
+    version from every agent (`agent_skills`) and write one `audit_log` row, all
+    in one RLS transaction. §20.2 rule 4 keeps the scan code and the guardrail
+    detectors out of the engine, exactly like `EvalGateway`/`Ingestor`.
+
+    Fail-closed: `mark_failed` (the workflow's error path) leaves the version
+    `pending`, never `clean` — an unscannable version must never be attachable."""
+
+    async def scan(self, workspace_id: str, skill_version_id: str) -> "SkillScanResult":
+        """Scan the version, persist the verdict, and detach + audit on a flip
+        into quarantine. Returns the recorded outcome (a no-op `skipped` result
+        when the version was deleted before the scan ran)."""
+        ...
+
+    async def mark_failed(self, workspace_id: str, skill_version_id: str, *, error: str) -> None:
+        """Fail-closed write: set the version `pending` (still non-attachable)
+        so a scan that could not complete never leaves it `clean`."""
+        ...
 
 
 @runtime_checkable

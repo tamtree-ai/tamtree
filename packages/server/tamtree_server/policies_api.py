@@ -42,6 +42,32 @@ async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]
         yield conn
 
 
+async def _rescan_workspace_skills(deps: V1Deps, workspace_id: str) -> None:
+    """P7.8: a policy change re-scans every non-quarantined skill version in the
+    workspace (a policy edit can change what a scan should reject). Best-effort —
+    a boot without the tamtree-system client is a no-op; an already-quarantined
+    version stays quarantined and is skipped."""
+    if deps.temporal_system is None:
+        return
+    from tamtree_engine import TQ_DEFAULT, SkillScanInput
+    from tamtree_engine.workflows import SkillScanWorkflow
+
+    async with _tx(deps, workspace_id) as conn:
+        rows = (
+            await conn.execute(
+                text("SELECT id FROM skill_versions WHERE scan_status <> 'quarantined'")
+            )
+        ).all()
+    for row in rows:
+        version_id = str(row.id)
+        await deps.temporal_system.start_workflow(
+            SkillScanWorkflow.run,
+            SkillScanInput(workspace_id=workspace_id, skill_version_id=version_id),
+            id=f"skill-scan-{version_id}-{uuid7()}",
+            task_queue=TQ_DEFAULT,
+        )
+
+
 async def _deny_mandatory_change(
     deps: V1Deps,
     ctx: WorkspaceContext,
@@ -204,6 +230,7 @@ async def create_policy(body: PolicyCreate, ctx: WorkspaceDep, deps: DepsDep) ->
         ).first()
     if row is None:
         raise ApiError(500, "internal", "policy create failed")
+    await _rescan_workspace_skills(deps, ctx.workspace_id)
     return _policy_out(row)
 
 
@@ -307,6 +334,7 @@ async def update_policy(
         ).first()
     if row is None:
         raise ApiError(404, "not_found", f"policy {policy_id} not found")
+    await _rescan_workspace_skills(deps, ctx.workspace_id)
     return _policy_out(row)
 
 
@@ -340,4 +368,5 @@ async def delete_policy(policy_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Res
                 target_id=policy_id,
                 metadata={"name": str(current.name), "enforcement": "mandatory"},
             )
+    await _rescan_workspace_skills(deps, ctx.workspace_id)
     return Response(status_code=204)

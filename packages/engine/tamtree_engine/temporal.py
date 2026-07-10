@@ -29,6 +29,7 @@ with workflow.unsafe.imports_passed_through():
         KbIngestActivities,
         PipelineActivities,
         PromotionActivities,
+        SkillScanActivities,
     )
     from tamtree_engine.runtime import RuntimeContext
     from tamtree_engine.workflows import (
@@ -40,6 +41,7 @@ with workflow.unsafe.imports_passed_through():
         PrivacyEraseWorkflow,
         PromotionWorkflow,
         ScheduleFireWorkflow,
+        SkillScanWorkflow,
     )
 
 # tamtree packages are deterministic from workflow code (the kernel does no
@@ -128,6 +130,7 @@ WORKFLOWS: list[type] = [
     PrivacyEraseWorkflow,
     PromotionWorkflow,
     ScheduleFireWorkflow,
+    SkillScanWorkflow,
 ]
 
 
@@ -163,6 +166,7 @@ def create_worker(
         runs_client_factory=_eval_runs_client if eval_runs_client is not None else None,
     )
     promotions = PromotionActivities(ctx)
+    skillscan = SkillScanActivities(ctx)
     return Worker(
         client,
         task_queue=task_queue,
@@ -197,6 +201,8 @@ def create_worker(
             evals.judge_online_sample,
             evals.rollup_quality,
             promotions.finalize_promotion,
+            skillscan.run_skill_scan,
+            skillscan.mark_scan_failed,
         ],
         workflow_runner=_WORKFLOW_RUNNER,
     )

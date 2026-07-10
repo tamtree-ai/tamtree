@@ -179,7 +179,7 @@
 - [x] P6.8 GDPR erase → §7, §10.3, §11.2 *(shipped: `POST /api/privacy/erase/{end_user_id}` purges the subject across every store. Synchronous API-role fan-out (migration 0023 grants `tamtree_app` DELETE on runs/run_steps/conversations): capture the conversation/run link chain first, then delete runs (cascades `run_steps`), conversations, identity rows, `end_users`, scope=user `agent_memories` (via the registry `MemoryStore.erase`), the runs' object-store payloads (`ObjectStore.delete_prefix` over `ws/{ws}/runs/{run_id}/`), and any named `kb_document_ids` (vectors via the KB adapter, rows by cascade). The worker-only `threads` schema (§10.3) is erased by the tamtree-system `PrivacyEraseWorkflow` → `erase_threads` activity → `CrewSegmentRunner.erase_threads`, dispatched+awaited via `temporal_system`. Deviations in session note.)*
   - Build: `POST /api/privacy/erase` — purge a subject across runs/`run_steps` + object-store payloads, LangGraph thread store, `agent_memories` (via `MemoryStore.erase`), KB chunks, `end_users`, feedback
   - Accept: seed a subject across every store → erase → zero rows/objects remain for the subject; other subjects untouched
-- [ ] P6.9 P6 exit verified
+- [x] P6.9 P6 exit verified *(all P6 exit criteria green on `main` @ `5e2fc77`: **retrieval-quality** (`test_retrieval_quality.py` — RRF recall@k strictly beats dense-only + keyword-only), **adapter-conformance on both stores** (`test_vectorstore_conformance.py[pgvector|qdrant]` — dense/keyword/hybrid, dedup upsert, delete by doc/chunk, k, metadata filters), **tenant-leakage** (conformance `test_tenant_leakage_impossible[pgvector|qdrant]` + `test_pgvector_memory` + thread-key derivation in `test_checkpointer` + `test_rls_smoke`), **memory persistence + isolation** (`test_pgvector_memory`/`test_memory_tools`), and **GDPR erase** (`test_privacy_erase`). Full gate suite: ruff / format (271) / mypy (268) / lint-imports (5/0) / **910 pytest passed, 3 skipped**. P6 closed.)*
 
 ## P7 — Trust layer (WS4)
 
@@ -256,6 +256,21 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-10 — P6.9 COMPLETE — P6 phase exit verified (lead: Opus).** No code —
+a verification/certification pass over `main` @ `5e2fc77` (P6.8 + P7.1 merged).
+Ran every P6 exit criterion explicitly and green: **retrieval-quality** (RRF
+recall@k strictly beats dense-only and keyword-only), **adapter-conformance on
+both v1 stores** (pgvector + qdrant: dense/keyword/hybrid, dim record, dedup
+upsert, delete by document/chunk, empty-KB, k-respect, metadata filters),
+**tenant-leakage** (vector conformance `test_tenant_leakage_impossible` on both
+stores + `test_pgvector_memory` + tenant-derived thread keys in `test_checkpointer`
++ `test_rls_smoke`), **memory persistence + scope isolation** (`test_pgvector_memory`
+/ `test_memory_tools`), and the **GDPR-erase acceptance** (`test_privacy_erase`).
+Full gate suite green: ruff / format (271 files) / mypy (**268 files**) /
+lint-imports (**5 kept, 0 broken**) / **910 pytest passed, 3 skipped**. **P6
+(Knowledge & memory) is closed.** The P7 line is already underway (P7.1 done;
+P7.2 next).
 
 **2026-07-10 — P6.8 COMPLETE — GDPR erase (lead: Opus; correctness-critical
 fan-out implemented by Fable, independently reviewed + gated by Opus).** Working

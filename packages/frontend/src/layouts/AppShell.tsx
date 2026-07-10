@@ -20,6 +20,7 @@ import {
   Lightbulb,
   ListChecks,
   LogOut,
+  MessageSquareHeart,
   Moon,
   Search,
   Settings,
@@ -66,6 +67,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     label: 'Quality & safety',
     items: [
       { to: '/evals', label: 'Evaluations', icon: ListChecks },
+      { to: '/feedback', label: 'Feedback', icon: MessageSquareHeart },
       { to: '/proposals', label: 'Suggested fixes', icon: Lightbulb },
       { to: '/guardrails', label: 'Guardrails', icon: Shield },
       { to: '/policies', label: 'Policies', icon: Boxes },

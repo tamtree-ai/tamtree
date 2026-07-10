@@ -14,6 +14,8 @@ import { AgentsPage } from './pages/AgentsPage';
 import { BudgetsPage } from './pages/BudgetsPage';
 import { CredentialsPage } from './pages/CredentialsPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { EvalsPage } from './pages/EvalsPage';
+import { FeedbackPage } from './pages/FeedbackPage';
 import { FlowEditorPage } from './pages/FlowEditorPage';
 import { FlowsPage } from './pages/FlowsPage';
 import { LoginPage } from './pages/LoginPage';
@@ -61,10 +63,8 @@ export function App() {
           />
           <Route path="/knowledge" element={<KnowledgePage />} />
           <Route path="/memories" element={<MemoriesPage />} />
-          <Route
-            path="/evals"
-            element={<Placeholder title="Evaluations" lands="the trust layer (P7.3)" />}
-          />
+          <Route path="/evals" element={<EvalsPage />} />
+          <Route path="/feedback" element={<FeedbackPage />} />
           <Route path="/budgets" element={<BudgetsPage />} />
           <Route path="/credentials" element={<CredentialsPage />} />
           <Route

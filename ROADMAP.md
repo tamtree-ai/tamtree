@@ -257,6 +257,50 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 
 ## Session notes
 
+**2026-07-11 — Evals UI COMPLETE (WS4/WS5; the handover item scheduled "with
+or after P7.7").** The `/evals` and `/feedback` placeholders are now real
+pages on the `evals.html` / `feedback.html` designs; implemented by **Fable
+5** in the same session as P7.7. FE-only (no backend or migration changes —
+every endpoint already existed).
+
+- **EvalsPage (`/evals`):** suites master-detail. Suite list (name,
+  description, check count) + New-suite dialog; per-suite **grading-model**
+  select (suite `judge_profile_name` over `/api/models`) and delete.
+  **Cases:** plain-language rows — source ("written by hand" / "from a real
+  run" with a link / "from feedback 👎"), assertions rendered as clauses
+  (`must say "…"` / `must not say "…"` / `judged: …`; other catalog types
+  fall back to their type tag); New-check dialog builds
+  `contains`/`not_contains`/`judge(threshold 3.5)` assertions from
+  must-say/must-not-say/judged rule rows with `input = {message}`. **Runs:**
+  pick a published workflow → `POST …/run` (202), list polls at 1.5 s while
+  any run is non-terminal, expanding a run shows per-case ✓/✕ with the
+  fail-closed `detail`. **Publishing gate (the P7.5-deferred gate-attach
+  editor):** shows every flow gating the suite (walks `GET
+  /api/flows/{id}/gates` per flow — a suite→flows read model beats a new
+  endpoint at current workspace sizes), attach with per-flow threshold %,
+  remove.
+- **FeedbackPage (`/feedback`):** stat tiles (rated / happy % / needs review
+  / turned-into-test-cases), All-vs-negative-vs-positive tabs, rows with
+  rating icon, comment, flow name, run link, and the "✓ test case added"
+  badge when `seeded_case_id` is set; the improvement-loop callout. **Live
+  quality watch card** = the P7.6 online-config panel (`sample_pct`,
+  `drift_delta` shown as points; PUT on save).
+- **Chrome:** "Feedback" nav item (Quality & safety); `DialogShell` +
+  `FIELD_CLASS` extracted to `components/ui/dialog-shell.tsx` (shared with
+  the P7.7 run-detail dialogs); `lib/evals.ts` grew the full client
+  (suite/case CRUD, runs, online-config), new `lib/feedback.ts`.
+- **Tests +7** (4 EvalsPage incl. the plain-language assertion mapper, run
+  trigger body, per-case results; 2 FeedbackPage incl. online-config PUT
+  body; 1 dialog-shell refactor covered by existing RunDetail tests).
+  **Gates:** FE typecheck / lint / **181 vitest** / build. Backend untouched
+  (1003 pytest from the P7.7 run stands).
+- **v1 cuts (non-blocking):** case *editing* is API-only (rows are
+  create/delete in the UI; PATCH exists); the run-detail per-assertion
+  breakdown shows the case-level detail string, not the raw per-assertion
+  results jsonb; the gate panel's per-flow gate walk is O(flows); no
+  suite-level pass-rate stat tiles yet (needs a rollup read — the dashboard
+  item).
+
 **2026-07-11 — P7.7 COMPLETE — Trace-to-fix (WS4).** From any run step:
 "add as eval case" and "propose instruction edit". Implemented end-to-end by
 **Fable 5** ("proceed as per the HANDOVER").

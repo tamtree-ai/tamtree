@@ -1,0 +1,260 @@
+"""P7.6 online quality (WS4) — user feedback capture + auto-seeding.
+
+Two surfaces share the `feedback` table:
+
+- `/v1/runs/{id}/feedback` (public API, no session — operates in
+  `V1Deps.workspace_id` like the rest of `/v1`) records a rating + comment on a
+  finished run. `end_user_id` is resolved from the run's conversation at write
+  time so a GDPR erase can catch feedback left outside the conversation chain.
+  Negative feedback (rating <= 2) auto-seeds an `eval_cases(source='feedback')`
+  row into a per-workspace "User feedback" suite: the loop that turns real
+  dissatisfaction into a regression the promotion gate (P7.5) can guard against.
+  Seeding is best-effort and deduped one-per-run; the feedback row is always
+  recorded even when there is no trigger payload to seed from.
+- `/api/feedback` (studio session) lists feedback for the dashboard, newest
+  first, optionally filtered to one flow.
+"""
+
+import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import datetime
+from typing import Any
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection
+from tamtree_sdk.ids import uuid7
+
+from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.evals_api import _case_input_from_doc, _normalize_assertions
+from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+
+__all__ = ["feedback_router", "feedback_v1_router"]
+
+feedback_v1_router = APIRouter(prefix="/v1")
+feedback_router = APIRouter(prefix="/api/feedback", dependencies=[Depends(require_workspace)])
+
+_FEEDBACK_SUITE_NAME = "User feedback"
+_FEEDBACK_SUITE_DESC = "Cases auto-seeded from negative user feedback (P7.6)"
+_NEGATIVE_RATING = 2  # rating <= this seeds a regression case
+_COMMENT_RUBRIC_CAP = 2000  # clip a long comment before it lands in a rubric
+
+
+@asynccontextmanager
+async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
+    async with deps.db.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
+            {"workspace_id": workspace_id},
+        )
+        yield conn
+
+
+# -- schemas ----------------------------------------------------------------
+
+
+class FeedbackCreate(BaseModel):
+    rating: int = Field(ge=1, le=5)
+    comment: str = Field(default="", max_length=10_000)
+
+
+class FeedbackOut(BaseModel):
+    id: str
+    run_id: str
+    rating: int
+    comment: str
+    seeded_case_id: str | None
+    created_at: datetime
+
+
+class FeedbackListOut(FeedbackOut):
+    flow_id: str
+
+
+class FeedbackPage(BaseModel):
+    items: list[FeedbackListOut]
+
+
+# -- seeding ----------------------------------------------------------------
+
+
+async def _seed_feedback_case(
+    conn: AsyncConnection,
+    deps: V1Deps,
+    workspace_id: str,
+    run_id: str,
+    input_ref: str | None,
+    comment: str,
+) -> str | None:
+    """Seed (once per run) an `eval_cases(source='feedback')` row from a run's
+    trigger input. Returns the case id, or None when there is nothing to seed
+    (already seeded, no object store, no input ref, or an unreadable doc)."""
+    exists = (
+        await conn.execute(
+            text("SELECT 1 FROM eval_cases WHERE source = 'feedback' AND source_run_id = :run_id"),
+            {"run_id": run_id},
+        )
+    ).first()
+    if exists is not None:
+        return None
+
+    if deps.object_store is None or input_ref is None:
+        return None
+    doc = await deps.object_store.get_json(input_ref)
+    if doc is None:
+        return None
+    case_input = _case_input_from_doc(doc)
+
+    # Find-or-create the workspace's feedback suite (UNIQUE (workspace_id, name)).
+    suite_id = str(uuid7())
+    await conn.execute(
+        text(
+            "INSERT INTO eval_suites (id, workspace_id, name, description)"
+            " VALUES (:id, :ws, :name, :description)"
+            " ON CONFLICT (workspace_id, name) DO NOTHING"
+        ),
+        {
+            "id": suite_id,
+            "ws": workspace_id,
+            "name": _FEEDBACK_SUITE_NAME,
+            "description": _FEEDBACK_SUITE_DESC,
+        },
+    )
+    suite_id = (
+        await conn.execute(
+            text("SELECT id FROM eval_suites WHERE workspace_id = :ws AND name = :name"),
+            {"ws": workspace_id, "name": _FEEDBACK_SUITE_NAME},
+        )
+    ).scalar_one()
+
+    rubric = "The response fulfils the user's request."
+    if comment:
+        rubric += (
+            "\n\nA previous response to this input was rated unsatisfactory by the"
+            f" user, with this feedback:\n{comment[:_COMMENT_RUBRIC_CAP]}\n"
+            "The response must not repeat that failure."
+        )
+    assertions_json = _normalize_assertions([{"type": "judge", "rubric": rubric, "threshold": 3.5}])
+
+    case_id = str(uuid7())
+    await conn.execute(
+        text(
+            "INSERT INTO eval_cases"
+            " (id, workspace_id, suite_id, name, input, assertions, weight, source,"
+            "  source_run_id)"
+            " VALUES (:id, :ws, :suite_id, :name, CAST(:input AS jsonb),"
+            " CAST(:assertions AS jsonb), 1, 'feedback', :source_run_id)"
+        ),
+        {
+            "id": case_id,
+            "ws": workspace_id,
+            "suite_id": str(suite_id),
+            "name": f"feedback {run_id[:8]}",
+            "input": json.dumps(case_input),
+            "assertions": assertions_json,
+            "source_run_id": run_id,
+        },
+    )
+    return case_id
+
+
+# -- routes -----------------------------------------------------------------
+
+
+@feedback_v1_router.post("/runs/{run_id}/feedback", status_code=201)
+async def create_feedback(run_id: str, body: FeedbackCreate, deps: DepsDep) -> FeedbackOut:
+    async with _tx(deps, deps.workspace_id) as conn:
+        run = (
+            await conn.execute(
+                text(
+                    "SELECT r.id, r.input_ref, c.end_user_id FROM runs r"
+                    " LEFT JOIN conversations c ON c.id = r.conversation_id"
+                    " WHERE r.id = :run_id"
+                ),
+                {"run_id": run_id},
+            )
+        ).first()
+        if run is None:
+            raise ApiError(404, "not_found", f"run {run_id} not found")
+
+        # Seed before the INSERT so seeded_case_id lands in one statement:
+        # `tamtree_app` holds no UPDATE grant on `feedback` (§10.1 — append +
+        # GDPR-erase only).
+        seeded_case_id: str | None = None
+        if body.rating <= _NEGATIVE_RATING:
+            seeded_case_id = await _seed_feedback_case(
+                conn, deps, deps.workspace_id, run_id, run.input_ref, body.comment
+            )
+
+        feedback_id = str(uuid7())
+        created = (
+            await conn.execute(
+                text(
+                    "INSERT INTO feedback"
+                    " (id, workspace_id, run_id, end_user_id, rating, comment, seeded_case_id)"
+                    " VALUES (:id, :ws, :run_id, :end_user_id, :rating, :comment, :seeded_case_id)"
+                    " RETURNING created_at"
+                ),
+                {
+                    "id": feedback_id,
+                    "ws": deps.workspace_id,
+                    "run_id": run_id,
+                    "end_user_id": run.end_user_id,
+                    "rating": body.rating,
+                    "comment": body.comment,
+                    "seeded_case_id": seeded_case_id,
+                },
+            )
+        ).first()
+        assert created is not None
+
+    return FeedbackOut(
+        id=feedback_id,
+        run_id=run_id,
+        rating=body.rating,
+        comment=body.comment,
+        seeded_case_id=seeded_case_id,
+        created_at=created.created_at,
+    )
+
+
+@feedback_router.get("")
+async def list_feedback(
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    flow_id: str | None = None,
+    limit: int = 50,
+) -> FeedbackPage:
+    limit = max(1, min(limit, 200))
+    where = " WHERE r.flow_id = :flow_id" if flow_id is not None else ""
+    params: dict[str, Any] = {"limit": limit}
+    if flow_id is not None:
+        params["flow_id"] = flow_id
+    async with _tx(deps, ctx.workspace_id) as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT f.id, f.run_id, r.flow_id, f.rating, f.comment,"
+                    " f.seeded_case_id, f.created_at"
+                    " FROM feedback f JOIN runs r ON r.id = f.run_id"
+                    f"{where} ORDER BY f.created_at DESC LIMIT :limit"
+                ),
+                params,
+            )
+        ).all()
+    return FeedbackPage(
+        items=[
+            FeedbackListOut(
+                id=str(row.id),
+                run_id=str(row.run_id),
+                flow_id=str(row.flow_id),
+                rating=int(row.rating),
+                comment=str(row.comment),
+                seeded_case_id=str(row.seeded_case_id) if row.seeded_case_id else None,
+                created_at=row.created_at,
+            )
+            for row in rows
+        ]
+    )

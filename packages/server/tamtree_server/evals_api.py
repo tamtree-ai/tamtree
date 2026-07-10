@@ -36,6 +36,8 @@ __all__ = ["evals_router"]
 evals_router = APIRouter(prefix="/api/eval-suites", dependencies=[Depends(require_workspace)])
 
 _JUDGE_SETTING = "eval_judge_model_profile"
+ONLINE_SAMPLE_PCT_SETTING = "online_eval_sample_pct"
+ONLINE_DRIFT_DELTA_SETTING = "online_eval_drift_delta"
 
 
 @asynccontextmanager
@@ -111,6 +113,11 @@ class SeedFromRun(BaseModel):
 
 class JudgeProfileOut(BaseModel):
     profile_name: str | None
+
+
+class OnlineEvalConfig(BaseModel):
+    sample_pct: float = Field(default=0, ge=0, le=100)
+    drift_delta: float = Field(default=0.1, gt=0, le=1)
 
 
 class EvalRunCreate(BaseModel):
@@ -333,6 +340,55 @@ async def put_judge_profile(
                 {"key": _JUDGE_SETTING},
             )
     return JudgeProfileOut(profile_name=body.profile_name or None)
+
+
+# Declared before /{suite_id} for the same path-precedence reason as
+# judge-profile. The P7.6 online-eval sampler reads these from the workspace
+# settings: what fraction of prod runs to judge, and how far the 7-day score
+# may drift below the promotion-gate score before a drift alert fires.
+@evals_router.get("/online-config")
+async def get_online_config(ctx: WorkspaceDep, deps: DepsDep) -> OnlineEvalConfig:
+    defaults = OnlineEvalConfig()
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT settings->>:pct_key AS sample_pct,"
+                    " settings->>:delta_key AS drift_delta FROM workspaces"
+                    " WHERE id = NULLIF(current_setting('app.workspace_id', true), '')::uuid"
+                ),
+                {"pct_key": ONLINE_SAMPLE_PCT_SETTING, "delta_key": ONLINE_DRIFT_DELTA_SETTING},
+            )
+        ).first()
+    if row is None:
+        return defaults
+    return OnlineEvalConfig(
+        sample_pct=float(row.sample_pct) if row.sample_pct is not None else defaults.sample_pct,
+        drift_delta=float(row.drift_delta) if row.drift_delta is not None else defaults.drift_delta,
+    )
+
+
+@evals_router.put("/online-config")
+async def put_online_config(
+    body: OnlineEvalConfig, ctx: WorkspaceDep, deps: DepsDep
+) -> OnlineEvalConfig:
+    """Persist the online-eval sampling percentage and drift delta. Numeric
+    values go through `to_jsonb(CAST(... AS double precision))` — asyncpg would
+    otherwise bind the bare number as text and store a JSON string."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        for setting, value in (
+            (ONLINE_SAMPLE_PCT_SETTING, body.sample_pct),
+            (ONLINE_DRIFT_DELTA_SETTING, body.drift_delta),
+        ):
+            await conn.execute(
+                text(
+                    "UPDATE workspaces SET settings = jsonb_set(settings, :path,"
+                    " to_jsonb(CAST(:value AS double precision)), true), updated_at = now()"
+                    " WHERE id = NULLIF(current_setting('app.workspace_id', true), '')::uuid"
+                ),
+                {"path": [setting], "value": value},
+            )
+    return body
 
 
 @evals_router.get("/{suite_id}")

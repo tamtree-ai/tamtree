@@ -40,6 +40,7 @@ from tamtree_server.crypto import EnvelopeCrypto, resolve_root_key
 from tamtree_server.db import create_engine, ensure_default_workspace
 from tamtree_server.endusers_api import endusers_router
 from tamtree_server.evals_api import evals_router
+from tamtree_server.feedback_api import feedback_router, feedback_v1_router
 from tamtree_server.guardrails_api import guardrails_router
 from tamtree_server.knowledge_api import knowledge_router
 from tamtree_server.memories_api import memories_router
@@ -157,6 +158,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             except Exception as exc:  # system ns backs KB ingest (P6.1)
                 logger.warning("temporal system ns unavailable; KB ingest will not fire: %s", exc)
                 temporal_system = None
+            if temporal_system is not None:
+                from tamtree_server.system_schedules import ensure_online_eval_schedule
+
+                try:
+                    await ensure_online_eval_schedule(temporal_system)
+                except Exception as exc:  # best-effort like the connect above
+                    logger.warning("online-eval schedule bootstrap failed: %s", exc)
 
             app.state.v1 = V1Deps(
                 db=engine,
@@ -211,6 +219,8 @@ def create_app(
     app.include_router(routing_rules_router)  # model routing rules (P6.6)
     app.include_router(guardrails_router)  # guardrail rule overrides + judge profile (P7.1)
     app.include_router(evals_router)  # eval suites + cases CRUD (P7.3)
+    app.include_router(feedback_v1_router)  # run feedback + eval-case auto-seed (P7.6)
+    app.include_router(feedback_router)  # feedback list surface (P7.6)
     app.include_router(vector_stores_router)  # vector store inventory (P6.3)
     app.include_router(agents_router)  # agents CRUD (P-AGENTS)
     app.include_router(webhook_router)  # public trigger ingress (P3.2)

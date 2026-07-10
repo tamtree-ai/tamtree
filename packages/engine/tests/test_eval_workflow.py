@@ -22,13 +22,18 @@ from tamtree_engine import (
     EvalRunOutput,
     InMemoryFlowProvider,
     InMemoryObjectStore,
+    OnlineEvalTarget,
+    OnlineEvalTickInput,
+    OnlineJudgeOutcome,
+    OnlineRollupResult,
+    OnlineSampleRun,
     RuntimeContext,
     StepRecord,
     UsageTotals,
 )
 from tamtree_engine.lifecycle import RunLifecycleStatus
 from tamtree_engine.temporal import create_worker
-from tamtree_engine.workflows import EvalRunWorkflow
+from tamtree_engine.workflows import EvalRunWorkflow, OnlineEvalWorkflow
 from tamtree_sdk import FlowDefinition, NodeManifest, PluginRegistry
 from tamtree_sdk.groups import GROUP_NODES
 from temporalio.client import Client, WorkflowFailureError
@@ -125,7 +130,8 @@ class NullRunStore:
 class FakeEvalGateway:
     """EvalGateway double: real child runs, scripted evaluation. A case id
     listed in `broken_cases` raises from `evaluate_case_run` (the workflow
-    must fail that case closed, not the eval run)."""
+    must fail that case closed, not the eval run). The P7.6 online methods
+    are scripted the same way (`online_*` attributes)."""
 
     def __init__(self, case_ids: list[str], *, broken_cases: set[str] | None = None) -> None:
         self.case_ids = case_ids
@@ -134,6 +140,14 @@ class FakeEvalGateway:
         self.evaluated: list[dict[str, Any]] = []
         self.recorded: list[dict[str, Any]] = []
         self.fail_plan: str | None = None
+        # P7.6 online quality scripting
+        self.online_targets: list[OnlineEvalTarget] = []
+        self.online_samples: dict[str, list[OnlineSampleRun]] = {}  # ws -> runs
+        self.online_sampling_broken: set[str] = set()  # ws ids whose sampler raises
+        self.online_judge_broken: set[str] = set()  # run ids whose judge raises
+        self.online_judged: list[dict[str, Any]] = []
+        self.online_rollups: list[dict[str, Any]] = []
+        self.online_alerts: dict[str, list[str]] = {}  # ws -> newly alerting versions
 
     async def load_plan(self, workspace_id: str, eval_run_id: str) -> EvalPlan:
         if self.fail_plan is not None:
@@ -200,6 +214,38 @@ class FakeEvalGateway:
             {"eval_run_id": eval_run_id, "outcomes": list(outcomes), "error": error}
         )
         return score if error is None else 0.0
+
+    # -- P7.6 online quality ---------------------------------------------------
+
+    async def list_online_targets(self) -> list[OnlineEvalTarget]:
+        return list(self.online_targets)
+
+    async def sample_online_runs(
+        self, workspace_id: str, *, sample_pct: float, lookback_hours: float
+    ) -> list[OnlineSampleRun]:
+        if workspace_id in self.online_sampling_broken:
+            raise RuntimeError(f"sampling exploded for {workspace_id}")
+        return list(self.online_samples.get(workspace_id, []))
+
+    async def judge_online_sample(
+        self, workspace_id: str, *, run_id: str, flow_id: str, flow_version: int
+    ) -> OnlineJudgeOutcome:
+        if run_id in self.online_judge_broken:
+            raise RuntimeError(f"judge exploded for {run_id}")
+        self.online_judged.append(
+            {
+                "workspace_id": workspace_id,
+                "run_id": run_id,
+                "flow_id": flow_id,
+                "flow_version": flow_version,
+            }
+        )
+        return OnlineJudgeOutcome(run_id=run_id, score=0.75)
+
+    async def rollup_quality(self, workspace_id: str, *, drift_delta: float) -> OnlineRollupResult:
+        self.online_rollups.append({"workspace_id": workspace_id, "drift_delta": drift_delta})
+        alerts = self.online_alerts.get(workspace_id, [])
+        return OnlineRollupResult(rollups=len(alerts), drift_alerts=list(alerts))
 
 
 def _runtime(gateway: FakeEvalGateway, runner: AnswerRunner) -> RuntimeContext:
@@ -320,3 +366,91 @@ async def test_case_run_creation_is_idempotent_across_retries(client: Client) ->
     assert len(gateway.created) == 1
     assert len(runner.calls) == 1
     assert runner.calls[0]["run"]["run_id"] == gateway.created["case-1"]
+
+
+# -- P7.6 OnlineEvalWorkflow ---------------------------------------------------
+
+
+async def _tick(client: Client, gateway: FakeEvalGateway, tick_id: str) -> Any:
+    ctx = _runtime(gateway, AnswerRunner())
+    async with create_worker(client, ctx, TQ_DEFAULT, eval_runs_client=client):
+        return await client.execute_workflow(
+            OnlineEvalWorkflow.run,
+            OnlineEvalTickInput(lookback_hours=2.0),
+            id=f"online-eval-{tick_id}",
+            task_queue=TQ_DEFAULT,
+        )
+
+
+async def test_online_tick_samples_judges_and_rolls_up(client: Client) -> None:
+    ws_a, ws_b = str(uuid.uuid4()), str(uuid.uuid4())
+    gateway = FakeEvalGateway([])
+    gateway.online_targets = [
+        OnlineEvalTarget(workspace_id=ws_a, sample_pct=25.0, drift_delta=0.2),
+        OnlineEvalTarget(workspace_id=ws_b, sample_pct=100.0, drift_delta=0.1),
+    ]
+    gateway.online_samples = {
+        ws_a: [
+            OnlineSampleRun(run_id="run-1", flow_id="flow-1", flow_version=3),
+            OnlineSampleRun(run_id="run-2", flow_id="flow-1", flow_version=3),
+        ]
+    }
+    gateway.online_alerts = {ws_a: ["flow-1:3"]}
+
+    result = await _tick(client, gateway, "tick-1")
+
+    assert result.workspaces == 2
+    assert result.sampled == 2
+    assert result.judged == 2
+    assert result.drift_alerts == 1
+    assert {judged["run_id"] for judged in gateway.online_judged} == {"run-1", "run-2"}
+    assert gateway.online_judged[0]["flow_version"] == 3
+    # The rollup runs for every target — even the zero-sample workspace: the
+    # drift window is trailing, so it can newly trip on a quiet tick.
+    assert {(r["workspace_id"], r["drift_delta"]) for r in gateway.online_rollups} == {
+        (ws_a, 0.2),
+        (ws_b, 0.1),
+    }
+
+
+async def test_online_judge_failure_drops_the_sample_only(client: Client) -> None:
+    ws = str(uuid.uuid4())
+    gateway = FakeEvalGateway([])
+    gateway.online_targets = [OnlineEvalTarget(workspace_id=ws, sample_pct=100.0)]
+    gateway.online_samples = {
+        ws: [
+            OnlineSampleRun(run_id="run-ok", flow_id="flow-1", flow_version=1),
+            OnlineSampleRun(run_id="run-bad", flow_id="flow-1", flow_version=1),
+        ]
+    }
+    gateway.online_judge_broken = {"run-bad"}
+
+    result = await _tick(client, gateway, "tick-2")
+
+    # The broken sample is dropped (re-offered by the next tick's anti-join);
+    # the tick itself succeeds and still rolls up.
+    assert result.sampled == 2
+    assert result.judged == 1
+    assert [judged["run_id"] for judged in gateway.online_judged] == ["run-ok"]
+    assert len(gateway.online_rollups) == 1
+
+
+async def test_online_sampling_failure_skips_only_that_workspace(client: Client) -> None:
+    ws_broken, ws_ok = str(uuid.uuid4()), str(uuid.uuid4())
+    gateway = FakeEvalGateway([])
+    gateway.online_targets = [
+        OnlineEvalTarget(workspace_id=ws_broken, sample_pct=50.0),
+        OnlineEvalTarget(workspace_id=ws_ok, sample_pct=50.0),
+    ]
+    gateway.online_sampling_broken = {ws_broken}
+    gateway.online_samples = {
+        ws_ok: [OnlineSampleRun(run_id="run-1", flow_id="flow-2", flow_version=2)]
+    }
+
+    result = await _tick(client, gateway, "tick-3")
+
+    assert result.workspaces == 2
+    assert result.sampled == 1
+    assert result.judged == 1
+    # No rollup for the workspace whose sampler failed — nothing new landed.
+    assert [r["workspace_id"] for r in gateway.online_rollups] == [ws_ok]

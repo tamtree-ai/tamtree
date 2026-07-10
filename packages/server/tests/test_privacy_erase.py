@@ -156,6 +156,13 @@ async def _seed_subject(
             {"ws": workspace_id, "key": end_user_id},
         )
         await conn.execute(
+            text(
+                "INSERT INTO feedback (workspace_id, run_id, end_user_id, rating, comment)"
+                " VALUES (:ws, :run, :eu, 2, 'the answer named me directly')"
+            ),
+            {"ws": workspace_id, "run": ids["run"], "eu": end_user_id},
+        )
+        await conn.execute(
             text("INSERT INTO knowledge_bases (id, workspace_id, name) VALUES (:id, :ws, :name)"),
             {"id": ids["kb"], "ws": workspace_id, "name": f"privacy-kb-{ids['kb'][-12:]}"},
         )
@@ -214,6 +221,11 @@ async def _footprint(
             "SELECT count(*) FROM agent_memories WHERE scope = 'user' AND scope_key = :eu",
             {"eu": end_user_id},
         ),
+        "feedback": await _count(
+            admin_engine,
+            "SELECT count(*) FROM feedback WHERE end_user_id = :eu OR run_id = :run",
+            {"eu": end_user_id, "run": ids["run"]},
+        ),
         "kb_documents": await _count(
             admin_engine, "SELECT count(*) FROM kb_documents WHERE id = :id", {"id": ids["doc"]}
         ),
@@ -249,6 +261,7 @@ async def test_erase_purges_the_subject_and_spares_bystanders(
     assert result["runs_deleted"] == 1
     assert result["conversations_deleted"] == 1
     assert result["memories_deleted"] == 1
+    assert result["feedback_deleted"] == 1
     assert result["kb_documents_deleted"] == 1
     assert result["threads_dispatched"] == 1
     assert result["thread_erase_dispatched"] is False  # no system Temporal client wired

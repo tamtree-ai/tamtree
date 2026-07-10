@@ -19,6 +19,10 @@ from tamtree_engine import (
     EvalPlan,
     InMemoryFlowProvider,
     InMemoryObjectStore,
+    OnlineEvalTarget,
+    OnlineJudgeOutcome,
+    OnlineRollupResult,
+    OnlineSampleRun,
     PromotionGateItem,
     PromotionInput,
     PromotionOutcome,
@@ -132,6 +136,24 @@ class FakeEvalGateway:
     ) -> float:
         self.finalized.append(eval_run_id)
         return 0.0 if error is not None else 1.0
+
+    # P7.6 online quality: not exercised by promotion gates.
+
+    async def list_online_targets(self) -> list[OnlineEvalTarget]:
+        raise NotImplementedError
+
+    async def sample_online_runs(
+        self, workspace_id: str, *, sample_pct: float, lookback_hours: float
+    ) -> list[OnlineSampleRun]:
+        raise NotImplementedError
+
+    async def judge_online_sample(
+        self, workspace_id: str, *, run_id: str, flow_id: str, flow_version: int
+    ) -> OnlineJudgeOutcome:
+        raise NotImplementedError
+
+    async def rollup_quality(self, workspace_id: str, *, drift_delta: float) -> OnlineRollupResult:
+        raise NotImplementedError
 
 
 class FakePromotionGateway:

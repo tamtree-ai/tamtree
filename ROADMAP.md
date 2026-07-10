@@ -194,7 +194,7 @@
 - [x] P7.3 `packages/evals`: assertion catalog per WS4 (all 12 types), judge via profile with rubric + threshold, case seeding from real runs; judges implement `EvalJudge` (§17.8) and load via `tamtree.eval_judges` (built-in LLM-as-judge is the default; kernel ships zero judges) *(built + gates green — see 2026-07-10 session note: full 12-type catalog as a pydantic discriminated union + fail-closed `evaluate_case`/`suite_score`; `LlmJudge` registered via `tamtree.eval_judges` (kernel still ships zero judges); migration 0025 `eval_suites`/`eval_cases`; `/api/eval-suites` CRUD + `eval_judge_model_profile` judge-profile endpoints + `POST …/cases/from-run/{run_id}` seeding; drive-by fix of the latent P7.1 guardrails judge-profile PUT asyncpg bug. Deviations in the session note.)*
 - [x] P7.4 `EvalRunWorkflow` (tamtree-system): fan-out cases as child runs in simulate mode (`ToolRuntime` mock mode returns fixtures/schema-valid fakes — never real side effects); editor "Preview run" uses the same mode *(built + gates green — see 2026-07-10 session note: `EvalRunWorkflow` + `EvalActivities` in the engine, evaluation behind the server-implemented `EvalGateway` seam (§20.2 rule 4 — the engine never imports `tamtree_evals`); `RunInput.simulate` + harness `SimulatedToolRuntime` (side-effecting tools mocked, every call recorded to `toolcalls.json`); migration 0026 `eval_runs` + `eval` trigger kind; `POST /api/eval-suites/{id}/run` + runs list/get; studio test-run `simulate` flag = the editor Preview run; deviations in the session note)*
 - [x] P7.5 Promotion gates: `POST /api/flows/{id}/publish` blocked unless every gate-attached suite ≥ threshold (default 0.9); score stored on `flow_versions.eval_score`; UI shows gate result; **workspaces with mandatory policies get a policy-compliance suite auto-attached to every gate** — a violating flow version cannot publish (test) *(built + gates green — see 2026-07-10 session note: async-promotion model confirmed with the user; the existing studio `POST /api/flows/{id}/publish` now inserts the candidate `flow_versions` row **un-activated** (`pending_gate`) and dispatches the tamtree-system `PromotionWorkflow`, which runs one `EvalRunWorkflow` per gate-attached suite (P7.4, simulate mode) and — via the server-implemented `PromotionGateway` finalize seam — activates the version only when every suite ≥ threshold, else `blocked`; `FlowProvider.load`'s by-version resolution lets the gate eval the candidate before activation; migration 0027 `promotion_gates` + `eval_suites.kind` + `version_status` {pending_gate,blocked}; `GET …/publish-status` + gate CRUD; mandatory-policy `policy_compliance` auto-attach; editor gate chip + polling `GateStatusBanner`. Deviations in the session note.)*
-- [ ] P7.6 Online quality: `POST /v1/runs/{id}/feedback` → `feedback` + auto-seeded `eval_cases(source=feedback)`; `OnlineEvalWorkflow` (Schedule) samples N % of prod runs → `online_eval_samples` → `quality_rollups`; drift alert on 7-day rolling drop
+- [x] P7.6 Online quality: `POST /v1/runs/{id}/feedback` → `feedback` + auto-seeded `eval_cases(source=feedback)`; `OnlineEvalWorkflow` (Schedule) samples N % of prod runs → `online_eval_samples` → `quality_rollups`; drift alert on 7-day rolling drop *(built + gates green — see 2026-07-10 session note: `POST /v1/runs/{id}/feedback` records rating 1–5 + comment, negative (≤ 2) auto-seeds a deduped `eval_cases(source='feedback')` into a lazily created "User feedback" suite; `OnlineEvalWorkflow` on an hourly tamtree-system Temporal Schedule (ensured idempotently at API boot) samples N % of completed prod runs per the `online_eval_sample_pct` workspace setting, judges each 0..1 via the workspace eval-judge profile (fail-soft error rows — observability never blocks), recomputes `quality_rollups` per (flow, version, day), and edge-triggers a drift alert (`quality_rollups.drift_alert` + `audit_log` `online_eval.drift_alert`) when the 7-day rolling score drops > `online_eval_drift_delta` below `flow_versions.eval_score`; migration 0028 (`feedback`, month-partitioned `online_eval_samples`, `quality_rollups`); `GET/PUT /api/eval-suites/online-config`, `GET /api/feedback`; GDPR erase now covers feedback (P6.8 follow-up closed). Deviations in the session note.)*
 - [ ] P7.7 Trace-to-fix: from any run step — "add as eval case" + "propose instruction edit" → `change_proposals`, applied only via publish+gate
 - [ ] P7.8 `SkillScanWorkflow` (upgrades P4.8 interim scan): async scan in tamtree-system (secret/entropy + injection heuristics reusing P7.1 detectors + size), re-scan on edit **and** on policy change, quarantine flip detaches from agents + audit event
 - [ ] P7.9 P7 exit verified
@@ -256,6 +256,88 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-10 — P7.6 COMPLETE — Online quality (WS4).** The feedback loop and
+the production quality monitor. Implemented per the working mode: **Fable 5
+led** (design, migration 0028, engine workflow/activities, `EvalGateway`
+extension, `PgEvalGateway` online methods, schedule bootstrap, GDPR-erase
+integration, review, gates, commit); **Opus 4.8 built the API slice** to a
+tight spec (feedback endpoints, online-config endpoints, API tests) and its
+diff was reviewed independently — one deviation accepted (below).
+
+- **`POST /v1/runs/{id}/feedback`** (new `feedback_api.py`): rating 1–5 +
+  comment (≤ 10 k chars) on any run; `end_user_id` resolved from the run's
+  conversation at write time. **Negative feedback (rating ≤ 2) auto-seeds**
+  an `eval_cases(source='feedback', source_run_id=run)` row — deduped
+  one-per-run — into a lazily find-or-created **"User feedback"** suite: the
+  case input is the run's trigger doc, the assertion a `judge` rubric that
+  embeds the user's complaint ("must not repeat that failure", threshold
+  3.5). Runs with no readable trigger payload still record feedback,
+  `seeded_case_id` stays NULL. `GET /api/feedback` lists newest-first with a
+  `flow_id` filter for the coming Evals/Feedback UI.
+- **`OnlineEvalWorkflow` (engine, tamtree-system)** on an **hourly Temporal
+  Schedule** (`tamtree-online-eval`, overlap SKIP, lookback 2 h = 2 ticks so
+  a skipped tick leaves no gap), **ensured idempotently at API boot**
+  (`system_schedules.py` — the registration point the §10.4 partition
+  workflow will share). Per enabled workspace: sample → judge (semaphore 4)
+  → rollup. **Fail-soft throughout** — online eval observes production and
+  never blocks it (contrast: gates are fail-closed): a broken workspace or
+  judge call is skipped and the idempotent sampler re-offers the window next
+  tick.
+- **Sampling (`PgEvalGateway.sample_online_runs`)**: `status='succeeded'`,
+  `trigger_type != 'eval'`, `flow_version >= 1` (editor test runs insert
+  version 0), completed inside the lookback, `random() < pct/100`, capped at
+  200/tick/workspace, **anti-joined against `online_eval_samples`** — that
+  NOT EXISTS is the idempotency mechanism (a partitioned table can't carry a
+  cross-partition UNIQUE(run_id)). Config = workspace settings
+  `online_eval_sample_pct` (default 0 = off) / `online_eval_drift_delta`
+  (default 0.1) via **`GET/PUT /api/eval-suites/online-config`**.
+- **Judging**: the run's rendered output (same `RunResult` assembly as P7.4)
+  scored 1–5 by the registry `"llm"` judge against a generic quality rubric
+  via the workspace `eval_judge_model_profile`, normalized to 0..1. No
+  judge / no output / judge error ⇒ an **error row** (sample consumed, never
+  scored, can't drag a rollup down). Idempotent: a retry replays the
+  recorded row.
+- **Rollups + drift**: `quality_rollups` per (flow, version, day) recomputed
+  from the last 8 days of samples (idempotent upsert). Drift = 7-day
+  sample-weighted rolling avg sitting > delta below the version's
+  **promotion-gate baseline** (`flow_versions.eval_score`, P7.5); needs ≥ 5
+  samples; no baseline (ungated publish) ⇒ no signal. **Edge-triggered**:
+  `drift_alert` flag on the window's latest rollup row + one `audit_log`
+  row (`online_eval.drift_alert`, worker-role INSERT from 0024) only on the
+  false→true transition — a still-drifting version doesn't re-alert hourly.
+- **Migration 0028**: `feedback` (run FK **ON DELETE CASCADE** — feedback
+  follows its run's lifecycle; app INSERT/SELECT/DELETE, workers SELECT),
+  `online_eval_samples` (**month-partitioned** per §10.4, 0022 pattern,
+  append-only, workers INSERT), `quality_rollups` (workers INSERT/UPDATE).
+  The `tamtree_batch` deviation carries (0022): batch grants go to the
+  worker roles.
+- **GDPR erase covers feedback** (closes the P6.8 follow-up): cascade via
+  the runs delete + explicit `DELETE WHERE end_user_id = subject` for
+  feedback on runs outside the conversation chain; `feedback_deleted` in the
+  erase result; bystander isolation re-proven.
+- **Tests (+17)**: 3 engine workflow (tick fan-out/rollup, judge-failure
+  drops sample only, sampler-failure skips workspace only) + 6
+  `PgOnlineEval` gateway testcontainers **under the worker role** (settings
+  targets + clamp, sampler filters/anti-join/RLS fence, judge
+  score/replay/fail-soft rows, drift alert + edge-trigger + audit,
+  min-samples/no-baseline guards) + 8 feedback/online-config API. **Gates:**
+  ruff / format / mypy (**294**) / lint-imports (**5/0**) / **995 pytest, 3
+  skipped**; OpenAPI `/v1` snapshot regen (additive `FeedbackCreate/Out` +
+  the feedback path). No JS touched.
+- **Deviations / v1 notes:** (a) Opus deviation accepted — `seeded_case_id`
+  is written in the feedback INSERT itself (case seeded first) because
+  `tamtree_app` deliberately holds no UPDATE on the append-only `feedback`
+  table; (b) the drift baseline compares a judged-quality rolling score
+  against a suite pass-rate baseline — same 0..1 scale, different
+  estimators, exactly what the WS4 spec text prescribes; (c)
+  `system_schedules.py` has no dedicated test (the Temporal time-skipping
+  env doesn't support Schedules) — it is a thin idempotent `create_schedule`
+  wrapper, boot-guarded best-effort; (d) online judge calls aren't
+  usage-ledgered (same class as P7.1/P7.4/P7.5); (e) the schedule interval
+  is a code constant (60 min) — per-deployment tuning is a follow-up
+  setting; (f) editor test runs are excluded by `flow_version >= 1`, not by
+  a dedicated trigger kind.
 
 **2026-07-10 — P7.5 COMPLETE — Promotion gates (WS4).** Publishing a flow now
 runs its eval gate. The **async-promotion model was confirmed with the user**

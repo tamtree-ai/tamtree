@@ -23,6 +23,10 @@ from tamtree_engine import (
     EvalCaseOutcome,
     EvalPlan,
     ObjectStore,
+    OnlineEvalTarget,
+    OnlineJudgeOutcome,
+    OnlineRollupResult,
+    OnlineSampleRun,
     tool_calls_key,
     trigger_input_key,
 )
@@ -36,6 +40,17 @@ from tamtree_sdk.ids import uuid7
 __all__ = ["PgEvalGateway"]
 
 _JUDGE_SETTING = "eval_judge_model_profile"
+
+# P7.6 online quality: workspace settings written by the
+# `/api/eval-suites/online-config` endpoints (evals_api.py mirrors these keys).
+_SAMPLE_PCT_SETTING = "online_eval_sample_pct"
+_DRIFT_DELTA_SETTING = "online_eval_drift_delta"
+_DEFAULT_DRIFT_DELTA = 0.1
+
+_ONLINE_RUBRIC = "The response is helpful, accurate, and fully addresses the user's request."
+_SAMPLE_BATCH_LIMIT = 200  # per workspace per tick — bounds one tick's judge spend
+_DRIFT_MIN_SAMPLES = 5  # rolling scores over fewer samples are noise, never an alert
+_ROLLUP_WINDOW_DAYS = 8  # recompute window: the 7-day drift window plus today
 
 
 def _longest_text(doc: Any) -> str:
@@ -442,3 +457,262 @@ class PgEvalGateway:
                 },
             )
         return score
+
+    # -- P7.6 online quality ----------------------------------------------------
+
+    async def list_online_targets(self) -> list[OnlineEvalTarget]:
+        """Workspaces with sampling enabled. `workspaces` is the tenant root
+        (no RLS on it — the policy column *is* its id), so this is the one
+        deliberately cross-workspace read; the worker roles hold SELECT on it
+        since 0022."""
+        async with self._engine.begin() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT id,"
+                        f" COALESCE((settings->>'{_SAMPLE_PCT_SETTING}')::double precision, 0)"
+                        " AS sample_pct,"
+                        f" COALESCE((settings->>'{_DRIFT_DELTA_SETTING}')::double precision,"
+                        f" {_DEFAULT_DRIFT_DELTA}) AS drift_delta"
+                        " FROM workspaces"
+                        f" WHERE COALESCE((settings->>'{_SAMPLE_PCT_SETTING}')"
+                        "::double precision, 0) > 0"
+                    )
+                )
+            ).all()
+        return [
+            OnlineEvalTarget(
+                workspace_id=str(row.id),
+                sample_pct=min(float(row.sample_pct), 100.0),
+                drift_delta=float(row.drift_delta),
+            )
+            for row in rows
+        ]
+
+    async def sample_online_runs(
+        self, workspace_id: str, *, sample_pct: float, lookback_hours: float
+    ) -> list[OnlineSampleRun]:
+        """N% of the window's completed prod runs: succeeded, not an eval
+        child (`trigger_type != 'eval'`), a real published version
+        (`flow_version >= 1` — editor test runs insert version 0), and not
+        yet sampled. The NOT EXISTS anti-join is the idempotency mechanism:
+        a re-run tick or an overlapping lookback re-offers only unjudged
+        runs."""
+        fraction = min(max(sample_pct, 0.0), 100.0) / 100.0
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT r.id, r.flow_id, r.flow_version FROM runs r"
+                        " WHERE r.status = 'succeeded' AND r.trigger_type != 'eval'"
+                        " AND r.flow_version >= 1"
+                        " AND r.completed_at > now() - make_interval(hours => :lookback)"
+                        " AND NOT EXISTS (SELECT 1 FROM online_eval_samples s"
+                        "  WHERE s.run_id = r.id)"
+                        " AND random() < :fraction"
+                        " ORDER BY r.completed_at LIMIT :batch"
+                    ),
+                    {
+                        "lookback": lookback_hours,
+                        "fraction": fraction,
+                        "batch": _SAMPLE_BATCH_LIMIT,
+                    },
+                )
+            ).all()
+        return [
+            OnlineSampleRun(
+                run_id=str(row.id), flow_id=str(row.flow_id), flow_version=int(row.flow_version)
+            )
+            for row in rows
+        ]
+
+    async def _online_input_text(self, workspace_id: str, run_id: str) -> str:
+        """The sampled run's trigger input as the judge sees it (best-effort —
+        an unreadable input just means the judge scores output-only)."""
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            row = (
+                await conn.execute(
+                    text("SELECT input_ref FROM runs WHERE id = :id"), {"id": run_id}
+                )
+            ).first()
+        if row is None or not row.input_ref:
+            return ""
+        doc = await self._store.get_json(str(row.input_ref))
+        if isinstance(doc, dict):
+            main = doc.get("main")
+            if isinstance(main, list) and main and isinstance(main[0], dict):
+                payload = main[0].get("json")
+                if isinstance(payload, dict):
+                    return _case_input_text(payload)
+        return ""
+
+    async def _record_online_sample(
+        self,
+        workspace_id: str,
+        *,
+        run: "dict[str, Any]",
+        score: float | None,
+        rationale: str | None,
+        error: str | None,
+    ) -> None:
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            await conn.execute(
+                text(
+                    "INSERT INTO online_eval_samples"
+                    " (workspace_id, run_id, flow_id, flow_version, score, rationale, error)"
+                    " VALUES (:ws, :run_id, :flow_id, :version, :score, :rationale, :error)"
+                ),
+                {
+                    "ws": workspace_id,
+                    "run_id": run["run_id"],
+                    "flow_id": run["flow_id"],
+                    "version": run["flow_version"],
+                    "score": score,
+                    "rationale": (rationale or "")[:2_000] or None,
+                    "error": error,
+                },
+            )
+
+    async def judge_online_sample(
+        self, workspace_id: str, *, run_id: str, flow_id: str, flow_version: int
+    ) -> OnlineJudgeOutcome:
+        """Score one sampled run 0..1 against the generic quality rubric via
+        the workspace's eval judge profile and record the sample row.
+        Fail-soft: any judge problem records an *error* row — the sample is
+        consumed (the anti-join stops re-offering it) but never scored, so it
+        cannot drag a rollup down. Idempotent: an activity retry that finds
+        the row recorded replays it."""
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            existing = (
+                await conn.execute(
+                    text(
+                        "SELECT score, error FROM online_eval_samples WHERE run_id = :run_id"
+                        " ORDER BY created_at LIMIT 1"
+                    ),
+                    {"run_id": run_id},
+                )
+            ).first()
+        if existing is not None:
+            return OnlineJudgeOutcome(
+                run_id=run_id,
+                score=float(existing.score) if existing.score is not None else None,
+                error=str(existing.error) if existing.error else None,
+            )
+
+        run = {"run_id": run_id, "flow_id": flow_id, "flow_version": flow_version}
+        score: float | None = None
+        rationale: str | None = None
+        error: str | None = None
+        try:
+            result = await self._run_result(workspace_id, run_id, None)
+            if not result.output_text:
+                error = "run has no readable output"
+            else:
+                judge = self._registry.judges().get("llm")
+                chat = await self._judge_chat(workspace_id, None)
+                if judge is None or chat is None:
+                    error = "no eval judge model configured (eval_judge_model_profile setting)"
+                else:
+                    input_text = await self._online_input_text(workspace_id, run_id)
+                    verdict = await judge.score(
+                        _ONLINE_RUBRIC, input_text, result.output_text, {"chat": chat}
+                    )
+                    score = (min(5.0, max(1.0, float(verdict.score))) - 1.0) / 4.0
+                    rationale = verdict.rationale
+        except Exception as exc:  # fail-soft: observability must never raise
+            error = f"judge failed: {exc}"
+        await self._record_online_sample(
+            workspace_id, run=run, score=score, rationale=rationale, error=error
+        )
+        return OnlineJudgeOutcome(run_id=run_id, score=score, error=error)
+
+    async def rollup_quality(self, workspace_id: str, *, drift_delta: float) -> OnlineRollupResult:
+        """Recompute the recent `quality_rollups` from the samples, then flag
+        drift: a version whose 7-day sample-weighted rolling score sits more
+        than `drift_delta` below its promotion-gate baseline
+        (`flow_versions.eval_score`; no baseline — ungated publish — means no
+        drift signal). Alerting is edge-triggered: the audit row lands only
+        when no rollup in the window was already flagged."""
+        alerts: list[str] = []
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            upserted = await conn.execute(
+                text(
+                    "INSERT INTO quality_rollups"
+                    " (workspace_id, flow_id, flow_version, day, sample_count, avg_score,"
+                    "  updated_at)"
+                    " SELECT :ws, s.flow_id, s.flow_version,"
+                    "  (s.created_at AT TIME ZONE 'UTC')::date,"
+                    "  COUNT(s.score), AVG(s.score), now()"
+                    " FROM online_eval_samples s"
+                    " WHERE s.created_at > now() - make_interval(days => :window)"
+                    "  AND s.score IS NOT NULL"
+                    " GROUP BY s.flow_id, s.flow_version, (s.created_at AT TIME ZONE 'UTC')::date"
+                    " ON CONFLICT (workspace_id, flow_id, flow_version, day)"
+                    " DO UPDATE SET sample_count = EXCLUDED.sample_count,"
+                    "  avg_score = EXCLUDED.avg_score, updated_at = now()"
+                ),
+                {"ws": workspace_id, "window": _ROLLUP_WINDOW_DAYS},
+            )
+            rolling = (
+                await conn.execute(
+                    text(
+                        "SELECT r.flow_id, r.flow_version,"
+                        " SUM(r.avg_score * r.sample_count)"
+                        "  / NULLIF(SUM(r.sample_count), 0) AS rolling,"
+                        " SUM(r.sample_count) AS samples,"
+                        " BOOL_OR(r.drift_alert) AS already_alerting,"
+                        " v.eval_score AS baseline"
+                        " FROM quality_rollups r"
+                        " JOIN flow_versions v"
+                        "  ON v.flow_id = r.flow_id AND v.version = r.flow_version"
+                        " WHERE r.day > (now() AT TIME ZONE 'UTC')::date - 7"
+                        " GROUP BY r.flow_id, r.flow_version, v.eval_score"
+                    )
+                )
+            ).all()
+            for row in rolling:
+                if row.baseline is None or row.rolling is None:
+                    continue
+                if int(row.samples) < _DRIFT_MIN_SAMPLES:
+                    continue
+                if float(row.baseline) - float(row.rolling) <= drift_delta:
+                    continue
+                await conn.execute(
+                    text(
+                        "UPDATE quality_rollups SET drift_alert = true, updated_at = now()"
+                        " WHERE flow_id = :flow_id AND flow_version = :version"
+                        "  AND day = (SELECT MAX(day) FROM quality_rollups"
+                        "   WHERE flow_id = :flow_id AND flow_version = :version"
+                        "    AND day > (now() AT TIME ZONE 'UTC')::date - 7)"
+                    ),
+                    {"flow_id": str(row.flow_id), "version": int(row.flow_version)},
+                )
+                if not row.already_alerting:
+                    await conn.execute(
+                        text(
+                            "INSERT INTO audit_log (workspace_id, actor_role, action,"
+                            " target_type, target_id, outcome, metadata)"
+                            " VALUES (:ws, 'system', 'online_eval.drift_alert', 'flow',"
+                            " :target, 'success', CAST(:metadata AS jsonb))"
+                        ),
+                        {
+                            "ws": workspace_id,
+                            "target": str(row.flow_id),
+                            "metadata": json.dumps(
+                                {
+                                    "flow_version": int(row.flow_version),
+                                    "rolling_score": round(float(row.rolling), 4),
+                                    "baseline_score": round(float(row.baseline), 4),
+                                    "drift_delta": drift_delta,
+                                    "samples": int(row.samples),
+                                }
+                            ),
+                        },
+                    )
+                    alerts.append(f"{row.flow_id}:{row.flow_version}")
+        return OnlineRollupResult(rollups=int(upserted.rowcount or 0), drift_alerts=alerts)

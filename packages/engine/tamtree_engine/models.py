@@ -643,3 +643,85 @@ class PromotionOutcome(BaseModel):
     published: bool
     eval_score: float | None = None
     results: list[PromotionGateResult] = Field(default_factory=list)
+
+
+# -- P7.6 online quality (tamtree-system) ----------------------------------------
+
+
+class OnlineEvalTickInput(BaseModel):
+    """`OnlineEvalWorkflow` argument (tamtree-system, P7.6): one scheduled
+    sampling tick. The lookback doubles the schedule interval so a skipped
+    tick (overlap policy, worker outage) never leaves an unsampled gap — the
+    sampler's NOT EXISTS anti-join keeps re-sampling idempotent."""
+
+    lookback_hours: float = 2.0
+
+
+class OnlineEvalTarget(BaseModel):
+    """One workspace with online sampling enabled (`online_eval_sample_pct`
+    workspace setting > 0), with its drift threshold."""
+
+    workspace_id: str
+    sample_pct: float
+    drift_delta: float = 0.1
+
+
+class OnlineEvalTargets(BaseModel):
+    targets: list[OnlineEvalTarget] = Field(default_factory=list)
+
+
+class OnlineSampleRunsInput(BaseModel):
+    workspace_id: str
+    sample_pct: float
+    lookback_hours: float
+
+
+class OnlineSampleRun(BaseModel):
+    """One sampled prod run to judge: its pinned flow coordinates come along
+    so the rollup keys on (flow, version) without re-reading the runs row."""
+
+    run_id: str
+    flow_id: str
+    flow_version: int
+
+
+class OnlineSampleBatch(BaseModel):
+    workspace_id: str
+    runs: list[OnlineSampleRun] = Field(default_factory=list)
+
+
+class OnlineJudgeInput(BaseModel):
+    workspace_id: str
+    run: OnlineSampleRun
+
+
+class OnlineJudgeOutcome(BaseModel):
+    """One judged sample as recorded on `online_eval_samples`: a 0..1
+    normalized judge score, or the error that kept it unscored (fail-soft —
+    online eval is observability, never enforcement)."""
+
+    run_id: str
+    score: float | None = None
+    error: str | None = None
+
+
+class OnlineRollupInput(BaseModel):
+    workspace_id: str
+    drift_delta: float
+
+
+class OnlineRollupResult(BaseModel):
+    """What `rollup_quality` returns: how many (flow, version, day) rollups
+    were recomputed and which flow versions newly crossed the drift threshold
+    this tick (`"{flow_id}:{version}"` — already-alerting versions are not
+    re-reported)."""
+
+    rollups: int = 0
+    drift_alerts: list[str] = Field(default_factory=list)
+
+
+class OnlineEvalTickResult(BaseModel):
+    workspaces: int = 0
+    sampled: int = 0
+    judged: int = 0
+    drift_alerts: int = 0

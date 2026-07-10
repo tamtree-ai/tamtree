@@ -1551,6 +1551,140 @@
         "title": "EvalSuiteUpdate",
         "type": "object"
       },
+      "FeedbackCreate": {
+        "properties": {
+          "comment": {
+            "default": "",
+            "maxLength": 10000,
+            "title": "Comment",
+            "type": "string"
+          },
+          "rating": {
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Rating",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rating"
+        ],
+        "title": "FeedbackCreate",
+        "type": "object"
+      },
+      "FeedbackListOut": {
+        "properties": {
+          "comment": {
+            "title": "Comment",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "rating": {
+            "title": "Rating",
+            "type": "integer"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "seeded_case_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seeded Case Id"
+          }
+        },
+        "required": [
+          "id",
+          "run_id",
+          "rating",
+          "comment",
+          "seeded_case_id",
+          "created_at",
+          "flow_id"
+        ],
+        "title": "FeedbackListOut",
+        "type": "object"
+      },
+      "FeedbackOut": {
+        "properties": {
+          "comment": {
+            "title": "Comment",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "rating": {
+            "title": "Rating",
+            "type": "integer"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "seeded_case_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seeded Case Id"
+          }
+        },
+        "required": [
+          "id",
+          "run_id",
+          "rating",
+          "comment",
+          "seeded_case_id",
+          "created_at"
+        ],
+        "title": "FeedbackOut",
+        "type": "object"
+      },
+      "FeedbackPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FeedbackListOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "FeedbackPage",
+        "type": "object"
+      },
       "FlowCreate": {
         "properties": {
           "definition": {
@@ -3118,6 +3252,26 @@
         "title": "NodeSettings",
         "type": "object"
       },
+      "OnlineEvalConfig": {
+        "properties": {
+          "drift_delta": {
+            "default": 0.1,
+            "exclusiveMinimum": 0.0,
+            "maximum": 1.0,
+            "title": "Drift Delta",
+            "type": "number"
+          },
+          "sample_pct": {
+            "default": 0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Sample Pct",
+            "type": "number"
+          }
+        },
+        "title": "OnlineEvalConfig",
+        "type": "object"
+      },
       "PersonaCreate": {
         "properties": {
           "content_md": {
@@ -3464,6 +3618,10 @@
             "title": "End User Id",
             "type": "string"
           },
+          "feedback_deleted": {
+            "title": "Feedback Deleted",
+            "type": "integer"
+          },
           "kb_documents_deleted": {
             "title": "Kb Documents Deleted",
             "type": "integer"
@@ -3490,6 +3648,7 @@
           "runs_deleted",
           "conversations_deleted",
           "memories_deleted",
+          "feedback_deleted",
           "kb_documents_deleted",
           "threads_dispatched",
           "thread_erase_dispatched"
@@ -5250,6 +5409,55 @@
           }
         },
         "summary": "Get Run"
+      }
+    },
+    "/v1/runs/{run_id}/feedback": {
+      "post": {
+        "operationId": "create_feedback_v1_runs__run_id__feedback_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Feedback"
       }
     },
     "/v1/runs/{run_id}/steps": {

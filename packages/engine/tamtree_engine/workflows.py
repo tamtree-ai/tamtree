@@ -52,6 +52,13 @@ with workflow.unsafe.imports_passed_through():
         KbIngestFail,
         KbIngestInput,
         NodeStepInput,
+        OnlineEvalTickInput,
+        OnlineEvalTickResult,
+        OnlineJudgeInput,
+        OnlineJudgeOutcome,
+        OnlineRollupInput,
+        OnlineSampleRun,
+        OnlineSampleRunsInput,
         PersistCrewNodeOutputInput,
         PersistErrorOutputInput,
         PipelineCallPlan,
@@ -74,6 +81,7 @@ __all__ = [
     "CrewWorkflow",
     "EvalRunWorkflow",
     "KbIngestWorkflow",
+    "OnlineEvalWorkflow",
     "PipelineWorkflow",
     "PrivacyEraseWorkflow",
     "PromotionWorkflow",
@@ -788,3 +796,97 @@ class PromotionWorkflow:
             start_to_close_timeout=_PROMOTION_FINALIZE_TIMEOUT,
             retry_policy=_HOUSEKEEPING_RETRY,
         )
+
+
+# P7.6 online quality: one judge model call per sample; the rollup is a pair
+# of aggregate statements. Judge failures are recorded gateway-side (fail-soft
+# error rows), so a raised judge activity means infrastructure trouble — retry
+# once, then drop the sample (the anti-join re-offers the run next tick).
+_ONLINE_JUDGE_TIMEOUT = timedelta(seconds=120)
+_ONLINE_JUDGE_RETRY = RetryPolicy(maximum_attempts=2)
+_ONLINE_FAN_OUT = 4  # concurrent judge calls per workspace
+
+
+@workflow.defn
+class OnlineEvalWorkflow:
+    """P7.6 WS4 online quality (tamtree-system): the hourly Temporal-Schedule
+    tick. For every workspace with sampling enabled (`online_eval_sample_pct`
+    setting): sample N% of the window's completed prod runs, judge each
+    sample against the workspace's eval judge profile, recompute the
+    per-(flow, version, day) `quality_rollups`, and flag drift when a
+    version's 7-day rolling score drops more than the configured delta below
+    its promotion-gate baseline.
+
+    Fail-soft throughout — online eval observes production, it never blocks
+    it. A workspace whose sampling or rollup raises is skipped this tick (the
+    idempotent sampler catches its window up on the next one); a failed judge
+    call drops that sample the same way."""
+
+    @workflow.run
+    async def run(self, inp: OnlineEvalTickInput) -> OnlineEvalTickResult:
+        targets = await workflow.execute_activity_method(
+            EvalActivities.list_online_targets,
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+        result = OnlineEvalTickResult(workspaces=len(targets.targets))
+        for target in targets.targets:
+            try:
+                batch = await workflow.execute_activity_method(
+                    EvalActivities.sample_online_runs,
+                    OnlineSampleRunsInput(
+                        workspace_id=target.workspace_id,
+                        sample_pct=target.sample_pct,
+                        lookback_hours=inp.lookback_hours,
+                    ),
+                    start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                    retry_policy=_HOUSEKEEPING_RETRY,
+                )
+            except ActivityError:
+                workflow.logger.warning(
+                    "online eval sampling failed; skipping workspace this tick", exc_info=True
+                )
+                continue
+            result.sampled += len(batch.runs)
+
+            semaphore = asyncio.Semaphore(_ONLINE_FAN_OUT)
+
+            async def _judge(
+                run: OnlineSampleRun,
+                workspace_id: str,
+                semaphore: asyncio.Semaphore = semaphore,
+            ) -> OnlineJudgeOutcome | None:
+                async with semaphore:
+                    try:
+                        return await workflow.execute_activity_method(
+                            EvalActivities.judge_online_sample,
+                            OnlineJudgeInput(workspace_id=workspace_id, run=run),
+                            start_to_close_timeout=_ONLINE_JUDGE_TIMEOUT,
+                            retry_policy=_ONLINE_JUDGE_RETRY,
+                        )
+                    except ActivityError:
+                        return None  # unsampled: re-offered by the next tick's anti-join
+
+            outcomes = await asyncio.gather(
+                *(_judge(run, target.workspace_id) for run in batch.runs)
+            )
+            result.judged += sum(1 for outcome in outcomes if outcome is not None)
+
+            # Roll up even with zero fresh samples: drift tracks a trailing
+            # 7-day window, so it can newly trip on a quiet day.
+            try:
+                rollup = await workflow.execute_activity_method(
+                    EvalActivities.rollup_quality,
+                    OnlineRollupInput(
+                        workspace_id=target.workspace_id, drift_delta=target.drift_delta
+                    ),
+                    start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                    retry_policy=_HOUSEKEEPING_RETRY,
+                )
+            except ActivityError:
+                workflow.logger.warning(
+                    "online eval rollup failed; skipping workspace this tick", exc_info=True
+                )
+                continue
+            result.drift_alerts += len(rollup.drift_alerts)
+        return result

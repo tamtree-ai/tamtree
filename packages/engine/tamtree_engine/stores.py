@@ -28,6 +28,10 @@ if TYPE_CHECKING:
         EvalPlan,
         IngestPlan,
         IngestResult,
+        OnlineEvalTarget,
+        OnlineJudgeOutcome,
+        OnlineRollupResult,
+        OnlineSampleRun,
         PromotionGateItem,
         PromotionOutcome,
         PublishedFlow,
@@ -382,6 +386,41 @@ class EvalGateway(Protocol):
         """Record the terminal eval run: weighted suite score + per-case
         results onto the `eval_runs` row (`failed` when `error` is set, else
         `succeeded`). Returns the recorded score. Idempotent."""
+        ...
+
+    # -- P7.6 online quality (same WS4 seam: judge + catalog stay server-side)
+
+    async def list_online_targets(self) -> "list[OnlineEvalTarget]":
+        """Workspaces with online sampling enabled (`online_eval_sample_pct`
+        setting > 0), each with its sampling rate and drift delta."""
+        ...
+
+    async def sample_online_runs(
+        self, workspace_id: str, *, sample_pct: float, lookback_hours: float
+    ) -> "list[OnlineSampleRun]":
+        """Sample completed prod runs (succeeded, non-eval trigger, a real
+        published version) from the lookback window that have no
+        `online_eval_samples` row yet — the anti-join is what makes a
+        re-sampled window idempotent."""
+        ...
+
+    async def judge_online_sample(
+        self, workspace_id: str, *, run_id: str, flow_id: str, flow_version: int
+    ) -> "OnlineJudgeOutcome":
+        """Judge one sampled run's output against the generic quality rubric
+        (workspace `eval_judge_model_profile`), normalize the 1-5 verdict to
+        0..1, and record the `online_eval_samples` row. Fail-soft: a judge
+        failure records an error row (never raises, never blocks anything)."""
+        ...
+
+    async def rollup_quality(
+        self, workspace_id: str, *, drift_delta: float
+    ) -> "OnlineRollupResult":
+        """Recompute `quality_rollups` per (flow, version, day) from the
+        recent samples, then flag drift: a version whose 7-day sample-weighted
+        rolling score sits more than `drift_delta` below its promotion-gate
+        baseline (`flow_versions.eval_score`) gets `drift_alert` set and — on
+        the false→true transition only — an `audit_log` row."""
         ...
 
 

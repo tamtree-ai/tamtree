@@ -29,10 +29,18 @@ from tamtree_engine.models import (
     EvalPlan,
     EvalRunInput,
     FinalizeEvalRunInput,
+    OnlineEvalTargets,
+    OnlineJudgeInput,
+    OnlineJudgeOutcome,
+    OnlineRollupInput,
+    OnlineRollupResult,
+    OnlineSampleBatch,
+    OnlineSampleRunsInput,
     RunInput,
     RunOutput,
 )
 from tamtree_engine.runtime import NAMESPACE_RUNS, RuntimeContext
+from tamtree_engine.stores import EvalGateway
 
 __all__ = ["EvalActivities"]
 
@@ -209,4 +217,47 @@ class EvalActivities:
             inp.eval_run_id,
             outcomes=inp.outcomes,
             error=inp.error,
+        )
+
+    # -- P7.6 online quality ---------------------------------------------------
+
+    def _online_gateway(self) -> EvalGateway:
+        gateway = self._ctx.evals
+        if gateway is None:
+            raise ApplicationError("worker booted without an eval gateway", non_retryable=True)
+        return gateway
+
+    @activity.defn
+    async def list_online_targets(self) -> OnlineEvalTargets:
+        """Workspaces with online sampling enabled, each with its rate and
+        drift delta (workspace settings, read gateway-side)."""
+        targets = await self._online_gateway().list_online_targets()
+        return OnlineEvalTargets(targets=targets)
+
+    @activity.defn
+    async def sample_online_runs(self, inp: OnlineSampleRunsInput) -> OnlineSampleBatch:
+        """Sample not-yet-judged completed prod runs from the lookback window
+        (idempotent — the gateway anti-joins `online_eval_samples`)."""
+        runs = await self._online_gateway().sample_online_runs(
+            inp.workspace_id, sample_pct=inp.sample_pct, lookback_hours=inp.lookback_hours
+        )
+        return OnlineSampleBatch(workspace_id=inp.workspace_id, runs=runs)
+
+    @activity.defn
+    async def judge_online_sample(self, inp: OnlineJudgeInput) -> OnlineJudgeOutcome:
+        """Judge one sampled run and record its `online_eval_samples` row.
+        Fail-soft gateway-side: a judge failure lands as an error row."""
+        return await self._online_gateway().judge_online_sample(
+            inp.workspace_id,
+            run_id=inp.run.run_id,
+            flow_id=inp.run.flow_id,
+            flow_version=inp.run.flow_version,
+        )
+
+    @activity.defn
+    async def rollup_quality(self, inp: OnlineRollupInput) -> OnlineRollupResult:
+        """Recompute `quality_rollups` from recent samples and flag drift
+        against each version's promotion-gate baseline."""
+        return await self._online_gateway().rollup_quality(
+            inp.workspace_id, drift_delta=inp.drift_delta
         )

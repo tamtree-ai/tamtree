@@ -20,9 +20,11 @@ two-part:
 Subject key model: the request identifies the subject by `end_user_id`. KB
 content has no per-subject linkage, so the request body carries an optional
 `kb_document_ids` list naming the subject's uploaded documents. `feedback`
-does not exist yet (it lands in P7.6) and is out of scope here; there is also
-no audit_log table yet, so recording the erase as an audit event is a
-documented follow-up.
+(P7.6) rides the same transaction: rows on the subject's runs cascade with
+the runs delete (`feedback.run_id` FK), and rows carrying the subject's
+`end_user_id` on other runs are deleted explicitly — feedback comments are
+subject content. Recording the erase as an audit event is still a documented
+follow-up (the `audit_log` table exists since P7.2).
 """
 
 import logging
@@ -64,6 +66,7 @@ class PrivacyEraseResult(BaseModel):
     runs_deleted: int
     conversations_deleted: int
     memories_deleted: int
+    feedback_deleted: int
     kb_documents_deleted: int
     threads_dispatched: int  # number of conversation threads sent for erase
     thread_erase_dispatched: bool  # False when no system Temporal client is configured
@@ -186,6 +189,23 @@ async def erase_end_user(
                 )
             ).scalar_one()
         )
+        # Feedback (P7.6): rows on the subject's runs cascade with the runs
+        # delete below; rows carrying the subject's end_user_id on other runs
+        # are deleted explicitly. Count both before anything is removed.
+        feedback_deleted = int(
+            (
+                await conn.execute(
+                    text(
+                        "SELECT count(*) FROM feedback WHERE end_user_id = :eu"
+                        " OR run_id = ANY(CAST(:rids AS uuid[]))"
+                    ),
+                    {"eu": end_user_id, "rids": run_ids},
+                )
+            ).scalar_one()
+        )
+        await conn.execute(
+            text("DELETE FROM feedback WHERE end_user_id = :eu"), {"eu": end_user_id}
+        )
 
         runs_deleted = 0
         if run_ids:  # cascades run_steps (0002 FK)
@@ -230,6 +250,7 @@ async def erase_end_user(
         runs_deleted=runs_deleted,
         conversations_deleted=conversations_deleted,
         memories_deleted=memories_deleted,
+        feedback_deleted=feedback_deleted,
         kb_documents_deleted=kb_documents_deleted,
         threads_dispatched=len(conversation_ids),
         thread_erase_dispatched=thread_erase_dispatched,

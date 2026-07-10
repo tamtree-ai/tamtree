@@ -17,6 +17,7 @@ import {
   GitBranch,
   Home,
   KeyRound,
+  Lightbulb,
   ListChecks,
   LogOut,
   Moon,
@@ -65,6 +66,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     label: 'Quality & safety',
     items: [
       { to: '/evals', label: 'Evaluations', icon: ListChecks },
+      { to: '/proposals', label: 'Suggested fixes', icon: Lightbulb },
       { to: '/guardrails', label: 'Guardrails', icon: Shield },
       { to: '/policies', label: 'Policies', icon: Boxes },
     ],

@@ -379,6 +379,91 @@ async def test_seed_case_from_run(
     assert no_payload.json()["error"]["code"] == "run_has_no_payloads"
 
 
+async def _seed_step(
+    admin_engine: AsyncEngine,
+    object_store: InMemoryObjectStore,
+    workspace_id: str,
+    run_id: str,
+    *,
+    node_id: str,
+    step_index: int,
+    output: Any = None,
+) -> None:
+    output_ref = (
+        f"ws/{workspace_id}/runs/{run_id}/steps/{node_id}.json" if output is not None else None
+    )
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO run_steps (run_id, workspace_id, step_index, node_id, node_type,"
+                " status, output_ref)"
+                " VALUES (:run, :ws, :idx, :node, 'tamtree.llm_chat', 'succeeded', :ref)"
+            ),
+            {
+                "run": run_id,
+                "ws": workspace_id,
+                "idx": step_index,
+                "node": node_id,
+                "ref": output_ref,
+            },
+        )
+    if output_ref is not None:
+        await object_store.put_json(output_ref, output)
+
+
+async def test_seed_case_from_run_step(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, object_store: InMemoryObjectStore
+) -> None:
+    """P7.7: `node_id` seeds the judge reference from that step's output —
+    the case input stays the run's trigger input."""
+    ws = await _workspace_id(api, admin_engine)
+    suite = await api.post("/api/eval-suites", json={"name": "step seeded"}, headers=CSRF)
+    suite_id = suite.json()["id"]
+    run_id = await _seed_run(admin_engine, object_store, ws, with_refs=True)
+    await _seed_step(
+        admin_engine,
+        object_store,
+        ws,
+        run_id,
+        node_id="chat",
+        step_index=1,
+        output={"main": [{"json": {"text": "Step said: refund escalated to a human."}}]},
+    )
+    await _seed_step(admin_engine, object_store, ws, run_id, node_id="notify", step_index=2)
+
+    seeded = await api.post(
+        f"/api/eval-suites/{suite_id}/cases/from-run/{run_id}",
+        json={"node_id": "chat"},
+        headers=CSRF,
+    )
+    assert seeded.status_code == 201, seeded.text
+    body = seeded.json()
+    assert body["input"] == {"question": "refund order 42?"}  # still the run's trigger input
+    assert body["name"] == f"run {run_id[:8]} · chat"
+    rubric = body["assertions"][0]["rubric"]
+    assert "Step said: refund escalated to a human." in rubric
+    assert "Refund approved for order 42." not in rubric  # not the run's final output
+
+    # A recorded step without an output payload still seeds (input-only case,
+    # reference-free rubric).
+    no_output = await api.post(
+        f"/api/eval-suites/{suite_id}/cases/from-run/{run_id}",
+        json={"node_id": "notify"},
+        headers=CSRF,
+    )
+    assert no_output.status_code == 201, no_output.text
+    assert "REFERENCE" not in no_output.json()["assertions"][0]["rubric"]
+
+    # A node the run never executed -> 404.
+    missing = await api.post(
+        f"/api/eval-suites/{suite_id}/cases/from-run/{run_id}",
+        json={"node_id": "ghost"},
+        headers=CSRF,
+    )
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "step_not_found"
+
+
 # -- P7.4: trigger + read eval runs -------------------------------------------
 
 

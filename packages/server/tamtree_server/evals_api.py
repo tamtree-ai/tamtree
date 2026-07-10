@@ -109,6 +109,9 @@ class EvalCaseUpdate(BaseModel):
 class SeedFromRun(BaseModel):
     name: str = ""
     assertions: list[Any] | None = None
+    # P7.7 per-step seeding: judge against this run step's output instead of
+    # the run's final output (steps are keyed by (run_id, node_id)).
+    node_id: str | None = None
 
 
 class JudgeProfileOut(BaseModel):
@@ -549,7 +552,10 @@ async def seed_case_from_run(
 ) -> EvalCaseOut:
     """Seed a case from a real run: its input payload becomes the case input,
     and its rendered answer seeds a default `judge` assertion (unless explicit
-    assertions are supplied)."""
+    assertions are supplied). With `node_id` (P7.7 trace-to-fix), the
+    reference answer comes from that step's recorded output instead — the
+    case input stays the run's trigger input, since steps don't record their
+    own inputs."""
     case_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
         await _require_suite(conn, suite_id)
@@ -570,19 +576,33 @@ async def seed_case_from_run(
                 input_read = True
                 case_input = _case_input_from_doc(doc)
 
-        output_ref = run.output_ref
-        if output_ref is None:
+        if body.node_id is not None:
             step = (
                 await conn.execute(
                     text(
                         "SELECT output_ref FROM run_steps"
-                        " WHERE run_id = :run_id AND output_ref IS NOT NULL"
-                        " ORDER BY step_index DESC LIMIT 1"
+                        " WHERE run_id = :run_id AND node_id = :node_id"
                     ),
-                    {"run_id": run_id},
+                    {"run_id": run_id, "node_id": body.node_id},
                 )
             ).first()
-            output_ref = step.output_ref if step is not None else None
+            if step is None:
+                raise ApiError(404, "step_not_found", f"run {run_id} has no step {body.node_id!r}")
+            output_ref = step.output_ref
+        else:
+            output_ref = run.output_ref
+            if output_ref is None:
+                step = (
+                    await conn.execute(
+                        text(
+                            "SELECT output_ref FROM run_steps"
+                            " WHERE run_id = :run_id AND output_ref IS NOT NULL"
+                            " ORDER BY step_index DESC LIMIT 1"
+                        ),
+                        {"run_id": run_id},
+                    )
+                ).first()
+                output_ref = step.output_ref if step is not None else None
 
         reference_text = ""
         output_read = False
@@ -596,6 +616,10 @@ async def seed_case_from_run(
             raise ApiError(
                 422, "run_has_no_payloads", f"run {run_id} has no input or output payload to seed"
             )
+
+        default_name = f"run {run_id[:8]}"
+        if body.node_id:
+            default_name += f" · {body.node_id}"
 
         if body.assertions is not None:
             assertions_json = _normalize_assertions(body.assertions)
@@ -625,7 +649,7 @@ async def seed_case_from_run(
                     "id": case_id,
                     "ws": ctx.workspace_id,
                     "suite_id": suite_id,
-                    "name": body.name or f"run {run_id[:8]}",
+                    "name": body.name or default_name,
                     "input": json.dumps(case_input),
                     "assertions": assertions_json,
                     "source_run_id": run_id,

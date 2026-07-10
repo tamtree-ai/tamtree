@@ -24,6 +24,7 @@ import { PersonasPage } from './pages/PersonasPage';
 import { PluginsPage } from './pages/PluginsPage';
 import { Placeholder } from './pages/Placeholder';
 import { PoliciesPage } from './pages/PoliciesPage';
+import { ProposalsPage } from './pages/ProposalsPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { RoutingPage } from './pages/RoutingPage';
 import { RunDetailPage } from './pages/RunDetailPage';
@@ -53,6 +54,7 @@ export function App() {
           <Route path="/skills" element={<SkillsPage />} />
           <Route path="/personas" element={<PersonasPage />} />
           <Route path="/policies" element={<PoliciesPage />} />
+          <Route path="/proposals" element={<ProposalsPage />} />
           <Route
             path="/guardrails"
             element={<Placeholder title="Guardrails" lands="the trust layer (P7)" />}

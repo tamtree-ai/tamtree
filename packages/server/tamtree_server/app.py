@@ -34,6 +34,7 @@ from tamtree_server.auth import (
     studio_router,
 )
 from tamtree_server.budgets_api import budgets_router
+from tamtree_server.change_proposals_api import change_proposals_router
 from tamtree_server.credentials import configure as configure_credentials
 from tamtree_server.credentials_api import credentials_router
 from tamtree_server.crypto import EnvelopeCrypto, resolve_root_key
@@ -221,6 +222,7 @@ def create_app(
     app.include_router(evals_router)  # eval suites + cases CRUD (P7.3)
     app.include_router(feedback_v1_router)  # run feedback + eval-case auto-seed (P7.6)
     app.include_router(feedback_router)  # feedback list surface (P7.6)
+    app.include_router(change_proposals_router)  # trace-to-fix instruction edits (P7.7)
     app.include_router(vector_stores_router)  # vector store inventory (P6.3)
     app.include_router(agents_router)  # agents CRUD (P-AGENTS)
     app.include_router(webhook_router)  # public trigger ingress (P3.2)

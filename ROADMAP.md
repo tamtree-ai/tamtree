@@ -195,7 +195,7 @@
 - [x] P7.4 `EvalRunWorkflow` (tamtree-system): fan-out cases as child runs in simulate mode (`ToolRuntime` mock mode returns fixtures/schema-valid fakes — never real side effects); editor "Preview run" uses the same mode *(built + gates green — see 2026-07-10 session note: `EvalRunWorkflow` + `EvalActivities` in the engine, evaluation behind the server-implemented `EvalGateway` seam (§20.2 rule 4 — the engine never imports `tamtree_evals`); `RunInput.simulate` + harness `SimulatedToolRuntime` (side-effecting tools mocked, every call recorded to `toolcalls.json`); migration 0026 `eval_runs` + `eval` trigger kind; `POST /api/eval-suites/{id}/run` + runs list/get; studio test-run `simulate` flag = the editor Preview run; deviations in the session note)*
 - [x] P7.5 Promotion gates: `POST /api/flows/{id}/publish` blocked unless every gate-attached suite ≥ threshold (default 0.9); score stored on `flow_versions.eval_score`; UI shows gate result; **workspaces with mandatory policies get a policy-compliance suite auto-attached to every gate** — a violating flow version cannot publish (test) *(built + gates green — see 2026-07-10 session note: async-promotion model confirmed with the user; the existing studio `POST /api/flows/{id}/publish` now inserts the candidate `flow_versions` row **un-activated** (`pending_gate`) and dispatches the tamtree-system `PromotionWorkflow`, which runs one `EvalRunWorkflow` per gate-attached suite (P7.4, simulate mode) and — via the server-implemented `PromotionGateway` finalize seam — activates the version only when every suite ≥ threshold, else `blocked`; `FlowProvider.load`'s by-version resolution lets the gate eval the candidate before activation; migration 0027 `promotion_gates` + `eval_suites.kind` + `version_status` {pending_gate,blocked}; `GET …/publish-status` + gate CRUD; mandatory-policy `policy_compliance` auto-attach; editor gate chip + polling `GateStatusBanner`. Deviations in the session note.)*
 - [x] P7.6 Online quality: `POST /v1/runs/{id}/feedback` → `feedback` + auto-seeded `eval_cases(source=feedback)`; `OnlineEvalWorkflow` (Schedule) samples N % of prod runs → `online_eval_samples` → `quality_rollups`; drift alert on 7-day rolling drop *(built + gates green — see 2026-07-10 session note: `POST /v1/runs/{id}/feedback` records rating 1–5 + comment, negative (≤ 2) auto-seeds a deduped `eval_cases(source='feedback')` into a lazily created "User feedback" suite; `OnlineEvalWorkflow` on an hourly tamtree-system Temporal Schedule (ensured idempotently at API boot) samples N % of completed prod runs per the `online_eval_sample_pct` workspace setting, judges each 0..1 via the workspace eval-judge profile (fail-soft error rows — observability never blocks), recomputes `quality_rollups` per (flow, version, day), and edge-triggers a drift alert (`quality_rollups.drift_alert` + `audit_log` `online_eval.drift_alert`) when the 7-day rolling score drops > `online_eval_drift_delta` below `flow_versions.eval_score`; migration 0028 (`feedback`, month-partitioned `online_eval_samples`, `quality_rollups`); `GET/PUT /api/eval-suites/online-config`, `GET /api/feedback`; GDPR erase now covers feedback (P6.8 follow-up closed). Deviations in the session note.)*
-- [ ] P7.7 Trace-to-fix: from any run step — "add as eval case" + "propose instruction edit" → `change_proposals`, applied only via publish+gate
+- [x] P7.7 Trace-to-fix: from any run step — "add as eval case" + "propose instruction edit" → `change_proposals`, applied only via publish+gate *(built + gates green — see 2026-07-11 session note: per-step case seeding (`SeedFromRun.node_id` — the step's recorded output becomes the judge reference), migration 0029 `change_proposals` (draft-value snapshot, run provenance ON DELETE SET NULL, engine-role grants per the 0027 studio precedent), `/api/change-proposals` create/list/get/apply/dismiss — **apply rewrites `flows.draft_definition` only, never a `flow_versions` row**, so the fix reaches production exclusively through publish + promotion gate (P7.5); stale-draft 409 + force; agent-managed crew-lead instructions are captured with `agent_id` but never machine-applied (agent edits activate immediately and would bypass the gate — 409 points at the agent page); run-detail step actions ("Add to eval suite" / "Suggest a fix", member prefill parsed from `delegate:{turn}:{member}` step ids) + `/proposals` "Suggested fixes" page with before/after diff and apply/dismiss. Deviations in the session note.)*
 - [ ] P7.8 `SkillScanWorkflow` (upgrades P4.8 interim scan): async scan in tamtree-system (secret/entropy + injection heuristics reusing P7.1 detectors + size), re-scan on edit **and** on policy change, quarantine flip detaches from agents + audit event
 - [ ] P7.9 P7 exit verified
 
@@ -256,6 +256,65 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-11 — P7.7 COMPLETE — Trace-to-fix (WS4).** From any run step:
+"add as eval case" and "propose instruction edit". Implemented end-to-end by
+**Fable 5** ("proceed as per the HANDOVER").
+
+- **Per-step eval-case seeding:** `POST /api/eval-suites/{suite}/cases/
+  from-run/{run}` gains `node_id` — the judge's reference answer comes from
+  that step's recorded output (`run_steps` are keyed `(run_id, node_id)`);
+  the case input stays the run's trigger input because steps don't record
+  their own inputs. Unknown step ⇒ 404 `step_not_found`; a step without an
+  output payload still seeds a reference-free rubric.
+- **`change_proposals` (migration 0029):** one row per proposed instruction
+  edit — target = `(flow_id, node_id, param, member_name?)`, `current_value`
+  snapshot (before/after diff + stale detection), `run_id` provenance
+  (ON DELETE SET NULL — GDPR run-erase never deletes the proposal record),
+  status `open|applied|dismissed`, append + status-flip grants to
+  `tamtree_engine` only (the studio control plane role, 0027 precedent), no
+  DELETE for any role. FORCE RLS.
+- **`/api/change-proposals`:** create resolves the run → flow draft, targets
+  an explicit node (pipeline steps) or the Agent root (crew runs record
+  synthetic step ids), validates the param is an instruction surface (member
+  `instructions` inside the root's `members` param; else a manifest-declared
+  **string** param, e.g. `llm_chat.system_prompt` — 422 `invalid_param`
+  otherwise). **Apply rewrites `flows.draft_definition` only** (validated
+  through the same `_validate_definition` as a draft save) and never mints or
+  activates a `flow_versions` row — tested — so the change ships only through
+  the normal publish + promotion-gate path. Draft moved since proposal ⇒ 409
+  `draft_changed`, retryable with `force`.
+- **Agent-managed leads:** an editor-built crew's lead instructions live on
+  the referenced standalone agent (`agent_id` on the root node), and agent
+  PATCH **activates immediately** (P-AGENTS) — machine-applying would bypass
+  the gate. So the proposal is still captured (snapshot read from the agent's
+  active version, `agent_id` recorded) but apply ⇒ 409 `agent_managed`; the
+  UI links to the agent page and the human applies + dismisses.
+- **FE:** run-detail step inspector gains "Add to eval suite" (suite picker,
+  seeds with the step's `node_id`) and "Suggest a fix" (proposed wording +
+  why; member name parsed from `delegate:{turn}:{member}` delegate-step ids;
+  `llm_chat` steps target `system_prompt`; data/trigger steps hide the
+  button). New `/proposals` **Suggested fixes** page (Quality & safety nav):
+  open/applied/dismissed tabs, before/after blocks, apply (+ forced retry on
+  draft-changed), dismiss, links to the run / workflow / agent.
+- **Tests +16:** 7 `test_change_proposals_api.py` (engine-role
+  testcontainers: round trip incl. no-version-minted proof, agent-managed,
+  pipeline param, stale+force, dismiss/terminal, 404s, RLS) + 1 per-step
+  seeding + 6 vitest (2 dialog flows, `proposalTarget` mapping, 3
+  ProposalsPage) + 2 existing suites extended. **Gates:** ruff / format /
+  mypy (**297**) / lint-imports (**5/0**) / **1003 pytest, 3 skipped**; FE
+  typecheck / lint / **174 vitest** / build; OpenAPI `/v1` snapshot regen
+  (additive ChangeProposal*/node_id component schemas).
+- **v1 deviations (non-blocking):** proposals capture *human-written*
+  wording — LLM-drafted suggestions (auto-propose from the trace) are a
+  follow-up; inline (non-agent) crew-lead instructions aren't a valid apply
+  target because `tamtree.agent` doesn't declare an `instructions` param (the
+  legacy inline path predates validation — editor crews are agent-referenced,
+  so create 422s only on hand-built legacy drafts); per-*iteration* crew step
+  granularity is the step row's granularity (one row per delegation/usage
+  step); Classify/Extract have no instruction-bearing string param in their
+  manifests, so the FE only offers fixes on crew + LLM Chat steps (the API
+  accepts any declared string param).
 
 **2026-07-10 — P7.6 COMPLETE — Online quality (WS4).** The feedback loop and
 the production quality monitor. Implemented per the working mode: **Fable 5

@@ -2772,6 +2772,62 @@
         "title": "PolicyUpdate",
         "type": "object"
       },
+      "PrivacyEraseRequest": {
+        "properties": {
+          "kb_document_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Kb Document Ids",
+            "type": "array"
+          }
+        },
+        "title": "PrivacyEraseRequest",
+        "type": "object"
+      },
+      "PrivacyEraseResult": {
+        "properties": {
+          "conversations_deleted": {
+            "title": "Conversations Deleted",
+            "type": "integer"
+          },
+          "end_user_id": {
+            "title": "End User Id",
+            "type": "string"
+          },
+          "kb_documents_deleted": {
+            "title": "Kb Documents Deleted",
+            "type": "integer"
+          },
+          "memories_deleted": {
+            "title": "Memories Deleted",
+            "type": "integer"
+          },
+          "runs_deleted": {
+            "title": "Runs Deleted",
+            "type": "integer"
+          },
+          "thread_erase_dispatched": {
+            "title": "Thread Erase Dispatched",
+            "type": "boolean"
+          },
+          "threads_dispatched": {
+            "title": "Threads Dispatched",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "end_user_id",
+          "runs_deleted",
+          "conversations_deleted",
+          "memories_deleted",
+          "kb_documents_deleted",
+          "threads_dispatched",
+          "thread_erase_dispatched"
+        ],
+        "title": "PrivacyEraseResult",
+        "type": "object"
+      },
       "RegisterBody": {
         "properties": {
           "email": {

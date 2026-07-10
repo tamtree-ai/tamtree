@@ -200,12 +200,15 @@ class AgentSource(Protocol):
 @runtime_checkable
 class ThreadStore(Protocol):
     """What the runner needs from `TenantCheckpointer` (§10.3): the saver
-    for graph compilation and tenant-derived thread configs."""
+    for graph compilation, tenant-derived thread configs, and the per-thread
+    erase the GDPR sweep calls (P6.8)."""
 
     @property
     def saver(self) -> Any: ...
 
     def config_for(self, workspace_id: str, conversation_id: str) -> dict[str, Any]: ...
+
+    async def erase_conversation(self, workspace_id: str, conversation_id: str) -> None: ...
 
 
 # -- crew config -------------------------------------------------------------
@@ -588,6 +591,13 @@ class CrewSegmentRunner:
             _log.warning(
                 "memory extraction failed for conversation %s", conversation_id, exc_info=True
             )
+
+    async def erase_threads(self, workspace_id: str, conversation_ids: list[str]) -> None:
+        """P6.8 GDPR erase: drop the LangGraph checkpoint rows for each of the
+        subject's conversations (worker-only `threads` schema, §10.3). Idempotent;
+        not best-effort — a failure surfaces so the PrivacyEraseWorkflow retries."""
+        for conversation_id in conversation_ids:
+            await self._threads.erase_conversation(workspace_id, conversation_id)
 
     async def _conversation_transcript(self, workspace_id: str, conversation_id: str) -> str:
         """Plain-text human/assistant turns from the latest checkpoint of the

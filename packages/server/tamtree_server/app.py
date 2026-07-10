@@ -45,6 +45,7 @@ from tamtree_server.oauth_api import oauth_router
 from tamtree_server.personas_api import personas_router
 from tamtree_server.plugins_api import plugins_router
 from tamtree_server.policies_api import policies_router
+from tamtree_server.privacy_api import privacy_router
 from tamtree_server.routing_rules_api import routing_rules_router
 from tamtree_server.settings import Settings
 from tamtree_server.studio import studio_flows_router
@@ -204,6 +205,7 @@ def create_app(
     app.include_router(knowledge_router)  # knowledge bases CRUD (P6.1)
     app.include_router(endusers_router)  # end-user identity + merge (P6.4)
     app.include_router(memories_router)  # long-term memory inspect/edit/delete (P6.5)
+    app.include_router(privacy_router)  # GDPR subject erase (P6.8)
     app.include_router(routing_rules_router)  # model routing rules (P6.6)
     app.include_router(vector_stores_router)  # vector store inventory (P6.3)
     app.include_router(agents_router)  # agents CRUD (P-AGENTS)

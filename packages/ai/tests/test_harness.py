@@ -110,6 +110,9 @@ class MemoryThreads:
     def config_for(self, workspace_id: str, conversation_id: str) -> dict[str, Any]:
         return {"configurable": {"thread_id": f"{workspace_id}:{conversation_id}"}}
 
+    async def erase_conversation(self, workspace_id: str, conversation_id: str) -> None:
+        await self.saver.adelete_thread(f"{workspace_id}:{conversation_id}")
+
 
 class FlakyModel(FakeModel):
     """Raises once on the given 1-based call attempt, then behaves — the

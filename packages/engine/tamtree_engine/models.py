@@ -37,6 +37,7 @@ __all__ = [
     "PlanEdge",
     "PlanNode",
     "PreparePipelineCallInput",
+    "PrivacyEraseInput",
     "PublishedFlow",
     "ResumeValue",
     "RunInput",
@@ -481,3 +482,16 @@ class KbIngestFail(BaseModel):
     workspace_id: str
     document_id: str
     error: str
+
+
+# -- P6.8 GDPR erase (tamtree-system) -------------------------------------------
+
+
+class PrivacyEraseInput(BaseModel):
+    """`PrivacyEraseWorkflow` argument (tamtree-system, P6.8): erase the
+    worker-only LangGraph thread store for a subject's conversations. All other
+    stores (runs/steps/object payloads/memories/KB/end_user) are purged
+    synchronously by the API — only `threads` requires the ai-worker (§10.3)."""
+
+    workspace_id: str
+    conversation_ids: list[str]

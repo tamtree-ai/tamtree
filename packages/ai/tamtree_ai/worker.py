@@ -94,13 +94,25 @@ class LazyCrewSegmentRunner:
             tool_runtime=self._tool_runtime,
         )
 
-    async def run_segment(
-        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
-    ) -> dict[str, Any]:
+    async def _ensure(self) -> "CrewSegmentRunner":
         async with self._lock:
             if self._runner is None:
                 self._runner = await self._build()
-        return await self._runner.run_segment(segment, heartbeat=heartbeat)
+        return self._runner
+
+    async def run_segment(
+        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+    ) -> dict[str, Any]:
+        runner = await self._ensure()
+        return await runner.run_segment(segment, heartbeat=heartbeat)
+
+    async def extract_memory(self, payload: dict[str, Any]) -> None:
+        runner = await self._ensure()
+        await runner.extract_memory(payload)
+
+    async def erase_threads(self, workspace_id: str, conversation_ids: list[str]) -> None:
+        runner = await self._ensure()
+        await runner.erase_threads(workspace_id, conversation_ids)
 
 
 def build_crew_runner(

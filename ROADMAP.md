@@ -176,7 +176,7 @@
 - [x] P6.5 Long-term memory: managed `memory.read`/`memory.write` tools against the `MemoryStore` protocol (§17.8; v1 default: pgvector `agent_memories`, community stores via `tamtree.memory_stores`); `memory_mode=long_term`; `/api/memories` inspect/edit/delete *(shipped: `memory.read`/`memory.write` native tools mirroring `knowledge.search` (registry-resolved store, best-effort embed); `agent_versions.memory_mode` (migration 0019, default `long_term`, 4-value CHECK) threaded AgentSource → `CrewConfig`; P6.4 recall + extraction now gate on `memory_mode ∈ {summary, long_term}` (resolved once in the harness); `/api/memories` list/filter/get/edit/delete (RLS) + Memory UI screen + agent-editor memory-mode control. Deviations in session note.)*
 - [x] P6.6 Routing & cascades: workspace routing rules (task tier → profile list), per-node override, cascade escalation on confidence/judge fail *(backend landed c1f68c4: `routing_rules` (migration 0020, per-tier ordered profile list) + `agent_versions.model_tier`; `run_cascade` coordinator + `CascadingChatModel`; resolver `resolve_route` (pin → tier route → workspace default); crew lead + AI nodes route/fail-over; `/api/routing-rules` CRUD; no-op `ResponseJudge` seam for P7. Frontend this session: `/routing` RoutingPage (per-tier ordered model-profile editor over `/api/routing-rules`) + "Routing" nav item; `lib/routing.ts`; agent editor **model-tier** control + `agent_versions.model_tier` wired through the agents API (read/write/clear). Tiers are a fixed enum `fast|balanced|deep`; v1 escalation = error + schema signals + no-op judge seam. Deviations in session note.)*
 - [x] P6.7 Retriever configuration surface (mode hybrid/dense/keyword, top-k, threshold, metadata filters) + labeled-corpus retrieval-quality test (RRF ≥ dense-only and ≥ FTS-only on recall@k) *(shipped: migration 0021 adds KB `retriever_top_k`/`retriever_min_score`/`retriever_filters`; KB API + `knowledge.search` read them as defaults, each overridable per call (k/mode/threshold/filters, filters **merge** over KB defaults); metadata equality filters implemented in **both** pgvector (jsonb `@>`, incl. the fused hybrid CTEs) and Qdrant (nested-`must` FieldConditions) + shared conformance filter test; threshold is a tool-layer min-score post-filter; retrieval-quality test proves RRF recall@k strictly beats dense-only and keyword-only on a labeled corpus; KnowledgePage gains a Retrieval-settings editor. Deviations in session note.)*
-- [ ] P6.8 GDPR erase → §7, §10.3, §11.2
+- [x] P6.8 GDPR erase → §7, §10.3, §11.2 *(shipped: `POST /api/privacy/erase/{end_user_id}` purges the subject across every store. Synchronous API-role fan-out (migration 0022 grants `tamtree_app` DELETE on runs/run_steps/conversations): capture the conversation/run link chain first, then delete runs (cascades `run_steps`), conversations, identity rows, `end_users`, scope=user `agent_memories` (via the registry `MemoryStore.erase`), the runs' object-store payloads (`ObjectStore.delete_prefix` over `ws/{ws}/runs/{run_id}/`), and any named `kb_document_ids` (vectors via the KB adapter, rows by cascade). The worker-only `threads` schema (§10.3) is erased by the tamtree-system `PrivacyEraseWorkflow` → `erase_threads` activity → `CrewSegmentRunner.erase_threads`, dispatched+awaited via `temporal_system`. Deviations in session note.)*
   - Build: `POST /api/privacy/erase` — purge a subject across runs/`run_steps` + object-store payloads, LangGraph thread store, `agent_memories` (via `MemoryStore.erase`), KB chunks, `end_users`, feedback
   - Accept: seed a subject across every store → erase → zero rows/objects remain for the subject; other subjects untouched
 - [ ] P6.9 P6 exit verified
@@ -256,6 +256,65 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-10 — P6.8 COMPLETE — GDPR erase (lead: Opus; correctness-critical
+fan-out implemented by Fable, independently reviewed + gated by Opus).** Working
+mode as intended: Opus scoped the architecture, landed the mechanical scaffolding
+(migration 0022 grants, `ObjectStore.delete_prefix`, the `SegmentRunner.erase_threads`
+seam), and confirmed the subject-key decision **with the user** (subject =
+`end_user_id`; KB via optional `kb_document_ids` since KB chunks have no
+per-subject linkage); Fable implemented the fan-out + thread workflow + tests;
+Opus reviewed the diff independently, ran every gate, regenerated the OpenAPI
+snapshot, and committed. Delivered:
+- **`POST /api/privacy/erase/{end_user_id}`** (`privacy_api.py`) — verifies the
+  subject (RLS ⇒ cross-workspace is 404), **captures the conversation/run link
+  chain before any delete** (the FKs are `ON DELETE SET NULL`, so deleting
+  end_users/conversations first would orphan the run history), then in one
+  RLS-scoped tx deletes runs (cascades `run_steps`), conversations, identities,
+  `end_users`, and the named KB documents; after commit it sweeps the runs'
+  object-store payloads (`delete_prefix`), erases scope=user memories via the
+  registry `MemoryStore`, and dispatches the thread erase. Returns per-store
+  counts + `thread_erase_dispatched`.
+- **Role split (the crux):** no single DB role can do the whole fan-out —
+  `tamtree_app` owns end_users/identities/memories/kb but **not** runs/steps/
+  conversations (worker roles do, §10.1). Migration **0022** grants `tamtree_app`
+  DELETE on runs/run_steps/conversations (a control-plane purge, not a run
+  write). The **`threads` schema is worker-only (§10.3, normative)** — the API
+  role cannot touch it — so thread erase runs on the ai-worker via the
+  tamtree-system **`PrivacyEraseWorkflow`** → `CrewActivities.erase_threads` →
+  `SegmentRunner.erase_threads` → `CrewSegmentRunner.erase_threads` (iterates
+  `TenantCheckpointer.erase_conversation`), dispatched+awaited through
+  `temporal_system` (mirrors `knowledge_api._trigger_ingest`).
+- **Incidental latent-bug fix (worker.py):** `LazyCrewSegmentRunner` (which is
+  what `ctx.crew` actually is) only forwarded `run_segment` — so the P6.4/P6.5
+  `extract_user_memory` activity's `self._runner().extract_memory(...)` would
+  `AttributeError` on the **real worker** (mypy misses it because `ctx.crew` is
+  wired via dynamic `importlib`; tests exercise `CrewSegmentRunner` directly).
+  Post-conversation memory extraction has therefore been **silently no-op'ing in
+  production since P6.4**. Fixed here by adding `extract_memory` + `erase_threads`
+  forwarders to the lazy wrapper. Flagged for a dedicated follow-up test.
+- **Tests:** `test_privacy_erase.py` (3) — seeds **two** subjects across every
+  store (end_users/identities/conversation/run/run_step/agent_memory/kb_document/
+  kb_chunk + object-store json&bytes), erases one, asserts **all counts zero for
+  the subject + object keys empty** (verified via an RLS-bypassing admin engine)
+  **and the bystander fully intact**, plus 404 + cross-workspace confinement
+  (foreign kb_document not deleted). Thread erase covered by `test_checkpointer.py`
+  (+44) and `test_crew_workflow.py` (+35); fake `SegmentRunner`/`ThreadStore`
+  updated in `test_harness.py`/`test_cost_budget.py` for the extended protocols.
+- **Deviations / v1 gaps (non-blocking):** (a) **`feedback` is out of scope** —
+  the table doesn't exist yet (lands P7.6). (b) **No audit event** — no
+  `audit_log` table yet (SEC-H1 lists GDPR erase; a follow-up when the table
+  lands). (c) **Post-commit ordering** — the object-store/memory/thread erases
+  run *after* the DB tx commits, so a failure there leaves orphaned payloads/
+  memories/checkpoints and a retry 404s on the now-deleted subject. Low-risk
+  (`delete_prefix`/`MemoryStore.erase` rarely fail; thread dispatch is the most
+  likely) but a completeness gap — a v1.1 hardening would erase side stores
+  before the identity row. (d) KB erasure is **caller-driven** via
+  `kb_document_ids` (no automatic subject→chunk linkage in the schema).
+- **Gates (lead, independent):** ruff / format (258 files) / mypy (**255 files**) /
+  lint-imports (**5 kept, 0 broken**) / **867 pytest passed, 3 skipped**. OpenAPI
+  `/v1` snapshot regen (additive: `PrivacyErase*` schemas + `/api/privacy` path,
+  +56 lines). No frontend this task (backend-only per the P6.8 build line).
 
 **2026-07-10 — P6.7 COMPLETE — retriever config surface + retrieval-quality
 gate (lead: Opus; Fable end-review).** Opus implemented; Fable reviewed the diff

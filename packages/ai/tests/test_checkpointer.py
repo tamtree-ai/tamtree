@@ -116,6 +116,50 @@ async def test_erase_conversation_forgets_the_thread(checkpointer: TenantCheckpo
     assert not any("first answer" in text for text in history)
 
 
+async def _checkpoint_count(pg_url: str, workspace_id: str, conversation_id: str) -> int:
+    thread_key = TenantCheckpointer.thread_key(workspace_id, conversation_id)
+    conn = await AsyncConnection.connect(pg_url, options="-c search_path=threads")
+    result = await conn.execute(
+        "SELECT count(*) FROM checkpoints WHERE thread_id = %s", (thread_key,)
+    )
+    row = await result.fetchone()
+    await conn.close()
+    assert row is not None
+    return int(row[0])
+
+
+async def test_erase_threads_erases_only_the_named_conversations(
+    checkpointer: TenantCheckpointer, pg_url: str
+) -> None:
+    """P6.8: `CrewSegmentRunner.erase_threads` (the `SegmentRunner` seam the
+    `PrivacyEraseWorkflow` activity calls) drops exactly the given
+    conversations' checkpoints — a bystander's thread survives, and erasing an
+    already-empty thread is a no-op."""
+    model = FakeModel(
+        responses=[AIMessage(content="subject answer"), AIMessage(content="bystander answer")]
+    )
+    runner = _runner(model, checkpointer)
+    seg_subject = _segment(run_id="run-p68-subject")
+    seg_subject["run"]["conversation_id"] = "conv-p68-subject"
+    seg_subject["thread_id"] = "conv-p68-subject"
+    await runner.run_segment(seg_subject, heartbeat=_noop)
+    seg_bystander = _segment(run_id="run-p68-bystander")
+    seg_bystander["run"]["conversation_id"] = "conv-p68-bystander"
+    seg_bystander["thread_id"] = "conv-p68-bystander"
+    await runner.run_segment(seg_bystander, heartbeat=_noop)
+    assert await _checkpoint_count(pg_url, "ws-1", "conv-p68-subject") > 0
+    assert await _checkpoint_count(pg_url, "ws-1", "conv-p68-bystander") > 0
+
+    await runner.erase_threads("ws-1", ["conv-p68-subject"])
+
+    assert await _checkpoint_count(pg_url, "ws-1", "conv-p68-subject") == 0
+    assert await _checkpoint_count(pg_url, "ws-1", "conv-p68-bystander") > 0
+
+    # Idempotent: a second erase of the now-empty thread does not raise.
+    await runner.erase_threads("ws-1", ["conv-p68-subject"])
+    assert await _checkpoint_count(pg_url, "ws-1", "conv-p68-bystander") > 0
+
+
 async def test_prune_keeps_the_thread_resumable(
     checkpointer: TenantCheckpointer, pg_url: str
 ) -> None:

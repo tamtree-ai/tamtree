@@ -26,7 +26,9 @@ from tamtree_engine import (
     WorkspaceHeavyLimiter,
 )
 from tamtree_engine.lifecycle import RunLifecycleStatus
+from tamtree_engine.models import PrivacyEraseInput
 from tamtree_engine.temporal import create_worker
+from tamtree_engine.workflows import PrivacyEraseWorkflow
 from tamtree_sdk import FlowDefinition, NodeManifest, PluginRegistry
 from tamtree_sdk.groups import GROUP_NODES
 from temporalio.client import Client, WorkflowExecutionStatus, WorkflowFailureError
@@ -76,6 +78,7 @@ class ScriptedRunner:
         self.script = list(script)
         self.calls: list[dict[str, Any]] = []
         self.extractions: list[dict[str, Any]] = []
+        self.erased: list[tuple[str, list[str]]] = []
 
     async def run_segment(
         self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
@@ -88,6 +91,9 @@ class ScriptedRunner:
 
     async def extract_memory(self, payload: dict[str, Any]) -> None:
         self.extractions.append(payload)
+
+    async def erase_threads(self, workspace_id: str, conversation_ids: list[str]) -> None:
+        self.erased.append((workspace_id, conversation_ids))
 
 
 class SpyRunStore:
@@ -458,6 +464,35 @@ async def test_load_crew_reads_root_node_params() -> None:
     assert (spec.max_iterations, spec.segment_max_turns) == (25, 5)
     assert spec.timeout_default == "carry on"
     assert spec.human_input_timeout_s == 86_400.0  # default kept
+
+
+async def test_privacy_erase_workflow_erases_the_threads(client: Client) -> None:
+    """P6.8: `PrivacyEraseWorkflow` hands the subject's conversation ids to
+    the `SegmentRunner.erase_threads` seam via the `erase_threads` activity."""
+    runner = ScriptedRunner([])
+    ctx, _ = _runtime(runner, crew_flow())
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        await client.execute_workflow(
+            PrivacyEraseWorkflow.run,
+            PrivacyEraseInput(workspace_id="ws-1", conversation_ids=["conv-a", "conv-b"]),
+            id="wf-privacy-erase-1",
+            task_queue=TQ_DEFAULT,
+        )
+    assert runner.erased == [("ws-1", ["conv-a", "conv-b"])]
+
+
+async def test_privacy_erase_workflow_noop_without_conversations(client: Client) -> None:
+    """A subject with no conversations dispatches no activity at all."""
+    runner = ScriptedRunner([])
+    ctx, _ = _runtime(runner, crew_flow())
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        await client.execute_workflow(
+            PrivacyEraseWorkflow.run,
+            PrivacyEraseInput(workspace_id="ws-1", conversation_ids=[]),
+            id="wf-privacy-erase-empty",
+            task_queue=TQ_DEFAULT,
+        )
+    assert runner.erased == []
 
 
 def test_heavy_limiter_fails_fast_over_cap() -> None:

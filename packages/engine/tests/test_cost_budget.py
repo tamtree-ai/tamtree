@@ -378,6 +378,9 @@ class UsageSegmentRunner:
     async def extract_memory(self, payload: dict[str, Any]) -> None:
         return None
 
+    async def erase_threads(self, workspace_id: str, conversation_ids: list[str]) -> None:
+        return None
+
 
 CREW_RUN = CrewRunInput(
     run_id="run-crew-cost",

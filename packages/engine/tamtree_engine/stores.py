@@ -10,6 +10,7 @@ an S3-compatible store lands with WS8.
 
 import json
 import re
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
@@ -100,6 +101,13 @@ class ObjectStore(Protocol):
     async def put_bytes(self, key: str, data: bytes) -> None: ...
 
     async def get_bytes(self, key: str) -> bytes | None: ...
+
+    async def delete_prefix(self, prefix: str) -> None:
+        """Delete every object whose key starts with `prefix` (both the JSON
+        and raw channels). Used by the GDPR erase sweep (P6.8) to drop all of a
+        subject's run payloads under `ws/{ws}/runs/{run_id}/`. A prefix with no
+        matches is a no-op."""
+        ...
 
 
 @runtime_checkable
@@ -239,6 +247,14 @@ class SegmentRunner(Protocol):
         `ExtractUserMemoryInput` dump. Best-effort — never raises."""
         ...
 
+    async def erase_threads(self, workspace_id: str, conversation_ids: list[str]) -> None:
+        """P6.8 GDPR erase: delete the LangGraph checkpoint rows for each of the
+        subject's conversations. The `threads` schema is reachable only from the
+        ai-worker (§10.3), so the privacy sweep dispatches this through the
+        `PrivacyEraseWorkflow` rather than touching the checkpointer from the
+        API. Idempotent — erasing an already-empty thread is a no-op."""
+        ...
+
 
 @runtime_checkable
 class KbStore(Protocol):
@@ -325,6 +341,11 @@ class InMemoryObjectStore:
     async def get_bytes(self, key: str) -> bytes | None:
         return self._bytes.get(key)
 
+    async def delete_prefix(self, prefix: str) -> None:
+        for store in (self._json, self._bytes):
+            for key in [k for k in store if k.startswith(prefix)]:
+                del store[key]
+
 
 _KEY_SEGMENT = re.compile(r"^[A-Za-z0-9._-]+$")
 
@@ -369,3 +390,15 @@ class FileObjectStore:
         if not path.exists():
             return None
         return path.read_bytes()
+
+    async def delete_prefix(self, prefix: str) -> None:
+        """Remove the whole subtree under `prefix` (keys are `/`-separated and
+        map straight onto directories, so a run's payloads all live under one
+        `ws/{ws}/runs/{run_id}/` directory). The prefix is validated the same
+        way as a key so a traversal segment can never escape the root."""
+        parts = [part for part in prefix.split("/") if part]
+        if not parts or any(not _KEY_SEGMENT.match(part) or set(part) == {"."} for part in parts):
+            raise ValueError(f"invalid object key prefix {prefix!r}")
+        target = self._root.joinpath(*parts)
+        if target.is_dir():
+            shutil.rmtree(target)

@@ -48,6 +48,7 @@ with workflow.unsafe.imports_passed_through():
         PipelineCallResult,
         PlanNode,
         PreparePipelineCallInput,
+        PrivacyEraseInput,
         RunInput,
         RunOutput,
         RunStatus,
@@ -57,7 +58,13 @@ with workflow.unsafe.imports_passed_through():
         WorkflowPlan,
     )
 
-__all__ = ["CrewWorkflow", "KbIngestWorkflow", "PipelineWorkflow", "ScheduleFireWorkflow"]
+__all__ = [
+    "CrewWorkflow",
+    "KbIngestWorkflow",
+    "PipelineWorkflow",
+    "PrivacyEraseWorkflow",
+    "ScheduleFireWorkflow",
+]
 
 _INGEST_RETRY = RetryPolicy(
     initial_interval=timedelta(seconds=2), backoff_coefficient=2.0, maximum_attempts=3
@@ -576,3 +583,23 @@ class KbIngestWorkflow:
             retry_policy=_HOUSEKEEPING_RETRY,
         )
         return result
+
+
+@workflow.defn
+class PrivacyEraseWorkflow:
+    """P6.8 GDPR erase (tamtree-system): the worker-only slice of a subject
+    erase — deletes the LangGraph thread store for the subject's conversations.
+    Run history, memories, KB docs, and the end_user rows are purged
+    synchronously by `POST /api/privacy/erase`; only the `threads` schema is
+    unreachable from the API role (§10.3), so it is erased here."""
+
+    @workflow.run
+    async def run(self, inp: PrivacyEraseInput) -> None:
+        if not inp.conversation_ids:
+            return
+        await workflow.execute_activity_method(
+            CrewActivities.erase_threads,
+            inp,
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )

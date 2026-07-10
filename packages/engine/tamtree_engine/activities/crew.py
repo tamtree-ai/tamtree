@@ -23,6 +23,7 @@ from tamtree_engine.models import (
     PipelineCallPlan,
     PipelineCallResult,
     PreparePipelineCallInput,
+    PrivacyEraseInput,
     SegmentResult,
     StepRecord,
 )
@@ -198,6 +199,11 @@ class CrewActivities:
         is already terminal (fired from `_finish`), so it must not fail the
         run — the runner swallows every error internally."""
         await self._runner().extract_memory(inp.model_dump(mode="json"))
+
+    @activity.defn
+    async def erase_threads(self, inp: PrivacyEraseInput) -> None:
+        """P6.8: delete the subject's thread-store checkpoints on the ai-worker."""
+        await self._runner().erase_threads(inp.workspace_id, inp.conversation_ids)
 
     # -- P4.10c pipeline-as-tool ------------------------------------------
 

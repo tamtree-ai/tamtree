@@ -11,13 +11,21 @@ from pydantic import BaseModel, Field
 
 
 class GuardrailContext(BaseModel):
-    """Context handed to detectors for one check pass."""
+    """Context handed to detectors for one check pass.
+
+    `judge` is the LLM-as-judge seam (P7.1): an async callable
+    `(system_prompt, user_prompt) -> completion_text` the runtime builds from
+    the workspace's `guardrail_model_profile`. Judge detectors that find no
+    judge wired must fail open (allow + warning detail), never crash — the
+    runner records the miss as a detector error. Excluded from serialization:
+    it never crosses an activity boundary."""
 
     workspace_id: str
     direction: Literal["in", "out"]
     run_id: str | None = None
     step_id: str | None = None
     config: dict[str, Any] = Field(default_factory=dict)
+    judge: Any | None = Field(default=None, exclude=True)
 
 
 class DetectorVerdict(BaseModel):

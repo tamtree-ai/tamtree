@@ -26,10 +26,12 @@ from temporalio.exceptions import (
 
 with workflow.unsafe.imports_passed_through():
     from tamtree_engine.activities.crew import CrewActivities
+    from tamtree_engine.activities.guardrails import GuardrailActivities
     from tamtree_engine.activities.knowledge import KbIngestActivities
     from tamtree_engine.activities.pipeline import PipelineActivities
     from tamtree_engine.models import (
         MAX_NESTING_DEPTH,
+        AsyncGuardrailInput,
         CollectPipelineCallInput,
         CrewRunInput,
         CrewSegmentInput,
@@ -75,6 +77,25 @@ _HOUSEKEEPING_RETRY = RetryPolicy(maximum_attempts=5)
 # so a best-effort step can never fail an already-succeeded run.
 _MEMORY_TIMEOUT = timedelta(seconds=120)
 _MEMORY_RETRY = RetryPolicy(maximum_attempts=2)
+# P7.1 async guardrail tier (§6.5 catalog: 300 s / 3 retries). Best-effort like
+# memory extraction: verdicts land in guardrail_events after the response
+# already streamed, so a judge outage never fails a finished step or run.
+_ASYNC_GUARDRAIL_TIMEOUT = timedelta(seconds=300)
+_ASYNC_GUARDRAIL_RETRY = RetryPolicy(maximum_attempts=3)
+
+
+async def _run_async_guardrails(inp: AsyncGuardrailInput) -> None:
+    """Fire the post-response guardrail tier, swallowing any failure."""
+    try:
+        await workflow.execute_activity_method(
+            GuardrailActivities.run_async_guardrails,
+            inp,
+            start_to_close_timeout=_ASYNC_GUARDRAIL_TIMEOUT,
+            heartbeat_timeout=timedelta(seconds=90),
+            retry_policy=_ASYNC_GUARDRAIL_RETRY,
+        )
+    except ActivityError:
+        workflow.logger.warning("async guardrail activity failed", exc_info=True)
 
 
 def _retry_policy_for(node: PlanNode) -> RetryPolicy:
@@ -241,6 +262,19 @@ class PipelineWorkflow:
                     start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
                     retry_policy=_HOUSEKEEPING_RETRY,
                 )
+            else:
+                if node.role == "agent" and results[node.id].output_ref:
+                    # P7.1 async guardrail tier (WS4): judge the agent step's
+                    # output off the hot path, after it already persisted and
+                    # streamed. Best-effort — a no-op unless a gateway and
+                    # async detectors are wired.
+                    await _run_async_guardrails(
+                        AsyncGuardrailInput(
+                            run=inp,
+                            step_id=node.id,
+                            output_ref=results[node.id].output_ref,
+                        )
+                    )
             if results[node.id].budget_exceeded:
                 # P4.9 kill-switch: the step's ledger write tipped the
                 # workspace budget — cancel at this step boundary instead of
@@ -488,6 +522,13 @@ class CrewWorkflow:
             # seg.kind == "turn_budget": loop continues with a fresh segment
             if turns >= _CONTINUE_AS_NEW_TURNS:
                 workflow.continue_as_new(inp.next_segment(turns, resume))
+        if answer:
+            # P7.1 async guardrail tier (WS4): judge the final answer off the
+            # hot path — it already streamed to the user during the segment.
+            # Best-effort; a no-op unless a gateway and async detectors are
+            # wired. Inline-tier checks ran per model call in the harness
+            # middleware.
+            await _run_async_guardrails(AsyncGuardrailInput(run=run, text=answer))
         return await self._finish(inp, run, "succeeded", answer=answer)
 
     async def _pipeline_call_resume(

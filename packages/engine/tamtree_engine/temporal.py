@@ -22,7 +22,12 @@ with workflow.unsafe.imports_passed_through():
     from temporalio.worker import Worker
     from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner, SandboxRestrictions
 
-    from tamtree_engine.activities import CrewActivities, KbIngestActivities, PipelineActivities
+    from tamtree_engine.activities import (
+        CrewActivities,
+        GuardrailActivities,
+        KbIngestActivities,
+        PipelineActivities,
+    )
     from tamtree_engine.runtime import RuntimeContext
     from tamtree_engine.workflows import (
         CrewWorkflow,
@@ -130,6 +135,7 @@ def create_worker(client: Client, ctx: RuntimeContext, task_queue: str) -> Worke
     pipeline = PipelineActivities(ctx)
     crew = CrewActivities(ctx)
     kb_ingest = KbIngestActivities(ctx)
+    guardrails = GuardrailActivities(ctx)
     return Worker(
         client,
         task_queue=task_queue,
@@ -154,6 +160,7 @@ def create_worker(client: Client, ctx: RuntimeContext, task_queue: str) -> Worke
             kb_ingest.run_ingest,
             kb_ingest.complete_ingest,
             kb_ingest.fail_ingest,
+            guardrails.run_async_guardrails,
         ],
         workflow_runner=_WORKFLOW_RUNNER,
     )

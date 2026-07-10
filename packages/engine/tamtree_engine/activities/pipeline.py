@@ -28,6 +28,7 @@ from tamtree_sdk.pricing import step_cost_usd
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
+from tamtree_engine.activities.guardrails import StepGuard, build_step_guard
 from tamtree_engine.expressions import ExpressionScope, resolve
 from tamtree_engine.graph import ExecutionPlan, data_edges, partial_run_nodes
 from tamtree_engine.models import (
@@ -399,9 +400,14 @@ class PipelineActivities:
         `run_node` — the AI node resolves its profile via `ctx.model_profile`
         and streams `TokenEvent`s live through `ctx.emit_event` — kept as its
         own activity so the §6.5 timeout/retry envelope and workflow
-        histories stay stable. Guardrail-in/out (P7.1) and WS3 prompt
-        assembly (P4.7) wrap this seam later."""
-        return await self._execute_step(inp)
+        histories stay stable. P7.1 wraps this seam with the WS4 inline
+        guardrail tier (check-in on the loaded inputs, check-out with
+        regenerate-once-then-block on the outputs); no gateway or no
+        detectors installed ⇒ the pre-P7.1 path, unchanged."""
+        guard = await build_step_guard(
+            self._ctx, publish=self._publish, run=inp.run, step_id=inp.node_id
+        )
+        return await self._execute_step(inp, guard=guard)
 
     async def _ensure_plugin_enabled(self, workspace_id: str, node_type: str) -> None:
         """Refuse a step whose owning plugin was disabled for the workspace
@@ -420,7 +426,9 @@ class PipelineActivities:
                 non_retryable=True,
             )
 
-    async def _execute_step(self, inp: NodeStepInput) -> StepResult:
+    async def _execute_step(
+        self, inp: NodeStepInput, guard: "StepGuard | None" = None
+    ) -> StepResult:
         activity.heartbeat()
         definition = await self._definition(inp.run)
         manifests = self._manifests()
@@ -481,7 +489,16 @@ class PipelineActivities:
             )
         )
         try:
+            if guard is not None:
+                # WS4 in-pass inside the failure envelope: a guardrail block
+                # records/publishes its decision, then fails the step through
+                # the same path as any node error (ledger + failed StepRecord).
+                exec_ctx.replace_inputs(await guard.check_inputs(inputs))
             outputs = await impl.execute(exec_ctx)
+            if guard is not None:
+                outputs = await guard.check_outputs(
+                    outputs, regenerate=lambda: impl.execute(exec_ctx)
+                )
         except Exception as error:
             duration_ms = int((time.monotonic() - started) * 1000)
             # Tokens burned by the failing attempt are real spend: price and
@@ -817,6 +834,12 @@ class _NodeExecutionContext:
 
     def input_items(self, port: str = "main") -> list[Item]:
         return list(self._inputs.get(port, []))
+
+    def replace_inputs(self, inputs: dict[str, list[Item]]) -> None:
+        """P7.1 guardrail in-pass: swap in the checked (possibly redacted)
+        items before the node executes. Same-module seam — not part of the
+        §17.3 node-facing surface."""
+        self._inputs = inputs
 
     def param(self, name: str, item: Item | None = None) -> Any:
         main = self._inputs.get("main", [])

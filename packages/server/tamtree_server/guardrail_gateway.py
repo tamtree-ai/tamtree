@@ -1,0 +1,173 @@
+"""P7.1 `GuardrailGateway` (WS4) backed by Postgres — the one server object
+both guardrail tiers and the crew middleware share: workspace rule overrides
+(`guardrails` merged with `agent_guardrails`), the LLM judge bound to the
+workspace's `guardrail_model_profile` setting, the append-only
+`guardrail_events` writer, and the async-tier context loaders (kb chunk
+texts, policy documents).
+
+Every statement runs inside a transaction carrying `app.workspace_id`
+(RLS, §10.1); the worker roles hold SELECT on the config tables and INSERT
+on `guardrail_events` (0022). The judge lazily imports the LiteLLM router
+glue from `tamtree_ai.models` — pipeline-only workers that never hit a judge
+detector never load it.
+"""
+
+import json
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from tamtree_sdk.guardrails import GuardrailEventRecord, GuardrailRule
+
+__all__ = ["PgGuardrailGateway"]
+
+_JUDGE_SETTING = "guardrail_model_profile"
+
+
+class PgGuardrailGateway:
+    def __init__(self, engine: AsyncEngine, *, models: Any = None) -> None:
+        # `models` is the boot-time ModelResolver (decrypts profile keys);
+        # None disables the judge (local detectors still run).
+        self._engine = engine
+        self._models = models
+
+    @staticmethod
+    async def _begin(conn: AsyncConnection, workspace_id: str) -> None:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
+            {"workspace_id": workspace_id},
+        )
+
+    @staticmethod
+    def _rule(row: Any) -> GuardrailRule:
+        config = row.config
+        if isinstance(config, str):
+            config = json.loads(config)
+        return GuardrailRule(
+            detector=row.detector,
+            enabled=row.enabled,
+            action=row.action,
+            fail_closed=row.fail_closed,
+            tier_override=row.tier_override,
+            config=config if isinstance(config, dict) else {},
+        )
+
+    async def rules(
+        self, workspace_id: str, *, agent_version_id: str | None = None
+    ) -> list[GuardrailRule]:
+        """Workspace override rows, with the agent version's rows (when
+        given) winning per detector — WS4 "workspace defaults, overridable
+        per agent" (the mandatory-policy carve-out lands with P7.2)."""
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            merged: dict[str, GuardrailRule] = {}
+            rows = await conn.execute(
+                text(
+                    "SELECT detector, enabled, action, fail_closed, tier_override, config"
+                    " FROM guardrails WHERE workspace_id = :workspace_id"
+                ),
+                {"workspace_id": workspace_id},
+            )
+            for row in rows:
+                merged[row.detector] = self._rule(row)
+            if agent_version_id is not None:
+                rows = await conn.execute(
+                    text(
+                        "SELECT detector, enabled, action, fail_closed, tier_override, config"
+                        " FROM agent_guardrails WHERE agent_version_id = :agent_version_id"
+                    ),
+                    {"agent_version_id": agent_version_id},
+                )
+                for row in rows:
+                    merged[row.detector] = self._rule(row)
+        return list(merged.values())
+
+    async def judge(self, workspace_id: str) -> Callable[[str, str], Awaitable[str]] | None:
+        """One async `(system, user) -> completion_text` bound to the
+        workspace's judge profile, or None when the setting is unset or the
+        profile no longer resolves (judge detectors then fail open)."""
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT settings->>:key AS profile_name"
+                        " FROM workspaces WHERE id = :workspace_id"
+                    ),
+                    {"key": _JUDGE_SETTING, "workspace_id": workspace_id},
+                )
+            ).first()
+        profile_name = row.profile_name if row is not None else None
+        if not profile_name or self._models is None:
+            return None
+        raw = await self._models.resolve_profile(workspace_id, str(profile_name))
+        if raw is None:
+            return None
+
+        async def _complete(system: str, user: str) -> str:
+            # Lazy: litellm loads only when a judge detector actually runs.
+            from tamtree_ai.models import ModelProfile, build_router
+
+            profile = ModelProfile.model_validate(raw)
+            router = build_router([profile])
+            response = await router.acompletion(
+                model=profile.name,
+                messages=[
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+            )
+            return str(response.choices[0].message.content or "")
+
+        return _complete
+
+    async def record_event(self, record: GuardrailEventRecord) -> None:
+        async with self._engine.begin() as conn:
+            await self._begin(conn, record.workspace_id)
+            await conn.execute(
+                text(
+                    "INSERT INTO guardrail_events"
+                    " (workspace_id, run_id, step_id, detector, direction, tier,"
+                    "  action, detail, confidence, detector_error)"
+                    " VALUES (:workspace_id, :run_id, :step_id, :detector, :direction,"
+                    "  :tier, :action, :detail, :confidence, :detector_error)"
+                ),
+                record.model_dump(),
+            )
+
+    async def chunk_texts(self, workspace_id: str, chunk_ids: list[str]) -> list[str]:
+        if not chunk_ids:
+            return []
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            rows = await conn.execute(
+                text(
+                    "SELECT text FROM kb_chunks"
+                    " WHERE workspace_id = :workspace_id AND id = ANY(:ids)"
+                ),
+                {"workspace_id": workspace_id, "ids": chunk_ids},
+            )
+            return [str(row.text) for row in rows]
+
+    async def policy_docs(self, workspace_id: str) -> list[dict[str, Any]]:
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            rows = await conn.execute(
+                text(
+                    "SELECT p.name, p.enforcement, v.content_md"
+                    " FROM policies p"
+                    " JOIN policy_versions v ON v.id = p.active_version_id"
+                    " WHERE p.workspace_id = :workspace_id"
+                    " ORDER BY p.name"
+                ),
+                {"workspace_id": workspace_id},
+            )
+            return [
+                {
+                    "name": str(row.name),
+                    "enforcement": str(row.enforcement),
+                    "content": str(row.content_md),
+                }
+                for row in rows
+            ]

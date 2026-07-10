@@ -14,6 +14,7 @@ from tamtree_sdk import PluginRegistry
 from tamtree_engine.stores import (
     EventPublisher,
     FlowProvider,
+    GuardrailGateway,
     Ingestor,
     KbStore,
     ModelResolver,
@@ -63,3 +64,4 @@ class RuntimeContext:
     plugins: PluginGate | None = None  # §17.8 per-workspace plugin enablement (P5.7)
     knowledge: KbStore | None = None  # KB ingest lifecycle writer (P6.1)
     ingestor: Ingestor | None = None  # KB ingest pipeline seam (P6.1)
+    guardrails: GuardrailGateway | None = None  # WS4 rules/judge/event log (P7.1)

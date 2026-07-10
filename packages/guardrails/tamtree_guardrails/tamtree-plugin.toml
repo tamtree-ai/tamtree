@@ -1,0 +1,13 @@
+[plugin]
+name = "tamtree-guardrails"
+version = "0.1.0.dev0"
+kinds = ["guardrail"]
+
+[capabilities]
+permissions = []
+
+[contracts]
+sdk = "^1.0"
+
+[entry_points]
+"tamtree.guardrails" = "tamtree_guardrails:DETECTORS"

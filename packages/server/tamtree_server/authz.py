@@ -219,6 +219,17 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("POST", "/api/tools/{tool_id}/test"): _EDITOR,
     # -- vector stores (P6.3) ----------------------------------------------------
     ("GET", "/api/vector-stores"): _VIEWER,
+    # -- workspace administration (P9.3) — owner rules enforced in-handler ----
+    ("GET", "/api/audit"): _ADMIN,
+    ("GET", "/api/workspaces"): _VIEWER,
+    ("PATCH", "/api/workspaces"): _ADMIN,
+    ("GET", "/api/workspaces/invites"): _ADMIN,
+    ("POST", "/api/workspaces/invites"): _ADMIN,
+    ("DELETE", "/api/workspaces/invites/{invite_id}"): _ADMIN,
+    ("GET", "/api/workspaces/members"): _ADMIN,
+    ("POST", "/api/workspaces/members"): _ADMIN,
+    ("DELETE", "/api/workspaces/members/{user_id}"): _ADMIN,
+    ("PATCH", "/api/workspaces/members/{user_id}"): _ADMIN,
 }
 
 

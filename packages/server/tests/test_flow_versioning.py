@@ -245,6 +245,7 @@ async def test_version_history_list_and_detail(api: httpx.AsyncClient) -> None:
     assert [v["active"] for v in listed["items"]] == [True, False]
     assert all(v["status"] == "published" for v in listed["items"])
     assert listed["items"][0]["published_by"] is not None  # session publisher recorded
+    assert listed["items"][0]["published_by_name"] == "Version Tester"  # P9.3 name join
 
     detail = await api.get(f"/api/flows/{flow_id}/versions/1")
     assert detail.status_code == 200, detail.text

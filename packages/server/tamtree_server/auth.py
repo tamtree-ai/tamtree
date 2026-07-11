@@ -42,6 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_sdk.hooks import WorkspaceContext
 from tamtree_sdk.ids import uuid7
 
+from tamtree_server.audit import record_audit
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError
 
@@ -105,9 +106,9 @@ def generate_api_key(workspace_id: str) -> tuple[str, str, bytes]:
     return token, secret[:API_KEY_PREFIX_LEN], hash_api_key(token)
 
 
-def _split_api_key(token: str) -> tuple[str, str] | None:
+def _split_prefixed_token(token: str, scheme: str) -> tuple[str, str] | None:
     parts = token.split("_", 2)
-    if len(parts) != 3 or parts[0] != API_KEY_SCHEME:
+    if len(parts) != 3 or parts[0] != scheme:
         return None
     workspace_id, secret = parts[1], parts[2]
     if len(secret) < API_KEY_PREFIX_LEN:
@@ -117,6 +118,10 @@ def _split_api_key(token: str) -> tuple[str, str] | None:
     except ValueError:
         return None
     return workspace_id, secret
+
+
+def _split_api_key(token: str) -> tuple[str, str] | None:
+    return _split_prefixed_token(token, API_KEY_SCHEME)
 
 
 async def api_key_context(engine: AsyncEngine, token: str) -> WorkspaceContext | None:
@@ -173,6 +178,60 @@ async def _touch_api_key(engine: AsyncEngine, workspace_id: str, key_hash: bytes
             )
     except Exception:
         logger.debug("api_keys.last_used_at update skipped", exc_info=True)
+
+
+# -- workspace invites (P9.3 member provisioning) ------------------------------
+
+# Same shape as API keys so redemption can set the RLS context from the token
+# itself: `tti_<workspace_id>_<secret>`, stored as a SHA-256 hash only.
+INVITE_SCHEME = "tti"
+INVITE_DEFAULT_TTL_HOURS = 7 * 24
+
+
+def generate_invite_token(workspace_id: str) -> tuple[str, bytes]:
+    """Mint a single-use invite token bound to one workspace. Returns the
+    plaintext (shown exactly once at creation) and the `token_hash` to
+    persist."""
+    token = f"{INVITE_SCHEME}_{workspace_id}_{secrets.token_urlsafe(32)}"
+    return token, hash_api_key(token)
+
+
+_INVITE_INVALID = (410, "invite_invalid", "This invite is invalid, expired, or already used")
+
+
+@dataclass
+class RedeemedInvite:
+    invite_id: str
+    workspace_id: str
+    role: str
+
+
+async def _redeem_invite(conn: Any, token: str, email: str) -> RedeemedInvite:
+    """Validate + consume an invite inside the caller's transaction. The
+    token names the workspace, so this sets the RLS context; the email must
+    match the invite (an invite link is not transferable). Raises the §11.1
+    envelope with a 410 for anything not redeemable."""
+    parsed = _split_prefixed_token(token, INVITE_SCHEME)
+    if parsed is None:
+        raise ApiError(*_INVITE_INVALID)
+    workspace_id, _ = parsed
+    await conn.execute(
+        text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+    )
+    row = (
+        await conn.execute(
+            text(
+                "UPDATE workspace_invites SET accepted_at = now()"
+                " WHERE token_hash = :token_hash AND email = :email"
+                " AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now()"
+                " RETURNING id, role"
+            ),
+            {"token_hash": hash_api_key(token), "email": email},
+        )
+    ).first()
+    if row is None:
+        raise ApiError(*_INVITE_INVALID)
+    return RedeemedInvite(invite_id=str(row.id), workspace_id=workspace_id, role=str(row.role))
 
 
 def _validate_password(password: str) -> None:
@@ -360,11 +419,13 @@ class RegisterBody(BaseModel):
     name: str
     email: str
     password: str
+    invite_token: str | None = None  # join an existing workspace (P9.3)
 
 
 class LoginBody(BaseModel):
     email: str
     password: str
+    invite_token: str | None = None  # add this account to the inviting workspace
 
 
 class MeOut(BaseModel):
@@ -390,9 +451,7 @@ async def register(body: RegisterBody, request: Request, response: Response) -> 
     deps = _auth_deps(request)
     _validate_password(body.password)
     password_hash = _HASHER.hash(body.password)
-    workspace_id = str(uuid7())
-    workspace_name = f"{body.name}'s workspace"
-    slug = f"ws-{secrets.token_hex(6)}"
+    role = "owner"
     try:
         async with deps.db.begin() as conn:
             row = (
@@ -404,24 +463,61 @@ async def register(body: RegisterBody, request: Request, response: Response) -> 
                     {"email": body.email, "hash": password_hash, "name": body.name},
                 )
             ).one()
-            await conn.execute(
-                text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :name, :slug)"),
-                {"id": workspace_id, "name": workspace_name, "slug": slug},
-            )
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            if body.invite_token is not None:
+                # P9.3 invite path: join the inviting workspace instead of
+                # creating one (a failed redeem rolls the user INSERT back).
+                invite = await _redeem_invite(conn, body.invite_token, body.email)
+                workspace_id, role = invite.workspace_id, invite.role
+                workspace_name = str(
+                    (
+                        await conn.execute(
+                            text("SELECT name FROM workspaces WHERE id = :id"),
+                            {"id": workspace_id},
+                        )
+                    )
+                    .one()
+                    .name
+                )
+            else:
+                workspace_id = str(uuid7())
+                workspace_name = f"{body.name}'s workspace"
+                await conn.execute(
+                    text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :name, :slug)"),
+                    {
+                        "id": workspace_id,
+                        "name": workspace_name,
+                        "slug": f"ws-{secrets.token_hex(6)}",
+                    },
+                )
+                await conn.execute(
+                    text("SELECT set_config('app.workspace_id', :ws, true)"),
+                    {"ws": workspace_id},
+                )
             await conn.execute(
                 text(
                     "INSERT INTO workspace_memberships (workspace_id, user_id, role) "
-                    "VALUES (:ws, :user, 'owner')"
+                    "VALUES (:ws, :user, :role)"
                 ),
-                {"ws": workspace_id, "user": str(row.id)},
+                {"ws": workspace_id, "user": str(row.id), "role": role},
             )
+            if body.invite_token is not None:
+                await record_audit(
+                    conn,
+                    WorkspaceContext(
+                        workspace_id=workspace_id,
+                        principal=f"user:{row.id}",
+                        role=role,
+                        scopes=[],
+                    ),
+                    action="invite.accept",
+                    target_type="workspace_invite",
+                    target_id=invite.invite_id,
+                    metadata={"email": body.email, "role": role},
+                )
     except IntegrityError as error:
         raise ApiError(409, "conflict", "An account with this email already exists") from error
     token = _mint_session(
-        deps, user_id=str(row.id), ws=workspace_id, role="owner", tv=row.token_version
+        deps, user_id=str(row.id), ws=workspace_id, role=role, tv=row.token_version
     )
     _set_session_cookie(response, deps, token)
     return MeOut(
@@ -430,7 +526,7 @@ async def register(body: RegisterBody, request: Request, response: Response) -> 
         name=body.name,
         workspace_id=workspace_id,
         workspace_name=workspace_name,
-        role="owner",
+        role=role,
     )
 
 
@@ -465,17 +561,49 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
                 text("UPDATE users SET password_hash = :hash WHERE id = :id"),
                 {"hash": _HASHER.hash(body.password), "id": str(user.id)},
             )
+        if body.invite_token is not None:
+            # P9.3: an existing account joins the inviting workspace. Redeem
+            # sets the RLS context; an existing membership keeps its role.
+            invite = await _redeem_invite(conn, body.invite_token, str(user.email))
+            await conn.execute(
+                text(
+                    "INSERT INTO workspace_memberships (workspace_id, user_id, role) "
+                    "VALUES (:ws, :user, :role) ON CONFLICT DO NOTHING"
+                ),
+                {"ws": invite.workspace_id, "user": str(user.id), "role": invite.role},
+            )
+            await record_audit(
+                conn,
+                WorkspaceContext(
+                    workspace_id=invite.workspace_id,
+                    principal=f"user:{user.id}",
+                    role=invite.role,
+                    scopes=[],
+                ),
+                action="invite.accept",
+                target_type="workspace_invite",
+                target_id=invite.invite_id,
+                metadata={"email": str(user.email), "role": invite.role},
+            )
         await conn.execute(
             text("SELECT set_config('app.user_id', :user, true)"), {"user": str(user.id)}
         )
+        membership_where = (
+            "m.user_id = :user AND m.workspace_id = :ws"
+            if body.invite_token is not None
+            else "m.user_id = :user"
+        )
+        membership_params: dict[str, str] = {"user": str(user.id)}
+        if body.invite_token is not None:
+            membership_params["ws"] = invite.workspace_id
         membership = (
             await conn.execute(
                 text(
                     "SELECT m.workspace_id, m.role, w.name AS workspace_name "
                     "FROM workspace_memberships m JOIN workspaces w ON w.id = m.workspace_id "
-                    "WHERE m.user_id = :user ORDER BY m.created_at LIMIT 1"
+                    f"WHERE {membership_where} ORDER BY m.created_at LIMIT 1"
                 ),
-                {"user": str(user.id)},
+                membership_params,
             )
         ).one_or_none()
     if membership is None:

@@ -1,0 +1,518 @@
+"""P9.3 workspace administration (§7.1, WS5 settings): workspace settings,
+members, invite links, and the SEC-H1 audit read surface.
+
+Route minimums live in the authz matrix (admin for everything but the
+workspace GET); the **owner rules** the matrix cannot express are enforced
+in-handler with `require_role`:
+
+- only an owner grants, revokes, or removes the `admin`/`owner` roles
+  (invites included — an admin cannot mint an owner invite);
+- the last owner can neither be demoted nor removed.
+
+A member's session JWT carries its role (SEC-A3), so a role change or
+removal bumps `users.token_version` — every live session of that user is
+revoked and the next request forces a fresh login under the new role.
+Invites are single-use expiring tokens (`tti_…`, migration 0033) redeemed at
+register/login (`auth.py`); the plaintext link is returned exactly once.
+"""
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection
+from tamtree_sdk.hooks import WorkspaceContext
+from tamtree_sdk.ids import uuid7
+
+from tamtree_server.audit import record_audit
+from tamtree_server.auth import (
+    INVITE_DEFAULT_TTL_HOURS,
+    WorkspaceDep,
+    generate_invite_token,
+    require_workspace,
+)
+from tamtree_server.authz import require_role
+from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+
+__all__ = ["workspace_router"]
+
+workspace_router = APIRouter(prefix="/api", dependencies=[Depends(require_workspace)])
+
+Role = Literal["viewer", "editor", "admin", "owner"]
+_PRIVILEGED = frozenset({"admin", "owner"})
+
+DEFAULT_AUDIT_LIMIT = 50
+MAX_AUDIT_LIMIT = 200
+
+
+@asynccontextmanager
+async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
+    """One transaction carrying the session workspace's RLS context."""
+    async with deps.db.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
+            {"workspace_id": workspace_id},
+        )
+        yield conn
+
+
+def _require_owner_for(ctx: WorkspaceContext, *roles: str | None) -> None:
+    """Only an owner may touch the privileged end of the ladder."""
+    if any(role in _PRIVILEGED for role in roles if role is not None):
+        require_role(ctx, "owner")
+
+
+async def _guard_last_owner(conn: AsyncConnection, workspace_id: str, user_id: str) -> None:
+    """409 when `user_id` is the workspace's only owner."""
+    owners = [
+        str(row.user_id)
+        for row in await conn.execute(
+            text(
+                "SELECT user_id FROM workspace_memberships"
+                " WHERE workspace_id = :ws AND role = 'owner'"
+            ),
+            {"ws": workspace_id},
+        )
+    ]
+    if owners == [user_id]:
+        raise ApiError(409, "conflict", "A workspace must keep at least one owner")
+
+
+async def _revoke_sessions(conn: AsyncConnection, user_id: str) -> None:
+    """SEC-A3 single-column revocation: invalidate every live session so the
+    next request re-authenticates under the new (or no) membership."""
+    await conn.execute(
+        text("UPDATE users SET token_version = token_version + 1 WHERE id = :id"),
+        {"id": user_id},
+    )
+
+
+# -- schemas ------------------------------------------------------------------
+
+
+class WorkspaceOut(BaseModel):
+    id: str
+    name: str
+    slug: str
+    created_at: datetime
+
+
+class WorkspacePatch(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+
+class MemberOut(BaseModel):
+    user_id: str
+    email: str
+    name: str
+    role: Role
+    created_at: datetime
+
+
+class MemberList(BaseModel):
+    items: list[MemberOut]
+
+
+class MemberAdd(BaseModel):
+    email: str
+    role: Role = "editor"
+
+
+class MemberPatch(BaseModel):
+    role: Role
+
+
+class InviteCreate(BaseModel):
+    email: str
+    role: Role = "editor"
+    expires_in_hours: int = Field(default=INVITE_DEFAULT_TTL_HOURS, ge=1, le=90 * 24)
+
+
+class InviteOut(BaseModel):
+    id: str
+    email: str
+    role: Role
+    expires_at: datetime
+    accepted_at: datetime | None
+    revoked_at: datetime | None
+    created_at: datetime
+
+
+class InviteCreated(InviteOut):
+    token: str  # the invite link's token — shown exactly once
+
+
+class InviteList(BaseModel):
+    items: list[InviteOut]
+
+
+class AuditEntryOut(BaseModel):
+    id: str
+    action: str
+    actor_user_id: str | None
+    actor_name: str | None
+    actor_role: str | None
+    target_type: str
+    target_id: str | None
+    outcome: str
+    metadata: dict[str, Any]
+    created_at: datetime
+
+
+class AuditPage(BaseModel):
+    items: list[AuditEntryOut]
+    next_before: datetime | None  # pass back as ?before= for the next page
+
+
+# -- workspace ----------------------------------------------------------------
+
+
+@workspace_router.get("/workspaces")
+async def get_workspace(deps: DepsDep, ctx: WorkspaceDep) -> WorkspaceOut:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = (
+            await conn.execute(
+                text("SELECT id, name, slug, created_at FROM workspaces WHERE id = :id"),
+                {"id": ctx.workspace_id},
+            )
+        ).one()
+    return WorkspaceOut(id=str(row.id), name=row.name, slug=row.slug, created_at=row.created_at)
+
+
+@workspace_router.patch("/workspaces")
+async def update_workspace(body: WorkspacePatch, deps: DepsDep, ctx: WorkspaceDep) -> WorkspaceOut:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "UPDATE workspaces SET name = :name, updated_at = now()"
+                    " WHERE id = :id RETURNING id, name, slug, created_at"
+                ),
+                {"id": ctx.workspace_id, "name": body.name},
+            )
+        ).one()
+        await record_audit(
+            conn,
+            ctx,
+            action="workspace.update",
+            target_type="workspace",
+            target_id=ctx.workspace_id,
+            metadata={"name": body.name},
+        )
+    return WorkspaceOut(id=str(row.id), name=row.name, slug=row.slug, created_at=row.created_at)
+
+
+# -- members --------------------------------------------------------------------
+
+
+@workspace_router.get("/workspaces/members")
+async def list_members(deps: DepsDep, ctx: WorkspaceDep) -> MemberList:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT m.user_id, m.role, m.created_at, u.email, u.display_name"
+                    " FROM workspace_memberships m JOIN users u ON u.id = m.user_id"
+                    " WHERE m.workspace_id = :ws ORDER BY m.created_at"
+                ),
+                {"ws": ctx.workspace_id},
+            )
+        ).all()
+    return MemberList(
+        items=[
+            MemberOut(
+                user_id=str(row.user_id),
+                email=str(row.email),
+                name=str(row.display_name or ""),
+                role=row.role,
+                created_at=row.created_at,
+            )
+            for row in rows
+        ]
+    )
+
+
+@workspace_router.post("/workspaces/members", status_code=201)
+async def add_member(body: MemberAdd, deps: DepsDep, ctx: WorkspaceDep) -> MemberOut:
+    """Directly attach an existing account by email (the no-invite path for
+    accounts that already exist on this instance)."""
+    _require_owner_for(ctx, body.role)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        user = (
+            await conn.execute(
+                text("SELECT id, email, display_name FROM users WHERE email = :email"),
+                {"email": body.email},
+            )
+        ).one_or_none()
+        if user is None:
+            raise ApiError(
+                404, "not_found", "No account with this email exists — send an invite link instead"
+            )
+        created = (
+            await conn.execute(
+                text(
+                    "INSERT INTO workspace_memberships (workspace_id, user_id, role)"
+                    " VALUES (:ws, :user, :role)"
+                    " ON CONFLICT DO NOTHING RETURNING created_at"
+                ),
+                {"ws": ctx.workspace_id, "user": str(user.id), "role": body.role},
+            )
+        ).first()
+        if created is None:
+            raise ApiError(409, "conflict", "This account is already a member")
+        await record_audit(
+            conn,
+            ctx,
+            action="member.add",
+            target_type="workspace_member",
+            target_id=str(user.id),
+            metadata={"email": body.email, "role": body.role},
+        )
+    return MemberOut(
+        user_id=str(user.id),
+        email=str(user.email),
+        name=str(user.display_name or ""),
+        role=body.role,
+        created_at=created.created_at,
+    )
+
+
+@workspace_router.patch("/workspaces/members/{user_id}")
+async def change_member_role(
+    user_id: str, body: MemberPatch, deps: DepsDep, ctx: WorkspaceDep
+) -> MemberOut:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        current = (
+            await conn.execute(
+                text(
+                    "SELECT m.role, m.created_at, u.email, u.display_name"
+                    " FROM workspace_memberships m JOIN users u ON u.id = m.user_id"
+                    " WHERE m.workspace_id = :ws AND m.user_id = :user"
+                ),
+                {"ws": ctx.workspace_id, "user": user_id},
+            )
+        ).one_or_none()
+        if current is None:
+            raise ApiError(404, "not_found", "This account is not a member of the workspace")
+        _require_owner_for(ctx, str(current.role), body.role)
+        if str(current.role) == "owner" and body.role != "owner":
+            await _guard_last_owner(conn, ctx.workspace_id, user_id)
+        if body.role != str(current.role):
+            await conn.execute(
+                text(
+                    "UPDATE workspace_memberships SET role = :role, updated_at = now()"
+                    " WHERE workspace_id = :ws AND user_id = :user"
+                ),
+                {"ws": ctx.workspace_id, "user": user_id, "role": body.role},
+            )
+            await _revoke_sessions(conn, user_id)
+            await record_audit(
+                conn,
+                ctx,
+                action="member.role_change",
+                target_type="workspace_member",
+                target_id=user_id,
+                metadata={"from": str(current.role), "to": body.role},
+            )
+    return MemberOut(
+        user_id=user_id,
+        email=str(current.email),
+        name=str(current.display_name or ""),
+        role=body.role,
+        created_at=current.created_at,
+    )
+
+
+@workspace_router.delete("/workspaces/members/{user_id}", status_code=204)
+async def remove_member(user_id: str, deps: DepsDep, ctx: WorkspaceDep) -> Response:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        current = (
+            await conn.execute(
+                text(
+                    "SELECT role FROM workspace_memberships"
+                    " WHERE workspace_id = :ws AND user_id = :user"
+                ),
+                {"ws": ctx.workspace_id, "user": user_id},
+            )
+        ).one_or_none()
+        if current is None:
+            raise ApiError(404, "not_found", "This account is not a member of the workspace")
+        _require_owner_for(ctx, str(current.role))
+        if str(current.role) == "owner":
+            await _guard_last_owner(conn, ctx.workspace_id, user_id)
+        await conn.execute(
+            text("DELETE FROM workspace_memberships WHERE workspace_id = :ws AND user_id = :user"),
+            {"ws": ctx.workspace_id, "user": user_id},
+        )
+        await _revoke_sessions(conn, user_id)
+        await record_audit(
+            conn,
+            ctx,
+            action="member.remove",
+            target_type="workspace_member",
+            target_id=user_id,
+            metadata={"role": str(current.role)},
+        )
+    return Response(status_code=204)
+
+
+# -- invites --------------------------------------------------------------------
+
+
+def _invite_out(row: Any) -> InviteOut:
+    return InviteOut(
+        id=str(row.id),
+        email=str(row.email),
+        role=row.role,
+        expires_at=row.expires_at,
+        accepted_at=row.accepted_at,
+        revoked_at=row.revoked_at,
+        created_at=row.created_at,
+    )
+
+
+@workspace_router.get("/workspaces/invites")
+async def list_invites(deps: DepsDep, ctx: WorkspaceDep) -> InviteList:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT id, email, role, expires_at, accepted_at, revoked_at, created_at"
+                    " FROM workspace_invites ORDER BY created_at DESC"
+                )
+            )
+        ).all()
+    return InviteList(items=[_invite_out(row) for row in rows])
+
+
+@workspace_router.post("/workspaces/invites", status_code=201)
+async def create_invite(body: InviteCreate, deps: DepsDep, ctx: WorkspaceDep) -> InviteCreated:
+    _require_owner_for(ctx, body.role)
+    token, token_hash = generate_invite_token(ctx.workspace_id)
+    invite_id = str(uuid7())
+    expires_at = datetime.now(UTC) + timedelta(hours=body.expires_in_hours)
+    actor_user_id = ctx.principal.removeprefix("user:")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        created = (
+            await conn.execute(
+                text(
+                    "INSERT INTO workspace_invites"
+                    " (id, workspace_id, email, role, token_hash, created_by, expires_at)"
+                    " VALUES (:id, :ws, :email, :role, :token_hash, :created_by, :expires_at)"
+                    " RETURNING created_at"
+                ),
+                {
+                    "id": invite_id,
+                    "ws": ctx.workspace_id,
+                    "email": body.email,
+                    "role": body.role,
+                    "token_hash": token_hash,
+                    "created_by": actor_user_id,
+                    "expires_at": expires_at,
+                },
+            )
+        ).one()
+        await record_audit(
+            conn,
+            ctx,
+            action="invite.create",
+            target_type="workspace_invite",
+            target_id=invite_id,
+            metadata={"email": body.email, "role": body.role},
+        )
+    return InviteCreated(
+        id=invite_id,
+        email=body.email,
+        role=body.role,
+        expires_at=expires_at,
+        accepted_at=None,
+        revoked_at=None,
+        created_at=created.created_at,
+        token=token,
+    )
+
+
+@workspace_router.delete("/workspaces/invites/{invite_id}", status_code=204)
+async def revoke_invite(invite_id: str, deps: DepsDep, ctx: WorkspaceDep) -> Response:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "UPDATE workspace_invites SET revoked_at = now()"
+                    " WHERE id = :id AND accepted_at IS NULL AND revoked_at IS NULL"
+                    " RETURNING email"
+                ),
+                {"id": invite_id},
+            )
+        ).first()
+        if row is None:
+            exists = (
+                await conn.execute(
+                    text("SELECT 1 FROM workspace_invites WHERE id = :id"), {"id": invite_id}
+                )
+            ).first()
+            if exists is None:
+                raise ApiError(404, "not_found", f"Invite {invite_id} not found")
+            return Response(status_code=204)  # already accepted/revoked — no-op
+        await record_audit(
+            conn,
+            ctx,
+            action="invite.revoke",
+            target_type="workspace_invite",
+            target_id=invite_id,
+            metadata={"email": str(row.email)},
+        )
+    return Response(status_code=204)
+
+
+# -- audit read surface (SEC-H1, P7.2 follow-up) --------------------------------
+
+
+@workspace_router.get("/audit")
+async def list_audit(
+    deps: DepsDep,
+    ctx: WorkspaceDep,
+    limit: int = DEFAULT_AUDIT_LIMIT,
+    before: datetime | None = None,
+) -> AuditPage:
+    """Newest-first `audit_log` page; keyset-paginate with `?before=` (the
+    previous page's `next_before`)."""
+    limit = max(1, min(limit, MAX_AUDIT_LIMIT))
+    where = " AND a.created_at < :before" if before is not None else ""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT a.id, a.action, a.actor_user_id, a.actor_role, a.target_type,"
+                    " a.target_id, a.outcome, a.metadata, a.created_at,"
+                    " u.display_name AS actor_name"
+                    " FROM audit_log a LEFT JOIN users u ON u.id = a.actor_user_id"
+                    f" WHERE a.workspace_id = :ws{where}"
+                    " ORDER BY a.created_at DESC LIMIT :limit"
+                ),
+                {"ws": ctx.workspace_id, "limit": limit}
+                | ({"before": before} if before is not None else {}),
+            )
+        ).all()
+    return AuditPage(
+        items=[
+            AuditEntryOut(
+                id=str(row.id),
+                action=row.action,
+                actor_user_id=str(row.actor_user_id) if row.actor_user_id is not None else None,
+                actor_name=row.actor_name,
+                actor_role=row.actor_role,
+                target_type=row.target_type,
+                target_id=row.target_id,
+                outcome=row.outcome,
+                metadata=dict(row.metadata),
+                created_at=row.created_at,
+            )
+            for row in rows
+        ],
+        next_before=rows[-1].created_at if len(rows) == limit else None,
+    )

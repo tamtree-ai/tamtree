@@ -187,6 +187,7 @@ class FlowVersionOut(BaseModel):
     status: Literal["pending_gate", "published", "blocked", "archived"]
     eval_score: float | None = None
     published_by: str | None = None
+    published_by_name: str | None = None  # resolved from users (P9.3)
     published_at: datetime
     created_at: datetime
     active: bool
@@ -657,10 +658,12 @@ async def remove_gate(flow_id: str, suite_id: str, ctx: WorkspaceDep, deps: Deps
 
 _VERSION_COLUMNS = (
     "v.version, v.status, v.eval_score, v.published_by, v.published_at,"
-    " v.created_at, (v.id = f.active_version_id) AS active"
+    " v.created_at, (v.id = f.active_version_id) AS active,"
+    " u.display_name AS published_by_name"
 )
 _VERSION_FROM = (
     " FROM flow_versions v JOIN flows f ON f.id = v.flow_id"
+    " LEFT JOIN users u ON u.id = v.published_by"
     " WHERE v.flow_id = :fid AND f.workspace_id = :ws"
 )
 
@@ -671,6 +674,7 @@ def _version_out(row: Any) -> FlowVersionOut:
         status=row.status,
         eval_score=float(row.eval_score) if row.eval_score is not None else None,
         published_by=str(row.published_by) if row.published_by is not None else None,
+        published_by_name=row.published_by_name,
         published_at=row.published_at,
         created_at=row.created_at,
         active=bool(row.active),

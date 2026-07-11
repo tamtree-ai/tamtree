@@ -59,6 +59,7 @@ from tamtree_server.v1 import ApiError, V1Deps
 from tamtree_server.v1 import router as v1_router
 from tamtree_server.vectorstores_api import vector_stores_router
 from tamtree_server.webhook import webhook_router
+from tamtree_server.workspace_api import workspace_router
 
 _McpLifespan = Callable[[FastAPI], AbstractAsyncContextManager[None]]
 _mcp_lifespan_impl: _McpLifespan | None = None
@@ -221,6 +222,7 @@ def create_app(
         memories_router,  # long-term memory inspect/edit/delete (P6.5)
         privacy_router,  # GDPR subject erase (P6.8)
         keys_router,  # /v1 API-key mint/list/revoke (P9.3, SEC-A5)
+        workspace_router,  # workspace settings, members, invites, audit (P9.3)
         routing_rules_router,  # model routing rules (P6.6)
         guardrails_router,  # guardrail rule overrides + judge profile (P7.1)
         evals_router,  # eval suites + cases CRUD (P7.3)

@@ -5,8 +5,15 @@ list/detail, plus the committed OpenAPI snapshot endpoint.
 §11.1 conventions implemented now: the error envelope, cursor pagination
 (`?limit&cursor` → `{"items", "next_cursor"}`), idempotent run replay, and
 the §6.10 sync wait (Redis Streams replay from 0 makes subscribe-then-check
-race-free by construction). API-key auth + scopes (SEC-A5) land at P2.2;
-until then every request operates in the bootstrap default workspace.
+race-free by construction).
+
+SEC-A5 (P9.3): every request authenticates with `Authorization: Bearer
+ttk_…` resolved through `api_key_context`, and every route declares its
+required scope via `scope(...)` in the decorator — a route without a
+declaration fails the collection test in `test_api_keys.py` (default-deny).
+The one exception is app construction without `AuthDeps` (tests and the
+§20.1 kernel smoke inject `V1Deps` directly): with no auth configured, `/v1`
+falls back to the injected `V1Deps.workspace_id` exactly as before.
 """
 
 import asyncio
@@ -15,11 +22,12 @@ import json
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request, Response
+from fastapi.routing import APIRoute
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import text
@@ -41,6 +49,7 @@ from tamtree_engine import (
 )
 from tamtree_sdk import FlowDefinition, PluginRegistry
 from tamtree_sdk.events import HumanMessageEvent
+from tamtree_sdk.hooks import WorkspaceContext
 from tamtree_sdk.ids import uuid7
 from temporalio.client import Client as TemporalClient
 from temporalio.exceptions import WorkflowAlreadyStartedError
@@ -108,11 +117,71 @@ class V1Deps:
     temporal_system: TemporalClient | None = None  # tamtree-system ns (KB ingest, P6.1)
 
 
-def _deps(request: Request) -> V1Deps:
+def _base_deps(request: Request) -> V1Deps:
     deps = getattr(request.app.state, "v1", None)
     if not isinstance(deps, V1Deps):
         raise ApiError(500, "internal", "v1 API dependencies are not initialized")
     return deps
+
+
+# The SEC-A5 scope catalog (§11): `admin` is a superset of the other three.
+V1_SCOPES = ("run:flow", "read:runs", "write:flows", "admin")
+
+
+async def _v1_auth(request: Request) -> WorkspaceContext | None:
+    """SEC-A5 Bearer gate on every `/v1` route. Returns `None` (no key
+    context) in two cases:
+
+    - the matched route is not on the `/v1` surface — the studio `/api`
+      routers reuse `DepsDep` for engine access but authenticate with the
+      session gate (`require_workspace` + the P9.3 authz matrix), never keys;
+    - the app was constructed without `AuthDeps` (tests / kernel smoke inject
+      `V1Deps` directly) — that injected mode keeps the pre-P9.3 fallback to
+      `V1Deps.workspace_id` and skips scope checks."""
+    route = request.scope.get("route")
+    if not isinstance(route, APIRoute) or not route.path_format.startswith("/v1"):
+        return None
+    if getattr(request.app.state, "auth", None) is None:
+        return None
+    # Call-time import: `auth.py` imports `ApiError` from this module
+    # (`attach_checks` precedent for breaking the cycle).
+    from tamtree_server.auth import api_key_context
+
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        raise ApiError(401, "unauthorized", "missing Authorization: Bearer API key")
+    context = await api_key_context(_base_deps(request).db, token.strip())
+    if context is None:
+        raise ApiError(401, "unauthorized", "unknown or revoked API key")
+    return context
+
+
+V1AuthDep = Annotated[WorkspaceContext | None, Depends(_v1_auth)]
+
+
+def scope(required: str) -> Any:
+    """Per-route SEC-A5 scope declaration, e.g.
+    `@router.post("/flows", dependencies=[scope("write:flows")])`. The
+    collection test in `test_api_keys.py` fails any `/v1` route that does not
+    carry exactly one declaration (default-deny, not default-allow)."""
+    assert required in V1_SCOPES, f"undeclared scope {required!r}"
+
+    async def check(context: V1AuthDep) -> None:
+        if context is None:  # injected mode — no key auth configured
+            return
+        if required in context.scopes or "admin" in context.scopes:
+            return
+        raise ApiError(403, "forbidden", f"API key lacks the '{required}' scope")
+
+    check.required_scope = required  # type: ignore[attr-defined]  # collection-test marker
+    return Depends(check)
+
+
+def _deps(request: Request, context: V1AuthDep) -> V1Deps:
+    deps = _base_deps(request)
+    if context is None:
+        return deps
+    return replace(deps, workspace_id=context.workspace_id)
 
 
 DepsDep = Annotated[V1Deps, Depends(_deps)]
@@ -399,7 +468,7 @@ async def _fetch_run_detail(deps: V1Deps, run_id: str) -> RunDetail:
 # -- flows ------------------------------------------------------------------
 
 
-@router.post("/flows", status_code=201)
+@router.post("/flows", status_code=201, dependencies=[scope("write:flows")])
 async def create_flow(body: FlowCreate, deps: DepsDep) -> FlowOut:
     """Create a flow and publish version 1 through the promotion gate (P9.1
     §WS1 semantics via the shared `publishing.py` core). Ungated workspaces
@@ -442,7 +511,7 @@ async def create_flow(body: FlowCreate, deps: DepsDep) -> FlowOut:
     return _flow_out(row)
 
 
-@router.get("/flows")
+@router.get("/flows", dependencies=[scope("write:flows")])
 async def list_flows(
     deps: DepsDep, limit: int = DEFAULT_PAGE_LIMIT, cursor: str | None = None
 ) -> FlowPage:
@@ -461,14 +530,14 @@ async def list_flows(
     )
 
 
-@router.get("/flows/{flow_id}")
+@router.get("/flows/{flow_id}", dependencies=[scope("write:flows")])
 async def get_flow(flow_id: str, deps: DepsDep) -> FlowOut:
     async with _tx(deps) as conn:
         row = await _fetch_flow(conn, flow_id)
     return _flow_out(row)
 
 
-@router.put("/flows/{flow_id}")
+@router.put("/flows/{flow_id}", dependencies=[scope("write:flows")])
 async def update_flow(flow_id: str, body: FlowUpdate, deps: DepsDep) -> FlowOut:
     """Save the flow's name and/or **draft** definition. P9.1 §WS1 semantics:
     a definition change no longer publishes — runs keep executing the active
@@ -502,7 +571,7 @@ async def update_flow(flow_id: str, body: FlowUpdate, deps: DepsDep) -> FlowOut:
     return _flow_out(row)
 
 
-@router.post("/flows/{flow_id}/publish")
+@router.post("/flows/{flow_id}/publish", dependencies=[scope("write:flows")])
 async def publish_flow_v1(flow_id: str, deps: DepsDep) -> FlowPublishOut:
     """Publish the draft as an immutable new version through the promotion
     gate (P9.1, shared core with the studio publish). `published` means the
@@ -523,7 +592,7 @@ async def publish_flow_v1(flow_id: str, deps: DepsDep) -> FlowPublishOut:
     return FlowPublishOut(version=staged.version, status=staged.status)
 
 
-@router.delete("/flows/{flow_id}", status_code=204)
+@router.delete("/flows/{flow_id}", status_code=204, dependencies=[scope("write:flows")])
 async def delete_flow(flow_id: str, deps: DepsDep) -> Response:
     async with _tx(deps) as conn:
         await conn.execute(
@@ -563,7 +632,7 @@ async def _wait_terminal(deps: V1Deps, run_id: str, timeout_ms: int) -> bool:
     return await _run_status(deps, run_id) in TERMINAL_STATUSES
 
 
-@router.post("/flows/{flow_id}/run")
+@router.post("/flows/{flow_id}/run", dependencies=[scope("run:flow")])
 async def run_flow(flow_id: str, request: Request, response: Response, deps: DepsDep) -> RunDetail:
     """Start a run. Waits up to the flow's `sync_timeout_ms` for a terminal
     status (200), else returns the accepted run (202). An `Idempotency-Key`
@@ -646,7 +715,7 @@ async def run_flow(flow_id: str, request: Request, response: Response, deps: Dep
     return await _fetch_run_detail(deps, run_id)
 
 
-@router.get("/runs")
+@router.get("/runs", dependencies=[scope("read:runs")])
 async def list_runs(
     deps: DepsDep, limit: int = DEFAULT_PAGE_LIMIT, cursor: str | None = None
 ) -> RunPage:
@@ -665,13 +734,13 @@ async def list_runs(
     )
 
 
-@router.get("/runs/{run_id}")
+@router.get("/runs/{run_id}", dependencies=[scope("read:runs")])
 async def get_run(run_id: str, deps: DepsDep) -> RunOut:
     detail = await _fetch_run_detail(deps, run_id)
     return detail.run
 
 
-@router.get("/runs/{run_id}/steps")
+@router.get("/runs/{run_id}/steps", dependencies=[scope("read:runs")])
 async def get_run_steps(run_id: str, deps: DepsDep) -> StepPage:
     detail = await _fetch_run_detail(deps, run_id)
     return StepPage(items=detail.steps, next_cursor=None)
@@ -714,7 +783,7 @@ def _conversation_out(row: Any) -> ConversationOut:
     )
 
 
-@router.post("/conversations", status_code=201)
+@router.post("/conversations", status_code=201, dependencies=[scope("run:flow")])
 async def create_conversation(body: ConversationCreate, deps: DepsDep) -> ConversationOut:
     """One durable chat thread on a crew flow (§6.12: the conversation
     outlives every workflow it routes to)."""
@@ -748,7 +817,7 @@ async def create_conversation(body: ConversationCreate, deps: DepsDep) -> Conver
     return _conversation_out(row)
 
 
-@router.get("/conversations/{conversation_id}")
+@router.get("/conversations/{conversation_id}", dependencies=[scope("read:runs")])
 async def get_conversation(conversation_id: str, deps: DepsDep) -> ConversationOut:
     async with _tx(deps) as conn:
         row = (
@@ -790,7 +859,11 @@ async def _publish_human_message(deps: V1Deps, run_id: str, message: HumanMessag
     )
 
 
-@router.post("/conversations/{conversation_id}/message", status_code=202)
+@router.post(
+    "/conversations/{conversation_id}/message",
+    status_code=202,
+    dependencies=[scope("run:flow")],
+)
 async def post_conversation_message(
     conversation_id: str, body: MessageIn, deps: DepsDep
 ) -> MessageAccepted:

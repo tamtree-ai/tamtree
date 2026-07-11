@@ -44,6 +44,7 @@ from tamtree_server.endusers_api import endusers_router
 from tamtree_server.evals_api import evals_router
 from tamtree_server.feedback_api import feedback_router, feedback_v1_router
 from tamtree_server.guardrails_api import guardrails_router
+from tamtree_server.keys_api import keys_router
 from tamtree_server.knowledge_api import knowledge_router
 from tamtree_server.memories_api import memories_router
 from tamtree_server.oauth_api import oauth_router
@@ -219,6 +220,7 @@ def create_app(
         endusers_router,  # end-user identity + merge (P6.4)
         memories_router,  # long-term memory inspect/edit/delete (P6.5)
         privacy_router,  # GDPR subject erase (P6.8)
+        keys_router,  # /v1 API-key mint/list/revoke (P9.3, SEC-A5)
         routing_rules_router,  # model routing rules (P6.6)
         guardrails_router,  # guardrail rule overrides + judge profile (P7.1)
         evals_router,  # eval suites + cases CRUD (P7.3)

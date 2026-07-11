@@ -93,6 +93,13 @@ async def setup(
     ws = await _workspace_id(client, admin_engine)
     # Pin the /v1 workspace to the session's so v1 POST + api GET meet.
     ws_app.state.v1.workspace_id = ws
+    # SEC-A5 (P9.3): /v1 requires a Bearer key on an auth-enabled app. The
+    # session cookie still drives the /api half; nothing there reads this.
+    minted = await client.post(
+        "/api/keys", json={"name": "feedback-tests"}, headers={"X-Tamtree-Client": "studio"}
+    )
+    assert minted.status_code == 201, minted.text
+    client.headers["Authorization"] = f"Bearer {minted.json()['key']}"
     yield client, ws
     await client.aclose()
 

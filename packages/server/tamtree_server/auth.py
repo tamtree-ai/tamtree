@@ -144,6 +144,7 @@ async def api_key_context(engine: AsyncEngine, token: str) -> WorkspaceContext |
         ).all()
     for row in rows:
         if hmac.compare_digest(bytes(row.key_hash), expected):
+            await _touch_api_key(engine, workspace_id, expected)
             return WorkspaceContext(
                 workspace_id=workspace_id,
                 principal=f"api_key:{secret[:API_KEY_PREFIX_LEN]}",
@@ -151,6 +152,27 @@ async def api_key_context(engine: AsyncEngine, token: str) -> WorkspaceContext |
                 scopes=list(row.scopes),
             )
     return None
+
+
+async def _touch_api_key(engine: AsyncEngine, workspace_id: str, key_hash: bytes) -> None:
+    """SEC-A5 `last_used_at`, throttled to once per minute per key.
+    Best-effort in its own transaction: only `tamtree_app` holds the
+    `api_keys` UPDATE grant (§10.1), and verification must keep working
+    (read-only) under any role."""
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            await conn.execute(
+                text(
+                    "UPDATE api_keys SET last_used_at = now() WHERE key_hash = :key_hash"
+                    " AND (last_used_at IS NULL OR last_used_at < now() - interval '60 seconds')"
+                ),
+                {"key_hash": key_hash},
+            )
+    except Exception:
+        logger.debug("api_keys.last_used_at update skipped", exc_info=True)
 
 
 def _validate_password(password: str) -> None:

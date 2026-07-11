@@ -29,7 +29,7 @@ from tamtree_sdk.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.evals_api import _case_input_from_doc, _normalize_assertions
-from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+from tamtree_server.v1 import ApiError, DepsDep, V1Deps, scope
 
 __all__ = ["feedback_router", "feedback_v1_router"]
 
@@ -163,7 +163,9 @@ async def _seed_feedback_case(
 # -- routes -----------------------------------------------------------------
 
 
-@feedback_v1_router.post("/runs/{run_id}/feedback", status_code=201)
+@feedback_v1_router.post(
+    "/runs/{run_id}/feedback", status_code=201, dependencies=[scope("run:flow")]
+)
 async def create_feedback(run_id: str, body: FeedbackCreate, deps: DepsDep) -> FeedbackOut:
     async with _tx(deps, deps.workspace_id) as conn:
         run = (

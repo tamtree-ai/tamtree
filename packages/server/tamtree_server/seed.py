@@ -26,6 +26,7 @@ from tamtree_engine import TQ_CREW, TQ_DEFAULT
 from tamtree_sdk import FlowDefinition, PluginRegistry
 from tamtree_sdk.ids import uuid7
 
+from tamtree_server.auth import generate_api_key
 from tamtree_server.v1 import _validate_definition
 
 __all__ = ["DEV_EMAIL", "DEV_PASSWORD", "SeedSummary", "default_examples_dir", "seed_dev"]
@@ -38,6 +39,7 @@ DEV_WORKSPACE_NAME = "Tamtree Dev"
 
 FAKEMODEL_PROFILE = "FakeModel (dev)"
 OLLAMA_PROFILE = "Ollama (local)"
+DEV_API_KEY_NAME = "dev (seeded)"
 
 # Plain-language gallery titles for the golden-file corpus (fallback: the
 # file stem, de-hyphenated).
@@ -270,13 +272,48 @@ async def seed_dev(
             )
             flows_created += 1
 
+        # A ready-to-use /v1 key (SEC-A5). The plaintext is recoverable only
+        # at creation, so idempotency here means: print it on the first run,
+        # point at `/api/keys` after.
+        dev_key: str | None = None
+        has_key = (
+            await conn.execute(
+                text(
+                    "SELECT 1 FROM api_keys WHERE workspace_id = :ws AND name = :name"
+                    " AND revoked_at IS NULL"
+                ),
+                {"ws": workspace_id, "name": DEV_API_KEY_NAME},
+            )
+        ).first()
+        if not has_key:
+            dev_key, prefix, key_hash = generate_api_key(workspace_id)
+            await conn.execute(
+                text(
+                    "INSERT INTO api_keys (workspace_id, name, key_hash, prefix, scopes)"
+                    " VALUES (:ws, :name, :key_hash, :prefix, :scopes)"
+                ),
+                {
+                    "ws": workspace_id,
+                    "name": DEV_API_KEY_NAME,
+                    "key_hash": key_hash,
+                    "prefix": prefix,
+                    "scopes": ["run:flow", "read:runs", "write:flows"],
+                },
+            )
+
+    key_line = (
+        f"  /v1 key:  {dev_key}  (shown once — it is not recoverable)"
+        if dev_key
+        else "  /v1 key:  already provisioned (mint another at /api/keys if lost)"
+    )
     print(
         f"seeded workspace '{DEV_WORKSPACE_NAME}' ({workspace_id}):"
         f" {flows_created} flows created, {flows_existing} already present;"
         f" {profiles_created} model profiles created, {profiles_existing} already present\n"
         f"sign in at http://localhost:5173/login\n"
         f"  email:    {DEV_EMAIL}\n"
-        f"  password: {DEV_PASSWORD}",
+        f"  password: {DEV_PASSWORD}\n"
+        f"{key_line}",
         file=out,
     )
     return SeedSummary(

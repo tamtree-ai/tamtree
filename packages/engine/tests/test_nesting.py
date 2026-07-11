@@ -99,6 +99,11 @@ class BudgetedRunStore:
     ) -> None:
         return None
 
+    async def create_error_run(
+        self, workspace_id: str, flow_id: str, *, failed_run_id: str, idempotency_key: str
+    ) -> None:
+        return None
+
 
 class PricedResolver:
     """Prices the fake model so a pipeline node's reported tokens cost real

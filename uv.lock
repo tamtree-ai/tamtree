@@ -3192,12 +3192,14 @@ name = "tamtree-engine"
 version = "0.1.0.dev0"
 source = { editable = "packages/engine" }
 dependencies = [
+    { name = "jsonschema" },
     { name = "tamtree-sdk" },
     { name = "temporalio" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "jsonschema", specifier = ">=4.21" },
     { name = "tamtree-sdk", editable = "packages/sdk" },
     { name = "temporalio", specifier = "==1.30.0" },
 ]

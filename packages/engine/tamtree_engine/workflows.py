@@ -39,6 +39,7 @@ with workflow.unsafe.imports_passed_through():
         CollectPipelineCallInput,
         CrewRunInput,
         CrewSegmentInput,
+        ErrorRunInput,
         EvalCaseOutcome,
         EvalCaseRunInput,
         EvalRunInput,
@@ -62,6 +63,7 @@ with workflow.unsafe.imports_passed_through():
         OnlineSampleRunsInput,
         PersistCrewNodeOutputInput,
         PersistErrorOutputInput,
+        PersistSubflowNodeOutputInput,
         PipelineCallPlan,
         PipelineCallResult,
         PlanNode,
@@ -77,6 +79,7 @@ with workflow.unsafe.imports_passed_through():
         SkillScanFail,
         SkillScanInput,
         SkillScanResult,
+        StageSubflowInput,
         StepResult,
         WorkflowPlan,
     )
@@ -128,6 +131,52 @@ async def _run_async_guardrails(inp: AsyncGuardrailInput) -> None:
         )
     except ActivityError:
         workflow.logger.warning("async guardrail activity failed", exc_info=True)
+
+
+async def _start_error_flow(
+    inp: RunInput,
+    error_flow_id: str | None,
+    *,
+    failed_node_id: str | None,
+    message: str | None,
+) -> None:
+    """P9.2 error workflows: after a *top-level* run finalizes `failed`,
+    dispatch one run of the flow's on-failure handler with the error payload
+    (`ScheduleFireWorkflow` pattern — run row from an activity, ABANDON
+    child). Best-effort: dispatch trouble is logged, never masks the original
+    failure. Nested children skip it — the parent owns the run's lifecycle."""
+    if inp.nested or not error_flow_id:
+        return
+    try:
+        start = await workflow.execute_activity_method(
+            PipelineActivities.create_error_run,
+            ErrorRunInput(
+                run=inp,
+                error_flow_id=error_flow_id,
+                failed_node_id=failed_node_id,
+                message=message or "",
+            ),
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+    except ActivityError:
+        workflow.logger.warning("error-workflow dispatch failed", exc_info=True)
+        return
+    if start is None:  # unpublished/non-pipeline handler, budget, or cascade guard
+        return
+    with contextlib.suppress(WorkflowAlreadyStartedError):
+        await workflow.start_child_workflow(
+            PipelineWorkflow.run,
+            RunInput(
+                run_id=start.run_id,
+                flow_id=error_flow_id,
+                flow_version=start.flow_version,
+                workspace_id=inp.workspace_id,
+            ),
+            id=f"run-{start.run_id}",
+            task_queue=start.task_queue,
+            parent_close_policy=workflow.ParentClosePolicy.ABANDON,
+        )
 
 
 def _retry_policy_for(node: PlanNode) -> RetryPolicy:
@@ -231,6 +280,12 @@ class PipelineWorkflow:
                             start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
                             retry_policy=_HOUSEKEEPING_RETRY,
                         )
+                        await _start_error_flow(
+                            inp,
+                            plan.error_flow_id,
+                            failed_node_id=node.id,
+                            message=child.error,
+                        )
                         raise ApplicationError(child.error or "crew node failed")
                     results[node.id] = await workflow.execute_activity_method(
                         PipelineActivities.persist_error_output,
@@ -248,6 +303,57 @@ class PipelineWorkflow:
                 results[node.id] = await workflow.execute_activity_method(
                     PipelineActivities.persist_crew_node_output,
                     PersistCrewNodeOutputInput(run=inp, node_id=node.id, answer=child.answer or ""),
+                    start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                    retry_policy=_HOUSEKEEPING_RETRY,
+                )
+                if results[node.id].budget_exceeded:
+                    return await self._finalize_budget_cancel(inp)
+                continue
+            if node.role == "subflow":  # Execute Sub-workflow child (P9.2)
+                child = await self._run_subflow_child(inp, plan, node)
+                if child.status == "cancelled" and child.error == "budget_exceeded":
+                    return await self._finalize_budget_cancel(inp)
+                if child.status == "failed":
+                    if node.on_error == "stop":
+                        await workflow.execute_activity_method(
+                            PipelineActivities.finalize_run,
+                            FinalizeRunInput(
+                                run=inp,
+                                status="failed",
+                                failed_node_id=node.id,
+                                error=child.error,
+                            ),
+                            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                            retry_policy=_HOUSEKEEPING_RETRY,
+                        )
+                        await _start_error_flow(
+                            inp,
+                            plan.error_flow_id,
+                            failed_node_id=node.id,
+                            message=child.error,
+                        )
+                        raise ApplicationError(child.error or "sub-workflow node failed")
+                    results[node.id] = await workflow.execute_activity_method(
+                        PipelineActivities.persist_error_output,
+                        PersistErrorOutputInput(
+                            run=inp,
+                            node_id=node.id,
+                            port="main" if node.on_error == "continue" else "error",
+                            code="SUBFLOW_ERROR",
+                            message=child.error or "sub-workflow node failed",
+                        ),
+                        start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                        retry_policy=_HOUSEKEEPING_RETRY,
+                    )
+                    continue
+                results[node.id] = await workflow.execute_activity_method(
+                    PipelineActivities.persist_subflow_node_output,
+                    PersistSubflowNodeOutputInput(
+                        run=inp,
+                        node_id=node.id,
+                        flow_id=node.subflow_flow_id or "",
+                        flow_version=node.subflow_flow_version or 0,
+                    ),
                     start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
                     retry_policy=_HOUSEKEEPING_RETRY,
                 )
@@ -279,6 +385,12 @@ class PipelineWorkflow:
                         ),
                         start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
                         retry_policy=_HOUSEKEEPING_RETRY,
+                    )
+                    await _start_error_flow(
+                        inp,
+                        plan.error_flow_id,
+                        failed_node_id=node.id,
+                        message=_error_message(error),
                     )
                     raise
                 # continue -> error item on "main"; error_output -> "error" port
@@ -359,6 +471,57 @@ class PipelineWorkflow:
                 ),
                 id=f"run-{inp.run_id}-{prefix}",
                 task_queue=node.crew_task_queue or plan.task_queue,
+            )
+        except ChildWorkflowError as error:
+            return RunOutput(run_id=inp.run_id, status="failed", error=str(error.cause or error))
+
+    async def _run_subflow_child(
+        self, inp: RunInput, plan: WorkflowPlan, node: PlanNode
+    ) -> RunOutput:
+        """P9.2 Execute Sub-workflow: stage the input contract, then run the
+        referenced pipeline as a child workflow that shares this run's row
+        (prefixed steps, P4.10 rules). Contract violations and child failures
+        come back as a `failed` RunOutput so the node's on_error matrix
+        applies uniformly; the depth guard refuses runaway recursion."""
+        if inp.step_prefix.count(".") >= MAX_NESTING_DEPTH:
+            return RunOutput(
+                run_id=inp.run_id,
+                status="failed",
+                error=(
+                    f"max nesting depth {MAX_NESTING_DEPTH} exceeded at sub-workflow"
+                    f" node {node.id!r}"
+                ),
+            )
+        try:
+            stage = await workflow.execute_activity_method(
+                PipelineActivities.stage_subflow_input,
+                StageSubflowInput(
+                    run=inp,
+                    node_id=node.id,
+                    flow_id=node.subflow_flow_id or "",
+                    flow_version=node.subflow_flow_version or 0,
+                ),
+                start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                retry_policy=_HOUSEKEEPING_RETRY,
+            )
+        except ActivityError as error:
+            return RunOutput(run_id=inp.run_id, status="failed", error=_error_message(error))
+        if stage.error is not None:
+            return RunOutput(run_id=inp.run_id, status="failed", error=stage.error)
+        prefix = f"{inp.step_prefix}{node.id}."
+        try:
+            return await workflow.execute_child_workflow(
+                PipelineWorkflow.run,
+                RunInput(
+                    run_id=inp.run_id,
+                    flow_id=node.subflow_flow_id or "",
+                    flow_version=node.subflow_flow_version or 0,
+                    workspace_id=inp.workspace_id,
+                    step_prefix=prefix,
+                    simulate=inp.simulate,  # P7.4: the whole run tree simulates
+                ),
+                id=f"run-{inp.run_id}-{prefix}",
+                task_queue=node.subflow_task_queue or plan.task_queue,
             )
         except ChildWorkflowError as error:
             return RunOutput(run_id=inp.run_id, status="failed", error=str(error.cause or error))
@@ -513,6 +676,12 @@ class CrewWorkflow:
                     await self._finalize(
                         FinalizeRunInput(run=run, status="failed", error=_error_message(error)),
                         inp.conversation_id,
+                    )
+                    await _start_error_flow(
+                        run,
+                        crew.error_flow_id,
+                        failed_node_id=None,
+                        message=_error_message(error),
                     )
                 raise
             turns += seg.turns_used

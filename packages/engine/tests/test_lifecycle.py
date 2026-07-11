@@ -105,6 +105,11 @@ class FakeRunStore:
     ) -> TriggeredRun | None:
         return None  # lifecycle tests never fire schedules
 
+    async def create_error_run(
+        self, workspace_id: str, flow_id: str, *, failed_run_id: str, idempotency_key: str
+    ) -> TriggeredRun | None:
+        return None  # lifecycle tests never dispatch error workflows
+
 
 class FakeEventPublisher:
     """Stamps the per-run monotonic seq like the Redis implementation."""

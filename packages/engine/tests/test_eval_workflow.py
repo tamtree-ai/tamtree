@@ -126,6 +126,11 @@ class NullRunStore:
     ) -> None:
         return None
 
+    async def create_error_run(
+        self, workspace_id: str, flow_id: str, *, failed_run_id: str, idempotency_key: str
+    ) -> None:
+        return None
+
 
 class FakeEvalGateway:
     """EvalGateway double: real child runs, scripted evaluation. A case id

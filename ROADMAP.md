@@ -227,7 +227,7 @@
 
 - [x] P9.1 Versioning: publish copies draft → immutable `flow_versions` (through the P7.5 gate), diff view, rollback = republish older version through the gate *(2026-07-11 — shared publish core `publishing.py` (studio publish + rollback + `/v1` publish all stage through the P7.5 gate); `/v1` PUT now saves the draft only, `POST /v1/flows/{id}/publish` promotes it; migration **0031** enforces both acceptance invariants as DB triggers (frozen published rows + constrained status transitions; `active_version_id` must reference a `published` row); `GET /api/flows/{id}/versions[/{n}]` + `POST …/versions/{n}/rollback` (409 on active/gate-failed targets); SEC-H1 publish/rollback `audit_log` events; FE version-history dialog with structural diff + rollback (Opus 4.8, reviewed). Full note below.)*
   - Accept: invariants — published rows never mutate; `active_version_id` always points at a `published` row
-- [ ] P9.2 Sub-workflows (Execute Sub-workflow node + trigger, input schema contract) + error workflows (on-failure → invoke flow X with error payload)
+- [x] P9.2 Sub-workflows (Execute Sub-workflow node + trigger, input schema contract) + error workflows (on-failure → invoke flow X with error payload) *(2026-07-11 — `tamtree.subworkflow` runs a published pipeline as a child `PipelineWorkflow` sharing the parent run row (P4.10 rules: prefixed steps, shared ledger, depth cap, budget propagation); the child must carry a `tamtree.subworkflow_trigger`, whose optional `input_schema` (JSON Schema) is enforced per input item by the staging activity — violations fail the step through its on_error matrix without starting the child; the child's last "main" output becomes the step's output. Error workflows: `FlowDefinition.settings.error_flow_id` — a failed top-level pipeline or crew run dispatches one `trigger_type='error'` run (migration 0032) of the handler with the error payload as its trigger items (`tamtree.error_trigger` entry node); store guards refuse unpublished/non-pipeline handlers and cascades (an error run never dispatches another). FE: editor Flow-settings dialog. Full note in the session notes.)*
 - [ ] P9.3 Projects/folders/tags + RBAC + admin surface: role × endpoint authz matrix (owner/admin/editor/viewer), project-scoped visibility; `/api/workspaces[...members]` provisioning API (§7 control-plane seam) + `/api/keys` management (create/revoke, scopes, per-key limits) + WS5 admin screens (workspace, members, API keys, audit)
   - Accept: generated matrix test covers every `/api` route × every role; API-key lifecycle test (create → use → revoke → 401)
 - [ ] P9.4 Template packages (D12) → WS7, §17.9
@@ -263,6 +263,76 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-11 — P9.2 COMPLETE — sub-workflows + error workflows (WS7).**
+Working mode: Fable 5 led and implemented the backend end-to-end (sdk
+settings model, nodes, engine role/activities/workflow wiring, migration
+0032, `create_error_run` store method, all tests); Opus 4.8 built the FE
+slice (types/convert plumbing + Flow-settings dialog) to a pinned contract
+in parallel, reviewed independently — PASS, save-path and canvas round-trip
+verified by the lead.
+
+- **Execute Sub-workflow (`tamtree.subworkflow`, engine role `subflow`).**
+  `load_execution_plan` pins the referenced flow to its published version +
+  queue (crew-node precedent). At the step, `stage_subflow_input` assembles
+  the node's input items, checks the **input-schema contract** — the child's
+  `tamtree.subworkflow_trigger` declares an optional `input_schema` (JSON
+  Schema, Draft 2020-12) each incoming item's `json` must match — and stages
+  the items as the child's trigger doc under the node's prefix
+  (`nested_trigger_input_key`, P4.10c mechanism). Contract violations (crew
+  handler, missing trigger, bad/violated schema) come back as a staged
+  error: the node fails through its ordinary on_error matrix
+  (`SUBFLOW_ERROR`) and the child never starts. The child runs as a child
+  `PipelineWorkflow` sharing the parent run row (prefixed steps → shared
+  ledger, simulate carried, `MAX_NESTING_DEPTH` guard, budget trips cancel
+  the parent at the boundary); `persist_subflow_node_output` copies the
+  child's last emitted "main" doc as the step output (the
+  `collect_pipeline_call` rule), so downstream reads stay uniform.
+- **Error workflows (`FlowDefinition.settings.error_flow_id`).** New sdk
+  `FlowSettings` on the §17.10 definition (append-only per §20.3, absent ⇒
+  defaults — old drafts/versions parse unchanged). On a **top-level** run's
+  failed finalize — the pipeline stop-paths (node/crew/subflow) and the crew
+  segment-failure path — the workflow best-effort dispatches
+  `create_error_run` and starts the handler run as an ABANDON child (the
+  `ScheduleFireWorkflow` pattern). The store (`PostgresRunStore.
+  create_error_run`) inserts a queued `trigger_type='error'` run (migration
+  0032 enum value) pinned to the handler's published version, and skips —
+  never fails — on: unpublished handler, non-pipeline handler, budget
+  kill-switch, or a failed run that was itself an error run (**no
+  cascades**, one level). The activity stages the payload as the handler's
+  trigger items: `{"error": {message, node_id}, run_id, flow_id,
+  flow_version}`; the new `tamtree.error_trigger` node passes it through.
+  Nested children never dispatch (the parent owns the run lifecycle).
+- **Replay safety:** every new workflow command is gated on fields absent
+  from old histories (`error_flow_id` None, no `subflow` roles), so recorded
+  histories replay unchanged (determinism suite green).
+- **FE (Opus 4.8, reviewed):** `graphToFlow` now carries flow-level
+  `settings` through canvas rebuilds (it previously dropped unknown
+  flow-level fields); editor **Flow settings** dialog ("If this flow fails →
+  run <pipeline>", handler list excludes crews and the flow itself) persists
+  through the existing save mutation; the three new nodes appear in the
+  palette from `/api/node-types` with no FE work.
+- **Tests +17** (6 `test_subworkflow.py`: round-trip/prefixed steps/staged
+  contract, schema-violation stop + continue routing, missing-trigger
+  refusal, depth guard, budget cancel; 5 `test_error_workflow.py`: payload
+  through the handler's Error Trigger, store-side skip, no-handler,
+  nested-no-dispatch, crew failure incl. conversation finalize ordering; 3
+  `test_run_store.py` create_error_run guards under the engine role +
+  testcontainers; +1 node-manifest tick; FE +5 vitest). **Gates:** ruff /
+  format / mypy (**309**) / lint-imports (**5/0**) / **1037 pytest, 3
+  skipped**; FE typecheck / eslint / **203 vitest** / build; OpenAPI `/v1`
+  snapshot regen (additive `FlowSettings`).
+- **Deviations / v1 notes (non-blocking):** error workflows fire only when
+  the failed run got as far as loading its plan (a plan-load failure — e.g.
+  invalid graph — fails the run without dispatch); handlers must be
+  pipelines (crew handlers are refused at the store); error runs are not
+  themselves guarded against *failing* (their failure simply doesn't
+  re-dispatch); the `tamtree.subworkflow` manifest exposes no `error`
+  output port (parity with every production node — `on_error:
+  error_output` still routes when wired in raw JSON); the Run Sub-workflow
+  `flow_id` param is a plain string field like the Crew node's
+  `crew_flow_id` (a dynamic flow picker is a shared FE follow-up); an empty
+  input (zero items) vacuously passes the schema contract.
 
 **2026-07-11 — P9.1 COMPLETE — flow versioning: immutable versions, /v1
 draft/publish, diff view, rollback-through-the-gate (WS7). P8 deferred by

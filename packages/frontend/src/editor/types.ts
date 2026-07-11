@@ -108,6 +108,12 @@ export interface PinnedItem {
 
 export type PinnedData = Record<string, PinnedItem[]>;
 
+/** §17.10 flow-level settings. `error_flow_id` names a pipeline flow to run
+ *  with the error details when a run of this flow fails (P9.2). */
+export interface FlowSettings {
+  error_flow_id?: string | null;
+}
+
 export interface FlowDefinition {
   api_version: 'tamtree.dev/v1';
   flow_type: 'pipeline' | 'crew';
@@ -116,6 +122,8 @@ export interface FlowDefinition {
   nodes_in_order: string[];
   /** Pinned step outputs (P3.4): draft-only test data, stripped on publish. */
   pinned_data?: PinnedData;
+  /** Optional — stored drafts may predate it (P9.2). */
+  settings?: FlowSettings;
 }
 
 export type RunStatus = 'idle' | 'running' | 'succeeded' | 'failed';

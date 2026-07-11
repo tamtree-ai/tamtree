@@ -1930,6 +1930,9 @@
             },
             "title": "Pinned Data",
             "type": "object"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/FlowSettings"
           }
         },
         "required": [
@@ -2035,6 +2038,25 @@
           "status"
         ],
         "title": "FlowPublishOut",
+        "type": "object"
+      },
+      "FlowSettings": {
+        "additionalProperties": false,
+        "description": "Flow-level settings (WS7). `error_flow_id` names the pipeline flow to\ninvoke with the error payload when a top-level run of this flow fails\n(P9.2 error workflows); the payload arrives at that flow's Error Trigger\nnode. An error run never dispatches a further error run (no cascades).",
+        "properties": {
+          "error_flow_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Flow Id"
+          }
+        },
+        "title": "FlowSettings",
         "type": "object"
       },
       "FlowUpdate": {

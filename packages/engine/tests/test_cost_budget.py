@@ -101,6 +101,11 @@ class BudgetedRunStore:
     ) -> TriggeredRun | None:
         return None
 
+    async def create_error_run(
+        self, workspace_id: str, flow_id: str, *, failed_run_id: str, idempotency_key: str
+    ) -> TriggeredRun | None:
+        return None
+
 
 class PricedResolver:
     """$0.003/1k in, $0.015/1k out — 1000 in + 500 out = $0.0105 per step."""

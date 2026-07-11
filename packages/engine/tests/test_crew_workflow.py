@@ -131,6 +131,11 @@ class SpyRunStore:
     ) -> None:
         return None
 
+    async def create_error_run(
+        self, workspace_id: str, flow_id: str, *, failed_run_id: str, idempotency_key: str
+    ) -> None:
+        return None
+
 
 def _runtime(runner: ScriptedRunner, flow: FlowDefinition) -> tuple[RuntimeContext, SpyRunStore]:
     registry = PluginRegistry()

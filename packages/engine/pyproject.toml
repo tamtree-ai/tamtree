@@ -5,6 +5,7 @@ description = "Tamtree kernel: workflows, activities, graph model, expressions"
 requires-python = ">=3.12"
 license = "Apache-2.0"
 dependencies = [
+    "jsonschema>=4.21",
     "tamtree-sdk",
     "temporalio==1.30.0",
 ]

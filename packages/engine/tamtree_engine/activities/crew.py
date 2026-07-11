@@ -133,7 +133,7 @@ class CrewActivities:
             raise ApplicationError(
                 f"crew flow {run.flow_id} has no Agent root node", non_retryable=True
             )
-        knobs = {
+        knobs: dict[str, Any] = {
             key: root.params[key]
             for key in (
                 "max_iterations",
@@ -143,6 +143,8 @@ class CrewActivities:
             )
             if root.params.get(key) not in (None, "")
         }
+        if definition.settings.error_flow_id:  # P9.2 flow-level on-failure handler
+            knobs["error_flow_id"] = definition.settings.error_flow_id
         # A nested crew-as-node (P4.10b) shares the parent run row, already
         # `running` — the parent owns its lifecycle, so skip the transition.
         if not run.nested and self._ctx.runs is not None:  # queued -> running; retry no-op

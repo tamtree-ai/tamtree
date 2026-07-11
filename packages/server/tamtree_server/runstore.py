@@ -257,6 +257,73 @@ class PostgresRunStore:
                 task_queue=str(flow.task_queue),
             )
 
+    async def create_error_run(
+        self, workspace_id: str, flow_id: str, *, failed_run_id: str, idempotency_key: str
+    ) -> TriggeredRun | None:
+        """P9.2 error workflows: one queued `trigger_type='error'` run of the
+        handler flow. Published is enough — unlike triggered runs the handler
+        needs no active trigger registration — but it must be a pipeline (the
+        error payload arrives as trigger items). Skips (never fails) on an
+        unpublished/non-pipeline handler, when the budget kill-switch is on,
+        and when the failed run was itself an error run (no cascades).
+        Idempotent per `idempotency_key` like `create_triggered_run`."""
+        if await self.budget_exceeded(workspace_id):
+            return None
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            failed = (
+                await conn.execute(
+                    text("SELECT trigger_type FROM runs WHERE id = :id"),
+                    {"id": failed_run_id},
+                )
+            ).first()
+            if failed is not None and str(failed.trigger_type) == "error":
+                return None
+            flow = (
+                await conn.execute(
+                    text(
+                        "SELECT f.task_queue, f.flow_type, v.version"
+                        " FROM flows f JOIN flow_versions v ON v.id = f.active_version_id"
+                        " WHERE f.id = :id"
+                    ),
+                    {"id": flow_id},
+                )
+            ).first()
+            if flow is None or str(flow.flow_type) != "pipeline":
+                return None
+            run_id = str(uuid7())
+            try:
+                async with conn.begin_nested():
+                    await conn.execute(
+                        text(
+                            "INSERT INTO runs (id, workspace_id, flow_id, flow_version,"
+                            " status, trigger_type, idempotency_key)"
+                            " VALUES (:id, :ws, :flow_id, :version, 'queued', 'error', :key)"
+                        ),
+                        {
+                            "id": run_id,
+                            "ws": workspace_id,
+                            "flow_id": flow_id,
+                            "version": int(flow.version),
+                            "key": idempotency_key,
+                        },
+                    )
+            except IntegrityError:  # replayed dispatch: hand back the original run
+                existing = (
+                    await conn.execute(
+                        text("SELECT id FROM runs WHERE idempotency_key = :key"),
+                        {"key": idempotency_key},
+                    )
+                ).first()
+                if existing is None:
+                    raise
+                run_id = str(existing.id)
+            return TriggeredRun(
+                run_id=run_id,
+                flow_version=int(flow.version),
+                task_queue=str(flow.task_queue),
+            )
+
 
 class PostgresPluginGate:
     """§17.8 `PluginGate` backed by `workspace_plugins`: the plugins a

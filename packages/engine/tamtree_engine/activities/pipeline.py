@@ -5,6 +5,7 @@ implementations resolve exclusively through `RuntimeContext.registry`
 deterministic per-(run, node) keys so retries stay idempotent.
 """
 
+import json
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -13,6 +14,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any, cast
 
 import httpx
+import jsonschema
 from tamtree_sdk import AuditEntry, BinaryRef, FlowDefinition, Item, NodeInstance, NodeManifest
 from tamtree_sdk.events import (
     RunCompleteEvent,
@@ -33,18 +35,22 @@ from tamtree_engine.expressions import ExpressionScope, resolve
 from tamtree_engine.graph import ExecutionPlan, data_edges, partial_run_nodes
 from tamtree_engine.models import (
     EmitOutputInput,
+    ErrorRunInput,
     FinalizeRunInput,
     NodeRole,
     NodeStepInput,
     PersistCrewNodeOutputInput,
     PersistErrorOutputInput,
+    PersistSubflowNodeOutputInput,
     PlanEdge,
     PlanNode,
     RunInput,
     RunOutput,
     ScheduleFireInput,
+    StageSubflowInput,
     StepRecord,
     StepResult,
+    SubflowStage,
     TriggeredRun,
     WorkflowPlan,
 )
@@ -57,18 +63,30 @@ from tamtree_engine.stores import (
     nested_trigger_input_key,
     run_options_key,
     step_output_key,
+    trigger_input_key,
 )
 
 if TYPE_CHECKING:
     from tamtree_sdk.events import RunEvent
 
-__all__ = ["CREW_NODE_TYPES", "WAIT_NODE_TYPES", "PipelineActivities"]
+__all__ = [
+    "CREW_NODE_TYPES",
+    "SUBFLOW_NODE_TYPES",
+    "SUBWORKFLOW_TRIGGER_TYPES",
+    "WAIT_NODE_TYPES",
+    "PipelineActivities",
+]
 
 # Reserved core node types the workflow treats specially (§6.3): Wait is a
-# durable timer, crews run as child workflows (crew-as-node, P4.10b). The P1.7
-# utility-node package registers both under these names.
+# durable timer, crews run as child workflows (crew-as-node, P4.10b), and
+# sub-workflows run as child pipelines (P9.2). The utility-node package
+# registers all of them under these names.
 WAIT_NODE_TYPES = frozenset({"tamtree.wait"})
 CREW_NODE_TYPES = frozenset({"tamtree.crew"})
+SUBFLOW_NODE_TYPES = frozenset({"tamtree.subworkflow"})
+# The trigger a callable sub-workflow must carry (P9.2): it receives the
+# parent's staged items and declares the `input_schema` contract.
+SUBWORKFLOW_TRIGGER_TYPES = frozenset({"tamtree.subworkflow_trigger"})
 
 
 def _node_role(node: NodeInstance, manifest: NodeManifest) -> NodeRole:
@@ -76,9 +94,39 @@ def _node_role(node: NodeInstance, manifest: NodeManifest) -> NodeRole:
         return "wait"
     if node.type in CREW_NODE_TYPES:
         return "crew"
+    if node.type in SUBFLOW_NODE_TYPES:
+        return "subflow"
     if manifest.kind == "ai_root":
         return "agent"
     return "standard"
+
+
+def _check_input_contract(schema: Any, items: list[Item]) -> str | None:
+    """P9.2 input-schema contract: every item a parent hands a sub-workflow
+    must match the child trigger's `input_schema` (JSON Schema over the
+    item's `json` payload). Empty/absent schema accepts anything. Returns the
+    first violation as a plain-language error, or None when the contract
+    holds."""
+    if isinstance(schema, str) and schema.strip():
+        try:
+            schema = json.loads(schema)
+        except ValueError:
+            return "the sub-workflow's expected-input schema is not valid JSON"
+    if not isinstance(schema, dict) or not schema:
+        return None
+    try:
+        jsonschema.Draft202012Validator.check_schema(schema)
+    except jsonschema.SchemaError as error:
+        return f"the sub-workflow's expected-input schema is invalid: {error.message}"
+    validator = jsonschema.Draft202012Validator(schema)
+    for index, item in enumerate(items):
+        violation = next(iter(validator.iter_errors(item.json_)), None)
+        if violation is not None:
+            return (
+                f"input item {index} does not match the sub-workflow's expected"
+                f" input: {violation.message}"
+            )
+    return None
 
 
 def _wait_seconds(node: NodeInstance) -> float:
@@ -347,7 +395,11 @@ class PipelineActivities:
         if self._ctx.runs is not None:  # queued -> running; a retry is a no-op
             await self._ctx.runs.transition_run(run.workspace_id, run.run_id, "running")
         return WorkflowPlan(
-            task_queue=TQ_DEFAULT, nodes=nodes, edges=edges, precompleted=precompleted
+            task_queue=TQ_DEFAULT,
+            nodes=nodes,
+            edges=edges,
+            precompleted=precompleted,
+            error_flow_id=definition.settings.error_flow_id,
         )
 
     async def _plan_node(
@@ -359,6 +411,7 @@ class PipelineActivities:
         `CrewWorkflow` from history alone — no further activity round-trip."""
         role = _node_role(node, manifest)
         crew_flow_id = crew_flow_version = crew_task_queue = None
+        subflow_flow_id = subflow_flow_version = subflow_task_queue = None
         if role == "crew":
             ref = node.params.get("crew_flow_id")
             if not ref:
@@ -375,6 +428,22 @@ class PipelineActivities:
             crew_flow_id = str(ref)
             crew_flow_version = published.version
             crew_task_queue = published.task_queue
+        if role == "subflow":
+            ref = node.params.get("flow_id")
+            if not ref:
+                raise ApplicationError(
+                    f"sub-workflow node {node.id!r} has no flow_id param", non_retryable=True
+                )
+            published = await self._flows().resolve_published(run.workspace_id, str(ref))
+            if published is None:
+                raise ApplicationError(
+                    f"sub-workflow node {node.id!r} references flow {ref!r}, which has no"
+                    " published version",
+                    non_retryable=True,
+                )
+            subflow_flow_id = str(ref)
+            subflow_flow_version = published.version
+            subflow_task_queue = published.task_queue
         return PlanNode(
             id=node.id,
             type=node.type,
@@ -387,6 +456,9 @@ class PipelineActivities:
             crew_flow_id=crew_flow_id,
             crew_flow_version=crew_flow_version,
             crew_task_queue=crew_task_queue,
+            subflow_flow_id=subflow_flow_id,
+            subflow_flow_version=subflow_flow_version,
+            subflow_task_queue=subflow_task_queue,
         )
 
     @activity.defn
@@ -661,6 +733,110 @@ class PipelineActivities:
             emitted_ports=["main"],
             budget_exceeded=await self._budget_exceeded(inp.run.workspace_id),
         )
+
+    @activity.defn
+    async def stage_subflow_input(self, inp: StageSubflowInput) -> SubflowStage:
+        """P9.2: validate + stage one Execute Sub-workflow step. Assembles the
+        node's input items, enforces the child trigger's `input_schema`
+        contract, and writes the items as the child's trigger doc under the
+        node's step prefix. Contract violations come back as `SubflowStage.
+        error` so the node fails through its on_error matrix without ever
+        starting the child."""
+        definition = await self._definition(inp.run)
+        items = (await self._load_inputs(inp.run, definition, self._manifests(), inp.node_id)).get(
+            "main", []
+        )
+        child = await self._flows().load(inp.run.workspace_id, inp.flow_id, inp.flow_version)
+        if child.flow_type != "pipeline":
+            return SubflowStage(error=f"flow {inp.flow_id!r} is a crew — use a Crew step to run it")
+        trigger = next(
+            (node for node in child.nodes if node.type in SUBWORKFLOW_TRIGGER_TYPES), None
+        )
+        if trigger is None:
+            return SubflowStage(
+                error=(
+                    f"flow {inp.flow_id!r} has no Sub-workflow Trigger, so it cannot run as a step"
+                )
+            )
+        error = _check_input_contract(trigger.params.get("input_schema"), items)
+        if error is not None:
+            return SubflowStage(error=error)
+        prefix = f"{inp.run.step_prefix}{inp.node_id}."
+        await self._store().put_json(
+            nested_trigger_input_key(inp.run.workspace_id, inp.run.run_id, prefix),
+            {"main": [item.model_dump(mode="json", by_alias=True) for item in items]},
+        )
+        return SubflowStage()
+
+    @activity.defn
+    async def persist_subflow_node_output(self, inp: PersistSubflowNodeOutputInput) -> StepResult:
+        """P9.2: after a sub-workflow child completes, persist the child's
+        result — the "main" items of the last node (in stored order) that
+        produced an output doc under the node's prefix — as this node's own
+        output doc (the `collect_pipeline_call` rule). The child's steps
+        already ledgered under the shared run (prefixed), so no usage is
+        re-recorded here."""
+        prefix = f"{inp.run.step_prefix}{inp.node_id}."
+        child = await self._flows().load(inp.run.workspace_id, inp.flow_id, inp.flow_version)
+        output: list[Any] = []
+        for node_id in reversed(child.nodes_in_order):
+            doc = await self._store().get_json(
+                step_output_key(inp.run.workspace_id, inp.run.run_id, prefix + node_id)
+            )
+            if isinstance(doc, dict) and doc.get("main"):
+                output = list(doc["main"])
+                break
+        ref = self._output_key(inp.run, inp.node_id)
+        await self._store().put_json(ref, {"main": output})
+        definition = await self._definition(inp.run)
+        await self._record_step(
+            StepRecord(
+                run_id=inp.run.run_id,
+                workspace_id=inp.run.workspace_id,
+                node_id=self._step_id(inp.run, inp.node_id),
+                node_type="tamtree.subworkflow",
+                step_index=definition.nodes_in_order.index(inp.node_id),
+                status="succeeded",
+                output_ref=ref,
+            )
+        )
+        return StepResult(
+            step_id=inp.node_id,
+            status="succeeded",
+            output_ref=ref,
+            items_count=len(output),
+            emitted_ports=["main"] if output else [],
+            budget_exceeded=await self._budget_exceeded(inp.run.workspace_id),
+        )
+
+    @activity.defn
+    async def create_error_run(self, inp: ErrorRunInput) -> TriggeredRun | None:
+        """P9.2 error workflows: create the handler run for a failed
+        top-level run and stage the error payload as its trigger items. The
+        store guards the skips (unpublished/non-pipeline handler, budget,
+        error-run cascade); None means no handler run starts. The payload doc
+        write is idempotent (deterministic key, replayed run id)."""
+        if self._ctx.runs is None:
+            raise ApplicationError("worker booted without a run store", non_retryable=True)
+        start = await self._ctx.runs.create_error_run(
+            inp.run.workspace_id,
+            inp.error_flow_id,
+            failed_run_id=inp.run.run_id,
+            idempotency_key=f"errflow:{inp.run.run_id}",
+        )
+        if start is None:
+            return None
+        payload = {
+            "error": {"message": inp.message, "node_id": inp.failed_node_id or ""},
+            "run_id": inp.run.run_id,
+            "flow_id": inp.run.flow_id,
+            "flow_version": inp.run.flow_version,
+        }
+        await self._store().put_json(
+            trigger_input_key(inp.run.workspace_id, start.run_id),
+            {"main": [{"json": payload, "binary": None}]},
+        )
+        return start
 
     @activity.defn
     async def emit_output(self, inp: EmitOutputInput) -> None:

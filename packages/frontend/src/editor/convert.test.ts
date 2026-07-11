@@ -145,6 +145,28 @@ describe('pinned data through graphToFlow (P3.4)', () => {
   });
 });
 
+describe('settings through graphToFlow (P9.2)', () => {
+  const base = definition({
+    nodes: [node('trigger_1', 'tamtree.manual_trigger')],
+    nodes_in_order: ['trigger_1'],
+    settings: { error_flow_id: 'flow-err' },
+  });
+
+  it('carries flow-level settings from the previous definition', () => {
+    const { nodes, edges } = flowToGraph(base, MANIFESTS);
+    expect(graphToFlow(nodes, edges, base).settings).toEqual({ error_flow_id: 'flow-err' });
+  });
+
+  it('omits settings when the previous definition has none', () => {
+    const bare = definition({
+      nodes: [node('trigger_1', 'tamtree.manual_trigger')],
+      nodes_in_order: ['trigger_1'],
+    });
+    const { nodes, edges } = flowToGraph(bare, MANIFESTS);
+    expect(graphToFlow(nodes, edges, bare)).not.toHaveProperty('settings');
+  });
+});
+
 describe('computeNodesInOrder', () => {
   const canvasNodes = (ids: string[], type = 'tamtree.noop'): CanvasNode[] =>
     ids.map((id) => ({

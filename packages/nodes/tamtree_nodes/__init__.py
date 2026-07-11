@@ -19,6 +19,7 @@ from tamtree_nodes.connectors.launch import (
 from tamtree_nodes.http import HttpRequestNode
 from tamtree_nodes.utility import (
     CrewNode,
+    ErrorTriggerNode,
     FilterNode,
     IfNode,
     ManualTriggerNode,
@@ -26,6 +27,8 @@ from tamtree_nodes.utility import (
     NoOpNode,
     ScheduleTriggerNode,
     SetNode,
+    SubworkflowNode,
+    SubworkflowTriggerNode,
     SwitchNode,
     WaitNode,
     WebhookTriggerNode,
@@ -43,6 +46,9 @@ UtilityNode = (
     | FilterNode
     | WaitNode
     | CrewNode
+    | SubworkflowNode
+    | SubworkflowTriggerNode
+    | ErrorTriggerNode
     | WebhookTriggerNode
     | ScheduleTriggerNode
     | CodeNode
@@ -69,6 +75,9 @@ UTILITY_NODES: list[Any] = [
     FilterNode(),
     WaitNode(),
     CrewNode(),
+    SubworkflowNode(),
+    SubworkflowTriggerNode(),
+    ErrorTriggerNode(),
     WebhookTriggerNode(),
     ScheduleTriggerNode(),
     CodeNode(),
@@ -81,6 +90,7 @@ __all__ = [
     "UTILITY_NODES",
     "CodeNode",
     "CrewNode",
+    "ErrorTriggerNode",
     "FilterNode",
     "HttpRequestNode",
     "IfNode",
@@ -90,6 +100,8 @@ __all__ = [
     "ScheduleTriggerNode",
     "SetNode",
     "SubprocessToolRuntime",
+    "SubworkflowNode",
+    "SubworkflowTriggerNode",
     "SwitchNode",
     "WaitNode",
     "WebhookTriggerNode",

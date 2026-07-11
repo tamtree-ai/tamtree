@@ -11,11 +11,12 @@ import { Link, useParams } from 'react-router';
 
 import { Button } from '../components/ui/button';
 import { FlowCanvas } from '../editor/FlowCanvas';
+import { FlowSettingsDialog } from '../editor/FlowSettingsDialog';
 import { GateStatusBanner } from '../editor/GateStatusBanner';
 import { PublishControls } from '../editor/PublishControls';
 import { VersionHistoryDialog } from '../editor/VersionHistoryDialog';
 import { applyRunEvent, newRunProgress, type RunProgress } from '../editor/run';
-import type { FlowDefinition, NodeManifest } from '../editor/types';
+import type { FlowDefinition, FlowSettings, NodeManifest } from '../editor/types';
 import { useRunStream } from '../hooks/useRunStream';
 import { api, runTriggerErrorMessage } from '../lib/api';
 import {
@@ -65,6 +66,7 @@ export function FlowEditorPage() {
 
   const [progress, setProgress] = useState<RunProgress | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const activeRunIdRef = useRef<string | null>(null);
   activeRunIdRef.current = activeRunId;
@@ -108,6 +110,16 @@ export function FlowEditorPage() {
     },
     onSuccess: onFlowChanged,
   });
+
+  const onSaveSettings = useCallback(
+    (settings: FlowSettings) => {
+      const base = draft.current ?? flowQuery.data?.definition;
+      if (base) draft.current = { ...base, settings };
+      setSettingsOpen(false);
+      save.mutate();
+    },
+    [flowQuery.data, save],
+  );
 
   const publish = useMutation({
     mutationFn: async () => {
@@ -196,6 +208,9 @@ export function FlowEditorPage() {
         <Button variant="ghost" size="sm" onClick={() => setHistoryOpen(true)}>
           History
         </Button>
+        <Button variant="ghost" size="sm" onClick={() => setSettingsOpen(true)}>
+          Settings
+        </Button>
         <PublishControls
           publishedVersion={flow!.published_version}
           isActive={flow!.is_active}
@@ -238,6 +253,14 @@ export function FlowEditorPage() {
           currentDraft={draft.current ?? editorDefinition}
           onClose={() => setHistoryOpen(false)}
           onRolledBack={onRolledBack}
+        />
+      )}
+      {settingsOpen && (
+        <FlowSettingsDialog
+          flowId={id}
+          settings={(draft.current ?? editorDefinition)?.settings}
+          onClose={() => setSettingsOpen(false)}
+          onSave={onSaveSettings}
         />
       )}
     </div>

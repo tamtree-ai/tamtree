@@ -23,6 +23,17 @@ class NodeSettings(BaseModel):
     timeout_s: int | None = None  # None -> activity default (§6.5)
 
 
+class FlowSettings(BaseModel):
+    """Flow-level settings (WS7). `error_flow_id` names the pipeline flow to
+    invoke with the error payload when a top-level run of this flow fails
+    (P9.2 error workflows); the payload arrives at that flow's Error Trigger
+    node. An error run never dispatches a further error run (no cascades)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    error_flow_id: str | None = None
+
+
 class NodeInstance(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -55,3 +66,5 @@ class FlowDefinition(BaseModel):
     # topological sort, NEVER derived at run time.
     nodes_in_order: list[str]
     pinned_data: dict[str, list[Item]] = Field(default_factory=dict)  # draft only
+    # Appended in-major per §20.3: absent in stored definitions ⇒ defaults.
+    settings: FlowSettings = Field(default_factory=FlowSettings)

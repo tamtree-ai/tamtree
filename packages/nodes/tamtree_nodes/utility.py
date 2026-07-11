@@ -14,6 +14,7 @@ from tamtree_sdk import ExecutionContext, Item, NodeManifest
 
 __all__ = [
     "CrewNode",
+    "ErrorTriggerNode",
     "FilterNode",
     "IfNode",
     "ManualTriggerNode",
@@ -21,6 +22,8 @@ __all__ = [
     "NoOpNode",
     "ScheduleTriggerNode",
     "SetNode",
+    "SubworkflowNode",
+    "SubworkflowTriggerNode",
     "SwitchNode",
     "WaitNode",
     "WebhookTriggerNode",
@@ -315,3 +318,86 @@ class CrewNode:
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         raise AssertionError("crew nodes run as child workflows, not activities")
+
+
+class SubworkflowTriggerNode:
+    """P9.2 sub-workflow trigger: marks a pipeline as callable from a parent
+    flow's Run Sub-workflow step and declares the input contract. The parent's
+    staging activity validates each incoming item against `input_schema`
+    (JSON Schema, optional) before the child runs, and injects the items as
+    this node's "main" input — execute passes them through (empty item on
+    editor test-runs, like Manual)."""
+
+    name: ClassVar[str] = "tamtree.subworkflow_trigger"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.subworkflow_trigger",
+        display_name="Sub-workflow Trigger",
+        description="Starts the flow when another flow runs it as a step.",
+        kind="trigger",
+        inputs=[],
+        params=[
+            {
+                "name": "input_schema",
+                "label": "Expected input",
+                "type": "json",
+                "description": (
+                    "Optional JSON Schema each incoming item must match; "
+                    "leave empty to accept anything."
+                ),
+            }
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        return {"main": ctx.input_items() or [Item()]}
+
+
+class SubworkflowNode:
+    """Registered as `tamtree.subworkflow` — the reserved type the engine runs
+    as a child `PipelineWorkflow` (P9.2 Execute Sub-workflow), not as an
+    activity. It references a published pipeline flow that carries a
+    Sub-workflow Trigger; this step's input items become the child's trigger
+    items (validated against the trigger's input schema) and the child's last
+    output becomes this step's output. `execute()` never runs (the workflow
+    intercepts the "subflow" role), but fails loudly if it somehow does."""
+
+    name: ClassVar[str] = "tamtree.subworkflow"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.subworkflow",
+        display_name="Run Sub-workflow",
+        description="Runs another flow as one step; its output becomes this step's output.",
+        params=[
+            {
+                "name": "flow_id",
+                "label": "Sub-workflow",
+                "type": "string",
+                "required": True,
+                "description": (
+                    "The published flow to run at this step; it must start "
+                    "with a Sub-workflow Trigger."
+                ),
+            }
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        raise AssertionError("sub-workflow nodes run as child workflows, not activities")
+
+
+class ErrorTriggerNode:
+    """P9.2 error workflows: the entry node of an error-handler pipeline.
+    When a flow that names this pipeline in its settings fails, the engine
+    starts a run of this flow with the error payload as the trigger items —
+    execute passes them through (empty item on editor test-runs)."""
+
+    name: ClassVar[str] = "tamtree.error_trigger"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.error_trigger",
+        display_name="Error Trigger",
+        description="Starts the flow when another flow fails and names this one as its handler.",
+        kind="trigger",
+        inputs=[],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        return {"main": ctx.input_items() or [Item()]}

@@ -18,6 +18,7 @@ __all__ = [
     "CrewSegmentInput",
     "CrewSpec",
     "EmitOutputInput",
+    "ErrorRunInput",
     "EvalCaseOutcome",
     "EvalCaseRunInput",
     "EvalPlan",
@@ -39,6 +40,7 @@ __all__ = [
     "OnError",
     "PersistCrewNodeOutputInput",
     "PersistErrorOutputInput",
+    "PersistSubflowNodeOutputInput",
     "PipelineCallPlan",
     "PipelineCallResult",
     "PlanEdge",
@@ -56,8 +58,10 @@ __all__ = [
     "SkillScanFail",
     "SkillScanInput",
     "SkillScanResult",
+    "StageSubflowInput",
     "StepRecord",
     "StepResult",
+    "SubflowStage",
     "TriggeredRun",
     "UsageTotals",
     "WorkflowPlan",
@@ -65,7 +69,7 @@ __all__ = [
 
 RunStatus = Literal["succeeded", "failed", "cancelled"]
 OnError = Literal["stop", "continue", "error_output"]
-NodeRole = Literal["standard", "agent", "crew", "wait"]
+NodeRole = Literal["standard", "agent", "crew", "subflow", "wait"]
 SegmentKind = Literal["final_answer", "awaiting_human", "turn_budget", "pipeline_call"]
 
 # P4.10: nesting levels a run may compose (pipeline → crew → pipeline → …).
@@ -183,6 +187,10 @@ class CrewSpec(BaseModel):
     segment_max_turns: int = 10  # §6.4 default
     human_input_timeout_s: float = 86_400.0  # 24 h park before timeout_default
     timeout_default: str = "No human reply arrived in time; continue with your best judgment."
+    # P9.2 error workflows: the crew flow's on-failure handler
+    # (`FlowDefinition.settings.error_flow_id`), carried so a failed
+    # top-level crew run can dispatch it like a pipeline does.
+    error_flow_id: str | None = None
 
 
 class CrewSegmentInput(BaseModel):
@@ -288,6 +296,52 @@ class PersistCrewNodeOutputInput(BaseModel):
     run: RunInput
     node_id: str
     answer: str
+
+
+class StageSubflowInput(BaseModel):
+    """P9.2: validate + stage one Execute Sub-workflow step. The activity
+    assembles the node's input items, checks them against the child trigger's
+    `input_schema` contract, and writes them as the child's trigger doc under
+    the node's step prefix. The child coordinates were pinned into the
+    `PlanNode` by `load_execution_plan`."""
+
+    run: RunInput
+    node_id: str
+    flow_id: str
+    flow_version: int
+
+
+class SubflowStage(BaseModel):
+    """`stage_subflow_input` outcome: `error` names the contract violation
+    (wrong flow type, no Sub-workflow Trigger, schema mismatch) — the node
+    fails through its on_error matrix without ever starting the child."""
+
+    error: str | None = None
+
+
+class PersistSubflowNodeOutputInput(BaseModel):
+    """P9.2: after a sub-workflow child completes, the parent persists the
+    child's last emitted "main" output as this node's output doc — the same
+    shape any node emits, so downstream input loading and `$node()` reads
+    stay uniform."""
+
+    run: RunInput
+    node_id: str
+    flow_id: str
+    flow_version: int
+
+
+class ErrorRunInput(BaseModel):
+    """P9.2 error workflows: create the error-handler run for a failed
+    top-level run. The store guards unpublished/non-pipeline handlers and
+    refuses cascades (a run that was itself started by an error workflow
+    never dispatches another one); the activity stages the error payload as
+    the new run's trigger items."""
+
+    run: RunInput
+    error_flow_id: str
+    failed_node_id: str | None = None
+    message: str = ""
 
 
 class PreparePipelineCallInput(BaseModel):
@@ -430,6 +484,12 @@ class PlanNode(BaseModel):
     crew_flow_id: str | None = None
     crew_flow_version: int | None = None
     crew_task_queue: str | None = None
+    # P9.2 Execute Sub-workflow: the referenced pipeline flow, pinned the
+    # same way — the workflow stages the input contract and starts the child
+    # `PipelineWorkflow` from these.
+    subflow_flow_id: str | None = None
+    subflow_flow_version: int | None = None
+    subflow_task_queue: str | None = None
 
 
 class PlanEdge(BaseModel):
@@ -451,6 +511,10 @@ class WorkflowPlan(BaseModel):
     # their output docs are persisted by `load_execution_plan`, the workflow
     # seeds `results` from them, and the nodes themselves never execute.
     precompleted: list[StepResult] = Field(default_factory=list)
+    # P9.2 error workflows: the flow-level on-failure handler
+    # (`FlowDefinition.settings.error_flow_id`) — a failed top-level run
+    # dispatches one run of this flow with the error payload.
+    error_flow_id: str | None = None
 
     def should_run(self, node_id: str, results: Mapping[str, StepResult]) -> bool:
         """A node runs when any incoming data edge's source emitted items on

@@ -145,6 +145,7 @@ export function graphToFlow(
     connections: graphToConnections(edges),
     nodes_in_order: computeNodesInOrder(nodes, edges, previous.nodes_in_order),
     ...(pins.length > 0 ? { pinned_data: Object.fromEntries(pins) } : {}),
+    ...(previous.settings ? { settings: previous.settings } : {}),
   };
 }
 

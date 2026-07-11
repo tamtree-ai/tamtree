@@ -125,6 +125,102 @@ async def test_wrong_workspace_context_sees_no_run(
         await store.transition_run(str(uuid.uuid4()), run_id, "running")
 
 
+async def _seed_handler_flow(
+    admin_engine: AsyncEngine,
+    ws_id: str,
+    *,
+    flow_type: str = "pipeline",
+    published: bool = True,
+) -> str:
+    """A handler flow for `create_error_run` (P9.2): optionally published
+    (flow_versions row + active_version_id, per the 0031 invariants)."""
+    flow_id, version_id = str(uuid.uuid4()), str(uuid.uuid4())
+    definition = (
+        f'{{"api_version": "tamtree.dev/v1", "flow_type": "{flow_type}", "nodes": [],'
+        ' "connections": [], "nodes_in_order": []}'
+    )
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO flows (id, workspace_id, name, flow_type)"
+                " VALUES (:id, :ws, 'handler', :ft)"
+            ),
+            {"id": flow_id, "ws": ws_id, "ft": flow_type},
+        )
+        if published:
+            await conn.execute(
+                text(
+                    "INSERT INTO flow_versions (id, workspace_id, flow_id, version,"
+                    " definition, status)"
+                    " VALUES (:id, :ws, :flow, 1, CAST(:def AS jsonb), 'published')"
+                ),
+                {"id": version_id, "ws": ws_id, "flow": flow_id, "def": definition},
+            )
+            await conn.execute(
+                text("UPDATE flows SET active_version_id = :vid WHERE id = :id"),
+                {"vid": version_id, "id": flow_id},
+            )
+    return flow_id
+
+
+async def test_create_error_run_pins_published_version_and_is_idempotent(
+    store: PostgresRunStore, seeded_run: tuple[str, str], admin_engine: AsyncEngine
+) -> None:
+    ws_id, failed_run_id = seeded_run
+    handler_id = await _seed_handler_flow(admin_engine, ws_id)
+    first = await store.create_error_run(
+        ws_id, handler_id, failed_run_id=failed_run_id, idempotency_key=f"errflow:{failed_run_id}"
+    )
+    assert first is not None
+    assert first.flow_version == 1
+    row = await _run_row(admin_engine, first.run_id)
+    assert row["trigger_type"] == "error"
+    assert row["status"] == "queued"
+    # A replayed dispatch hands back the original run, never a second one.
+    replay = await store.create_error_run(
+        ws_id, handler_id, failed_run_id=failed_run_id, idempotency_key=f"errflow:{failed_run_id}"
+    )
+    assert replay is not None and replay.run_id == first.run_id
+
+
+async def test_create_error_run_never_cascades(
+    store: PostgresRunStore, seeded_run: tuple[str, str], admin_engine: AsyncEngine
+) -> None:
+    """A run that was itself started by an error workflow never dispatches
+    another handler run — one level, no chains."""
+    ws_id, failed_run_id = seeded_run
+    handler_id = await _seed_handler_flow(admin_engine, ws_id)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE runs SET trigger_type = 'error' WHERE id = :id"),
+            {"id": failed_run_id},
+        )
+    assert (
+        await store.create_error_run(
+            ws_id, handler_id, failed_run_id=failed_run_id, idempotency_key="errflow:x"
+        )
+        is None
+    )
+
+
+async def test_create_error_run_skips_unpublished_and_crew_handlers(
+    store: PostgresRunStore, seeded_run: tuple[str, str], admin_engine: AsyncEngine
+) -> None:
+    ws_id, failed_run_id = seeded_run
+    unpublished = await _seed_handler_flow(admin_engine, ws_id, published=False)
+    crew = await _seed_handler_flow(admin_engine, ws_id, flow_type="crew")
+    for handler_id in (unpublished, crew):
+        assert (
+            await store.create_error_run(
+                ws_id,
+                handler_id,
+                failed_run_id=failed_run_id,
+                idempotency_key=f"errflow:{failed_run_id}:{handler_id}",
+            )
+            is None
+        )
+
+
 async def test_clear_conversation_is_compare_and_swap(
     store: PostgresRunStore, seeded_run: tuple[str, str], admin_engine: AsyncEngine
 ) -> None:

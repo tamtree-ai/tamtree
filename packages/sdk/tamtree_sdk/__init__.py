@@ -41,6 +41,7 @@ from tamtree_sdk.extensions import (
 from tamtree_sdk.flowdef import (
     Connection,
     FlowDefinition,
+    FlowSettings,
     NodeInstance,
     NodeSettings,
 )
@@ -122,6 +123,7 @@ __all__ = [
     "EvalJudge",
     "ExecutionContext",
     "FlowDefinition",
+    "FlowSettings",
     "GuardrailContext",
     "GuardrailDecision",
     "GuardrailDetector",

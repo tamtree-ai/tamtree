@@ -203,6 +203,18 @@ class RunStore(Protocol):
         two runs for one fire)."""
         ...
 
+    async def create_error_run(
+        self, workspace_id: str, flow_id: str, *, failed_run_id: str, idempotency_key: str
+    ) -> "TriggeredRun | None":
+        """P9.2 error workflows: insert a queued `trigger_type='error'` run
+        of the handler flow, pinned to its published version. None (skip,
+        never fail) when the handler is unpublished or not a pipeline, when
+        the budget kill-switch is on, or when the failed run was itself an
+        error run — error runs never cascade. Published is enough: unlike
+        triggered runs, the handler needs no active trigger registration.
+        Idempotent per `idempotency_key` (one handler run per failed run)."""
+        ...
+
 
 @runtime_checkable
 class PluginGate(Protocol):

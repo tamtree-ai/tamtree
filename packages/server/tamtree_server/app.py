@@ -48,6 +48,7 @@ from tamtree_server.keys_api import keys_router
 from tamtree_server.knowledge_api import knowledge_router
 from tamtree_server.memories_api import memories_router
 from tamtree_server.oauth_api import oauth_router
+from tamtree_server.organization_api import organization_router
 from tamtree_server.personas_api import personas_router
 from tamtree_server.plugins_api import plugins_router
 from tamtree_server.policies_api import policies_router
@@ -223,6 +224,7 @@ def create_app(
         privacy_router,  # GDPR subject erase (P6.8)
         keys_router,  # /v1 API-key mint/list/revoke (P9.3, SEC-A5)
         workspace_router,  # workspace settings, members, invites, audit (P9.3)
+        organization_router,  # projects/folders/tags CRUD (P9.3)
         routing_rules_router,  # model routing rules (P6.6)
         guardrails_router,  # guardrail rule overrides + judge profile (P7.1)
         evals_router,  # eval suites + cases CRUD (P7.3)

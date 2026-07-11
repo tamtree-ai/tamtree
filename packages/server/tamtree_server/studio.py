@@ -123,6 +123,11 @@ class StudioTestRunIn(BaseModel):
     simulate: bool = False
 
 
+class FlowTagOut(BaseModel):
+    id: str
+    name: str
+
+
 class StudioFlowOut(BaseModel):
     """A flow as the editor sees it: the mutable draft, plus the published
     version number (0 = never published) for the eval-gate status line and
@@ -140,6 +145,8 @@ class StudioFlowOut(BaseModel):
     published_version: int
     is_active: bool
     publish_status: Literal["idle", "pending_gate", "blocked"] = "idle"
+    folder_id: str | None = None  # flow organization (P9.3)
+    tags: list[FlowTagOut] = []
     created_at: datetime
     updated_at: datetime
 
@@ -235,9 +242,12 @@ class NodeOutputOut(BaseModel):
 
 _FLOW_SELECT = (
     "SELECT f.id, f.name, f.flow_type, f.draft_definition, f.task_queue, f.is_active,"
-    " f.created_at, f.updated_at, COALESCE(v.version, 0) AS published_version,"
+    " f.created_at, f.updated_at, f.folder_id, COALESCE(v.version, 0) AS published_version,"
     " (SELECT lv.status FROM flow_versions lv WHERE lv.flow_id = f.id"
-    "  ORDER BY lv.version DESC LIMIT 1) AS latest_status"
+    "  ORDER BY lv.version DESC LIMIT 1) AS latest_status,"
+    " (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', t.id, 'name', t.name)"
+    "   ORDER BY t.name), '[]'::jsonb) FROM flow_tags ft JOIN tags t ON t.id = ft.tag_id"
+    "  WHERE ft.flow_id = f.id) AS tags"
     " FROM flows f LEFT JOIN flow_versions v ON v.id = f.active_version_id"
 )
 
@@ -268,6 +278,8 @@ def _flow_out(row: Any) -> StudioFlowOut:
         published_version=row.published_version,
         is_active=row.is_active,
         publish_status=_publish_status(getattr(row, "latest_status", None)),
+        folder_id=str(row.folder_id) if row.folder_id is not None else None,
+        tags=[FlowTagOut(id=str(t["id"]), name=t["name"]) for t in row.tags],
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -345,13 +357,30 @@ async def create_flow(body: StudioFlowCreate, ctx: WorkspaceDep, deps: DepsDep) 
 
 
 @studio_flows_router.get("/flows")
-async def list_flows(ctx: WorkspaceDep, deps: DepsDep) -> StudioFlowPage:
+async def list_flows(
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    folder_id: str | None = None,
+    project_id: str | None = None,
+    tag_id: str | None = None,
+) -> StudioFlowPage:
+    """Optionally filtered by organization (P9.3): a folder, a project (any
+    folder in it), or a tag."""
+    where = " WHERE f.workspace_id = :ws"
+    params: dict[str, Any] = {"ws": ctx.workspace_id}
+    if folder_id is not None:
+        where += " AND f.folder_id = :folder_id"
+        params["folder_id"] = folder_id
+    if project_id is not None:
+        where += " AND f.folder_id IN (SELECT id FROM folders WHERE project_id = :project_id)"
+        params["project_id"] = project_id
+    if tag_id is not None:
+        where += " AND EXISTS (SELECT 1 FROM flow_tags ft WHERE ft.flow_id = f.id"
+        where += " AND ft.tag_id = :tag_id)"
+        params["tag_id"] = tag_id
     async with _tx(deps, ctx.workspace_id) as conn:
         rows = (
-            await conn.execute(
-                text(f"{_FLOW_SELECT} WHERE f.workspace_id = :ws ORDER BY f.updated_at DESC"),
-                {"ws": ctx.workspace_id},
-            )
+            await conn.execute(text(f"{_FLOW_SELECT}{where} ORDER BY f.updated_at DESC"), params)
         ).all()
     return StudioFlowPage(items=[_flow_out(row) for row in rows])
 
@@ -359,6 +388,57 @@ async def list_flows(ctx: WorkspaceDep, deps: DepsDep) -> StudioFlowPage:
 @studio_flows_router.get("/flows/{flow_id}")
 async def get_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> StudioFlowOut:
     async with _tx(deps, ctx.workspace_id) as conn:
+        row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+    return _flow_out(row)
+
+
+class FlowOrganizationPut(BaseModel):
+    """Full-set semantics (P9.3): `folder_id: null` unfiles the flow and
+    `tag_ids` replaces the tag set — no tri-state merge."""
+
+    folder_id: str | None = None
+    tag_ids: list[str] = []
+
+
+@studio_flows_router.put("/flows/{flow_id}/organization")
+async def set_flow_organization(
+    flow_id: str, body: FlowOrganizationPut, ctx: WorkspaceDep, deps: DepsDep
+) -> StudioFlowOut:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        if body.folder_id is not None:
+            folder = (
+                await conn.execute(
+                    text("SELECT 1 FROM folders WHERE id = :id"), {"id": body.folder_id}
+                )
+            ).first()
+            if folder is None:  # RLS: a foreign workspace's folder reads as absent
+                raise ApiError(422, "validation_error", f"folder {body.folder_id} not found")
+        tag_ids = list(dict.fromkeys(body.tag_ids))  # de-dupe, keep order
+        if tag_ids:
+            known = {
+                str(row.id)
+                for row in await conn.execute(
+                    text("SELECT id FROM tags WHERE id = ANY(CAST(:ids AS uuid[]))"),
+                    {"ids": tag_ids},
+                )
+            }
+            missing = [tag for tag in tag_ids if tag not in known]
+            if missing:
+                raise ApiError(422, "validation_error", "unknown tags", detail={"missing": missing})
+        await conn.execute(
+            text("UPDATE flows SET folder_id = :folder_id, updated_at = now() WHERE id = :id"),
+            {"folder_id": body.folder_id, "id": flow_id},
+        )
+        await conn.execute(text("DELETE FROM flow_tags WHERE flow_id = :id"), {"id": flow_id})
+        for tag_id in tag_ids:
+            await conn.execute(
+                text(
+                    "INSERT INTO flow_tags (workspace_id, flow_id, tag_id)"
+                    " VALUES (:ws, :flow_id, :tag_id)"
+                ),
+                {"ws": ctx.workspace_id, "flow_id": flow_id, "tag_id": tag_id},
+            )
         row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
     return _flow_out(row)
 

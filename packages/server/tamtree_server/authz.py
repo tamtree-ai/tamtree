@@ -124,6 +124,18 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/eval-suites/{suite_id}/runs/{eval_run_id}"): _VIEWER,
     # -- feedback (P7.6) ------------------------------------------------------
     ("GET", "/api/feedback"): _VIEWER,
+    # -- flow organization: projects/folders/tags (P9.3, §8 OSS = no ACLs) ----
+    ("GET", "/api/folders"): _VIEWER,
+    ("POST", "/api/folders"): _EDITOR,
+    ("DELETE", "/api/folders/{folder_id}"): _EDITOR,
+    ("PATCH", "/api/folders/{folder_id}"): _EDITOR,
+    ("GET", "/api/projects"): _VIEWER,
+    ("POST", "/api/projects"): _EDITOR,
+    ("DELETE", "/api/projects/{project_id}"): _EDITOR,
+    ("PATCH", "/api/projects/{project_id}"): _EDITOR,
+    ("GET", "/api/tags"): _VIEWER,
+    ("POST", "/api/tags"): _EDITOR,
+    ("DELETE", "/api/tags/{tag_id}"): _EDITOR,
     # -- flows (P2.6/P7.5/P9.1) -----------------------------------------------
     ("GET", "/api/flows"): _VIEWER,
     ("POST", "/api/flows"): _EDITOR,
@@ -138,6 +150,7 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("POST", "/api/flows/{flow_id}/publish"): _EDITOR,
     ("GET", "/api/flows/{flow_id}/publish-status"): _VIEWER,
     ("POST", "/api/flows/{flow_id}/test-run"): _EDITOR,
+    ("PUT", "/api/flows/{flow_id}/organization"): _EDITOR,
     ("GET", "/api/flows/{flow_id}/versions"): _VIEWER,
     ("GET", "/api/flows/{flow_id}/versions/{version}"): _VIEWER,
     ("POST", "/api/flows/{flow_id}/versions/{version}/rollback"): _EDITOR,

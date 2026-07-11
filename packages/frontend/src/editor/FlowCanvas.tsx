@@ -40,6 +40,7 @@ import { arePortsCompatible } from './ports';
 import type { RunProgress } from './run';
 import { TamtreeNode } from './TamtreeNode';
 import type { FlowDefinition, NodeManifest, PinnedData, PinnedItem, PortType } from './types';
+import { cn } from '../lib/utils';
 
 const NODE_TYPES = { tamtree: TamtreeNode };
 
@@ -49,6 +50,64 @@ const DROP_OFFSET = { x: 95, y: 24 };
 function handleName(handle: string | null | undefined, prefix: 'in-' | 'out-'): string {
   if (!handle) return 'main';
   return handle.startsWith(prefix) ? handle.slice(prefix.length) : handle;
+}
+
+export interface EditorSidePanelProps {
+  /** Crew editor: chat panel is the default third column (deselected). */
+  showCrewChat: boolean;
+  /** Persisted flow id — crew chat threads are keyed on this. */
+  flowId: string;
+  /** The selected node, or null when nothing is selected. */
+  selected: CanvasNode | null;
+  selectedId: string | null;
+  upstreamNames: string[];
+  onParamChange: (name: string, value: unknown) => void;
+  onCredentialChange: (type: string, credentialId: string) => void;
+  onRunFrom?: (nodeId: string) => void;
+  runPending?: boolean;
+}
+
+/**
+ * The editor's third column. Pipelines always show the node inspector
+ * (`ParamPanel`). Crews show the inspector while a node is selected and the
+ * crew chat otherwise — the chat stays mounted (hidden via CSS) so selecting a
+ * node never resets its conversation/SSE state (see CrewChatPanel). Exactly one
+ * child occupies the grid cell at a time. Extracted so the gating is unit
+ * testable without mounting React Flow.
+ */
+export function EditorSidePanel({
+  showCrewChat,
+  flowId,
+  selected,
+  selectedId,
+  upstreamNames,
+  onParamChange,
+  onCredentialChange,
+  onRunFrom,
+  runPending,
+}: EditorSidePanelProps) {
+  return (
+    <>
+      {showCrewChat && (
+        <div className={cn('min-h-0', selected && 'hidden')}>
+          <CrewChatPanel flowId={flowId} />
+        </div>
+      )}
+      {(!showCrewChat || selected) && (
+        <ParamPanel
+          instance={selected?.data.instance ?? null}
+          manifest={selected?.data.manifest ?? null}
+          upstreamNames={upstreamNames}
+          onChange={onParamChange}
+          onCredentialChange={onCredentialChange}
+          onRunFrom={
+            onRunFrom && selectedId && !showCrewChat ? () => onRunFrom(selectedId) : undefined
+          }
+          runFromDisabled={runPending}
+        />
+      )}
+    </>
+  );
 }
 
 export interface FlowCanvasProps {
@@ -337,19 +396,17 @@ function FlowCanvasInner({
           />
         )}
       </div>
-      {showCrewChat ? (
-        <CrewChatPanel flowId={flowId} />
-      ) : (
-        <ParamPanel
-          instance={selected?.data.instance ?? null}
-          manifest={selected?.data.manifest ?? null}
-          upstreamNames={upstreamNames}
-          onChange={onParamChange}
-          onCredentialChange={onCredentialChange}
-          onRunFrom={onRunFrom && selectedId ? () => onRunFrom(selectedId) : undefined}
-          runFromDisabled={runPending}
-        />
-      )}
+      <EditorSidePanel
+        showCrewChat={showCrewChat}
+        flowId={flowId}
+        selected={selected}
+        selectedId={selectedId}
+        upstreamNames={upstreamNames}
+        onParamChange={onParamChange}
+        onCredentialChange={onCredentialChange}
+        onRunFrom={onRunFrom}
+        runPending={runPending}
+      />
     </div>
   );
 }

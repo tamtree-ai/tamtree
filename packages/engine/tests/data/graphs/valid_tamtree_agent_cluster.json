@@ -3,7 +3,7 @@
   "definition": {
     "flow_type": "crew",
     "nodes": [
-      {"id": "agent", "type": "tamtree.agent", "position": [0, 0]},
+      {"id": "agent", "type": "test.agent", "position": [0, 0]},
       {"id": "model", "type": "test.model", "position": [-200, 120]}
     ],
     "connections": [

@@ -21,7 +21,6 @@ import jsonschema
 from litellm.router import Router
 from tamtree_sdk import ExecutionContext, Item, NodeManifest
 from tamtree_sdk.events import TokenEvent
-from tamtree_sdk.manifest import PortSpec
 
 from tamtree_ai.cascade import CascadeExhaustedError, run_cascade
 from tamtree_ai.embeddings import FAKE_EMBED_DIMS, fake_embedding
@@ -79,16 +78,6 @@ _TIER_PARAM: dict[str, Any] = {
     ),
 }
 
-_AI_ATTACHMENT_PORTS: tuple[PortSpec, ...] = (
-    PortSpec(name="ai_model", type="ai_model"),
-    PortSpec(name="ai_tool", type="ai_tool"),
-    PortSpec(name="ai_skill", type="ai_skill"),
-    PortSpec(name="ai_knowledge", type="ai_knowledge"),
-    PortSpec(name="ai_persona", type="ai_persona"),
-    PortSpec(name="ai_guardrail", type="ai_guardrail"),
-    PortSpec(name="ai_memory", type="ai_memory"),
-)
-
 
 async def _resolve_profile(ctx: ExecutionContext, item: Item) -> ModelProfile:
     name = ctx.param("model_profile", item=item)
@@ -144,8 +133,9 @@ class AgentNode:
     manifest: ClassVar[NodeManifest] = _manifest(
         name="tamtree.agent",
         display_name="Agent",
-        description="Lead agent for a crew — attach models, tools, skills, and more on the canvas.",
-        inputs=[{"name": "main"}] + [port.model_dump() for port in _AI_ATTACHMENT_PORTS],
+        description=(
+            "Lead agent for a crew — pick a reusable agent; configure members and loop limits here."
+        ),
         params=[
             {
                 "name": "agent_id",

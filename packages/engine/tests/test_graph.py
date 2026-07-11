@@ -56,10 +56,13 @@ MANIFESTS = {
         kind="ai_root",
         inputs=[{"name": "main"}, {"name": "ai_model", "type": "ai_model"}],
     ),
-    "tamtree.agent": _manifest(
-        name="tamtree.agent",
+    # Synthetic ai_root with the full attachment-port cluster, kept for
+    # validator port-cluster coverage (the real `tamtree.agent` node no longer
+    # exposes ai_* ports — its lead is a referenced agent).
+    "test.agent": _manifest(
+        name="test.agent",
         display_name="Agent",
-        description="Lead agent for a crew — attach models, tools, skills, and more on the canvas.",
+        description="Synthetic crew lead with the full ai_* attachment-port cluster.",
         category="AI",
         kind="ai_root",
         inputs=[

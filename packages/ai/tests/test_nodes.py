@@ -87,15 +87,8 @@ def test_agent_manifest_matches_crew_config_and_spec() -> None:
     assert defaults["timeout_default"] == (
         "No human reply arrived in time; continue with your best judgment."
     )
-    assert [port.name for port in manifest.inputs if port.type != "main"] == [
-        "ai_model",
-        "ai_tool",
-        "ai_skill",
-        "ai_knowledge",
-        "ai_persona",
-        "ai_guardrail",
-        "ai_memory",
-    ]
+    # The lead's attachments live on the referenced agent, not on canvas ports.
+    assert [port.name for port in manifest.inputs] == ["main"]
 
 
 async def test_agent_execute_raises_not_implemented() -> None:

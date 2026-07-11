@@ -270,16 +270,8 @@ async def test_node_types_requires_session_then_serves_manifests(
     assert "tamtree.agent" in names
     agent = next(item for item in response.json()["items"] if item["name"] == "tamtree.agent")
     assert agent["kind"] == "ai_root"
-    assert {port["type"] for port in agent["inputs"]} >= {
-        "main",
-        "ai_model",
-        "ai_tool",
-        "ai_skill",
-        "ai_knowledge",
-        "ai_persona",
-        "ai_guardrail",
-        "ai_memory",
-    }
+    # The lead's attachments live on the referenced agent, not on canvas ports.
+    assert [port["name"] for port in agent["inputs"]] == ["main"]
 
 
 def _route_dependencies(route: APIRoute, router: Any) -> set[Any]:

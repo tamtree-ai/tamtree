@@ -26,6 +26,8 @@ from tamtree_engine import (
 from tamtree_engine.lifecycle import TERMINAL_STATUSES
 from tamtree_sdk.ids import uuid7
 
+from tamtree_server import telemetry
+
 __all__ = ["PostgresPluginGate", "PostgresRunStore"]
 
 logger = logging.getLogger(__name__)
@@ -110,7 +112,33 @@ class PostgresRunStore:
             if error is not None:
                 sets += ", error = CAST(:error AS jsonb)"
                 params["error"] = _as_json(error)
-            await conn.execute(text(f"UPDATE runs SET {sets} WHERE id = :run_id"), params)
+            updated = await conn.execute(
+                text(
+                    f"UPDATE runs SET {sets} WHERE id = :run_id"
+                    " RETURNING flow_id, started_at, completed_at,"
+                    " tokens_in, tokens_out, total_cost_usd"
+                ),
+                params,
+            )
+            terminal_row = updated.first() if status in TERMINAL_STATUSES else None
+        # P9.5 observability: emit once, after the terminal transition commits,
+        # from this activity/handler context (never a workflow body → replay-safe).
+        if terminal_row is not None:
+            duration_seconds: float | None = None
+            if terminal_row.started_at is not None and terminal_row.completed_at is not None:
+                duration_seconds = (
+                    terminal_row.completed_at - terminal_row.started_at
+                ).total_seconds()
+            telemetry.record_run_finished(
+                run_id=run_id,
+                workspace_id=workspace_id,
+                flow_id=str(terminal_row.flow_id) if terminal_row.flow_id else None,
+                status=status,
+                duration_seconds=duration_seconds,
+                tokens_in=int(terminal_row.tokens_in or 0),
+                tokens_out=int(terminal_row.tokens_out or 0),
+                cost_usd=float(terminal_row.total_cost_usd or 0),
+            )
 
     async def record_step(self, record: StepRecord) -> None:
         async with self._engine.begin() as conn:
@@ -168,6 +196,9 @@ class PostgresRunStore:
                     ),
                     params | {"provider": record.provider, "model": record.model},
                 )
+        # P9.5 observability: count the terminal step + emit its gen_ai span
+        # (per-step token/cost as attributes) after the write commits.
+        telemetry.record_step_finished(record)
 
     async def budget_exceeded(self, workspace_id: str) -> bool:
         """P4.9 kill-switch check: month-to-date `usage_ledger` spend against

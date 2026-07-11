@@ -125,6 +125,51 @@ async def test_wrong_workspace_context_sees_no_run(
         await store.transition_run(str(uuid.uuid4()), run_id, "running")
 
 
+async def test_terminal_transition_emits_run_telemetry(
+    store: PostgresRunStore, seeded_run: tuple[str, str]
+) -> None:
+    """P9.5: the terminal transition rolls per-step usage onto the run row and
+    feeds the Prometheus rollup (run counter + duration histogram + token/cost
+    counters) from that committed row — proving the RETURNING + emit-after-commit
+    wiring, not just the telemetry unit."""
+    from decimal import Decimal
+
+    from prometheus_client import REGISTRY
+    from tamtree_engine import StepRecord
+
+    def sample(name: str, labels: dict[str, str] | None = None) -> float:
+        return REGISTRY.get_sample_value(name, labels) or 0.0
+
+    ws_id, run_id = seeded_run
+    before_runs = sample("tamtree_runs_total", {"status": "succeeded"})
+    before_in = sample("tamtree_tokens_total", {"direction": "input"})
+    before_hist = sample("tamtree_run_duration_seconds_count")
+
+    await store.transition_run(ws_id, run_id, "running")
+    await store.record_step(
+        StepRecord(
+            run_id=run_id,
+            workspace_id=ws_id,
+            node_id="n1",
+            node_type="tamtree.llm_chat",
+            step_index=0,
+            status="succeeded",
+            duration_ms=800,
+            tokens_in=70,
+            tokens_out=30,
+            cost_usd=Decimal("0.25"),
+            provider="openai",
+            model="gpt-test",
+        )
+    )
+    await store.transition_run(ws_id, run_id, "succeeded")
+
+    assert sample("tamtree_runs_total", {"status": "succeeded"}) == before_runs + 1
+    # The counter reads the run-row rollup (SUM over run_steps), not the step.
+    assert sample("tamtree_tokens_total", {"direction": "input"}) == before_in + 70
+    assert sample("tamtree_run_duration_seconds_count") == before_hist + 1
+
+
 async def _seed_handler_flow(
     admin_engine: AsyncEngine,
     ws_id: str,

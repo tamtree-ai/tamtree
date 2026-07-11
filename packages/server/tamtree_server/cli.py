@@ -168,6 +168,18 @@ def _run_worker(queues: list[str], namespace: str | None) -> None:
     from tamtree_engine.temporal import run_worker
 
     from tamtree_server.audit_sink import record_plugin_inventory
+    from tamtree_server.settings import Settings
+    from tamtree_server.telemetry import configure_telemetry
+
+    settings = Settings()
+    configure_telemetry(settings, component="worker")  # P9.5 OTel (D7: off by default)
+    if settings.metrics_port > 0:
+        # The worker has no HTTP server of its own; expose its Prometheus
+        # registry (run/step metrics land here for engine-driven runs) so it
+        # can be scraped like the API's /metrics.
+        from prometheus_client import start_http_server
+
+        start_http_server(settings.metrics_port)
 
     async def _main() -> None:
         context = build_runtime_context(queues, namespace)

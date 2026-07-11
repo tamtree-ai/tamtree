@@ -47,6 +47,27 @@ class Settings(BaseSettings):
     egress_block_private: bool | None = Field(
         default=None, validation_alias="TAMTREE_EGRESS_BLOCK_PRIVATE"
     )
+    # P9.5 observability (WS7). OTel traces are OFF by default (D7 — no
+    # phone-home): a run only leaves the box when the operator names an
+    # exporter. Standard OTEL_* env vars are honoured as aliases.
+    otel_traces_exporter: str = Field(
+        default="",
+        validation_alias=AliasChoices("TAMTREE_OTEL_TRACES_EXPORTER", "OTEL_TRACES_EXPORTER"),
+    )
+    otel_exporter_otlp_endpoint: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "TAMTREE_OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT"
+        ),
+    )
+    otel_service_name: str = Field(
+        default="tamtree",
+        validation_alias=AliasChoices("TAMTREE_OTEL_SERVICE_NAME", "OTEL_SERVICE_NAME"),
+    )
+    # Prometheus `/metrics` is always served by the API (pull-based, local — no
+    # egress). The worker has no HTTP server of its own, so it starts a metrics
+    # server only when a port is set (0 ⇒ off).
+    metrics_port: int = Field(default=0, validation_alias="TAMTREE_METRICS_PORT")
 
     def egress_block_private_effective(self) -> bool:
         """SEC-C1 default: block private ranges in prod, allow in dev/Compose."""

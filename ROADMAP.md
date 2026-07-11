@@ -233,7 +233,7 @@
 - [x] P9.4 Template packages (D12) → WS7, §17.9 *(2026-07-11 — sdk §17.9/§17.10 formats (`TemplateManifest` + `ResourceEnvelope`, typed credential-type/model-capability/plugin/tool requirement slots); export walks the flow's dependency closure (sub-/error-flows, agents, personas, skills, KB configs), rewrites ids→slugs, credential ids→type slots, model refs→capability slots, and secret-scans every serialized resource before a byte leaves — `GET /api/flows/{id}/export`, FlowsPage per-row Export, `tamtree template package`; import = fetch (file/URL/gallery) → fail-fast manifest + plugin-semver validation → security pass (skills through the WS3 scan/quarantine machinery, code nodes flagged via manifest `code` params, expected tools surfaced by name, policies forced `advisory`) → wizard mapping step binds credential/model slots → one-transaction draft install (a quarantining skill aborts the whole install fail-closed; triggers land inert); migration 0035; `/templates` gallery + import wizard; `examples/templates/` corpus (`support-crew`, `data-stamper`) is the CI-imported gallery. Full note in the session notes.)*
   - Build: `template.yaml` manifest (name/version/description + `requires`: credential-**type** slots, model-**capability** slots, plugin contracts); export = flow + dependency closure (agents, skills, personas, widgets, KB configs) via `GET /api/flows/{id}/export` + `tamtree template package`; import pipeline — fetch (upload/URL/git repo) → manifest + contract-version validation (fail fast, same behavior as §17.8) → security pass (skills → WS3 quarantine, Code nodes flagged for review, tool egress allowlists surfaced) → **mapping step** (importer binds credential + model slots to their own) → install as **drafts** → activation only through publish + gate; mandatory policies auto-attach on install (P7.2); gallery seeded from `examples/` (each example *is* a valid template package — CI imports them) + import-from-URL/file UI
   - Accept: §13 template round-trip — export → import → resource-identical; secret scan blocks secret material at export **and** import; imported skills land quarantined; triggers land disabled; unmet plugin requirement fails install with a clear error
-- [ ] P9.5 Insights dashboard (executions/failures/durations/cost/quality from rollups — *no* auto-mining, that's post-v1) + audit log on every config mutation and run trigger + OTel tracing (GenAI semconv — a run is a trace, steps are spans with model/token/cost attrs) + Prometheus metrics endpoint (§5) *(part 1 landed 2026-07-11: the config-mutation/run-trigger audit sweep for the studio surface; part 2 landed 2026-07-11: the hand-written SEC-H1 events — auth login/logout/password-change, `/v1`+webhook+MCP+engine-fired run triggers, credential decrypt-access keyed by run, `PgAuditSink` + SEC-G1 boot plugin inventory, budget kill-switch rows — see session notes; the audit half of P9.5 is now **complete**; part 3 landed 2026-07-12: the insights dashboard — `GET /api/insights/summary` rollup + `DashboardPage` (4 stat tiles, two dependency-free inline-SVG charts, most-active workflows, quality-drift list, 7/30/90-day range) — see session note; **OTel and Prometheus remain**)*
+- [x] P9.5 Insights dashboard (executions/failures/durations/cost/quality from rollups — *no* auto-mining, that's post-v1) + audit log on every config mutation and run trigger + OTel tracing (GenAI semconv — a run is a trace, steps are spans with model/token/cost attrs) + Prometheus metrics endpoint (§5) *(part 1 landed 2026-07-11: the config-mutation/run-trigger audit sweep for the studio surface; part 2 landed 2026-07-11: the hand-written SEC-H1 events — auth login/logout/password-change, `/v1`+webhook+MCP+engine-fired run triggers, credential decrypt-access keyed by run, `PgAuditSink` + SEC-G1 boot plugin inventory, budget kill-switch rows; part 3 landed 2026-07-12: the insights dashboard — `GET /api/insights/summary` rollup + `DashboardPage`; part 4 landed 2026-07-12: OTel traces (run=trace, step=span, gen_ai semconv, off by default per D7) + Prometheus `/metrics` (run/step/token/cost counters + duration histogram), emitted replay-safe from `PostgresRunStore` — see session notes; **P9.5 COMPLETE**)*
 - [ ] P9.6 Git sync: push/pull/diff of flows/agents/policies/skills as K8s-style YAML per the WS7 layout (secrets = `secretRef` names only; pull validates schema/refs/scan status before upsert) + `git` `SkillSource` (§17.8) + `tamtree` CLI (`login pull push diff run` — `template install|package` lands in P9.4, `plugin test` in P9.8)
 - [ ] P9.7 Multi-tenant readiness gate: per-workspace concurrent-run quota (Redis counter, decremented by `finalize_run`), per-key rate limits, budget kill-switch — enforcement tests for all three
 - [ ] P9.8 Plugin author kit → §20.5
@@ -263,6 +263,50 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-12 — P9.5 part 4 — OTel traces + Prometheus metrics (WS7, §5, D7).**
+The last of P9.5, closing the phase's observability. **New module
+`telemetry.py`** carries both surfaces, **off by default and fail-soft**: a
+broken telemetry config never stops a boot, and no span leaves the box until
+the operator names an exporter (D7 — no phone-home). **OTel:** "a run is a
+trace, steps are spans." A run executes across many activities/worker
+processes, so there is no live parent span to propagate — instead every span
+of a run shares a trace id derived deterministically from the run id and hangs
+off one synthetic per-run root context (the run span + step spans land in one
+trace; v1: siblings under that root, not nested). Step spans carry the gen_ai
+semconv attrs (`gen_ai.system` = provider, `gen_ai.request.model`,
+`gen_ai.usage.input_tokens`/`output_tokens`) plus `tamtree.*` (run/workspace/
+node/cost/status); the run span carries the flow + rollup. Exporter is
+env-configured (`OTEL_TRACES_EXPORTER=console|otlp` + standard
+`OTEL_EXPORTER_OTLP_ENDPOINT`; `OTEL_SERVICE_NAME`). **Prometheus:** an
+always-on FastAPI `/metrics` route (pull-based, local, unauthenticated by
+convention — not an `/api` route, so the authz matrix never applies) exposes
+`tamtree_runs_total{status}`, `tamtree_run_duration_seconds` (histogram),
+`tamtree_steps_total{node_type,status}`, `tamtree_tokens_total{direction}`,
+`tamtree_cost_usd_total`; the worker (no HTTP server of its own) starts a
+metrics server only when `TAMTREE_METRICS_PORT` is set. **Replay-safe
+emission** is driven from `PostgresRunStore` — `transition_run` (terminal:
+one run counter + histogram + token/cost counters from the authoritative
+committed run-row rollup via a new `RETURNING`, so retried finalizes don't
+double-count) and `record_step` (terminal steps: counter + gen_ai span) —
+both of which only ever run in an activity or an HTTP handler, never a
+workflow body, so §19 replay is untouched. `configure_telemetry` is called at
+API (lifespan) and worker boot. Deps added: `opentelemetry-sdk`,
+`opentelemetry-exporter-otlp-proto-http`, `prometheus-client`. Tests +7 (6
+`test_telemetry.py`: /metrics exposition, counter deltas, non-terminal steps
+ignored, off-by-default no-op, deterministic trace ids, run=trace span
+grouping + gen_ai attrs via an in-memory exporter; 1 `test_run_store.py`
+integration proving the RETURNING + emit-after-commit rollup moves the
+counters) → **1092 pytest**. **Verified live** against the dev stack: `/metrics`
+serves all five families in a real uvicorn process; the console exporter, when
+named, emits the step + run spans sharing one trace id and synthetic-root
+parent with correct gen_ai attributes. Gates: ruff / format / mypy (**332**) /
+lint-imports (5/0) / **1092 pytest, 3 skipped**. **P9.5 is COMPLETE** (audit +
+dashboard + OTel/Prometheus); no FE touched. v1 notes: step spans are siblings
+of the run span under the synthetic root, not nested (no live cross-worker
+context); the worker exposes metrics on its own port (two scrape targets, or
+push via an OTLP-metrics collector post-v1); `/metrics` has no auth (guard at
+the network layer); OTLP metrics export (vs Prometheus pull) is deferred.
 
 **2026-07-12 — P9.5 part 3 — insights dashboard (WS5/WS7, §5 spend/quality/
 activity).** The remaining presentational half of P9.5's dashboard piece,

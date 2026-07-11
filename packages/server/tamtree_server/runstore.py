@@ -10,6 +10,7 @@ the worker connects as the non-owner `tamtree_engine` role (§10.1).
 """
 
 import json
+import logging
 from typing import Any
 
 from sqlalchemy import text
@@ -27,6 +28,17 @@ from tamtree_sdk.ids import uuid7
 
 __all__ = ["PostgresPluginGate", "PostgresRunStore"]
 
+logger = logging.getLogger(__name__)
+
+# SEC-H1: engine-fired triggers (schedules, error handlers) are run triggers
+# too — same `run.trigger` action the API surfaces use, written under the
+# worker role's 0024 INSERT grant.
+_AUDIT_INSERT = text(
+    "INSERT INTO audit_log (workspace_id, actor_role, action, target_type,"
+    " target_id, outcome, metadata)"
+    " VALUES (:ws, 'system', :action, 'flow', :flow, :outcome, CAST(:metadata AS jsonb))"
+)
+
 
 class PostgresRunStore:
     def __init__(self, engine: AsyncEngine) -> None:
@@ -37,6 +49,27 @@ class PostgresRunStore:
             text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
             {"workspace_id": workspace_id},
         )
+
+    async def _audit_budget_skip(self, workspace_id: str, flow_id: str, *, trigger: str) -> None:
+        """SEC-H1 budget kill-switch: a fire silently skipped because the
+        workspace is over budget leaves a denied row (the HTTP surfaces get
+        a caller-visible 402 instead; skipped fires have no caller). Its own
+        best-effort transaction — the skip itself must never fail."""
+        try:
+            async with self._engine.begin() as conn:
+                await self._begin(conn, workspace_id)
+                await conn.execute(
+                    _AUDIT_INSERT,
+                    {
+                        "ws": workspace_id,
+                        "action": "budget.kill_switch",
+                        "flow": flow_id,
+                        "outcome": "denied",
+                        "metadata": json.dumps({"trigger": trigger, "reason": "fire_skipped"}),
+                    },
+                )
+        except Exception:
+            logger.warning("budget.kill_switch audit write failed", exc_info=True)
 
     async def transition_run(
         self,
@@ -208,6 +241,7 @@ class PostgresRunStore:
         if await self.budget_exceeded(workspace_id):
             # P4.9: schedule/webhook fires have no HTTP surface for a 402 —
             # the fire is skipped exactly like an inactive flow.
+            await self._audit_budget_skip(workspace_id, flow_id, trigger=trigger_type)
             return None
         async with self._engine.begin() as conn:
             await self._begin(conn, workspace_id)
@@ -241,6 +275,18 @@ class PostgresRunStore:
                             "key": idempotency_key,
                         },
                     )
+                    # SEC-H1: inside the nested block so a replayed fire
+                    # rolls the row back with the duplicate INSERT.
+                    await conn.execute(
+                        _AUDIT_INSERT,
+                        {
+                            "ws": workspace_id,
+                            "action": "run.trigger",
+                            "flow": flow_id,
+                            "outcome": "success",
+                            "metadata": json.dumps({"run_id": run_id, "trigger": trigger_type}),
+                        },
+                    )
             except IntegrityError:  # replayed fire: hand back the original run
                 existing = (
                     await conn.execute(
@@ -268,6 +314,7 @@ class PostgresRunStore:
         and when the failed run was itself an error run (no cascades).
         Idempotent per `idempotency_key` like `create_triggered_run`."""
         if await self.budget_exceeded(workspace_id):
+            await self._audit_budget_skip(workspace_id, flow_id, trigger="error")
             return None
         async with self._engine.begin() as conn:
             await self._begin(conn, workspace_id)
@@ -306,6 +353,22 @@ class PostgresRunStore:
                             "flow_id": flow_id,
                             "version": int(flow.version),
                             "key": idempotency_key,
+                        },
+                    )
+                    await conn.execute(
+                        _AUDIT_INSERT,
+                        {
+                            "ws": workspace_id,
+                            "action": "run.trigger",
+                            "flow": flow_id,
+                            "outcome": "success",
+                            "metadata": json.dumps(
+                                {
+                                    "run_id": run_id,
+                                    "trigger": "error",
+                                    "failed_run_id": failed_run_id,
+                                }
+                            ),
                         },
                     )
             except IntegrityError:  # replayed dispatch: hand back the original run

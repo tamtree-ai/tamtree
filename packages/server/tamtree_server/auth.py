@@ -530,6 +530,51 @@ async def register(body: RegisterBody, request: Request, response: Response) -> 
     )
 
 
+async def _audit_login_denied(deps: AuthDeps, *, user_id: str, email: str) -> None:
+    """One `auth.login` denied row in the account's landing workspace, in its
+    own short transaction (the 401 raises right after). Best-effort: the
+    uniform credentials error must never turn into a 500 over an audit
+    write."""
+    try:
+        async with deps.db.begin() as conn:
+            # 0003 user_own_memberships: membership reads before any
+            # workspace context exists are scoped by app.user_id.
+            await conn.execute(
+                text("SELECT set_config('app.user_id', :user, true)"), {"user": user_id}
+            )
+            membership = (
+                await conn.execute(
+                    text(
+                        "SELECT workspace_id, role FROM workspace_memberships"
+                        " WHERE user_id = :user ORDER BY created_at LIMIT 1"
+                    ),
+                    {"user": user_id},
+                )
+            ).first()
+            if membership is None:
+                return
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"),
+                {"ws": str(membership.workspace_id)},
+            )
+            await record_audit(
+                conn,
+                WorkspaceContext(
+                    workspace_id=str(membership.workspace_id),
+                    principal=f"user:{user_id}",
+                    role=str(membership.role),
+                    scopes=[],
+                ),
+                action="auth.login",
+                target_type="user",
+                target_id=user_id,
+                outcome="denied",
+                metadata={"email": email, "reason": "bad_password"},
+            )
+    except Exception:
+        logger.warning("auth.login denied-audit write failed", exc_info=True)
+
+
 @auth_router.post("/login")
 async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
     deps = _auth_deps(request)
@@ -553,6 +598,11 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
     stored_hash = user.password_hash if user is not None and user.password_hash else _DUMMY_HASH
     if not _verify_password(stored_hash, body.password) or user is None:
         deps.throttle.record_failure(body.email, ip)
+        if user is not None:
+            # SEC-H1: a failed login for a *known* account is auditable in
+            # the account's landing workspace. Unknown emails have no
+            # workspace to attribute the row to (documented gap).
+            await _audit_login_denied(deps, user_id=str(user.id), email=str(user.email))
         raise ApiError(*_INVALID_CREDENTIALS)
 
     async with deps.db.begin() as conn:
@@ -606,6 +656,27 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
                 membership_params,
             )
         ).one_or_none()
+        if membership is not None:
+            # SEC-H1 auth.login, atomic with the session issuance path. The
+            # plain login tx only carries app.user_id; the audit row needs
+            # the landing workspace's RLS context.
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"),
+                {"ws": str(membership.workspace_id)},
+            )
+            await record_audit(
+                conn,
+                WorkspaceContext(
+                    workspace_id=str(membership.workspace_id),
+                    principal=f"user:{user.id}",
+                    role=str(membership.role),
+                    scopes=[],
+                ),
+                action="auth.login",
+                target_type="user",
+                target_id=str(user.id),
+                metadata={"email": str(user.email)},
+            )
     if membership is None:
         raise ApiError(403, "forbidden", "This account has no workspace")
 
@@ -629,8 +700,112 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
 
 
 @auth_router.post("/logout", status_code=204)
-async def logout(response: Response) -> Response:
+async def logout(request: Request, response: Response) -> Response:
+    # SEC-H1 auth.logout — best-effort: an anonymous or stale-cookie logout
+    # has no session to attribute, and clearing the cookie must never fail
+    # (including in apps composed without AuthDeps).
+    try:
+        context = await session_context(request)
+    except ApiError:
+        context = None
+    if context is not None:
+        deps = _auth_deps(request)
+        try:
+            async with deps.db.begin() as conn:
+                await conn.execute(
+                    text("SELECT set_config('app.workspace_id', :ws, true)"),
+                    {"ws": context.workspace_id},
+                )
+                await record_audit(
+                    conn,
+                    context,
+                    action="auth.logout",
+                    target_type="user",
+                    target_id=context.principal.removeprefix("user:"),
+                )
+        except Exception:
+            logger.warning("auth.logout audit write failed", exc_info=True)
     response.delete_cookie(SESSION_COOKIE, path="/")
+    response.status_code = 204
+    return response
+
+
+class PasswordChangeBody(BaseModel):
+    current_password: str
+    new_password: str
+
+
+@auth_router.post("/password", status_code=204)
+async def change_password(
+    body: PasswordChangeBody, request: Request, response: Response, ctx: WorkspaceDep
+) -> Response:
+    """SEC-H1 password change. Verifying the current password gates the
+    change (a hijacked session cannot rotate the credential silently — the
+    denied attempt is audited); the `token_version` bump revokes every other
+    live session (SEC-A3), and this one gets a fresh cookie."""
+    deps = _auth_deps(request)
+    user_id = ctx.principal.removeprefix("user:")
+    _validate_password(body.new_password)
+    async with deps.db.connect() as conn:
+        user = (
+            await conn.execute(
+                text("SELECT email, password_hash FROM users WHERE id = :id"), {"id": user_id}
+            )
+        ).one()
+    ip = _client_ip(request)
+    if deps.throttle.throttled(str(user.email), ip):
+        raise ApiError(429, "rate_limited", "Too many failed attempts — try again later")
+    if not _verify_password(str(user.password_hash), body.current_password):
+        deps.throttle.record_failure(str(user.email), ip)
+        try:
+            async with deps.db.begin() as conn:
+                await conn.execute(
+                    text("SELECT set_config('app.workspace_id', :ws, true)"),
+                    {"ws": ctx.workspace_id},
+                )
+                await record_audit(
+                    conn,
+                    ctx,
+                    action="auth.password_change",
+                    target_type="user",
+                    target_id=user_id,
+                    outcome="denied",
+                    metadata={"reason": "bad_current_password"},
+                )
+        except Exception:
+            logger.warning("auth.password_change denied-audit write failed", exc_info=True)
+        raise ApiError(403, "forbidden", "Current password is incorrect")
+    async with deps.db.begin() as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "UPDATE users SET password_hash = :hash,"
+                    " token_version = token_version + 1"
+                    " WHERE id = :id RETURNING token_version"
+                ),
+                {"hash": _HASHER.hash(body.new_password), "id": user_id},
+            )
+        ).one()
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"),
+            {"ws": ctx.workspace_id},
+        )
+        await record_audit(
+            conn,
+            ctx,
+            action="auth.password_change",
+            target_type="user",
+            target_id=user_id,
+        )
+    deps.throttle.clear(str(user.email), ip)
+    token = _mint_session(
+        deps,
+        user_id=user_id,
+        ws=ctx.workspace_id,
+        role=ctx.role or "",
+        tv=int(row.token_version),
+    )
+    _set_session_cookie(response, deps, token)
     response.status_code = 204
     return response
 

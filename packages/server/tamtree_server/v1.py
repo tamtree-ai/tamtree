@@ -55,6 +55,7 @@ from temporalio.client import Client as TemporalClient
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
 
+from tamtree_server.audit import record_audit
 from tamtree_server.crypto import EnvelopeCrypto
 from tamtree_server.events import TERMINAL_EVENTS, RedisRunEventStream
 
@@ -182,6 +183,18 @@ def _deps(request: Request, context: V1AuthDep) -> V1Deps:
     if context is None:
         return deps
     return replace(deps, workspace_id=context.workspace_id)
+
+
+def _audit_ctx(deps: V1Deps, context: "WorkspaceContext | None") -> "WorkspaceContext":
+    """SEC-H1 attribution for hand-audited `/v1` writes: the api-key context
+    when key auth is on (its `api_key:{prefix}` principal lands in the row
+    metadata via `record_audit`); injected mode (tests / kernel smoke) has no
+    key and attributes to the system."""
+    if context is not None:
+        return context
+    return WorkspaceContext(
+        workspace_id=deps.workspace_id, principal="system:v1", role=None, scopes=[]
+    )
 
 
 DepsDep = Annotated[V1Deps, Depends(_deps)]
@@ -572,7 +585,7 @@ async def update_flow(flow_id: str, body: FlowUpdate, deps: DepsDep) -> FlowOut:
 
 
 @router.post("/flows/{flow_id}/publish", dependencies=[scope("write:flows")])
-async def publish_flow_v1(flow_id: str, deps: DepsDep) -> FlowPublishOut:
+async def publish_flow_v1(flow_id: str, deps: DepsDep, context: V1AuthDep) -> FlowPublishOut:
     """Publish the draft as an immutable new version through the promotion
     gate (P9.1, shared core with the studio publish). `published` means the
     version is live; `pending_gate` means its gate evals are running — poll
@@ -587,6 +600,20 @@ async def publish_flow_v1(flow_id: str, deps: DepsDep) -> FlowPublishOut:
             temporal=deps.temporal,
             workspace_id=deps.workspace_id,
             flow_id=flow_id,
+        )
+        # SEC-H1 flow.publish, same action name as the studio row (the
+        # carried P9.1 note: /v1 publish was the one unaudited publish path).
+        await record_audit(
+            conn,
+            _audit_ctx(deps, context),
+            action="flow.publish",
+            target_type="flow",
+            target_id=flow_id,
+            metadata={
+                "version": staged.version,
+                "gated": staged.status == "pending_gate",
+                "surface": "v1",
+            },
         )
     await dispatch_promotion(deps.temporal_system, staged)
     return FlowPublishOut(version=staged.version, status=staged.status)
@@ -633,7 +660,9 @@ async def _wait_terminal(deps: V1Deps, run_id: str, timeout_ms: int) -> bool:
 
 
 @router.post("/flows/{flow_id}/run", dependencies=[scope("run:flow")])
-async def run_flow(flow_id: str, request: Request, response: Response, deps: DepsDep) -> RunDetail:
+async def run_flow(
+    flow_id: str, request: Request, response: Response, deps: DepsDep, context: V1AuthDep
+) -> RunDetail:
     """Start a run. Waits up to the flow's `sync_timeout_ms` for a terminal
     status (200), else returns the accepted run (202). An `Idempotency-Key`
     replay returns the original run without starting a new one."""
@@ -679,6 +708,16 @@ async def run_flow(flow_id: str, request: Request, response: Response, deps: Dep
                     "version": flow.version,
                     "key": idempotency_key,
                 },
+            )
+            # SEC-H1 run trigger, atomic with the run row (an idempotent
+            # replay returns above and never re-audits the fire).
+            await record_audit(
+                conn,
+                _audit_ctx(deps, context),
+                action="run.trigger",
+                target_type="flow",
+                target_id=flow_id,
+                metadata={"run_id": run_id, "trigger": "api", "surface": "v1"},
             )
     except IntegrityError as error:  # lost the (workspace, key) race: replay
         if idempotency_key is None:
@@ -865,7 +904,7 @@ async def _publish_human_message(deps: V1Deps, run_id: str, message: HumanMessag
     dependencies=[scope("run:flow")],
 )
 async def post_conversation_message(
-    conversation_id: str, body: MessageIn, deps: DepsDep
+    conversation_id: str, body: MessageIn, deps: DepsDep, context: V1AuthDep
 ) -> MessageAccepted:
     """§6.9 conversation routing, implemented exactly: the row lock
     serializes racing messages; a live workflow gets the `human_input`
@@ -926,6 +965,22 @@ async def post_conversation_message(
                     "flow_id": str(row.flow_id),
                     "version": int(row.version),
                     "conversation_id": conversation_id,
+                },
+            )
+            # SEC-H1 run trigger — only a message that *starts* a run is a
+            # trigger; a signal into a live workflow is input to an already
+            # audited run. The studio proxy passes its session context.
+            audit_ctx = _audit_ctx(deps, context)
+            await record_audit(
+                conn,
+                audit_ctx,
+                action="run.trigger",
+                target_type="conversation",
+                target_id=conversation_id,
+                metadata={
+                    "run_id": run_id,
+                    "trigger": "chat",
+                    "surface": "studio" if audit_ctx.principal.startswith("user:") else "v1",
                 },
             )
             workflow_id = f"conv-{conversation_id}-{run_id}"

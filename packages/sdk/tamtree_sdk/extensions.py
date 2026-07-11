@@ -127,7 +127,11 @@ class SkillSource(Protocol):
 class CredentialProvider(Protocol):
     # v1 default: EnvelopeEncryptionProvider (§7). Vault / External Secrets
     # register via entry point. Missing credential ⇒ KeyError (contract-tested).
-    async def get(self, workspace_id: str, credential_id: str) -> dict[str, str]: ...
+    # `run_id` keys the SEC-H1 decrypt-access audit trail when the fetch
+    # happens on behalf of a run; providers must accept (and may ignore) it.
+    async def get(
+        self, workspace_id: str, credential_id: str, *, run_id: str | None = None
+    ) -> dict[str, str]: ...
 
     async def put(self, workspace_id: str, credential_id: str, data: dict[str, str]) -> None: ...
 

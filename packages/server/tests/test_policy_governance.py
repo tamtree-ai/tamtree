@@ -95,6 +95,9 @@ async def _login_editor(
 
 
 async def _audit_rows(admin_engine: AsyncEngine, workspace_id: str) -> list[Any]:
+    # These tests assert the exact policy-governance row set; the P9.5 auth
+    # events (`auth.login` from the login fixtures) are covered in
+    # test_audit_events.py and filtered out here.
     async with admin_engine.begin() as conn:
         return list(
             (
@@ -102,7 +105,8 @@ async def _audit_rows(admin_engine: AsyncEngine, workspace_id: str) -> list[Any]
                     text(
                         "SELECT action, outcome, actor_role, actor_user_id,"
                         " target_type, target_id, metadata"
-                        " FROM audit_log WHERE workspace_id = :ws ORDER BY created_at"
+                        " FROM audit_log WHERE workspace_id = :ws"
+                        " AND action NOT LIKE 'auth.%' ORDER BY created_at"
                     ),
                     {"ws": workspace_id},
                 )

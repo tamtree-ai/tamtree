@@ -60,7 +60,9 @@ class EnvelopeEncryptionProvider:
         self._engine = engine
         self._crypto = crypto
 
-    async def get(self, workspace_id: str, credential_id: str) -> dict[str, str]:
+    async def get(
+        self, workspace_id: str, credential_id: str, *, run_id: str | None = None
+    ) -> dict[str, str]:
         async with self._engine.begin() as conn:
             await conn.execute(
                 text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
@@ -78,6 +80,21 @@ class EnvelopeEncryptionProvider:
             if row is None:
                 raise KeyError(f"credential {credential_id!r} not found")
             plaintext = await self._crypto.decrypt(conn, workspace_id, row.data_enc)
+            # SEC-H1: every decrypt leaves an access row, keyed by run when
+            # the fetch happens on a run's behalf (node ctx.credential()).
+            # Same transaction as the read — an unauditable access fails.
+            metadata: dict[str, str] = {"type": str(row.type)}
+            if run_id is not None:
+                metadata["run_id"] = run_id
+            await conn.execute(
+                text(
+                    "INSERT INTO audit_log (workspace_id, actor_role, action,"
+                    " target_type, target_id, outcome, metadata)"
+                    " VALUES (:ws, 'system', 'credential.access', 'credential',"
+                    " :target, 'success', CAST(:metadata AS jsonb))"
+                ),
+                {"ws": workspace_id, "target": credential_id, "metadata": json.dumps(metadata)},
+            )
         try:
             parsed = json.loads(plaintext)
         except json.JSONDecodeError as error:

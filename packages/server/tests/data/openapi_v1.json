@@ -4683,6 +4683,24 @@
         "title": "OnlineEvalConfig",
         "type": "object"
       },
+      "PasswordChangeBody": {
+        "properties": {
+          "current_password": {
+            "title": "Current Password",
+            "type": "string"
+          },
+          "new_password": {
+            "title": "New Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "title": "PasswordChangeBody",
+        "type": "object"
+      },
       "PersonaCreate": {
         "properties": {
           "content_md": {

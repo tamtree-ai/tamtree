@@ -56,16 +56,22 @@ async def record_audit(
     """
     # TODO(P9.x): also fan out to registry.audit_sink() (external-sink seam,
     # tamtree_sdk.hooks.AuditSink) once the SIEM forwarder lands.
+    actor_user_id = _actor_user_id(ctx.principal)
+    payload = dict(metadata or {})
+    if actor_user_id is None and ctx.principal:
+        # Non-user actors (api keys, webhooks, system) have no users row —
+        # keep the principal itself so the row stays attributable (SEC-H1).
+        payload.setdefault("principal", ctx.principal)
     await conn.execute(
         _INSERT,
         {
             "workspace_id": ctx.workspace_id,
-            "actor_user_id": _actor_user_id(ctx.principal),
+            "actor_user_id": actor_user_id,
             "actor_role": ctx.role,
             "action": action,
             "target_type": target_type,
             "target_id": target_id,
             "outcome": outcome,
-            "metadata": json.dumps(metadata or {}),
+            "metadata": json.dumps(payload),
         },
     )

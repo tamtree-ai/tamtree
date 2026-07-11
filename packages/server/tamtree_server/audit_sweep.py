@@ -61,6 +61,10 @@ HANDLER_OWNED: frozenset[tuple[str, str]] = frozenset(
         ("PATCH", "/api/policies/{policy_id}"),
         ("PATCH", "/api/workspaces"),
         ("PATCH", "/api/workspaces/members/{user_id}"),
+        # P9.5 hand events: the shared conversation handler audits only the
+        # messages that *start* a run (a signal into a live run is input,
+        # not a trigger) — the sweep's per-2xx row would double-count.
+        ("POST", "/api/conversations/{conversation_id}/message"),
         ("POST", "/api/flows/{flow_id}/publish"),
         ("POST", "/api/flows/{flow_id}/versions/{version}/rollback"),
         ("POST", "/api/keys"),
@@ -154,11 +158,17 @@ async def audit_sweep_middleware(
 async def _record(request: Request, response: Response) -> None:
     if request.method not in _MUTATING or not request.url.path.startswith("/api"):
         return
+    if request.url.path.startswith("/api/auth/"):
+        # The whole auth surface is hand-audited (SEC-H1 auth.login /
+        # auth.logout / auth.password_change) — its routes sit outside the
+        # authz matrix, so the sweep's derivation would drift from the
+        # handler-owned action names.
+        return
     deps = getattr(request.app.state, "v1", None)
     if deps is None:
         return
     ctx: WorkspaceContext | None = getattr(request.state, "workspace", None)
-    if ctx is None:  # anonymous (auth surface) — hand-audited separately
+    if ctx is None:  # anonymous (webhook ingress etc.) — hand-audited
         return
     denied = getattr(request.state, "authz_denied", False)
     if denied:

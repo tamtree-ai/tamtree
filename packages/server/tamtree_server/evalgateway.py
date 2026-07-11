@@ -211,6 +211,28 @@ class PgEvalGateway:
                         "input_ref": input_ref,
                     },
                 )
+                # SEC-H1 run trigger: eval case children are engine-fired
+                # runs too; same tx, so a lost retry race rolls it back.
+                await conn.execute(
+                    text(
+                        "INSERT INTO audit_log (workspace_id, actor_role, action,"
+                        " target_type, target_id, outcome, metadata)"
+                        " VALUES (:ws, 'system', 'run.trigger', 'flow', :flow,"
+                        " 'success', CAST(:metadata AS jsonb))"
+                    ),
+                    {
+                        "ws": workspace_id,
+                        "flow": flow_id,
+                        "metadata": json.dumps(
+                            {
+                                "run_id": run_id,
+                                "trigger": "eval",
+                                "eval_run_id": eval_run_id,
+                                "case_id": case_id,
+                            }
+                        ),
+                    },
+                )
         except IntegrityError:  # lost the retry race: replay the original
             async with self._engine.begin() as conn:
                 await self._begin(conn, workspace_id)

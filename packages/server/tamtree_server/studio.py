@@ -1107,6 +1107,9 @@ async def studio_create_conversation(
 async def studio_post_conversation_message(
     conversation_id: str, body: MessageIn, ctx: WorkspaceDep, deps: DepsDep
 ) -> MessageAccepted:
+    # The session context rides along so a message that starts a run audits
+    # `run.trigger` under the real user (the route is HANDLER_OWNED — the
+    # sweep skips it; a signal into a live run is not a trigger).
     return await post_conversation_message(
-        conversation_id, body, _studio_deps(deps, ctx.workspace_id)
+        conversation_id, body, _studio_deps(deps, ctx.workspace_id), ctx
     )

@@ -50,7 +50,8 @@ class AllowAllEntitlementGate:
 
 
 class LoggingAuditSink:
-    """Structured-log sink; the audit_log-table sink replaces this at P9.3."""
+    """Structured-log sink; the server's `PgAuditSink` (audit_log table)
+    replaces this registration at API/worker boot (P9.5, SEC-H1)."""
 
     async def record(self, entry: AuditEntry) -> None:
         logger.info(

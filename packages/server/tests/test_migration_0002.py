@@ -93,7 +93,13 @@ async def test_every_tenant_scoped_table_has_workspace_id_and_force_rls(
                 )
             ).one_or_none()
             assert column is not None, f"{table}: missing workspace_id"
-            assert column.is_nullable == "NO", f"{table}: workspace_id must be NOT NULL"
+            if table == "audit_log":
+                # 0036: instance-level events (SEC-G1 boot plugin inventory)
+                # carry a NULL workspace; a dedicated INSERT policy admits
+                # them and the tenant policy keeps them invisible to reads.
+                assert column.is_nullable == "YES"
+            else:
+                assert column.is_nullable == "NO", f"{table}: workspace_id must be NOT NULL"
 
             rls = (
                 await conn.execute(

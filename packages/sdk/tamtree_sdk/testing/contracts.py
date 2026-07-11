@@ -169,6 +169,13 @@ class CredentialProviderContract:
         await provider.put("ws_a", "cred_1", {"token": "s3cret"})
         assert await provider.get("ws_a", "cred_1") == {"token": "s3cret"}
 
+    async def test_get_accepts_run_id(self) -> None:
+        # SEC-H1 decrypt-access audit: run-scoped fetches pass `run_id`;
+        # a provider may ignore it but must accept the keyword.
+        provider = self.make_provider()
+        await provider.put("ws_a", "cred_1", {"token": "s3cret"})
+        assert await provider.get("ws_a", "cred_1", run_id="run-1") == {"token": "s3cret"}
+
     async def test_get_is_workspace_scoped(self) -> None:
         provider = self.make_provider()
         await provider.put("ws_a", "cred_1", {"token": "s3cret"})

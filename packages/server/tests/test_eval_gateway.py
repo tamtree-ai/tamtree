@@ -182,6 +182,28 @@ async def test_create_case_run_is_idempotent_and_stages_the_trigger_doc(
     assert row.trigger_type == "eval"
     assert row.idempotency_key == f"eval:{eval_run_id}:{case_ids[0]}"
     assert row.input_ref == trigger_input_key(ws, run_id)
+
+    # SEC-H1 (P9.5): the child run left exactly one `run.trigger` audit row
+    # (the replayed create above rolled its duplicate back with the INSERT).
+    async with admin_engine.begin() as conn:
+        audit_rows = (
+            (
+                await conn.execute(
+                    text(
+                        "SELECT actor_role, metadata FROM audit_log"
+                        " WHERE action = 'run.trigger' AND metadata ->> 'run_id' = :run_id"
+                    ),
+                    {"run_id": run_id},
+                )
+            )
+            .mappings()
+            .all()
+        )
+    assert len(audit_rows) == 1
+    assert audit_rows[0]["actor_role"] == "system"
+    assert audit_rows[0]["metadata"]["trigger"] == "eval"
+    assert audit_rows[0]["metadata"]["eval_run_id"] == eval_run_id
+    assert audit_rows[0]["metadata"]["case_id"] == case_ids[0]
     assert await store.get_json(row.input_ref) == {
         "main": [{"json": {"message": "refund order 42"}}]
     }

@@ -25,6 +25,7 @@ from starlette.middleware.cors import CORSMiddleware
 from tamtree_sdk import PluginRegistry
 
 from tamtree_server.agents_api import agents_router
+from tamtree_server.audit_sink import PgAuditSink, record_plugin_inventory
 from tamtree_server.audit_sweep import audit_sweep_middleware
 from tamtree_server.auth import (
     AuthDeps,
@@ -124,6 +125,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Session auth replaces the OSS default hooks (P2.2, §17.7).
     registry.register_hook("auth_provider", SessionAuthProvider())
     registry.register_hook("workspace_resolver", SessionWorkspaceResolver())
+    # The audit_log-table sink replaces the sdk logging default (P9.5,
+    # SEC-H1), then records the SEC-G1 boot plugin inventory through it.
+    audit_sink = PgAuditSink(engine)
+    registry.register_hook("audit_sink", audit_sink)
+    await record_plugin_inventory(audit_sink, registry, component="api")
     app.state.registry = registry
     app.state.settings = settings
 

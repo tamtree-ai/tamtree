@@ -17,8 +17,11 @@ from sqlalchemy import text
 from starlette.requests import Request
 from starlette.types import Receive, Scope, Send
 from tamtree_engine import PipelineWorkflow, RunInput, trigger_input_key
+from tamtree_sdk.hooks import WorkspaceContext
 from tamtree_sdk.ids import uuid7
 from temporalio.exceptions import WorkflowAlreadyStartedError
+
+from tamtree_server.audit import record_audit
 
 if TYPE_CHECKING:
     from tamtree_server.v1 import V1Deps
@@ -236,6 +239,19 @@ async def _execute_flow(
                 "version": int(flow.version),
                 "input_ref": input_ref,
             },
+        )
+        # SEC-H1 run trigger, atomic with the run row. The MCP mount does
+        # its own key auth upstream; the key context does not reach this
+        # depth, so the surface itself is the recorded principal.
+        await record_audit(
+            conn,
+            WorkspaceContext(
+                workspace_id=workspace_id, principal="system:mcp", role=None, scopes=[]
+            ),
+            action="run.trigger",
+            target_type="flow",
+            target_id=flow_id,
+            metadata={"run_id": run_id, "trigger": "api", "surface": "mcp"},
         )
 
     with contextlib.suppress(WorkflowAlreadyStartedError):

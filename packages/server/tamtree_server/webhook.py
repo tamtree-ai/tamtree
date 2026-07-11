@@ -21,9 +21,11 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from tamtree_engine import TERMINAL_STATUSES, PipelineWorkflow, RunInput, trigger_input_key
+from tamtree_sdk.hooks import WorkspaceContext
 from tamtree_sdk.ids import uuid7
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
+from tamtree_server.audit import record_audit
 from tamtree_server.events import TERMINAL_EVENTS
 from tamtree_server.studio import _tx
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps, check_budget
@@ -154,6 +156,21 @@ async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Respons
                 "version": int(flow.version),
                 "input_ref": input_ref,
             },
+        )
+        # SEC-H1 run trigger, atomic with the run row. The caller is
+        # anonymous by design — the webhook path itself is the principal.
+        await record_audit(
+            conn,
+            WorkspaceContext(
+                workspace_id=workspace_id,
+                principal=f"webhook:{path}",
+                role=None,
+                scopes=[],
+            ),
+            action="run.trigger",
+            target_type="flow",
+            target_id=flow_id,
+            metadata={"run_id": run_id, "trigger": "webhook", "path": path},
         )
     with contextlib.suppress(WorkflowAlreadyStartedError):  # idempotent retry
         await deps.temporal.start_workflow(

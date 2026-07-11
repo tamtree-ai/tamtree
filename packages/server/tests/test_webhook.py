@@ -257,6 +257,39 @@ async def test_respond_immediately_roundtrip(api: httpx.AsyncClient) -> None:
     assert "cookie" not in item["json"]["headers"]
 
 
+async def test_webhook_fire_writes_a_run_trigger_audit_row(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """SEC-H1 (P9.5): the anonymous ingress leaves one `run.trigger` row per
+    fire, attributed to the webhook path itself."""
+    path = _path()
+    await _activated_flow(api, path)
+    response = await api.post(f"/webhook/{path}", json={"order": 1})
+    assert response.status_code == 202, response.text
+    run_id = response.json()["run_id"]
+
+    async with admin_engine.connect() as conn:
+        row = (
+            (
+                await conn.execute(
+                    text(
+                        "SELECT actor_user_id, actor_role, target_id, outcome, metadata"
+                        " FROM audit_log WHERE action = 'run.trigger'"
+                        " AND metadata ->> 'run_id' = :run_id"
+                    ),
+                    {"run_id": run_id},
+                )
+            )
+            .mappings()
+            .one()
+        )
+    assert row["actor_user_id"] is None
+    assert row["outcome"] == "success"
+    assert row["metadata"]["trigger"] == "webhook"
+    assert row["metadata"]["path"] == path
+    assert row["metadata"]["principal"] == f"webhook:{path}"
+
+
 async def test_respond_when_finished_roundtrip(api: httpx.AsyncClient) -> None:
     """200 with the terminal node's output once the run finishes."""
     path = _path()

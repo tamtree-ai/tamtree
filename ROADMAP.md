@@ -233,7 +233,7 @@
 - [x] P9.4 Template packages (D12) → WS7, §17.9 *(2026-07-11 — sdk §17.9/§17.10 formats (`TemplateManifest` + `ResourceEnvelope`, typed credential-type/model-capability/plugin/tool requirement slots); export walks the flow's dependency closure (sub-/error-flows, agents, personas, skills, KB configs), rewrites ids→slugs, credential ids→type slots, model refs→capability slots, and secret-scans every serialized resource before a byte leaves — `GET /api/flows/{id}/export`, FlowsPage per-row Export, `tamtree template package`; import = fetch (file/URL/gallery) → fail-fast manifest + plugin-semver validation → security pass (skills through the WS3 scan/quarantine machinery, code nodes flagged via manifest `code` params, expected tools surfaced by name, policies forced `advisory`) → wizard mapping step binds credential/model slots → one-transaction draft install (a quarantining skill aborts the whole install fail-closed; triggers land inert); migration 0035; `/templates` gallery + import wizard; `examples/templates/` corpus (`support-crew`, `data-stamper`) is the CI-imported gallery. Full note in the session notes.)*
   - Build: `template.yaml` manifest (name/version/description + `requires`: credential-**type** slots, model-**capability** slots, plugin contracts); export = flow + dependency closure (agents, skills, personas, widgets, KB configs) via `GET /api/flows/{id}/export` + `tamtree template package`; import pipeline — fetch (upload/URL/git repo) → manifest + contract-version validation (fail fast, same behavior as §17.8) → security pass (skills → WS3 quarantine, Code nodes flagged for review, tool egress allowlists surfaced) → **mapping step** (importer binds credential + model slots to their own) → install as **drafts** → activation only through publish + gate; mandatory policies auto-attach on install (P7.2); gallery seeded from `examples/` (each example *is* a valid template package — CI imports them) + import-from-URL/file UI
   - Accept: §13 template round-trip — export → import → resource-identical; secret scan blocks secret material at export **and** import; imported skills land quarantined; triggers land disabled; unmet plugin requirement fails install with a clear error
-- [ ] P9.5 Insights dashboard (executions/failures/durations/cost/quality from rollups — *no* auto-mining, that's post-v1) + audit log on every config mutation and run trigger + OTel tracing (GenAI semconv — a run is a trace, steps are spans with model/token/cost attrs) + Prometheus metrics endpoint (§5) *(part 1 landed 2026-07-11: the config-mutation/run-trigger audit sweep for the studio surface — see session note; dashboard, OTel, Prometheus, and the hand-written SEC-H1 events remain)*
+- [ ] P9.5 Insights dashboard (executions/failures/durations/cost/quality from rollups — *no* auto-mining, that's post-v1) + audit log on every config mutation and run trigger + OTel tracing (GenAI semconv — a run is a trace, steps are spans with model/token/cost attrs) + Prometheus metrics endpoint (§5) *(part 1 landed 2026-07-11: the config-mutation/run-trigger audit sweep for the studio surface; part 2 landed 2026-07-11: the hand-written SEC-H1 events — auth login/logout/password-change, `/v1`+webhook+MCP+engine-fired run triggers, credential decrypt-access keyed by run, `PgAuditSink` + SEC-G1 boot plugin inventory, budget kill-switch rows — see session notes; the audit half of P9.5 is now **complete**; dashboard, OTel, and Prometheus remain)*
 - [ ] P9.6 Git sync: push/pull/diff of flows/agents/policies/skills as K8s-style YAML per the WS7 layout (secrets = `secretRef` names only; pull validates schema/refs/scan status before upsert) + `git` `SkillSource` (§17.8) + `tamtree` CLI (`login pull push diff run` — `template install|package` lands in P9.4, `plugin test` in P9.8)
 - [ ] P9.7 Multi-tenant readiness gate: per-workspace concurrent-run quota (Redis counter, decremented by `finalize_run`), per-key rate limits, budget kill-switch — enforcement tests for all three
 - [ ] P9.8 Plugin author kit → §20.5
@@ -263,6 +263,74 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-11 — P9.5 part 2 — hand-written SEC-H1 audit events (WS7 + SEC-H1
++ SEC-G1, §7.1).** The events the part-1 sweep can't reach, closing the
+"audit log on every config mutation and run trigger" half of P9.5 and the
+SEC-H1 minimum event set (remaining P9.5: dashboard, OTel, Prometheus).
+
+- **`PgAuditSink` (`audit_sink.py`)** — the §17.7 `AuditSink` finally backed
+  by `audit_log` (the sdk `LoggingAuditSink` had been the only registration,
+  so hook-recorded events — the engine's `budget.kill_switch` cancel most
+  visibly — went to the process log, never the table). Registered at API
+  boot and worker boot; fail-open (a worker's finalize activity and boot
+  must not die on an audit blip). The engine's existing kill-switch emit now
+  lands as rows with zero engine changes.
+- **SEC-G1 boot plugin inventory + migration 0036.** One instance-level
+  `plugin.inventory` row per boot (API and worker separately — their venvs
+  can drift) listing every loaded plugin's name, version, and manifest
+  SHA-256. Instance events carry `workspace_id NULL` (0036 drops the NOT
+  NULL and adds an `instance_events` INSERT policy); the tenant RLS policy
+  never matches NULL, so they are invisible to `GET /api/audit` by
+  construction — pinning an instance-wide fact to one tenant's trail would
+  be dishonest.
+- **Auth surface (hand-audited; the sweep now skips `/api/auth/*`):**
+  `auth.login` success + denied-for-known-account (attributed in the
+  account's landing workspace; unknown emails have no workspace — documented
+  gap, the SEC-A2 uniform-401 timing is unchanged), `auth.logout`
+  best-effort, and the previously missing SEC-H1 **password-change route**
+  — `POST /api/auth/password` verifies the current password (denied attempt
+  audited; SEC-A2 throttle applies), rehashes, bumps `token_version` so
+  every other live session dies (SEC-A3, tested), and re-mints the caller's
+  cookie. Session-required but role-exempt (any member rotates their own
+  credential).
+- **Run triggers everywhere:** `/v1` run + conversation-message-that-starts-
+  a-run (api-key principal kept in row metadata via `record_audit`'s new
+  non-user principal stash), `/v1` publish → `flow.publish` (closes the
+  carried P9.1 note), webhook fire (`webhook:{path}` principal), MCP
+  tool-run, and the engine-fired paths under the worker role's 0024 INSERT
+  grant — schedule/error fires in `create_triggered_run`/`create_error_run`
+  and eval case children in `PgEvalGateway`, each **in the same transaction
+  as the runs INSERT** (an idempotent replay rolls the row back with the
+  duplicate). The studio conversation-message route moved to
+  `HANDLER_OWNED`: the handler's run-start row is precise where the sweep's
+  per-2xx row would count signals into live runs as triggers. A
+  budget-skipped schedule/error fire (no HTTP surface, no caller-visible
+  402) writes a `budget.kill_switch` denied row.
+- **Credential decrypt-access keyed by run (SEC-H1).**
+  `CredentialProvider.get` gains `run_id: str | None` (protocol + contract
+  test + fakes updated — pre-v1 widening); `EnvelopeEncryptionProvider.get`
+  writes one `credential.access` row in the decrypt transaction, with
+  `run_id` threaded from the node execution context. Non-run accesses
+  (credential test, MCP header fetch) still leave rows, without run linkage.
+- **Tests +14** (`test_audit_events.py` 11: login/logout/password-change
+  incl. SEC-A3 revocation + sweep-skip, /v1 publish+run rows under the
+  role-split, api-key principal stash, engine-fired triggers + replay
+  writes-once, budget-skip row, PgAuditSink workspace/instance rows +
+  tenant invisibility, boot inventory, credential access; webhook fire row;
+  eval child-run row; sdk contract `get(run_id=)`). Policy-governance tests
+  filter `auth.%` (their exact-set asserts predate login rows);
+  `test_migration_0002` allowlists the 0036 nullability. OpenAPI `/v1`
+  snapshot regen (additive `PasswordChangeBody` component).
+- **v1 notes:** unknown-email login failures are unattributable
+  (`audit_log.workspace_id` names a real workspace; the throttle remains
+  the control); 429-throttled attempts aren't audited; the MCP run
+  principal is the surface (`system:mcp`) — the key context doesn't reach
+  the run-insert depth; `credential.access` volume grows with credentialed
+  node steps (audit_log stays unpartitioned per 0024's note — partitioning
+  is a later isolated migration); API-tier 402 budget rejections are
+  caller-visible and deliberately not audited; the webhook ingress process
+  shares the API lifespan, so its inventory row says `component: api`.
 
 **2026-07-11 — P9.5 part 1 — config-mutation audit sweep (WS7 + SEC-H1,
 §7.1).** The "audit log on every config mutation and run trigger" half of

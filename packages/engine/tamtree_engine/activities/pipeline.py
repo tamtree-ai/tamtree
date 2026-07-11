@@ -1041,7 +1041,10 @@ class _NodeExecutionContext:
             raise KeyError(f"no credential bound for type {type_!r}")
         if self._credential_provider is None:
             raise RuntimeError("credential provider is not configured on this worker")
-        return await self._credential_provider.get(self.workspace_id, credential_id)
+        # run_id keys the SEC-H1 decrypt-access audit row to this run.
+        return await self._credential_provider.get(
+            self.workspace_id, credential_id, run_id=self.run_id
+        )
 
     def http(self) -> httpx.AsyncClient:
         if self._http is None:

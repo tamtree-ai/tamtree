@@ -77,6 +77,11 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     configure_qdrant(url=settings.qdrant_url, api_key=settings.qdrant_api_key)
     registry = PluginRegistry()
     registry.discover()
+    # Hook-recorded audit entries (budget.kill_switch, …) land in audit_log
+    # instead of the sdk logging default (P9.5, SEC-H1).
+    from tamtree_server.audit_sink import PgAuditSink
+
+    registry.register_hook("audit_sink", PgAuditSink(db_engine))
     for queue in queues:
         if queue not in ALL_TASK_QUEUES:
             raise SystemExit(f"unknown task queue {queue!r}; expected one of {ALL_TASK_QUEUES}")
@@ -162,7 +167,18 @@ def _run_worker(queues: list[str], namespace: str | None) -> None:
 
     from tamtree_engine.temporal import run_worker
 
-    asyncio.run(run_worker(build_runtime_context(queues, namespace)))
+    from tamtree_server.audit_sink import record_plugin_inventory
+
+    async def _main() -> None:
+        context = build_runtime_context(queues, namespace)
+        # SEC-G1: the worker records its own boot inventory — its venv (and
+        # therefore its plugin set) can drift from the API image's.
+        await record_plugin_inventory(
+            context.registry.audit_sink(), context.registry, component="worker"
+        )
+        await run_worker(context)
+
+    asyncio.run(_main())
 
 
 def _run_flow_file(path: str) -> int:

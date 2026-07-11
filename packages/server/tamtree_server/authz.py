@@ -62,6 +62,9 @@ STUDIO_AUTHZ_EXEMPT: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/auth/login"),
         ("POST", "/api/auth/logout"),
         ("GET", "/api/auth/me"),
+        # Password change needs a session but no minimum role (any member may
+        # rotate their own credential); it hand-audits per SEC-H1 (P9.5).
+        ("POST", "/api/auth/password"),
     }
 )
 

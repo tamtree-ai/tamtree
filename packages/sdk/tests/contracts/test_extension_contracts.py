@@ -121,7 +121,9 @@ class DummyCredentialProvider:
     def __init__(self) -> None:
         self._rows: dict[tuple[str, str], dict[str, str]] = {}
 
-    async def get(self, workspace_id: str, credential_id: str) -> dict[str, str]:
+    async def get(
+        self, workspace_id: str, credential_id: str, *, run_id: str | None = None
+    ) -> dict[str, str]:
         return dict(self._rows[(workspace_id, credential_id)])
 
     async def put(self, workspace_id: str, credential_id: str, data: dict[str, str]) -> None:

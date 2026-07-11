@@ -46,6 +46,7 @@ from tamtree_server.endusers_api import endusers_router
 from tamtree_server.evals_api import evals_router
 from tamtree_server.feedback_api import feedback_router, feedback_v1_router
 from tamtree_server.guardrails_api import guardrails_router
+from tamtree_server.insights_api import insights_router
 from tamtree_server.keys_api import keys_router
 from tamtree_server.knowledge_api import knowledge_router
 from tamtree_server.memories_api import memories_router
@@ -236,6 +237,7 @@ def create_app(
         templates_router,  # template package export/import + gallery (P9.4)
         routing_rules_router,  # model routing rules (P6.6)
         guardrails_router,  # guardrail rule overrides + judge profile (P7.1)
+        insights_router,  # spend/quality/activity dashboard rollup (P9.5)
         evals_router,  # eval suites + cases CRUD (P7.3)
         feedback_router,  # feedback list surface (P7.6)
         change_proposals_router,  # trace-to-fix instruction edits (P7.7)

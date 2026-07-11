@@ -166,6 +166,8 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("PUT", "/api/guardrails/judge-profile"): _ADMIN,
     ("DELETE", "/api/guardrails/{detector}"): _ADMIN,
     ("PUT", "/api/guardrails/{detector}"): _ADMIN,
+    # -- insights (P9.5) — read-only spend/quality/activity rollup -----------
+    ("GET", "/api/insights/summary"): _VIEWER,
     # -- API keys (P9.3, SEC-A5) — key material is workspace administration ---
     ("GET", "/api/keys"): _ADMIN,
     ("POST", "/api/keys"): _ADMIN,

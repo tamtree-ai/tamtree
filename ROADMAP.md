@@ -233,7 +233,7 @@
 - [x] P9.4 Template packages (D12) → WS7, §17.9 *(2026-07-11 — sdk §17.9/§17.10 formats (`TemplateManifest` + `ResourceEnvelope`, typed credential-type/model-capability/plugin/tool requirement slots); export walks the flow's dependency closure (sub-/error-flows, agents, personas, skills, KB configs), rewrites ids→slugs, credential ids→type slots, model refs→capability slots, and secret-scans every serialized resource before a byte leaves — `GET /api/flows/{id}/export`, FlowsPage per-row Export, `tamtree template package`; import = fetch (file/URL/gallery) → fail-fast manifest + plugin-semver validation → security pass (skills through the WS3 scan/quarantine machinery, code nodes flagged via manifest `code` params, expected tools surfaced by name, policies forced `advisory`) → wizard mapping step binds credential/model slots → one-transaction draft install (a quarantining skill aborts the whole install fail-closed; triggers land inert); migration 0035; `/templates` gallery + import wizard; `examples/templates/` corpus (`support-crew`, `data-stamper`) is the CI-imported gallery. Full note in the session notes.)*
   - Build: `template.yaml` manifest (name/version/description + `requires`: credential-**type** slots, model-**capability** slots, plugin contracts); export = flow + dependency closure (agents, skills, personas, widgets, KB configs) via `GET /api/flows/{id}/export` + `tamtree template package`; import pipeline — fetch (upload/URL/git repo) → manifest + contract-version validation (fail fast, same behavior as §17.8) → security pass (skills → WS3 quarantine, Code nodes flagged for review, tool egress allowlists surfaced) → **mapping step** (importer binds credential + model slots to their own) → install as **drafts** → activation only through publish + gate; mandatory policies auto-attach on install (P7.2); gallery seeded from `examples/` (each example *is* a valid template package — CI imports them) + import-from-URL/file UI
   - Accept: §13 template round-trip — export → import → resource-identical; secret scan blocks secret material at export **and** import; imported skills land quarantined; triggers land disabled; unmet plugin requirement fails install with a clear error
-- [ ] P9.5 Insights dashboard (executions/failures/durations/cost/quality from rollups — *no* auto-mining, that's post-v1) + audit log on every config mutation and run trigger + OTel tracing (GenAI semconv — a run is a trace, steps are spans with model/token/cost attrs) + Prometheus metrics endpoint (§5) *(part 1 landed 2026-07-11: the config-mutation/run-trigger audit sweep for the studio surface; part 2 landed 2026-07-11: the hand-written SEC-H1 events — auth login/logout/password-change, `/v1`+webhook+MCP+engine-fired run triggers, credential decrypt-access keyed by run, `PgAuditSink` + SEC-G1 boot plugin inventory, budget kill-switch rows — see session notes; the audit half of P9.5 is now **complete**; dashboard, OTel, and Prometheus remain)*
+- [ ] P9.5 Insights dashboard (executions/failures/durations/cost/quality from rollups — *no* auto-mining, that's post-v1) + audit log on every config mutation and run trigger + OTel tracing (GenAI semconv — a run is a trace, steps are spans with model/token/cost attrs) + Prometheus metrics endpoint (§5) *(part 1 landed 2026-07-11: the config-mutation/run-trigger audit sweep for the studio surface; part 2 landed 2026-07-11: the hand-written SEC-H1 events — auth login/logout/password-change, `/v1`+webhook+MCP+engine-fired run triggers, credential decrypt-access keyed by run, `PgAuditSink` + SEC-G1 boot plugin inventory, budget kill-switch rows — see session notes; the audit half of P9.5 is now **complete**; part 3 landed 2026-07-12: the insights dashboard — `GET /api/insights/summary` rollup + `DashboardPage` (4 stat tiles, two dependency-free inline-SVG charts, most-active workflows, quality-drift list, 7/30/90-day range) — see session note; **OTel and Prometheus remain**)*
 - [ ] P9.6 Git sync: push/pull/diff of flows/agents/policies/skills as K8s-style YAML per the WS7 layout (secrets = `secretRef` names only; pull validates schema/refs/scan status before upsert) + `git` `SkillSource` (§17.8) + `tamtree` CLI (`login pull push diff run` — `template install|package` lands in P9.4, `plugin test` in P9.8)
 - [ ] P9.7 Multi-tenant readiness gate: per-workspace concurrent-run quota (Redis counter, decremented by `finalize_run`), per-key rate limits, budget kill-switch — enforcement tests for all three
 - [ ] P9.8 Plugin author kit → §20.5
@@ -263,6 +263,37 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-12 — P9.5 part 3 — insights dashboard (WS5/WS7, §5 spend/quality/
+activity).** The remaining presentational half of P9.5's dashboard piece,
+resumed from the parked `wip/p9.5-dashboard` backend slice and landed as one
+self-contained deliverable. **Backend (reviewed, unchanged from the WIP):**
+`insights_api.py` `GET /api/insights/summary?days=` (clamp 1..90, default 30)
+reads `runs`/`usage_ledger`/`quality_rollups`/`flows` under the session RLS
+context in one transaction — `totals` (runs/succeeded/failed/cancelled/
+active_flows/cost/tokens), `daily[]` (date/runs/failed/cost/avg_duration_ms),
+`top_flows[]` (top 10 by runs), `quality[]` (rollups incl. `drift_alert`, cap
+50); authz matrix `("GET","/api/insights/summary"): viewer`; eval/test runs
+count as activity (v1 scope choice, documented in the module). **Frontend
+(built this session):** `DashboardPage` on the `demo/v2.0/dashboard.html`
+design — four stat tiles (Runs, Failure rate, Spend, Answer quality weighted
+by `sample_count`), two dependency-free inline-SVG charts (`InsightsBarChart`
+— stacked succeeded/failed runs + spend per day, one value axis, rounded
+data-ends, recessive gridlines, per-day `<title>` tooltips), a most-active
+workflows table linking to the per-flow runs view, a quality-drift list with
+a plain-language empty state, and a 7/30/90-day range picker (default 30);
+`lib/insights.ts` typed client. **Verified end-to-end in the running dev
+stack** (committed `e2e/p95-dashboard.spec.ts`; dev workspace seeded with
+runs/usage/rollups) — tiles, both charts, the table and a live drift alert
+render correctly in light **and** dark mode; screenshots checked. Tests +4
+FE (`DashboardPage.test.tsx`: default 30-day fetch, populated tiles/charts/
+table with failure highlighting, drift alert vs steady, empty states) →
+**229 vitest**; the shared `/v1` OpenAPI snapshot regenerated additively (the
+five insights response schemas flow into the app-wide `components.schemas`);
+`App.test.tsx` shell stub made path-aware for the new home fetch. Gates: ruff
+/ format (334) / mypy (**331**) / lint-imports (5/0) / **1085 pytest, 3
+skipped**; FE typecheck / eslint / **229 vitest** / build. **P9.5 remaining:
+OTel (GenAI semconv) + Prometheus `/metrics`.**
 
 **2026-07-11 — P9.5 part 2 — hand-written SEC-H1 audit events (WS7 + SEC-H1
 + SEC-G1, §7.1).** The events the part-1 sweep can't reach, closing the

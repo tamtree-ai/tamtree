@@ -1164,6 +1164,46 @@
         "title": "CredentialUpdate",
         "type": "object"
       },
+      "DailyPoint": {
+        "properties": {
+          "avg_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Duration Ms"
+          },
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "runs",
+          "failed",
+          "cost_usd",
+          "avg_duration_ms"
+        ],
+        "title": "DailyPoint",
+        "type": "object"
+      },
       "DocumentCreate": {
         "properties": {
           "content_base64": {
@@ -2901,6 +2941,47 @@
           "policies"
         ],
         "title": "ImportResponse",
+        "type": "object"
+      },
+      "InsightsSummary": {
+        "properties": {
+          "daily": {
+            "items": {
+              "$ref": "#/components/schemas/DailyPoint"
+            },
+            "title": "Daily",
+            "type": "array"
+          },
+          "quality": {
+            "items": {
+              "$ref": "#/components/schemas/QualityRow"
+            },
+            "title": "Quality",
+            "type": "array"
+          },
+          "range_days": {
+            "title": "Range Days",
+            "type": "integer"
+          },
+          "top_flows": {
+            "items": {
+              "$ref": "#/components/schemas/TopFlow"
+            },
+            "title": "Top Flows",
+            "type": "array"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/Totals"
+          }
+        },
+        "required": [
+          "range_days",
+          "totals",
+          "daily",
+          "top_flows",
+          "quality"
+        ],
+        "title": "InsightsSummary",
         "type": "object"
       },
       "InspectRequest": {
@@ -5285,6 +5366,49 @@
         "title": "PublishStatusOut",
         "type": "object"
       },
+      "QualityRow": {
+        "properties": {
+          "avg_score": {
+            "title": "Avg Score",
+            "type": "number"
+          },
+          "day": {
+            "title": "Day",
+            "type": "string"
+          },
+          "drift_alert": {
+            "title": "Drift Alert",
+            "type": "boolean"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "flow_version": {
+            "title": "Flow Version",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sample_count": {
+            "title": "Sample Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "flow_id",
+          "name",
+          "flow_version",
+          "day",
+          "avg_score",
+          "sample_count",
+          "drift_alert"
+        ],
+        "title": "QualityRow",
+        "type": "object"
+      },
       "RegisterBody": {
         "properties": {
           "email": {
@@ -6504,6 +6628,99 @@
           "duration_ms"
         ],
         "title": "ToolTestResult",
+        "type": "object"
+      },
+      "TopFlow": {
+        "properties": {
+          "avg_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Duration Ms"
+          },
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "flow_id",
+          "name",
+          "runs",
+          "failed",
+          "cost_usd",
+          "avg_duration_ms"
+        ],
+        "title": "TopFlow",
+        "type": "object"
+      },
+      "Totals": {
+        "properties": {
+          "active_flows": {
+            "title": "Active Flows",
+            "type": "integer"
+          },
+          "cancelled": {
+            "title": "Cancelled",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "tokens_in": {
+            "title": "Tokens In",
+            "type": "integer"
+          },
+          "tokens_out": {
+            "title": "Tokens Out",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "runs",
+          "succeeded",
+          "failed",
+          "cancelled",
+          "active_flows",
+          "cost_usd",
+          "tokens_in",
+          "tokens_out"
+        ],
+        "title": "Totals",
         "type": "object"
       },
       "UsageSummaryOut": {

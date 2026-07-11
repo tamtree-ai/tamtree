@@ -43,22 +43,40 @@ describe('App', () => {
   });
 
   it('shows the studio shell with the WS5 nav when signed in', async () => {
+    const emptySummary = {
+      range_days: 30,
+      totals: {
+        runs: 0,
+        succeeded: 0,
+        failed: 0,
+        cancelled: 0,
+        active_flows: 0,
+        cost_usd: 0,
+        tokens_in: 0,
+        tokens_out: 0,
+      },
+      daily: [],
+      top_flows: [],
+      quality: [],
+    };
     vi.stubGlobal(
       'fetch',
-      vi.fn(
-        async () =>
-          new Response(
-            JSON.stringify({
+      vi.fn(async (input: RequestInfo | URL) => {
+        const body = String(input).includes('/api/insights/summary')
+          ? emptySummary
+          : {
               id: 'u1',
               email: 'ada@example.com',
               name: 'Ada',
               workspace_id: 'ws1',
               workspace_name: "Ada's workspace",
               role: 'owner',
-            }),
-            { status: 200, headers: { 'Content-Type': 'application/json' } },
-          ),
-      ),
+            };
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
     );
     renderAt('/dashboard');
     for (const label of [

@@ -28,7 +28,7 @@ running stack). Write a spec there and run it directly:
 cd e2e && npx playwright test <spec>.ts     # SHOT_DIR=... for screenshots
 ```
 
-Committed specs (`journey.spec.ts`, `p93-admin.spec.ts`) are re-runnable examples —
+Committed specs (`journey.spec.ts`, `p93-admin.spec.ts`, `p94-templates.spec.ts`) are re-runnable examples —
 unique per-run emails/names (`Date.now()` stamp) keep them idempotent against the
 persistent dev DB.
 

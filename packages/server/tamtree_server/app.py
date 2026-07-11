@@ -17,7 +17,7 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
-from fastapi import FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -33,6 +33,7 @@ from tamtree_server.auth import (
     resolve_jwt_secret,
     studio_router,
 )
+from tamtree_server.authz import enforce_studio_authz
 from tamtree_server.budgets_api import budgets_router
 from tamtree_server.change_proposals_api import change_proposals_router
 from tamtree_server.credentials import configure as configure_credentials
@@ -199,33 +200,41 @@ def create_app(
 
     app.include_router(v1_router)
     app.include_router(auth_router)
-    app.include_router(studio_router)
-    app.include_router(studio_flows_router)
-    if models_router is not None:
-        app.include_router(models_router)  # model profiles + price book (P4.1)
-    app.include_router(personas_router)  # personas CRUD (P4.7)
-    app.include_router(policies_router)  # policies CRUD (P4.7)
-    app.include_router(budgets_router)  # budgets + usage summary (P4.9)
-    app.include_router(credentials_router)  # credentials store (P5.2)
-    app.include_router(oauth_router)  # OAuth2 authorize/callback (P5.3)
-    if skills_router is not None:
-        app.include_router(skills_router)  # skills CRUD (P4.8)
-    if tools_router is not None:
-        app.include_router(tools_router)  # tools + MCP servers (P5.5)
-    app.include_router(plugins_router)  # community node plugins (P5.7)
-    app.include_router(knowledge_router)  # knowledge bases CRUD (P6.1)
-    app.include_router(endusers_router)  # end-user identity + merge (P6.4)
-    app.include_router(memories_router)  # long-term memory inspect/edit/delete (P6.5)
-    app.include_router(privacy_router)  # GDPR subject erase (P6.8)
-    app.include_router(routing_rules_router)  # model routing rules (P6.6)
-    app.include_router(guardrails_router)  # guardrail rule overrides + judge profile (P7.1)
-    app.include_router(evals_router)  # eval suites + cases CRUD (P7.3)
     app.include_router(feedback_v1_router)  # run feedback + eval-case auto-seed (P7.6)
-    app.include_router(feedback_router)  # feedback list surface (P7.6)
-    app.include_router(change_proposals_router)  # trace-to-fix instruction edits (P7.7)
-    app.include_router(vector_stores_router)  # vector store inventory (P6.3)
-    app.include_router(agents_router)  # agents CRUD (P-AGENTS)
     app.include_router(webhook_router)  # public trigger ingress (P3.2)
+
+    # Every studio router mounts behind the P9.3 role x endpoint authz matrix
+    # (`authz.py`) — a session below the route's minimum role gets a 403, and
+    # an /api route missing from the matrix is denied outright (default deny).
+    studio_routers = [
+        studio_router,
+        studio_flows_router,
+        personas_router,  # personas CRUD (P4.7)
+        policies_router,  # policies CRUD (P4.7)
+        budgets_router,  # budgets + usage summary (P4.9)
+        credentials_router,  # credentials store (P5.2)
+        oauth_router,  # OAuth2 authorize/callback (P5.3)
+        plugins_router,  # community node plugins (P5.7)
+        knowledge_router,  # knowledge bases CRUD (P6.1)
+        endusers_router,  # end-user identity + merge (P6.4)
+        memories_router,  # long-term memory inspect/edit/delete (P6.5)
+        privacy_router,  # GDPR subject erase (P6.8)
+        routing_rules_router,  # model routing rules (P6.6)
+        guardrails_router,  # guardrail rule overrides + judge profile (P7.1)
+        evals_router,  # eval suites + cases CRUD (P7.3)
+        feedback_router,  # feedback list surface (P7.6)
+        change_proposals_router,  # trace-to-fix instruction edits (P7.7)
+        vector_stores_router,  # vector store inventory (P6.3)
+        agents_router,  # agents CRUD (P-AGENTS)
+    ]
+    if models_router is not None:
+        studio_routers.append(models_router)  # model profiles + price book (P4.1)
+    if skills_router is not None:
+        studio_routers.append(skills_router)  # skills CRUD (P4.8)
+    if tools_router is not None:
+        studio_routers.append(tools_router)  # tools + MCP servers (P5.5)
+    for router in studio_routers:
+        app.include_router(router, dependencies=[Depends(enforce_studio_authz)])
 
     @app.middleware("http")
     async def csrf_guard(

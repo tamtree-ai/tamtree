@@ -1,0 +1,258 @@
+"""P9.3 studio RBAC — the role x endpoint authorization matrix (§7.1, WS7).
+
+One central, reviewable matrix maps every `/api` route to the **minimum**
+membership role that may call it (`viewer < editor < admin < owner`). The
+default assignment (confirmed product decision, 2026-07-11):
+
+- **viewer** — read-only: every GET (content, run traces, config listings;
+  credential listings are already redacted).
+- **editor** — builds and ships content: flows/agents/skills/personas/KBs/
+  evals/proposals CRUD, test-run, publish/activate (the P7.5 promotion gate
+  is the safety net), credentials + OAuth, crew conversations.
+- **admin** — workspace configuration and administration: models, routing,
+  guardrails, budgets, plugins, MCP servers (SEC-F4), eval judge/online
+  config, GDPR erase, members/API keys/audit/workspace settings.
+- **owner** — destructive workspace ops and admin management; enforced
+  in-handler where the distinction is per-target (e.g. only an owner may
+  grant or revoke `admin`/`owner`), so those routes carry `admin` here.
+
+Enforcement is a single dependency (`enforce_studio_authz`) attached to every
+studio router at `create_app` assembly; it resolves the session, looks the
+matched route up in the matrix, and 403s below-minimum roles. **Default
+deny:** a route with no matrix entry is refused outright, and the generated
+matrix test asserts the matrix and the mounted `/api` surface stay in exact
+bijection — adding a route without classifying it fails CI, not review.
+
+Handler-level rules layer on top and stay put: the P7.2 mandatory-policy
+gate (owner/admin + audit) is stricter than this matrix's `editor` minimum
+for `/api/policies` mutations.
+"""
+
+from typing import Annotated
+
+from fastapi import Depends, Request
+from fastapi.routing import APIRoute
+from tamtree_sdk.hooks import WorkspaceContext
+
+from tamtree_server.auth import require_workspace
+from tamtree_server.v1 import ApiError
+
+__all__ = [
+    "ROLE_ORDER",
+    "STUDIO_AUTHZ_EXEMPT",
+    "STUDIO_AUTHZ_MATRIX",
+    "enforce_studio_authz",
+    "require_role",
+    "role_at_least",
+]
+
+ROLE_ORDER: dict[str, int] = {"viewer": 0, "editor": 1, "admin": 2, "owner": 3}
+
+_VIEWER = "viewer"
+_EDITOR = "editor"
+_ADMIN = "admin"
+
+# Routes deliberately outside the matrix — each has its own auth story:
+# health is public and the auth surface manages the session itself (`/me`
+# needs a session but no minimum role).
+STUDIO_AUTHZ_EXEMPT: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/health"),
+        ("POST", "/api/auth/register"),
+        ("POST", "/api/auth/login"),
+        ("POST", "/api/auth/logout"),
+        ("GET", "/api/auth/me"),
+    }
+)
+
+# (METHOD, path_format) -> minimum role. Keep entries grouped by resource and
+# alphabetical within the group, mirroring the route inventory.
+STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
+    # -- agents (P-AGENTS) ----------------------------------------------------
+    ("GET", "/api/agents"): _VIEWER,
+    ("POST", "/api/agents"): _EDITOR,
+    ("DELETE", "/api/agents/{agent_id}"): _EDITOR,
+    ("GET", "/api/agents/{agent_id}"): _VIEWER,
+    ("PATCH", "/api/agents/{agent_id}"): _EDITOR,
+    # -- budgets + usage (P4.9) — spend is readable, limits are admin config --
+    ("DELETE", "/api/budgets"): _ADMIN,
+    ("GET", "/api/budgets"): _VIEWER,
+    ("PUT", "/api/budgets"): _ADMIN,
+    ("GET", "/api/usage/summary"): _VIEWER,
+    # -- change proposals (P7.7) ----------------------------------------------
+    ("GET", "/api/change-proposals"): _VIEWER,
+    ("POST", "/api/change-proposals"): _EDITOR,
+    ("GET", "/api/change-proposals/{proposal_id}"): _VIEWER,
+    ("POST", "/api/change-proposals/{proposal_id}/apply"): _EDITOR,
+    ("POST", "/api/change-proposals/{proposal_id}/dismiss"): _EDITOR,
+    # -- studio conversations (P4.6 crew chat) --------------------------------
+    ("POST", "/api/conversations"): _EDITOR,
+    ("POST", "/api/conversations/{conversation_id}/message"): _EDITOR,
+    # -- credentials (P5.2/P5.3) — listings are redacted (SEC-B3) -------------
+    ("GET", "/api/credentials"): _VIEWER,
+    ("POST", "/api/credentials"): _EDITOR,
+    ("GET", "/api/credentials/types"): _VIEWER,
+    ("DELETE", "/api/credentials/{credential_id}"): _EDITOR,
+    ("PUT", "/api/credentials/{credential_id}"): _EDITOR,
+    ("GET", "/api/credentials/{credential_id}/authorize"): _EDITOR,
+    ("POST", "/api/credentials/{credential_id}/test"): _EDITOR,
+    # The OAuth callback is a browser redirect riding the same session cookie
+    # (the handler additionally validates the signed CSRF `state`, P5.3).
+    ("GET", "/api/oauth/callback/{credential_id}"): _EDITOR,
+    # -- end users (P6.4) -----------------------------------------------------
+    ("GET", "/api/end-users"): _VIEWER,
+    ("POST", "/api/end-users"): _EDITOR,
+    ("GET", "/api/end-users/{end_user_id}"): _VIEWER,
+    ("POST", "/api/end-users/{end_user_id}/merge"): _EDITOR,
+    # -- eval suites (P7.3-P7.6) — judge/online config is workspace config ----
+    ("GET", "/api/eval-suites"): _VIEWER,
+    ("POST", "/api/eval-suites"): _EDITOR,
+    ("GET", "/api/eval-suites/judge-profile"): _VIEWER,
+    ("PUT", "/api/eval-suites/judge-profile"): _ADMIN,
+    ("GET", "/api/eval-suites/online-config"): _VIEWER,
+    ("PUT", "/api/eval-suites/online-config"): _ADMIN,
+    ("DELETE", "/api/eval-suites/{suite_id}"): _EDITOR,
+    ("GET", "/api/eval-suites/{suite_id}"): _VIEWER,
+    ("PATCH", "/api/eval-suites/{suite_id}"): _EDITOR,
+    ("GET", "/api/eval-suites/{suite_id}/cases"): _VIEWER,
+    ("POST", "/api/eval-suites/{suite_id}/cases"): _EDITOR,
+    ("POST", "/api/eval-suites/{suite_id}/cases/from-run/{run_id}"): _EDITOR,
+    ("DELETE", "/api/eval-suites/{suite_id}/cases/{case_id}"): _EDITOR,
+    ("PATCH", "/api/eval-suites/{suite_id}/cases/{case_id}"): _EDITOR,
+    ("POST", "/api/eval-suites/{suite_id}/run"): _EDITOR,
+    ("GET", "/api/eval-suites/{suite_id}/runs"): _VIEWER,
+    ("GET", "/api/eval-suites/{suite_id}/runs/{eval_run_id}"): _VIEWER,
+    # -- feedback (P7.6) ------------------------------------------------------
+    ("GET", "/api/feedback"): _VIEWER,
+    # -- flows (P2.6/P7.5/P9.1) -----------------------------------------------
+    ("GET", "/api/flows"): _VIEWER,
+    ("POST", "/api/flows"): _EDITOR,
+    ("DELETE", "/api/flows/{flow_id}"): _EDITOR,
+    ("GET", "/api/flows/{flow_id}"): _VIEWER,
+    ("PUT", "/api/flows/{flow_id}"): _EDITOR,
+    ("POST", "/api/flows/{flow_id}/activate"): _EDITOR,
+    ("POST", "/api/flows/{flow_id}/deactivate"): _EDITOR,
+    ("GET", "/api/flows/{flow_id}/gates"): _VIEWER,
+    ("DELETE", "/api/flows/{flow_id}/gates/{suite_id}"): _EDITOR,
+    ("PUT", "/api/flows/{flow_id}/gates/{suite_id}"): _EDITOR,
+    ("POST", "/api/flows/{flow_id}/publish"): _EDITOR,
+    ("GET", "/api/flows/{flow_id}/publish-status"): _VIEWER,
+    ("POST", "/api/flows/{flow_id}/test-run"): _EDITOR,
+    ("GET", "/api/flows/{flow_id}/versions"): _VIEWER,
+    ("GET", "/api/flows/{flow_id}/versions/{version}"): _VIEWER,
+    ("POST", "/api/flows/{flow_id}/versions/{version}/rollback"): _EDITOR,
+    # -- guardrails (P7.1) — runtime safety config is admin -------------------
+    ("GET", "/api/guardrails"): _VIEWER,
+    ("GET", "/api/guardrails/judge-profile"): _VIEWER,
+    ("PUT", "/api/guardrails/judge-profile"): _ADMIN,
+    ("DELETE", "/api/guardrails/{detector}"): _ADMIN,
+    ("PUT", "/api/guardrails/{detector}"): _ADMIN,
+    # -- knowledge bases (P6.1/P6.7) -------------------------------------------
+    ("GET", "/api/knowledge-bases"): _VIEWER,
+    ("POST", "/api/knowledge-bases"): _EDITOR,
+    ("DELETE", "/api/knowledge-bases/{kb_id}"): _EDITOR,
+    ("GET", "/api/knowledge-bases/{kb_id}"): _VIEWER,
+    ("PATCH", "/api/knowledge-bases/{kb_id}"): _EDITOR,
+    ("GET", "/api/knowledge-bases/{kb_id}/documents"): _VIEWER,
+    ("POST", "/api/knowledge-bases/{kb_id}/documents"): _EDITOR,
+    ("DELETE", "/api/knowledge-bases/{kb_id}/documents/{document_id}"): _EDITOR,
+    ("POST", "/api/knowledge-bases/{kb_id}/documents/{document_id}/reingest"): _EDITOR,
+    ("POST", "/api/knowledge-bases/{kb_id}/reindex"): _EDITOR,
+    # -- MCP servers (P5.5) — supply-chain controls are admin (SEC-F4) --------
+    ("GET", "/api/mcp-servers"): _VIEWER,
+    ("POST", "/api/mcp-servers"): _ADMIN,
+    ("DELETE", "/api/mcp-servers/{server_id}"): _ADMIN,
+    ("POST", "/api/mcp-servers/{server_id}/approve"): _ADMIN,
+    ("POST", "/api/mcp-servers/{server_id}/sync"): _ADMIN,
+    # -- memories (P6.5) ------------------------------------------------------
+    ("GET", "/api/memories"): _VIEWER,
+    ("DELETE", "/api/memories/{memory_id}"): _EDITOR,
+    ("GET", "/api/memories/{memory_id}"): _VIEWER,
+    ("PATCH", "/api/memories/{memory_id}"): _EDITOR,
+    # -- model profiles + pricing (P4.1) — workspace config --------------------
+    ("GET", "/api/models"): _VIEWER,
+    ("POST", "/api/models"): _ADMIN,
+    ("GET", "/api/models/pricing"): _VIEWER,
+    ("PUT", "/api/models/pricing/{pricing_id}"): _ADMIN,
+    ("DELETE", "/api/models/{profile_id}"): _ADMIN,
+    ("PUT", "/api/models/{profile_id}"): _ADMIN,
+    ("POST", "/api/models/{profile_id}/test"): _ADMIN,
+    # -- node manifests (P2.2) ------------------------------------------------
+    ("GET", "/api/node-types"): _VIEWER,
+    # -- personas (P4.7) ------------------------------------------------------
+    ("GET", "/api/personas"): _VIEWER,
+    ("POST", "/api/personas"): _EDITOR,
+    ("DELETE", "/api/personas/{persona_id}"): _EDITOR,
+    ("PATCH", "/api/personas/{persona_id}"): _EDITOR,
+    # -- plugins (P5.7) — enable/disable is workspace config ------------------
+    ("GET", "/api/plugins"): _VIEWER,
+    ("PATCH", "/api/plugins/{plugin_name}"): _ADMIN,
+    # -- policies (P4.7/P7.2) — the mandatory-policy gate stays in-handler ----
+    ("GET", "/api/policies"): _VIEWER,
+    ("POST", "/api/policies"): _EDITOR,
+    ("DELETE", "/api/policies/{policy_id}"): _EDITOR,
+    ("PATCH", "/api/policies/{policy_id}"): _EDITOR,
+    # -- privacy (P6.8 GDPR erase) ---------------------------------------------
+    ("POST", "/api/privacy/erase/{end_user_id}"): _ADMIN,
+    # -- routing rules (P6.6) — workspace config -------------------------------
+    ("GET", "/api/routing-rules"): _VIEWER,
+    ("DELETE", "/api/routing-rules/{tier}"): _ADMIN,
+    ("PUT", "/api/routing-rules/{tier}"): _ADMIN,
+    # -- runs (P2.7) ------------------------------------------------------------
+    ("GET", "/api/runs"): _VIEWER,
+    ("GET", "/api/runs/{run_id}"): _VIEWER,
+    ("GET", "/api/runs/{run_id}/nodes/{node_id}/output"): _VIEWER,
+    ("GET", "/api/runs/{run_id}/steps"): _VIEWER,
+    ("GET", "/api/runs/{run_id}/stream"): _VIEWER,
+    # -- skills (P4.8) ----------------------------------------------------------
+    ("GET", "/api/skills"): _VIEWER,
+    ("POST", "/api/skills"): _EDITOR,
+    ("DELETE", "/api/skills/{skill_id}"): _EDITOR,
+    ("PATCH", "/api/skills/{skill_id}"): _EDITOR,
+    # -- tools (P5.5) — `side_effecting`/egress flips are admin (SEC-F4) -------
+    ("GET", "/api/tools"): _VIEWER,
+    ("PATCH", "/api/tools/{tool_id}"): _ADMIN,
+    ("POST", "/api/tools/{tool_id}/test"): _EDITOR,
+    # -- vector stores (P6.3) ----------------------------------------------------
+    ("GET", "/api/vector-stores"): _VIEWER,
+}
+
+
+def role_at_least(role: str | None, minimum: str) -> bool:
+    """True when `role` meets `minimum` on the viewer<editor<admin<owner ladder.
+    Unknown or missing roles never pass (default deny)."""
+    if role is None:
+        return False
+    level = ROLE_ORDER.get(role)
+    required = ROLE_ORDER.get(minimum)
+    return level is not None and required is not None and level >= required
+
+
+def require_role(ctx: WorkspaceContext, minimum: str) -> None:
+    """In-handler gate for rules finer than the route matrix (e.g. owner-only
+    member-role grants). Raises the §11.1 403 envelope below `minimum`."""
+    if not role_at_least(ctx.role, minimum):
+        raise ApiError(403, "forbidden", f"This action requires the {minimum} role")
+
+
+async def enforce_studio_authz(
+    request: Request,
+    ctx: Annotated[WorkspaceContext, Depends(require_workspace)],
+) -> WorkspaceContext:
+    """The matrix gate, attached to every studio router in `create_app`.
+
+    Looks the matched route up in `STUDIO_AUTHZ_MATRIX` and 403s a session
+    role below the route's minimum. A mounted `/api` route missing from the
+    matrix is denied outright (default deny) — the matrix test keeps that
+    unreachable in a green build.
+    """
+    route = request.scope.get("route")
+    if not isinstance(route, APIRoute):  # pragma: no cover - routing always sets it
+        raise ApiError(403, "forbidden", "Unresolvable route")
+    key = (request.method, route.path_format)
+    minimum = STUDIO_AUTHZ_MATRIX.get(key)
+    if minimum is None:
+        raise ApiError(403, "forbidden", "This route is not registered in the authorization matrix")
+    if not role_at_least(ctx.role, minimum):
+        raise ApiError(403, "forbidden", f"This action requires the {minimum} role")
+    return ctx

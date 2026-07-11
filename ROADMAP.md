@@ -203,6 +203,13 @@
 
 *Exit: cross-origin Playwright embed streams a chat with memory; bundle < 50 kB gz.*
 
+> **⏭ DEFERRED (2026-07-11, user decision):** P8 was **not** done at this point
+> in the sequence — the line jumped ahead to **P9 (Platform completeness)**.
+> Start P8 **after P9 closes**. Nothing in P9 depends on P8 (P5–P9 are
+> reorderable per the architecture doc §16 dependency note); P9.4 template
+> export includes widgets in the dependency closure only when they exist, and
+> the P10 release still requires P8 complete.
+
 - [ ] P8.1 Widget runtime: script-tag bootstrap (`data-widget-id`), config fetch, Preact + inline styles (zero external requests beyond the API)
 - [ ] P8.2 Chat widget: bubble/window/fullscreen/inline, SSE streaming with `Last-Event-ID` re-attach, markdown, file upload, CSS-var theming, localStorage visitor ID → `end_users`
 - [ ] P8.3 Form & button widgets (schema from the flow's trigger; optional response display)
@@ -218,7 +225,7 @@
 
 *Exit: authz-matrix + versioning-invariant tests pass.*
 
-- [ ] P9.1 Versioning: publish copies draft → immutable `flow_versions` (through the P7.5 gate), diff view, rollback = republish older version through the gate
+- [x] P9.1 Versioning: publish copies draft → immutable `flow_versions` (through the P7.5 gate), diff view, rollback = republish older version through the gate *(2026-07-11 — shared publish core `publishing.py` (studio publish + rollback + `/v1` publish all stage through the P7.5 gate); `/v1` PUT now saves the draft only, `POST /v1/flows/{id}/publish` promotes it; migration **0031** enforces both acceptance invariants as DB triggers (frozen published rows + constrained status transitions; `active_version_id` must reference a `published` row); `GET /api/flows/{id}/versions[/{n}]` + `POST …/versions/{n}/rollback` (409 on active/gate-failed targets); SEC-H1 publish/rollback `audit_log` events; FE version-history dialog with structural diff + rollback (Opus 4.8, reviewed). Full note below.)*
   - Accept: invariants — published rows never mutate; `active_version_id` always points at a `published` row
 - [ ] P9.2 Sub-workflows (Execute Sub-workflow node + trigger, input schema contract) + error workflows (on-failure → invoke flow X with error payload)
 - [ ] P9.3 Projects/folders/tags + RBAC + admin surface: role × endpoint authz matrix (owner/admin/editor/viewer), project-scoped visibility; `/api/workspaces[...members]` provisioning API (§7 control-plane seam) + `/api/keys` management (create/revoke, scopes, per-key limits) + WS5 admin screens (workspace, members, API keys, audit)
@@ -256,6 +263,77 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-11 — P9.1 COMPLETE — flow versioning: immutable versions, /v1
+draft/publish, diff view, rollback-through-the-gate (WS7). P8 deferred by
+user decision — start after P9.** Working mode: Fable 5 led and implemented
+the correctness core (shared publish module, `/v1` semantics, migration 0031,
+rollback + versions API, invariant tests); Opus 4.8 built the FE slice
+(version-history dialog, structural diff util, rollback UI) to a pinned
+contract, reviewed independently — PASS, no fixes needed.
+
+- **Shared publish core (`publishing.py`).** The P7.5 studio gate-publish
+  body moved into `stage_publish` (validate draft → attach re-checks → strip
+  pinned data → collect gates → insert candidate → inline-activate or stage
+  `eval_runs`) + `dispatch_promotion` (post-commit `PromotionWorkflow`
+  start). Studio publish, the new rollback, and the new `/v1` publish all go
+  through it — one gate path, no drift. Layering: it imports the `v1.py`
+  helpers at call time (the `attach_checks` precedent) so `v1.py`/`studio.py`
+  import it at module level without a cycle.
+- **`/v1` real draft/publish semantics** (the item explicitly deferred at
+  P7.5): `PUT /v1/flows/{id}` with a definition now saves the **draft only**
+  (no version row, active version untouched); new
+  `POST /v1/flows/{id}/publish` → `{version, status: published|pending_gate}`
+  promotes it through the gate. `POST /v1/flows` still leaves a runnable
+  published v1 (via the shared core — so a mandatory-policy workspace
+  correctly lands `pending_gate` even on create).
+- **Migration 0031 — the acceptance invariants are DB triggers,** not just
+  tested conventions: `flow_versions` UPDATEs rejecting any change to
+  definition/version/flow_id/workspace_id/published_by/published_at, status
+  transitions constrained to `pending_gate → published|blocked` (+
+  `published → archived`, reserved), `eval_score` stamped only on the
+  pending_gate flip (same-value UPDATEs pass — the gate finalize activity is
+  Temporal-retried and must stay idempotent); `flows.active_version_id` must
+  reference a `status='published'` row (INSERT + UPDATE). DELETE untouched
+  (cascade/GDPR erase). First DB triggers in the schema; RLS-safe (every
+  writer sets `app.workspace_id`; superuser tests bypass RLS but not
+  triggers).
+- **Version history + rollback API:** `GET /api/flows/{id}/versions` (DESC,
+  `active` flag), `GET …/versions/{n}` (frozen definition for the diff),
+  `POST …/versions/{n}/rollback` = copy the target's definition into the
+  draft + `stage_publish` — a **new** candidate version through the gate; the
+  old row never mutates. 409 for the active version or a
+  `pending_gate`/`blocked` target; 404 unknown. SEC-H1: `flow.publish` +
+  `flow.rollback` `audit_log` rows in the same tx.
+- **FE (Opus 4.8, reviewed PASS):** `VersionHistoryDialog` (DialogShell
+  two-pane: version list with plain-language chips Live/Published/Gate
+  running…/Gate blocked, gate score %, publisher/date; diff panel defaulting
+  to selected-vs-live with a compare-base picker incl. "Current draft");
+  pure `editor/diff.ts` structural differ (nodes added/removed/changed with
+  changed param keys, name/type changes surfaced, connections added/removed;
+  deep order-independent equality); rollback with inline confirm; History
+  button in the editor top bar; `onRolledBack` invalidates the flow query so
+  the existing `GateStatusBanner` polling resumes exactly as after Publish.
+- **Tests:** `test_flow_versioning.py` (8) — both invariants exercised
+  against the triggers (mutate published definition / illegal status flip /
+  frozen eval_score / same-value UPDATE allowed / activate a non-published
+  candidate), history list+detail, rollback round-trip (v1→v2→rollback→v3
+  with v1's definition + draft updated + audit rows), 409s, gated rollback
+  lands `pending_gate` + dispatches with candidate_version 3, `/v1`
+  draft-only PUT + publish. `test_api_v1.py` CRUD updated to the new
+  semantics. FE: `diff.test.ts` (9) + `VersionHistoryDialog.test.tsx` (4).
+- **v1 notes (non-blocking):** `/v1` publish responses don't expose per-suite
+  gate status (poll `GET /v1/flows/{id}` for the version flip; the studio
+  publish-status endpoint has the breakdown); rollback 409 reasons
+  (already-live vs gate-failed) share one FE message; `published_by` renders
+  as a raw user id in the history list (no name-resolution endpoint yet —
+  P9.3 members API is the natural fix); `/v1` publish isn't audit-logged
+  (session-principal audit is the P9.5 config-mutation sweep; studio
+  publish/rollback are).
+- **Gates:** ruff / format / mypy (**306**) / lint-imports (**5/0**) /
+  full pytest green; FE typecheck / eslint / **198 vitest** (35 files) /
+  build; OpenAPI `/v1` snapshot regen (additive: `FlowPublishOut`,
+  `FlowVersion*`, + the publish path).
 
 **2026-07-11 — crew editor inspector gating fix + Agent-node dead-port
 removal (bugfix, not a roadmap task).** Two small, independent corrections to

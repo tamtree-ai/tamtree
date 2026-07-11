@@ -85,6 +85,23 @@ export interface NodeOutput {
   ports: Record<string, Array<{ json: Record<string, unknown> }>>;
 }
 
+/** One published (or gating) version in a flow's history (server `FlowVersionOut`). */
+export interface FlowVersion {
+  version: number;
+  status: 'pending_gate' | 'published' | 'blocked' | 'archived';
+  eval_score: number | null;
+  published_by: string | null;
+  published_at: string;
+  created_at: string;
+  /** The row `flows.active_version_id` points at — the live published version. */
+  active: boolean;
+}
+
+/** A version with its stored definition, for the history diff view (P9.1). */
+export interface FlowVersionDetail extends FlowVersion {
+  definition: FlowDefinition;
+}
+
 export const listFlows = () => api<{ items: StudioFlow[] }>('/api/flows');
 
 export const getFlow = (id: string) => api<StudioFlow>(`/api/flows/${id}`);
@@ -110,6 +127,20 @@ export const publishFlow = (id: string) =>
  *  polls this after a gated publish until `status` leaves `pending_gate`. */
 export const getPublishStatus = (id: string) =>
   api<PublishStatus>(`/api/flows/${id}/publish-status`);
+
+/** P9.1 version history: every published/gating version, newest first. */
+export const listFlowVersions = (id: string) =>
+  api<{ items: FlowVersion[] }>(`/api/flows/${id}/versions`);
+
+/** One version's stored definition (by version number), for the diff view. */
+export const getFlowVersion = (id: string, version: number) =>
+  api<FlowVersionDetail>(`/api/flows/${id}/versions/${version}`);
+
+/** Republish an older version through the promotion gate (P9.1): copies its
+ *  definition into the draft and stages a new candidate. Responds like publish,
+ *  so the caller refetches the flow and resumes `publish-status` polling. */
+export const rollbackFlowVersion = (id: string, version: number) =>
+  api<StudioFlow>(`/api/flows/${id}/versions/${version}/rollback`, { method: 'POST' });
 
 export const listGates = (id: string) =>
   api<{ items: PromotionGate[] }>(`/api/flows/${id}/gates`);

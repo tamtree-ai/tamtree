@@ -13,6 +13,7 @@ import { Button } from '../components/ui/button';
 import { FlowCanvas } from '../editor/FlowCanvas';
 import { GateStatusBanner } from '../editor/GateStatusBanner';
 import { PublishControls } from '../editor/PublishControls';
+import { VersionHistoryDialog } from '../editor/VersionHistoryDialog';
 import { applyRunEvent, newRunProgress, type RunProgress } from '../editor/run';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { useRunStream } from '../hooks/useRunStream';
@@ -63,6 +64,7 @@ export function FlowEditorPage() {
   }, []);
 
   const [progress, setProgress] = useState<RunProgress | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const activeRunIdRef = useRef<string | null>(null);
   activeRunIdRef.current = activeRunId;
@@ -89,6 +91,14 @@ export function FlowEditorPage() {
   // toolbar chip and Active toggle reflect the published/blocked outcome.
   const onGateSettled = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ['flow', id] });
+  }, [queryClient, id]);
+
+  // P9.1: a rollback republishes an older version through the gate — refetch
+  // the flow so its `pending_gate` status starts the GateStatusBanner polling,
+  // exactly as a Publish click does.
+  const onRolledBack = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ['flow', id] });
+    void queryClient.invalidateQueries({ queryKey: ['flows'] });
   }, [queryClient, id]);
 
   const save = useMutation({
@@ -183,6 +193,9 @@ export function FlowEditorPage() {
           </Link>
         )}
         <span className="ml-auto" />
+        <Button variant="ghost" size="sm" onClick={() => setHistoryOpen(true)}>
+          History
+        </Button>
         <PublishControls
           publishedVersion={flow!.published_version}
           isActive={flow!.is_active}
@@ -219,6 +232,14 @@ export function FlowEditorPage() {
           runPending={run.isPending || running}
         />
       </div>
+      {historyOpen && (
+        <VersionHistoryDialog
+          flowId={id}
+          currentDraft={draft.current ?? editorDefinition}
+          onClose={() => setHistoryOpen(false)}
+          onRolledBack={onRolledBack}
+        />
+      )}
     </div>
   );
 }

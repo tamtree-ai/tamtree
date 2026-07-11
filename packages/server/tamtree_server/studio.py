@@ -45,9 +45,6 @@ from tamtree_engine import (
     TQ_CREW,
     TQ_DEFAULT,
     PipelineWorkflow,
-    PromotionGateItem,
-    PromotionInput,
-    PromotionWorkflow,
     RunInput,
     draft_definition_key,
     partial_run_nodes,
@@ -57,7 +54,9 @@ from tamtree_sdk import FlowDefinition, PluginRegistry, WorkspaceContext
 from tamtree_sdk.ids import uuid7
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
+from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.publishing import dispatch_promotion, stage_publish
 from tamtree_server.triggers import deregister_flow_triggers, register_flow_triggers
 from tamtree_server.v1 import (
     DEFAULT_PAGE_LIMIT,
@@ -178,6 +177,29 @@ class PromotionGateOut(BaseModel):
 
 class PromotionGatePage(BaseModel):
     items: list[PromotionGateOut]
+
+
+class FlowVersionOut(BaseModel):
+    """One immutable `flow_versions` row, as the version-history view sees it
+    (P9.1). `active` marks the row `flows.active_version_id` points at."""
+
+    version: int
+    status: Literal["pending_gate", "published", "blocked", "archived"]
+    eval_score: float | None = None
+    published_by: str | None = None
+    published_at: datetime
+    created_at: datetime
+    active: bool
+
+
+class FlowVersionDetailOut(FlowVersionOut):
+    """A single version plus its frozen definition (drives the diff view)."""
+
+    definition: FlowDefinition
+
+
+class FlowVersionPage(BaseModel):
+    items: list[FlowVersionOut]
 
 
 class StudioFlowPage(BaseModel):
@@ -414,52 +436,6 @@ async def _fetch_published_definition(
     return FlowDefinition.model_validate(row.definition) if row is not None else None
 
 
-async def _gate_suites(
-    conn: AsyncConnection, workspace_id: str, flow_id: str
-) -> list[tuple[str, float]]:
-    """The eval suites gating this flow's publish (P7.5): explicitly attached
-    `promotion_gates`, plus — when the workspace has a mandatory governance
-    policy (P7.2) — every `policy_compliance` suite (default threshold 0.9).
-    Empty suites are skipped: an eval run of a suite with no cases scores 0.0
-    and would block every publish. An explicit attachment's threshold wins
-    over the policy default for the same suite."""
-    gates: dict[str, float] = {}
-    rows = (
-        await conn.execute(
-            text(
-                "SELECT g.suite_id, g.threshold FROM promotion_gates g"
-                " JOIN eval_suites s ON s.id = g.suite_id"
-                " WHERE g.flow_id = :flow_id"
-                " AND EXISTS (SELECT 1 FROM eval_cases c WHERE c.suite_id = s.id)"
-            ),
-            {"flow_id": flow_id},
-        )
-    ).all()
-    for row in rows:
-        gates[str(row.suite_id)] = float(row.threshold)
-    has_mandatory = (
-        await conn.execute(
-            text(
-                "SELECT EXISTS (SELECT 1 FROM policies"
-                " WHERE workspace_id = :ws AND enforcement = 'mandatory')"
-            ),
-            {"ws": workspace_id},
-        )
-    ).scalar_one()
-    if has_mandatory:
-        compliance = (
-            await conn.execute(
-                text(
-                    "SELECT s.id FROM eval_suites s WHERE s.kind = 'policy_compliance'"
-                    " AND EXISTS (SELECT 1 FROM eval_cases c WHERE c.suite_id = s.id)"
-                )
-            )
-        ).all()
-        for row in compliance:
-            gates.setdefault(str(row.id), 0.9)
-    return sorted(gates.items())
-
-
 @studio_flows_router.post("/flows/{flow_id}/publish")
 async def publish_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> StudioFlowOut:
     """Copy the draft into an immutable `flow_versions` row (§WS1). Promotion
@@ -468,109 +444,29 @@ async def publish_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Studio
     gates, the candidate lands **un-activated** (`pending_gate`) and the
     tamtree-system `PromotionWorkflow` runs one `EvalRunWorkflow` per suite in
     simulate mode — it activates the version only when every suite scores
-    `>= threshold`, else leaves it `blocked`. Poll `GET …/publish-status`."""
+    `>= threshold`, else leaves it `blocked`. Poll `GET …/publish-status`.
+    The staging core is shared with rollback and `/v1` (P9.1,
+    `publishing.py`)."""
     async with _tx(deps, ctx.workspace_id) as conn:
-        flow = await _fetch_flow(conn, ctx.workspace_id, flow_id)
-        draft = flow.draft_definition or None
-        if not draft:
-            raise ApiError(409, "conflict", f"flow {flow_id} has no draft definition")
-        definition = FlowDefinition.model_validate(draft)
-        _validate_definition(definition, deps.registry)
-        # A skill scan may have flipped since the draft was saved (P4.8).
-        await _check_skill_attachments(conn, definition, deps.registry)
-        # Pinned data is a draft-only authoring aid — stripped on publish
-        # (§17.10), so triggered runs always execute every node for real.
-        definition = definition.model_copy(update={"pinned_data": {}})
-
-        gates = await _gate_suites(conn, ctx.workspace_id, flow_id)
-        if gates:  # eval runs spend real tokens (P4.9)
-            await check_budget(conn, ctx.workspace_id)
-
-        # Serialize concurrent publishes of the same flow (UNIQUE(flow_id, version)).
-        await conn.execute(text("SELECT id FROM flows WHERE id = :id FOR UPDATE"), {"id": flow_id})
-        latest = (
-            await conn.execute(
-                text("SELECT COALESCE(MAX(version), 0) FROM flow_versions WHERE flow_id = :id"),
-                {"id": flow_id},
-            )
-        ).scalar_one()
-        candidate_version = int(latest) + 1
-        version_id = str(uuid7())
-        await conn.execute(
-            text(
-                "INSERT INTO flow_versions"
-                " (id, workspace_id, flow_id, version, definition, status, published_by)"
-                " VALUES (:id, :ws, :flow_id, :version, CAST(:definition AS jsonb),"
-                " :status, :published_by)"
-            ),
-            {
-                "id": version_id,
-                "ws": ctx.workspace_id,
-                "flow_id": flow_id,
-                "version": candidate_version,
-                "definition": json.dumps(definition.model_dump(mode="json", by_alias=True)),
-                "status": "pending_gate" if gates else "published",
-                "published_by": _session_user_id(ctx),
-            },
-        )
-
-        if not gates:
-            # No gate: activate inline (pre-P7.5 publish semantics).
-            await conn.execute(
-                text(
-                    "UPDATE flows SET active_version_id = :version_id, updated_at = now()"
-                    " WHERE id = :id"
-                ),
-                {"version_id": version_id, "id": flow_id},
-            )
-            if flow.is_active:
-                await register_flow_triggers(
-                    conn,
-                    workspace_id=ctx.workspace_id,
-                    flow_id=flow_id,
-                    definition=definition,
-                    temporal=deps.temporal,
-                )
-            row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
-            return _flow_out(row)
-
-        # Gated: stage one eval run per suite against the candidate version,
-        # then dispatch the promotion workflow to run + finalize them.
-        gate_items: list[PromotionGateItem] = []
-        for suite_id, threshold in gates:
-            eval_run_id = str(uuid7())
-            await conn.execute(
-                text(
-                    "INSERT INTO eval_runs (id, workspace_id, suite_id, flow_id, flow_version)"
-                    " VALUES (:id, :ws, :suite_id, :flow_id, :version)"
-                ),
-                {
-                    "id": eval_run_id,
-                    "ws": ctx.workspace_id,
-                    "suite_id": suite_id,
-                    "flow_id": flow_id,
-                    "version": candidate_version,
-                },
-            )
-            gate_items.append(
-                PromotionGateItem(eval_run_id=eval_run_id, suite_id=suite_id, threshold=threshold)
-            )
-        row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
-
-    if deps.temporal_system is None:
-        raise ApiError(500, "internal", "temporal is unavailable")
-    await deps.temporal_system.start_workflow(
-        PromotionWorkflow.run,
-        PromotionInput(
+        staged = await stage_publish(
+            conn,
+            registry=deps.registry,
+            temporal=deps.temporal,
             workspace_id=ctx.workspace_id,
             flow_id=flow_id,
-            version_id=version_id,
-            candidate_version=candidate_version,
-            gates=gate_items,
-        ),
-        id=f"promotion-{version_id}",
-        task_queue=TQ_DEFAULT,
-    )
+            published_by=_session_user_id(ctx),
+        )
+        # SEC-H1 minimum event set: publish is auditable.
+        await record_audit(
+            conn,
+            ctx,
+            action="flow.publish",
+            target_type="flow",
+            target_id=flow_id,
+            metadata={"version": staged.version, "gated": staged.status == "pending_gate"},
+        )
+        row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+    await dispatch_promotion(deps.temporal_system, staged)
     return _flow_out(row)
 
 
@@ -754,6 +650,133 @@ async def remove_gate(flow_id: str, suite_id: str, ctx: WorkspaceDep, deps: Deps
             {"flow_id": flow_id, "suite_id": suite_id},
         )
     return Response(status_code=204)
+
+
+# -- version history + rollback (P9.1) ----------------------------------------
+
+
+_VERSION_COLUMNS = (
+    "v.version, v.status, v.eval_score, v.published_by, v.published_at,"
+    " v.created_at, (v.id = f.active_version_id) AS active"
+)
+_VERSION_FROM = (
+    " FROM flow_versions v JOIN flows f ON f.id = v.flow_id"
+    " WHERE v.flow_id = :fid AND f.workspace_id = :ws"
+)
+
+
+def _version_out(row: Any) -> FlowVersionOut:
+    return FlowVersionOut(
+        version=row.version,
+        status=row.status,
+        eval_score=float(row.eval_score) if row.eval_score is not None else None,
+        published_by=str(row.published_by) if row.published_by is not None else None,
+        published_at=row.published_at,
+        created_at=row.created_at,
+        active=bool(row.active),
+    )
+
+
+@studio_flows_router.get("/flows/{flow_id}/versions")
+async def list_flow_versions(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> FlowVersionPage:
+    """The flow's immutable version history, newest first (P9.1)."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        rows = (
+            await conn.execute(
+                text(f"SELECT {_VERSION_COLUMNS}{_VERSION_FROM} ORDER BY v.version DESC"),
+                {"fid": flow_id, "ws": ctx.workspace_id},
+            )
+        ).all()
+    return FlowVersionPage(items=[_version_out(row) for row in rows])
+
+
+@studio_flows_router.get("/flows/{flow_id}/versions/{version}")
+async def get_flow_version(
+    flow_id: str, version: int, ctx: WorkspaceDep, deps: DepsDep
+) -> FlowVersionDetailOut:
+    """One version with its frozen definition — the diff view's data source."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        row = (
+            await conn.execute(
+                text(
+                    f"SELECT v.definition, {_VERSION_COLUMNS}{_VERSION_FROM} AND v.version = :ver"
+                ),
+                {"fid": flow_id, "ws": ctx.workspace_id, "ver": version},
+            )
+        ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"flow {flow_id} has no version {version}")
+    base = _version_out(row)
+    return FlowVersionDetailOut(
+        **base.model_dump(), definition=FlowDefinition.model_validate(row.definition)
+    )
+
+
+@studio_flows_router.post("/flows/{flow_id}/versions/{version}/rollback")
+async def rollback_flow_version(
+    flow_id: str, version: int, ctx: WorkspaceDep, deps: DepsDep
+) -> StudioFlowOut:
+    """Roll back = **republish an older version through the gate** (§WS7):
+    copy the target version's definition into the draft and stage a *new*
+    candidate version via the shared publish core — the P7.5 promotion gate
+    applies exactly as on publish, and the old row itself never mutates. Only
+    a `published` (gate-passed), non-active version is a valid target."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        target = (
+            await conn.execute(
+                text(
+                    "SELECT v.id, v.status, v.definition, (v.id = f.active_version_id) AS active"
+                    " FROM flow_versions v JOIN flows f ON f.id = v.flow_id"
+                    " WHERE v.flow_id = :fid AND v.version = :ver"
+                ),
+                {"fid": flow_id, "ver": version},
+            )
+        ).first()
+        if target is None:
+            raise ApiError(404, "not_found", f"flow {flow_id} has no version {version}")
+        if target.active:
+            raise ApiError(409, "conflict", f"version {version} is already live")
+        if target.status != "published":
+            raise ApiError(
+                409,
+                "conflict",
+                f"version {version} never passed its gate; only published versions"
+                " can be rolled back to",
+            )
+        await conn.execute(
+            text(
+                "UPDATE flows SET draft_definition = CAST(:definition AS jsonb),"
+                " updated_at = now() WHERE id = :id"
+            ),
+            {"definition": json.dumps(target.definition), "id": flow_id},
+        )
+        staged = await stage_publish(
+            conn,
+            registry=deps.registry,
+            temporal=deps.temporal,
+            workspace_id=ctx.workspace_id,
+            flow_id=flow_id,
+            published_by=_session_user_id(ctx),
+        )
+        # SEC-H1 minimum event set: rollback is auditable.
+        await record_audit(
+            conn,
+            ctx,
+            action="flow.rollback",
+            target_type="flow",
+            target_id=flow_id,
+            metadata={
+                "target_version": version,
+                "staged_version": staged.version,
+                "gated": staged.status == "pending_gate",
+            },
+        )
+        row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+    await dispatch_promotion(deps.temporal_system, staged)
+    return _flow_out(row)
 
 
 # -- draft test-run ------------------------------------------------------------

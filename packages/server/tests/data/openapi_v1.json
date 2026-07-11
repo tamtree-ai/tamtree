@@ -2014,6 +2014,29 @@
         "title": "FlowPage",
         "type": "object"
       },
+      "FlowPublishOut": {
+        "description": "`POST /flows/{id}/publish` (P9.1): the candidate version staged and\nwhether it went live inline (`published`) or is running its promotion\ngate (`pending_gate`).",
+        "properties": {
+          "status": {
+            "enum": [
+              "published",
+              "pending_gate"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "status"
+        ],
+        "title": "FlowPublishOut",
+        "type": "object"
+      },
       "FlowUpdate": {
         "properties": {
           "definition": {
@@ -2039,6 +2062,154 @@
           }
         },
         "title": "FlowUpdate",
+        "type": "object"
+      },
+      "FlowVersionDetailOut": {
+        "description": "A single version plus its frozen definition (drives the diff view).",
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "definition": {
+            "$ref": "#/components/schemas/FlowDefinition"
+          },
+          "eval_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eval Score"
+          },
+          "published_at": {
+            "format": "date-time",
+            "title": "Published At",
+            "type": "string"
+          },
+          "published_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published By"
+          },
+          "status": {
+            "enum": [
+              "pending_gate",
+              "published",
+              "blocked",
+              "archived"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "status",
+          "published_at",
+          "created_at",
+          "active",
+          "definition"
+        ],
+        "title": "FlowVersionDetailOut",
+        "type": "object"
+      },
+      "FlowVersionOut": {
+        "description": "One immutable `flow_versions` row, as the version-history view sees it\n(P9.1). `active` marks the row `flows.active_version_id` points at.",
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "eval_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eval Score"
+          },
+          "published_at": {
+            "format": "date-time",
+            "title": "Published At",
+            "type": "string"
+          },
+          "published_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published By"
+          },
+          "status": {
+            "enum": [
+              "pending_gate",
+              "published",
+              "blocked",
+              "archived"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "status",
+          "published_at",
+          "created_at",
+          "active"
+        ],
+        "title": "FlowVersionOut",
+        "type": "object"
+      },
+      "FlowVersionPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FlowVersionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "FlowVersionPage",
         "type": "object"
       },
       "GateResultOut": {
@@ -5315,7 +5486,7 @@
         "summary": "List Flows"
       },
       "post": {
-        "description": "Create a flow. P1.8: the definition is versioned immediately (the\nWS4 promotion gate takes over publishing later).",
+        "description": "Create a flow and publish version 1 through the promotion gate (P9.1\n\u00a7WS1 semantics via the shared `publishing.py` core). Ungated workspaces\nkeep the historic behavior \u2014 create returns a runnable published flow;\nwith gates the first version lands `pending_gate` and activates only when\nthe gate passes.",
         "operationId": "create_flow_v1_flows_post",
         "requestBody": {
           "content": {
@@ -5421,6 +5592,7 @@
         "summary": "Get Flow"
       },
       "put": {
+        "description": "Save the flow's name and/or **draft** definition. P9.1 \u00a7WS1 semantics:\na definition change no longer publishes \u2014 runs keep executing the active\npublished version until `POST /flows/{id}/publish` promotes the draft\nthrough the gate.",
         "operationId": "update_flow_v1_flows__flow_id__put",
         "parameters": [
           {
@@ -5466,6 +5638,46 @@
           }
         },
         "summary": "Update Flow"
+      }
+    },
+    "/v1/flows/{flow_id}/publish": {
+      "post": {
+        "description": "Publish the draft as an immutable new version through the promotion\ngate (P9.1, shared core with the studio publish). `published` means the\nversion is live; `pending_gate` means its gate evals are running \u2014 poll\n`GET /flows/{id}` until `version` reflects the candidate (or it stays put\nbecause the gate blocked).",
+        "operationId": "publish_flow_v1_v1_flows__flow_id__publish_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "flow_id",
+            "required": true,
+            "schema": {
+              "title": "Flow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowPublishOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publish Flow V1"
       }
     },
     "/v1/flows/{flow_id}/run": {

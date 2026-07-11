@@ -17,7 +17,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
@@ -150,6 +150,15 @@ class FlowOut(BaseModel):
     task_queue: str
     created_at: datetime
     updated_at: datetime
+
+
+class FlowPublishOut(BaseModel):
+    """`POST /flows/{id}/publish` (P9.1): the candidate version staged and
+    whether it went live inline (`published`) or is running its promotion
+    gate (`pending_gate`)."""
+
+    version: int
+    status: Literal["published", "pending_gate"]
 
 
 class FlowPage(BaseModel):
@@ -387,56 +396,21 @@ async def _fetch_run_detail(deps: V1Deps, run_id: str) -> RunDetail:
     )
 
 
-async def _insert_version(
-    conn: AsyncConnection,
-    *,
-    workspace_id: str,
-    flow_id: str,
-    version: int,
-    definition: FlowDefinition,
-) -> str:
-    # Pinned data never reaches a published version (§17.10 — draft only).
-    definition = definition.model_copy(update={"pinned_data": {}})
-    version_id = str(uuid7())
-    await conn.execute(
-        text(
-            "INSERT INTO flow_versions (id, workspace_id, flow_id, version, definition)"
-            " VALUES (:id, :workspace_id, :flow_id, :version, CAST(:definition AS jsonb))"
-        ),
-        {
-            "id": version_id,
-            "workspace_id": workspace_id,
-            "flow_id": flow_id,
-            "version": version,
-            "definition": json.dumps(definition.model_dump(mode="json", by_alias=True)),
-        },
-    )
-    await conn.execute(
-        text(
-            "UPDATE flows SET active_version_id = :version_id,"
-            " draft_definition = CAST(:definition AS jsonb), updated_at = now()"
-            " WHERE id = :flow_id"
-        ),
-        {
-            "version_id": version_id,
-            "flow_id": flow_id,
-            "definition": json.dumps(definition.model_dump(mode="json", by_alias=True)),
-        },
-    )
-    return version_id
-
-
 # -- flows ------------------------------------------------------------------
 
 
 @router.post("/flows", status_code=201)
 async def create_flow(body: FlowCreate, deps: DepsDep) -> FlowOut:
-    """Create a flow. P1.8: the definition is versioned immediately (the
-    WS4 promotion gate takes over publishing later)."""
+    """Create a flow and publish version 1 through the promotion gate (P9.1
+    §WS1 semantics via the shared `publishing.py` core). Ungated workspaces
+    keep the historic behavior — create returns a runnable published flow;
+    with gates the first version lands `pending_gate` and activates only when
+    the gate passes."""
+    from tamtree_server.publishing import dispatch_promotion, stage_publish
+
     _validate_definition(body.definition, deps.registry)
     flow_id = str(uuid7())
     async with _tx(deps) as conn:
-        await _check_skill_attachments(conn, body.definition, deps.registry)
         await conn.execute(
             text(
                 "INSERT INTO flows (id, workspace_id, name, flow_type, task_queue,"
@@ -455,14 +429,16 @@ async def create_flow(body: FlowCreate, deps: DepsDep) -> FlowOut:
                 "definition": json.dumps(body.definition.model_dump(mode="json", by_alias=True)),
             },
         )
-        await _insert_version(
+        # Validates + attach-checks the draft (skill scans, agent refs) too.
+        staged = await stage_publish(
             conn,
+            registry=deps.registry,
+            temporal=deps.temporal,
             workspace_id=deps.workspace_id,
             flow_id=flow_id,
-            version=1,
-            definition=body.definition,
         )
         row = await _fetch_flow(conn, flow_id)
+    await dispatch_promotion(deps.temporal_system, staged)
     return _flow_out(row)
 
 
@@ -494,6 +470,10 @@ async def get_flow(flow_id: str, deps: DepsDep) -> FlowOut:
 
 @router.put("/flows/{flow_id}")
 async def update_flow(flow_id: str, body: FlowUpdate, deps: DepsDep) -> FlowOut:
+    """Save the flow's name and/or **draft** definition. P9.1 §WS1 semantics:
+    a definition change no longer publishes — runs keep executing the active
+    published version until `POST /flows/{id}/publish` promotes the draft
+    through the gate."""
     if body.definition is not None:
         _validate_definition(body.definition, deps.registry)
     async with _tx(deps) as conn:
@@ -506,24 +486,41 @@ async def update_flow(flow_id: str, body: FlowUpdate, deps: DepsDep) -> FlowOut:
                 {"name": body.name, "id": flow_id},
             )
         if body.definition is not None:
-            latest = (
-                await conn.execute(
-                    text(
-                        "SELECT COALESCE(MAX(version), 0) AS version FROM flow_versions"
-                        " WHERE flow_id = :id"
+            await conn.execute(
+                text(
+                    "UPDATE flows SET draft_definition = CAST(:definition AS jsonb),"
+                    " updated_at = now() WHERE id = :id"
+                ),
+                {
+                    "definition": json.dumps(
+                        body.definition.model_dump(mode="json", by_alias=True)
                     ),
-                    {"id": flow_id},
-                )
-            ).scalar_one()
-            await _insert_version(
-                conn,
-                workspace_id=deps.workspace_id,
-                flow_id=flow_id,
-                version=int(latest) + 1,
-                definition=body.definition,
+                    "id": flow_id,
+                },
             )
         row = await _fetch_flow(conn, flow_id)
     return _flow_out(row)
+
+
+@router.post("/flows/{flow_id}/publish")
+async def publish_flow_v1(flow_id: str, deps: DepsDep) -> FlowPublishOut:
+    """Publish the draft as an immutable new version through the promotion
+    gate (P9.1, shared core with the studio publish). `published` means the
+    version is live; `pending_gate` means its gate evals are running — poll
+    `GET /flows/{id}` until `version` reflects the candidate (or it stays put
+    because the gate blocked)."""
+    from tamtree_server.publishing import dispatch_promotion, stage_publish
+
+    async with _tx(deps) as conn:
+        staged = await stage_publish(
+            conn,
+            registry=deps.registry,
+            temporal=deps.temporal,
+            workspace_id=deps.workspace_id,
+            flow_id=flow_id,
+        )
+    await dispatch_promotion(deps.temporal_system, staged)
+    return FlowPublishOut(version=staged.version, status=staged.status)
 
 
 @router.delete("/flows/{flow_id}", status_code=204)

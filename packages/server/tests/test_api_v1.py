@@ -135,7 +135,12 @@ async def test_flow_crud_roundtrip(api: httpx.AsyncClient) -> None:
     )
     assert updated.status_code == 200
     assert updated.json()["name"] == "greeter v2"
-    assert updated.json()["version"] == 2  # definition change publishes a new version
+    assert updated.json()["version"] == 1  # P9.1: a definition change only saves the draft
+
+    published = await api.post(f"/v1/flows/{flow['id']}/publish")
+    assert published.status_code == 200, published.text
+    assert published.json() == {"version": 2, "status": "published"}  # ungated: live inline
+    assert (await api.get(f"/v1/flows/{flow['id']}")).json()["version"] == 2
 
     deleted = await api.delete(f"/v1/flows/{flow['id']}")
     assert deleted.status_code == 204

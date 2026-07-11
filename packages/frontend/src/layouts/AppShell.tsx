@@ -190,7 +190,9 @@ export function AppShell() {
         </nav>
         <div className="mt-auto border-t border-hairline pt-3.5">
           <SidebarLink item={{ to: '/budgets', label: 'Budgets', icon: Wallet }} />
-          <SidebarLink item={{ to: '/settings', label: 'Settings', icon: Settings }} />
+          {(user?.role === 'admin' || user?.role === 'owner') && (
+            <SidebarLink item={{ to: '/settings', label: 'Settings', icon: Settings }} />
+          )}
           <div className="flex items-center gap-2.5 px-2.5 pt-2.5">
             <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-brand text-[12.5px] font-bold text-white">
               {user ? initialsOf(user.name, user.email) : ''}

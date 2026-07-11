@@ -228,7 +228,7 @@
 - [x] P9.1 Versioning: publish copies draft → immutable `flow_versions` (through the P7.5 gate), diff view, rollback = republish older version through the gate *(2026-07-11 — shared publish core `publishing.py` (studio publish + rollback + `/v1` publish all stage through the P7.5 gate); `/v1` PUT now saves the draft only, `POST /v1/flows/{id}/publish` promotes it; migration **0031** enforces both acceptance invariants as DB triggers (frozen published rows + constrained status transitions; `active_version_id` must reference a `published` row); `GET /api/flows/{id}/versions[/{n}]` + `POST …/versions/{n}/rollback` (409 on active/gate-failed targets); SEC-H1 publish/rollback `audit_log` events; FE version-history dialog with structural diff + rollback (Opus 4.8, reviewed). Full note below.)*
   - Accept: invariants — published rows never mutate; `active_version_id` always points at a `published` row
 - [x] P9.2 Sub-workflows (Execute Sub-workflow node + trigger, input schema contract) + error workflows (on-failure → invoke flow X with error payload) *(2026-07-11 — `tamtree.subworkflow` runs a published pipeline as a child `PipelineWorkflow` sharing the parent run row (P4.10 rules: prefixed steps, shared ledger, depth cap, budget propagation); the child must carry a `tamtree.subworkflow_trigger`, whose optional `input_schema` (JSON Schema) is enforced per input item by the staging activity — violations fail the step through its on_error matrix without starting the child; the child's last "main" output becomes the step's output. Error workflows: `FlowDefinition.settings.error_flow_id` — a failed top-level pipeline or crew run dispatches one `trigger_type='error'` run (migration 0032) of the handler with the error payload as its trigger items (`tamtree.error_trigger` entry node); store guards refuse unpublished/non-pipeline handlers and cascades (an error run never dispatches another). FE: editor Flow-settings dialog. Full note in the session notes.)*
-- [ ] P9.3 Projects/folders/tags + RBAC + admin surface: role × endpoint authz matrix (owner/admin/editor/viewer), project-scoped visibility; `/api/workspaces[...members]` provisioning API (§7 control-plane seam) + `/api/keys` management (create/revoke, scopes, per-key limits) + WS5 admin screens (workspace, members, API keys, audit)
+- [x] P9.3 Projects/folders/tags + RBAC + admin surface: role × endpoint authz matrix (owner/admin/editor/viewer), project-scoped visibility; `/api/workspaces[...members]` provisioning API (§7 control-plane seam) + `/api/keys` management (create/revoke, scopes, per-key limits) + WS5 admin screens (workspace, members, API keys, audit) *(2026-07-11 — backend in four commits (`ea89f68` central `STUDIO_AUTHZ_MATRIX` + `enforce_studio_authz` on every studio router, default-deny, Balanced matrix; `b60efe2` /v1 Bearer-key auth (SEC-A5) + scopes + `/api/keys`; `90f44f7` members + email-bound single-use invite links + `GET /api/audit` + migration 0033; `4dcbb52` projects/folders/tags + `PUT /api/flows/{id}/organization` + migration 0034); FE admin slice: role-gated `/settings` (Workspace / Members+Invites / API keys / Audit tabs, one-time secret reveals), `?invite=` register/login flow with plain-language 410 copy, FlowsPage Organize dialog + folder/tag filters. Verified end-to-end in the running app (Playwright `e2e/p93-admin.spec.ts`). Full note in the session notes.)*
   - Accept: generated matrix test covers every `/api` route × every role; API-key lifecycle test (create → use → revoke → 401)
 - [ ] P9.4 Template packages (D12) → WS7, §17.9
   - Build: `template.yaml` manifest (name/version/description + `requires`: credential-**type** slots, model-**capability** slots, plugin contracts); export = flow + dependency closure (agents, skills, personas, widgets, KB configs) via `GET /api/flows/{id}/export` + `tamtree template package`; import pipeline — fetch (upload/URL/git repo) → manifest + contract-version validation (fail fast, same behavior as §17.8) → security pass (skills → WS3 quarantine, Code nodes flagged for review, tool egress allowlists surfaced) → **mapping step** (importer binds credential + model slots to their own) → install as **drafts** → activation only through publish + gate; mandatory policies auto-attach on install (P7.2); gallery seeded from `examples/` (each example *is* a valid template package — CI imports them) + import-from-URL/file UI
@@ -263,6 +263,69 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-11 — P9.3 COMPLETE — FE admin slice lands (WS5/WS7); closes the
+phase item whose backend shipped earlier today (`ea89f68`→`4dcbb52`).**
+Working mode: Opus 4.8 built the FE slice to the pinned contract in the
+prior session (cut off mid-test-writing, parked on `wip/p9.3-fe`); Fable 5
+reviewed the diff independently against the live server contract this
+session (verdict: PASS — every client field/route name checked against the
+`workspace_api.py`/`keys_api.py`/`organization_api.py`/`studio.py`/`auth.py`
+Pydantic models, FE admin gate matches the server authz matrix), finished
+the vitest coverage, ran the gates, and verified the whole surface against
+the running app before landing.
+
+- **`/settings` (role-gated: admin/owner see the nav item and the page;
+  others get a plain-language admin-only empty state).** Four tabs per
+  `demo/v2.0/settings.html`: **Workspace** (rename, session invalidated on
+  save), **Members** (role select + remove for manageable members —
+  privileged members render as badges to non-owner admins; add-by-email;
+  invite links with a one-time `SecretReveal` of
+  `${origin}/register?invite=<token>` + pending-invite list with revoke),
+  **API keys** (scope-checkboxed create with one-time plaintext reveal,
+  revoke leaves the row as an audit trail with `Revoked` badge, last-used
+  display), **Audit log** (keyset "Load more" pagination over
+  `GET /api/audit`, actor names + roles, denied/error outcomes in red).
+  Role options mirror the server owner rule: admins assign up to editor,
+  only owners see Admin/Owner options.
+- **Invite journey.** `?invite=` flows through register *and* login
+  (`invite_token` in the auth body); both pages switch to join-workspace
+  copy. `authErrorMessage` maps the server's 410 `invite_invalid` envelope
+  to plain language ("ask whoever invited you for a fresh one").
+- **Flow organization.** FlowsPage folder/tag filter bar (`?folder_id=`/
+  `?tag_id=` on `GET /api/flows`), folder + tag chips per row (replacing
+  the Steps column), and an Organize dialog with inline folder/tag create
+  that saves through the full-set `PUT /api/flows/{id}/organization`.
+- **Verified end-to-end against the running dev stack** (Playwright,
+  committed as `e2e/p93-admin.spec.ts` alongside the P2.8 journey spec):
+  owner rename → invite create → one-time link reveal → invitee registers
+  through the link and lands in the workspace as editor → editor has no
+  Settings nav and gets the admin-only state → spent/mismatched invite
+  shows the 410 copy → owner promotes editor→admin and **the invitee's live
+  session is revoked (SEC-A3 token_version bump observed as a redirect to
+  login)** → key mint works against `/v1` with the revealed plaintext,
+  revoke turns the same request into a 401 → organize dialog files a flow
+  + tags it, folder filter narrows the list to it → audit tab shows the
+  whole trail (`workspace.update`, `invite.create`, `invite.accept`,
+  `member.role_change`, `api_key.create`, `api_key.revoke`).
+- **Tests +15 FE** (7 SettingsPage: admin gate, tabs, role-option
+  visibility × admin/owner, both one-time reveals, scope payload; 6
+  RegisterPage: invite copy, `invite_token` in the POST body, 410 mapping,
+  `authErrorMessage` unit; 2 FlowsPage: organize full-set PUT + folder
+  filter query). Two review fixes to the parked Opus test file (unused
+  param, dead `within()` line, racy initial-value assertion).
+- **Gates:** FE typecheck / eslint / **218 vitest** (from 203) / build;
+  e2e package typecheck. Backend untouched from `4dcbb52` (mypy 319 /
+  1051 pytest, 3 skipped).
+- **v1 notes (non-blocking, carried from the backend session):** per-key
+  rate-limit columns unenforced until P9.7; project-scoped visibility is
+  organizational only in OSS (§8); no workspace switcher (login lands in
+  the oldest membership unless an invite token names one); `/v1` publish
+  audit-logging waits for the P9.5 sweep. New this session: the Organize
+  button isn't role-hidden from viewers (server 403s them — matches every
+  other editor-level action in the FE); folder nesting/project assignment
+  are API-only (the dialog creates flat folders); a `.claude/skills/verify`
+  run-recipe skill now documents the dev-stack verification loop.
 
 **2026-07-11 — P9.2 COMPLETE — sub-workflows + error workflows (WS7).**
 Working mode: Fable 5 led and implemented the backend end-to-end (sdk

@@ -24,7 +24,7 @@ export function FlowSettingsDialog({
   onSave: (settings: FlowSettings) => void;
 }) {
   const [errorFlowId, setErrorFlowId] = useState(settings?.error_flow_id ?? '');
-  const flows = useQuery({ queryKey: ['flows'], queryFn: listFlows });
+  const flows = useQuery({ queryKey: ['flows'], queryFn: () => listFlows() });
   const handlers = (flows.data?.items ?? []).filter(
     (flow) => flow.flow_type === 'pipeline' && flow.id !== flowId,
   );

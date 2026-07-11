@@ -31,6 +31,7 @@ import { RegisterPage } from './pages/RegisterPage';
 import { RoutingPage } from './pages/RoutingPage';
 import { RunDetailPage } from './pages/RunDetailPage';
 import { RunsPage } from './pages/RunsPage';
+import { SettingsPage } from './pages/SettingsPage';
 import { SkillsPage } from './pages/SkillsPage';
 import { ToolsPage } from './pages/ToolsPage';
 
@@ -67,10 +68,7 @@ export function App() {
           <Route path="/feedback" element={<FeedbackPage />} />
           <Route path="/budgets" element={<BudgetsPage />} />
           <Route path="/credentials" element={<CredentialsPage />} />
-          <Route
-            path="/settings/*"
-            element={<Placeholder title="Settings" lands="the admin surface (P9.3)" />}
-          />
+          <Route path="/settings/*" element={<SettingsPage />} />
           <Route path="*" element={<Placeholder title="Not found" lands="a valid route" />} />
         </Route>
       </Route>

@@ -17,6 +17,10 @@ export interface StudioFlow {
   /** P7.5 promotion gate: `idle` (published/none), `pending_gate` (a publish
    *  is running its gate), or `blocked` (the last publish failed its gate). */
   publish_status: 'idle' | 'pending_gate' | 'blocked';
+  /** P9.3 organization: the flow's folder, or `null` when unfiled. */
+  folder_id: string | null;
+  /** P9.3 organization: the tags attached to this flow. */
+  tags: { id: string; name: string }[];
   created_at: string;
   updated_at: string;
 }
@@ -102,7 +106,17 @@ export interface FlowVersionDetail extends FlowVersion {
   definition: FlowDefinition;
 }
 
-export const listFlows = () => api<{ items: StudioFlow[] }>('/api/flows');
+/** List drafts, optionally filtered by organization (P9.3): folder, project, or tag. */
+export const listFlows = (
+  filters: { folderId?: string; projectId?: string; tagId?: string } = {},
+) => {
+  const params = new URLSearchParams();
+  if (filters.folderId) params.set('folder_id', filters.folderId);
+  if (filters.projectId) params.set('project_id', filters.projectId);
+  if (filters.tagId) params.set('tag_id', filters.tagId);
+  const query = params.toString();
+  return api<{ items: StudioFlow[] }>(`/api/flows${query ? `?${query}` : ''}`);
+};
 
 export const getFlow = (id: string) => api<StudioFlow>(`/api/flows/${id}`);
 

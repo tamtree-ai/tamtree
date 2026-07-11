@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { AuthLayout } from '../components/AuthLayout';
 import { Button } from '../components/ui/button';
@@ -9,9 +9,20 @@ import { Label } from '../components/ui/label';
 import { ApiError } from '../lib/api';
 import { useSessionActions } from '../lib/session';
 
+/** Turn an auth failure into plain-language copy, calling out spent invites. */
+export function authErrorMessage(cause: unknown): string {
+  if (cause instanceof ApiError && cause.code === 'invite_invalid') {
+    return 'That invite link is invalid, expired, or already used — ask whoever invited you for a fresh one.';
+  }
+  if (cause instanceof ApiError && cause.status !== 500) return cause.message;
+  return 'Something went wrong — please try again.';
+}
+
 export function RegisterPage() {
   const { register } = useSessionActions();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const inviteToken = searchParams.get('invite') ?? '';
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -23,14 +34,10 @@ export function RegisterPage() {
     setBusy(true);
     setError(null);
     try {
-      await register(name, email, password);
+      await register(name, email, password, inviteToken || undefined);
       navigate('/dashboard', { replace: true });
     } catch (cause) {
-      setError(
-        cause instanceof ApiError && cause.status !== 500
-          ? cause.message
-          : 'Something went wrong — please try again.',
-      );
+      setError(authErrorMessage(cause));
     } finally {
       setBusy(false);
     }
@@ -38,10 +45,19 @@ export function RegisterPage() {
 
   return (
     <AuthLayout>
-      <h1 className="text-[22px] font-bold tracking-[-.01em] text-ink">Create your workspace</h1>
+      <h1 className="text-[22px] font-bold tracking-[-.01em] text-ink">
+        {inviteToken ? 'Accept your invite' : 'Create your workspace'}
+      </h1>
       <p className="mt-[5px] mb-6 text-[12.5px] text-ink-3">
-        One account, your own workspace — ready in seconds.
+        {inviteToken
+          ? 'Create your account to join the workspace you were invited to.'
+          : 'One account, your own workspace — ready in seconds.'}
       </p>
+      {inviteToken && (
+        <p className="mb-4 rounded-sm bg-brand-soft px-3 py-2 text-[13px] text-brand-ink">
+          You’re joining an existing workspace — your account is added once you finish signing up.
+        </p>
+      )}
       <Card className="p-4.5">
         <form className="space-y-4" onSubmit={onSubmit}>
           <div>

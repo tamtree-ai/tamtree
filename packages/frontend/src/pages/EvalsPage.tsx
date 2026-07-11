@@ -332,7 +332,7 @@ function RunsCard({ suite }: { suite: EvalSuite }) {
   const [flowId, setFlowId] = useState('');
   const [openedRun, setOpenedRun] = useState<string | null>(null);
 
-  const flows = useQuery({ queryKey: ['flows'], queryFn: listFlows });
+  const flows = useQuery({ queryKey: ['flows'], queryFn: () => listFlows() });
   const published = (flows.data?.items ?? []).filter((flow) => flow.published_version > 0);
 
   const runs = useQuery({
@@ -468,7 +468,7 @@ function GatesCard({ suite }: { suite: EvalSuite }) {
   const [flowId, setFlowId] = useState('');
   const [threshold, setThreshold] = useState('90');
 
-  const flows = useQuery({ queryKey: ['flows'], queryFn: listFlows });
+  const flows = useQuery({ queryKey: ['flows'], queryFn: () => listFlows() });
   const gated = useQuery({
     queryKey: ['suite-gates', suite.id, flows.data?.items.length ?? 0],
     enabled: flows.data != null,

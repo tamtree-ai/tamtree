@@ -1,0 +1,166 @@
+/**
+ * P9.3 FE admin slice verification (session-scoped, not committed):
+ * settings tabs, invite-link journey incl. the spent-invite 410, API-key
+ * one-time reveal + revoke, flow organize dialog + filters, audit log,
+ * and the non-admin gate. Drives the running dev stack at :5173.
+ */
+
+import { expect, test } from '@playwright/test';
+
+const OWNER = { email: 'dev@tamtree.local', password: 'tamtree dev sandbox' };
+const STAMP = Date.now();
+const INVITEE = { name: 'Invited Editor', email: `invitee-${STAMP}@example.com`, password: 'invitee-password-1' };
+const SHOTS = process.env.SHOT_DIR ?? '/tmp/p93-shots';
+
+async function login(page: import('@playwright/test').Page, email: string, password: string) {
+  await page.goto('/login');
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Password').fill(password);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.waitForURL('**/dashboard');
+}
+
+test('P9.3 admin surface end-to-end', async ({ page, browser }) => {
+  // -- owner: settings visible in nav, all four tabs render ------------------
+  await login(page, OWNER.email, OWNER.password);
+  await expect(page.getByRole('link', { name: 'Settings' })).toBeVisible();
+  await page.getByRole('link', { name: 'Settings' }).click();
+  await page.waitForURL('**/settings');
+  for (const tab of ['Workspace', 'Members', 'API keys', 'Audit log']) {
+    await expect(page.getByRole('tab', { name: tab })).toBeVisible();
+  }
+
+  // -- workspace rename -------------------------------------------------------
+  const nameInput = page.getByLabel('Name');
+  await expect(nameInput).toHaveValue(/./); // loaded
+  const originalName = await nameInput.inputValue();
+  await nameInput.fill(`${originalName} ✎`);
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText('Saved.')).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/1-workspace-renamed.png` });
+  // rename it back
+  await nameInput.fill(originalName);
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText('Saved.')).toBeVisible();
+
+  // -- members: create an invite, capture the one-time link -------------------
+  await page.getByRole('tab', { name: 'Members' }).click();
+  await expect(page.getByText(OWNER.email)).toBeVisible();
+  await page.getByLabel('Email', { exact: true }).fill(INVITEE.email);
+  await page.getByLabel('Role for the invite').selectOption('editor');
+  await page.getByRole('button', { name: 'Create invite' }).click();
+  const linkCode = page.locator('code', { hasText: '/register?invite=' });
+  await expect(linkCode).toBeVisible();
+  const inviteLink = (await linkCode.textContent())!.trim();
+  await page.screenshot({ path: `${SHOTS}/2-invite-revealed.png` });
+  await expect(page.getByText(INVITEE.email).first()).toBeVisible(); // pending list
+
+  // -- invitee: register through the link in a fresh context ------------------
+  const inviteeCtx = await browser.newContext();
+  const inviteePage = await inviteeCtx.newPage();
+  await inviteePage.goto(inviteLink);
+  await expect(inviteePage.getByText('Accept your invite')).toBeVisible();
+  await expect(inviteePage.getByText(/joining an existing workspace/i)).toBeVisible();
+  await inviteePage.screenshot({ path: `${SHOTS}/3-register-invite.png` });
+  await inviteePage.getByLabel('Name').fill(INVITEE.name);
+  await inviteePage.getByLabel('Email').fill(INVITEE.email);
+  await inviteePage.getByLabel('Password').fill(INVITEE.password);
+  await inviteePage.getByRole('button', { name: 'Create account' }).click();
+  await inviteePage.waitForURL('**/dashboard');
+
+  // editor: no Settings nav; /settings shows the admin-only empty state
+  await expect(inviteePage.getByRole('link', { name: 'Settings' })).toHaveCount(0);
+  await inviteePage.goto('/settings');
+  await expect(inviteePage.getByText('Workspace settings are admin-only.')).toBeVisible();
+  await inviteePage.screenshot({ path: `${SHOTS}/4-editor-admin-only.png` });
+
+  // -- spent invite: registering again through the same link → 410 copy -------
+  const spentCtx = await browser.newContext();
+  const spentPage = await spentCtx.newPage();
+  await spentPage.goto(inviteLink);
+  await spentPage.getByLabel('Name').fill('Second Try');
+  await spentPage.getByLabel('Email').fill(`second-try-${STAMP}@example.com`);
+  await spentPage.getByLabel('Password').fill('another-password-1');
+  await spentPage.getByRole('button', { name: 'Create account' }).click();
+  await expect(
+    spentPage.getByText(/invalid, expired, or already used — ask whoever invited you/i),
+  ).toBeVisible();
+  await spentPage.screenshot({ path: `${SHOTS}/5-spent-invite-410.png` });
+  await spentCtx.close();
+
+  // -- owner sees the new member with role Editor ------------------------------
+  await page.reload();
+  await page.getByRole('tab', { name: 'Members' }).click();
+  const memberRow = page.locator('tr', { hasText: INVITEE.email });
+  await expect(memberRow.getByLabel(`Role for ${INVITEE.email}`)).toHaveValue('editor');
+
+  // owner may promote to admin (option exists for owners)
+  await memberRow.getByLabel(`Role for ${INVITEE.email}`).selectOption('admin');
+  await expect(memberRow.getByLabel(`Role for ${INVITEE.email}`)).toHaveValue('admin');
+  // invited session should have been revoked by the role change (SEC-A3)
+  await inviteePage.goto('/dashboard');
+  await inviteePage.waitForURL('**/login**');
+  await inviteeCtx.close();
+
+  // -- API keys: one-time reveal + revoke --------------------------------------
+  await page.getByRole('tab', { name: 'API keys' }).click();
+  await page.getByLabel('Name').fill(`Verify key ${STAMP}`);
+  await page.getByRole('button', { name: 'Create key' }).click();
+  const keyCode = page.locator('code', { hasText: /^ttk_/ });
+  await expect(keyCode).toBeVisible();
+  const plaintext = (await keyCode.textContent())!.trim();
+  expect(plaintext).toMatch(/^ttk_/);
+  await page.screenshot({ path: `${SHOTS}/6-key-revealed.png` });
+
+  // the minted key works against /v1
+  const v1 = await page.request.get('http://localhost:8000/v1/flows', {
+    headers: { Authorization: `Bearer ${plaintext}` },
+  });
+  expect(v1.status()).toBe(200);
+
+  await page.getByRole('button', { name: 'Done' }).click();
+  await expect(page.locator('code', { hasText: /^ttk_.{20,}/ })).toHaveCount(0); // gone after dismiss
+  const keyRow = page.locator('li', { hasText: `Verify key ${STAMP}` });
+  await keyRow.getByRole('button', { name: 'Revoke' }).click();
+  await expect(keyRow.getByText('Revoked')).toBeVisible();
+  // revoked key is dead on /v1
+  const v1After = await page.request.get('http://localhost:8000/v1/flows', {
+    headers: { Authorization: `Bearer ${plaintext}` },
+  });
+  expect(v1After.status()).toBe(401);
+
+  // -- flows: organize dialog + filter -----------------------------------------
+  await page.getByRole('link', { name: 'Workflows' }).click();
+  await page.waitForURL('**/flows');
+  const firstOrganize = page.getByRole('button', { name: 'Organize' }).first();
+  await firstOrganize.click();
+  await expect(page.getByText('Organize workflow')).toBeVisible();
+  await page.getByLabel('New folder name').fill(`Ops ${STAMP}`);
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(page.getByLabel('Folder', { exact: true })).toHaveValue(/./); // auto-selected new folder
+  await page.getByLabel('New tag name').fill(`prod-${STAMP}`);
+  await page.getByRole('button', { name: 'Add tag' }).click();
+  await expect(page.getByRole('button', { name: `prod-${STAMP}` })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.screenshot({ path: `${SHOTS}/7-organize-dialog.png` });
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Organize workflow')).toHaveCount(0);
+  // row shows folder + tag chips
+  await expect(page.locator('tbody').getByText(`Ops ${STAMP}`)).toBeVisible();
+  await expect(page.locator('tbody').getByText(`prod-${STAMP}`)).toBeVisible();
+  // filter by the new folder → exactly one row
+  await page.getByLabel('Filter by folder').selectOption({ label: `Ops ${STAMP}` });
+  await expect(page.locator('tbody tr')).toHaveCount(1);
+  await page.screenshot({ path: `${SHOTS}/8-flows-filtered.png` });
+  // filter by a folder with no flows? clear instead
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+
+  // -- audit log shows this session's actions ----------------------------------
+  await page.getByRole('link', { name: 'Settings' }).click();
+  await page.getByRole('tab', { name: 'Audit log' }).click();
+  await expect(page.getByText('workspace.update').first()).toBeVisible();
+  await expect(page.getByText('invite.create').first()).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/9-audit-log.png`, fullPage: true });
+});

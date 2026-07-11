@@ -38,12 +38,23 @@ export function useSession() {
 export function useSessionActions() {
   const queryClient = useQueryClient();
   return {
-    async login(email: string, password: string): Promise<void> {
-      await api('/api/auth/login', { method: 'POST', body: { email, password } });
+    async login(email: string, password: string, inviteToken?: string): Promise<void> {
+      await api('/api/auth/login', {
+        method: 'POST',
+        body: { email, password, ...(inviteToken ? { invite_token: inviteToken } : {}) },
+      });
       await queryClient.invalidateQueries({ queryKey: ['session'] });
     },
-    async register(name: string, email: string, password: string): Promise<void> {
-      await api('/api/auth/register', { method: 'POST', body: { name, email, password } });
+    async register(
+      name: string,
+      email: string,
+      password: string,
+      inviteToken?: string,
+    ): Promise<void> {
+      await api('/api/auth/register', {
+        method: 'POST',
+        body: { name, email, password, ...(inviteToken ? { invite_token: inviteToken } : {}) },
+      });
       await queryClient.invalidateQueries({ queryKey: ['session'] });
     },
     async logout(): Promise<void> {

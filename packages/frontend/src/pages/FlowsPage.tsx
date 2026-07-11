@@ -1,7 +1,9 @@
 /**
  * /flows — the workflows list (P2.6): every draft in the workspace, newest
  * change first, plus the WS9 entry point ("New workflow" → choose pipeline
- * or crew → starter draft → straight into the canvas).
+ * or crew → starter draft → straight into the canvas). P9.3 adds organization:
+ * a folder/tag filter bar, folder + tag chips per row, and an Organize dialog
+ * that files a flow and edits its tags (with inline tag/folder create).
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -9,11 +11,22 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { Button } from '../components/ui/button';
+import { DialogShell, FIELD_CLASS } from '../components/ui/dialog-shell';
+import { Input } from '../components/ui/input';
 import { newNodeInstance } from '../editor/convert';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { api } from '../lib/api';
-import { createFlow, listFlows } from '../lib/flows';
+import { createFlow, listFlows, type StudioFlow } from '../lib/flows';
 import { relativeTime } from '../lib/format';
+import {
+  createFolder,
+  createTag,
+  listFolders,
+  listTags,
+  setFlowOrganization,
+  type Folder,
+  type Tag,
+} from '../lib/organization';
 
 const TRIGGER_TYPE = 'tamtree.manual_trigger';
 const AGENT_TYPE = 'tamtree.agent';
@@ -57,17 +70,201 @@ export function starterDefinitionFor(
   return kind === 'crew' ? crewStarterDefinition(manifests) : pipelineStarterDefinition(manifests);
 }
 
+/** Move-and-tag dialog: full-set assignment via PUT /api/flows/{id}/organization. */
+function OrganizeDialog({
+  flow,
+  folders,
+  tags,
+  onClose,
+}: {
+  flow: StudioFlow;
+  folders: Folder[];
+  tags: Tag[];
+  onClose: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const [folderId, setFolderId] = useState<string>(flow.folder_id ?? '');
+  const [tagIds, setTagIds] = useState<string[]>(flow.tags.map((tag) => tag.id));
+  const [newTag, setNewTag] = useState('');
+  const [newFolder, setNewFolder] = useState('');
+
+  const addTag = useMutation({
+    mutationFn: () => createTag({ name: newTag.trim() }),
+    onSuccess: (tag) => {
+      setTagIds((current) => [...current, tag.id]);
+      setNewTag('');
+      void queryClient.invalidateQueries({ queryKey: ['tags'] });
+    },
+  });
+
+  const addFolder = useMutation({
+    mutationFn: () => createFolder({ name: newFolder.trim() }),
+    onSuccess: (folder) => {
+      setFolderId(folder.id);
+      setNewFolder('');
+      void queryClient.invalidateQueries({ queryKey: ['folders'] });
+    },
+  });
+
+  const save = useMutation({
+    mutationFn: () =>
+      setFlowOrganization(flow.id, { folder_id: folderId || null, tag_ids: tagIds }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['flows'] });
+      onClose();
+    },
+  });
+
+  const toggleTag = (id: string) =>
+    setTagIds((current) =>
+      current.includes(id) ? current.filter((tag) => tag !== id) : [...current, id],
+    );
+
+  return (
+    <DialogShell
+      title="Organize workflow"
+      subtitle={`File “${flow.name}” into a folder and manage its tags.`}
+      onClose={onClose}
+    >
+      <div className="space-y-5 px-5 py-4">
+        <div>
+          <label htmlFor="organize-folder" className="text-[13px] font-semibold text-ink">
+            Folder
+          </label>
+          <select
+            id="organize-folder"
+            className={`${FIELD_CLASS} mt-1.5`}
+            value={folderId}
+            onChange={(event) => setFolderId(event.target.value)}
+          >
+            <option value="">No folder</option>
+            {folders.map((folder) => (
+              <option key={folder.id} value={folder.id}>
+                {folder.name}
+              </option>
+            ))}
+          </select>
+          <form
+            className="mt-2 flex gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (newFolder.trim()) addFolder.mutate();
+            }}
+          >
+            <Input
+              aria-label="New folder name"
+              placeholder="New folder…"
+              value={newFolder}
+              onChange={(event) => setNewFolder(event.target.value)}
+            />
+            <Button
+              type="submit"
+              variant="ghost"
+              size="sm"
+              disabled={addFolder.isPending || !newFolder.trim()}
+            >
+              Add
+            </Button>
+          </form>
+        </div>
+
+        <div>
+          <p className="text-[13px] font-semibold text-ink">Tags</p>
+          {tags.length === 0 && (
+            <p className="mt-1.5 text-[12.5px] text-ink-3">No tags yet — create one below.</p>
+          )}
+          {tags.length > 0 && (
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {tags.map((tag) => {
+                const on = tagIds.includes(tag.id);
+                return (
+                  <button
+                    key={tag.id}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => toggleTag(tag.id)}
+                    className={`rounded-full border px-2.5 py-1 text-[12.5px] font-medium ${
+                      on
+                        ? 'border-brand bg-brand-soft text-brand-ink'
+                        : 'border-hairline-2 text-ink-2 hover:bg-surface-2'
+                    }`}
+                  >
+                    {tag.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <form
+            className="mt-2 flex gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (newTag.trim()) addTag.mutate();
+            }}
+          >
+            <Input
+              aria-label="New tag name"
+              placeholder="New tag…"
+              value={newTag}
+              onChange={(event) => setNewTag(event.target.value)}
+            />
+            <Button
+              type="submit"
+              variant="ghost"
+              size="sm"
+              disabled={addTag.isPending || !newTag.trim()}
+            >
+              Add tag
+            </Button>
+          </form>
+          {addTag.isError && (
+            <p className="mt-1 text-[12.5px] text-critical-ink">
+              {addTag.error instanceof Error ? addTag.error.message : 'Could not create the tag.'}
+            </p>
+          )}
+        </div>
+      </div>
+      <div className="flex items-center justify-end gap-2 border-t border-hairline px-5 py-3.5">
+        {save.isError && (
+          <p className="mr-auto text-[12.5px] text-critical-ink">
+            {save.error instanceof Error ? save.error.message : 'Could not save.'}
+          </p>
+        )}
+        <Button variant="ghost" size="sm" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button size="sm" disabled={save.isPending} onClick={() => save.mutate()}>
+          {save.isPending ? 'Saving…' : 'Save'}
+        </Button>
+      </div>
+    </DialogShell>
+  );
+}
+
 export function FlowsPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [kind, setKind] = useState<WorkflowKind>('pipeline');
-  const flows = useQuery({ queryKey: ['flows'], queryFn: listFlows });
+  const [folderFilter, setFolderFilter] = useState('');
+  const [tagFilter, setTagFilter] = useState('');
+  const [organizing, setOrganizing] = useState<StudioFlow | null>(null);
+
+  const flows = useQuery({
+    queryKey: ['flows', { folderId: folderFilter, tagId: tagFilter }],
+    queryFn: () =>
+      listFlows({ folderId: folderFilter || undefined, tagId: tagFilter || undefined }),
+  });
+  const folders = useQuery({ queryKey: ['folders'], queryFn: listFolders });
+  const tags = useQuery({ queryKey: ['tags'], queryFn: listTags });
   const manifestsQuery = useQuery({
     queryKey: ['node-types'],
     queryFn: () => api<{ items: NodeManifest[] }>('/api/node-types'),
     staleTime: 5 * 60_000,
   });
+
+  const folderName = (id: string | null): string | null =>
+    id ? (folders.data?.items.find((folder) => folder.id === id)?.name ?? null) : null;
 
   const create = useMutation({
     mutationFn: (workflowKind: WorkflowKind) => {
@@ -89,6 +286,8 @@ export function FlowsPage() {
     setDialogOpen(true);
   };
 
+  const hasFilter = folderFilter !== '' || tagFilter !== '';
+
   return (
     <div className="p-8">
       <div className="flex items-center justify-between">
@@ -103,6 +302,51 @@ export function FlowsPage() {
         </Button>
       </div>
 
+      <div className="mt-5 flex flex-wrap items-center gap-2.5">
+        <div className="w-[180px]">
+          <select
+            aria-label="Filter by folder"
+            className={FIELD_CLASS}
+            value={folderFilter}
+            onChange={(event) => setFolderFilter(event.target.value)}
+          >
+            <option value="">All folders</option>
+            {(folders.data?.items ?? []).map((folder) => (
+              <option key={folder.id} value={folder.id}>
+                {folder.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="w-[180px]">
+          <select
+            aria-label="Filter by tag"
+            className={FIELD_CLASS}
+            value={tagFilter}
+            onChange={(event) => setTagFilter(event.target.value)}
+          >
+            <option value="">All tags</option>
+            {(tags.data?.items ?? []).map((tag) => (
+              <option key={tag.id} value={tag.id}>
+                {tag.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        {hasFilter && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setFolderFilter('');
+              setTagFilter('');
+            }}
+          >
+            Clear filters
+          </Button>
+        )}
+      </div>
+
       {flows.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
       {flows.isError && (
         <p className="mt-6 text-sm text-critical-ink">
@@ -110,7 +354,7 @@ export function FlowsPage() {
         </p>
       )}
 
-      {flows.data && flows.data.items.length === 0 && (
+      {flows.data && flows.data.items.length === 0 && !hasFilter && (
         <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-hairline-2 bg-surface px-6 py-16 text-center">
           <p className="text-sm text-ink-2">No workflows yet.</p>
           <p className="mt-1 text-xs text-ink-3">
@@ -127,6 +371,10 @@ export function FlowsPage() {
         </div>
       )}
 
+      {flows.data && flows.data.items.length === 0 && hasFilter && (
+        <p className="mt-6 text-sm text-ink-3">No workflows match these filters.</p>
+      )}
+
       {flows.data && flows.data.items.length > 0 && (
         <div className="mt-6 overflow-hidden rounded border border-hairline bg-surface shadow-card">
           <table className="w-full text-left text-[13.5px]">
@@ -135,8 +383,9 @@ export function FlowsPage() {
                 <th className="px-4.5 py-2.5 font-semibold">Name</th>
                 <th className="px-4.5 py-2.5 font-semibold">Type</th>
                 <th className="px-4.5 py-2.5 font-semibold">Status</th>
-                <th className="px-4.5 py-2.5 font-semibold">Steps</th>
+                <th className="px-4.5 py-2.5 font-semibold">Folder &amp; tags</th>
                 <th className="px-4.5 py-2.5 font-semibold">Last change</th>
+                <th className="px-4.5 py-2.5" />
               </tr>
             </thead>
             <tbody>
@@ -169,13 +418,53 @@ export function FlowsPage() {
                       </span>
                     )}
                   </td>
-                  <td className="px-4.5 py-3 text-ink-2">{flow.definition?.nodes.length ?? 0}</td>
+                  <td className="px-4.5 py-3">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {folderName(flow.folder_id) && (
+                        <span className="text-[12.5px] text-ink-2">
+                          {folderName(flow.folder_id)}
+                        </span>
+                      )}
+                      {flow.tags.map((tag) => (
+                        <span
+                          key={tag.id}
+                          className="rounded-full bg-surface-2 px-2 py-0.5 text-[12px] font-medium text-ink-2"
+                        >
+                          {tag.name}
+                        </span>
+                      ))}
+                      {!flow.folder_id && flow.tags.length === 0 && (
+                        <span className="text-[12.5px] text-ink-3">—</span>
+                      )}
+                    </div>
+                  </td>
                   <td className="px-4.5 py-3 text-ink-3">{relativeTime(flow.updated_at)}</td>
+                  <td className="px-4.5 py-3 text-right">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setOrganizing(flow);
+                      }}
+                    >
+                      Organize
+                    </Button>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+      )}
+
+      {organizing && (
+        <OrganizeDialog
+          flow={organizing}
+          folders={folders.data?.items ?? []}
+          tags={tags.data?.items ?? []}
+          onClose={() => setOrganizing(null)}
+        />
       )}
 
       {dialogOpen && (

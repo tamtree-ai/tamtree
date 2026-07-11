@@ -101,6 +101,121 @@ function stubFlowsApi() {
 
 afterEach(() => vi.unstubAllGlobals());
 
+function stubOrganizeApi() {
+  const flowRow = {
+    id: 'flow-1',
+    name: 'Support triage',
+    flow_type: 'pipeline',
+    definition: { flow_type: 'pipeline', nodes: [], connections: [] },
+    published_version: 1,
+    is_active: true,
+    publish_status: 'idle',
+    folder_id: null,
+    tags: [],
+    created_at: '2026-07-01T10:00:00',
+    updated_at: '2026-07-01T10:00:00',
+  };
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).split('?')[0];
+    if (path.endsWith('/api/node-types')) return Promise.resolve(json({ items: [] }));
+    if (path.endsWith('/api/folders'))
+      return Promise.resolve(
+        json({
+          items: [
+            {
+              id: 'folder-1',
+              name: 'Operations',
+              parent_id: null,
+              project_id: null,
+              created_at: '2026-07-01T10:00:00',
+              updated_at: '2026-07-01T10:00:00',
+            },
+          ],
+        }),
+      );
+    if (path.endsWith('/api/tags'))
+      return Promise.resolve(
+        json({ items: [{ id: 'tag-1', name: 'production', created_at: '2026-07-01T10:00:00' }] }),
+      );
+    if (path.endsWith('/api/flows/flow-1/organization') && init?.method === 'PUT')
+      return Promise.resolve(
+        json({ ...flowRow, folder_id: 'folder-1', tags: [{ id: 'tag-1', name: 'production' }] }),
+      );
+    if (path.endsWith('/api/flows')) return Promise.resolve(json({ items: [flowRow] }));
+    return Promise.resolve(json({ items: [] }));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+describe('FlowsPage organize dialog', () => {
+  it('files a flow into a folder and toggles a tag via a full-set PUT', async () => {
+    const fetchMock = stubOrganizeApi();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { FlowsPage } = await import('./FlowsPage');
+
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/flows']}>
+          <FlowsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Organize' }));
+    fireEvent.change(await screen.findByLabelText('Folder'), {
+      target: { value: 'folder-1' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'production' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      const put = fetchMock.mock.calls.find(
+        ([url, init]) =>
+          String(url).endsWith('/api/flows/flow-1/organization') &&
+          (init as RequestInit | undefined)?.method === 'PUT',
+      );
+      expect(put).toBeTruthy();
+      expect(JSON.parse(String((put![1] as RequestInit).body))).toEqual({
+        folder_id: 'folder-1',
+        tag_ids: ['tag-1'],
+      });
+    });
+    // the dialog closes on success
+    await waitFor(() => expect(screen.queryByText('Organize workflow')).toBeNull());
+  });
+
+  it('filters the list by folder', async () => {
+    const fetchMock = stubOrganizeApi();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { FlowsPage } = await import('./FlowsPage');
+
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/flows']}>
+          <FlowsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await screen.findByRole('option', { name: 'Operations' });
+    fireEvent.change(screen.getByLabelText('Filter by folder'), {
+      target: { value: 'folder-1' },
+    });
+    await waitFor(() => {
+      const filtered = fetchMock.mock.calls.find(([url]) =>
+        String(url).includes('/api/flows?folder_id=folder-1'),
+      );
+      expect(filtered).toBeTruthy();
+    });
+  });
+});
+
 describe('FlowsPage create dialog', () => {
   it('posts flow_type crew when AI crew is chosen', async () => {
     const fetchMock = stubFlowsApi();

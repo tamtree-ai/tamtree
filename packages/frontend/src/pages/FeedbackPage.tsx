@@ -110,7 +110,7 @@ function OnlineQualityCard() {
 export function FeedbackPage() {
   const [tab, setTab] = useState<TabKey>('all');
   const feedback = useQuery({ queryKey: ['feedback'], queryFn: () => listFeedback({ limit: 200 }) });
-  const flows = useQuery({ queryKey: ['flows'], queryFn: listFlows });
+  const flows = useQuery({ queryKey: ['flows'], queryFn: () => listFlows() });
   const flowName = (id: string) => flows.data?.items.find((flow) => flow.id === id)?.name ?? 'workflow';
 
   const all = feedback.data?.items ?? [];

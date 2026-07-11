@@ -1,18 +1,20 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 
 import { AuthLayout } from '../components/AuthLayout';
 import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
-import { ApiError } from '../lib/api';
 import { useSessionActions } from '../lib/session';
+import { authErrorMessage } from './RegisterPage';
 
 export function LoginPage() {
   const { login } = useSessionActions();
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams] = useSearchParams();
+  const inviteToken = searchParams.get('invite') ?? '';
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -23,15 +25,11 @@ export function LoginPage() {
     setBusy(true);
     setError(null);
     try {
-      await login(email, password);
+      await login(email, password, inviteToken || undefined);
       const from = (location.state as { from?: string } | null)?.from;
       navigate(from ?? '/dashboard', { replace: true });
     } catch (cause) {
-      setError(
-        cause instanceof ApiError && cause.status !== 500
-          ? cause.message
-          : 'Something went wrong — please try again.',
-      );
+      setError(authErrorMessage(cause));
     } finally {
       setBusy(false);
     }
@@ -41,8 +39,15 @@ export function LoginPage() {
     <AuthLayout>
       <h1 className="text-[22px] font-bold tracking-[-.01em] text-ink">Welcome back</h1>
       <p className="mt-[5px] mb-6 text-[12.5px] text-ink-3">
-        Sign in to your workspace to continue.
+        {inviteToken
+          ? 'Sign in to add this account to the workspace you were invited to.'
+          : 'Sign in to your workspace to continue.'}
       </p>
+      {inviteToken && (
+        <p className="mb-4 rounded-sm bg-brand-soft px-3 py-2 text-[13px] text-brand-ink">
+          You’re joining an existing workspace — signing in adds this account to it.
+        </p>
+      )}
       <Card className="p-4.5">
         <form className="space-y-4" onSubmit={onSubmit}>
           <div>

@@ -257,6 +257,34 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 
 ## Session notes
 
+**2026-07-11 — crew editor inspector gating fix + Agent-node dead-port
+removal (bugfix, not a roadmap task).** Two small, independent corrections to
+the crew authoring surface, each with tests, gates green throughout.
+
+- **Crew editor node inspector was unreachable.** `FlowCanvas` unconditionally
+  swapped `ParamPanel` for `CrewChatPanel` in crew flows (`showCrewChat ? chat
+  : inspector`), so selecting a crew node never opened its inspector — and the
+  Agent node's `agent_reference` "Choose an agent" picker had no way to render.
+  Fixed so the crew editor shows the inspector while a node is selected and the
+  chat otherwise (deselect → chat returns); pipelines unchanged. `CrewChatPanel`
+  stays **mounted and hidden via CSS** (never conditionally unmounted) so
+  selecting a node can't reset its conversation id / SSE run stream. "Run from
+  here" (pipeline partial-run) stays suppressed in crews. Gating extracted to a
+  presentational `EditorSidePanel` with a new `FlowCanvas.test.tsx` (4 cases).
+- **Agent node manifest carried 7 dead attachment ports.** The `ai_model`,
+  `ai_tool`, `ai_skill`, `ai_knowledge`, `ai_persona`, `ai_guardrail`,
+  `ai_memory` input ports were never wired (the lead's config comes from the
+  referenced agent, P-AGENTS) and showed as misleading, unconnectable handles.
+  Removed `_AI_ATTACHMENT_PORTS` + the unused `PortSpec` import; the Agent node
+  now inherits the default `[main]` input, and the description is reworded.
+  Shared port vocabulary (SDK/frontend port types, colors, compatibility, the
+  engine validator) is untouched. Test assertions that pinned the old ports
+  updated; engine port-cluster coverage relocated to a synthetic `test.agent`
+  fixture manifest so the validator path stays exercised.
+- **Gates:** `make gates` green — ruff / ruff-format / mypy (303 files) /
+  lint-imports (5 contracts kept) / pytest **1015 passed, 3 skipped**;
+  frontend eslint + tsc + vitest **185 passed (33 files)** + build.
+
 **2026-07-11 — P7.8 + P7.9 COMPLETE — SkillScanWorkflow + P7 exit (WS3/WS4,
 D6). P7 (Trust layer) is CLOSED.** Working mode: Opus 4.8 implemented P7.8
 end-to-end to the lead's spec (engine slice, then the server slice adapted to

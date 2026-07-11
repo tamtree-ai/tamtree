@@ -23,8 +23,8 @@ content has no per-subject linkage, so the request body carries an optional
 (P7.6) rides the same transaction: rows on the subject's runs cascade with
 the runs delete (`feedback.run_id` FK), and rows carrying the subject's
 `end_user_id` on other runs are deleted explicitly — feedback comments are
-subject content. Recording the erase as an audit event is still a documented
-follow-up (the `audit_log` table exists since P7.2).
+subject content. The erase is recorded as a `privacy.erase` audit event by
+the P9.5 config-mutation sweep (`audit_sweep.py`).
 """
 
 import logging

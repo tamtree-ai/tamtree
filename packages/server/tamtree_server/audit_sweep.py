@@ -1,0 +1,207 @@
+"""P9.5 config-mutation audit sweep (WS7 + SEC-H1, §7.1).
+
+Every mutating `/api` route produces one `audit_log` row without hand-editing
+each handler: an HTTP middleware derives `resource.verb` actions from the
+same `(METHOD, path_format)` keys the P9.3 authz matrix enumerates, so the
+two stay in lockstep (one collection test asserts total coverage).
+
+Three route classes:
+- **generic** — the middleware writes `agent.create`, `folder.delete`, … on
+  a 2xx, with the trailing path param as the target id;
+- **handler-owned** (`HANDLER_OWNED`) — routes whose handlers already write
+  richer same-transaction rows (P7.2 policies, P9.3 admin, publish/rollback,
+  template import); the middleware skips their successes to avoid doubles;
+- **run triggers** (`ACTION_OVERRIDES` → `run.trigger`) — the WS7 "audit …
+  every run trigger" half for the studio surface (test-run, crew chat,
+  eval-suite runs). `/v1` + webhook triggers are the P9.5 follow-up slice.
+
+Denied attempts: the authz-matrix gate stamps `request.state` before raising,
+and the middleware records the 403 as `outcome='denied'` — for every route,
+including handler-owned ones (their handlers never ran).
+
+The row is written post-response in its own short transaction (RLS context
+from the session workspace). A failed audit write logs a warning and never
+fails the request — the mutation already committed; losing one generic row
+beats turning every endpoint fail-closed on a second connection. Request
+bodies are never recorded (credentials travel through these routes).
+"""
+
+import json
+import logging
+from collections.abc import Awaitable, Callable
+
+from fastapi import Request, Response
+from fastapi.routing import APIRoute
+from sqlalchemy import text
+from tamtree_sdk.hooks import WorkspaceContext
+
+from tamtree_server.authz import STUDIO_AUTHZ_MATRIX
+
+__all__ = [
+    "ACTION_OVERRIDES",
+    "HANDLER_OWNED",
+    "audit_sweep_middleware",
+    "derive_audit_action",
+]
+
+logger = logging.getLogger(__name__)
+
+_MUTATING = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+_VERBS = {"POST": "create", "PUT": "update", "PATCH": "update", "DELETE": "delete"}
+
+# Mutating routes whose handlers write their own richer audit rows in the
+# same transaction as the mutation — the sweep skips their successes.
+HANDLER_OWNED: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("DELETE", "/api/keys/{key_id}"),
+        ("DELETE", "/api/policies/{policy_id}"),
+        ("DELETE", "/api/workspaces/invites/{invite_id}"),
+        ("DELETE", "/api/workspaces/members/{user_id}"),
+        ("PATCH", "/api/policies/{policy_id}"),
+        ("PATCH", "/api/workspaces"),
+        ("PATCH", "/api/workspaces/members/{user_id}"),
+        ("POST", "/api/flows/{flow_id}/publish"),
+        ("POST", "/api/flows/{flow_id}/versions/{version}/rollback"),
+        ("POST", "/api/keys"),
+        ("POST", "/api/policies"),
+        ("POST", "/api/templates/import"),
+        ("POST", "/api/workspaces/invites"),
+        ("POST", "/api/workspaces/members"),
+        ("PUT", "/api/guardrails/{detector}"),
+    }
+)
+
+# Irregular names the derivation below can't guess. Run-starting routes all
+# audit as `run.trigger` so one query answers "who ran what, when"; the
+# handler-owned entries here keep a *denied* attempt under the same action
+# name the handler's success row uses.
+ACTION_OVERRIDES: dict[tuple[str, str], tuple[str, str]] = {
+    ("DELETE", "/api/keys/{key_id}"): ("api_key.revoke", "api_key"),
+    ("DELETE", "/api/workspaces/invites/{invite_id}"): ("invite.revoke", "invite"),
+    ("DELETE", "/api/workspaces/members/{user_id}"): ("member.remove", "member"),
+    ("PATCH", "/api/workspaces/members/{user_id}"): ("member.role_change", "member"),
+    ("POST", "/api/change-proposals/{proposal_id}/dismiss"): (
+        "change_proposal.dismiss",
+        "change_proposal",
+    ),
+    ("POST", "/api/conversations/{conversation_id}/message"): ("run.trigger", "conversation"),
+    ("POST", "/api/eval-suites/{suite_id}/cases/from-run/{run_id}"): (
+        "eval_suite_case.seed_from_run",
+        "eval_suite_case",
+    ),
+    ("POST", "/api/eval-suites/{suite_id}/run"): ("run.trigger", "eval_suite"),
+    ("POST", "/api/flows/{flow_id}/test-run"): ("run.trigger", "flow"),
+    ("POST", "/api/flows/{flow_id}/versions/{version}/rollback"): ("flow.rollback", "flow"),
+    ("POST", "/api/keys"): ("api_key.create", "api_key"),
+    ("POST", "/api/privacy/erase/{end_user_id}"): ("privacy.erase", "end_user"),
+    ("POST", "/api/workspaces/invites"): ("invite.create", "invite"),
+    ("POST", "/api/workspaces/members"): ("member.add", "member"),
+}
+
+
+def _singular(segment: str) -> str:
+    word = segment.replace("-", "_")
+    if word.endswith("ies"):
+        return word[:-3] + "y"
+    if word.endswith("s"):
+        return word[:-1]
+    return word
+
+
+def derive_audit_action(method: str, path_format: str) -> tuple[str, str]:
+    """`(METHOD, path_format)` → `(action, target_type)`.
+
+    `/api/agents/{agent_id}` PATCH → `agent.update`; a trailing static
+    segment on a POST is the verb itself: `/api/flows/{flow_id}/activate` →
+    `flow.activate`.
+    """
+    override = ACTION_OVERRIDES.get((method, path_format))
+    if override is not None:
+        return override
+    segments = [s for s in path_format.split("/") if s and s != "api"]
+    statics = [s for s in segments if not s.startswith("{")]
+    # a non-plural trailing static on a POST is the verb itself (…/activate,
+    # …/publish); a plural one is a sub-collection create (…/cases)
+    if (
+        method == "POST"
+        and not segments[-1].startswith("{")
+        and len(statics) > 1
+        and not statics[-1].endswith("s")
+    ):
+        verb = statics[-1].replace("-", "_")
+        resource = "_".join(_singular(s) for s in statics[:-1])
+    else:
+        verb = _VERBS[method]
+        resource = "_".join(_singular(s) for s in statics)
+    return f"{resource}.{verb}", resource
+
+
+async def audit_sweep_middleware(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    """The sweep, registered via `app.middleware("http")` in `create_app`.
+    The DB engine resolves lazily from `app.state.v1` (None in injected
+    test/kernel-smoke apps — the sweep no-ops there)."""
+    response = await call_next(request)
+    try:
+        await _record(request, response)
+    except Exception:
+        logger.warning("audit sweep write failed", exc_info=True)
+    return response
+
+
+async def _record(request: Request, response: Response) -> None:
+    if request.method not in _MUTATING or not request.url.path.startswith("/api"):
+        return
+    deps = getattr(request.app.state, "v1", None)
+    if deps is None:
+        return
+    ctx: WorkspaceContext | None = getattr(request.state, "workspace", None)
+    if ctx is None:  # anonymous (auth surface) — hand-audited separately
+        return
+    denied = getattr(request.state, "authz_denied", False)
+    if denied:
+        outcome = "denied"
+    elif 200 <= response.status_code < 300:
+        outcome = "success"
+    else:  # validation/conflict noise is not an audit event
+        return
+    route = request.scope.get("route")
+    if not isinstance(route, APIRoute):
+        return
+    key = (request.method, route.path_format)
+    if outcome == "success" and key in HANDLER_OWNED:
+        return  # the handler wrote the richer row in-transaction
+    action, target_type = derive_audit_action(*key)
+    params = list(request.path_params.values())
+    target_id = str(params[-1]) if params else None
+    principal = ctx.principal
+    actor_user_id = principal.removeprefix("user:") if principal.startswith("user:") else None
+    async with deps.db.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"),
+            {"ws": ctx.workspace_id},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO audit_log (workspace_id, actor_user_id, actor_role, action,"
+                " target_type, target_id, outcome, metadata)"
+                " VALUES (:ws, :actor, :role, :action, :ttype, :tid, :outcome, :metadata)"
+            ),
+            {
+                "ws": ctx.workspace_id,
+                "actor": actor_user_id,
+                "role": ctx.role,
+                "action": action,
+                "ttype": target_type,
+                "tid": target_id,
+                "outcome": outcome,
+                "metadata": json.dumps({"method": request.method, "path": route.path_format}),
+            },
+        )
+
+
+def sweep_coverage() -> dict[tuple[str, str], str]:
+    """Every mutating matrix route → the action it audits as (test surface)."""
+    return {key: derive_audit_action(*key)[0] for key in STUDIO_AUTHZ_MATRIX if key[0] in _MUTATING}

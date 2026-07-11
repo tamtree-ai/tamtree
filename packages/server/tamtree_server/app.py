@@ -25,6 +25,7 @@ from starlette.middleware.cors import CORSMiddleware
 from tamtree_sdk import PluginRegistry
 
 from tamtree_server.agents_api import agents_router
+from tamtree_server.audit_sweep import audit_sweep_middleware
 from tamtree_server.auth import (
     AuthDeps,
     SessionAuthProvider,
@@ -243,6 +244,11 @@ def create_app(
         studio_routers.append(tools_router)  # tools + MCP servers (P5.5)
     for router in studio_routers:
         app.include_router(router, dependencies=[Depends(enforce_studio_authz)])
+
+    # P9.5 audit sweep: one audit_log row per mutating /api request (WS7 +
+    # SEC-H1); registered before csrf_guard so the CSRF 403 (no session
+    # context resolved yet) never reaches it.
+    app.middleware("http")(audit_sweep_middleware)
 
     @app.middleware("http")
     async def csrf_guard(

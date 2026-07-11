@@ -287,7 +287,9 @@ async def enforce_studio_authz(
     key = (request.method, route.path_format)
     minimum = STUDIO_AUTHZ_MATRIX.get(key)
     if minimum is None:
+        request.state.authz_denied = True  # the P9.5 audit sweep records the attempt
         raise ApiError(403, "forbidden", "This route is not registered in the authorization matrix")
     if not role_at_least(ctx.role, minimum):
+        request.state.authz_denied = True
         raise ApiError(403, "forbidden", f"This action requires the {minimum} role")
     return ctx

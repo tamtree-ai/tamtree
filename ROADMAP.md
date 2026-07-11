@@ -233,7 +233,7 @@
 - [x] P9.4 Template packages (D12) → WS7, §17.9 *(2026-07-11 — sdk §17.9/§17.10 formats (`TemplateManifest` + `ResourceEnvelope`, typed credential-type/model-capability/plugin/tool requirement slots); export walks the flow's dependency closure (sub-/error-flows, agents, personas, skills, KB configs), rewrites ids→slugs, credential ids→type slots, model refs→capability slots, and secret-scans every serialized resource before a byte leaves — `GET /api/flows/{id}/export`, FlowsPage per-row Export, `tamtree template package`; import = fetch (file/URL/gallery) → fail-fast manifest + plugin-semver validation → security pass (skills through the WS3 scan/quarantine machinery, code nodes flagged via manifest `code` params, expected tools surfaced by name, policies forced `advisory`) → wizard mapping step binds credential/model slots → one-transaction draft install (a quarantining skill aborts the whole install fail-closed; triggers land inert); migration 0035; `/templates` gallery + import wizard; `examples/templates/` corpus (`support-crew`, `data-stamper`) is the CI-imported gallery. Full note in the session notes.)*
   - Build: `template.yaml` manifest (name/version/description + `requires`: credential-**type** slots, model-**capability** slots, plugin contracts); export = flow + dependency closure (agents, skills, personas, widgets, KB configs) via `GET /api/flows/{id}/export` + `tamtree template package`; import pipeline — fetch (upload/URL/git repo) → manifest + contract-version validation (fail fast, same behavior as §17.8) → security pass (skills → WS3 quarantine, Code nodes flagged for review, tool egress allowlists surfaced) → **mapping step** (importer binds credential + model slots to their own) → install as **drafts** → activation only through publish + gate; mandatory policies auto-attach on install (P7.2); gallery seeded from `examples/` (each example *is* a valid template package — CI imports them) + import-from-URL/file UI
   - Accept: §13 template round-trip — export → import → resource-identical; secret scan blocks secret material at export **and** import; imported skills land quarantined; triggers land disabled; unmet plugin requirement fails install with a clear error
-- [ ] P9.5 Insights dashboard (executions/failures/durations/cost/quality from rollups — *no* auto-mining, that's post-v1) + audit log on every config mutation and run trigger + OTel tracing (GenAI semconv — a run is a trace, steps are spans with model/token/cost attrs) + Prometheus metrics endpoint (§5)
+- [ ] P9.5 Insights dashboard (executions/failures/durations/cost/quality from rollups — *no* auto-mining, that's post-v1) + audit log on every config mutation and run trigger + OTel tracing (GenAI semconv — a run is a trace, steps are spans with model/token/cost attrs) + Prometheus metrics endpoint (§5) *(part 1 landed 2026-07-11: the config-mutation/run-trigger audit sweep for the studio surface — see session note; dashboard, OTel, Prometheus, and the hand-written SEC-H1 events remain)*
 - [ ] P9.6 Git sync: push/pull/diff of flows/agents/policies/skills as K8s-style YAML per the WS7 layout (secrets = `secretRef` names only; pull validates schema/refs/scan status before upsert) + `git` `SkillSource` (§17.8) + `tamtree` CLI (`login pull push diff run` — `template install|package` lands in P9.4, `plugin test` in P9.8)
 - [ ] P9.7 Multi-tenant readiness gate: per-workspace concurrent-run quota (Redis counter, decremented by `finalize_run`), per-key rate limits, budget kill-switch — enforcement tests for all three
 - [ ] P9.8 Plugin author kit → §20.5
@@ -263,6 +263,39 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-11 — P9.5 part 1 — config-mutation audit sweep (WS7 + SEC-H1,
+§7.1).** The "audit log on every config mutation and run trigger" half of
+P9.5 for the studio surface, one self-contained commit (P9.5 stays open:
+insights dashboard, OTel, Prometheus, and the hand-written SEC-H1 events
+follow — itemized in HANDOVER Next Steps).
+
+- **`audit_sweep.py`** — an HTTP middleware derives one `resource.verb`
+  audit row per mutating `/api` request from the same `(METHOD,
+  path_format)` keys the P9.3 authz matrix enumerates, so authz and audit
+  stay in lockstep. Three route classes: **generic** (`agent.create`,
+  `folder.delete`, trailing-static POST verbs like `flow.activate`);
+  **handler-owned** (`HANDLER_OWNED` — P7.2 policies, P9.3 admin,
+  publish/rollback, template import keep their richer same-transaction
+  rows; the sweep skips their successes); **run triggers**
+  (`ACTION_OVERRIDES` → `run.trigger` for test-run, crew chat messages,
+  eval-suite runs — one query answers "who ran what, when"). GDPR erase now
+  audits as `privacy.erase` (closes the P6.8 documented follow-up).
+- **Denied attempts recorded:** `enforce_studio_authz` stamps
+  `request.state.authz_denied` before raising; the sweep writes the 403 as
+  `outcome='denied'` under the same action name the success row would use —
+  including for handler-owned routes (their handlers never ran).
+- **Fail-open by design:** the row is written post-response in its own
+  short RLS transaction; a failed audit write logs a warning and never
+  fails the request (the mutation already committed). Request bodies are
+  never recorded — credentials travel through these routes.
+- **Tests (+7, `test_audit_sweep.py`):** totality (every mutating matrix
+  route derives a well-formed action; the matrix bijection test ties the
+  matrix to the mounted surface, so the sweep provably covers every
+  mutating `/api` route; the handler-owned/override sets can't go stale),
+  derivation spot checks, and behavioral rows: create/update with actor,
+  handler-owned never double-writes, 4xx noise is not an audit event, a
+  viewer's denied attempt records `denied` through the real invite journey.
 
 **2026-07-11 — P9.4 COMPLETE — template packages (D12, §17.9/§17.10; WS7/WS9).**
 Working mode: Fable 5 lead + implementer end-to-end across two sessions —

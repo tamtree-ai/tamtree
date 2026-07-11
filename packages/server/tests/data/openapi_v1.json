@@ -1040,6 +1040,24 @@
         "title": "CredentialPage",
         "type": "object"
       },
+      "CredentialSlotOut": {
+        "properties": {
+          "slot": {
+            "title": "Slot",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slot",
+          "type"
+        ],
+        "title": "CredentialSlotOut",
+        "type": "object"
+      },
       "CredentialTypePage": {
         "properties": {
           "items": {
@@ -2524,6 +2542,45 @@
         "title": "FolderOut",
         "type": "object"
       },
+      "GalleryEntry": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "description"
+        ],
+        "title": "GalleryEntry",
+        "type": "object"
+      },
+      "GalleryPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GalleryEntry"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "GalleryPage",
+        "type": "object"
+      },
       "GateResultOut": {
         "description": "One suite's contribution to a publish gate (P7.5).",
         "properties": {
@@ -2735,6 +2792,213 @@
           "external_id"
         ],
         "title": "IdentityOut",
+        "type": "object"
+      },
+      "ImportRequest": {
+        "properties": {
+          "credentials": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Credentials",
+            "type": "object"
+          },
+          "data_base64": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Base64"
+          },
+          "gallery": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gallery"
+          },
+          "models": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "object"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "title": "ImportRequest",
+        "type": "object"
+      },
+      "ImportResponse": {
+        "properties": {
+          "agents": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Agents",
+            "type": "object"
+          },
+          "flows": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Flows",
+            "type": "object"
+          },
+          "knowledge_bases": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Knowledge Bases",
+            "type": "object"
+          },
+          "personas": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Personas",
+            "type": "object"
+          },
+          "policies": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Policies",
+            "type": "object"
+          },
+          "skills": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Skills",
+            "type": "object"
+          }
+        },
+        "required": [
+          "flows",
+          "agents",
+          "skills",
+          "personas",
+          "knowledge_bases",
+          "policies"
+        ],
+        "title": "ImportResponse",
+        "type": "object"
+      },
+      "InspectRequest": {
+        "properties": {
+          "data_base64": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Base64"
+          },
+          "gallery": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gallery"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "title": "InspectRequest",
+        "type": "object"
+      },
+      "InspectResponse": {
+        "properties": {
+          "credentials": {
+            "items": {
+              "$ref": "#/components/schemas/CredentialSlotOut"
+            },
+            "title": "Credentials",
+            "type": "array"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelSlotOut"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "plugins": {
+            "items": {
+              "$ref": "#/components/schemas/PluginRequirementOut"
+            },
+            "title": "Plugins",
+            "type": "array"
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/ResourceSummary"
+            },
+            "title": "Resources",
+            "type": "array"
+          },
+          "security": {
+            "$ref": "#/components/schemas/SecuritySummary"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "description",
+          "resources",
+          "credentials",
+          "models",
+          "plugins",
+          "security"
+        ],
+        "title": "InspectResponse",
         "type": "object"
       },
       "InviteCreate": {
@@ -4249,6 +4513,24 @@
         "title": "ModelProfileUpdate",
         "type": "object"
       },
+      "ModelSlotOut": {
+        "properties": {
+          "capability": {
+            "title": "Capability",
+            "type": "string"
+          },
+          "slot": {
+            "title": "Slot",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slot",
+          "capability"
+        ],
+        "title": "ModelSlotOut",
+        "type": "object"
+      },
       "NodeInstance": {
         "additionalProperties": false,
         "properties": {
@@ -4583,6 +4865,27 @@
           "enabled"
         ],
         "title": "PluginPatch",
+        "type": "object"
+      },
+      "PluginRequirementOut": {
+        "properties": {
+          "contracts": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Contracts",
+            "type": "object"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "contracts"
+        ],
+        "title": "PluginRequirementOut",
         "type": "object"
       },
       "PolicyCreate": {
@@ -4998,6 +5301,29 @@
         "title": "RegisterBody",
         "type": "object"
       },
+      "ResourceSummary": {
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "display_name"
+        ],
+        "title": "ResourceSummary",
+        "type": "object"
+      },
       "RoutingRuleOut": {
         "properties": {
           "profile_names": {
@@ -5194,6 +5520,47 @@
           "detail"
         ],
         "title": "ScanFindingOut",
+        "type": "object"
+      },
+      "SecuritySummary": {
+        "description": "What the importer confirms before installing (\u00a717.9 security pass).",
+        "properties": {
+          "code_nodes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Code Nodes",
+            "type": "array"
+          },
+          "policies_installed_as_advisory": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Policies Installed As Advisory",
+            "type": "array"
+          },
+          "skills_scanned_async": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skills Scanned Async",
+            "type": "array"
+          },
+          "tools_expected": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools Expected",
+            "type": "array"
+          }
+        },
+        "required": [
+          "skills_scanned_async",
+          "code_nodes",
+          "tools_expected",
+          "policies_installed_as_advisory"
+        ],
+        "title": "SecuritySummary",
         "type": "object"
       },
       "SeedFromRun": {

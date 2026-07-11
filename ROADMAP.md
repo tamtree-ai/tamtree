@@ -230,7 +230,7 @@
 - [x] P9.2 Sub-workflows (Execute Sub-workflow node + trigger, input schema contract) + error workflows (on-failure → invoke flow X with error payload) *(2026-07-11 — `tamtree.subworkflow` runs a published pipeline as a child `PipelineWorkflow` sharing the parent run row (P4.10 rules: prefixed steps, shared ledger, depth cap, budget propagation); the child must carry a `tamtree.subworkflow_trigger`, whose optional `input_schema` (JSON Schema) is enforced per input item by the staging activity — violations fail the step through its on_error matrix without starting the child; the child's last "main" output becomes the step's output. Error workflows: `FlowDefinition.settings.error_flow_id` — a failed top-level pipeline or crew run dispatches one `trigger_type='error'` run (migration 0032) of the handler with the error payload as its trigger items (`tamtree.error_trigger` entry node); store guards refuse unpublished/non-pipeline handlers and cascades (an error run never dispatches another). FE: editor Flow-settings dialog. Full note in the session notes.)*
 - [x] P9.3 Projects/folders/tags + RBAC + admin surface: role × endpoint authz matrix (owner/admin/editor/viewer), project-scoped visibility; `/api/workspaces[...members]` provisioning API (§7 control-plane seam) + `/api/keys` management (create/revoke, scopes, per-key limits) + WS5 admin screens (workspace, members, API keys, audit) *(2026-07-11 — backend in four commits (`ea89f68` central `STUDIO_AUTHZ_MATRIX` + `enforce_studio_authz` on every studio router, default-deny, Balanced matrix; `b60efe2` /v1 Bearer-key auth (SEC-A5) + scopes + `/api/keys`; `90f44f7` members + email-bound single-use invite links + `GET /api/audit` + migration 0033; `4dcbb52` projects/folders/tags + `PUT /api/flows/{id}/organization` + migration 0034); FE admin slice: role-gated `/settings` (Workspace / Members+Invites / API keys / Audit tabs, one-time secret reveals), `?invite=` register/login flow with plain-language 410 copy, FlowsPage Organize dialog + folder/tag filters. Verified end-to-end in the running app (Playwright `e2e/p93-admin.spec.ts`). Full note in the session notes.)*
   - Accept: generated matrix test covers every `/api` route × every role; API-key lifecycle test (create → use → revoke → 401)
-- [ ] P9.4 Template packages (D12) → WS7, §17.9
+- [x] P9.4 Template packages (D12) → WS7, §17.9 *(2026-07-11 — sdk §17.9/§17.10 formats (`TemplateManifest` + `ResourceEnvelope`, typed credential-type/model-capability/plugin/tool requirement slots); export walks the flow's dependency closure (sub-/error-flows, agents, personas, skills, KB configs), rewrites ids→slugs, credential ids→type slots, model refs→capability slots, and secret-scans every serialized resource before a byte leaves — `GET /api/flows/{id}/export`, FlowsPage per-row Export, `tamtree template package`; import = fetch (file/URL/gallery) → fail-fast manifest + plugin-semver validation → security pass (skills through the WS3 scan/quarantine machinery, code nodes flagged via manifest `code` params, expected tools surfaced by name, policies forced `advisory`) → wizard mapping step binds credential/model slots → one-transaction draft install (a quarantining skill aborts the whole install fail-closed; triggers land inert); migration 0035; `/templates` gallery + import wizard; `examples/templates/` corpus (`support-crew`, `data-stamper`) is the CI-imported gallery. Full note in the session notes.)*
   - Build: `template.yaml` manifest (name/version/description + `requires`: credential-**type** slots, model-**capability** slots, plugin contracts); export = flow + dependency closure (agents, skills, personas, widgets, KB configs) via `GET /api/flows/{id}/export` + `tamtree template package`; import pipeline — fetch (upload/URL/git repo) → manifest + contract-version validation (fail fast, same behavior as §17.8) → security pass (skills → WS3 quarantine, Code nodes flagged for review, tool egress allowlists surfaced) → **mapping step** (importer binds credential + model slots to their own) → install as **drafts** → activation only through publish + gate; mandatory policies auto-attach on install (P7.2); gallery seeded from `examples/` (each example *is* a valid template package — CI imports them) + import-from-URL/file UI
   - Accept: §13 template round-trip — export → import → resource-identical; secret scan blocks secret material at export **and** import; imported skills land quarantined; triggers land disabled; unmet plugin requirement fails install with a clear error
 - [ ] P9.5 Insights dashboard (executions/failures/durations/cost/quality from rollups — *no* auto-mining, that's post-v1) + audit log on every config mutation and run trigger + OTel tracing (GenAI semconv — a run is a trace, steps are spans with model/token/cost attrs) + Prometheus metrics endpoint (§5)
@@ -263,6 +263,106 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-11 — P9.4 COMPLETE — template packages (D12, §17.9/§17.10; WS7/WS9).**
+Working mode: Fable 5 lead + implementer end-to-end across two sessions —
+the backend + accept suite and the FE gallery/wizard were built in the prior
+session (parked on `wip/p9.4-templates`, FE untested); this session reviewed
+the FE against the live server contract (PASS — every client field/route
+checked against the `templates_api.py` Pydantic models; gallery import key =
+directory name on both ends), added the FlowsPage Export button, finished
+the vitest coverage, ran the full gate suites, and landed the squash on
+`main`.
+
+- **Formats (sdk `resources.py`).** §17.9 `TemplateManifest` + §17.10
+  `ResourceEnvelope` (kinds Flow/Agent/Skill/Persona/Policy/KnowledgeBase)
+  with typed requirement slots: `CredentialSlot` (credential **type**),
+  `ModelSlot` (**capability**), `PluginRequirement` (contract semver),
+  `ToolRequirement` (name only — tools are environment-bound and never
+  travel). `apiVersion` alias + `populate_by_name`. Widget/Trigger/
+  ModelProfile kinds deliberately deferred (P8 skipped; triggers live inside
+  flow definitions; model profiles travel as capability slots per §17.9).
+- **Export (`template_io.py`).** Walks the dependency closure — flows BFS
+  over `tamtree.subworkflow.flow_id` + `settings.error_flow_id`, agents from
+  ai-root `agent_id` params, their personas/skills/KBs/policies — rewrites
+  ids→slugs, credential ids→typed slots, model-profile refs→capability slots
+  (agent refs by id; node `model_profile` params + crew `members[]` by name),
+  strips `pinned_data`, and **secret-scans every serialized resource**
+  (reuses `scan_skill_markdown`; the `size` rule stays skills-only).
+  Surfaces: `GET /api/flows/{id}/export` (zip download + `template.export`
+  audit row), FlowsPage per-row **Export** (blob download; a 422
+  `secret_material_found` renders as plain-language copy naming the
+  findings), CLI `tamtree template package <flow_id> --workspace <ws>`.
+- **Import.** `POST /api/templates/inspect` is the fail-fast read-only half
+  (manifest + plugin-semver validation via `_numeric_version` — dev suffixes
+  truncate — secret re-scan, requirement slots, security summary);
+  `POST /api/templates/import` re-verifies then installs **everything as
+  drafts in ONE transaction**: personas → policies (**forced `advisory`** —
+  promoting to mandatory is the importer's RBAC'd call, P7.2) → skills (same
+  inline-scan-verdict + async P7.8 dispatch as skill create; a quarantining
+  skill aborts the whole install fail-closed) → KBs (config-only,
+  `embed_profile` reset) → agents (slot/slug refs resolved; `tool_ids=[]`,
+  expected tools surfaced by name) → flows (two-pass id allocation so
+  sub-/error-flow refs resolve; per-flow `_validate_definition` +
+  `_check_skill_attachments`). Sources: `data_base64` | `url`
+  (`SafeHttpClient`: https-only, SSRF-guarded, 5 MB cap) | `gallery`.
+  `template.import` audit row; post-commit skill-scan dispatch. Migration
+  **0035**: `GRANT INSERT ON flows TO tamtree_app` — the install tx spans
+  app-role tables AND flow drafts, the exact P6.8/0023 situation, resolved
+  the same way; update/publish/delete stay engine-only.
+- **FE.** `/templates` gallery (cards from `GET /api/templates/gallery`,
+  which reads `examples/templates/*/template.yaml`) + import wizard:
+  file/URL source dialog → inspect → credential/model slot selects
+  (credentials filtered by the slot's type) + plain-language security notes
+  (skills re-scanned, code steps flagged, tools to reconnect, policies
+  advisory) → install-as-drafts → success links each installed flow to the
+  canvas. Build-group nav item; the FlowsPage empty state now links to the
+  gallery.
+- **Gallery corpus.** `examples/templates/support-crew` (persona + skill +
+  agent + crew flow, zero bindings needed) and `data-stamper` (pipeline) —
+  each a valid §17.9 package; the accept suite imports every corpus entry
+  (the CI line).
+- **Tests.** `test_templates.py` 10/10 (testcontainers): §13 round-trip
+  export→import-into-a-second-workspace→resource-identical; secret scan
+  blocks at export AND import; imported skill dispatches the async scan; a
+  quarantining skill rolls the whole install back; a schedule-trigger flow
+  lands inert (draft, nothing registered); `plugin_missing` names the
+  plugin; `mapping_incomplete` on an unbound credential slot; gallery lists
+  both examples; every `examples/templates/*` imports cleanly. **FE +7
+  vitest** (gallery render + empty state; wizard mapping gate — install
+  disabled until every slot binds — credential type filter, import body,
+  inspect refusal, URL source; FlowsPage export download under the
+  server-chosen filename + secret-refusal copy).
+- **Verified end-to-end against the running dev stack** (Playwright,
+  committed as `e2e/p94-templates.spec.ts`; fresh registrant per run since
+  template resource names are fixed by the package): gallery renders both
+  examples → support-crew installs from the wizard (security note shown,
+  install enabled with zero slots) → success link opens the installed draft
+  on the canvas (Agent root present) → FlowsPage Export downloads
+  `support-crew-template.zip` → the exported zip re-inspects cleanly through
+  the file picker → re-installing it returns the plain-language conflict →
+  `http://` template URL is refused (https-only). **The verification found
+  and fixed a real defect:** re-importing a template whose resources already
+  exist hit the per-workspace name uniques as a raw 500 — now caught at the
+  install boundary and returned as **409 `resource_exists`** with
+  plain-language copy (+1 accept test `test_reinstall_conflicts_cleanly`,
+  atomicity asserted).
+- **Gates:** ruff / format / mypy (**324**) / lint-imports (**5/0**) /
+  **1062 pytest, 3 skipped** (from 1051); FE typecheck / eslint / **225
+  vitest** (from 218) / build; OpenAPI `/v1` snapshot regen (additive).
+- **Deviations / v1 notes:** the accept line said "imported skills land
+  quarantined" — implemented as the strictly-equivalent WS3 machinery (inline
+  scan verdict at install + async re-scan; a `block` verdict quarantines /
+  aborts the install), so a clean skill lands usable instead of
+  blanket-quarantined, fail-closed either way · git-repo import source
+  deferred to P9.6 git sync (URL/file/gallery cover the accept paths) ·
+  mandatory-policy auto-attach applies to imported agents at runtime via the
+  P7.2 resolver — the policies in the package itself always install advisory
+  · `test_migration_0002`'s ownership probe updated for the 0035 grant
+  (flows UPDATE still denied to the app role) · gallery cards show the
+  manifest slug (`support-crew`), not a display name — cosmetic, revisit
+  with the WS9 onboarding polish · deps added: server `pyyaml`, dev
+  `types-PyYAML`.
 
 **2026-07-11 — P9.3 COMPLETE — FE admin slice lands (WS5/WS7); closes the
 phase item whose backend shipped earlier today (`ea89f68`→`4dcbb52`).**

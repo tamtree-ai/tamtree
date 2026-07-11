@@ -17,6 +17,7 @@ import {
   GitBranch,
   Home,
   KeyRound,
+  LayoutTemplate,
   Lightbulb,
   ListChecks,
   LogOut,
@@ -56,6 +57,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     label: 'Build',
     items: [
       { to: '/flows', label: 'Workflows', icon: GitBranch },
+      { to: '/templates', label: 'Templates', icon: LayoutTemplate },
       { to: '/agents', label: 'Agents', icon: Bot },
       { to: '/skills', label: 'Skills', icon: Sparkles },
       { to: '/personas', label: 'Personas', icon: Theater },

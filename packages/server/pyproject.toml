@@ -12,6 +12,7 @@ dependencies = [
     "fastapi>=0.139.0",
     "pydantic-settings>=2.14.2",
     "pyjwt>=2.10",
+    "pyyaml>=6.0",
     "redis>=5.2",
     "sqlalchemy[asyncio]>=2.0.51",
     "tamtree-engine",

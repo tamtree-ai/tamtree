@@ -33,6 +33,7 @@ import { RunDetailPage } from './pages/RunDetailPage';
 import { RunsPage } from './pages/RunsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SkillsPage } from './pages/SkillsPage';
+import { TemplatesPage } from './pages/TemplatesPage';
 import { ToolsPage } from './pages/ToolsPage';
 
 export function App() {
@@ -46,6 +47,7 @@ export function App() {
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/flows" element={<FlowsPage />} />
           <Route path="/flows/:id/edit" element={<FlowEditorPage />} />
+          <Route path="/templates" element={<TemplatesPage />} />
           <Route path="/runs" element={<RunsPage />} />
           <Route path="/runs/:id" element={<RunDetailPage />} />
           <Route path="/agents" element={<AgentsPage />} />

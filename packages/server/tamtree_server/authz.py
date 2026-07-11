@@ -151,6 +151,9 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/flows/{flow_id}/publish-status"): _VIEWER,
     ("POST", "/api/flows/{flow_id}/test-run"): _EDITOR,
     ("PUT", "/api/flows/{flow_id}/organization"): _EDITOR,
+    # export walks prompts/skills across the closure — an editor concern, not
+    # read-only browsing (P9.4)
+    ("GET", "/api/flows/{flow_id}/export"): _EDITOR,
     ("GET", "/api/flows/{flow_id}/versions"): _VIEWER,
     ("GET", "/api/flows/{flow_id}/versions/{version}"): _VIEWER,
     ("POST", "/api/flows/{flow_id}/versions/{version}/rollback"): _EDITOR,
@@ -226,6 +229,10 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("POST", "/api/skills"): _EDITOR,
     ("DELETE", "/api/skills/{skill_id}"): _EDITOR,
     ("PATCH", "/api/skills/{skill_id}"): _EDITOR,
+    # -- templates (P9.4) — import creates drafts, an editor concern ----------
+    ("GET", "/api/templates/gallery"): _VIEWER,
+    ("POST", "/api/templates/import"): _EDITOR,
+    ("POST", "/api/templates/inspect"): _EDITOR,
     # -- tools (P5.5) — `side_effecting`/egress flips are admin (SEC-F4) -------
     ("GET", "/api/tools"): _VIEWER,
     ("PATCH", "/api/tools/{tool_id}"): _ADMIN,

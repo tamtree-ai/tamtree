@@ -8,14 +8,14 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 
 import { Button } from '../components/ui/button';
 import { DialogShell, FIELD_CLASS } from '../components/ui/dialog-shell';
 import { Input } from '../components/ui/input';
 import { newNodeInstance } from '../editor/convert';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
 import { createFlow, listFlows, type StudioFlow } from '../lib/flows';
 import { relativeTime } from '../lib/format';
 import {
@@ -27,6 +27,7 @@ import {
   type Folder,
   type Tag,
 } from '../lib/organization';
+import { downloadFlowExport } from '../lib/templates';
 
 const TRIGGER_TYPE = 'tamtree.manual_trigger';
 const AGENT_TYPE = 'tamtree.agent';
@@ -68,6 +69,20 @@ export function starterDefinitionFor(
   manifests: Map<string, NodeManifest>,
 ): FlowDefinition {
   return kind === 'crew' ? crewStarterDefinition(manifests) : pipelineStarterDefinition(manifests);
+}
+
+/** Plain-language copy for an export refusal — 422 `secret_material_found`
+ * means the flow's closure (prompts, skills, configs) carries secret-looking
+ * text that must not leave the workspace in a package. */
+export function exportErrorMessage(cause: unknown, flowName: string): string {
+  if (cause instanceof ApiError && cause.code === 'secret_material_found') {
+    const findings = Array.isArray(cause.detail) ? ` Found in: ${cause.detail.join('; ')}.` : '';
+    return (
+      `“${flowName}” can't be exported — it contains text that looks like a secret.` +
+      `${findings} Move secrets into Credentials, then try again.`
+    );
+  }
+  return cause instanceof Error ? cause.message : 'Could not export the workflow.';
 }
 
 /** Move-and-tag dialog: full-set assignment via PUT /api/flows/{id}/organization. */
@@ -281,6 +296,13 @@ export function FlowsPage() {
     },
   });
 
+  const [exportError, setExportError] = useState<string | null>(null);
+  const exportFlow = useMutation({
+    mutationFn: (flow: StudioFlow) => downloadFlowExport(flow.id),
+    onMutate: () => setExportError(null),
+    onError: (cause, flow) => setExportError(exportErrorMessage(cause, flow.name)),
+  });
+
   const openDialog = () => {
     setKind('pipeline');
     setDialogOpen(true);
@@ -347,6 +369,8 @@ export function FlowsPage() {
         )}
       </div>
 
+      {exportError && <p className="mt-4 text-sm text-critical-ink">{exportError}</p>}
+
       {flows.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
       {flows.isError && (
         <p className="mt-6 text-sm text-critical-ink">
@@ -358,7 +382,11 @@ export function FlowsPage() {
         <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-hairline-2 bg-surface px-6 py-16 text-center">
           <p className="text-sm text-ink-2">No workflows yet.</p>
           <p className="mt-1 text-xs text-ink-3">
-            Start from scratch — templates arrive with the gallery (P9.4).
+            Start from scratch, or{' '}
+            <Link className="underline underline-offset-2 hover:text-ink" to="/templates">
+              install a template
+            </Link>
+            .
           </p>
           <Button
             className="mt-4"
@@ -440,6 +468,19 @@ export function FlowsPage() {
                   </td>
                   <td className="px-4.5 py-3 text-ink-3">{relativeTime(flow.updated_at)}</td>
                   <td className="px-4.5 py-3 text-right">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={exportFlow.isPending && exportFlow.variables?.id === flow.id}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        exportFlow.mutate(flow);
+                      }}
+                    >
+                      {exportFlow.isPending && exportFlow.variables?.id === flow.id
+                        ? 'Exporting…'
+                        : 'Export'}
+                    </Button>
                     <Button
                       variant="ghost"
                       size="sm"

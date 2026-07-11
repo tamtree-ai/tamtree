@@ -254,3 +254,118 @@ describe('FlowsPage create dialog', () => {
     expect(body.definition.nodes[0]?.type).toBe('tamtree.agent');
   });
 });
+
+function stubExportApi(exportResponse: () => Response) {
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  const flowRow = {
+    id: 'flow-1',
+    name: 'Support triage',
+    flow_type: 'pipeline',
+    definition: { flow_type: 'pipeline', nodes: [], connections: [] },
+    published_version: 1,
+    is_active: true,
+    publish_status: 'idle',
+    folder_id: null,
+    tags: [],
+    created_at: '2026-07-01T10:00:00',
+    updated_at: '2026-07-01T10:00:00',
+  };
+  const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+    const path = String(input).split('?')[0];
+    if (path.endsWith('/api/flows/flow-1/export')) return Promise.resolve(exportResponse());
+    if (path.endsWith('/api/flows')) return Promise.resolve(json({ items: [flowRow] }));
+    return Promise.resolve(json({ items: [] }));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+describe('FlowsPage export', () => {
+  it('downloads the template zip under the server-chosen filename', async () => {
+    stubExportApi(
+      () =>
+        new Response('zipbytes', {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/zip',
+            'Content-Disposition': 'attachment; filename="support-triage-template.zip"',
+          },
+        }),
+    );
+    // jsdom implements neither object URLs nor anchor-click navigation
+    const objectUrls = URL as unknown as {
+      createObjectURL?: (blob: Blob) => string;
+      revokeObjectURL?: (url: string) => void;
+    };
+    objectUrls.createObjectURL = vi.fn(() => 'blob:mock');
+    objectUrls.revokeObjectURL = vi.fn();
+    const downloads: string[] = [];
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        downloads.push(this.download);
+      });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { FlowsPage } = await import('./FlowsPage');
+
+    try {
+      render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={['/flows']}>
+            <FlowsPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Export' }));
+
+      await waitFor(() => expect(downloads).toEqual(['support-triage-template.zip']));
+      expect(objectUrls.revokeObjectURL).toHaveBeenCalledWith('blob:mock');
+      // the row action settles back from its pending state
+      expect(await screen.findByRole('button', { name: 'Export' })).toBeEnabled();
+    } finally {
+      click.mockRestore();
+      delete objectUrls.createObjectURL;
+      delete objectUrls.revokeObjectURL;
+    }
+  });
+
+  it('explains a secret-scan refusal in plain language', async () => {
+    stubExportApi(
+      () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              code: 'secret_material_found',
+              message: 'the package contains material that looks like secrets',
+              detail: ['skills/escalation-basics.yaml'],
+            },
+          }),
+          { status: 422, headers: { 'Content-Type': 'application/json' } },
+        ),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { FlowsPage } = await import('./FlowsPage');
+
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/flows']}>
+          <FlowsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Export' }));
+
+    expect(
+      await screen.findByText(
+        /“Support triage” can't be exported — it contains text that looks like a secret/,
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText(/Found in: skills\/escalation-basics\.yaml/)).toBeTruthy();
+  });
+});

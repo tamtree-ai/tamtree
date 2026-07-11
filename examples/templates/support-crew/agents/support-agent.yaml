@@ -1,0 +1,17 @@
+apiVersion: tamtree.dev/v1
+kind: Agent
+metadata:
+  name: support-agent
+  display_name: Support agent
+spec:
+  instructions: |
+    You are the lead support agent. Understand the customer's problem,
+    resolve what you can directly, and follow the escalation skill when a
+    human needs to take over.
+  memory_mode: long_term
+  allow_general_subagents: false
+  persona: friendly-support
+  skills:
+    - escalation-basics
+  knowledge_bases: []
+  policies: []

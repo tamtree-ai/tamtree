@@ -1,0 +1,114 @@
+/**
+ * P9.4 template packages (D12, §17.9): `/api/templates` mirrors
+ * (`templates_api.py`). Packages travel base64-encoded in JSON (5 MB cap);
+ * `inspect` is the read-only half of the import pipeline the wizard's
+ * mapping step is built from, `import` installs everything as drafts.
+ */
+
+import { api, ApiError, type ApiErrorBody } from './api';
+
+export interface TemplateResource {
+  kind: string;
+  name: string;
+  display_name: string;
+}
+
+export interface TemplateSecurity {
+  skills_scanned_async: string[];
+  code_nodes: string[];
+  tools_expected: string[];
+  policies_installed_as_advisory: string[];
+}
+
+export interface TemplateInspection {
+  name: string;
+  version: string;
+  description: string;
+  resources: TemplateResource[];
+  credentials: { slot: string; type: string }[];
+  models: { slot: string; capability: string }[];
+  plugins: { name: string; contracts: Record<string, string> }[];
+  security: TemplateSecurity;
+}
+
+/** Exactly one of the three source fields identifies the package. */
+export interface TemplateSource {
+  data_base64?: string;
+  url?: string;
+  gallery?: string;
+}
+
+export interface TemplateImportResult {
+  flows: Record<string, string>;
+  agents: Record<string, string>;
+  skills: Record<string, string>;
+  personas: Record<string, string>;
+  knowledge_bases: Record<string, string>;
+  policies: Record<string, string>;
+}
+
+export interface GalleryEntry {
+  name: string;
+  version: string;
+  description: string;
+}
+
+export const listGallery = () => api<{ items: GalleryEntry[] }>('/api/templates/gallery');
+
+export const inspectTemplate = (source: TemplateSource) =>
+  api<TemplateInspection>('/api/templates/inspect', { method: 'POST', body: source });
+
+export const importTemplate = (
+  source: TemplateSource,
+  mappings: { credentials: Record<string, string>; models: Record<string, string> },
+) =>
+  api<TemplateImportResult>('/api/templates/import', {
+    method: 'POST',
+    body: { ...source, ...mappings },
+  });
+
+/** The export download URL for a flow (same-origin; cookies ride along). */
+export const flowExportUrl = (flowId: string) => `/api/flows/${flowId}/export`;
+
+/**
+ * Download a flow's template package as a browser file save. The response is
+ * a zip, so this can't go through `api()` (which parses JSON) — but refusals
+ * still arrive as §11.1 error envelopes (422 `secret_material_found` when the
+ * closure carries secret-looking text) and throw the same typed `ApiError`.
+ */
+export async function downloadFlowExport(flowId: string): Promise<void> {
+  const response = await fetch(flowExportUrl(flowId), { credentials: 'same-origin' });
+  if (!response.ok) {
+    let body: ApiErrorBody = { code: 'internal', message: response.statusText };
+    try {
+      const parsed = (await response.json()) as { error?: ApiErrorBody };
+      if (parsed.error?.code) body = parsed.error;
+    } catch {
+      // non-JSON error body: keep the status-text fallback
+    }
+    throw new ApiError(response.status, body);
+  }
+  const disposition = response.headers.get('Content-Disposition') ?? '';
+  const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? 'template.zip';
+  const url = URL.createObjectURL(await response.blob());
+  try {
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.click();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** Read a picked file into the base64 the import endpoints expect. */
+export async function fileToBase64(file: File): Promise<string> {
+  const buffer = await file.arrayBuffer();
+  let binary = '';
+  const bytes = new Uint8Array(buffer);
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}

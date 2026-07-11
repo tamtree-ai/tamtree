@@ -1,0 +1,15 @@
+apiVersion: tamtree.dev/v1
+kind: Template
+metadata:
+  name: data-stamper
+  version: 1.0.0
+  description: A minimal pipeline — manual trigger, then two Set steps that
+    stamp and label the incoming items. A good first look at the canvas.
+spec:
+  requires:
+    plugins:
+      - name: tamtree-nodes
+        contracts:
+          plugin: "^0.1"
+  resources:
+    - flows/data-stamper.yaml

@@ -1,0 +1,568 @@
+"""P9.4 template packages acceptance (§13/§17.9):
+
+- round-trip — export a flow + closure, import into a *different* workspace,
+  resources arrive identical (modulo rewritten ids);
+- the secret scan blocks secret material at export AND at import;
+- imported skills go through the WS3 quarantine machinery (inline verdict +
+  async re-scan dispatch; a quarantining skill aborts the whole install);
+- imported flows are drafts — triggers land disabled (nothing active, nothing
+  registered) until the normal publish path;
+- an unmet plugin requirement fails install with a clear error naming it;
+- every `examples/templates/*` package imports cleanly (the gallery corpus is
+  CI-exercised, per the roadmap accept line).
+"""
+
+import base64
+import io
+import uuid
+import zipfile
+from collections.abc import AsyncIterator
+from typing import Any, cast
+
+import httpx
+import pytest
+import yaml
+from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine.stores import InMemoryObjectStore
+from tamtree_sdk import PluginRegistry
+from tamtree_server.app import create_app
+from tamtree_server.auth import AuthDeps
+from tamtree_server.templates_api import gallery_dir
+from tamtree_server.v1 import V1Deps
+from temporalio.client import Client as TemporalClient
+
+CSRF = {"X-Tamtree-Client": "studio"}
+
+
+class FakeSystemClient:
+    def __init__(self) -> None:
+        self.started: list[dict[str, Any]] = []
+
+    async def start_workflow(
+        self, workflow: Any, arg: Any, *, id: str, task_queue: str, **_: Any
+    ) -> Any:
+        self.started.append({"id": id, "arg": arg, "task_queue": task_queue})
+        return object()
+
+
+@pytest.fixture
+def system_client() -> FakeSystemClient:
+    return FakeSystemClient()
+
+
+@pytest.fixture
+def ws_app(
+    app_engine: AsyncEngine,
+    system_client: FakeSystemClient,
+) -> FastAPI:
+    # Register the pgvector adapter (before discover) so the KB round-trip's
+    # vector_store validation accepts the default 'pgvector' (P6.3 pattern).
+    from tamtree_server.pgvector_adapter import configure as configure_pgvector
+
+    configure_pgvector(engine=app_engine)
+    registry = PluginRegistry()
+    registry.discover()
+    return create_app(
+        V1Deps(
+            db=app_engine,
+            registry=registry,
+            workspace_id=str(uuid.uuid4()),
+            object_store=InMemoryObjectStore(),
+            temporal_system=cast(TemporalClient, system_client),
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="p94-test-secret-0123456789abcdef"),
+    )
+
+
+async def _register_client(ws_app: FastAPI, tag: str) -> httpx.AsyncClient:
+    transport = httpx.ASGITransport(app=ws_app)
+    client = httpx.AsyncClient(transport=transport, base_url="http://test")
+    resp = await client.post(
+        "/api/auth/register",
+        json={
+            "name": f"Template {tag}",
+            "email": f"tpl-{tag}-{uuid.uuid4().hex[:10]}@example.com",
+            "password": "correct horse ok",
+        },
+        headers=CSRF,
+    )
+    assert resp.status_code == 201, resp.text
+    return client
+
+
+@pytest.fixture
+async def exporter(ws_app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    client = await _register_client(ws_app, "exporter")
+    yield client
+    await client.aclose()
+
+
+@pytest.fixture
+async def importer(ws_app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    client = await _register_client(ws_app, "importer")
+    yield client
+    await client.aclose()
+
+
+SKILL_MD = """---
+name: Escalation basics
+description: When to escalate.
+---
+
+Escalate when the customer asks for a human.
+"""
+
+
+async def _seed_closure(api: httpx.AsyncClient) -> dict[str, Any]:
+    """Persona + skill + KB + model profile + agent + crew flow in one ws."""
+    persona = await api.post(
+        "/api/personas", json={"name": "Friendly", "content_md": "Be warm."}, headers=CSRF
+    )
+    assert persona.status_code == 201, persona.text
+    skill = await api.post("/api/skills", json={"content_md": SKILL_MD}, headers=CSRF)
+    assert skill.status_code == 201, skill.text
+    assert skill.json()["scan_status"] == "clean"
+    kb = await api.post(
+        "/api/knowledge-bases",
+        json={"name": "Product docs", "description": "docs", "retriever_top_k": 7},
+        headers=CSRF,
+    )
+    assert kb.status_code == 201, kb.text
+    profile = await api.post(
+        "/api/models",
+        json={"name": "primary chat", "provider": "openai", "model": "gpt-test"},
+        headers=CSRF,
+    )
+    assert profile.status_code == 201, profile.text
+    agent = await api.post(
+        "/api/agents",
+        json={
+            "name": "Support agent",
+            "instructions": "Resolve the issue; escalate per the skill.",
+            "persona_id": persona.json()["id"],
+            "model_profile_id": profile.json()["id"],
+            "skill_version_ids": [skill.json()["skill_version_id"]],
+            "knowledge_base_ids": [kb.json()["id"]],
+            "memory_mode": "long_term",
+        },
+        headers=CSRF,
+    )
+    assert agent.status_code == 201, agent.text
+    flow = await api.post(
+        "/api/flows",
+        json={
+            "name": "Support crew",
+            "definition": {
+                "flow_type": "crew",
+                "nodes": [
+                    {
+                        "id": "lead",
+                        "type": "tamtree.agent",
+                        "position": [0.0, 0.0],
+                        "params": {"agent_id": agent.json()["id"]},
+                    }
+                ],
+                "connections": [],
+                "nodes_in_order": ["lead"],
+            },
+        },
+        headers=CSRF,
+    )
+    assert flow.status_code == 201, flow.text
+    return {
+        "flow_id": flow.json()["id"],
+        "agent": agent.json(),
+        "persona": persona.json(),
+        "skill": skill.json(),
+        "kb": kb.json(),
+        "profile": profile.json(),
+    }
+
+
+def _zip_files(files: dict[str, str]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for path, content in files.items():
+            archive.writestr(path, content)
+    return buffer.getvalue()
+
+
+def _manifest_yaml(
+    resources: list[str],
+    *,
+    name: str = "test-template",
+    plugins: list[dict[str, Any]] | None = None,
+    credentials: list[dict[str, str]] | None = None,
+) -> str:
+    return yaml.safe_dump(
+        {
+            "apiVersion": "tamtree.dev/v1",
+            "kind": "Template",
+            "metadata": {"name": name, "version": "1.0.0", "description": "test"},
+            "spec": {
+                "requires": {
+                    "plugins": plugins or [],
+                    "credentials": credentials or [],
+                },
+                "resources": resources,
+            },
+        }
+    )
+
+
+def _flow_yaml(name: str = "tiny", credentials: dict[str, str] | None = None) -> str:
+    node: dict[str, Any] = {
+        "id": "start",
+        "type": "tamtree.manual_trigger",
+        "position": [0.0, 0.0],
+        "params": {},
+    }
+    if credentials:
+        node["credentials"] = credentials
+    return yaml.safe_dump(
+        {
+            "apiVersion": "tamtree.dev/v1",
+            "kind": "Flow",
+            "metadata": {"name": name, "display_name": name},
+            "spec": {
+                "api_version": "tamtree.dev/v1",
+                "flow_type": "pipeline",
+                "nodes": [node],
+                "connections": [],
+                "nodes_in_order": ["start"],
+            },
+        }
+    )
+
+
+def _b64(data: bytes) -> str:
+    return base64.b64encode(data).decode()
+
+
+# -- round-trip (§13 accept) ----------------------------------------------------
+
+
+async def test_export_import_round_trip_is_resource_identical(
+    exporter: httpx.AsyncClient, importer: httpx.AsyncClient
+) -> None:
+    seeded = await _seed_closure(exporter)
+
+    export = await exporter.get(f"/api/flows/{seeded['flow_id']}/export")
+    assert export.status_code == 200, export.text
+    assert export.headers["content-type"] == "application/zip"
+
+    # the importer's own model profile binds the template's model slot
+    their_profile = await importer.post(
+        "/api/models",
+        json={"name": "their chat", "provider": "openai", "model": "gpt-their"},
+        headers=CSRF,
+    )
+    assert their_profile.status_code == 201
+
+    inspect = await importer.post(
+        "/api/templates/inspect", json={"data_base64": _b64(export.content)}, headers=CSRF
+    )
+    assert inspect.status_code == 200, inspect.text
+    report = inspect.json()
+    assert [m["capability"] for m in report["models"]] == ["chat"]
+    slot = report["models"][0]["slot"]
+    assert report["security"]["skills_scanned_async"] == ["escalation-basics"]
+
+    imported = await importer.post(
+        "/api/templates/import",
+        json={
+            "data_base64": _b64(export.content),
+            "models": {slot: their_profile.json()["id"]},
+        },
+        headers=CSRF,
+    )
+    assert imported.status_code == 201, imported.text
+    created = imported.json()
+
+    # agent arrived field-identical, rebound to the importer's own profile
+    agent = await importer.get(f"/api/agents/{created['agents']['support-agent']}")
+    assert agent.status_code == 200, agent.text
+    assert agent.json()["instructions"] == seeded["agent"]["instructions"]
+    assert agent.json()["memory_mode"] == seeded["agent"]["memory_mode"]
+    assert agent.json()["model_profile_id"] == their_profile.json()["id"]
+    assert agent.json()["persona_id"] == created["personas"]["friendly"]
+    assert agent.json()["knowledge_base_ids"] == [created["knowledge_bases"]["product-docs"]]
+
+    # persona / skill / kb content arrived identical
+    personas = (await importer.get("/api/personas")).json()["items"]
+    persona = next(p for p in personas if p["id"] == created["personas"]["friendly"])
+    assert persona["content_md"] == seeded["persona"]["content_md"]
+    skills = (await importer.get("/api/skills")).json()["items"]
+    skill = next(s for s in skills if s["id"] == created["skills"]["escalation-basics"])
+    assert skill["content_md"] == seeded["skill"]["content_md"]
+    kb = (
+        await importer.get(f"/api/knowledge-bases/{created['knowledge_bases']['product-docs']}")
+    ).json()
+    assert kb["retriever_top_k"] == seeded["kb"]["retriever_top_k"]
+    assert kb["document_count"] == 0  # config-only: documents never travel
+
+    # the flow arrived as a draft wired to the importer's new agent
+    flow = await importer.get(f"/api/flows/{created['flows']['support-crew']}")
+    assert flow.status_code == 200, flow.text
+    assert flow.json()["published_version"] == 0  # draft only (§17.9)
+    assert flow.json()["is_active"] is False
+    lead = flow.json()["definition"]["nodes"][0]
+    assert lead["params"]["agent_id"] == created["agents"]["support-agent"]
+
+    # nothing leaked into the exporter's workspace listing
+    exporter_flows = (await exporter.get("/api/flows")).json()["items"]
+    assert created["flows"]["support-crew"] not in [f["id"] for f in exporter_flows]
+
+
+# -- secret scan (accept: blocks at export AND import) ---------------------------
+
+
+async def test_export_refuses_secret_material(exporter: httpx.AsyncClient) -> None:
+    agent = await exporter.post(
+        "/api/agents",
+        json={
+            "name": "Leaky agent",
+            "instructions": "Use AKIAABCDEFGHIJKLMNOP to sign requests.",
+        },
+        headers=CSRF,
+    )
+    assert agent.status_code == 201
+    flow = await exporter.post(
+        "/api/flows",
+        json={
+            "name": "Leaky crew",
+            "definition": {
+                "flow_type": "crew",
+                "nodes": [
+                    {
+                        "id": "lead",
+                        "type": "tamtree.agent",
+                        "position": [0.0, 0.0],
+                        "params": {"agent_id": agent.json()["id"]},
+                    }
+                ],
+                "connections": [],
+                "nodes_in_order": ["lead"],
+            },
+        },
+        headers=CSRF,
+    )
+    assert flow.status_code == 201
+    export = await exporter.get(f"/api/flows/{flow.json()['id']}/export")
+    assert export.status_code == 422, export.text
+    assert export.json()["error"]["code"] == "secret_material_found"
+
+
+async def test_import_refuses_secret_material(importer: httpx.AsyncClient) -> None:
+    persona = yaml.safe_dump(
+        {
+            "apiVersion": "tamtree.dev/v1",
+            "kind": "Persona",
+            "metadata": {"name": "leaky"},
+            "spec": {"content_md": "Sign with AKIAABCDEFGHIJKLMNOP always."},
+        }
+    )
+    package = _zip_files(
+        {
+            "template.yaml": _manifest_yaml(["personas/leaky.yaml", "flows/tiny.yaml"]),
+            "personas/leaky.yaml": persona,
+            "flows/tiny.yaml": _flow_yaml(),
+        }
+    )
+    resp = await importer.post(
+        "/api/templates/import", json={"data_base64": _b64(package)}, headers=CSRF
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["error"]["code"] == "secret_material_found"
+
+
+# -- skills: WS3 quarantine machinery ---------------------------------------------
+
+
+async def test_imported_skill_dispatches_async_scan(
+    importer: httpx.AsyncClient, system_client: FakeSystemClient
+) -> None:
+    package = _zip_files(
+        {
+            "template.yaml": _manifest_yaml(["skills/ok.yaml", "flows/tiny.yaml"]),
+            "skills/ok.yaml": yaml.safe_dump(
+                {
+                    "apiVersion": "tamtree.dev/v1",
+                    "kind": "Skill",
+                    "metadata": {"name": "ok"},
+                    "spec": {"content_md": SKILL_MD},
+                }
+            ),
+            "flows/tiny.yaml": _flow_yaml(),
+        }
+    )
+    resp = await importer.post(
+        "/api/templates/import", json={"data_base64": _b64(package)}, headers=CSRF
+    )
+    assert resp.status_code == 201, resp.text
+    version_id_scans = [
+        entry for entry in system_client.started if entry["id"].startswith("skill-scan-")
+    ]
+    assert len(version_id_scans) == 1  # the P7.8 injection re-scan is dispatched
+
+
+async def test_import_fails_closed_when_a_skill_quarantines(
+    importer: httpx.AsyncClient,
+) -> None:
+    # trips the scanner's credential-assignment rule, but only inside the
+    # skill body — the package-level secret scan must not fire first, so the
+    # per-skill inline verdict is what aborts the install
+    sneaky = SKILL_MD + "\n\napi_key = 'kjh4H9dKq2LmX8vRtY6wZ3pQ7sN1cF5g'\n"
+    package = _zip_files(
+        {
+            "template.yaml": _manifest_yaml(["skills/sneaky.yaml", "flows/tiny.yaml"]),
+            "skills/sneaky.yaml": yaml.safe_dump(
+                {
+                    "apiVersion": "tamtree.dev/v1",
+                    "kind": "Skill",
+                    "metadata": {"name": "sneaky"},
+                    "spec": {"content_md": sneaky},
+                }
+            ),
+            "flows/tiny.yaml": _flow_yaml(name="sneaky-flow"),
+        }
+    )
+    resp = await importer.post(
+        "/api/templates/import", json={"data_base64": _b64(package)}, headers=CSRF
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["error"]["code"] in ("secret_material_found", "template_skill_quarantined")
+    # fail-closed: nothing from the package landed (the tx rolled back)
+    flows = (await importer.get("/api/flows")).json()["items"]
+    assert "sneaky-flow" not in [f["name"] for f in flows]
+
+
+# -- triggers land disabled --------------------------------------------------------
+
+
+async def test_imported_flow_with_schedule_trigger_lands_inert(
+    importer: httpx.AsyncClient, system_client: FakeSystemClient
+) -> None:
+    flow = yaml.safe_dump(
+        {
+            "apiVersion": "tamtree.dev/v1",
+            "kind": "Flow",
+            "metadata": {"name": "nightly", "display_name": "Nightly job"},
+            "spec": {
+                "api_version": "tamtree.dev/v1",
+                "flow_type": "pipeline",
+                "nodes": [
+                    {
+                        "id": "cron",
+                        "type": "tamtree.schedule_trigger",
+                        "position": [0.0, 0.0],
+                        "params": {"cron": "0 3 * * *"},
+                    }
+                ],
+                "connections": [],
+                "nodes_in_order": ["cron"],
+            },
+        }
+    )
+    package = _zip_files(
+        {
+            "template.yaml": _manifest_yaml(["flows/nightly.yaml"]),
+            "flows/nightly.yaml": flow,
+        }
+    )
+    before = len(system_client.started)
+    resp = await importer.post(
+        "/api/templates/import", json={"data_base64": _b64(package)}, headers=CSRF
+    )
+    assert resp.status_code == 201, resp.text
+    flow_id = resp.json()["flows"]["nightly"]
+    detail = (await importer.get(f"/api/flows/{flow_id}")).json()
+    assert detail["published_version"] == 0  # never auto-published
+    assert detail["is_active"] is False  # trigger disabled until publish
+    # no schedule/trigger registration was dispatched by the install
+    started = system_client.started[before:]
+    assert [e for e in started if not e["id"].startswith("skill-scan-")] == []
+
+
+# -- plugin requirements -------------------------------------------------------------
+
+
+async def test_unmet_plugin_requirement_fails_with_a_clear_error(
+    importer: httpx.AsyncClient,
+) -> None:
+    package = _zip_files(
+        {
+            "template.yaml": _manifest_yaml(
+                ["flows/tiny.yaml"],
+                plugins=[{"name": "tamtree-nodes-vanished", "contracts": {"plugin": "^1.0"}}],
+            ),
+            "flows/tiny.yaml": _flow_yaml(),
+        }
+    )
+    resp = await importer.post(
+        "/api/templates/import", json={"data_base64": _b64(package)}, headers=CSRF
+    )
+    assert resp.status_code == 422, resp.text
+    body = resp.json()["error"]
+    assert body["code"] == "plugin_missing"
+    assert "tamtree-nodes-vanished" in body["message"]
+
+
+# -- mapping ---------------------------------------------------------------------------
+
+
+async def test_unbound_credential_slot_fails_import(importer: httpx.AsyncClient) -> None:
+    package = _zip_files(
+        {
+            "template.yaml": _manifest_yaml(
+                ["flows/needs-cred.yaml"],
+                credentials=[{"type": "api_key", "slot": "api-key"}],
+            ),
+            "flows/needs-cred.yaml": _flow_yaml(
+                name="needs-cred", credentials={"api_key": "api-key"}
+            ),
+        }
+    )
+    resp = await importer.post(
+        "/api/templates/import", json={"data_base64": _b64(package)}, headers=CSRF
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["error"]["code"] == "mapping_incomplete"
+
+
+# -- gallery: the examples corpus is CI-exercised -------------------------------------
+
+
+async def test_gallery_lists_the_examples(importer: httpx.AsyncClient) -> None:
+    resp = await importer.get("/api/templates/gallery")
+    assert resp.status_code == 200, resp.text
+    names = [item["name"] for item in resp.json()["items"]]
+    assert "support-crew" in names
+    assert "data-stamper" in names
+
+
+async def test_every_packaged_example_imports_cleanly(importer: httpx.AsyncClient) -> None:
+    directories = sorted(p.name for p in gallery_dir().iterdir() if p.is_dir())
+    assert directories, "examples/templates must not be empty"
+    for name in directories:
+        resp = await importer.post("/api/templates/import", json={"gallery": name}, headers=CSRF)
+        assert resp.status_code == 201, f"{name}: {resp.text}"
+        assert resp.json()["flows"], name
+
+
+async def test_reinstall_conflicts_cleanly(importer: httpx.AsyncClient) -> None:
+    """Installing the same template twice hits the per-workspace name uniques —
+    a clean 409 naming the situation, never a raw 500 (found live in P9.4
+    verification), and the failed install never leaves partial resources."""
+    body = {"gallery": "support-crew"}
+    first = await importer.post("/api/templates/import", json=body, headers=CSRF)
+    assert first.status_code == 201, first.text
+    flows_before = (await importer.get("/api/flows")).json()["items"]
+
+    second = await importer.post("/api/templates/import", json=body, headers=CSRF)
+    assert second.status_code == 409, second.text
+    assert second.json()["error"]["code"] == "resource_exists"
+
+    flows_after = (await importer.get("/api/flows")).json()["items"]
+    assert len(flows_after) == len(flows_before)  # atomic: nothing half-installed

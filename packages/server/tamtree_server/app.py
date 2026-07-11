@@ -56,6 +56,7 @@ from tamtree_server.privacy_api import privacy_router
 from tamtree_server.routing_rules_api import routing_rules_router
 from tamtree_server.settings import Settings
 from tamtree_server.studio import studio_flows_router
+from tamtree_server.templates_api import templates_router
 from tamtree_server.v1 import ApiError, V1Deps
 from tamtree_server.v1 import router as v1_router
 from tamtree_server.vectorstores_api import vector_stores_router
@@ -225,6 +226,7 @@ def create_app(
         keys_router,  # /v1 API-key mint/list/revoke (P9.3, SEC-A5)
         workspace_router,  # workspace settings, members, invites, audit (P9.3)
         organization_router,  # projects/folders/tags CRUD (P9.3)
+        templates_router,  # template package export/import + gallery (P9.4)
         routing_rules_router,  # model routing rules (P6.6)
         guardrails_router,  # guardrail rule overrides + judge profile (P7.1)
         evals_router,  # eval suites + cases CRUD (P7.3)

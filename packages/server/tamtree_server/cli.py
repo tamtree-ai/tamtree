@@ -273,6 +273,89 @@ def _seed(ollama: bool) -> int:
     return 0
 
 
+def _parse_mappings(pairs: list[str], flag: str) -> dict[str, str]:
+    mappings: dict[str, str] = {}
+    for pair in pairs:
+        slot, _, value = pair.partition("=")
+        if not slot or not value:
+            raise SystemExit(f"{flag} expects slot=id, got {pair!r}")
+        mappings[slot] = value
+    return mappings
+
+
+def _template(args: "argparse.Namespace") -> int:
+    """P9.4 `tamtree template package|install` — the CLI ends of the §17.9
+    pipeline, running against the database directly (same access model as
+    `tamtree seed`)."""
+    import asyncio
+    import sys
+    from pathlib import Path
+
+    from sqlalchemy import text as sql_text
+    from tamtree_sdk import PluginRegistry
+
+    from tamtree_server.db import create_engine
+    from tamtree_server.settings import Settings
+    from tamtree_server.template_io import (
+        TemplateError,
+        export_flow_package,
+        install_template_package,
+        load_package_dir,
+        package_to_zip,
+        parse_package_zip,
+    )
+
+    registry = PluginRegistry()
+    registry.discover()
+    settings = Settings()
+
+    async def _run() -> int:
+        engine = create_engine(settings.database_url)
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(
+                    sql_text("SELECT set_config('app.workspace_id', :ws, true)"),
+                    {"ws": args.workspace},
+                )
+                if args.template_command == "package":
+                    package = await export_flow_package(conn, registry, args.flow)
+                    data = package_to_zip(package)
+                    out = Path(args.output or f"{package.manifest.metadata.name}-template.zip")
+                    out.write_bytes(data)
+                    print(f"packaged {package.manifest.metadata.name} -> {out}")
+                else:  # install
+                    source = Path(args.package)
+                    package = (
+                        load_package_dir(source)
+                        if source.is_dir()
+                        else parse_package_zip(source.read_bytes())
+                    )
+                    result = await install_template_package(
+                        conn,
+                        args.workspace,
+                        registry,
+                        package,
+                        credential_map=_parse_mappings(args.credential, "--credential"),
+                        model_map=_parse_mappings(args.model, "--model"),
+                    )
+                    print(
+                        f"installed {package.manifest.metadata.name}:"
+                        f" {len(result.flows)} flow(s), {len(result.agents)} agent(s),"
+                        f" {len(result.skills)} skill(s) — all as drafts"
+                    )
+            return 0
+        finally:
+            await engine.dispose()
+
+    try:
+        return asyncio.run(_run())
+    except TemplateError as error:
+        print(f"error ({error.code}): {error.message}", file=sys.stderr)
+        if error.detail:
+            print(f"  {error.detail}", file=sys.stderr)
+        return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="tamtree")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -315,6 +398,30 @@ def main(argv: list[str] | None = None) -> int:
     rotate_dek = keys_sub.add_parser("rotate-dek", help="rotate one workspace's DEK")
     rotate_dek.add_argument("--workspace", required=True, help="workspace id to rotate")
 
+    template = subparsers.add_parser("template", help="template packages (P9.4, §17.9)")
+    template_sub = template.add_subparsers(dest="template_command", required=True)
+    package = template_sub.add_parser("package", help="export a flow + closure as a template zip")
+    package.add_argument("flow", help="flow id to export")
+    package.add_argument("--workspace", required=True, help="workspace id the flow lives in")
+    package.add_argument("-o", "--output", default=None, help="output zip path")
+    install = template_sub.add_parser("install", help="install a template package as drafts")
+    install.add_argument("package", help="path to a template zip or unpacked directory")
+    install.add_argument("--workspace", required=True, help="workspace id to install into")
+    install.add_argument(
+        "--credential",
+        action="append",
+        default=[],
+        metavar="SLOT=CREDENTIAL_ID",
+        help="bind a credential slot (repeatable)",
+    )
+    install.add_argument(
+        "--model",
+        action="append",
+        default=[],
+        metavar="SLOT=MODEL_PROFILE_ID",
+        help="bind a model slot (repeatable)",
+    )
+
     args = parser.parse_args(argv)
     if args.command == "api":
         _run_api(args.host, args.port, args.reload)
@@ -330,6 +437,8 @@ def main(argv: list[str] | None = None) -> int:
         return _seed(args.ollama)
     elif args.command == "keys":
         return _rotate_keys(args.keys_command, getattr(args, "workspace", None))
+    elif args.command == "template":
+        return _template(args)
     return 0
 
 

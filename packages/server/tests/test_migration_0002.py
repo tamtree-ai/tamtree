@@ -237,10 +237,13 @@ async def test_ownership_map_denies_cross_domain_writes(
     cannot write server-owned tables — denied at the GRANT layer."""
     ws_id = await _seed_workspace(admin_engine)
 
+    # 0035 grants the app role INSERT on flows (the template installer writes
+    # drafts in the same tx as app-owned tables); every other flow verb stays
+    # engine-owned.
     with pytest.raises(ProgrammingError, match="permission denied"):
         async with workspace_session(create_session_factory(app_engine), ws_id) as session:
             await session.execute(
-                text("INSERT INTO flows (workspace_id, name) VALUES (:ws, 'nope')"),
+                text("UPDATE flows SET name = 'nope' WHERE workspace_id = :ws"),
                 {"ws": ws_id},
             )
 

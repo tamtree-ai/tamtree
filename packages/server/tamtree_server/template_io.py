@@ -1,0 +1,1001 @@
+"""P9.4 template packages (D12, §17.9/§17.10) — export closure + import install.
+
+A package is a zip (or directory) of Git-sync YAML resources plus a
+`template.yaml` manifest. Export walks a flow's dependency closure (nested
+sub-workflows and error handlers, agents, personas, skills, knowledge-base
+configs, policies), rewrites every workspace id into a package-local slug or
+requirement slot, and refuses to emit secret material. Import re-verifies the
+package (manifest, plugin requirements, secret scan), then installs everything
+as drafts in one transaction with the importer's own credential/model bindings.
+
+Normative rules enforced here (§17.9): no secret material at export or import;
+drafts only (activation stays behind publish + gate); imported skills go
+through the WS3 scan machinery (inline verdict here, async re-scan dispatched
+by the API layer); triggers arrive inert because drafts never register them;
+policies always install as `advisory` — promoting to mandatory is the
+importer's RBAC-gated decision (P7.2), never the package author's.
+"""
+
+import io
+import json
+import posixpath
+import re
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncConnection
+from tamtree_ai.skillmd import SkillMarkdownError, parse_skill_markdown
+from tamtree_ai.skillscan import scan_skill_markdown
+from tamtree_sdk import (
+    CredentialSlot,
+    FlowDefinition,
+    ModelSlot,
+    PluginRegistry,
+    PluginRequirement,
+    ResourceEnvelope,
+    ResourceMeta,
+    TemplateManifest,
+    TemplateMeta,
+    TemplateRequires,
+    TemplateSpec,
+    ToolRequirement,
+    uuid7,
+)
+from tamtree_sdk.semver import satisfies
+
+MANIFEST_PATH = "template.yaml"
+MAX_PACKAGE_BYTES = 5 * 1024 * 1024  # compressed and per decompressed member
+MAX_PACKAGE_FILES = 200
+
+_KIND_DIRS = {
+    "Flow": "flows",
+    "Agent": "agents",
+    "Skill": "skills",
+    "Persona": "personas",
+    "Policy": "policies",
+    "KnowledgeBase": "knowledge",
+}
+
+# The kb columns a template carries — config only, never documents (§17.9).
+_KB_FIELDS = (
+    "description",
+    "chunk_target_tokens",
+    "chunk_overlap_pct",
+    "retriever_mode",
+    "retriever_top_k",
+    "retriever_min_score",
+    "retriever_filters",
+)
+
+
+class TemplateError(Exception):
+    """A package problem the caller reports verbatim (API maps to 422)."""
+
+    def __init__(self, code: str, message: str, detail: object = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.detail = detail
+
+
+@dataclass
+class TemplatePackage:
+    manifest: TemplateManifest
+    resources: list[tuple[str, ResourceEnvelope]]  # (package path, resource)
+
+    def by_kind(self, kind: str) -> list[ResourceEnvelope]:
+        return [resource for _, resource in self.resources if resource.kind == kind]
+
+
+@dataclass
+class InstallResult:
+    flows: dict[str, str] = field(default_factory=dict)  # slug -> new id
+    agents: dict[str, str] = field(default_factory=dict)
+    skills: dict[str, str] = field(default_factory=dict)  # slug -> skill id
+    skill_versions: dict[str, str] = field(default_factory=dict)  # slug -> version id
+    personas: dict[str, str] = field(default_factory=dict)
+    knowledge_bases: dict[str, str] = field(default_factory=dict)
+    policies: dict[str, str] = field(default_factory=dict)
+
+
+# -- slugs / serialization -----------------------------------------------------
+
+
+def _slugify(name: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    return slug or "resource"
+
+
+def _unique_slug(name: str, taken: set[str]) -> str:
+    base = _slugify(name)
+    slug = base
+    counter = 2
+    while slug in taken:
+        slug = f"{base}-{counter}"
+        counter += 1
+    taken.add(slug)
+    return slug
+
+
+def _resource_yaml(resource: ResourceEnvelope) -> str:
+    return yaml.safe_dump(resource.model_dump(by_alias=True, exclude_none=True), sort_keys=False)
+
+
+def package_to_zip(package: TemplatePackage) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        manifest_yaml = yaml.safe_dump(
+            package.manifest.model_dump(by_alias=True, exclude_none=True), sort_keys=False
+        )
+        archive.writestr(MANIFEST_PATH, manifest_yaml)
+        for path, resource in package.resources:
+            archive.writestr(path, _resource_yaml(resource))
+    return buffer.getvalue()
+
+
+def _safe_member_path(name: str) -> str:
+    """Reject absolute paths and traversal — package paths are plain relative."""
+    normalized = posixpath.normpath(name)
+    if normalized.startswith(("/", "..")) or "\\" in name:
+        raise TemplateError("template_invalid", f"unsafe path in package: {name!r}")
+    return normalized
+
+
+def parse_package_zip(data: bytes) -> TemplatePackage:
+    """Parse + structurally validate an uploaded package (fail-fast, §17.8)."""
+    if len(data) > MAX_PACKAGE_BYTES:
+        raise TemplateError("template_invalid", "package exceeds the 5 MB limit")
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as error:
+        raise TemplateError("template_invalid", "not a zip archive") from error
+    with archive:
+        infos = archive.infolist()
+        if len(infos) > MAX_PACKAGE_FILES:
+            raise TemplateError("template_invalid", "package has too many files")
+        files: dict[str, bytes] = {}
+        for info in infos:
+            if info.is_dir():
+                continue
+            if info.file_size > MAX_PACKAGE_BYTES:
+                raise TemplateError("template_invalid", f"{info.filename} is too large")
+            files[_safe_member_path(info.filename)] = archive.read(info)
+    return _package_from_files(files)
+
+
+def load_package_dir(root: "Path") -> TemplatePackage:
+    """Parse an unpacked package directory (CLI install, `examples/` CI)."""
+    files: dict[str, bytes] = {}
+    for path in sorted(root.rglob("*")):
+        if path.is_file():
+            files[path.relative_to(root).as_posix()] = path.read_bytes()
+    return _package_from_files(files)
+
+
+def _parse_yaml(path: str, data: bytes) -> Any:
+    try:
+        return yaml.safe_load(data.decode("utf-8"))
+    except (UnicodeDecodeError, yaml.YAMLError) as error:
+        raise TemplateError("template_invalid", f"{path}: not valid YAML") from error
+
+
+def _package_from_files(files: dict[str, bytes]) -> TemplatePackage:
+    if MANIFEST_PATH not in files:
+        raise TemplateError("template_invalid", f"package has no {MANIFEST_PATH}")
+    try:
+        manifest = TemplateManifest.model_validate(_parse_yaml(MANIFEST_PATH, files[MANIFEST_PATH]))
+    except ValueError as error:
+        raise TemplateError("template_invalid", f"invalid {MANIFEST_PATH}: {error}") from error
+    resources: list[tuple[str, ResourceEnvelope]] = []
+    seen: set[tuple[str, str]] = set()
+    for path in manifest.spec.resources:
+        safe = _safe_member_path(path)
+        if safe not in files:
+            raise TemplateError("template_invalid", f"manifest names missing file {path}")
+        try:
+            resource = ResourceEnvelope.model_validate(_parse_yaml(safe, files[safe]))
+        except ValueError as error:
+            raise TemplateError("template_invalid", f"{path}: invalid resource: {error}") from error
+        key = (resource.kind, resource.metadata.name)
+        if key in seen:
+            raise TemplateError(
+                "template_invalid", f"duplicate {resource.kind} {resource.metadata.name!r}"
+            )
+        seen.add(key)
+        resources.append((safe, resource))
+    if not any(resource.kind == "Flow" for _, resource in resources):
+        raise TemplateError("template_invalid", "a template must contain at least one Flow")
+    return TemplatePackage(manifest=manifest, resources=resources)
+
+
+# -- secret scan (§17.9: at export AND import) ---------------------------------
+
+
+def scan_package_for_secrets(package: TemplatePackage) -> None:
+    """Refuse any secret material anywhere in the package. Reuses the WS3
+    skill scanner's secret rules over every serialized resource; the `size`
+    rule only applies to skills (a large flow definition is legitimate)."""
+    findings: list[str] = []
+    for path, resource in package.resources:
+        result = scan_skill_markdown(_resource_yaml(resource))
+        for finding in result.findings:
+            if finding.rule == "size" and resource.kind != "Skill":
+                continue
+            findings.append(f"{path}: {finding.rule} — {finding.detail}")
+    if findings:
+        raise TemplateError(
+            "secret_material_found",
+            "the package contains material that looks like secrets",
+            detail=findings,
+        )
+
+
+# -- plugin requirements (§17.8 fail-fast) --------------------------------------
+
+
+def _numeric_version(version: str) -> str:
+    """Truncate a version to its leading numeric dotted parts so dev builds
+    ("0.1.0.dev0") still semver-match ("0.1.0")."""
+    parts: list[str] = []
+    for part in version.strip().split("."):
+        if not part.isdigit() or len(parts) == 3:
+            break
+        parts.append(part)
+    return ".".join(parts) if parts else version
+
+
+def check_plugin_requirements(package: TemplatePackage, registry: PluginRegistry) -> None:
+    loaded = registry.plugins()
+    for requirement in package.manifest.spec.requires.plugins:
+        plugin = loaded.get(requirement.name)
+        if plugin is None:
+            raise TemplateError(
+                "plugin_missing",
+                f"this template needs the plugin {requirement.name!r}, which is not "
+                "installed on this instance",
+            )
+        for contract, wanted in requirement.contracts.items():
+            have = (
+                plugin.manifest.version
+                if contract == "plugin"
+                else plugin.manifest.contracts.sdk
+                if contract == "sdk"
+                else None
+            )
+            try:
+                ok = have is not None and satisfies(_numeric_version(have), wanted)
+            except ValueError:
+                ok = False
+            if not ok:
+                raise TemplateError(
+                    "plugin_contract_unsatisfied",
+                    f"plugin {requirement.name!r} does not satisfy the template's "
+                    f"{contract} requirement {wanted!r} (installed: {have!r})",
+                )
+
+
+# -- export ---------------------------------------------------------------------
+
+
+def _node_manifests(registry: PluginRegistry) -> dict[str, Any]:
+    return {name: impl.manifest for name, impl in registry.nodes().items()}
+
+
+async def _load_flow_row(conn: AsyncConnection, flow_id: str) -> Any:
+    return (
+        await conn.execute(
+            text("SELECT id, name, draft_definition FROM flows WHERE id = :id"),
+            {"id": flow_id},
+        )
+    ).first()
+
+
+async def export_flow_package(
+    conn: AsyncConnection, registry: PluginRegistry, flow_id: str
+) -> TemplatePackage:
+    """Build the template package for one flow + its dependency closure.
+    Runs inside a workspace-scoped transaction — RLS keeps foreign rows
+    invisible, so a cross-workspace reference simply fails as not-found."""
+    manifests = _node_manifests(registry)
+
+    # 1. flows: BFS over sub-workflow params + error-handler settings
+    flow_rows: dict[str, Any] = {}
+    queue = [flow_id]
+    while queue:
+        current = queue.pop(0)
+        if current in flow_rows:
+            continue
+        row = await _load_flow_row(conn, current)
+        if row is None:
+            raise TemplateError(
+                "not_found" if current == flow_id else "template_invalid",
+                f"flow {current} not found"
+                if current == flow_id
+                else f"referenced flow {current} not found in this workspace",
+            )
+        flow_rows[current] = row
+        definition = FlowDefinition.model_validate(row.draft_definition)
+        if definition.settings.error_flow_id:
+            queue.append(definition.settings.error_flow_id)
+        for node in definition.nodes:
+            if node.type == "tamtree.subworkflow" and node.params.get("flow_id"):
+                queue.append(str(node.params["flow_id"]))
+
+    definitions = {
+        fid: FlowDefinition.model_validate(row.draft_definition) for fid, row in flow_rows.items()
+    }
+
+    # 2. agents referenced from Agent-root nodes
+    agent_ids: list[str] = []
+    for definition in definitions.values():
+        for node in definition.nodes:
+            manifest = manifests.get(node.type)
+            if manifest is not None and manifest.kind == "ai_root" and node.params.get("agent_id"):
+                agent_id = str(node.params["agent_id"])
+                if agent_id not in agent_ids:
+                    agent_ids.append(agent_id)
+
+    from tamtree_server.agents_api import _SELECT as _AGENT_SELECT
+
+    agents: dict[str, Any] = {}
+    for agent_id in agent_ids:
+        row = (
+            await conn.execute(text(f"{_AGENT_SELECT} WHERE a.id = :id"), {"id": agent_id})
+        ).first()
+        if row is None:
+            raise TemplateError(
+                "template_invalid", f"referenced agent {agent_id} not found in this workspace"
+            )
+        agents[agent_id] = row
+
+    def _ids(value: object) -> list[str]:
+        return [str(item) for item in value] if isinstance(value, (list, tuple)) else []
+
+    # 3. the agents' attachments
+    persona_ids: list[str] = []
+    skill_version_ids: list[str] = []
+    kb_ids: list[str] = []
+    policy_ids: list[str] = []
+    tool_ids: list[str] = []
+    profile_ids: list[str] = []
+    for row in agents.values():
+        if row.persona_id and str(row.persona_id) not in persona_ids:
+            persona_ids.append(str(row.persona_id))
+        if row.model_profile_id and str(row.model_profile_id) not in profile_ids:
+            profile_ids.append(str(row.model_profile_id))
+        for version_id in _ids(row.skill_version_ids):
+            if version_id not in skill_version_ids:
+                skill_version_ids.append(version_id)
+        for kb_id in _ids(row.knowledge_base_ids):
+            if kb_id not in kb_ids:
+                kb_ids.append(kb_id)
+        for policy_id in _ids(row.policy_ids):
+            if policy_id not in policy_ids:
+                policy_ids.append(policy_id)
+        for tool_id in _ids(row.tool_ids):
+            if tool_id not in tool_ids:
+                tool_ids.append(tool_id)
+    # skills pinned directly on Agent-root nodes (`skills` param)
+    for definition in definitions.values():
+        for node in definition.nodes:
+            manifest = manifests.get(node.type)
+            if manifest is not None and manifest.kind == "ai_root":
+                for version_id in _ids(node.params.get("skills")):
+                    if version_id not in skill_version_ids:
+                        skill_version_ids.append(version_id)
+
+    async def _rows(query: str, ids: list[str]) -> list[Any]:
+        if not ids:
+            return []
+        return list((await conn.execute(text(query), {"ids": ids})).all())
+
+    persona_rows = await _rows(
+        "SELECT p.id, p.name, v.content_md FROM personas p"
+        " JOIN persona_versions v ON v.id = p.active_version_id"
+        " WHERE p.id = ANY(CAST(:ids AS uuid[]))",
+        persona_ids,
+    )
+    skill_rows = await _rows(
+        "SELECT v.id, s.name, v.content_md FROM skill_versions v"
+        " JOIN skills s ON s.id = v.skill_id WHERE v.id = ANY(CAST(:ids AS uuid[]))",
+        skill_version_ids,
+    )
+    kb_rows = await _rows(
+        "SELECT id, name, description, chunk_target_tokens, chunk_overlap_pct,"
+        " retriever_mode, retriever_top_k, retriever_min_score, retriever_filters"
+        " FROM knowledge_bases WHERE id = ANY(CAST(:ids AS uuid[]))",
+        kb_ids,
+    )
+    policy_rows = await _rows(
+        "SELECT p.id, p.name, p.enforcement::text AS enforcement, v.content_md"
+        " FROM policies p JOIN policy_versions v ON v.id = p.active_version_id"
+        " WHERE p.id = ANY(CAST(:ids AS uuid[]))",
+        policy_ids,
+    )
+    tool_rows = await _rows(
+        "SELECT id, name, description FROM tools WHERE id = ANY(CAST(:ids AS uuid[]))",
+        tool_ids,
+    )
+    profile_rows = await _rows(
+        "SELECT id, name FROM model_profiles WHERE id = ANY(CAST(:ids AS uuid[]))",
+        profile_ids,
+    )
+
+    # 4. slug maps per kind
+    taken: dict[str, set[str]] = {kind: set() for kind in _KIND_DIRS}
+    flow_slugs = {fid: _unique_slug(row.name, taken["Flow"]) for fid, row in flow_rows.items()}
+    agent_slugs = {aid: _unique_slug(row.name, taken["Agent"]) for aid, row in agents.items()}
+    persona_slugs = {str(r.id): _unique_slug(r.name, taken["Persona"]) for r in persona_rows}
+    skill_slugs = {str(r.id): _unique_slug(r.name, taken["Skill"]) for r in skill_rows}
+    kb_slugs = {str(r.id): _unique_slug(r.name, taken["KnowledgeBase"]) for r in kb_rows}
+    policy_slugs = {str(r.id): _unique_slug(r.name, taken["Policy"]) for r in policy_rows}
+
+    # 5. model slots — agents reference profiles by id, node params/members by
+    # name; both collapse into one slot per profile.
+    model_slot_taken: set[str] = set()
+    profile_names = {str(r.id): str(r.name) for r in profile_rows}
+    slot_by_profile_name: dict[str, str] = {}
+    model_slots: list[ModelSlot] = []
+
+    def _model_slot(profile_name: str, *, capability: str) -> str:
+        existing = slot_by_profile_name.get(profile_name)
+        if existing is not None:
+            return existing
+        slot = _unique_slug(profile_name, model_slot_taken)
+        slot_by_profile_name[profile_name] = slot
+        model_slots.append(ModelSlot(capability=capability, slot=slot))
+        return slot
+
+    known_profile_names = {
+        str(row.name) for row in await conn.execute(text("SELECT name FROM model_profiles"))
+    }
+
+    # 6. credential slots: one per distinct (type, credential id)
+    credential_slot_taken: set[str] = set()
+    slot_by_credential: dict[tuple[str, str], str] = {}
+    credential_slots: list[CredentialSlot] = []
+
+    async def _credential_slot(cred_type: str, credential_id: str) -> str:
+        key = (cred_type, credential_id)
+        existing = slot_by_credential.get(key)
+        if existing is not None:
+            return existing
+        slot = _unique_slug(cred_type, credential_slot_taken)
+        slot_by_credential[key] = slot
+        credential_slots.append(CredentialSlot(type=cred_type, slot=slot))
+        return slot
+
+    # 7. rewrite flow definitions into package-local form
+    plugin_names: set[str] = set()
+    node_plugins = registry.node_plugins()
+
+    async def _rewrite_definition(definition: FlowDefinition) -> FlowDefinition:
+        data = definition.model_dump()
+        data["pinned_data"] = {}  # draft-only editor pins never travel (§17.10)
+        if definition.settings.error_flow_id:
+            data["settings"]["error_flow_id"] = flow_slugs[definition.settings.error_flow_id]
+        for node in data["nodes"]:
+            plugin = node_plugins.get(node["type"])
+            if plugin is not None:
+                plugin_names.add(plugin)
+            manifest = manifests.get(node["type"])
+            if manifest is not None and manifest.kind == "ai_root":
+                if node["params"].get("agent_id"):
+                    node["params"]["agent_id"] = agent_slugs[str(node["params"]["agent_id"])]
+                if _ids(node["params"].get("skills")):
+                    node["params"]["skills"] = [
+                        skill_slugs[version_id] for version_id in _ids(node["params"]["skills"])
+                    ]
+                members = node["params"].get("members")
+                if isinstance(members, list):
+                    for member in members:
+                        profile = member.get("model_profile") if isinstance(member, dict) else None
+                        if profile and profile in known_profile_names:
+                            member["model_profile"] = _model_slot(profile, capability="chat")
+            if node["type"] == "tamtree.subworkflow" and node["params"].get("flow_id"):
+                node["params"]["flow_id"] = flow_slugs[str(node["params"]["flow_id"])]
+            profile_param = node["params"].get("model_profile")
+            if isinstance(profile_param, str) and profile_param in known_profile_names:
+                node["params"]["model_profile"] = _model_slot(profile_param, capability="chat")
+            for cred_type, credential_id in list(node.get("credentials", {}).items()):
+                node["credentials"][cred_type] = await _credential_slot(
+                    cred_type, str(credential_id)
+                )
+        return FlowDefinition.model_validate(data)
+
+    resources: list[tuple[str, ResourceEnvelope]] = []
+
+    def _add(kind: str, slug: str, display_name: str, spec: dict[str, Any]) -> None:
+        path = f"{_KIND_DIRS[kind]}/{slug}.yaml"
+        resources.append(
+            (
+                path,
+                ResourceEnvelope(
+                    kind=kind,  # type: ignore[arg-type]
+                    metadata=ResourceMeta(name=slug, display_name=display_name),
+                    spec=spec,
+                ),
+            )
+        )
+
+    for persona in persona_rows:
+        _add(
+            "Persona",
+            persona_slugs[str(persona.id)],
+            persona.name,
+            {"content_md": persona.content_md},
+        )
+    for policy in policy_rows:
+        _add(
+            "Policy",
+            policy_slugs[str(policy.id)],
+            policy.name,
+            {"content_md": policy.content_md, "enforcement": policy.enforcement},
+        )
+    for skill in skill_rows:
+        _add("Skill", skill_slugs[str(skill.id)], skill.name, {"content_md": skill.content_md})
+    for kb in kb_rows:
+        spec: dict[str, Any] = {name: getattr(kb, name) for name in _KB_FIELDS}
+        # embedding profiles are environment-specific — the importer's default
+        # applies and they re-ingest their own documents (config-only, §17.9)
+        _add("KnowledgeBase", kb_slugs[str(kb.id)], kb.name, spec)
+    for agent_id, agent in agents.items():
+        model_slot = None
+        if agent.model_profile_id is not None:
+            capability = "chat+tools" if _ids(agent.tool_ids) else "chat"
+            model_slot = _model_slot(
+                profile_names[str(agent.model_profile_id)], capability=capability
+            )
+        _add(
+            "Agent",
+            agent_slugs[agent_id],
+            agent.name,
+            {
+                "instructions": agent.instructions or "",
+                "memory_mode": str(agent.memory_mode or "long_term"),
+                "model_tier": str(agent.model_tier) if agent.model_tier else None,
+                "allow_general_subagents": bool(agent.allow_general_subagents),
+                "model_slot": model_slot,
+                "persona": persona_slugs.get(str(agent.persona_id)) if agent.persona_id else None,
+                "skills": [skill_slugs[vid] for vid in _ids(agent.skill_version_ids)],
+                "knowledge_bases": [kb_slugs[kid] for kid in _ids(agent.knowledge_base_ids)],
+                "policies": [policy_slugs[pid] for pid in _ids(agent.policy_ids)],
+            },
+        )
+    for fid, row in flow_rows.items():
+        rewritten = await _rewrite_definition(definitions[fid])
+        _add("Flow", flow_slugs[fid], row.name, rewritten.model_dump())
+
+    # 8. plugin requirements from the node types actually used
+    plugins = registry.plugins()
+    plugin_requirements = []
+    for name in sorted(plugin_names):
+        plugin = plugins.get(name)
+        if plugin is None:
+            continue
+        parts = [*_numeric_version(plugin.manifest.version).split("."), "0", "0"]
+        plugin_requirements.append(
+            PluginRequirement(name=name, contracts={"plugin": f"^{parts[0]}.{parts[1]}"})
+        )
+
+    root = flow_rows[flow_id]
+    package = TemplatePackage(
+        manifest=TemplateManifest(
+            metadata=TemplateMeta(
+                name=flow_slugs[flow_id],
+                version="1.0.0",
+                description=f"Exported from the flow {root.name!r}",
+            ),
+            spec=TemplateSpec(
+                requires=TemplateRequires(
+                    credentials=credential_slots,
+                    models=model_slots,
+                    plugins=plugin_requirements,
+                    tools=[
+                        ToolRequirement(name=t.name, description=t.description or "")
+                        for t in tool_rows
+                    ],
+                ),
+                resources=[path for path, _ in resources],
+            ),
+        ),
+        resources=resources,
+    )
+    scan_package_for_secrets(package)  # §17.9: export refuses secret material
+    return package
+
+
+# -- import ----------------------------------------------------------------------
+
+
+def _spec_str(resource: ResourceEnvelope, key: str, default: str = "") -> str:
+    value = resource.spec.get(key, default)
+    if not isinstance(value, str):
+        raise TemplateError(
+            "template_invalid",
+            f"{resource.kind} {resource.metadata.name!r}: {key} must be a string",
+        )
+    return value
+
+
+def _display_name(resource: ResourceEnvelope) -> str:
+    return resource.metadata.display_name or resource.metadata.name
+
+
+async def install_template_package(
+    conn: AsyncConnection,
+    workspace_id: str,
+    registry: PluginRegistry,
+    package: TemplatePackage,
+    *,
+    credential_map: dict[str, str],
+    model_map: dict[str, str],
+) -> InstallResult:
+    """Install every resource as a draft inside the caller's workspace-scoped
+    transaction. Fail-closed: any invalid resource (or a skill whose inline
+    scan quarantines it) aborts the whole install. Returns the created ids —
+    the API layer dispatches the async skill scans post-commit (P7.8)."""
+    try:
+        return await _install_template_package(
+            conn,
+            workspace_id,
+            registry,
+            package,
+            credential_map=credential_map,
+            model_map=model_map,
+        )
+    except IntegrityError as error:
+        # re-installing a template collides with the first install's resources
+        # on the per-workspace name uniques — a user action, not a server bug
+        match = re.search(r'unique constraint "(\w+)_workspace_id_name_key"', str(error.orig))
+        raise TemplateError(
+            "resource_exists",
+            "a resource in this template already exists in this workspace — "
+            "was it installed before? Rename or remove the existing one, then retry",
+            detail=[match.group(1)] if match else None,
+        ) from error
+
+
+async def _install_template_package(
+    conn: AsyncConnection,
+    workspace_id: str,
+    registry: PluginRegistry,
+    package: TemplatePackage,
+    *,
+    credential_map: dict[str, str],
+    model_map: dict[str, str],
+) -> InstallResult:
+    check_plugin_requirements(package, registry)
+    scan_package_for_secrets(package)  # §17.9: import re-verifies
+
+    requires = package.manifest.spec.requires
+    for slot in requires.credentials:
+        credential_id = credential_map.get(slot.slot)
+        if credential_id is None:
+            raise TemplateError("mapping_incomplete", f"credential slot {slot.slot!r} is not bound")
+        row = (
+            await conn.execute(
+                text("SELECT type FROM credentials WHERE id = :id"), {"id": credential_id}
+            )
+        ).first()
+        if row is None:
+            raise TemplateError("mapping_invalid", f"credential {credential_id} not found")
+        if str(row.type) != slot.type:
+            raise TemplateError(
+                "mapping_invalid",
+                f"credential slot {slot.slot!r} needs type {slot.type!r}, got {row.type!r}",
+            )
+    profile_names: dict[str, str] = {}  # slot -> importer profile name
+    for model_slot_req in requires.models:
+        profile_id = model_map.get(model_slot_req.slot)
+        if profile_id is None:
+            raise TemplateError(
+                "mapping_incomplete", f"model slot {model_slot_req.slot!r} is not bound"
+            )
+        row = (
+            await conn.execute(
+                text("SELECT name FROM model_profiles WHERE id = :id"), {"id": profile_id}
+            )
+        ).first()
+        if row is None:
+            raise TemplateError("mapping_invalid", f"model profile {profile_id} not found")
+        profile_names[model_slot_req.slot] = str(row.name)
+
+    result = InstallResult()
+
+    for persona in package.by_kind("Persona"):
+        persona_id, version_id = str(uuid7()), str(uuid7())
+        await conn.execute(
+            text("INSERT INTO personas (id, workspace_id, name) VALUES (:id, :ws, :name)"),
+            {"id": persona_id, "ws": workspace_id, "name": _display_name(persona)},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO persona_versions (id, workspace_id, persona_id, version, content_md)"
+                " VALUES (:id, :ws, :persona_id, 1, :content_md)"
+            ),
+            {
+                "id": version_id,
+                "ws": workspace_id,
+                "persona_id": persona_id,
+                "content_md": _spec_str(persona, "content_md"),
+            },
+        )
+        await conn.execute(
+            text("UPDATE personas SET active_version_id = :vid WHERE id = :id"),
+            {"vid": version_id, "id": persona_id},
+        )
+        result.personas[persona.metadata.name] = persona_id
+
+    for policy in package.by_kind("Policy"):
+        policy_id, version_id = str(uuid7()), str(uuid7())
+        # always advisory: mandatory enforcement is the importer's own
+        # owner/admin decision (P7.2), never imported content's
+        await conn.execute(
+            text(
+                "INSERT INTO policies (id, workspace_id, name, enforcement)"
+                " VALUES (:id, :ws, :name, 'advisory')"
+            ),
+            {"id": policy_id, "ws": workspace_id, "name": _display_name(policy)},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO policy_versions (id, workspace_id, policy_id, version, content_md)"
+                " VALUES (:id, :ws, :policy_id, 1, :content_md)"
+            ),
+            {
+                "id": version_id,
+                "ws": workspace_id,
+                "policy_id": policy_id,
+                "content_md": _spec_str(policy, "content_md"),
+            },
+        )
+        await conn.execute(
+            text("UPDATE policies SET active_version_id = :vid WHERE id = :id"),
+            {"vid": version_id, "id": policy_id},
+        )
+        result.policies[policy.metadata.name] = policy_id
+
+    for skill in package.by_kind("Skill"):
+        content_md = _spec_str(skill, "content_md")
+        try:
+            parsed = parse_skill_markdown(content_md)
+        except SkillMarkdownError as error:
+            raise TemplateError(
+                "template_invalid", f"skill {skill.metadata.name!r}: {error}"
+            ) from error
+        scan = scan_skill_markdown(content_md)
+        if scan.status != "clean":
+            # fail-closed (D6): a skill the inline scan quarantines can never
+            # attach, so the whole install aborts with the findings
+            raise TemplateError(
+                "template_skill_quarantined",
+                f"skill {skill.metadata.name!r} failed the security scan",
+                detail=[f"{f.rule} — {f.detail}" for f in scan.findings],
+            )
+        skill_id, version_id = str(uuid7()), str(uuid7())
+        await conn.execute(
+            text("INSERT INTO skills (id, workspace_id, name) VALUES (:id, :ws, :name)"),
+            {"id": skill_id, "ws": workspace_id, "name": parsed.name},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO skill_versions (id, workspace_id, skill_id, version, content_md,"
+                " description, scan_status, scan_findings)"
+                " VALUES (:id, :ws, :skill_id, 1, :content_md, :description, :status,"
+                " CAST('[]' AS jsonb))"
+            ),
+            {
+                "id": version_id,
+                "ws": workspace_id,
+                "skill_id": skill_id,
+                "content_md": content_md,
+                "description": parsed.description,
+                "status": scan.status,
+            },
+        )
+        await conn.execute(
+            text("UPDATE skills SET active_version_id = :vid WHERE id = :id"),
+            {"vid": version_id, "id": skill_id},
+        )
+        result.skills[skill.metadata.name] = skill_id
+        result.skill_versions[skill.metadata.name] = version_id
+
+    for kb in package.by_kind("KnowledgeBase"):
+        kb_id = str(uuid7())
+        spec = {name: kb.spec.get(name) for name in _KB_FIELDS}
+        await conn.execute(
+            text(
+                "INSERT INTO knowledge_bases (id, workspace_id, name, description,"
+                " embed_profile, chunk_target_tokens, chunk_overlap_pct, retriever_mode,"
+                " retriever_top_k, retriever_min_score, retriever_filters, vector_store)"
+                " VALUES (:id, :ws, :name, :description, '', :chunk_target_tokens,"
+                " :chunk_overlap_pct, :retriever_mode, :retriever_top_k, :retriever_min_score,"
+                " CAST(:retriever_filters AS jsonb), 'pgvector')"
+            ),
+            {
+                "id": kb_id,
+                "ws": workspace_id,
+                "name": _display_name(kb),
+                "description": spec.get("description") or "",
+                "chunk_target_tokens": spec.get("chunk_target_tokens") or 800,
+                "chunk_overlap_pct": spec.get("chunk_overlap_pct") or 15,
+                "retriever_mode": spec.get("retriever_mode") or "hybrid",
+                "retriever_top_k": spec.get("retriever_top_k") or 5,
+                "retriever_min_score": spec.get("retriever_min_score"),
+                "retriever_filters": json.dumps(spec.get("retriever_filters") or {}),
+            },
+        )
+        result.knowledge_bases[kb.metadata.name] = kb_id
+
+    from tamtree_server.agents_api import _insert_version, _VersionFields
+
+    def _agent_refs(
+        agent_name: str, spec: dict[str, Any], key: str, installed: dict[str, str], kind: str
+    ) -> list[str]:
+        refs = spec.get(key) or []
+        if not isinstance(refs, list):
+            raise TemplateError("template_invalid", f"agent {agent_name!r}: {key} must be a list")
+        resolved = []
+        for ref in refs:
+            target = installed.get(str(ref))
+            if target is None:
+                raise TemplateError(
+                    "template_invalid",
+                    f"agent {agent_name!r} references unknown {kind} {ref!r}",
+                )
+            resolved.append(target)
+        return resolved
+
+    for agent in package.by_kind("Agent"):
+        spec = agent.spec
+        model_slot = spec.get("model_slot")
+        model_profile_id = model_map.get(str(model_slot)) if model_slot else None
+        if model_slot and model_profile_id is None:
+            raise TemplateError("mapping_incomplete", f"model slot {model_slot!r} is not bound")
+
+        persona_ref = spec.get("persona")
+        agent_persona_id: str | None = None
+        if persona_ref:
+            agent_persona_id = result.personas.get(str(persona_ref))
+            if agent_persona_id is None:
+                raise TemplateError(
+                    "template_invalid",
+                    f"agent {agent.metadata.name!r} references unknown persona {persona_ref!r}",
+                )
+        fields = _VersionFields(
+            instructions=_spec_str(agent, "instructions"),
+            model_profile_id=model_profile_id,
+            persona_id=agent_persona_id,
+            policy_ids=_agent_refs(
+                agent.metadata.name, spec, "policies", result.policies, "policy"
+            ),
+            allow_general_subagents=bool(spec.get("allow_general_subagents", False)),
+            memory_mode=str(spec.get("memory_mode") or "long_term"),
+            model_tier=str(spec["model_tier"]) if spec.get("model_tier") else None,
+            skill_version_ids=_agent_refs(
+                agent.metadata.name, spec, "skills", result.skill_versions, "skill"
+            ),
+            tool_ids=[],  # tools are environment-bound; the importer reconnects
+            knowledge_base_ids=_agent_refs(
+                agent.metadata.name,
+                spec,
+                "knowledge_bases",
+                result.knowledge_bases,
+                "knowledge base",
+            ),
+        )
+        agent_id = str(uuid7())
+        await conn.execute(
+            text("INSERT INTO agents (id, workspace_id, name) VALUES (:id, :ws, :name)"),
+            {"id": agent_id, "ws": workspace_id, "name": _display_name(agent)},
+        )
+        version_id = await _insert_version(
+            conn, workspace_id=workspace_id, agent_id=agent_id, version=1, fields=fields
+        )
+        await conn.execute(
+            text("UPDATE agents SET active_version_id = :vid, updated_at = now() WHERE id = :id"),
+            {"vid": version_id, "id": agent_id},
+        )
+        result.agents[agent.metadata.name] = agent_id
+
+    # flows: allocate every id first so cross-references resolve in one pass
+    from tamtree_server.studio import _flow_routing
+    from tamtree_server.v1 import _check_skill_attachments, _validate_definition
+
+    flow_resources = package.by_kind("Flow")
+    for flow in flow_resources:
+        result.flows[flow.metadata.name] = str(uuid7())
+
+    manifests = _node_manifests(registry)
+    for flow in flow_resources:
+        try:
+            definition = FlowDefinition.model_validate(flow.spec)
+        except ValueError as error:
+            raise TemplateError(
+                "template_invalid", f"flow {flow.metadata.name!r}: {error}"
+            ) from error
+        data = definition.model_dump()
+        data["pinned_data"] = {}
+        error_ref = data["settings"].get("error_flow_id")
+        if error_ref:
+            data["settings"]["error_flow_id"] = _resolve_flow_ref(
+                flow.metadata.name, error_ref, result.flows
+            )
+        for node in data["nodes"]:
+            manifest = manifests.get(node["type"])
+            if manifest is not None and manifest.kind == "ai_root":
+                agent_ref = node["params"].get("agent_id")
+                if agent_ref:
+                    mapped_agent_id = result.agents.get(str(agent_ref))
+                    if mapped_agent_id is None:
+                        raise TemplateError(
+                            "template_invalid",
+                            f"flow {flow.metadata.name!r} references unknown agent {agent_ref!r}",
+                        )
+                    node["params"]["agent_id"] = mapped_agent_id
+                skills_ref = node["params"].get("skills")
+                if isinstance(skills_ref, list) and skills_ref:
+                    node["params"]["skills"] = [
+                        _resolve_ref(flow.metadata.name, ref, result.skill_versions, "skill")
+                        for ref in skills_ref
+                    ]
+                members = node["params"].get("members")
+                if isinstance(members, list):
+                    for member in members:
+                        if isinstance(member, dict) and member.get("model_profile"):
+                            member_slot = str(member["model_profile"])
+                            if member_slot in profile_names:
+                                member["model_profile"] = profile_names[member_slot]
+            if node["type"] == "tamtree.subworkflow" and node["params"].get("flow_id"):
+                node["params"]["flow_id"] = _resolve_flow_ref(
+                    flow.metadata.name, str(node["params"]["flow_id"]), result.flows
+                )
+            profile_param = node["params"].get("model_profile")
+            if isinstance(profile_param, str) and profile_param in profile_names:
+                node["params"]["model_profile"] = profile_names[profile_param]
+            for cred_type, cred_slot in list(node.get("credentials", {}).items()):
+                mapped_credential_id = credential_map.get(str(cred_slot))
+                if mapped_credential_id is None:
+                    raise TemplateError(
+                        "mapping_incomplete",
+                        f"flow {flow.metadata.name!r} needs credential slot {cred_slot!r} bound",
+                    )
+                node["credentials"][cred_type] = mapped_credential_id
+        rewritten = FlowDefinition.model_validate(data)
+        _validate_definition(rewritten, registry)
+        await _check_skill_attachments(conn, rewritten, registry)
+        flow_type, task_queue = _flow_routing(rewritten)
+        await conn.execute(
+            text(
+                "INSERT INTO flows (id, workspace_id, name, flow_type, task_queue,"
+                " draft_definition) VALUES (:id, :ws, :name, :flow_type, :task_queue,"
+                " CAST(:definition AS jsonb))"
+            ),
+            {
+                "id": result.flows[flow.metadata.name],
+                "ws": workspace_id,
+                "name": _display_name(flow),
+                "flow_type": flow_type,
+                "task_queue": task_queue,
+                "definition": json.dumps(rewritten.model_dump()),
+            },
+        )
+
+    return result
+
+
+def _resolve_flow_ref(owner: str, ref: str, flows: dict[str, str]) -> str:
+    return _resolve_ref(owner, ref, flows, "flow")
+
+
+def _resolve_ref(owner: str, ref: str, installed: dict[str, str], kind: str) -> str:
+    target = installed.get(str(ref))
+    if target is None:
+        raise TemplateError("template_invalid", f"flow {owner!r} references unknown {kind} {ref!r}")
+    return target

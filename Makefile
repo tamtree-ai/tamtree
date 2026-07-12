@@ -5,7 +5,7 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: bootstrap infra infra-down dev gates test lint kernel-smoke journey clean
+.PHONY: bootstrap infra infra-down dev worker gates test lint kernel-smoke journey clean
 
 bootstrap: ## deps + infra + migrations + dev fixtures
 	uv sync --all-extras
@@ -33,6 +33,15 @@ dev: ## run the API (hot reload) and the Vite dev server (proxies /api)
 	uv run tamtree api --reload & \
 	pnpm --filter @tamtree/frontend dev & \
 	wait
+
+worker: ## restart the Temporal worker (kills any stale worker first — no hot reload)
+	@pids="$$(pgrep -f '[t]amtree worker' || true)"; \
+	if [ -n "$$pids" ]; then \
+		echo "Killing existing worker(s): $$pids"; \
+		kill $$pids 2>/dev/null || true; \
+		sleep 1; \
+	fi
+	uv run tamtree worker
 
 gates: lint test
 

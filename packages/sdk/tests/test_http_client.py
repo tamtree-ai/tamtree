@@ -104,6 +104,41 @@ async def test_check_egress_host_rejects_empty() -> None:
         await check_egress_host("", 443, block_private=True)
 
 
+@pytest.mark.asyncio
+async def test_pinned_request_sets_sni_to_hostname(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The dial target is pinned to the resolved IP, but TLS SNI / cert
+    verification must use the real hostname — else SNI-strict HTTPS servers
+    abort with a handshake failure (regression for pinning-vs-SNI)."""
+
+    async def fake_resolve(host: str, port: int) -> list[tuple[int, str]]:
+        return [(2, "93.184.216.34")]  # AF_INET
+
+    monkeypatch.setattr("tamtree_sdk.http_client._resolve_host", fake_resolve)
+    client = SafeHttpClient(block_private=False)
+    request = await client._pin_request("GET", httpx.URL("https://example.com/path"))
+
+    assert request.url.host == "93.184.216.34"  # TCP dial stays on the pinned IP
+    assert request.extensions.get("sni_hostname") == "example.com"
+    assert request.headers["Host"] == "example.com"
+
+
+@pytest.mark.asyncio
+async def test_pinned_request_preserves_caller_extensions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_resolve(host: str, port: int) -> list[tuple[int, str]]:
+        return [(2, "93.184.216.34")]
+
+    monkeypatch.setattr("tamtree_sdk.http_client._resolve_host", fake_resolve)
+    client = SafeHttpClient(block_private=False)
+    request = await client._pin_request(
+        "GET", httpx.URL("https://example.com/"), extensions={"timeout": {"connect": 1.0}}
+    )
+
+    assert request.extensions.get("sni_hostname") == "example.com"
+    assert request.extensions.get("timeout") == {"connect": 1.0}
+
+
 def test_ip_blocked_covers_cgnat_and_ula() -> None:
     from tamtree_sdk.http_client import _ip_blocked
 

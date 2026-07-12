@@ -201,4 +201,12 @@ class SafeHttpClient:
         pinned_url = urlunparse(parsed._replace(netloc=pinned_netloc))
         headers = dict(kwargs.pop("headers", {}) or {})
         headers.setdefault("Host", host)
-        return httpx.Request(method, pinned_url, headers=headers, **kwargs)
+        # The URL host is now the pinned IP so the TCP dial can't be re-targeted
+        # by DNS rebinding, but TLS SNI and cert-hostname verification must still
+        # use the real hostname — an IP literal suppresses SNI entirely (RFC 6066)
+        # and SNI-strict servers then abort the handshake. `sni_hostname` drives
+        # httpcore's `server_hostname`, fixing both without moving the dial off
+        # the validated IP.
+        extensions = dict(kwargs.pop("extensions", {}) or {})
+        extensions.setdefault("sni_hostname", host)
+        return httpx.Request(method, pinned_url, headers=headers, extensions=extensions, **kwargs)

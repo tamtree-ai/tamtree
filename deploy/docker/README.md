@@ -1,0 +1,71 @@
+# Tamtree — Docker Compose deployment
+
+Two Compose files live here:
+
+| File | Purpose |
+|---|---|
+| `docker-compose.dev.yml` | **Infra-only** dev stack (postgres, redis, temporal, mailpit) — the app runs from source via `make dev` (D15 product loop). |
+| `docker-compose.yml` | **Production** stack — the app runs from the built image. `docker compose up` = the 4-container base (D3/D14). |
+| `docker-compose.scale.yml` | **Scale overlay** — splits the app into one container per role on a single host. |
+
+## Base (flagship quickstart, < 5 min)
+
+```sh
+cd deploy/docker
+cp .env.example .env
+# generate the two required secrets (SEC-A3) into .env:
+printf 'TAMTREE_ROOT_KEY=%s\nTAMTREE_JWT_SECRET=%s\n' \
+  "$(openssl rand -base64 32)" "$(openssl rand -base64 32)" >> .env
+docker compose up -d
+```
+
+Four long-running containers plus two one-shot init jobs:
+
+- **postgres** (pgvector) · **redis** · **temporal** (auto-setup, own DB on the shared PG)
+- **tamtree** — one container running **`tamtree all`**: a supervisor that runs the
+  six D14 services as child processes (§4/§18.2) — `api` (:8000, REST + SSE +
+  studio SPA), `webhook` (:8001), a **runs-namespace worker** (orchestrator +
+  engine + ai workers, all queues), and a **tamtree-system worker** (KB ingest,
+  eval fan-out, scans, the online-eval schedule). A crashed child is restarted
+  with capped backoff; if one flaps the supervisor exits non-zero and Docker
+  restarts the container.
+- **migrate** (`tamtree db upgrade`) and **temporal-namespaces** run once and exit —
+  migrations never run at app boot (§18.2).
+
+Studio: <http://localhost:8000>.
+
+## Profiles (additive services)
+
+```sh
+docker compose --profile local-ai up -d   # + Ollama at :11434 (local model backend)
+docker compose --profile qdrant up -d      # + Qdrant at :6333 (external vector store)
+```
+
+- **`local-ai`** — bundles Ollama. Add a model profile in the studio with
+  provider `ollama` and base URL `http://ollama:11434`.
+- **`qdrant`** — bundles Qdrant. Set `TAMTREE_QDRANT_URL=http://qdrant:6333` in
+  `.env`; otherwise knowledge bases use the built-in pgvector store.
+
+**BYO-external:** point `TAMTREE_DATABASE_URL` / `TAMTREE_REDIS_URL` /
+`TAMTREE_TEMPORAL_ADDRESS` / `TAMTREE_QDRANT_URL` at your own managed services
+and simply don't start the bundled container (§18.1).
+
+## Scale (one container per role, single host)
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.scale.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.scale.yml up -d --scale worker-runs=3
+```
+
+The overlay disables the all-in-one and runs `api`, `webhook`, `worker-runs`,
+and `worker-system` as separate containers of the same image — the shape Helm
+uses for its per-service Deployments (P10.3). All roles share the `objects`
+volume, so `file://` remains a valid object store on one host.
+
+## Not yet supported (deferred)
+
+- **Cross-host / multi-node scale** needs an **S3 object-store backend** and the
+  `file://`-multi-node boot refusal (A5); the object store is `file://`-only
+  today (`objectstore.py`). Multi-node is the Helm/K8s path (P10.3).
+- **Chroma / OpenSearch** vector stores have no adapter yet — only pgvector
+  (built-in) and Qdrant are wired.

@@ -1,0 +1,104 @@
+# Scale overlay (WS8 `scale` profile). Splits `tamtree all` into one container
+# per role — the same shape as the Helm six-Deployment layout (P10.3), so each
+# role scales and deploys on its own. Single Docker host: all roles share the
+# `objects` named volume, so file:// stays a valid object store. (Cross-*host*
+# scale needs an S3 object-store backend + the file://-multi-node boot refusal,
+# A5 — not yet implemented; that is the Helm/K8s path.)
+#
+#   docker compose -f docker-compose.yml -f docker-compose.scale.yml up -d
+#   docker compose -f docker-compose.yml -f docker-compose.scale.yml \
+#       up -d --scale worker-runs=3          # scale one role independently
+#
+# The base `postgres`/`redis`/`temporal`/`migrate`/`temporal-namespaces` come
+# from docker-compose.yml unchanged; only the app tier is redefined here.
+
+name: tamtree
+
+# Identical to docker-compose.yml's x-app-env — Compose anchors are per-file,
+# so it is repeated here; keep the two in sync (same infra service names).
+x-app-env: &app-env
+  TAMTREE_ENV: ${TAMTREE_ENV:-prod}
+  TAMTREE_DATABASE_URL: postgresql+asyncpg://tamtree:tamtree@postgres:5432/tamtree
+  TAMTREE_REDIS_URL: redis://redis:6379/0
+  TAMTREE_TEMPORAL_ADDRESS: temporal:7233
+  TAMTREE_TEMPORAL_NAMESPACE_RUNS: tamtree-runs
+  TAMTREE_TEMPORAL_NAMESPACE_SYSTEM: tamtree-system
+  TAMTREE_OBJECT_STORE: file:///data/objects
+  TAMTREE_QDRANT_URL: ${TAMTREE_QDRANT_URL:-}
+  TAMTREE_PUBLIC_URL: ${TAMTREE_PUBLIC_URL:-http://localhost:8000}
+  TAMTREE_ROOT_KEY: ${TAMTREE_ROOT_KEY:?set TAMTREE_ROOT_KEY in deploy/docker/.env (see .env.example)}
+  TAMTREE_JWT_SECRET: ${TAMTREE_JWT_SECRET:?set TAMTREE_JWT_SECRET in deploy/docker/.env (see .env.example)}
+  TAMTREE_EGRESS_BLOCK_PRIVATE: ${TAMTREE_EGRESS_BLOCK_PRIVATE:-true}
+
+x-app-build: &app-build
+  build:
+    context: ../..
+    dockerfile: deploy/docker/Dockerfile
+  image: ${TAMTREE_IMAGE:-tamtree:local}
+
+# Every role waits on the same infra + one-shot init jobs from the base file.
+x-app-deps: &app-deps
+  postgres:
+    condition: service_healthy
+  redis:
+    condition: service_healthy
+  temporal:
+    condition: service_healthy
+  temporal-namespaces:
+    condition: service_completed_successfully
+  migrate:
+    condition: service_completed_successfully
+
+services:
+  # Turn the all-in-one off: move it into a profile that is never enabled.
+  tamtree:
+    profiles: ["_scale-disabled"]
+
+  api:
+    <<: *app-build
+    environment: *app-env
+    command: ["api", "--host", "0.0.0.0", "--port", "8000"]
+    depends_on: *app-deps
+    ports:
+      - "8000:8000"
+    volumes:
+      - objects:/data/objects
+    healthcheck:
+      test:
+        ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/health',timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+  webhook:
+    <<: *app-build
+    environment: *app-env
+    command: ["webhook", "--host", "0.0.0.0", "--port", "8001"]
+    depends_on: *app-deps
+    ports:
+      - "8001:8001"
+    volumes:
+      - objects:/data/objects
+
+  # orchestrator + engine-workers + ai-workers (runs namespace, all queues).
+  worker-runs:
+    <<: *app-build
+    environment: *app-env
+    command: ["worker", "--queues", "tq-default,tq-crew,tq-heavy,tq-io"]
+    depends_on: *app-deps
+    volumes:
+      - objects:/data/objects
+
+  # batch-workers (tamtree-system namespace: KB ingest, eval fan-out, scans,
+  # online-eval schedule, retention purge).
+  worker-system:
+    <<: *app-build
+    environment: *app-env
+    command: ["worker", "--queues", "tq-default,tq-crew,tq-heavy,tq-io", "--namespace", "tamtree-system"]
+    depends_on: *app-deps
+    volumes:
+      - objects:/data/objects
+
+volumes:
+  objects:

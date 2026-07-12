@@ -203,12 +203,19 @@
 
 *Exit: cross-origin Playwright embed streams a chat with memory; bundle < 50 kB gz.*
 
-> **⏭ DEFERRED (2026-07-11, user decision):** P8 was **not** done at this point
-> in the sequence — the line jumped ahead to **P9 (Platform completeness)**.
-> Start P8 **after P9 closes**. Nothing in P9 depends on P8 (P5–P9 are
-> reorderable per the architecture doc §16 dependency note); P9.4 template
-> export includes widgets in the dependency closure only when they exist, and
-> the P10 release still requires P8 complete.
+> **⏭ DESCOPED FROM v0.1 → post-v0.1 backlog (2026-07-12, user decision).**
+> First deferred 2026-07-11 (the line jumped from P7 straight to **P9 Platform
+> completeness**); at P9 close the user confirmed **v0.1 ships without the
+> embeddable widget** rather than gate the release on P8. This supersedes the
+> earlier "the P10 release still requires P8 complete" note — **P10 no longer
+> depends on P8**, and the P10 exit criteria below carry no widget requirement.
+> Nothing in P9 depended on P8 (P5–P9 are reorderable per architecture §16);
+> P9.4 template export includes widgets in the dependency closure only when they
+> exist. The full P8.1–P8.9 scope (widget runtime, chat/form/button widgets,
+> `POST /v1/widgets/{id}/session` origin-allowlisted `vt_` tokens, builder UI +
+> embed generator, bundle-size + no-secret CI, cross-origin E2E) moves to the
+> **post-v1 backlog** intact; the `packages/widget` workspace stub stays as the
+> reserved interface. Revisit as the first post-v0.1 feature.
 
 - [ ] P8.1 Widget runtime: script-tag bootstrap (`data-widget-id`), config fetch, Preact + inline styles (zero external requests beyond the API)
 - [ ] P8.2 Chat widget: bubble/window/fullscreen/inline, SSE streaming with `Last-Event-ID` re-attach, markdown, file upload, CSS-var theming, localStorage visitor ID → `end_users`
@@ -244,7 +251,17 @@
 
 ## P10 — Deployment & v0.1 release (WS8)
 
-*Exit: clean-machine Compose test, kind Helm smoke, docs quickstart verified, v0.1.0 tag.*
+*Exit: clean-machine Compose test, kind Helm smoke, docs quickstart verified, v0.1.0 tag.* **(P8/Widgets descoped from v0.1 — no widget requirement in this exit; see the P8 note above.)**
+
+> **✅ P10's first action — DONE (2026-07-12, `9eaf343`).** The pre-existing
+> `make kernel-smoke` (§20.1 zero-plugin boot) release-blocker is fixed. It was
+> broader than the P9.9 note recorded: besides the P7 `tamtree_evals` imports
+> (evals/feedback routers), git-sync (P9.6, `sync_api`→`git_sync`→`tamtree_ai`)
+> and template packages (P9.4, `templates_api`→`template_io`→`tamtree_ai`) had
+> added the same unconditional plugin imports. All are now gated behind the
+> existing `try/except ModuleNotFoundError` optional-router guard in `app.py`
+> (same pattern as models/skills/tools). Full env unchanged; kernel-only env
+> boots again. `make kernel-smoke`: PASS; gates green (mypy 352 / 1176 pytest).
 
 - [ ] P10.1 Production multi-stage Dockerfile (frontend built into the server image; single image, role via command §18.2)
 - [ ] P10.2 Production Compose + profiles: base (4 containers), `scale`, `local-ai` (Ollama pre-wired), `chroma|qdrant|opensearch`, BYO-external (any bundled service skipped via env per §18.1)
@@ -259,7 +276,7 @@
 
 ## Post-v1 backlog (interfaces reserved, not built)
 
-Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/WhatsApp/voice) · human approval inbox (cross-run escalation queue on the `interrupt()`+Signal path) · playground · semantic tool selection / tool RAG · additional crew topologies (swarm/debate/blackboard) · rich/generative UI streaming + run-tree budget guard · canary/shadow rollouts · external secrets providers (Vault/ASM via `tamtree.credential_providers`) · log streaming/audit export (Datadog/SIEM) · Terraform modules · per-end-user OAuth-on-behalf-of · K8s per-tool pod isolation (gVisor) · schema-per-tenant option · hosted plugin/template marketplace & registry (§17.8/§17.9 formats, additive service) · opt-in telemetry (D7 revisit) · `ee/` control plane build-out (billing, SSO/SAML/SCIM, advanced RBAC, audit streaming)
+**Embeddable widgets (WS6 — full P8.1–P8.9 stack: widget runtime, chat/form/button widgets, `POST /v1/widgets/{id}/session` origin-allowlisted `vt_` tokens, builder UI + embed generator, bundle-size + no-secret CI, cross-origin E2E; `packages/widget` stub reserved)** · Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/WhatsApp/voice) · human approval inbox (cross-run escalation queue on the `interrupt()`+Signal path) · playground · semantic tool selection / tool RAG · additional crew topologies (swarm/debate/blackboard) · rich/generative UI streaming + run-tree budget guard · canary/shadow rollouts · external secrets providers (Vault/ASM via `tamtree.credential_providers`) · log streaming/audit export (Datadog/SIEM) · Terraform modules · per-end-user OAuth-on-behalf-of · K8s per-tool pod isolation (gVisor) · schema-per-tenant option · hosted plugin/template marketplace & registry (§17.8/§17.9 formats, additive service) · opt-in telemetry (D7 revisit) · `ee/` control plane build-out (billing, SSO/SAML/SCIM, advanced RBAC, audit streaming)
 
 ---
 

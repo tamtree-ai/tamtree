@@ -203,19 +203,19 @@
 
 *Exit: cross-origin Playwright embed streams a chat with memory; bundle < 50 kB gz.*
 
-> **⏭ DESCOPED FROM v0.1 → post-v0.1 backlog (2026-07-12, user decision).**
-> First deferred 2026-07-11 (the line jumped from P7 straight to **P9 Platform
-> completeness**); at P9 close the user confirmed **v0.1 ships without the
-> embeddable widget** rather than gate the release on P8. This supersedes the
-> earlier "the P10 release still requires P8 complete" note — **P10 no longer
-> depends on P8**, and the P10 exit criteria below carry no widget requirement.
-> Nothing in P9 depended on P8 (P5–P9 are reorderable per architecture §16);
-> P9.4 template export includes widgets in the dependency closure only when they
-> exist. The full P8.1–P8.9 scope (widget runtime, chat/form/button widgets,
-> `POST /v1/widgets/{id}/session` origin-allowlisted `vt_` tokens, builder UI +
-> embed generator, bundle-size + no-secret CI, cross-origin E2E) moves to the
-> **post-v1 backlog** intact; the `packages/widget` workspace stub stays as the
-> reserved interface. Revisit as the first post-v0.1 feature.
+> **🔀 SHIPS IN v0.1, BUILT LATE — resequenced (2026-07-12, user decision; supersedes the earlier descope).**
+> The scoping flipped twice: first deferred 2026-07-11, then descoped at P9 close
+> (`a9970ec`), then the user confirmed **v0.1 includes the embeddable widget** but
+> builds it **last, on real deployed infra** — **after the P10 deployment platform
+> (P10.1–P10.6), before the `v0.1.0` tag (P10.7).** Execution order:
+> **P10.1–P10.6 → P8.1–P8.9 → P10.7 (tag) → P10.9 (exit)**; the P10 exit now
+> **requires the P8 exit** (see the P8 execution marker in P10). **P8 is NOT in the
+> post-v1 backlog.** Prerequisite: **P10.12 (CW1) public `/v1` run stream** — P8.2's
+> chat widget attaches to it. Deployment is built widget-aware ahead of P8 (P10.1
+> Dockerfile gains a `@tamtree/widget` bundle build+serve follow-up; P10.2 surfaces
+> `TAMTREE_PUBLIC_URL` / widget-origin CORS — no new container, `/v1` is already
+> header-auth cross-origin). Nothing in P9 depended on P8; P9.4 template export
+> includes widgets in the dependency closure only when they exist.
 
 - [ ] P8.1 Widget runtime: script-tag bootstrap (`data-widget-id`), config fetch, Preact + inline styles (zero external requests beyond the API)
 - [ ] P8.2 Chat widget: bubble/window/fullscreen/inline, SSE streaming with `Last-Event-ID` re-attach, markdown, file upload, CSS-var theming, localStorage visitor ID → `end_users`
@@ -251,7 +251,7 @@
 
 ## P10 — Deployment & v0.1 release (WS8)
 
-*Exit: clean-machine Compose test, kind Helm smoke, docs quickstart verified, v0.1.0 tag.* **(P8/Widgets descoped from v0.1 — no widget requirement in this exit; see the P8 note above.)**
+*Exit: clean-machine Compose test, kind Helm smoke, docs quickstart verified, v0.1.0 tag.* **(P8/Widgets ship in v0.1 but build late — after the deployment platform, before the tag; the exit requires the P8 exit. See the P8 note + the P8 execution marker below.)**
 
 > **✅ P10's first action — DONE (2026-07-12, `9eaf343`).** The pre-existing
 > `make kernel-smoke` (§20.1 zero-plugin boot) release-blocker is fixed. It was
@@ -269,14 +269,114 @@
 - [ ] P10.4 CI deploy jobs: clean-runner Compose smoke (up → healthcheck → scripted API flow run), kind Helm install + same smoke, trivy image scan
 - [ ] P10.5 Load smoke (Locust): 100 concurrent webhook runs + 50 chat sessions — no dropped runs, p95 enqueue→start budget, worker memory stable
 - [ ] P10.6 Docs site: quickstart (Compose), **contributor quickstart** (finalizes the P0.7 `CONTRIBUTING.md`: product loop, gates, plugin live-dev — WS8 *Local development shapes*/D15), node/tool authoring, widget embed, MCP guide, API reference (from OpenAPI), self-host production guide (incl. Temporal dev-vs-prod boundary §15)
-- [ ] P10.7 Release automation: image/chart publish to registry, changelog, `v0.1.0` tag
-- [ ] P10.9 P10 exit verified
+### Crew-workflow & model-layer gap remediation — v0.1 release-shaping
+
+> Findings from the fourth review (`../multiagent/changes/CREW-WORKFLOW-GAP-REVIEW.md`,
+> CW1–CW10 + LL1–LL6, baselined at planning-repo `201b34c`) folded into the release phase.
+> **Already resolved / out of scope here:** CW2 (widgets) is closed — v0.1 **includes** the widget
+> but builds it **late** (P8 runs after the deployment platform, before the tag — see the P8 note
+> above and the P8 execution marker below); **CW1's public `/v1` stream is P8's prerequisite, so it
+> sits in the release-blocker set.** **CW10** (§5.1 depth-1 delegation invariant) and **LL2** (D9 wording amendment)
+> are *planning-repo spec edits*, not product tasks. Bucket-3 cleanup (CW8, CW9, CW3 slice 2) is in
+> the Post-v1 backlog below.
+> **Reference drift:** every `file:line` in the review was taken at planning `201b34c`; product
+> `main` has moved — locate each site by named symbol (`grep -n "class MemberConfig" …`) and re-read
+> before editing. If a named symbol is gone, stop and report. Gates every task: ruff/format, mypy,
+> `lint-imports` (5 contracts, 0 violations — nothing outside `packages/ai` imports
+> `deepagents`/`langchain`), full pytest, `pnpm vitest` for FE/widget, `/v1` OpenAPI snapshot
+> **additive-only**. Contracts that must not regress: §17.4 event union additive-only; §6.10 token
+> deltas never replayed; §6.8 untrusted-channel side effects always park; §6.4.1 exactly-once spend.
+
+**Release blockers — must be green before the `v0.1.0` tag (P10.7):**
+
+- [ ] P10.10 **LL1** — streamed token-usage capture (spend/quota/kill-switch correctness) → §5.1
+  - Build: pass `stream_options={"include_usage": True}` on every `stream=True` call in
+    `packages/ai/tamtree_ai/providers.py` (`_request`/stream paths) and `nodes.py` `_stream_reply`
+    (verify LiteLLM strips it per-provider at pinned 1.91.0 via one Ollama-profile test; gate
+    per-provider if not); fix `_to_chunk` (`providers.py`) to surface `chunk.usage` on empty-`choices`
+    chunks as a content-less `AIMessageChunk` carrying only `usage_metadata` (guard double-count when
+    a provider *also* sends usage on content chunks — take max/last if LiteLLM emits cumulative)
+  - Accept: a streamed crew segment and a streamed LLM-Chat node on an OpenAI-style profile both
+    record non-zero tokens; kill-switch/quota tests green; no double-count on Anthropic; new
+    empty-choices usage-chunk test in `test_providers.py` + mirror in `test_nodes.py`; Tier-2 smoke
+    asserts `usage.tokens_out > 0`
+- [ ] P10.11 **CW6** — browser-verified crew HiL approval (closes the P4.11 safety-UX deviation) → §6.8
+  - Build: dev-only `ScriptedToolModel` in `providers.py` (gated like FakeModel) replaying
+    tool-call→`final_answer`; dev-seed a crew with a side-effecting tool on an untrusted channel so a
+    run parks on `awaiting_human: approval`; extend `e2e/skills-and-crew.spec.ts` (or a new spec):
+    approve→complete, reject→refusal, edit-args→tool runs with edited args
+  - Accept: Playwright shows park → human decision → resume in a real browser against the dev stack;
+    update the P4.11 deviation note as resolved
+- [ ] P10.12 **CW1** — public `/v1` run stream (**P8 widget prerequisite** + external integrations get streaming, not polling) → §6.10, §17.4
+  - Build: `GET /v1/runs/{run_id}/stream` (`scope("read:runs")`), workspace-scoped 404, honor
+    `Last-Event-ID` + `?after=`, iterate `events.subscribe_with_tokens`; `?tokens=false` skips the
+    pub/sub channel; replay never includes tokens (§6.10); wire the P9.7 `KeyRateLimiter` chokepoint
+    (concurrent budget at connect); lift studio's inner generator (`studio.py` `stream_run`) into a
+    shared `events.py` helper both routes call; optional `GET /v1/conversations/{cid}/stream`
+  - Accept: `curl -N -H "Authorization: Bearer <key>"` streams think/act/token/…→`run_complete`;
+    scope/cross-workspace-404/replay-excludes-tokens/`?tokens=false`/terminal-close tests
+    (`test_v1_stream.py`); `/v1` OpenAPI snapshot additive
+
+**v0.1 quality (crew credibility) — target v0.1; the pre-/post-tag boundary here is the user's call:**
+
+- [ ] P10.13 **CW3 slice 1** — crew members get tools/skills + member-side HiL → §5.1, §17.10
+  - Build: extend `MemberConfig` (`harness.py`) with `tools`/`skills` (same types as `CrewConfig`);
+    materialize member tools via the same `ToolRuntime` seam as the lead — `SubAgent(tools=…)` not
+    `[]`; resolve member skills through `SkillStore` slot ④; wrap member side-effecting tools with
+    `HumanInTheLoopMiddleware` under the untrusted-channel condition; surface in `AgentNode` member
+    params (`nodes.py`) + the FE member editor; attribute member tool run-steps
+    (`tool:{turn}:{member}:{tool_name}`, or extend the lead's existing scheme)
+  - Accept: a member with an http-class tool answers what the lead can't; delegation + member tool
+    call both land in `run_steps` and the §17.4 stream; on an untrusted channel the member tool parks
+    on approval; gates green, `lint-imports` 5/0
+- [ ] P10.14 **CW4** — parallel multi-subagent fan-out verification → §3, §5.1
+  - Build: harness test where a scripted lead emits two `task` calls in one AIMessage targeting two
+    members → assert both members invoked, two `crew.delegate` steps, two `act(delegate)` events;
+    measure concurrency (`asyncio.sleep(0.3)` per fake member); if serial, enable at the
+    `SubAgentMiddleware` seam (config/subclass only — **no deepagents fork**) or document
+    serial-per-turn in §5.1 + the module docstring
+  - Accept: the two-delegation test is in CI; the spec states the true concurrency behavior; if
+    concurrent, a parallel member failure surfaces as a structured tool error without killing the sibling
+- [ ] P10.15 **CW5 + LL5** — per-member stream attribution + per-profile spend (same root cause) → WS5, §5.1
+  - Build: additively add `member: str | None = None` to `TokenEvent`/`ThinkEvent`/`ObserveEvent`;
+    track the active delegation via a ContextVar and stamp `member=M`; **scope bound** — if member
+    tokens can't reach the sink without editing deepagents internals, ship attribution for
+    `act`/`think`/`observe` only and document "member tokens not streamed in v1"; FE renders a member
+    chip in `ChatBubbles.tsx`; LL5: accumulate tokens per (member, profile) in the emitter, emit one
+    `crew.usage` step per profile (`crew-usage:{segment_seq}:{profile_name}`, idempotent on retry),
+    price each bucket with that profile's rates
+  - Accept: a two-member studio run interleaves lead + member activity with names; a two-profile crew
+    shows per-profile spend in the ledger; single-profile totals unchanged (§6.4.1 chaos suite green)
+- [ ] P10.16 **CW7** — chat-surface retraction on `retract_and_regenerate` → §14.1
+  - Build: on a `retract_and_regenerate` decision, emit a `guardrail` event carrying the retracted
+    `step_id` (extend `GuardrailEvent` additively with `retracted_step_id`); `CrewChatPanel.tsx`
+    replaces the bubble(s) for that `step_id` with a "message was retracted" placeholder, then renders
+    the regenerated content as a new bubble
+  - Accept: a seeded guardrail-tripping run visibly retracts the streamed text; server test carries
+    the id; FE test replaces the bubble
+- [ ] P10.17 **LL3** Router single-deployment cooldown (+ **LL4/LL6** ride-along cleanup) → §5.1
+  - Build: test-first — a single-profile Router whose deployment raises 429 repeatedly → the N+1th
+    call still reaches the provider (no "no deployments available" wrapper); pin the behavior at
+    1.91.0 with a comment or pass explicit no-cooldown config in `build_router`. Ride-along where this
+    batch touches `providers.py`/`models.py`: **LL4** (share one Router per profile / cache per
+    profile-id+key, or truth-up the docstrings), **LL6** (truncated tool-call JSON → structured
+    ValueError; sanitize `test_connection` errors of URLs/headers; optional native structured output;
+    flag the cascade `_generate` private-API coupling in the module docstring)
+  - Accept: a transient 429 burst surfaces as provider errors (cascade food), never a
+    Router-availability error
+
+> **▶ Execute P8 here (widget — ships in v0.1, built late).** After the deployment platform
+> (P10.1–P10.6) and the crew remediation above (P10.12/CW1 is P8.2's public-stream prerequisite),
+> run **P8.1–P8.9** (see the P8 phase above), then tag. The P10 exit requires the P8 exit.
+
+- [ ] P10.7 Release automation: image/chart publish to registry, changelog, `v0.1.0` tag *(**gated on:** release blockers P10.10 (LL1) + P10.11 (CW6) + P10.12 (CW1) green; **P8.1–P8.9 exit** green; the P10.13–P10.17 crew-quality set targets v0.1 but may slip to v0.1.x at the user's call)*
+- [ ] P10.9 P10 exit verified *(plus: release blockers P10.10–P10.12 green; **P8 exit** green; any crew-quality items kept in v0.1 green)*
 
 ---
 
 ## Post-v1 backlog (interfaces reserved, not built)
 
-**Embeddable widgets (WS6 — full P8.1–P8.9 stack: widget runtime, chat/form/button widgets, `POST /v1/widgets/{id}/session` origin-allowlisted `vt_` tokens, builder UI + embed generator, bundle-size + no-secret CI, cross-origin E2E; `packages/widget` stub reserved)** · Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/WhatsApp/voice) · human approval inbox (cross-run escalation queue on the `interrupt()`+Signal path) · playground · semantic tool selection / tool RAG · additional crew topologies (swarm/debate/blackboard) · rich/generative UI streaming + run-tree budget guard · canary/shadow rollouts · external secrets providers (Vault/ASM via `tamtree.credential_providers`) · log streaming/audit export (Datadog/SIEM) · Terraform modules · per-end-user OAuth-on-behalf-of · K8s per-tool pod isolation (gVisor) · schema-per-tenant option · hosted plugin/template marketplace & registry (§17.8/§17.9 formats, additive service) · opt-in telemetry (D7 revisit) · `ee/` control plane build-out (billing, SSO/SAML/SCIM, advanced RBAC, audit streaming)
+**Crew gap-review Bucket 3 (`../multiagent/changes/CREW-WORKFLOW-GAP-REVIEW.md`): CW8 input-side async guardrails see raw user input · CW9 crew-lead instruction proposals route through the draft+publish gate (no direct-PATCH bypass) · CW3 slice 2 crew members as registry agents (`MemberConfig.agent_id`, only if the user approves relaxing decision-1)** · Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/WhatsApp/voice) · human approval inbox (cross-run escalation queue on the `interrupt()`+Signal path) · playground · semantic tool selection / tool RAG · additional crew topologies (swarm/debate/blackboard) · rich/generative UI streaming + run-tree budget guard · canary/shadow rollouts · external secrets providers (Vault/ASM via `tamtree.credential_providers`) · log streaming/audit export (Datadog/SIEM) · Terraform modules · per-end-user OAuth-on-behalf-of · K8s per-tool pod isolation (gVisor) · schema-per-tenant option · hosted plugin/template marketplace & registry (§17.8/§17.9 formats, additive service) · opt-in telemetry (D7 revisit) · `ee/` control plane build-out (billing, SSO/SAML/SCIM, advanced RBAC, audit streaming)
 
 ---
 

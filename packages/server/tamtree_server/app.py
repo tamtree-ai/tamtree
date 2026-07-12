@@ -193,6 +193,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 object_store=build_object_store(settings.object_store_url),
                 crypto=crypto,
             )
+            # P9.7: per-key limit enforcement for the `/v1` gate (fail-open —
+            # the limiter logs and admits if Redis is unreachable).
+            from tamtree_server.ratelimit import KeyRateLimiter
+
+            app.state.rate_limiter = KeyRateLimiter(Redis.from_url(settings.redis_url))
         yield
     await engine.dispose()
 

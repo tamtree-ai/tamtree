@@ -134,7 +134,11 @@ async def _handle_mcp_http(scope: Scope, receive: Receive, send: Send) -> None:
     from tamtree_server.auth import api_key_context
 
     token = _bearer_token(request)
-    context = await api_key_context(deps.db, token) if token is not None else None
+    auth = await api_key_context(deps.db, token) if token is not None else None
+    # P9.7 note: per-key limits are enforced by the `/v1` APIRoute gate; this
+    # raw ASGI mount only authenticates (rate limiting the MCP stream is a
+    # follow-up alongside part A's per-workspace quota).
+    context = auth.context if auth is not None else None
     if context is None:
         await _send_json_error(
             send, status=401, code="unauthorized", message="a valid API key is required"

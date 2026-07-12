@@ -58,6 +58,7 @@ from temporalio.service import RPCError, RPCStatusCode
 from tamtree_server.audit import record_audit
 from tamtree_server.crypto import EnvelopeCrypto
 from tamtree_server.events import TERMINAL_EVENTS, RedisRunEventStream
+from tamtree_server.ratelimit import KeyRateLimiter, RateLimited
 
 _McpEndpoint = Callable[..., Awaitable[None]]
 _mcp_http_endpoint: _McpEndpoint | None = None
@@ -129,8 +130,8 @@ def _base_deps(request: Request) -> V1Deps:
 V1_SCOPES = ("run:flow", "read:runs", "write:flows", "admin")
 
 
-async def _v1_auth(request: Request) -> WorkspaceContext | None:
-    """SEC-A5 Bearer gate on every `/v1` route. Returns `None` (no key
+async def _v1_auth(request: Request) -> AsyncIterator[WorkspaceContext | None]:
+    """SEC-A5 Bearer gate on every `/v1` route. Yields `None` (no key
     context) in two cases:
 
     - the matched route is not on the `/v1` surface — the studio `/api`
@@ -138,12 +139,19 @@ async def _v1_auth(request: Request) -> WorkspaceContext | None:
       session gate (`require_workspace` + the P9.3 authz matrix), never keys;
     - the app was constructed without `AuthDeps` (tests / kernel smoke inject
       `V1Deps` directly) — that injected mode keeps the pre-P9.3 fallback to
-      `V1Deps.workspace_id` and skips scope checks."""
+      `V1Deps.workspace_id` and skips scope checks.
+
+    P9.7: this is also the one chokepoint every keyed request passes, so the
+    key's `rate_limit_rpm`/`daily_quota`/`max_concurrency` columns are
+    enforced here (429; a concurrency permit is returned after the response
+    via the dependency teardown)."""
     route = request.scope.get("route")
     if not isinstance(route, APIRoute) or not route.path_format.startswith("/v1"):
-        return None
+        yield None
+        return
     if getattr(request.app.state, "auth", None) is None:
-        return None
+        yield None
+        return
     # Call-time import: `auth.py` imports `ApiError` from this module
     # (`attach_checks` precedent for breaking the cycle).
     from tamtree_server.auth import api_key_context
@@ -151,10 +159,24 @@ async def _v1_auth(request: Request) -> WorkspaceContext | None:
     scheme, _, token = request.headers.get("Authorization", "").partition(" ")
     if scheme.lower() != "bearer" or not token.strip():
         raise ApiError(401, "unauthorized", "missing Authorization: Bearer API key")
-    context = await api_key_context(_base_deps(request).db, token.strip())
-    if context is None:
+    auth = await api_key_context(_base_deps(request).db, token.strip())
+    if auth is None:
         raise ApiError(401, "unauthorized", "unknown or revoked API key")
-    return context
+    limiter: KeyRateLimiter | None = getattr(request.app.state, "rate_limiter", None)
+    holds_permit = False
+    if limiter is not None and auth.limits.enforced():
+        try:
+            holds_permit = await limiter.acquire(auth.limits)
+        except RateLimited as error:
+            detail = (
+                {"retry_after_s": error.retry_after_s} if error.retry_after_s is not None else None
+            )
+            raise ApiError(429, error.code, error.message, detail=detail) from error
+    try:
+        yield auth.context
+    finally:
+        if holds_permit and limiter is not None:
+            await limiter.release(auth.limits)
 
 
 V1AuthDep = Annotated[WorkspaceContext | None, Depends(_v1_auth)]

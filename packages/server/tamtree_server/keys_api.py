@@ -47,6 +47,10 @@ async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]
 class KeyCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     scopes: list[str] = Field(default_factory=lambda: list(DEFAULT_KEY_SCOPES))
+    # P9.7 per-key limits, enforced at the /v1 gate. None = unlimited.
+    rate_limit_rpm: int | None = Field(default=None, ge=1)
+    daily_quota: int | None = Field(default=None, ge=1)
+    max_concurrency: int | None = Field(default=None, ge=1)
 
 
 class KeyOut(BaseModel):
@@ -54,6 +58,9 @@ class KeyOut(BaseModel):
     name: str
     prefix: str
     scopes: list[str]
+    rate_limit_rpm: int | None = None
+    daily_quota: int | None = None
+    max_concurrency: int | None = None
     created_at: datetime
     last_used_at: datetime | None
     revoked_at: datetime | None
@@ -76,7 +83,8 @@ async def list_keys(deps: DepsDep, ctx: WorkspaceDep) -> KeyList:
         rows = (
             await conn.execute(
                 text(
-                    "SELECT id, name, prefix, scopes, created_at, last_used_at, revoked_at"
+                    "SELECT id, name, prefix, scopes, rate_limit_rpm, daily_quota,"
+                    " max_concurrency, created_at, last_used_at, revoked_at"
                     " FROM api_keys ORDER BY created_at DESC"
                 )
             )
@@ -88,6 +96,9 @@ async def list_keys(deps: DepsDep, ctx: WorkspaceDep) -> KeyList:
                 name=row.name,
                 prefix=row.prefix,
                 scopes=list(row.scopes),
+                rate_limit_rpm=row.rate_limit_rpm,
+                daily_quota=row.daily_quota,
+                max_concurrency=row.max_concurrency,
                 created_at=row.created_at,
                 last_used_at=row.last_used_at,
                 revoked_at=row.revoked_at,
@@ -113,8 +124,10 @@ async def create_key(body: KeyCreate, deps: DepsDep, ctx: WorkspaceDep) -> KeyCr
         created = (
             await conn.execute(
                 text(
-                    "INSERT INTO api_keys (id, workspace_id, name, key_hash, prefix, scopes)"
-                    " VALUES (:id, :ws, :name, :key_hash, :prefix, :scopes)"
+                    "INSERT INTO api_keys (id, workspace_id, name, key_hash, prefix, scopes,"
+                    " rate_limit_rpm, daily_quota, max_concurrency)"
+                    " VALUES (:id, :ws, :name, :key_hash, :prefix, :scopes,"
+                    " :rate_limit_rpm, :daily_quota, :max_concurrency)"
                     " RETURNING created_at"
                 ),
                 {
@@ -124,6 +137,9 @@ async def create_key(body: KeyCreate, deps: DepsDep, ctx: WorkspaceDep) -> KeyCr
                     "key_hash": key_hash,
                     "prefix": prefix,
                     "scopes": body.scopes,
+                    "rate_limit_rpm": body.rate_limit_rpm,
+                    "daily_quota": body.daily_quota,
+                    "max_concurrency": body.max_concurrency,
                 },
             )
         ).one()
@@ -140,6 +156,9 @@ async def create_key(body: KeyCreate, deps: DepsDep, ctx: WorkspaceDep) -> KeyCr
         name=body.name,
         prefix=prefix,
         scopes=body.scopes,
+        rate_limit_rpm=body.rate_limit_rpm,
+        daily_quota=body.daily_quota,
+        max_concurrency=body.max_concurrency,
         created_at=created.created_at,
         last_used_at=None,
         revoked_at=None,

@@ -43,10 +43,12 @@ from tamtree_sdk.hooks import WorkspaceContext
 from tamtree_sdk.ids import uuid7
 
 from tamtree_server.audit import record_audit
+from tamtree_server.ratelimit import KeyLimits
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError
 
 __all__ = [
+    "ApiKeyAuth",
     "AuthDeps",
     "LoginThrottle",
     "SessionAuthProvider",
@@ -124,7 +126,16 @@ def _split_api_key(token: str) -> tuple[str, str] | None:
     return _split_prefixed_token(token, API_KEY_SCHEME)
 
 
-async def api_key_context(engine: AsyncEngine, token: str) -> WorkspaceContext | None:
+@dataclass(frozen=True)
+class ApiKeyAuth:
+    """A verified key: the workspace context plus its P9.7 limit columns (the
+    `/v1` gate enforces them through `KeyRateLimiter`)."""
+
+    context: WorkspaceContext
+    limits: KeyLimits
+
+
+async def api_key_context(engine: AsyncEngine, token: str) -> ApiKeyAuth | None:
     """SEC-A5 verification for `/v1`: resolve the workspace from the token,
     look up live keys by `prefix` under that workspace's RLS scope, and match
     on a timing-safe digest comparison. Returns `None` for any malformed,
@@ -141,8 +152,8 @@ async def api_key_context(engine: AsyncEngine, token: str) -> WorkspaceContext |
         rows = (
             await conn.execute(
                 text(
-                    "SELECT key_hash, scopes FROM api_keys"
-                    " WHERE prefix = :prefix AND revoked_at IS NULL"
+                    "SELECT key_hash, scopes, rate_limit_rpm, daily_quota, max_concurrency"
+                    " FROM api_keys WHERE prefix = :prefix AND revoked_at IS NULL"
                 ),
                 {"prefix": secret[:API_KEY_PREFIX_LEN]},
             )
@@ -150,11 +161,20 @@ async def api_key_context(engine: AsyncEngine, token: str) -> WorkspaceContext |
     for row in rows:
         if hmac.compare_digest(bytes(row.key_hash), expected):
             await _touch_api_key(engine, workspace_id, expected)
-            return WorkspaceContext(
-                workspace_id=workspace_id,
-                principal=f"api_key:{secret[:API_KEY_PREFIX_LEN]}",
-                role=None,
-                scopes=list(row.scopes),
+            prefix = secret[:API_KEY_PREFIX_LEN]
+            return ApiKeyAuth(
+                context=WorkspaceContext(
+                    workspace_id=workspace_id,
+                    principal=f"api_key:{prefix}",
+                    role=None,
+                    scopes=list(row.scopes),
+                ),
+                limits=KeyLimits(
+                    key_ref=f"{workspace_id}:{prefix}",
+                    rate_limit_rpm=row.rate_limit_rpm,
+                    daily_quota=row.daily_quota,
+                    max_concurrency=row.max_concurrency,
+                ),
             )
     return None
 

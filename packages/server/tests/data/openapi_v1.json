@@ -3655,11 +3655,47 @@
       },
       "KeyCreate": {
         "properties": {
+          "daily_quota": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Quota"
+          },
+          "max_concurrency": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrency"
+          },
           "name": {
             "maxLength": 200,
             "minLength": 1,
             "title": "Name",
             "type": "string"
+          },
+          "rate_limit_rpm": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Limit Rpm"
           },
           "scopes": {
             "items": {
@@ -3682,6 +3718,17 @@
             "title": "Created At",
             "type": "string"
           },
+          "daily_quota": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Quota"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -3702,6 +3749,17 @@
             ],
             "title": "Last Used At"
           },
+          "max_concurrency": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrency"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -3709,6 +3767,17 @@
           "prefix": {
             "title": "Prefix",
             "type": "string"
+          },
+          "rate_limit_rpm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Limit Rpm"
           },
           "revoked_at": {
             "anyOf": [
@@ -3766,6 +3835,17 @@
             "title": "Created At",
             "type": "string"
           },
+          "daily_quota": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Quota"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -3782,6 +3862,17 @@
             ],
             "title": "Last Used At"
           },
+          "max_concurrency": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrency"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -3789,6 +3880,17 @@
           "prefix": {
             "title": "Prefix",
             "type": "string"
+          },
+          "rate_limit_rpm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Limit Rpm"
           },
           "revoked_at": {
             "anyOf": [

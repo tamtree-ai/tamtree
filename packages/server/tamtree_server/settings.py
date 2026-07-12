@@ -19,6 +19,21 @@ class Settings(BaseSettings):
         default="file://.tamtree/objects",  # single-node dev backend (A1, §18.1)
         validation_alias=AliasChoices("TAMTREE_OBJECT_STORE", "OBJECT_STORE"),
     )
+    # A5 (§18.1): set true in any multi-node shape (the Helm/`scale` split).
+    # It refuses a `file://` object store at boot — a shared local volume can't
+    # back pods on different nodes, so multi-node requires `s3://`.
+    multi_node: bool = Field(default=False, validation_alias="TAMTREE_MULTI_NODE")
+    # Optional S3-compatible endpoint for the `s3://` object store. Empty ⇒ real
+    # AWS S3; set to e.g. http://minio:9000 (MinIO) or an R2/GCS S3 endpoint.
+    # Region + credentials come from the standard AWS_* env (boto3 chain).
+    s3_endpoint_url: str = Field(
+        default="",
+        validation_alias=AliasChoices("TAMTREE_S3_ENDPOINT_URL", "AWS_ENDPOINT_URL_S3"),
+    )
+    s3_region: str = Field(
+        default="",
+        validation_alias=AliasChoices("TAMTREE_S3_REGION", "AWS_REGION"),
+    )
     # Optional external Qdrant vector store (P6.3). Unset ⇒ the qdrant adapter
     # stays unregistered and KBs use the built-in pgvector default.
     qdrant_url: str = Field(default="", validation_alias="TAMTREE_QDRANT_URL")

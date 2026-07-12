@@ -99,7 +99,12 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     for queue in queues:
         if queue not in ALL_TASK_QUEUES:
             raise SystemExit(f"unknown task queue {queue!r}; expected one of {ALL_TASK_QUEUES}")
-    object_store = build_object_store(settings.object_store_url)
+    object_store = build_object_store(
+        settings.object_store_url,
+        multi_node=settings.multi_node,
+        s3_endpoint_url=settings.s3_endpoint_url,
+        s3_region=settings.s3_region,
+    )
     flows = PostgresFlowProvider(db_engine)
     models = PostgresModelResolver(db_engine, crypto)
     # The crew harness lives in packages/ai behind the SegmentRunner seam; a

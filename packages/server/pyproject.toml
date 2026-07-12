@@ -28,6 +28,10 @@ dependencies = [
 # External Qdrant vector store (P6.3). `pip install tamtree-server[qdrant]`;
 # the adapter lazy-imports this and stays unregistered when it is absent.
 qdrant = ["qdrant-client>=1.12"]
+# S3-compatible object store (WS8/§18.1). `pip install tamtree-server[s3]`;
+# s3store.py lazy-imports boto3, so `file://` deployments never need it. It is
+# already present in the production image via tamtree-nodes.
+s3 = ["boto3>=1.35"]
 
 [project.scripts]
 tamtree = "tamtree_server.cli:main"

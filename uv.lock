@@ -3449,12 +3449,16 @@ dependencies = [
 qdrant = [
     { name = "qdrant-client" },
 ]
+s3 = [
+    { name = "boto3" },
+]
 
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = ">=1.18.5" },
     { name = "argon2-cffi", specifier = ">=23" },
     { name = "asyncpg", specifier = ">=0.31.0" },
+    { name = "boto3", marker = "extra == 's3'", specifier = ">=1.35" },
     { name = "cryptography", specifier = ">=44" },
     { name = "fastapi", specifier = ">=0.139.0" },
     { name = "httpx" },
@@ -3471,7 +3475,7 @@ requires-dist = [
     { name = "tamtree-sdk", editable = "packages/sdk" },
     { name = "uvicorn", specifier = ">=0.50.0" },
 ]
-provides-extras = ["qdrant"]
+provides-extras = ["qdrant", "s3"]
 
 [[package]]
 name = "temporalio"

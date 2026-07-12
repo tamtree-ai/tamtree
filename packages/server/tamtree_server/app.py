@@ -242,7 +242,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 temporal=temporal,
                 temporal_system=temporal_system,
                 events=RedisRunEventStream(Redis.from_url(settings.redis_url)),
-                object_store=build_object_store(settings.object_store_url),
+                object_store=build_object_store(
+                    settings.object_store_url,
+                    multi_node=settings.multi_node,
+                    s3_endpoint_url=settings.s3_endpoint_url,
+                    s3_region=settings.s3_region,
+                ),
                 crypto=crypto,
             )
             # P9.7: per-key limit enforcement for the `/v1` gate (fail-open —

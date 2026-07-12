@@ -42,8 +42,6 @@ from tamtree_server.credentials_api import credentials_router
 from tamtree_server.crypto import EnvelopeCrypto, resolve_root_key
 from tamtree_server.db import create_engine, ensure_default_workspace
 from tamtree_server.endusers_api import endusers_router
-from tamtree_server.evals_api import evals_router
-from tamtree_server.feedback_api import feedback_router, feedback_v1_router
 from tamtree_server.guardrails_api import guardrails_router
 from tamtree_server.insights_api import insights_router
 from tamtree_server.keys_api import keys_router
@@ -59,9 +57,7 @@ from tamtree_server.privacy_api import privacy_router
 from tamtree_server.routing_rules_api import routing_rules_router
 from tamtree_server.settings import Settings
 from tamtree_server.studio import studio_flows_router
-from tamtree_server.sync_api import sync_router
 from tamtree_server.telemetry import configure_telemetry
-from tamtree_server.templates_api import templates_router
 from tamtree_server.v1 import ApiError, V1Deps
 from tamtree_server.v1 import router as v1_router
 from tamtree_server.vectorstores_api import vector_stores_router
@@ -87,6 +83,27 @@ except ModuleNotFoundError:  # kernel-only boot (tamtree-kernel-smoke)
     models_router = None  # type: ignore[assignment]
     skills_router = None  # type: ignore[assignment]
     tools_router = None  # type: ignore[assignment]
+
+try:
+    # §20.1: the WS4 eval/feedback surfaces (P7.3/P7.6) parse assertions via
+    # `tamtree_evals`; the kernel environment boots without that plugin, so
+    # they mount only when present (restores the minimal-kernel-boot claim).
+    from tamtree_server.evals_api import evals_router
+    from tamtree_server.feedback_api import feedback_router, feedback_v1_router
+except ModuleNotFoundError:  # kernel-only boot (tamtree-kernel-smoke)
+    evals_router = None  # type: ignore[assignment]
+    feedback_router = None  # type: ignore[assignment]
+    feedback_v1_router = None  # type: ignore[assignment]
+
+try:
+    # §20.1: git-sync (P9.6) and template packages (P9.4) parse/scan skill
+    # markdown via `tamtree_ai` (skillmd/skillscan); the kernel environment
+    # boots without that plugin, so these WS7 surfaces mount only when present.
+    from tamtree_server.sync_api import sync_router
+    from tamtree_server.templates_api import templates_router
+except ModuleNotFoundError:  # kernel-only boot (tamtree-kernel-smoke)
+    sync_router = None  # type: ignore[assignment]
+    templates_router = None  # type: ignore[assignment]
 
 logger = logging.getLogger("tamtree.server")
 
@@ -227,9 +244,11 @@ def create_app(
         return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
     app.include_router(v1_router)
-    app.include_router(sync_router)  # git sync export/import (P9.6, admin scope)
+    if sync_router is not None:
+        app.include_router(sync_router)  # git sync export/import (P9.6, admin scope)
     app.include_router(auth_router)
-    app.include_router(feedback_v1_router)  # run feedback + eval-case auto-seed (P7.6)
+    if feedback_v1_router is not None:
+        app.include_router(feedback_v1_router)  # run feedback + eval-case auto-seed (P7.6)
     app.include_router(webhook_router)  # public trigger ingress (P3.2)
 
     # Every studio router mounts behind the P9.3 role x endpoint authz matrix
@@ -251,12 +270,9 @@ def create_app(
         keys_router,  # /v1 API-key mint/list/revoke (P9.3, SEC-A5)
         workspace_router,  # workspace settings, members, invites, audit (P9.3)
         organization_router,  # projects/folders/tags CRUD (P9.3)
-        templates_router,  # template package export/import + gallery (P9.4)
         routing_rules_router,  # model routing rules (P6.6)
         guardrails_router,  # guardrail rule overrides + judge profile (P7.1)
         insights_router,  # spend/quality/activity dashboard rollup (P9.5)
-        evals_router,  # eval suites + cases CRUD (P7.3)
-        feedback_router,  # feedback list surface (P7.6)
         change_proposals_router,  # trace-to-fix instruction edits (P7.7)
         vector_stores_router,  # vector store inventory (P6.3)
         agents_router,  # agents CRUD (P-AGENTS)
@@ -267,6 +283,12 @@ def create_app(
         studio_routers.append(skills_router)  # skills CRUD (P4.8)
     if tools_router is not None:
         studio_routers.append(tools_router)  # tools + MCP servers (P5.5)
+    if evals_router is not None:
+        studio_routers.append(evals_router)  # eval suites + cases CRUD (P7.3)
+    if feedback_router is not None:
+        studio_routers.append(feedback_router)  # feedback list surface (P7.6)
+    if templates_router is not None:
+        studio_routers.append(templates_router)  # template export/import + gallery (P9.4)
     for router in studio_routers:
         app.include_router(router, dependencies=[Depends(enforce_studio_authz)])
 

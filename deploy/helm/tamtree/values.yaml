@@ -1,0 +1,236 @@
+# Tamtree Helm values (WS8, P10.3). Production self-host: keep the bundled infra
+# toggles OFF and point the *.url values at your managed Postgres/Redis/Temporal
+# and an S3 bucket; supply secrets via `secrets.existingSecret`. The bundled
+# single-replica infra (default ON) is for demo / the kind Helm smoke only.
+
+# -- Application image (single image, role via command — §18.2) --------------
+image:
+  repository: tamtree
+  tag: "" # defaults to .Chart.AppVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+# -- Secrets (SEC-A3) --------------------------------------------------------
+# Production: pre-create a Secret with the keys below and set `existingSecret`
+# to its name — the chart never renders these values into the manifest. If
+# `existingSecret` is empty the chart creates a Secret from the values here
+# (fine for demo; rotate for production). Required keys in the secret:
+#   TAMTREE_ROOT_KEY, TAMTREE_JWT_SECRET, TAMTREE_DATABASE_URL,
+#   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+secrets:
+  existingSecret: ""
+  # Used only when existingSecret is empty (chart-created secret):
+  rootKey: "" # TAMTREE_ROOT_KEY — SEC-A3, prod boot refuses empty/short
+  jwtSecret: "" # TAMTREE_JWT_SECRET
+  # When databaseUrl is empty the chart derives it from postgresql.* below.
+  databaseUrl: ""
+  # S3 credentials. When empty the chart derives them from minio.* below.
+  awsAccessKeyId: ""
+  awsSecretAccessKey: ""
+
+# -- Core application config (non-secret env → ConfigMap) --------------------
+config:
+  env: prod
+  # A5/§18.1: the Helm shape is always multi-node, so file:// is refused at boot
+  # and an s3:// object store is mandatory. Keep this true.
+  multiNode: true
+  # Public origin the studio + widgets are served from (CORS, absolute links).
+  publicUrl: "http://localhost"
+  # SEC-C1: block egress to private IP ranges in prod. Set false only on a
+  # trusted private network where flows must reach internal hosts.
+  egressBlockPrivate: true
+  temporal:
+    # BYO: point at the official Temporal chart's frontend service when
+    # temporal.enabled=false, e.g. "temporal-frontend.temporal.svc:7233".
+    address: ""
+    namespaceRuns: tamtree-runs
+    namespaceSystem: tamtree-system
+  # Object store (§18.1). Always s3://<bucket>[/<prefix>]; endpoint empty ⇒ real
+  # AWS S3, else an S3-compatible endpoint (bundled MinIO, R2, GCS…).
+  objectStore:
+    bucket: tamtree-objects
+    prefix: ""
+    endpointUrl: "" # derived from minio.* when minio.enabled and left empty
+    region: us-east-1
+  # Optional external Qdrant vector store; empty ⇒ built-in pgvector.
+  qdrantUrl: ""
+
+# -- Database connection (app DB) --------------------------------------------
+# When postgresql.enabled=false, set externalDatabase.url (or provide
+# TAMTREE_DATABASE_URL via existingSecret) to your managed Postgres (+pgvector).
+externalDatabase:
+  url: "" # postgresql+asyncpg://user:pass@host:5432/db
+
+# -- Redis connection --------------------------------------------------------
+externalRedis:
+  url: "" # redis://host:6379/0 (or rediss:// with TLS); empty ⇒ bundled redis
+
+# -- Common pod settings -----------------------------------------------------
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+podAnnotations: {}
+# SEC-D2 container posture is applied to every Tamtree pod from _helpers.tpl;
+# these merge on top if an operator needs to override.
+podSecurityContext: {}
+securityContext: {}
+
+# -- Roles: api --------------------------------------------------------------
+api:
+  replicas: 2
+  port: 8000
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
+  service:
+    type: ClusterIP
+    port: 8000
+  # Migrations run as a pre-install/pre-upgrade Job, never at app boot (§18.2).
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# -- Roles: webhook ----------------------------------------------------------
+webhook:
+  replicas: 2
+  port: 8001
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 512Mi }
+  service:
+    type: ClusterIP
+    port: 8001
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# -- Roles: worker pools -----------------------------------------------------
+# Each pool is one Deployment of `tamtree worker --queues <queues> [--namespace
+# <ns>]`. The worker binary registers every workflow+activity and polls only the
+# named queues, so pools are a scaling boundary. KEDA scales each pool on its
+# queues' Temporal backlog (one ScaledObject per pool). Add/rename pools freely.
+workers:
+  # Latency-sensitive runs-namespace queues; keep a warm replica.
+  default:
+    queues: "tq-default,tq-io"
+    namespace: "" # empty ⇒ runs namespace
+    replicas: 1
+    resources:
+      requests: { cpu: 200m, memory: 512Mi }
+      limits: { memory: 2Gi }
+    keda:
+      minReplicas: 1
+      maxReplicas: 10
+      targetQueueSize: 5
+      scaleQueues: ["tq-default", "tq-io"]
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+  # ai / crew workloads (memory-heavy); the only pool holding LLM keys (§4).
+  crew:
+    queues: "tq-crew,tq-heavy"
+    namespace: ""
+    replicas: 1
+    resources:
+      requests: { cpu: 250m, memory: 1Gi }
+      limits: { memory: 4Gi }
+    keda:
+      minReplicas: 1
+      maxReplicas: 8
+      targetQueueSize: 3
+      scaleQueues: ["tq-crew", "tq-heavy"]
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+  # tamtree-system batch (KB ingest, eval fan-out, scans, schedules); may idle
+  # to zero. Its workflows dispatch to tq-* so it polls all runs queues too.
+  system:
+    queues: "tq-default,tq-crew,tq-heavy,tq-io"
+    namespace: "tamtree-system"
+    replicas: 1
+    resources:
+      requests: { cpu: 100m, memory: 512Mi }
+      limits: { memory: 2Gi }
+    keda:
+      minReplicas: 0
+      maxReplicas: 4
+      targetQueueSize: 5
+      scaleQueues: ["tq-default", "tq-crew", "tq-heavy", "tq-io"]
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+
+# -- KEDA (autoscaling) ------------------------------------------------------
+# KEDA must be installed cluster-wide (it is not bundled). When disabled the
+# worker Deployments run at their static `replicas` with no ScaledObject.
+keda:
+  enabled: true
+  # Poll/cooldown for every worker ScaledObject.
+  pollingInterval: 15
+  cooldownPeriod: 120
+  # KEDA temporal scaler `queueTypes` (workflow and/or activity backlog).
+  queueTypes: "workflow,activity"
+
+# -- Ingress (SEC-H3: TLS required) ------------------------------------------
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: tamtree.example.com
+  # SEC-H3: plaintext ingress is rejected by values.schema.json — always supply
+  # a tls secret. `helm install` with ingress.enabled and tls.enabled=false
+  # fails schema validation.
+  tls:
+    enabled: true
+    secretName: tamtree-tls
+  # Path routing: `/` + SPA → api; `/webhook` → webhook role.
+  apiPath: /
+  webhookPath: /webhook
+
+# -- Bundled infra (demo / kind smoke only — turn OFF for production) ---------
+postgresql:
+  enabled: true
+  image: pgvector/pgvector:pg16
+  auth:
+    username: tamtree
+    password: tamtree
+    database: tamtree
+  # Temporal's own databases live on the same instance in the demo (dedicated
+  # instance in production — official Temporal chart).
+  storage: 8Gi
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+
+redis:
+  enabled: true
+  image: redis:7-alpine
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+
+temporal:
+  # Bundled auto-setup (single container, same as Compose) for demo only.
+  # PRODUCTION: set enabled=false and install the official Temporal Helm chart
+  # (dedicated PG), then point config.temporal.address at its frontend service.
+  enabled: true
+  image: temporalio/auto-setup:1.28.1
+  adminToolsImage: temporalio/admin-tools:1.28.1
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+
+minio:
+  # Bundled single-replica MinIO as the S3 object store (the chosen out-of-box
+  # default). PRODUCTION: set enabled=false and point config.objectStore at real
+  # S3/GCS/R2 (+ credentials via existingSecret).
+  enabled: true
+  image: minio/minio:latest
+  auth:
+    rootUser: tamtree
+    rootPassword: tamtree-minio-dev
+  storage: 20Gi
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }

@@ -1,0 +1,36 @@
+{{- if .Values.keda.enabled }}
+{{- $root := . }}
+{{- $endpoint := include "tamtree.temporalAddress" . }}
+{{- $runsNs := .Values.config.temporal.namespaceRuns }}
+{{- range $name, $pool := .Values.workers }}
+{{- $ns := $pool.namespace | default $runsNs }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ include "tamtree.fullname" $root }}-worker-{{ $name }}
+  labels:
+    {{- include "tamtree.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: worker-{{ $name }}
+spec:
+  scaleTargetRef:
+    name: {{ include "tamtree.fullname" $root }}-worker-{{ $name }}
+  pollingInterval: {{ $root.Values.keda.pollingInterval }}
+  cooldownPeriod: {{ $root.Values.keda.cooldownPeriod }}
+  minReplicaCount: {{ $pool.keda.minReplicas }}
+  maxReplicaCount: {{ $pool.keda.maxReplicas }}
+  triggers:
+    {{- range $queue := $pool.keda.scaleQueues }}
+    # Scale on the Temporal backlog (workflow+activity tasks) of {{ $queue }}
+    # in the {{ $ns }} namespace.
+    - type: temporal
+      metadata:
+        endpoint: {{ $endpoint | quote }}
+        namespace: {{ $ns | quote }}
+        taskQueue: {{ $queue | quote }}
+        queueTypes: {{ $root.Values.keda.queueTypes | quote }}
+        targetQueueSize: {{ $pool.keda.targetQueueSize | quote }}
+        activationTargetQueueSize: "1"
+    {{- end }}
+{{- end }}
+{{- end }}

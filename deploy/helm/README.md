@@ -1,0 +1,83 @@
+# Tamtree Helm chart (P10.3, WS8)
+
+Kubernetes deployment for Tamtree — the scale/SaaS path (D3; Compose stays the
+<5 min OSS wedge). The app tier runs as **one Deployment per role** from the
+single production image (role selected by command, §18.2), with **KEDA**
+autoscaling worker pools on Temporal task-queue backlog.
+
+```
+api        Deployment  studio + REST/SSE (:8000)      Service ClusterIP
+webhook    Deployment  trigger ingress (:8001)        Service ClusterIP
+worker-*   Deployment  Temporal task-queue pools      KEDA ScaledObject each
+migrate    Job (hook)  alembic upgrade (§18.2 — never at app boot)
+temporal-namespaces  Job (hook)  create tamtree-runs / tamtree-system
+```
+
+Backing services (Postgres, Redis, Temporal, S3) are **BYO-external** in
+production; a **bundled single-replica** variant of each ships for demo / the
+kind Helm smoke behind an `enabled` toggle (default on).
+
+## Prerequisites
+
+- Kubernetes ≥ 1.27, `helm` ≥ 3.
+- **KEDA** installed cluster-wide (`keda.enabled=true`, the default) — it is not
+  bundled. Disable with `--set keda.enabled=false` to run static replicas.
+- A container registry hosting the `tamtree` image (`deploy/docker/Dockerfile`).
+
+## Quick demo (bundled infra)
+
+Everything (Postgres+pgvector, Redis, Temporal auto-setup, MinIO) runs in-cluster:
+
+```sh
+helm install tt deploy/helm/tamtree \
+  --set image.repository=<registry>/tamtree --set image.tag=0.1.0 \
+  --set secrets.rootKey="$(openssl rand -base64 32)" \
+  --set secrets.jwtSecret="$(openssl rand -base64 32)"
+kubectl port-forward svc/tt-tamtree-api 8000:8000   # studio at :8000
+```
+
+The bundled infra is **demo-grade only** (single replica, in-chart credentials).
+
+## Production
+
+Turn the bundled infra **off** and point at managed services; supply secrets via
+a pre-created Secret (`secrets.existingSecret`, SEC-A3):
+
+```sh
+kubectl create secret generic tamtree-prod \
+  --from-literal=TAMTREE_ROOT_KEY=… --from-literal=TAMTREE_JWT_SECRET=… \
+  --from-literal=TAMTREE_DATABASE_URL=postgresql+asyncpg://… \
+  --from-literal=AWS_ACCESS_KEY_ID=… --from-literal=AWS_SECRET_ACCESS_KEY=…
+
+helm install tt deploy/helm/tamtree \
+  --set image.repository=<registry>/tamtree --set image.tag=0.1.0 \
+  --set postgresql.enabled=false --set redis.enabled=false \
+  --set temporal.enabled=false --set minio.enabled=false \
+  --set externalRedis.url=rediss://cache.internal:6380/0 \
+  --set config.temporal.address=temporal-frontend.temporal.svc:7233 \
+  --set config.objectStore.bucket=my-tamtree-bucket \
+  --set config.objectStore.region=us-east-1 \
+  --set secrets.existingSecret=tamtree-prod \
+  --set ingress.enabled=true --set ingress.className=nginx \
+  --set ingress.host=tamtree.example.com --set ingress.tls.secretName=tamtree-tls
+```
+
+- **Temporal**: install the [official Temporal Helm chart](https://github.com/temporalio/helm-charts)
+  with a dedicated Postgres, then set `config.temporal.address`.
+- **Object store** (§18.1): the Helm shape is multi-node (`config.multiNode=true`),
+  so `file://` is refused at boot (A5) — an `s3://` bucket is required. Any
+  S3-compatible endpoint works (S3, GCS, R2) via `config.objectStore.endpointUrl`.
+- **Database**: any managed Postgres (+pgvector) via `externalDatabase.url` or the
+  `TAMTREE_DATABASE_URL` key of the existing secret.
+
+## Security posture
+
+- **SEC-D2**: every Tamtree pod runs `runAsNonRoot`, `readOnlyRootFilesystem`,
+  `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, with writable
+  `emptyDir` mounts for `/tmp` and the agent sandbox.
+- **SEC-H3**: `ingress.tls.enabled` must be true whenever ingress is enabled —
+  enforced by `values.schema.json` (install fails otherwise) and a template guard.
+- **SEC-A3**: production secrets come from an operator-owned `existingSecret`.
+
+`helm lint` + `helm template` render checks run in the suite
+(`packages/server/tests/test_helm_chart.py`); the kind install + smoke is P10.4.

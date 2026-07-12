@@ -1,0 +1,41 @@
+{{- if .Values.ingress.enabled -}}
+{{- if not .Values.ingress.tls.enabled -}}
+{{- fail "SEC-H3: ingress.tls.enabled must be true — plaintext ingress is not allowed" -}}
+{{- end -}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "tamtree.fullname" . }}
+  labels:
+    {{- include "tamtree.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  tls:
+    - hosts:
+        - {{ .Values.ingress.host | quote }}
+      secretName: {{ .Values.ingress.tls.secretName }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          - path: {{ .Values.ingress.webhookPath }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "tamtree.fullname" . }}-webhook
+                port:
+                  number: {{ .Values.webhook.service.port }}
+          - path: {{ .Values.ingress.apiPath }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "tamtree.fullname" . }}-api
+                port:
+                  number: {{ .Values.api.service.port }}
+{{- end -}}

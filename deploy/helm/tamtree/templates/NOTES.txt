@@ -1,0 +1,44 @@
+Tamtree {{ .Chart.AppVersion }} deployed as release "{{ .Release.Name }}".
+
+Roles (one Deployment each, single image, role via command — §18.2):
+  - api      ({{ .Values.api.replicas }} replicas)  → studio + REST/SSE on :{{ .Values.api.port }}
+  - webhook  ({{ .Values.webhook.replicas }} replicas)  → trigger ingress on :{{ .Values.webhook.port }}
+  - workers  ({{ range $n, $p := .Values.workers }}{{ $n }} {{ end }}) → Temporal task-queue pools
+{{- if .Values.keda.enabled }}
+    autoscaled by KEDA on Temporal task-queue backlog (requires KEDA installed).
+{{- else }}
+    running at static replicas (KEDA disabled).
+{{- end }}
+
+Object store: {{ include "tamtree.objectStoreUrl" . }}{{ with include "tamtree.s3EndpointUrl" . }} (endpoint {{ . }}){{ end }}
+Temporal:     {{ include "tamtree.temporalAddress" . }}
+
+{{- if .Values.postgresql.enabled }}
+
+⚠  Bundled Postgres is ENABLED — demo/kind-smoke only. For production set
+   `postgresql.enabled=false` and use a managed Postgres (externalDatabase.url).
+{{- end }}
+{{- if .Values.temporal.enabled }}
+⚠  Bundled Temporal (auto-setup) is ENABLED — demo only. For production set
+   `temporal.enabled=false` and install the official Temporal Helm chart
+   (dedicated PG), then set `config.temporal.address`.
+{{- end }}
+{{- if .Values.minio.enabled }}
+⚠  Bundled MinIO is ENABLED — demo only. For production set `minio.enabled=false`
+   and point `config.objectStore` at real S3/GCS/R2 with credentials via
+   `secrets.existingSecret`.
+{{- end }}
+{{- if not .Values.secrets.existingSecret }}
+⚠  Secrets are chart-created from values (unencrypted in the release). For
+   production pre-create a Secret and set `secrets.existingSecret`.
+{{- end }}
+
+{{- if .Values.ingress.enabled }}
+
+Studio: https://{{ .Values.ingress.host }}{{ .Values.ingress.apiPath }}
+{{- else }}
+
+No ingress configured. Reach the API with:
+  kubectl port-forward svc/{{ include "tamtree.fullname" . }}-api {{ .Values.api.service.port }}:{{ .Values.api.service.port }}
+  open http://localhost:{{ .Values.api.service.port }}
+{{- end }}

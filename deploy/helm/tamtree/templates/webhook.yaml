@@ -1,0 +1,89 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "tamtree.fullname" . }}-webhook
+  labels:
+    {{- include "tamtree.labels" . | nindent 4 }}
+    app.kubernetes.io/component: webhook
+spec:
+  replicas: {{ .Values.webhook.replicas }}
+  selector:
+    matchLabels:
+      {{- include "tamtree.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: webhook
+  template:
+    metadata:
+      labels:
+        {{- include "tamtree.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: webhook
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "tamtree.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "tamtree.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: webhook
+          image: {{ include "tamtree.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["webhook", "--host", "0.0.0.0", "--port", "{{ .Values.webhook.port }}"]
+          securityContext:
+            {{- include "tamtree.containerSecurityContext" . | nindent 12 }}
+          envFrom:
+            {{- include "tamtree.envFrom" . | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.webhook.port }}
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.webhook.resources | nindent 12 }}
+          volumeMounts:
+            {{- include "tamtree.writableVolumeMounts" . | nindent 12 }}
+      volumes:
+        {{- include "tamtree.writableVolumes" . | nindent 8 }}
+      {{- with .Values.webhook.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.webhook.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.webhook.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "tamtree.fullname" . }}-webhook
+  labels:
+    {{- include "tamtree.labels" . | nindent 4 }}
+    app.kubernetes.io/component: webhook
+spec:
+  type: {{ .Values.webhook.service.type }}
+  selector:
+    {{- include "tamtree.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: webhook
+  ports:
+    - name: http
+      port: {{ .Values.webhook.service.port }}
+      targetPort: http

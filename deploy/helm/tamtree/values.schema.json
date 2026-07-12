@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "Tamtree Helm values",
+  "type": "object",
+  "properties": {
+    "image": {
+      "type": "object",
+      "properties": {
+        "repository": { "type": "string", "minLength": 1 },
+        "tag": { "type": "string" },
+        "pullPolicy": { "type": "string", "enum": ["Always", "IfNotPresent", "Never"] }
+      },
+      "required": ["repository"]
+    },
+    "config": {
+      "type": "object",
+      "properties": {
+        "env": { "type": "string" },
+        "multiNode": { "type": "boolean" },
+        "objectStore": {
+          "type": "object",
+          "properties": { "bucket": { "type": "string", "minLength": 1 } },
+          "required": ["bucket"]
+        }
+      },
+      "required": ["multiNode", "objectStore"]
+    },
+    "ingress": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "host": { "type": "string" },
+        "tls": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "secretName": { "type": "string" }
+          }
+        }
+      },
+      "if": {
+        "properties": { "enabled": { "const": true } }
+      },
+      "then": {
+        "comment": "SEC-H3: TLS is required whenever ingress is enabled.",
+        "properties": {
+          "tls": {
+            "properties": { "enabled": { "const": true } },
+            "required": ["enabled", "secretName"]
+          }
+        },
+        "required": ["tls"]
+      }
+    },
+    "keda": {
+      "type": "object",
+      "properties": { "enabled": { "type": "boolean" } }
+    },
+    "workers": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "queues": { "type": "string", "minLength": 1 },
+          "namespace": { "type": "string" },
+          "keda": {
+            "type": "object",
+            "properties": {
+              "minReplicas": { "type": "integer", "minimum": 0 },
+              "maxReplicas": { "type": "integer", "minimum": 1 },
+              "scaleQueues": { "type": "array", "items": { "type": "string" } }
+            },
+            "required": ["minReplicas", "maxReplicas", "scaleQueues"]
+          }
+        },
+        "required": ["queues", "keda"]
+      }
+    }
+  },
+  "required": ["image", "config", "workers"]
+}

@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "tamtree.fullname" . }}-env
+  labels:
+    {{- include "tamtree.labels" . | nindent 4 }}
+data:
+  TAMTREE_ENV: {{ .Values.config.env | quote }}
+  # A5/§18.1: the Helm shape is multi-node, so file:// is refused at boot.
+  TAMTREE_MULTI_NODE: {{ .Values.config.multiNode | quote }}
+  TAMTREE_PUBLIC_URL: {{ .Values.config.publicUrl | quote }}
+  TAMTREE_EGRESS_BLOCK_PRIVATE: {{ .Values.config.egressBlockPrivate | quote }}
+  TAMTREE_REDIS_URL: {{ include "tamtree.redisUrl" . | quote }}
+  TAMTREE_TEMPORAL_ADDRESS: {{ include "tamtree.temporalAddress" . | quote }}
+  TAMTREE_TEMPORAL_NAMESPACE_RUNS: {{ .Values.config.temporal.namespaceRuns | quote }}
+  TAMTREE_TEMPORAL_NAMESPACE_SYSTEM: {{ .Values.config.temporal.namespaceSystem | quote }}
+  TAMTREE_OBJECT_STORE: {{ include "tamtree.objectStoreUrl" . | quote }}
+  TAMTREE_S3_ENDPOINT_URL: {{ include "tamtree.s3EndpointUrl" . | quote }}
+  TAMTREE_S3_REGION: {{ .Values.config.objectStore.region | quote }}
+  TAMTREE_QDRANT_URL: {{ .Values.config.qdrantUrl | quote }}
+  # readOnlyRootFilesystem (SEC-D2): route temp + library caches to the writable
+  # /tmp emptyDir instead of the read-only image home (/app).
+  TMPDIR: /tmp
+  HOME: /tmp

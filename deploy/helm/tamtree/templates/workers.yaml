@@ -1,0 +1,66 @@
+{{- range $name, $pool := .Values.workers }}
+{{- $args := list "worker" "--queues" $pool.queues }}
+{{- if $pool.namespace }}
+{{- $args = concat $args (list "--namespace" $pool.namespace) }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "tamtree.fullname" $ }}-worker-{{ $name }}
+  labels:
+    {{- include "tamtree.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: worker-{{ $name }}
+spec:
+  {{- if not $.Values.keda.enabled }}
+  replicas: {{ $pool.replicas }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "tamtree.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: worker-{{ $name }}
+  template:
+    metadata:
+      labels:
+        {{- include "tamtree.selectorLabels" $ | nindent 8 }}
+        app.kubernetes.io/component: worker-{{ $name }}
+      {{- with $.Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "tamtree.serviceAccountName" $ }}
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "tamtree.podSecurityContext" $ | nindent 8 }}
+      containers:
+        - name: worker
+          image: {{ include "tamtree.image" $ }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          args: {{ $args | toJson }}
+          securityContext:
+            {{- include "tamtree.containerSecurityContext" $ | nindent 12 }}
+          envFrom:
+            {{- include "tamtree.envFrom" $ | nindent 12 }}
+          resources:
+            {{- toYaml $pool.resources | nindent 12 }}
+          volumeMounts:
+            {{- include "tamtree.writableVolumeMounts" $ | nindent 12 }}
+      volumes:
+        {{- include "tamtree.writableVolumes" $ | nindent 8 }}
+      {{- with $pool.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $pool.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $pool.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+{{- end }}

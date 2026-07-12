@@ -1,0 +1,28 @@
+apiVersion: v2
+name: tamtree
+description: |
+  Tamtree — agent-first workflow orchestrator (WS8, D3/D14). Deploys the app
+  tier as one Deployment per role (api, webhook, and worker pools) from a single
+  image, role selected by command (§18.2), with KEDA autoscaling on Temporal
+  task-queue backlog. Backing services (Postgres, Redis, Temporal, S3/MinIO)
+  are BYO-external in production; a bundled single-replica variant of each ships
+  for demo/kind smoke behind an `enabled` toggle.
+type: application
+# Chart version — bump on chart changes. appVersion tracks the app release.
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.27.0-0"
+home: https://github.com/tamtree/tamtree
+sources:
+  - https://github.com/tamtree/tamtree
+keywords:
+  - workflow
+  - agents
+  - orchestrator
+  - llm
+maintainers:
+  - name: Tamtree
+# No subchart dependencies: bundled infra ships as first-class templates so the
+# chart lints and templates offline, and production points at managed services
+# (incl. the official Temporal chart) via the external-service switches in
+# values.yaml. See values.yaml `postgresql`/`redis`/`temporal`/`minio`.

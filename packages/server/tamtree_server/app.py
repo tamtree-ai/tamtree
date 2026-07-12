@@ -16,10 +16,12 @@ origin do the rest); CORS allows only the `TAMTREE_PUBLIC_URL` origin.
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.cors import CORSMiddleware
 
@@ -119,6 +121,40 @@ _STATUS_CODES = {
 _MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 CSRF_HEADER = "X-Tamtree-Client"
 CSRF_VALUE = "studio"
+
+# API/ops path roots the SPA catch-all must never swallow: an unknown path
+# under these still 404s instead of falling through to index.html. Matched on
+# the first path segment (not a raw string prefix) so a client route like
+# `/apiary` or `/v1-beta` is served the SPA, not 404'd.
+_SPA_EXCLUDED_PREFIXES = frozenset({"api", "v1", "webhook", "metrics", "openapi", "docs", "redoc"})
+
+
+def _mount_spa(app: FastAPI) -> None:
+    """P10.1: serve the built studio SPA (§4 — the `api` service is server +
+    frontend static). No-op unless `TAMTREE_STATIC_DIR` names an existing
+    directory, so dev (Vite serves the SPA) and tests are unaffected. Called
+    after every API router so real routes always win; the catch-all is
+    GET-only public reads and sits outside the studio-authz dependency."""
+    static_dir = Settings().static_dir
+    if not static_dir:
+        return
+    root = Path(static_dir)
+    index_file = root / "index.html"
+    if not root.is_dir():
+        return
+    assets_dir = root / "assets"
+    if assets_dir.is_dir():
+        # Vite emits content-hashed bundles under /assets — safe to serve as-is.
+        app.mount("/assets", StaticFiles(directory=assets_dir), name="spa_assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def spa(full_path: str) -> FileResponse:
+        if full_path.split("/", 1)[0] in _SPA_EXCLUDED_PREFIXES:
+            raise ApiError(404, "not_found", "Not Found")
+        candidate = root / full_path
+        if full_path and "/" not in full_path and candidate.is_file():
+            return FileResponse(candidate)  # top-level files: favicon.ico, vite.svg, …
+        return FileResponse(index_file)  # client-side routing → index.html
 
 
 @asynccontextmanager
@@ -333,6 +369,7 @@ def create_app(
         code = _STATUS_CODES.get(exc.status_code, "internal")
         return ApiError(exc.status_code, code, str(exc.detail)).response()
 
+    _mount_spa(app)  # last: the SPA catch-all must lose to every route above
     return app
 
 

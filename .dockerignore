@@ -1,0 +1,22 @@
+# Keep the P10.1 image build context lean: sources + lockfiles only.
+.git
+.gitignore
+**/node_modules
+**/dist
+**/__pycache__
+*.pyc
+.venv*
+.pytest_cache
+.mypy_cache
+.ruff_cache
+**/.DS_Store
+docs
+snapshots
+examples
+ee
+demo
+**/test-results
+# e2e is not built into the image, but pnpm --frozen-lockfile validates every
+# workspace importer, so its package.json must stay in the context.
+e2e
+!e2e/package.json

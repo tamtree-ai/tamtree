@@ -75,6 +75,10 @@ class Settings(BaseSettings):
     # egress). The worker has no HTTP server of its own, so it starts a metrics
     # server only when a port is set (0 ⇒ off).
     metrics_port: int = Field(default=0, validation_alias="TAMTREE_METRICS_PORT")
+    # P10.1 production image: directory of the built studio SPA. When set (and
+    # the directory exists) the API serves it — §4's "server + frontend
+    # (static)" api service. Unset in dev/tests, where Vite serves the SPA.
+    static_dir: str | None = Field(default=None, validation_alias="TAMTREE_STATIC_DIR")
     # P9.7 concurrent-run quota: the instance-wide default cap applied when
     # `workspaces.max_concurrent_runs` is NULL. Kept as a raw string so a
     # malformed value degrades to unlimited (fail-open) instead of failing

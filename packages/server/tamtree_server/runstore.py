@@ -27,6 +27,7 @@ from tamtree_engine.lifecycle import TERMINAL_STATUSES
 from tamtree_sdk.ids import uuid7
 
 from tamtree_server import telemetry
+from tamtree_server.concurrency import concurrency_exceeded
 
 __all__ = ["PostgresPluginGate", "PostgresRunStore"]
 
@@ -52,11 +53,15 @@ class PostgresRunStore:
             {"workspace_id": workspace_id},
         )
 
-    async def _audit_budget_skip(self, workspace_id: str, flow_id: str, *, trigger: str) -> None:
-        """SEC-H1 budget kill-switch: a fire silently skipped because the
-        workspace is over budget leaves a denied row (the HTTP surfaces get
-        a caller-visible 402 instead; skipped fires have no caller). Its own
-        best-effort transaction — the skip itself must never fail."""
+    async def _audit_fire_skip(
+        self, workspace_id: str, flow_id: str, *, trigger: str, action: str
+    ) -> None:
+        """SEC-H1: a fire silently skipped by a workspace gate — the P4.9
+        budget kill-switch (`budget.kill_switch`) or the P9.7 concurrent-run
+        quota (`run.concurrency_skip`) — leaves a denied row (the HTTP
+        surfaces get a caller-visible 402/429 instead; skipped fires have no
+        caller). Its own best-effort transaction — the skip itself must
+        never fail."""
         try:
             async with self._engine.begin() as conn:
                 await self._begin(conn, workspace_id)
@@ -64,14 +69,14 @@ class PostgresRunStore:
                     _AUDIT_INSERT,
                     {
                         "ws": workspace_id,
-                        "action": "budget.kill_switch",
+                        "action": action,
                         "flow": flow_id,
                         "outcome": "denied",
                         "metadata": json.dumps({"trigger": trigger, "reason": "fire_skipped"}),
                     },
                 )
         except Exception:
-            logger.warning("budget.kill_switch audit write failed", exc_info=True)
+            logger.warning("%s audit write failed", action, exc_info=True)
 
     async def transition_run(
         self,
@@ -266,13 +271,16 @@ class PostgresRunStore:
     ) -> TriggeredRun | None:
         """§6.2 "created by the schedule" (P3.3): one queued run pinned to
         the published version — None when the flow is inactive/unpublished
-        (a Schedule can fire mid-deactivation; skip, don't fail). The
-        idempotency key (unique per fire) makes activity retries replay the
-        original run instead of starting a second one."""
+        (a Schedule can fire mid-deactivation; skip, don't fail), when the
+        budget kill-switch is on, or when the P9.7 concurrent-run quota is
+        reached. The idempotency key (unique per fire) makes activity
+        retries replay the original run instead of starting a second one."""
         if await self.budget_exceeded(workspace_id):
             # P4.9: schedule/webhook fires have no HTTP surface for a 402 —
             # the fire is skipped exactly like an inactive flow.
-            await self._audit_budget_skip(workspace_id, flow_id, trigger=trigger_type)
+            await self._audit_fire_skip(
+                workspace_id, flow_id, trigger=trigger_type, action="budget.kill_switch"
+            )
             return None
         async with self._engine.begin() as conn:
             await self._begin(conn, workspace_id)
@@ -288,51 +296,76 @@ class PostgresRunStore:
             ).first()
             if flow is None or not flow.is_active:
                 return None
-            run_id = str(uuid7())
-            try:
-                async with conn.begin_nested():
-                    await conn.execute(
-                        text(
-                            "INSERT INTO runs (id, workspace_id, flow_id, flow_version,"
-                            " status, trigger_type, idempotency_key)"
-                            " VALUES (:id, :ws, :flow_id, :version, 'queued', :trigger, :key)"
-                        ),
-                        {
-                            "id": run_id,
-                            "ws": workspace_id,
-                            "flow_id": flow_id,
-                            "version": int(flow.version),
-                            "trigger": trigger_type,
-                            "key": idempotency_key,
-                        },
-                    )
-                    # SEC-H1: inside the nested block so a replayed fire
-                    # rolls the row back with the duplicate INSERT.
-                    await conn.execute(
-                        _AUDIT_INSERT,
-                        {
-                            "ws": workspace_id,
-                            "action": "run.trigger",
-                            "flow": flow_id,
-                            "outcome": "success",
-                            "metadata": json.dumps({"run_id": run_id, "trigger": trigger_type}),
-                        },
-                    )
-            except IntegrityError:  # replayed fire: hand back the original run
+            # P9.7 concurrent-run quota, in the INSERT's own transaction
+            # (advisory-lock exact). A replayed fire whose original run is
+            # still live counts toward the cap — hand the original back
+            # instead of skipping, or the queued row would never be started.
+            if await concurrency_exceeded(conn, workspace_id):
                 existing = (
                     await conn.execute(
                         text("SELECT id FROM runs WHERE idempotency_key = :key"),
                         {"key": idempotency_key},
                     )
                 ).first()
-                if existing is None:
-                    raise
-                run_id = str(existing.id)
-            return TriggeredRun(
-                run_id=run_id,
-                flow_version=int(flow.version),
-                task_queue=str(flow.task_queue),
-            )
+                if existing is not None:
+                    return TriggeredRun(
+                        run_id=str(existing.id),
+                        flow_version=int(flow.version),
+                        task_queue=str(flow.task_queue),
+                    )
+                # fresh fire over the cap: fall through to the skip + audit
+            else:
+                run_id = str(uuid7())
+                try:
+                    async with conn.begin_nested():
+                        await conn.execute(
+                            text(
+                                "INSERT INTO runs (id, workspace_id, flow_id, flow_version,"
+                                " status, trigger_type, idempotency_key)"
+                                " VALUES (:id, :ws, :flow_id, :version, 'queued', :trigger, :key)"
+                            ),
+                            {
+                                "id": run_id,
+                                "ws": workspace_id,
+                                "flow_id": flow_id,
+                                "version": int(flow.version),
+                                "trigger": trigger_type,
+                                "key": idempotency_key,
+                            },
+                        )
+                        # SEC-H1: inside the nested block so a replayed fire
+                        # rolls the row back with the duplicate INSERT.
+                        await conn.execute(
+                            _AUDIT_INSERT,
+                            {
+                                "ws": workspace_id,
+                                "action": "run.trigger",
+                                "flow": flow_id,
+                                "outcome": "success",
+                                "metadata": json.dumps({"run_id": run_id, "trigger": trigger_type}),
+                            },
+                        )
+                except IntegrityError:  # replayed fire: hand back the original run
+                    existing = (
+                        await conn.execute(
+                            text("SELECT id FROM runs WHERE idempotency_key = :key"),
+                            {"key": idempotency_key},
+                        )
+                    ).first()
+                    if existing is None:
+                        raise
+                    run_id = str(existing.id)
+                return TriggeredRun(
+                    run_id=run_id,
+                    flow_version=int(flow.version),
+                    task_queue=str(flow.task_queue),
+                )
+        # Over the cap with no replay to hand back: skip + audit, exactly
+        # like the budget kill-switch (its own best-effort transaction).
+        await self._audit_fire_skip(
+            workspace_id, flow_id, trigger=trigger_type, action="run.concurrency_skip"
+        )
+        return None
 
     async def create_error_run(
         self, workspace_id: str, flow_id: str, *, failed_run_id: str, idempotency_key: str
@@ -342,10 +375,13 @@ class PostgresRunStore:
         needs no active trigger registration — but it must be a pipeline (the
         error payload arrives as trigger items). Skips (never fails) on an
         unpublished/non-pipeline handler, when the budget kill-switch is on,
-        and when the failed run was itself an error run (no cascades).
-        Idempotent per `idempotency_key` like `create_triggered_run`."""
+        when the P9.7 concurrent-run quota is reached, and when the failed
+        run was itself an error run (no cascades). Idempotent per
+        `idempotency_key` like `create_triggered_run`."""
         if await self.budget_exceeded(workspace_id):
-            await self._audit_budget_skip(workspace_id, flow_id, trigger="error")
+            await self._audit_fire_skip(
+                workspace_id, flow_id, trigger="error", action="budget.kill_switch"
+            )
             return None
         async with self._engine.begin() as conn:
             await self._begin(conn, workspace_id)
@@ -369,54 +405,76 @@ class PostgresRunStore:
             ).first()
             if flow is None or str(flow.flow_type) != "pipeline":
                 return None
-            run_id = str(uuid7())
-            try:
-                async with conn.begin_nested():
-                    await conn.execute(
-                        text(
-                            "INSERT INTO runs (id, workspace_id, flow_id, flow_version,"
-                            " status, trigger_type, idempotency_key)"
-                            " VALUES (:id, :ws, :flow_id, :version, 'queued', 'error', :key)"
-                        ),
-                        {
-                            "id": run_id,
-                            "ws": workspace_id,
-                            "flow_id": flow_id,
-                            "version": int(flow.version),
-                            "key": idempotency_key,
-                        },
-                    )
-                    await conn.execute(
-                        _AUDIT_INSERT,
-                        {
-                            "ws": workspace_id,
-                            "action": "run.trigger",
-                            "flow": flow_id,
-                            "outcome": "success",
-                            "metadata": json.dumps(
-                                {
-                                    "run_id": run_id,
-                                    "trigger": "error",
-                                    "failed_run_id": failed_run_id,
-                                }
-                            ),
-                        },
-                    )
-            except IntegrityError:  # replayed dispatch: hand back the original run
+            # P9.7 concurrent-run quota — same shape as `create_triggered_run`:
+            # a replayed dispatch hands back its still-live original run; a
+            # fresh dispatch over the cap is skipped (audited below).
+            if await concurrency_exceeded(conn, workspace_id):
                 existing = (
                     await conn.execute(
                         text("SELECT id FROM runs WHERE idempotency_key = :key"),
                         {"key": idempotency_key},
                     )
                 ).first()
-                if existing is None:
-                    raise
-                run_id = str(existing.id)
-            return TriggeredRun(
-                run_id=run_id,
-                flow_version=int(flow.version),
-                task_queue=str(flow.task_queue),
-            )
+                if existing is not None:
+                    return TriggeredRun(
+                        run_id=str(existing.id),
+                        flow_version=int(flow.version),
+                        task_queue=str(flow.task_queue),
+                    )
+                # fresh dispatch over the cap: fall through to the skip + audit
+            else:
+                run_id = str(uuid7())
+                try:
+                    async with conn.begin_nested():
+                        await conn.execute(
+                            text(
+                                "INSERT INTO runs (id, workspace_id, flow_id, flow_version,"
+                                " status, trigger_type, idempotency_key)"
+                                " VALUES (:id, :ws, :flow_id, :version, 'queued', 'error', :key)"
+                            ),
+                            {
+                                "id": run_id,
+                                "ws": workspace_id,
+                                "flow_id": flow_id,
+                                "version": int(flow.version),
+                                "key": idempotency_key,
+                            },
+                        )
+                        await conn.execute(
+                            _AUDIT_INSERT,
+                            {
+                                "ws": workspace_id,
+                                "action": "run.trigger",
+                                "flow": flow_id,
+                                "outcome": "success",
+                                "metadata": json.dumps(
+                                    {
+                                        "run_id": run_id,
+                                        "trigger": "error",
+                                        "failed_run_id": failed_run_id,
+                                    }
+                                ),
+                            },
+                        )
+                except IntegrityError:  # replayed dispatch: hand back the original run
+                    existing = (
+                        await conn.execute(
+                            text("SELECT id FROM runs WHERE idempotency_key = :key"),
+                            {"key": idempotency_key},
+                        )
+                    ).first()
+                    if existing is None:
+                        raise
+                    run_id = str(existing.id)
+                return TriggeredRun(
+                    run_id=run_id,
+                    flow_version=int(flow.version),
+                    task_queue=str(flow.task_queue),
+                )
+        await self._audit_fire_skip(
+            workspace_id, flow_id, trigger="error", action="run.concurrency_skip"
+        )
+        return None
 
 
 class PostgresPluginGate:

@@ -13,6 +13,7 @@ INSERT on `runs` (they already create scheduled runs), and UPDATE on
 """
 
 import json
+import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -37,7 +38,11 @@ from tamtree_sdk import PluginRegistry
 from tamtree_sdk.extensions import DetectorVerdict, GuardrailContext
 from tamtree_sdk.ids import uuid7
 
+from tamtree_server.concurrency import concurrency_exceeded
+
 __all__ = ["PgEvalGateway"]
+
+logger = logging.getLogger(__name__)
 
 _JUDGE_SETTING = "eval_judge_model_profile"
 
@@ -89,6 +94,12 @@ def _as_json(value: Any, default: Any) -> Any:
     if isinstance(value, str):
         return json.loads(value)
     return value if value is not None else default
+
+
+class _OverConcurrencyCap(Exception):
+    """Internal control flow (P9.7): unwinds the child-run admission
+    transaction — rolling back and releasing the per-workspace advisory
+    lock — so the skip can be audited in its own transaction."""
 
 
 class PgEvalGateway:
@@ -164,12 +175,14 @@ class PgEvalGateway:
 
     async def create_case_run(
         self, workspace_id: str, *, eval_run_id: str, case_id: str, flow_id: str, flow_version: int
-    ) -> str:
+    ) -> str | None:
         """One queued child run per (eval_run, case), idempotent via the runs
         table's (workspace_id, idempotency_key) uniqueness — an activity
         retry replays the original run. The case input is staged as the
         run's trigger doc before the row lands, so a run that starts
-        immediately always finds its input."""
+        immediately always finds its input. Returns None when the P9.7
+        concurrent-run quota refuses the admit (skip + audit, budget-style);
+        the activity then fails the case closed."""
         idempotency_key = f"eval:{eval_run_id}:{case_id}"
         async with self._engine.begin() as conn:
             await self._begin(conn, workspace_id)
@@ -195,6 +208,13 @@ class PgEvalGateway:
         try:
             async with self._engine.begin() as conn:
                 await self._begin(conn, workspace_id)
+                # P9.7 concurrent-run quota, in the INSERT's own transaction
+                # (advisory-lock exact). Eval children count and are gated
+                # like every other run; a retry whose original run is live
+                # already returned it above, so this refusal is always a
+                # fresh admit — skip + audit, and the case fails closed.
+                if await concurrency_exceeded(conn, workspace_id):
+                    raise _OverConcurrencyCap
                 await conn.execute(
                     text(
                         "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
@@ -233,6 +253,13 @@ class PgEvalGateway:
                         ),
                     },
                 )
+        except _OverConcurrencyCap:
+            # The unwind rolled the admission transaction back (releasing
+            # the advisory lock); the skip is audited in its own transaction.
+            await self._audit_concurrency_skip(
+                workspace_id, flow_id, eval_run_id=eval_run_id, case_id=case_id
+            )
+            return None
         except IntegrityError:  # lost the retry race: replay the original
             async with self._engine.begin() as conn:
                 await self._begin(conn, workspace_id)
@@ -246,6 +273,39 @@ class PgEvalGateway:
                 raise
             return str(existing.id)
         return run_id
+
+    async def _audit_concurrency_skip(
+        self, workspace_id: str, flow_id: str, *, eval_run_id: str, case_id: str
+    ) -> None:
+        """P9.7, budget-precedent shape: an eval child refused by the
+        concurrent-run quota leaves a denied `run.concurrency_skip` row (the
+        case fails closed activity-side; there is no HTTP caller to 429).
+        Its own best-effort transaction — the skip itself must never fail."""
+        try:
+            async with self._engine.begin() as conn:
+                await self._begin(conn, workspace_id)
+                await conn.execute(
+                    text(
+                        "INSERT INTO audit_log (workspace_id, actor_role, action,"
+                        " target_type, target_id, outcome, metadata)"
+                        " VALUES (:ws, 'system', 'run.concurrency_skip', 'flow', :flow,"
+                        " 'denied', CAST(:metadata AS jsonb))"
+                    ),
+                    {
+                        "ws": workspace_id,
+                        "flow": flow_id,
+                        "metadata": json.dumps(
+                            {
+                                "trigger": "eval",
+                                "reason": "fire_skipped",
+                                "eval_run_id": eval_run_id,
+                                "case_id": case_id,
+                            }
+                        ),
+                    },
+                )
+        except Exception:
+            logger.warning("run.concurrency_skip audit write failed", exc_info=True)
 
     # -- evaluation ---------------------------------------------------------
 

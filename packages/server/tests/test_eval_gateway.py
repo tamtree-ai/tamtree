@@ -163,6 +163,7 @@ async def test_create_case_run_is_idempotent_and_stages_the_trigger_doc(
     run_id = await gateway.create_case_run(
         ws, eval_run_id=eval_run_id, case_id=case_ids[0], flow_id=flow_id, flow_version=1
     )
+    assert run_id is not None  # no quota configured — the admit succeeds
     again = await gateway.create_case_run(
         ws, eval_run_id=eval_run_id, case_id=case_ids[0], flow_id=flow_id, flow_version=1
     )

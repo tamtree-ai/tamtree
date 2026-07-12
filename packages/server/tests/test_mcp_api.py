@@ -12,6 +12,7 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine import InMemoryObjectStore
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.tools import ToolResult
@@ -22,6 +23,10 @@ from tamtree_server.crypto import EnvelopeCrypto
 from tamtree_server.idempotency import PostgresIdempotencyStore
 from tamtree_server.mcp_server import mcp_lifespan
 from tamtree_server.v1 import V1Deps
+from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.testing import WorkflowEnvironment
+
+from .test_budgets_api import _insert_usage
 
 CSRF = {"X-Tamtree-Client": "studio"}
 ROOT_KEY = b"\x01" * 32
@@ -589,6 +594,96 @@ async def test_mcp_lists_only_own_workspace_flows(
     names = [tool["name"] for tool in result["tools"]]
     assert any("alpha" in name for name in names), names
     assert not any("beta" in name for name in names), names
+
+
+async def _seed_over_budget(admin_engine: AsyncEngine, workspace_id: str) -> None:
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO budgets (workspace_id, monthly_limit_usd, enabled)"
+                " VALUES (:ws, '0.01', true)"
+            ),
+            {"ws": workspace_id},
+        )
+    await _insert_usage(admin_engine, workspace_id, tokens_in=10, tokens_out=5, cost_usd="1.000000")
+
+
+async def _ws_run_count(admin_engine: AsyncEngine, workspace_id: str) -> int:
+    async with admin_engine.begin() as conn:
+        return int(
+            (
+                await conn.execute(
+                    text("SELECT count(*) FROM runs WHERE workspace_id = :ws"),
+                    {"ws": workspace_id},
+                )
+            ).scalar_one()
+        )
+
+
+@pytest.fixture(scope="module")
+async def temporal_env() -> AsyncIterator[WorkflowEnvironment]:
+    env = await WorkflowEnvironment.start_local(data_converter=pydantic_data_converter)
+    try:
+        yield env
+    finally:
+        await env.shutdown()
+
+
+@pytest.fixture
+async def runnable_tools_app(
+    crypto: EnvelopeCrypto,
+    app_engine: AsyncEngine,
+    temporal_env: WorkflowEnvironment,
+    monkeypatch: pytest.MonkeyPatch,
+) -> FastAPI:
+    """Like `tools_app` but with a live execution backend, so `_execute_flow`
+    reaches the admission gates instead of the early backend-unavailable
+    return. The budget refusal returns before any workflow starts, so no
+    worker is needed."""
+    monkeypatch.setenv("TAMTREE_PUBLIC_URL", PUBLIC_URL)
+    configure_credentials(engine=app_engine, crypto=crypto)
+    registry = PluginRegistry()
+    registry.discover()
+    return create_app(
+        V1Deps(
+            db=app_engine,
+            registry=registry,
+            workspace_id=str(uuid.uuid4()),
+            crypto=crypto,
+            temporal=temporal_env.client,
+            object_store=InMemoryObjectStore(),
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="mcp-test-secret-0123456789abcd"),
+        cors_origin=PUBLIC_URL,
+    )
+
+
+@pytest.mark.asyncio
+async def test_mcp_run_refuses_over_budget(
+    runnable_tools_app: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    """P4.9/P9.7 cross-surface kill-switch: the MCP run surface enforces the
+    budget kill-switch. A `tools/call` for an own-workspace published flow is
+    refused once the workspace is over budget — surfaced as an MCP error
+    payload, with no `runs` row created (the check precedes the INSERT)."""
+    ws = await _seed_workspace(admin_engine)
+    flow_id = await _seed_published_pipeline(admin_engine, ws, "gamma")
+    token = await _issue_api_key(admin_engine, ws)
+    await _seed_over_budget(admin_engine, ws)
+    before = await _ws_run_count(admin_engine, ws)
+
+    result = await _mcp_op(
+        runnable_tools_app,
+        token,
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": f"flow_gamma_{flow_id[:8]}", "arguments": {"input": {}}},
+        },
+    )
+    assert "budget is spent" in json.dumps(result), result
+    assert await _ws_run_count(admin_engine, ws) == before
 
 
 @pytest.mark.asyncio

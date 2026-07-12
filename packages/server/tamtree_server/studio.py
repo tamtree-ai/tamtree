@@ -74,6 +74,7 @@ from tamtree_server.v1 import (
     _run_out,
     _validate_definition,
     check_budget,
+    check_concurrency,
     create_conversation,
     post_conversation_message,
 )
@@ -923,6 +924,8 @@ async def test_run(
             run_options_key(ctx.workspace_id, run_id), {"start_node_id": start_node_id}
         )
     async with _tx(deps, ctx.workspace_id) as conn:
+        # P9.7: 429 in the INSERT's own transaction (advisory-lock exact).
+        await check_concurrency(conn, ctx.workspace_id)
         await conn.execute(
             text(
                 "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"

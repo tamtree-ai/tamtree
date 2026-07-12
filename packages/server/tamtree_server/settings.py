@@ -68,9 +68,25 @@ class Settings(BaseSettings):
     # egress). The worker has no HTTP server of its own, so it starts a metrics
     # server only when a port is set (0 ⇒ off).
     metrics_port: int = Field(default=0, validation_alias="TAMTREE_METRICS_PORT")
+    # P9.7 concurrent-run quota: the instance-wide default cap applied when
+    # `workspaces.max_concurrent_runs` is NULL. Kept as a raw string so a
+    # malformed value degrades to unlimited (fail-open) instead of failing
+    # every `Settings()` construction — parse via the `_effective` helper.
+    default_max_concurrent_runs: str = Field(
+        default="", validation_alias="TAMTREE_DEFAULT_MAX_CONCURRENT_RUNS"
+    )
 
     def egress_block_private_effective(self) -> bool:
         """SEC-C1 default: block private ranges in prod, allow in dev/Compose."""
         if self.egress_block_private is not None:
             return self.egress_block_private
         return self.env == "prod"
+
+    def default_max_concurrent_runs_effective(self) -> int | None:
+        """P9.7: the instance default concurrent-run cap, or None for
+        unlimited (unset / non-integer / <= 0 all mean unlimited)."""
+        try:
+            cap = int(self.default_max_concurrent_runs)
+        except ValueError:
+            return None
+        return cap if cap > 0 else None

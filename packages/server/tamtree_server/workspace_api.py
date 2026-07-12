@@ -98,11 +98,19 @@ class WorkspaceOut(BaseModel):
     id: str
     name: str
     slug: str
+    # P9.7 concurrent-run quota cap; None = the instance default
+    # (`TAMTREE_DEFAULT_MAX_CONCURRENT_RUNS`), 0 = explicitly unlimited.
+    max_concurrent_runs: int | None = None
     created_at: datetime
 
 
 class WorkspacePatch(BaseModel):
-    name: str = Field(min_length=1, max_length=200)
+    """Partial update: only the fields present in the request body change
+    (`max_concurrent_runs: null` explicitly clears the cap back to the
+    instance default)."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    max_concurrent_runs: int | None = Field(default=None, ge=0)
 
 
 class MemberOut(BaseModel):
@@ -171,39 +179,66 @@ class AuditPage(BaseModel):
 # -- workspace ----------------------------------------------------------------
 
 
+def _workspace_out(row: Any) -> WorkspaceOut:
+    return WorkspaceOut(
+        id=str(row.id),
+        name=row.name,
+        slug=row.slug,
+        max_concurrent_runs=row.max_concurrent_runs,
+        created_at=row.created_at,
+    )
+
+
 @workspace_router.get("/workspaces")
 async def get_workspace(deps: DepsDep, ctx: WorkspaceDep) -> WorkspaceOut:
     async with _tx(deps, ctx.workspace_id) as conn:
         row = (
             await conn.execute(
-                text("SELECT id, name, slug, created_at FROM workspaces WHERE id = :id"),
+                text(
+                    "SELECT id, name, slug, max_concurrent_runs, created_at"
+                    " FROM workspaces WHERE id = :id"
+                ),
                 {"id": ctx.workspace_id},
             )
         ).one()
-    return WorkspaceOut(id=str(row.id), name=row.name, slug=row.slug, created_at=row.created_at)
+    return _workspace_out(row)
 
 
 @workspace_router.patch("/workspaces")
 async def update_workspace(body: WorkspacePatch, deps: DepsDep, ctx: WorkspaceDep) -> WorkspaceOut:
+    sets = ["updated_at = now()"]
+    params: dict[str, Any] = {"id": ctx.workspace_id}
+    changed: dict[str, Any] = {}
+    if body.name is not None:
+        sets.append("name = :name")
+        params["name"] = body.name
+        changed["name"] = body.name
+    if "max_concurrent_runs" in body.model_fields_set:
+        # P9.7: owner/admin-set concurrent-run cap (None clears it back to
+        # the instance default; the authz matrix gates PATCH at admin).
+        sets.append("max_concurrent_runs = :max_concurrent_runs")
+        params["max_concurrent_runs"] = body.max_concurrent_runs
+        changed["max_concurrent_runs"] = body.max_concurrent_runs
     async with _tx(deps, ctx.workspace_id) as conn:
         row = (
             await conn.execute(
                 text(
-                    "UPDATE workspaces SET name = :name, updated_at = now()"
-                    " WHERE id = :id RETURNING id, name, slug, created_at"
+                    f"UPDATE workspaces SET {', '.join(sets)} WHERE id = :id"
+                    " RETURNING id, name, slug, max_concurrent_runs, created_at"
                 ),
-                {"id": ctx.workspace_id, "name": body.name},
+                params,
             )
         ).one()
-        await record_audit(
-            conn,
-            ctx,
-            action="workspace.update",
-            target_type="workspace",
-            target_id=ctx.workspace_id,
-            metadata={"name": body.name},
-        )
-    return WorkspaceOut(id=str(row.id), name=row.name, slug=row.slug, created_at=row.created_at)
+        if changed:
+            await record_audit(
+                conn,
+                ctx,
+                action="workspace.update",
+                target_type="workspace",
+                target_id=ctx.workspace_id,
+                metadata=changed,
+            )
+    return _workspace_out(row)
 
 
 # -- members --------------------------------------------------------------------

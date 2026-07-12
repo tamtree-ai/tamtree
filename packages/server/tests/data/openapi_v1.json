@@ -7050,6 +7050,17 @@
             "title": "Id",
             "type": "string"
           },
+          "max_concurrent_runs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrent Runs"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -7069,17 +7080,34 @@
         "type": "object"
       },
       "WorkspacePatch": {
+        "description": "Partial update: only the fields present in the request body change\n(`max_concurrent_runs: null` explicitly clears the cap back to the\ninstance default).",
         "properties": {
+          "max_concurrent_runs": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrent Runs"
+          },
           "name": {
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Name",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
           }
         },
-        "required": [
-          "name"
-        ],
         "title": "WorkspacePatch",
         "type": "object"
       }

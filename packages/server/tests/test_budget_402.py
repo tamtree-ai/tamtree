@@ -29,6 +29,7 @@ from temporalio.testing import WorkflowEnvironment
 from .test_api_v1 import _create_flow
 from .test_budgets_api import _insert_usage
 from .test_schedule import _activated_flow as _activated_schedule_flow
+from .test_studio import DRAFT_DEFINITION
 from .test_webhook import CSRF, _path
 from .test_webhook import _activated_flow as _activated_webhook_flow
 
@@ -291,6 +292,29 @@ async def test_webhook_rejects_over_budget(
     async with httpx.AsyncClient(transport=transport, base_url="http://ingress") as ingress:
         response = await ingress.post(f"/webhook/{path}", json={"ping": True})
 
+    assert response.status_code == 402, response.text
+    error = response.json()["error"]
+    assert error["code"] == BUDGET_ERROR["code"]
+    assert error["message"] == BUDGET_ERROR["message"]
+    assert await _run_count(admin_engine, workspace_id) == before
+
+
+async def test_studio_test_run_rejects_over_budget(
+    studio_session: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+) -> None:
+    """The draft test-run surface (`POST /api/flows/{id}/test-run`) honours the
+    kill-switch — 402 before the definition snapshot is staged, no run row."""
+    client, workspace_id = studio_session
+    await _seed_over_budget(admin_engine, workspace_id)
+    flow = (
+        await client.post(
+            "/api/flows", json={"name": "draft", "definition": DRAFT_DEFINITION}, headers=CSRF
+        )
+    ).json()
+    before = await _run_count(admin_engine, workspace_id)
+
+    response = await client.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)
     assert response.status_code == 402, response.text
     error = response.json()["error"]
     assert error["code"] == BUDGET_ERROR["code"]

@@ -56,6 +56,11 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
 
 from tamtree_server.audit import record_audit
+from tamtree_server.concurrency import (
+    CONCURRENCY_LIMIT_CODE,
+    CONCURRENCY_LIMIT_MESSAGE,
+    concurrency_exceeded,
+)
 from tamtree_server.crypto import EnvelopeCrypto
 from tamtree_server.events import TERMINAL_EVENTS, RedisRunEventStream
 from tamtree_server.ratelimit import KeyRateLimiter, RateLimited
@@ -336,11 +341,12 @@ def _pinned_skill_versions(definition: FlowDefinition, registry: PluginRegistry)
     return pinned
 
 
-async def check_budget(conn: AsyncConnection, workspace_id: str) -> None:
-    """P4.9 budget gate (§11.1): once month-to-date `usage_ledger` spend
-    reaches the workspace's enabled budget, new runs are rejected with 402
-    `budget_exceeded`. Runs inside the caller's workspace-scoped transaction.
-    In-flight runs are cancelled by the workflow-side kill-switch instead."""
+async def budget_exceeded_conn(conn: AsyncConnection, workspace_id: str) -> bool:
+    """P4.9 kill-switch predicate shared by every admission surface: True once
+    month-to-date `usage_ledger` spend reaches the workspace's enabled budget.
+    Runs in the caller's workspace-scoped transaction (unlike the
+    `PostgresRunStore.budget_exceeded` method, which opens its own) so an
+    admission can gate inside the same transaction as its `runs` INSERT."""
     row = (
         await conn.execute(
             text(
@@ -354,12 +360,32 @@ async def check_budget(conn: AsyncConnection, workspace_id: str) -> None:
             {"ws": workspace_id},
         )
     ).first()
-    if row is not None and row.exceeded:
+    return bool(row.exceeded) if row is not None else False
+
+
+async def check_budget(conn: AsyncConnection, workspace_id: str) -> None:
+    """P4.9 budget gate (§11.1): once month-to-date `usage_ledger` spend
+    reaches the workspace's enabled budget, new runs are rejected with 402
+    `budget_exceeded`. Runs inside the caller's workspace-scoped transaction.
+    In-flight runs are cancelled by the workflow-side kill-switch instead."""
+    if await budget_exceeded_conn(conn, workspace_id):
         raise ApiError(
             402,
             "budget_exceeded",
             "the workspace's monthly budget is spent — new runs are rejected",
         )
+
+
+async def check_concurrency(conn: AsyncConnection, workspace_id: str) -> None:
+    """P9.7 concurrent-run quota (§11.1): admission counts the workspace's
+    live (`queued`/`running`) runs under a per-workspace advisory lock and
+    rejects new runs at the cap with 429 `too_many_concurrent_runs`. Must run
+    inside the same transaction as the `runs` INSERT (the advisory lock is
+    transaction-scoped — that is what makes two admits at cap-1 serialize).
+    In-flight runs are untouched; a run reaching a terminal status frees its
+    slot (the terminal transition IS the decrement)."""
+    if await concurrency_exceeded(conn, workspace_id):
+        raise ApiError(429, CONCURRENCY_LIMIT_CODE, CONCURRENCY_LIMIT_MESSAGE)
 
 
 def _pinned_agent_ids(definition: FlowDefinition, registry: PluginRegistry) -> list[str]:
@@ -717,6 +743,8 @@ async def run_flow(
     run_id = str(uuid7())
     try:
         async with _tx(deps) as conn:
+            # P9.7: 429 in the INSERT's own transaction (advisory-lock exact).
+            await check_concurrency(conn, deps.workspace_id)
             await conn.execute(
                 text(
                     "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
@@ -973,6 +1001,9 @@ async def post_conversation_message(
             # P4.9: a fresh CrewWorkflow is a new run — gate it; a signal to
             # a live workflow rides on (the kill-switch cancels in-flight).
             await check_budget(conn, deps.workspace_id)
+            # P9.7: same rule for the concurrent-run quota — this transaction
+            # also carries the INSERT, so the advisory lock covers it.
+            await check_concurrency(conn, deps.workspace_id)
             run_id = str(uuid7())
             await conn.execute(
                 text(

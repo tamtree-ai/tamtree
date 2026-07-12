@@ -109,6 +109,14 @@ class EvalActivities:
             flow_id=inp.flow_id,
             flow_version=inp.flow_version,
         )
+        if run_id is None:
+            # P9.7: the workspace's concurrent-run quota refused the child
+            # run — the case fails closed, like any other child-run failure.
+            return EvalCaseOutcome(
+                case_id=inp.case_id,
+                passed=False,
+                detail="case run refused: the workspace has reached its concurrent-run limit",
+            )
         handle = await self._start_case_run(inp, run_id)
         output = await self._await_case_run(handle)
         if output is None:

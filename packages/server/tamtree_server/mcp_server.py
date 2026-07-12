@@ -22,6 +22,7 @@ from tamtree_sdk.ids import uuid7
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tamtree_server.audit import record_audit
+from tamtree_server.concurrency import CONCURRENCY_LIMIT_MESSAGE, concurrency_exceeded
 
 if TYPE_CHECKING:
     from tamtree_server.v1 import V1Deps
@@ -137,7 +138,8 @@ async def _handle_mcp_http(scope: Scope, receive: Receive, send: Send) -> None:
     auth = await api_key_context(deps.db, token) if token is not None else None
     # P9.7 note: per-key limits are enforced by the `/v1` APIRoute gate; this
     # raw ASGI mount only authenticates (rate limiting the MCP stream is a
-    # follow-up alongside part A's per-workspace quota).
+    # follow-up). The part A per-workspace concurrent-run quota IS enforced —
+    # at run creation, inside `_execute_flow`'s INSERT transaction.
     context = auth.context if auth is not None else None
     if context is None:
         await _send_json_error(
@@ -230,6 +232,21 @@ async def _execute_flow(
             text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
             {"workspace_id": workspace_id},
         )
+        # P4.9 budget kill-switch, then the P9.7 concurrent-run quota — both
+        # in the INSERT's own transaction, same order as the other admission
+        # surfaces. MCP tool calls surface refusals as protocol error payloads
+        # (the same shape as the errors above). `budget_exceeded_conn` is
+        # imported at call time: `v1` imports this module for the `/v1/mcp`
+        # route, so a module-level import would cycle (the `attach_checks`
+        # precedent).
+        from tamtree_server.v1 import budget_exceeded_conn
+
+        if await budget_exceeded_conn(conn, workspace_id):
+            return json.dumps(
+                {"error": "the workspace's monthly budget is spent — new runs are rejected"}
+            )
+        if await concurrency_exceeded(conn, workspace_id):
+            return json.dumps({"error": CONCURRENCY_LIMIT_MESSAGE})
         await conn.execute(
             text(
                 "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"

@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     import httpx
     from tamtree_engine import RuntimeContext
+    from tamtree_sdk.plugin_manifest import PluginManifest
 
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
 
@@ -55,7 +56,6 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from redis.asyncio import Redis
     from sqlalchemy.engine import make_url
     from tamtree_engine import ALL_TASK_QUEUES, EngineSettings, RuntimeContext
-    from tamtree_sdk import PluginRegistry
 
     from tamtree_server.agentresolver import PostgresAgentResolver
     from tamtree_server.crypto import EnvelopeCrypto, resolve_root_key
@@ -82,8 +82,11 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     configure_pgvector(engine=db_engine)
     configure_pgvector_memory(engine=db_engine)
     configure_qdrant(url=settings.qdrant_url, api_key=settings.qdrant_api_key)
-    registry = PluginRegistry()
-    registry.discover()
+    from tamtree_server.plugin_boot import build_registry
+
+    # SEC-G1 allowlisted discovery + TAMTREE_DEV_PLUGINS_DIR dev installs
+    # (prod boot refuses the dev dir) — same secure boot path as the API.
+    registry = build_registry(settings)
     # Hook-recorded audit entries (budget.kill_switch, …) land in audit_log
     # instead of the sdk logging default (P9.5, SEC-H1).
     from tamtree_server.audit_sink import PgAuditSink
@@ -696,6 +699,63 @@ def _run(args: "argparse.Namespace") -> int:
         return 1
 
 
+_MANIFEST_SKIP_SEGMENTS = frozenset({".venv", "site-packages", "build", "dist", "__pycache__"})
+
+
+def _find_and_validate_manifest(path: Path) -> "PluginManifest":
+    """Locate the plugin's `tamtree-plugin.toml` under `path` (shallowest match,
+    skipping venv/build trees) and validate it against the §17.8 schema."""
+    from tamtree_sdk.plugin_manifest import PluginManifest
+
+    candidates = [
+        candidate
+        for candidate in sorted(path.rglob("tamtree-plugin.toml"))
+        if not _MANIFEST_SKIP_SEGMENTS & set(candidate.parts)
+    ]
+    if not candidates:
+        raise FileNotFoundError(f"no tamtree-plugin.toml found under {path}")
+    manifest_path = min(candidates, key=lambda candidate: len(candidate.parts))
+    text = manifest_path.read_text(encoding="utf-8")
+    return PluginManifest.from_toml(text, source=str(manifest_path))
+
+
+def _run_pytest(tests_dir: Path, cwd: Path, env: dict[str, str]) -> int:
+    """Run pytest as a subprocess so the plugin's own pytest config (rootdir,
+    asyncio_mode) applies and the run is isolated from the tamtree process."""
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", str(tests_dir), "-q"], cwd=str(cwd), env=env
+    )
+    return result.returncode
+
+
+def _plugin(args: "argparse.Namespace") -> int:
+    """P9.8 `tamtree plugin test [path]` (§20.5): validate the manifest, then
+    run the plugin's contract tests with the plugin dir on PYTHONPATH so the
+    package imports without an install. Exit 2 = invalid/missing manifest;
+    otherwise pytest's exit code."""
+    import sys
+
+    from tamtree_sdk.plugin_manifest import PluginManifestError
+
+    path = Path(args.path).resolve()
+    try:
+        manifest = _find_and_validate_manifest(path)
+    except (PluginManifestError, FileNotFoundError) as exc:
+        print(f"plugin manifest invalid: {exc}", file=sys.stderr)
+        return 2
+    print(
+        f"manifest OK: {manifest.name} {manifest.version} (contracts sdk {manifest.contracts.sdk})"
+    )
+    tests_dir = path / "tests" if (path / "tests").is_dir() else path
+    env = {**os.environ}
+    env["PYTHONPATH"] = str(path) + os.pathsep + env.get("PYTHONPATH", "")
+    print(f"running contract tests in {tests_dir} ...")
+    return _run_pytest(tests_dir, path, env)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="tamtree")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -785,6 +845,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     diff.add_argument("--dir", default="tamtree-workspace", help="source directory")
 
+    plugin = subparsers.add_parser("plugin", help="plugin authoring tools (P9.8, §20.5)")
+    plugin_sub = plugin.add_subparsers(dest="plugin_command", required=True)
+    plugin_test = plugin_sub.add_parser(
+        "test", help="validate the manifest and run the SDK contract tests"
+    )
+    plugin_test.add_argument(
+        "path", nargs="?", default=".", help="plugin directory (default: current dir)"
+    )
+
     args = parser.parse_args(argv)
     if args.command == "api":
         _run_api(args.host, args.port, args.reload)
@@ -805,6 +874,8 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command in ("login", "pull", "push", "diff"):
         args.sync_command = args.command
         return _sync(args)
+    elif args.command == "plugin":
+        return _plugin(args)
     return 0
 
 

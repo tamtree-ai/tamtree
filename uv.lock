@@ -16,6 +16,7 @@ members = [
     "tamtree-evals",
     "tamtree-guardrails",
     "tamtree-nodes",
+    "tamtree-plugin-sdk",
     "tamtree-runner",
     "tamtree-sdk",
     "tamtree-server",
@@ -3209,6 +3210,7 @@ dependencies = [
     { name = "tamtree-evals" },
     { name = "tamtree-guardrails" },
     { name = "tamtree-nodes" },
+    { name = "tamtree-plugin-sdk" },
     { name = "tamtree-runner" },
     { name = "tamtree-sdk" },
     { name = "tamtree-server" },
@@ -3237,6 +3239,7 @@ requires-dist = [
     { name = "tamtree-evals", editable = "packages/evals" },
     { name = "tamtree-guardrails", editable = "packages/guardrails" },
     { name = "tamtree-nodes", editable = "packages/nodes" },
+    { name = "tamtree-plugin-sdk", editable = "packages/plugin-sdk" },
     { name = "tamtree-runner", editable = "packages/runner" },
     { name = "tamtree-sdk", editable = "packages/sdk" },
     { name = "tamtree-server", editable = "packages/server" },
@@ -3360,6 +3363,26 @@ requires-dist = [
     { name = "pypdf", specifier = ">=5.1" },
     { name = "tamtree-sdk", editable = "packages/sdk" },
 ]
+
+[[package]]
+name = "tamtree-plugin-sdk"
+version = "0.1.0.dev0"
+source = { editable = "packages/plugin-sdk" }
+dependencies = [
+    { name = "tamtree-sdk" },
+]
+
+[package.optional-dependencies]
+testing = [
+    { name = "tamtree-sdk", extra = ["testing"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "tamtree-sdk", editable = "packages/sdk" },
+    { name = "tamtree-sdk", extras = ["testing"], marker = "extra == 'testing'", editable = "packages/sdk" },
+]
+provides-extras = ["testing"]
 
 [[package]]
 name = "tamtree-runner"

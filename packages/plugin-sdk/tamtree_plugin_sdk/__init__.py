@@ -1,0 +1,105 @@
+"""`tamtree-plugin-sdk` — the author-facing plugin authoring kit (§20.5, P9.8).
+
+A pure facade over `tamtree-sdk`: plugin authors depend on this one package
+(no monorepo checkout) and get the extension Protocols they implement, the
+data types those Protocols exchange, the `tamtree-plugin.toml` manifest
+schema (§17.8), and — via `tamtree_plugin_sdk.testing` (requires the
+`testing` extra) — the contract-test bases that `tamtree plugin test` runs.
+
+Every name here is re-exported unchanged from `tamtree_sdk`; the identity
+`tamtree_plugin_sdk.X is tamtree_sdk.X` always holds, so implementations
+authored against this facade satisfy the registry's `isinstance` contract
+checks at boot.
+"""
+
+from tamtree_sdk import CONTRACTS_VERSION as CONTRACTS_VERSION
+from tamtree_sdk import AdapterCapabilities as AdapterCapabilities
+from tamtree_sdk import AuditEntry as AuditEntry
+from tamtree_sdk import AuditSink as AuditSink
+from tamtree_sdk import AuthProvider as AuthProvider
+from tamtree_sdk import BinaryRef as BinaryRef
+from tamtree_sdk import Chunk as Chunk
+from tamtree_sdk import CredentialProvider as CredentialProvider
+from tamtree_sdk import DetectorVerdict as DetectorVerdict
+from tamtree_sdk import EntitlementGate as EntitlementGate
+from tamtree_sdk import EvalJudge as EvalJudge
+from tamtree_sdk import ExecutionContext as ExecutionContext
+from tamtree_sdk import GuardrailContext as GuardrailContext
+from tamtree_sdk import GuardrailDetector as GuardrailDetector
+from tamtree_sdk import IdempotencyStore as IdempotencyStore
+from tamtree_sdk import IngestContext as IngestContext
+from tamtree_sdk import Item as Item
+from tamtree_sdk import JudgeScore as JudgeScore
+from tamtree_sdk import KnowledgeSource as KnowledgeSource
+from tamtree_sdk import MemoryRecord as MemoryRecord
+from tamtree_sdk import MemoryStore as MemoryStore
+from tamtree_sdk import Node as Node
+from tamtree_sdk import NodeManifest as NodeManifest
+from tamtree_sdk import ParamField as ParamField
+from tamtree_sdk import ParamOption as ParamOption
+from tamtree_sdk import PluginCapabilities as PluginCapabilities
+from tamtree_sdk import PluginContracts as PluginContracts
+from tamtree_sdk import PluginManifest as PluginManifest
+from tamtree_sdk import PluginManifestError as PluginManifestError
+from tamtree_sdk import PortSpec as PortSpec
+from tamtree_sdk import ProgrammaticNode as ProgrammaticNode
+from tamtree_sdk import ScoredChunk as ScoredChunk
+from tamtree_sdk import SkillDocument as SkillDocument
+from tamtree_sdk import SkillSource as SkillSource
+from tamtree_sdk import SourceDocument as SourceDocument
+from tamtree_sdk import ToolLimits as ToolLimits
+from tamtree_sdk import ToolResult as ToolResult
+from tamtree_sdk import ToolRuntime as ToolRuntime
+from tamtree_sdk import ToolSpec as ToolSpec
+from tamtree_sdk import VectorStoreAdapter as VectorStoreAdapter
+from tamtree_sdk import VectorStoreAdapterBase as VectorStoreAdapterBase
+from tamtree_sdk import WorkspaceContext as WorkspaceContext
+from tamtree_sdk import WorkspaceResolver as WorkspaceResolver
+
+__all__ = [
+    "CONTRACTS_VERSION",
+    "AdapterCapabilities",
+    "AuditEntry",
+    "AuditSink",
+    "AuthProvider",
+    "BinaryRef",
+    "Chunk",
+    "CredentialProvider",
+    "DetectorVerdict",
+    "EntitlementGate",
+    "EvalJudge",
+    "ExecutionContext",
+    "GuardrailContext",
+    "GuardrailDetector",
+    "IdempotencyStore",
+    "IngestContext",
+    "Item",
+    "JudgeScore",
+    "KnowledgeSource",
+    "MemoryRecord",
+    "MemoryStore",
+    "Node",
+    "NodeManifest",
+    "ParamField",
+    "ParamOption",
+    "PluginCapabilities",
+    "PluginContracts",
+    "PluginManifest",
+    "PluginManifestError",
+    "PortSpec",
+    "ProgrammaticNode",
+    "ScoredChunk",
+    "SkillDocument",
+    "SkillSource",
+    "SourceDocument",
+    "ToolLimits",
+    "ToolResult",
+    "ToolRuntime",
+    "ToolSpec",
+    "VectorStoreAdapter",
+    "VectorStoreAdapterBase",
+    "WorkspaceContext",
+    "WorkspaceResolver",
+]
+
+__version__ = "0.1.0.dev0"

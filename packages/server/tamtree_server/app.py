@@ -22,7 +22,6 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.cors import CORSMiddleware
-from tamtree_sdk import PluginRegistry
 
 from tamtree_server.agents_api import agents_router
 from tamtree_server.audit_sink import PgAuditSink, record_plugin_inventory
@@ -53,6 +52,7 @@ from tamtree_server.memories_api import memories_router
 from tamtree_server.oauth_api import oauth_router
 from tamtree_server.organization_api import organization_router
 from tamtree_server.personas_api import personas_router
+from tamtree_server.plugin_boot import build_registry
 from tamtree_server.plugins_api import plugins_router
 from tamtree_server.policies_api import policies_router
 from tamtree_server.privacy_api import privacy_router
@@ -124,8 +124,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     configure_pgvector(engine=engine)
     configure_pgvector_memory(engine=engine)
     configure_qdrant(url=settings.qdrant_url, api_key=settings.qdrant_api_key)
-    registry = PluginRegistry()
-    registry.discover()
+    registry = build_registry(settings)
     # Session auth replaces the OSS default hooks (P2.2, §17.7).
     registry.register_hook("auth_provider", SessionAuthProvider())
     registry.register_hook("workspace_resolver", SessionWorkspaceResolver())

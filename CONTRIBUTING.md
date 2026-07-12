@@ -30,6 +30,30 @@ proxies `/api` to the API. Backing services (Postgres+pgvector, Redis,
 Temporal + UI on :8233, MailPit on :8025) run in Docker via
 `deploy/docker/docker-compose.dev.yml`; the product itself does not.
 
+## Authoring a plugin
+
+Extensions (guardrails, eval judges, memory/knowledge/skill sources, vector
+stores, credential providers, nodes) ship as standalone PyPI packages — no
+monorepo checkout needed (§20.5):
+
+```sh
+pip install tamtree-plugin-sdk      # re-exported Protocols + manifest schema + contract-test bases
+# implement the Protocol, write tamtree-plugin.toml, then:
+tamtree plugin test .               # validate the manifest and run the SDK contract tests
+```
+
+Copy [`examples/plugins/tamtree-guardrail-example/`](examples/plugins/tamtree-guardrail-example)
+as a starting point — a complete `GuardrailDetector` with manifest, entry
+point, and a contract-test subclass. Users `pip install` your wheel and the
+`PluginRegistry` discovers and validates it at boot (contract-semver and
+declared capabilities are enforced; an unlisted plugin under
+`TAMTREE_PLUGINS_ALLOWED` is refused).
+
+For live iteration against a dev Compose instance, point
+`TAMTREE_DEV_PLUGINS_DIR` at a directory of plugin checkouts — boot
+editable-installs each one. Dev-only: a prod boot with the variable set
+refuses to start, so the allowlist can never be bypassed in production.
+
 ## Gates — run before every commit
 
 ```sh

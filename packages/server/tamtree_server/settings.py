@@ -47,6 +47,13 @@ class Settings(BaseSettings):
     egress_block_private: bool | None = Field(
         default=None, validation_alias="TAMTREE_EGRESS_BLOCK_PRIVATE"
     )
+    # P9.8 plugin author kit (WS8). Directory of plugin checkouts editable-
+    # installed at boot — dev-only; a prod boot with this set refuses to start
+    # (SEC-A3/SEC-G1: the allowlist must not be bypassable).
+    dev_plugins_dir: str = Field(default="", validation_alias="TAMTREE_DEV_PLUGINS_DIR")
+    # SEC-G1 comma-separated boot allowlist of plugin manifest names; empty =
+    # all installed plugins allowed.
+    plugins_allowed: str = Field(default="", validation_alias="TAMTREE_PLUGINS_ALLOWED")
     # P9.5 observability (WS7). OTel traces are OFF by default (D7 — no
     # phone-home): a run only leaves the box when the operator names an
     # exporter. Standard OTEL_* env vars are honoured as aliases.

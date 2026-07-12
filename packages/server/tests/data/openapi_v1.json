@@ -5752,6 +5752,57 @@
         "title": "SkillCreate",
         "type": "object"
       },
+      "SkillImportBody": {
+        "properties": {
+          "config": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Config",
+            "type": "object"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "title": "SkillImportBody",
+        "type": "object"
+      },
+      "SkillImportOut": {
+        "properties": {
+          "created": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Created",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SkillOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "updated": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Updated",
+            "type": "array"
+          }
+        },
+        "required": [
+          "created",
+          "updated",
+          "items"
+        ],
+        "title": "SkillImportOut",
+        "type": "object"
+      },
       "SkillOut": {
         "properties": {
           "content_md": {

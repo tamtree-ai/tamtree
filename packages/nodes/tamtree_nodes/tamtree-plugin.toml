@@ -1,7 +1,7 @@
 [plugin]
 name = "tamtree-nodes"
 version = "0.1.0.dev0"
-kinds = ["node", "tool", "knowledge_source"]
+kinds = ["node", "tool", "knowledge_source", "skill_source"]
 
 [capabilities]
 permissions = ["network"]
@@ -13,3 +13,4 @@ sdk = "^1.0"
 "tamtree.nodes" = "tamtree_nodes:UTILITY_NODES"
 "tamtree.tools" = "tamtree_nodes.code:SubprocessToolRuntime"
 "tamtree.knowledge_sources" = "tamtree_nodes.knowledge:KNOWLEDGE_SOURCES"
+"tamtree.skill_sources" = "tamtree_nodes.skills:GitSkillSource"

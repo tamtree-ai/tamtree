@@ -21,6 +21,9 @@ subprocess = "tamtree_nodes.code:SubprocessToolRuntime"
 [project.entry-points."tamtree.knowledge_sources"]
 knowledge = "tamtree_nodes.knowledge:KNOWLEDGE_SOURCES"
 
+[project.entry-points."tamtree.skill_sources"]
+git = "tamtree_nodes.skills:GitSkillSource"
+
 [tool.uv.sources]
 tamtree-sdk = { workspace = true }
 

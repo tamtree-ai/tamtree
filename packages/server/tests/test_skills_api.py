@@ -1,13 +1,17 @@
-"""P4.8 skills API tests."""
+"""P4.8 skills API tests (+ the P9.6 §17.8 SkillSource import surface)."""
 
+import subprocess
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
 
 import httpx
 import pytest
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_sdk import PluginRegistry
+from tamtree_sdk.extensions import SkillDocument
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.v1 import V1Deps
@@ -155,3 +159,143 @@ async def test_delete_skill(api: httpx.AsyncClient) -> None:
     listed = await api.get("/api/skills")
     assert listed.status_code == 200
     assert listed.json()["items"] == []
+
+
+# -- P9.6 import through a §17.8 SkillSource ---------------------------------
+
+
+class _StubSource:
+    """Minimal SkillSource: returns canned documents or raises."""
+
+    kind = "stub"
+    name = "stub"
+
+    def __init__(
+        self, documents: list[SkillDocument] | None = None, error: str | None = None
+    ) -> None:
+        self._documents = documents or []
+        self._error = error
+
+    async def fetch(self, config: dict[str, object]) -> list[SkillDocument]:
+        if self._error is not None:
+            raise RuntimeError(self._error)
+        return self._documents
+
+
+@asynccontextmanager
+async def _api_for(
+    app_engine: AsyncEngine, registry: PluginRegistry
+) -> AsyncIterator[httpx.AsyncClient]:
+    app = create_app(
+        V1Deps(db=app_engine, registry=registry, workspace_id=str(uuid.uuid4())),
+        auth=AuthDeps(db=app_engine, jwt_secret="ws3-test-secret-0123456789abcdef"),
+    )
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        register = await client.post(
+            "/api/auth/register",
+            json={
+                "name": "Skill Importer",
+                "email": f"skill-import-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert register.status_code == 201, register.text
+        yield client
+
+
+def _registry_with(name: str, source: object) -> PluginRegistry:
+    registry = PluginRegistry()
+    registry.register("tamtree.skill_sources", name, source, plugin="test-skill-source")
+    return registry
+
+
+async def test_import_source_creates_then_upserts_by_name(app_engine: AsyncEngine) -> None:
+    documents = [SkillDocument(name="ignored", content_md=CLEAN_SKILL, source_ref="stub:hello")]
+    registry = _registry_with("stub", _StubSource(documents))
+    async with _api_for(app_engine, registry) as api:
+        first = await api.post(
+            "/api/skills/import-source", json={"source": "stub", "config": {}}, headers=CSRF
+        )
+        assert first.status_code == 201, first.text
+        body = first.json()
+        # the frontmatter name wins over whatever the source guessed
+        assert body["created"] == ["hello-skill"] and body["updated"] == []
+        assert body["items"][0]["version"] == 1
+        assert body["items"][0]["scan_status"] == "clean"
+
+        again = await api.post(
+            "/api/skills/import-source", json={"source": "stub", "config": {}}, headers=CSRF
+        )
+        assert again.status_code == 201, again.text
+        body = again.json()
+        assert body["created"] == [] and body["updated"] == ["hello-skill"]
+        assert body["items"][0]["version"] == 2
+
+        listed = await api.get("/api/skills")
+        assert len(listed.json()["items"]) == 1  # upsert, never a duplicate
+
+
+async def test_import_source_quarantines_secret_material(app_engine: AsyncEngine) -> None:
+    documents = [SkillDocument(name="leaky", content_md=QUARANTINED_SKILL)]
+    registry = _registry_with("stub", _StubSource(documents))
+    async with _api_for(app_engine, registry) as api:
+        imported = await api.post(
+            "/api/skills/import-source", json={"source": "stub", "config": {}}, headers=CSRF
+        )
+        assert imported.status_code == 201, imported.text
+        item = imported.json()["items"][0]
+        assert item["scan_status"] == "quarantined"  # D6: landed held, cannot attach
+        assert any(f["rule"] == "aws_access_key_id" for f in item["scan_findings"])
+
+
+async def test_import_source_unknown_source_and_fetch_error(app_engine: AsyncEngine) -> None:
+    registry = _registry_with("stub", _StubSource(error="repo unreachable"))
+    async with _api_for(app_engine, registry) as api:
+        unknown = await api.post(
+            "/api/skills/import-source", json={"source": "git", "config": {}}, headers=CSRF
+        )
+        assert unknown.status_code == 422
+        assert unknown.json()["error"]["code"] == "unknown_skill_source"
+
+        failed = await api.post(
+            "/api/skills/import-source", json={"source": "stub", "config": {}}, headers=CSRF
+        )
+        assert failed.status_code == 422
+        assert failed.json()["error"]["code"] == "skill_source_error"
+        assert "repo unreachable" in failed.json()["error"]["message"]
+
+
+async def test_import_source_git_end_to_end(app_engine: AsyncEngine, tmp_path: Path) -> None:
+    """The P9.6 accept line: a Git repo of SKILL.md files imports through the
+    real `git` source and every skill lands via the WS3 scan path."""
+    from tamtree_nodes.skills import GitSkillSource
+
+    root = tmp_path / "repo"
+    (root / "skills" / "hello").mkdir(parents=True)
+    (root / "skills" / "hello" / "SKILL.md").write_text(CLEAN_SKILL)
+
+    def _git(*args: str) -> None:
+        subprocess.run(
+            ["git", "-c", "user.email=t@t", "-c", "user.name=t", *args],
+            cwd=root,
+            check=True,
+            capture_output=True,
+        )
+
+    _git("init", "-q", "-b", "main", ".")
+    _git("add", "-A")
+    _git("commit", "-qm", "init")
+
+    registry = _registry_with("git", GitSkillSource(allow_local_urls=True))
+    async with _api_for(app_engine, registry) as api:
+        imported = await api.post(
+            "/api/skills/import-source",
+            json={"source": "git", "config": {"url": root.as_uri()}},
+            headers=CSRF,
+        )
+        assert imported.status_code == 201, imported.text
+        body = imported.json()
+        assert body["created"] == ["hello-skill"]
+        assert body["items"][0]["scan_status"] == "clean"

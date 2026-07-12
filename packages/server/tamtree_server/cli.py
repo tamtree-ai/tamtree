@@ -10,10 +10,14 @@ import argparse
 import base64
 import io
 import os
+import re
+import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    import httpx
     from tamtree_engine import RuntimeContext
 
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
@@ -397,6 +401,39 @@ def _sync_config_path() -> "Path":
     return (Path(root) if root else Path.home() / ".tamtree") / "config.json"
 
 
+def _report_http_error(error: "httpx.HTTPStatusError") -> int:
+    """Render an instance's structured error envelope (code/message/detail);
+    fall back to the bare HTTP status when the body isn't JSON."""
+    import sys
+
+    try:
+        body = error.response.json()
+        if isinstance(body.get("error"), dict):
+            body = body["error"]  # §11.1 envelope: {"error": {code, message, detail}}
+        code = body.get("code", "error")
+        message = body.get("message", error.response.text)
+        print(f"error ({code}): {message}", file=sys.stderr)
+        if body.get("detail"):
+            print(f"  {body['detail']}", file=sys.stderr)
+    except ValueError:
+        print(f"error: HTTP {error.response.status_code}", file=sys.stderr)
+    return 1
+
+
+def _local_snapshot(source: "Path") -> dict[str, bytes]:
+    """The push/diff local file walk: every file under the `_SYNC_DIRS` subtrees,
+    keyed by its POSIX path relative to `source`."""
+    snapshot: dict[str, bytes] = {}
+    for directory in _SYNC_DIRS:
+        base = source / directory
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*")):
+            if path.is_file():
+                snapshot[path.relative_to(source).as_posix()] = path.read_bytes()
+    return snapshot
+
+
 def _sync(args: "argparse.Namespace") -> int:
     """P9.6 `tamtree login|pull|push` — Git sync over HTTP against a running
     instance with a scoped API key (the dev→staging→prod promotion path). The
@@ -432,18 +469,6 @@ def _sync(args: "argparse.Namespace") -> int:
     base_url, api_key = config["base_url"], config["api_key"]
     headers = {"Authorization": f"Bearer {api_key}"}
 
-    def _report_http_error(error: httpx.HTTPStatusError) -> int:
-        try:
-            body = error.response.json()
-            code = body.get("code", "error")
-            message = body.get("message", error.response.text)
-            print(f"error ({code}): {message}", file=sys.stderr)
-            if body.get("detail"):
-                print(f"  {body['detail']}", file=sys.stderr)
-        except ValueError:
-            print(f"error: HTTP {error.response.status_code}", file=sys.stderr)
-        return 1
-
     try:
         with httpx.Client(base_url=base_url, headers=headers, timeout=60.0) as client:
             if args.sync_command == "pull":
@@ -466,16 +491,39 @@ def _sync(args: "argparse.Namespace") -> int:
                 print(f"pulled {count} file(s) into {target}/")
                 return 0
 
+            if args.sync_command == "diff":
+                from tamtree_server.git_sync import compute_sync_diff, parse_snapshot_zip
+
+                source = Path(args.dir)
+                local = _local_snapshot(source)
+                if not local:
+                    raise SystemExit(
+                        f"no resource files found under {source}/ (expected {_SYNC_DIRS})"
+                    )
+                response = client.get("/v1/sync/export")
+                response.raise_for_status()
+                diff = compute_sync_diff(parse_snapshot_zip(response.content), local)
+                for path in diff.added:
+                    print(f"+ {path} — new, a push will create it")
+                for path in diff.changed:
+                    print(f"~ {path} — changed, a push will update it")
+                for path in diff.remote_only:
+                    print(f"! {path} — only on the instance (a push never deletes)")
+                if not diff.added and not diff.changed:
+                    print(
+                        "up to date — a push would change nothing"
+                        f" ({len(diff.unchanged)} file(s) unchanged)"
+                    )
+                    return 0
+                print(
+                    f"a push would create {len(diff.added)} and update"
+                    f" {len(diff.changed)} resource file(s)"
+                )
+                return 1
+
             # push
             source = Path(args.dir)
-            snapshot: dict[str, bytes] = {}
-            for directory in _SYNC_DIRS:
-                base = source / directory
-                if not base.is_dir():
-                    continue
-                for path in sorted(base.rglob("*")):
-                    if path.is_file():
-                        snapshot[path.relative_to(source).as_posix()] = path.read_bytes()
+            snapshot = _local_snapshot(source)
             if not snapshot:
                 raise SystemExit(f"no resource files found under {source}/ (expected {_SYNC_DIRS})")
             buffer = io.BytesIO()
@@ -492,6 +540,155 @@ def _sync(args: "argparse.Namespace") -> int:
                 f"pushed {len(snapshot)} file(s): {created} created, {updated} updated — as drafts"
             )
             return 0
+    except httpx.HTTPStatusError as error:
+        return _report_http_error(error)
+    except httpx.HTTPError as error:
+        print(f"error: could not reach {base_url}: {error}", file=sys.stderr)
+        return 1
+
+
+_UUID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE
+)
+# Terminal run statuses (§17.4): everything else is still in flight.
+_TERMINAL_STATUSES = frozenset({"succeeded", "failed", "cancelled"})
+
+
+def _resolve_flow_id(client: "httpx.Client", flow_ref: str) -> str:
+    """A UUID ref passes through; a name is resolved by paging `/v1/flows`. A key
+    without `write:flows` scope gets a 403 on the listing — a `run:flow` key can
+    still trigger by id, so tell the user to pass the id instead."""
+    if _UUID_RE.match(flow_ref):
+        return flow_ref
+    names: list[str] = []
+    matches: list[str] = []
+    cursor: str | None = None
+    while True:
+        params: dict[str, str | int] = {"limit": 100}
+        if cursor:
+            params["cursor"] = cursor
+        response = client.get("/v1/flows", params=params)
+        if response.status_code == 403:
+            raise SystemExit(
+                f"this key can't list flows by name — pass the flow id instead of {flow_ref!r}"
+            )
+        response.raise_for_status()
+        body = response.json()
+        for item in body.get("items", []):
+            names.append(item["name"])
+            if item["name"] == flow_ref:
+                matches.append(item["id"])
+        cursor = body.get("next_cursor")
+        if not cursor:
+            break
+    if not matches:
+        known = ", ".join(sorted(names)[:20]) or "none"
+        raise SystemExit(f"no flow named {flow_ref!r} on the instance — known flows: {known}")
+    if len(matches) > 1:
+        raise SystemExit(
+            f"{flow_ref!r} matches several flows: {', '.join(matches)} — pass one flow id"
+        )
+    return matches[0]
+
+
+def _error_message(error: object) -> str | None:
+    """A run's `error` field is a dict or null — surface its message, falling
+    back to the whole dict rather than dumping raw JSON blindly."""
+    if not error:
+        return None
+    if isinstance(error, dict):
+        message = error.get("message")
+        return str(message) if message else str(error)
+    return str(error)
+
+
+def _run_duration(run: dict[str, Any], wall_start: float) -> float:
+    from datetime import datetime
+
+    created, completed = run.get("created_at"), run.get("completed_at")
+    if created and completed:
+        try:
+            return (
+                datetime.fromisoformat(completed) - datetime.fromisoformat(created)
+            ).total_seconds()
+        except ValueError:
+            pass
+    return time.monotonic() - wall_start
+
+
+def _report_terminal_run(run: dict[str, Any], wall_start: float) -> int:
+    import sys
+
+    status = run["status"]
+    print(f"run {run['id']} {status} in {_run_duration(run, wall_start):.1f}s")
+    if status != "succeeded":
+        message = _error_message(run.get("error"))
+        if message:
+            print(f"  {message}", file=sys.stderr)
+    return 0 if status == "succeeded" else 1
+
+
+def _run_remote_flow(
+    client: "httpx.Client",
+    flow_ref: str,
+    *,
+    timeout_s: float,
+    no_wait: bool,
+    sleep: Callable[[float], None] = time.sleep,
+) -> int:
+    """Trigger a flow on the logged-in instance and (unless `no_wait`) poll it to
+    a terminal status. HTTP 200 = the server already waited its sync window and
+    the run is terminal; HTTP 202 = still running, so we poll `/v1/runs/{id}`."""
+    wall_start = time.monotonic()
+    flow_id = _resolve_flow_id(client, flow_ref)
+    response = client.post(f"/v1/flows/{flow_id}/run")
+    response.raise_for_status()
+    run = response.json()["run"]
+    run_id = run["id"]
+    print(f"run {run_id} started")
+    if no_wait:
+        print(f"run {run_id} {run['status']} — triggered, not waiting")
+        return 0
+    if response.status_code == 200:
+        return _report_terminal_run(run, wall_start)
+    deadline = time.monotonic() + timeout_s
+    while run["status"] not in _TERMINAL_STATUSES:
+        if time.monotonic() >= deadline:
+            print(
+                f"run {run_id} {run['status']} — still running on the instance"
+                f" after {timeout_s:.0f}s (check it later with the run id)"
+            )
+            return 1
+        sleep(2)
+        poll = client.get(f"/v1/runs/{run_id}")
+        poll.raise_for_status()
+        run = poll.json()
+    return _report_terminal_run(run, wall_start)
+
+
+def _run(args: "argparse.Namespace") -> int:
+    """`tamtree run <flow>`: a local flow-definition JSON file runs on an
+    ephemeral in-process worker (P1.8); anything else is treated as a flow
+    id/name on the logged-in instance and triggered over `/v1` (P9.6)."""
+    import json
+    import sys
+
+    import httpx
+
+    if Path(args.flow).is_file():
+        return _run_flow_file(args.flow)
+
+    config_path = _sync_config_path()
+    if not config_path.exists():
+        raise SystemExit("not logged in — run `tamtree login <url>` first")
+    config: dict[str, str] = json.loads(config_path.read_text())
+    base_url, api_key = config["base_url"], config["api_key"]
+    headers = {"Authorization": f"Bearer {api_key}"}
+    # The POST can legitimately block while the server waits its sync window.
+    timeout = httpx.Timeout(10.0, read=120.0)
+    try:
+        with httpx.Client(base_url=base_url, headers=headers, timeout=timeout) as client:
+            return _run_remote_flow(client, args.flow, timeout_s=args.timeout, no_wait=args.no_wait)
     except httpx.HTTPStatusError as error:
         return _report_http_error(error)
     except httpx.HTTPError as error:
@@ -528,8 +725,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     worker.add_argument("--namespace", default=None, help="Temporal namespace override")
 
-    run = subparsers.add_parser("run", help="execute a flow definition file (P1.8)")
-    run.add_argument("flow", help="path to a flow definition JSON file")
+    run = subparsers.add_parser(
+        "run", help="run a flow — a local definition file (P1.8) or on the instance (P9.6)"
+    )
+    run.add_argument(
+        "flow",
+        help="path to a flow definition JSON file, or a flow id/name on the logged-in instance",
+    )
+    run.add_argument(
+        "--timeout", type=float, default=600, help="seconds to wait for a remote run (default 600)"
+    )
+    run.add_argument("--no-wait", action="store_true", help="trigger and return without waiting")
 
     seed = subparsers.add_parser("seed", help="install idempotent dev fixtures (P2.9)")
     seed.add_argument("--dev", action="store_true", required=True, help="confirm dev seeding")
@@ -574,6 +780,10 @@ def main(argv: list[str] | None = None) -> int:
         "push", help="upsert local YAML into the workspace as drafts (P9.6)"
     )
     push.add_argument("--dir", default="tamtree-workspace", help="source directory")
+    diff = subparsers.add_parser(
+        "diff", help="show what a push would change on the instance (P9.6)"
+    )
+    diff.add_argument("--dir", default="tamtree-workspace", help="source directory")
 
     args = parser.parse_args(argv)
     if args.command == "api":
@@ -585,14 +795,14 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "worker":
         _run_worker([q.strip() for q in args.queues.split(",") if q.strip()], args.namespace)
     elif args.command == "run":
-        return _run_flow_file(args.flow)
+        return _run(args)
     elif args.command == "seed":
         return _seed(args.ollama)
     elif args.command == "keys":
         return _rotate_keys(args.keys_command, getattr(args, "workspace", None))
     elif args.command == "template":
         return _template(args)
-    elif args.command in ("login", "pull", "push"):
+    elif args.command in ("login", "pull", "push", "diff"):
         args.sync_command = args.command
         return _sync(args)
     return 0

@@ -30,6 +30,8 @@ def test_entry_point_discovery_registers_nodes_and_tool_runtime() -> None:
     registry.discover()
     assert set(registry.nodes()) >= EXPECTED_NODES
     assert "subprocess" in registry.tools()
+    assert "git" in registry.skill_sources()  # P9.6 — the first SkillSource
     plugin = registry.plugins()["tamtree-nodes"]
     assert "node" in plugin.manifest.kinds
     assert "tool" in plugin.manifest.kinds
+    assert "skill_source" in plugin.manifest.kinds

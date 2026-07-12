@@ -121,6 +121,53 @@ def parse_snapshot_zip(data: bytes) -> WorkspaceSnapshot:
     return snapshot
 
 
+# -- diff (backs the CLI `diff` verb, P9.6) -------------------------------------
+
+
+@dataclass
+class SyncDiff:
+    """What a push would do to the instance, per file. Additive by design —
+    remote-only paths are reported but never pruned (WS7)."""
+
+    added: list[str]  # local-only paths — a push creates these
+    changed: list[str]  # on both sides but different — a push updates these
+    remote_only: list[str]  # instance-only paths — a push keeps them (additive, never prunes)
+    unchanged: list[str]
+
+
+def _same_resource(path: str, remote: bytes, local: bytes) -> bool:
+    # YAML envelopes compare by parsed structure so reserialization noise (key
+    # order, quoting, flow style) never reads as a change; skills (.md) and any
+    # file that fails to parse fall back to exact byte equality.
+    if remote == local:
+        return True
+    if not path.endswith(".yaml"):
+        return False
+    try:
+        return bool(yaml.safe_load(remote) == yaml.safe_load(local))
+    except yaml.YAMLError:
+        return False
+
+
+def compute_sync_diff(remote: WorkspaceSnapshot, local: WorkspaceSnapshot) -> SyncDiff:
+    """Pure diff of a local workspace tree against the instance's export."""
+    added, changed, unchanged = [], [], []
+    for path in local:
+        if path not in remote:
+            added.append(path)
+        elif _same_resource(path, remote[path], local[path]):
+            unchanged.append(path)
+        else:
+            changed.append(path)
+    remote_only = [path for path in remote if path not in local]
+    return SyncDiff(
+        added=sorted(added),
+        changed=sorted(changed),
+        remote_only=sorted(remote_only),
+        unchanged=sorted(unchanged),
+    )
+
+
 # -- secret scan (§17.9/WS7: at export AND import) ------------------------------
 
 

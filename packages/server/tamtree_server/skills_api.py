@@ -210,6 +210,144 @@ async def create_skill(body: SkillCreate, ctx: WorkspaceDep, deps: DepsDep) -> S
     return _skill_out(row)
 
 
+class SkillImportBody(BaseModel):
+    source: str  # a `tamtree.skill_sources` kind, e.g. "git"
+    config: dict[str, Any] = {}
+
+
+class SkillImportOut(BaseModel):
+    created: list[str]
+    updated: list[str]
+    items: list[SkillOut]
+
+
+@skills_router.post("/import-source", status_code=201)
+async def import_skills_from_source(
+    body: SkillImportBody, ctx: WorkspaceDep, deps: DepsDep
+) -> SkillImportOut:
+    """P9.6: import skills through a §17.8 `SkillSource` (v1 ships `git`).
+
+    The source only fetches; every document takes the exact create/edit path —
+    frontmatter parse, inline scan verdict, async `SkillScanWorkflow` dispatch —
+    so fetched skills land in WS3 quarantine until scanned (D6: the source
+    cannot bypass it). Upserts by frontmatter name: a re-import of the same
+    repo lands as new versions, never duplicates."""
+    sources = deps.registry.skill_sources()
+    source = sources.get(body.source)
+    if source is None:
+        known = ", ".join(sorted(sources)) or "none installed"
+        raise ApiError(
+            422, "unknown_skill_source", f"no skill source {body.source!r} (available: {known})"
+        )
+    try:
+        documents = await source.fetch(dict(body.config))
+    except Exception as error:
+        # A plugin boundary: sources are third-party code and may raise
+        # anything; every failure surfaces as a plain-language 422.
+        raise ApiError(422, "skill_source_error", str(error)) from error
+    if not documents:
+        raise ApiError(422, "no_skills_found", "the source returned no skills")
+
+    # Parse + scan everything before the first write: one bad SKILL.md aborts
+    # the whole import (same fail-closed posture as git sync).
+    staged: list[tuple[Any, ScanResult, str]] = []
+    seen: set[str] = set()
+    for document in documents:
+        parsed, scan = _parse_and_scan(document.content_md)
+        if parsed.name in seen:
+            raise ApiError(
+                422, "validation_error", f"the source has two skills named {parsed.name!r}"
+            )
+        seen.add(parsed.name)
+        staged.append((parsed, scan, document.content_md))
+
+    created: list[str] = []
+    updated: list[str] = []
+    version_ids: list[str] = []
+    rows: list[SkillRow] = []
+    async with _tx(deps, ctx.workspace_id) as conn:
+        for parsed, scan, content_md in staged:
+            existing = (
+                await conn.execute(
+                    text("SELECT id FROM skills WHERE name = :name"), {"name": parsed.name}
+                )
+            ).first()
+            if existing is None:
+                skill_id = str(uuid7())
+                version = 1
+                await conn.execute(
+                    text(
+                        "INSERT INTO skills (id, workspace_id, name)"
+                        " VALUES (:id, :workspace_id, :name)"
+                    ),
+                    {"id": skill_id, "workspace_id": ctx.workspace_id, "name": parsed.name},
+                )
+                created.append(parsed.name)
+            else:
+                skill_id = str(existing.id)
+                version = int(
+                    (
+                        await conn.execute(
+                            text(
+                                "SELECT COALESCE(MAX(version), 0) + 1 AS v"
+                                " FROM skill_versions WHERE skill_id = :id"
+                            ),
+                            {"id": skill_id},
+                        )
+                    ).scalar_one()
+                )
+                updated.append(parsed.name)
+            version_id = str(uuid7())
+            await conn.execute(
+                text(
+                    "INSERT INTO skill_versions"
+                    " (id, workspace_id, skill_id, version, content_md, description,"
+                    " scan_status, scan_findings)"
+                    " VALUES (:id, :workspace_id, :skill_id, :version, :content_md,"
+                    " :description, :scan_status, CAST(:scan_findings AS jsonb))"
+                ),
+                {
+                    "id": version_id,
+                    "workspace_id": ctx.workspace_id,
+                    "skill_id": skill_id,
+                    "version": version,
+                    "content_md": content_md,
+                    "description": parsed.description,
+                    "scan_status": scan.status,
+                    "scan_findings": json.dumps(
+                        [finding.model_dump() for finding in scan.findings]
+                    ),
+                },
+            )
+            await conn.execute(
+                text(
+                    "UPDATE skills SET active_version_id = :version_id, updated_at = now()"
+                    " WHERE id = :id"
+                ),
+                {"version_id": version_id, "id": skill_id},
+            )
+            version_ids.append(version_id)
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT s.id, s.name, s.created_at, s.updated_at,"
+                        " v.id::text AS skill_version_id, v.content_md, v.description,"
+                        " v.version, v.scan_status::text AS scan_status, v.scan_findings"
+                        " FROM skills s"
+                        " JOIN skill_versions v ON v.id = s.active_version_id"
+                        " WHERE s.id = :id"
+                    ),
+                    {"id": skill_id},
+                )
+            ).first()
+            if row is None:
+                raise ApiError(500, "internal", "skill import failed")
+            rows.append(row)
+    for version_id in version_ids:
+        await _dispatch_skill_scan(deps, ctx.workspace_id, version_id)
+    return SkillImportOut(created=created, updated=updated, items=[_skill_out(r) for r in rows])
+
+
 @skills_router.patch("/{skill_id}")
 async def update_skill(
     skill_id: str, body: SkillUpdate, ctx: WorkspaceDep, deps: DepsDep

@@ -232,6 +232,7 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # -- skills (P4.8) ----------------------------------------------------------
     ("GET", "/api/skills"): _VIEWER,
     ("POST", "/api/skills"): _EDITOR,
+    ("POST", "/api/skills/import-source"): _EDITOR,
     ("DELETE", "/api/skills/{skill_id}"): _EDITOR,
     ("PATCH", "/api/skills/{skill_id}"): _EDITOR,
     # -- templates (P9.4) — import creates drafts, an editor concern ----------

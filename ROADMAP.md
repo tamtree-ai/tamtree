@@ -234,7 +234,7 @@
   - Build: `template.yaml` manifest (name/version/description + `requires`: credential-**type** slots, model-**capability** slots, plugin contracts); export = flow + dependency closure (agents, skills, personas, widgets, KB configs) via `GET /api/flows/{id}/export` + `tamtree template package`; import pipeline — fetch (upload/URL/git repo) → manifest + contract-version validation (fail fast, same behavior as §17.8) → security pass (skills → WS3 quarantine, Code nodes flagged for review, tool egress allowlists surfaced) → **mapping step** (importer binds credential + model slots to their own) → install as **drafts** → activation only through publish + gate; mandatory policies auto-attach on install (P7.2); gallery seeded from `examples/` (each example *is* a valid template package — CI imports them) + import-from-URL/file UI
   - Accept: §13 template round-trip — export → import → resource-identical; secret scan blocks secret material at export **and** import; imported skills land quarantined; triggers land disabled; unmet plugin requirement fails install with a clear error
 - [x] P9.5 Insights dashboard (executions/failures/durations/cost/quality from rollups — *no* auto-mining, that's post-v1) + audit log on every config mutation and run trigger + OTel tracing (GenAI semconv — a run is a trace, steps are spans with model/token/cost attrs) + Prometheus metrics endpoint (§5) *(part 1 landed 2026-07-11: the config-mutation/run-trigger audit sweep for the studio surface; part 2 landed 2026-07-11: the hand-written SEC-H1 events — auth login/logout/password-change, `/v1`+webhook+MCP+engine-fired run triggers, credential decrypt-access keyed by run, `PgAuditSink` + SEC-G1 boot plugin inventory, budget kill-switch rows; part 3 landed 2026-07-12: the insights dashboard — `GET /api/insights/summary` rollup + `DashboardPage`; part 4 landed 2026-07-12: OTel traces (run=trace, step=span, gen_ai semconv, off by default per D7) + Prometheus `/metrics` (run/step/token/cost counters + duration histogram), emitted replay-safe from `PostgresRunStore` — see session notes; **P9.5 COMPLETE**)*
-- [ ] P9.6 Git sync: push/pull/diff of flows/agents/policies/skills as K8s-style YAML per the WS7 layout (secrets = `secretRef` names only; pull validates schema/refs/scan status before upsert) + `git` `SkillSource` (§17.8) + `tamtree` CLI (`login pull push diff run` — `template install|package` lands in P9.4, `plugin test` in P9.8) *(part 1 landed 2026-07-12: the serialization core + push/pull — `git_sync.py` whole-workspace export/import as WS7-layout YAML, name-based `secretRef`-only desired-state upsert as drafts; `GET/POST /v1/sync/export|import` (admin scope); `tamtree login|pull|push` over HTTP; migration 0037 draft-column flows UPDATE grant; ResourceKind += ModelProfile; +4 accept tests. **Remaining: `diff`, `run`, and the `git` SkillSource** — see session note)*
+- [x] P9.6 Git sync: push/pull/diff of flows/agents/policies/skills as K8s-style YAML per the WS7 layout (secrets = `secretRef` names only; pull validates schema/refs/scan status before upsert) + `git` `SkillSource` (§17.8) + `tamtree` CLI (`login pull push diff run` — `template install|package` lands in P9.4, `plugin test` in P9.8) *(part 1 landed 2026-07-12: the serialization core + push/pull — `git_sync.py` whole-workspace export/import as WS7-layout YAML, name-based `secretRef`-only desired-state upsert as drafts; `GET/POST /v1/sync/export|import` (admin scope); `tamtree login|pull|push` over HTTP; migration 0037 draft-column flows UPDATE grant; ResourceKind += ModelProfile; +4 accept tests. **Parts 2–3 landed 2026-07-12, closing P9.6:** `tamtree diff` (pure `compute_sync_diff`, YAML-structural equality so reserialization noise never reads as a change; exit 1 when a push would change anything), `tamtree run <flow>` against the logged-in instance (UUID or exact-name resolution over `/v1/flows`, 200-sync-window/202-poll to terminal), and the first concrete `SkillSource` — `GitSkillSource` (`tamtree.skill_sources`, https-only shallow clone) behind the new `POST /api/skills/import-source`, where every fetched skill takes the exact create/edit scan path (D6: lands held in quarantine until scanned — the source cannot bypass it). All verified live against the dev stack — see session note)*
 - [ ] P9.7 Multi-tenant readiness gate: per-workspace concurrent-run quota (Redis counter, decremented by `finalize_run`), per-key rate limits, budget kill-switch — enforcement tests for all three
 - [ ] P9.8 Plugin author kit → §20.5
   - Build: `tamtree-plugin-sdk` distributable wheel (re-exported Protocols + manifest schema + contract-test bases — no monorepo checkout needed); `tamtree plugin test [path]` CLI (green/red against the SDK contract tests); worked example `examples/plugins/tamtree-guardrail-example/` (ships in v0.1 as the community template); `TAMTREE_DEV_PLUGINS_DIR` plugin live-dev (§18.1, WS8 *Local development shapes*) — boot editable-installs every plugin in the mounted directory, dev-only
@@ -263,6 +263,85 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-12 — P9.6 parts 2–3 — `diff`, `run`, `git` SkillSource (WS7, §17.8)
+— P9.6 CLOSED.** Working mode: Fable 5 lead + implementer for the
+security-sensitive slice (GitSkillSource + import surface), Opus 4.8
+implemented the two client-side CLI verbs to a pinned spec (reviewed
+independently — PASS; two integration fixes by the lead, below).
+
+- **`tamtree diff`** — client-side compare of the instance's `/v1/sync/export`
+  against the local working tree (the session-note-recommended local approach;
+  no new endpoint, no migration). Pure `compute_sync_diff(remote, local) ->
+  SyncDiff{added, changed, remote_only, unchanged}` lives in `git_sync.py`:
+  `.yaml` envelopes compare by `yaml.safe_load` **structural equality** (a
+  hand-edited file that reserializes differently but means the same thing is
+  *unchanged*; parse failure falls back to byte equality), skills `.md` by
+  bytes. Output is one plain-language line per file (`+` create / `~` update /
+  `!` instance-only, which a push keeps — additive, never prunes) and the verb
+  exits 0 when a push would change nothing, else 1 (CI-friendly). The push
+  file-walk was factored into `_local_snapshot` shared by push/diff.
+- **`tamtree run <flow>`** — instance mode. A local-file argument keeps the
+  P1.8 ephemeral-worker path byte-for-byte; anything else needs `tamtree
+  login`: a UUID passes through, a name resolves by paging `GET /v1/flows`
+  (0 matches lists known names; a 403 tells a `run:flow`-scoped key to pass an
+  id — listing needs `write:flows`). `POST /v1/flows/{id}/run` → HTTP 200
+  means the server's sync window already saw a terminal status; 202 polls
+  `GET /v1/runs/{id}` every 2 s to terminal or `--timeout` (default 600 s);
+  `--no-wait` triggers and returns. Exit 0 only on `succeeded`; a failed run
+  prints the run `error` message.
+- **`GitSkillSource`** (`packages/nodes/tamtree_nodes/skills.py`, registered
+  via `tamtree.skill_sources`, manifest kinds += `skill_source`) — the first
+  concrete §17.8 `SkillSource`. `fetch({url, ref?, path?})` shallow-clones
+  (`--depth 1 --single-branch --no-tags`, `GIT_TERMINAL_PROMPT=0`, 60 s
+  timeout, stderr surfaced with URL userinfo redacted) and collects every
+  `SKILL.md` under `path` (skill-per-directory), falling back to flat `*.md`
+  (the WS7 `skills/` export layout — a pulled tree pushed to Git round-trips).
+  **https:// only** (SEC-C1 posture: no `file://`/ssh/local paths server-side;
+  tests inject `allow_local_urls`). Caps: 200 files, 512 KB read guard per
+  file (the WS3 64 KB scan rule is the real limit). Document names are
+  best-effort — the importer re-derives from frontmatter.
+- **`POST /api/skills/import-source`** `{source, config}` (editor role in the
+  authz matrix; the P9.5 sweep audits it as `skill.import_source`) — resolves
+  the source through `registry.skill_sources()` (**never a concrete import**,
+  §20.2 rule 4), fetches, then parses+scans every document *before the first
+  write* (one bad SKILL.md aborts the whole import), and upserts by
+  frontmatter name in one tx — new skill or new version, never a duplicate —
+  with the same inline scan verdict + async `SkillScanWorkflow` dispatch as
+  hand-created skills. **D6 holds by construction:** secret material lands
+  `quarantined` (visible, cannot attach) rather than silently clean; unknown
+  source / fetch failure = 422 with plain-language copy.
+- **Lead's integration fixes on review:** `_report_http_error` now unwraps the
+  §11.1 `{"error": {code, message, detail}}` envelope (pre-existing part-1 bug
+  — every CLI error printed the fallback); `run` subparser help updated for
+  instance mode.
+- **Tests +30** (1096 → **1125** pytest, 3 skipped): 17 `test_sync_cli.py`
+  (pure unit lane: all diff cases incl. YAML-noise-is-unchanged, CLI diff over
+  `httpx.MockTransport` with exit codes, remote run 202→poll/failed/no-wait/
+  name-paging/403-guidance, local-file dispatch preserved); 8
+  `test_skills_source.py` (real temp Git repos over `file://`: both layouts,
+  ref checkout, https-only default, clone/path/empty failures, userinfo
+  redaction); 4 in `test_skills_api.py` (stub-source create-then-upsert-by-
+  name, secret material lands quarantined, unknown-source + fetch-error 422s,
+  and the accept line: a real Git repo imports through the real source into
+  the scan path); +1 discovery assert. **Gates:** ruff / format / mypy
+  (**340**) / lint-imports (**5/0**) / **1125 pytest, 3 skipped**; `/v1`
+  OpenAPI snapshot regen (additive: `SkillImportBody`/`SkillImportOut`).
+- **Verified live against the dev stack** (API `--reload` on :8000, workers
+  up): minted an admin key → `login` → `pull` (21 files) → `diff` clean exit 0
+  → added a local skill → `diff` `+` exit 1 → `push` (1 created, 21 updated,
+  as drafts) → `diff` clean again; `tamtree run "Filter with a pass-through"`
+  → `succeeded in 0.3s` exit 0, unknown name lists the workspace's flows;
+  live `import-source`: `file://` → 422 `skill_source_error` (guard proven),
+  unknown kind → 422 naming `git` as available (real entry-point discovery
+  proven on the running server). This also closes part 1's deferred live CLI
+  socket round-trip.
+- **v1 notes:** `ref` supports branch/tag (`--branch` on a depth-1 clone), not
+  a bare commit SHA; the skills UI has no import-from-git dialog yet (API-only
+  this phase — natural WS5 follow-up); `diff` compares whole files, no
+  per-field YAML diff rendering (the FE structural differ remains the richer
+  view); private-repo auth (token-in-URL works but is the user's choice) has
+  no first-class credential binding yet.
 
 **2026-07-12 — P9.6 part 1 — Git sync serialization core + push/pull (WS7,
 §17.10).** The config-as-code backbone. **Product decision confirmed with the

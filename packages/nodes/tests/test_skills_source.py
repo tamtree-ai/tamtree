@@ -1,0 +1,121 @@
+"""P9.6 `git` SkillSource (§17.8): shallow-clone fetch over both repo layouts
+(skill-per-directory `SKILL.md` and the flat WS7 `skills/` export), ref
+checkout, and the https-only guard a server-side fetch must keep."""
+
+import subprocess
+from pathlib import Path
+
+import pytest
+from tamtree_nodes.skills import GitSkillSource, SkillSourceError, _redact
+
+SKILL_MD = """---
+name: {name}
+description: A test skill.
+---
+
+# {name}
+
+Do the thing.
+"""
+
+
+def _git(*args: str, cwd: Path) -> None:
+    subprocess.run(
+        ["git", "-c", "user.email=test@test", "-c", "user.name=test", *args],
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+    )
+
+
+def _make_repo(root: Path, files: dict[str, str]) -> str:
+    """Create a one-commit repo on branch `main`; return its file:// URL."""
+    root.mkdir(parents=True, exist_ok=True)
+    _git("init", "-q", "-b", "main", ".", cwd=root)
+    for relative, content in files.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+    _git("add", "-A", cwd=root)
+    _git("commit", "-qm", "init", cwd=root)
+    return root.as_uri()
+
+
+@pytest.fixture
+def source() -> GitSkillSource:
+    return GitSkillSource(allow_local_urls=True)
+
+
+async def test_fetch_skill_per_directory_layout(tmp_path: Path, source: GitSkillSource) -> None:
+    url = _make_repo(
+        tmp_path / "repo",
+        {
+            "skills/hello/SKILL.md": SKILL_MD.format(name="hello"),
+            "skills/other/SKILL.md": SKILL_MD.format(name="other"),
+            "README.md": "# not a skill (SKILL.md files win over flat .md)",
+        },
+    )
+    documents = await source.fetch({"url": url})
+    assert [d.name for d in documents] == ["hello", "other"]
+    assert "name: hello" in documents[0].content_md
+    assert documents[0].source_ref == f"{url}@HEAD:skills/hello/SKILL.md"
+
+
+async def test_fetch_flat_ws7_layout_under_path(tmp_path: Path, source: GitSkillSource) -> None:
+    url = _make_repo(
+        tmp_path / "repo",
+        {
+            "skills/alpha.md": SKILL_MD.format(name="alpha"),
+            "skills/beta.md": SKILL_MD.format(name="beta"),
+        },
+    )
+    documents = await source.fetch({"url": url, "path": "skills"})
+    assert [d.name for d in documents] == ["alpha", "beta"]
+
+
+async def test_fetch_checks_out_the_named_ref(tmp_path: Path, source: GitSkillSource) -> None:
+    root = tmp_path / "repo"
+    url = _make_repo(root, {"skills/hello/SKILL.md": SKILL_MD.format(name="hello")})
+    _git("checkout", "-qb", "feature", cwd=root)
+    (root / "skills" / "hello" / "SKILL.md").write_text(SKILL_MD.format(name="hello-feature"))
+    _git("add", "-A", cwd=root)
+    _git("commit", "-qm", "feature", cwd=root)
+    _git("checkout", "-q", "main", cwd=root)
+
+    main_docs = await source.fetch({"url": url, "ref": "main"})
+    feature_docs = await source.fetch({"url": url, "ref": "feature"})
+    assert "name: hello\n" in main_docs[0].content_md
+    assert "name: hello-feature" in feature_docs[0].content_md
+    assert feature_docs[0].source_ref == f"{url}@feature:skills/hello/SKILL.md"
+
+
+async def test_rejects_non_https_urls_by_default(tmp_path: Path) -> None:
+    url = _make_repo(tmp_path / "repo", {"SKILL.md": SKILL_MD.format(name="hello")})
+    with pytest.raises(SkillSourceError, match="only https://"):
+        await GitSkillSource().fetch({"url": url})
+
+
+async def test_clone_failure_is_a_plain_error(tmp_path: Path, source: GitSkillSource) -> None:
+    with pytest.raises(SkillSourceError, match="could not clone"):
+        await source.fetch({"url": (tmp_path / "nowhere").as_uri()})
+
+
+async def test_missing_url_and_bad_path_error(tmp_path: Path, source: GitSkillSource) -> None:
+    with pytest.raises(SkillSourceError, match="needs a repository 'url'"):
+        await source.fetch({})
+    url = _make_repo(tmp_path / "repo", {"skills/a/SKILL.md": SKILL_MD.format(name="a")})
+    with pytest.raises(SkillSourceError, match="no directory"):
+        await source.fetch({"url": url, "path": "does-not-exist"})
+    with pytest.raises(SkillSourceError, match="inside the repository"):
+        await source.fetch({"url": url, "path": "../.."})
+
+
+async def test_repo_without_skills_errors(tmp_path: Path, source: GitSkillSource) -> None:
+    url = _make_repo(tmp_path / "repo", {"src/code.py": "print('hi')"})
+    with pytest.raises(SkillSourceError, match=r"no SKILL\.md"):
+        await source.fetch({"url": url})
+
+
+def test_redact_strips_userinfo() -> None:
+    assert _redact("https://x-token:secret@host/repo.git") == "https://host/repo.git"
+    assert _redact("https://host/repo.git") == "https://host/repo.git"

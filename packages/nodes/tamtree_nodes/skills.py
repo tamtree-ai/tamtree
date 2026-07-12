@@ -1,0 +1,148 @@
+"""P9.6 `git` SkillSource (§17.8, WS3/D6) — fetch SKILL.md files from a Git repo.
+
+The first concrete `SkillSource`. `fetch(config)` shallow-clones a repository
+and returns every skill markdown file it finds. The source only *fetches*:
+the caller (the skills import API) runs each document through the same inline
+scan + async `SkillScanWorkflow` as a hand-created skill, so every fetched
+skill lands in WS3 quarantine until scanned — the source cannot bypass it
+(§17.8 contract note).
+
+config:
+    url  — required. Repository URL, `https://` only (SEC-C1 posture: a
+           server-side fetch must not reach `file://`, ssh remotes, or local
+           paths; tests relax this via ``allow_local_urls``).
+    ref  — optional branch or tag, passed as ``--branch`` on the shallow clone.
+    path — optional subdirectory of the repo to search.
+
+Layout: every ``SKILL.md`` anywhere under ``path`` (skill-per-directory, the
+WS3 convention); when the repo carries none, every flat ``*.md`` directly
+under ``path`` (the WS7 ``skills/`` export layout, so a `tamtree pull` tree
+pushed to Git round-trips).
+"""
+
+import asyncio
+import os
+import shutil
+import tempfile
+from pathlib import Path
+from typing import Any, ClassVar
+from urllib.parse import urlsplit, urlunsplit
+
+from tamtree_sdk.extensions import SkillDocument
+
+__all__ = ["MAX_SKILL_FILES", "GitSkillSource", "SkillSourceError"]
+
+MAX_SKILL_FILES = 200
+# Read guard only — the WS3 scan's 64 KB size rule is the real limit; this
+# keeps one hostile repo from ballooning the fetch in memory.
+MAX_SKILL_FILE_BYTES = 512 * 1024
+
+
+class SkillSourceError(RuntimeError):
+    """A fetch that failed for a reason the caller should show the user."""
+
+
+def _redact(url: str) -> str:
+    """Strip userinfo (`token@`) from a URL before it lands in any message."""
+    parts = urlsplit(url)
+    if "@" in parts.netloc:
+        parts = parts._replace(netloc=parts.netloc.rpartition("@")[2])
+    return urlunsplit(parts)
+
+
+class GitSkillSource:
+    kind: ClassVar[str] = "git"
+    name: ClassVar[str] = "git"
+
+    def __init__(self, *, allow_local_urls: bool = False, timeout_s: float = 60.0) -> None:
+        self._allow_local_urls = allow_local_urls
+        self._timeout_s = timeout_s
+
+    async def fetch(self, config: dict[str, Any]) -> list[SkillDocument]:
+        url = str(config.get("url") or "").strip()
+        ref = str(config.get("ref") or "").strip()
+        subdir = str(config.get("path") or "").strip()
+        if not url:
+            raise SkillSourceError("the git source needs a repository 'url'")
+        if not url.startswith("https://") and not self._allow_local_urls:
+            raise SkillSourceError(
+                f"only https:// repository URLs are allowed, got {_redact(url)!r}"
+            )
+
+        clone_dir = Path(tempfile.mkdtemp(prefix="tamtree-skill-git-"))
+        try:
+            await self._clone(url, ref, clone_dir)
+            root = (clone_dir / subdir).resolve() if subdir else clone_dir.resolve()
+            if not root.is_relative_to(clone_dir.resolve()):
+                raise SkillSourceError(f"'path' must stay inside the repository: {subdir!r}")
+            if not root.is_dir():
+                raise SkillSourceError(f"the repository has no directory {subdir!r}")
+            return self._collect(url, ref, root)
+        finally:
+            await asyncio.to_thread(shutil.rmtree, clone_dir, ignore_errors=True)
+
+    async def _clone(self, url: str, ref: str, dest: Path) -> None:
+        argv = ["git", "clone", "--depth", "1", "--single-branch", "--no-tags", "--quiet"]
+        if ref:
+            argv += ["--branch", ref]
+        argv += ["--", url, str(dest)]
+        env = os.environ | {
+            "GIT_TERMINAL_PROMPT": "0",  # never hang on a credential prompt
+            "GIT_ASKPASS": "true",
+        }
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *argv,
+                env=env,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
+            )
+        except FileNotFoundError as error:
+            raise SkillSourceError("git is not installed on this instance") from error
+        try:
+            _, stderr = await asyncio.wait_for(process.communicate(), timeout=self._timeout_s)
+        except TimeoutError as error:
+            process.kill()
+            await process.wait()
+            raise SkillSourceError(
+                f"cloning {_redact(url)} timed out after {self._timeout_s:.0f}s"
+            ) from error
+        if process.returncode != 0:
+            detail = stderr.decode("utf-8", errors="replace").strip().splitlines()
+            raise SkillSourceError(
+                f"could not clone {_redact(url)}"
+                + (f" (ref {ref!r})" if ref else "")
+                + (f": {detail[-1]}" if detail else "")
+            )
+
+    def _collect(self, url: str, ref: str, root: Path) -> list[SkillDocument]:
+        files = sorted(path for path in root.rglob("SKILL.md") if path.is_file())
+        flat = not files
+        if flat:  # WS7 skills/ export layout: one flat .md per skill
+            files = sorted(path for path in root.glob("*.md") if path.is_file())
+        if not files:
+            raise SkillSourceError("the repository has no SKILL.md or *.md skill files")
+        if len(files) > MAX_SKILL_FILES:
+            raise SkillSourceError(
+                f"the repository has {len(files)} skill files; the limit is {MAX_SKILL_FILES}"
+            )
+        documents: list[SkillDocument] = []
+        for path in files:
+            relative = path.relative_to(root).as_posix()
+            if path.stat().st_size > MAX_SKILL_FILE_BYTES:
+                raise SkillSourceError(f"{relative} is too large to be a skill")
+            try:
+                content = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError as error:
+                raise SkillSourceError(f"{relative} is not UTF-8 text") from error
+            # Best-effort name — the importer re-derives the real one from the
+            # SKILL.md frontmatter before anything is stored.
+            name = path.stem if flat or path.parent == root else path.parent.name
+            documents.append(
+                SkillDocument(
+                    name=name,
+                    content_md=content,
+                    source_ref=f"{_redact(url)}@{ref or 'HEAD'}:{relative}",
+                )
+            )
+        return documents

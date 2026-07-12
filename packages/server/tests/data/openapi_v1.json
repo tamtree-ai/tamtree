@@ -6257,6 +6257,50 @@
         "title": "StudioTestRunIn",
         "type": "object"
       },
+      "SyncImportBody": {
+        "properties": {
+          "data_base64": {
+            "description": "the workspace zip, base64-encoded",
+            "title": "Data Base64",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data_base64"
+        ],
+        "title": "SyncImportBody",
+        "type": "object"
+      },
+      "SyncImportOut": {
+        "properties": {
+          "created": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Created",
+            "type": "object"
+          },
+          "updated": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Updated",
+            "type": "object"
+          }
+        },
+        "required": [
+          "created",
+          "updated"
+        ],
+        "title": "SyncImportOut",
+        "type": "object"
+      },
       "SyncResult": {
         "properties": {
           "created": {
@@ -7493,6 +7537,62 @@
           }
         },
         "summary": "Get Run Steps"
+      }
+    },
+    "/v1/sync/export": {
+      "get": {
+        "description": "The whole workspace's config tier as a downloadable WS7-layout zip.",
+        "operationId": "sync_export_v1_sync_export_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Sync Export"
+      }
+    },
+    "/v1/sync/import": {
+      "post": {
+        "description": "Validate + upsert a workspace archive as drafts (name-based desired\nstate). One transaction: a bad ref or a quarantining skill rolls it back.",
+        "operationId": "sync_import_v1_sync_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncImportBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncImportOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sync Import"
       }
     }
   }

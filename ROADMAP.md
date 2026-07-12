@@ -234,7 +234,7 @@
   - Build: `template.yaml` manifest (name/version/description + `requires`: credential-**type** slots, model-**capability** slots, plugin contracts); export = flow + dependency closure (agents, skills, personas, widgets, KB configs) via `GET /api/flows/{id}/export` + `tamtree template package`; import pipeline — fetch (upload/URL/git repo) → manifest + contract-version validation (fail fast, same behavior as §17.8) → security pass (skills → WS3 quarantine, Code nodes flagged for review, tool egress allowlists surfaced) → **mapping step** (importer binds credential + model slots to their own) → install as **drafts** → activation only through publish + gate; mandatory policies auto-attach on install (P7.2); gallery seeded from `examples/` (each example *is* a valid template package — CI imports them) + import-from-URL/file UI
   - Accept: §13 template round-trip — export → import → resource-identical; secret scan blocks secret material at export **and** import; imported skills land quarantined; triggers land disabled; unmet plugin requirement fails install with a clear error
 - [x] P9.5 Insights dashboard (executions/failures/durations/cost/quality from rollups — *no* auto-mining, that's post-v1) + audit log on every config mutation and run trigger + OTel tracing (GenAI semconv — a run is a trace, steps are spans with model/token/cost attrs) + Prometheus metrics endpoint (§5) *(part 1 landed 2026-07-11: the config-mutation/run-trigger audit sweep for the studio surface; part 2 landed 2026-07-11: the hand-written SEC-H1 events — auth login/logout/password-change, `/v1`+webhook+MCP+engine-fired run triggers, credential decrypt-access keyed by run, `PgAuditSink` + SEC-G1 boot plugin inventory, budget kill-switch rows; part 3 landed 2026-07-12: the insights dashboard — `GET /api/insights/summary` rollup + `DashboardPage`; part 4 landed 2026-07-12: OTel traces (run=trace, step=span, gen_ai semconv, off by default per D7) + Prometheus `/metrics` (run/step/token/cost counters + duration histogram), emitted replay-safe from `PostgresRunStore` — see session notes; **P9.5 COMPLETE**)*
-- [ ] P9.6 Git sync: push/pull/diff of flows/agents/policies/skills as K8s-style YAML per the WS7 layout (secrets = `secretRef` names only; pull validates schema/refs/scan status before upsert) + `git` `SkillSource` (§17.8) + `tamtree` CLI (`login pull push diff run` — `template install|package` lands in P9.4, `plugin test` in P9.8)
+- [ ] P9.6 Git sync: push/pull/diff of flows/agents/policies/skills as K8s-style YAML per the WS7 layout (secrets = `secretRef` names only; pull validates schema/refs/scan status before upsert) + `git` `SkillSource` (§17.8) + `tamtree` CLI (`login pull push diff run` — `template install|package` lands in P9.4, `plugin test` in P9.8) *(part 1 landed 2026-07-12: the serialization core + push/pull — `git_sync.py` whole-workspace export/import as WS7-layout YAML, name-based `secretRef`-only desired-state upsert as drafts; `GET/POST /v1/sync/export|import` (admin scope); `tamtree login|pull|push` over HTTP; migration 0037 draft-column flows UPDATE grant; ResourceKind += ModelProfile; +4 accept tests. **Remaining: `diff`, `run`, and the `git` SkillSource** — see session note)*
 - [ ] P9.7 Multi-tenant readiness gate: per-workspace concurrent-run quota (Redis counter, decremented by `finalize_run`), per-key rate limits, budget kill-switch — enforcement tests for all three
 - [ ] P9.8 Plugin author kit → §20.5
   - Build: `tamtree-plugin-sdk` distributable wheel (re-exported Protocols + manifest schema + contract-test bases — no monorepo checkout needed); `tamtree plugin test [path]` CLI (green/red against the SDK contract tests); worked example `examples/plugins/tamtree-guardrail-example/` (ships in v0.1 as the community template); `TAMTREE_DEV_PLUGINS_DIR` plugin live-dev (§18.1, WS8 *Local development shapes*) — boot editable-installs every plugin in the mounted directory, dev-only
@@ -263,6 +263,63 @@ Composer (NL→flow) · insights auto-mining · channel adapters (Slack/Teams/Wh
 ---
 
 ## Session notes
+
+**2026-07-12 — P9.6 part 1 — Git sync serialization core + push/pull (WS7,
+§17.10).** The config-as-code backbone. **Product decision confirmed with the
+user up front:** the CLI talks **HTTP to a running instance with a scoped API
+key** (`login` verb + the dev→staging→prod-over-branches story), not direct-DB
+like the P9.4 template CLI. Scope for this landing (also the user's pick):
+serialization core + `/v1` endpoints + `login`/`pull`/`push`; `diff`, `run`,
+and the `git` SkillSource remain.
+
+- **`git_sync.py`** — whole-workspace export/import to the WS7 layout
+  (`flows/ agents/ skills/**.md policies/ models/` + `personas/ knowledge/`
+  for agent refs). Shares the §17.10 `ResourceEnvelope` with templates
+  (P9.4) but is a **sync, not an install**: (a) **name-based** — resources
+  reference each other by real workspace name and `secretRef` credential/model
+  names (no slot-mapping step; secrets never travel); (b) **whole workspace**,
+  not one flow's closure; (c) **desired-state upsert** — a name that exists is
+  updated as a new draft version, additive (no prune in v1), everything as
+  drafts (activation stays behind the WS4 gate). Skills export as raw SKILL.md
+  and re-enter the WS3 quarantine scan on import (fail-closed — a quarantining
+  skill aborts the sync). Secret-scanned at export AND import.
+- **`sync_api.py`** — `GET /v1/sync/export` (WS7-layout zip) + `POST
+  /v1/sync/import` (base64 zip → upsert), both `scope("admin")` (git sync
+  spans every config kind); import writes a `sync.import` SEC-H1 audit row
+  (the `/v1` surface isn't covered by the P9.5 sweep). Wired in `app.py`;
+  `/v1` OpenAPI snapshot regen (additive).
+- **CLI** — `tamtree login <url> [--key]` stores `{base_url, api_key}` at
+  `~/.tamtree/config.json` (0600); `tamtree pull [--dir]` GETs the zip and
+  unpacks it (traversal-guarded); `tamtree push [--dir]` zips the WS7 dirs and
+  POSTs them, printing created/updated counts. HTTP via `httpx` (added to
+  server deps).
+- **Migration 0037** — `GRANT UPDATE (draft_definition, flow_type, task_queue)
+  ON flows TO tamtree_app`. Re-import rewrites existing flow **drafts** (unlike
+  0035's INSERT-only template install); the column-scoped grant excludes
+  `active_version_id`, so publish/activation stays engine-only — the exact
+  drafts-only boundary as 0035 (the `test_migration_0002` `UPDATE flows SET
+  name` denial still holds).
+- **§17.10 format** — `ResourceKind` gains `ModelProfile` (the kind
+  `resources.py` always reserved for git sync); append-only per §20.3.
+- **Tests +4** (`test_git_sync.py`, testcontainers): round-trip identity
+  (import a WS7 snapshot → export → import into a *second* workspace → re-export
+  is byte-identical — name-based serialization is a fixed point); re-import
+  upserts by name as a new draft version (no duplicates); secret scan blocks at
+  import; the `/v1/sync` endpoints require `admin` (a `read:runs` key → 403) and
+  round-trip over real HTTP into a fresh workspace. **Gates:** ruff / format /
+  mypy (**337**) / lint-imports (**5/0**) / **1096 pytest, 3 skipped**; `/v1`
+  OpenAPI snapshot regen. CLI wiring smoke-verified (help + login config write
+  at 0600); the endpoints are proven end-to-end over real HTTP via ASGI.
+- **Deviations / v1 notes:** git sync exports **personas + knowledge** too
+  (not in the headline WS7 dir list) so agent refs resolve — a defensible
+  superset. `push` is **additive** (never prunes a remote resource absent
+  locally) in v1. Policy `enforcement` is preserved on create but not escalated
+  on update (a sync can't silently make a policy mandatory). An unresolved
+  `secretRef` credential name on a flow node is kept verbatim (the target binds
+  it before publishing) rather than failing the sync. The CLI `login` does not
+  verify the key against the server (stored as given). `diff` (needs a
+  client-side compare of the pulled tree vs the working tree), `run`, and the
+  `git` `SkillSource` (§17.8) are the remaining P9.6 pieces.
 
 **2026-07-12 — P9.5 part 4 — OTel traces + Prometheus metrics (WS7, §5, D7).**
 The last of P9.5, closing the phase's observability. **New module

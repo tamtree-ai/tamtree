@@ -20,10 +20,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 RESOURCE_API_VERSION: Final = "tamtree.dev/v1"
 
-# §17.10 kinds. Widget ships with P8; Trigger/ModelProfile land with Git sync
-# (P9.6) — templates carry triggers inside flow definitions and model profiles
-# as capability slots, so neither needs an envelope kind yet.
-ResourceKind = Literal["Flow", "Agent", "Skill", "Persona", "Policy", "KnowledgeBase"]
+# §17.10 kinds. Widget ships with P8; Trigger stays embedded in flow definitions.
+# `ModelProfile` lands with Git sync (P9.6): a whole-workspace sync carries model
+# profiles as config (provider/model/params + a `secretRef` credential name),
+# where templates instead abstract them into capability slots. Append-only per
+# §20.3 — older packages that never emit a ModelProfile parse unchanged.
+ResourceKind = Literal[
+    "Flow", "Agent", "Skill", "Persona", "Policy", "KnowledgeBase", "ModelProfile"
+]
 
 
 class ResourceMeta(BaseModel):

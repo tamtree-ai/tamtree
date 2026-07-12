@@ -154,6 +154,7 @@ def test_step_and_run_spans_share_one_trace_with_gen_ai_attrs(
         assert span.parent is not None and span.parent.span_id == root
 
     step = next(s for s in spans if s.name == "tamtree.llm_chat")
+    assert step.attributes is not None
     assert step.attributes["gen_ai.system"] == "openai"
     assert step.attributes["gen_ai.request.model"] == "gpt-test"
     assert step.attributes["gen_ai.usage.input_tokens"] == 100
@@ -161,5 +162,6 @@ def test_step_and_run_spans_share_one_trace_with_gen_ai_attrs(
     assert step.attributes["tamtree.cost_usd"] == pytest.approx(0.5)
 
     run = next(s for s in spans if s.name == "run")
+    assert run.attributes is not None
     assert run.attributes["tamtree.flow_id"] == "flow-1"
     assert run.attributes["tamtree.status"] == "succeeded"

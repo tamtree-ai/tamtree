@@ -59,6 +59,7 @@ from tamtree_server.privacy_api import privacy_router
 from tamtree_server.routing_rules_api import routing_rules_router
 from tamtree_server.settings import Settings
 from tamtree_server.studio import studio_flows_router
+from tamtree_server.sync_api import sync_router
 from tamtree_server.telemetry import configure_telemetry
 from tamtree_server.templates_api import templates_router
 from tamtree_server.v1 import ApiError, V1Deps
@@ -222,6 +223,7 @@ def create_app(
         return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
     app.include_router(v1_router)
+    app.include_router(sync_router)  # git sync export/import (P9.6, admin scope)
     app.include_router(auth_router)
     app.include_router(feedback_v1_router)  # run feedback + eval-case auto-seed (P7.6)
     app.include_router(webhook_router)  # public trigger ingress (P3.2)

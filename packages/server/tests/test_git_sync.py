@@ -1,0 +1,304 @@
+"""P9.6 Git sync acceptance (§13/WS7/§17.10):
+
+- **round-trip identity** — import a WS7-layout snapshot, export it, import the
+  export into a *second* workspace, re-export: the two exports are byte-identical
+  (name-based serialization is a fixed point; refs survive re-resolution);
+- imported resources are **drafts** (flows carry no active version — triggers
+  stay inert) and skills go through the WS3 quarantine scan;
+- the secret scan blocks secret material at import;
+- the `/v1/sync` endpoints require the key's `admin` scope, round-trip over
+  HTTP, and are name-based (no credential/model mapping step).
+"""
+
+import base64
+import uuid
+from pathlib import Path
+from typing import Any, cast
+
+import httpx
+import pytest
+import yaml
+from fastapi import FastAPI
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from tamtree_engine.stores import InMemoryObjectStore
+from tamtree_sdk import PluginRegistry
+from tamtree_server.app import create_app
+from tamtree_server.auth import AuthDeps
+from tamtree_server.git_sync import export_workspace, import_workspace
+from tamtree_server.template_io import TemplateError
+from tamtree_server.v1 import V1Deps
+from temporalio.client import Client as TemporalClient
+
+CSRF = {"X-Tamtree-Client": "studio"}
+
+_EXAMPLES = Path(__file__).resolve().parents[3] / "examples"
+
+
+class FakeSystemClient:
+    async def start_workflow(self, *_: Any, **__: Any) -> Any:
+        return object()
+
+
+@pytest.fixture
+def registry() -> PluginRegistry:
+    reg = PluginRegistry()
+    reg.discover()
+    return reg
+
+
+@pytest.fixture
+def ws_app(app_engine: AsyncEngine, registry: PluginRegistry) -> FastAPI:
+    from tamtree_server.pgvector_adapter import configure as configure_pgvector
+
+    configure_pgvector(engine=app_engine)
+    return create_app(
+        V1Deps(
+            db=app_engine,
+            registry=registry,
+            workspace_id=str(uuid.uuid4()),
+            object_store=InMemoryObjectStore(),
+            temporal_system=cast(TemporalClient, FakeSystemClient()),
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="p96-test-secret-0123456789abcdef"),
+    )
+
+
+async def _register(ws_app: FastAPI, admin_engine: AsyncEngine, tag: str) -> tuple[str, str]:
+    """Register a fresh user; return (its workspace id, its admin api key)."""
+    transport = httpx.ASGITransport(app=ws_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.post(
+            "/api/auth/register",
+            json={
+                "name": f"Sync {tag}",
+                "email": f"sync-{tag}-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert resp.status_code == 201, resp.text
+        async with admin_engine.begin() as conn:
+            row = (
+                await conn.execute(text("SELECT id FROM workspaces ORDER BY created_at DESC"))
+            ).first()
+            assert row is not None
+            ws = str(row.id)
+        minted = await client.post(
+            "/api/keys", json={"name": f"sync-{tag}", "scopes": ["admin"]}, headers=CSRF
+        )
+        assert minted.status_code == 201, minted.text
+        return ws, minted.json()["key"]
+
+
+def _tx(engine: AsyncEngine, ws: str) -> Any:
+    return _WsTx(engine, ws)
+
+
+class _WsTx:
+    def __init__(self, engine: AsyncEngine, ws: str) -> None:
+        self._engine, self._ws = engine, ws
+
+    async def __aenter__(self) -> AsyncConnection:
+        self._ctx = self._engine.begin()
+        conn = await self._ctx.__aenter__()
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": self._ws}
+        )
+        return conn
+
+    async def __aexit__(self, *exc: Any) -> None:
+        await self._ctx.__aexit__(*exc)
+
+
+def _env(kind: str, name: str, spec: dict[str, Any], display: str | None = None) -> bytes:
+    meta: dict[str, Any] = {"name": name}
+    if display:
+        meta["display_name"] = display
+    return yaml.safe_dump(
+        {"apiVersion": "tamtree.dev/v1", "kind": kind, "metadata": meta, "spec": spec},
+        sort_keys=False,
+    ).encode("utf-8")
+
+
+def _sample_snapshot() -> dict[str, bytes]:
+    """A representative WS7 snapshot exercising every kind + agent cross-refs."""
+    flow_spec = yaml.safe_load(Path(_EXAMPLES / "filter-noop.flow.json").read_text())
+    skill_md = (
+        "---\nname: greet\ndescription: Greeting helper\n---\nSay hello warmly and briefly.\n"
+    )
+    return {
+        "personas/friendly.yaml": _env("Persona", "friendly", {"content_md": "Be warm."}),
+        "policies/no-slang.yaml": _env(
+            "Policy", "no-slang", {"content_md": "Avoid slang.", "enforcement": "advisory"}
+        ),
+        "skills/greet.md": skill_md.encode("utf-8"),
+        "knowledge/handbook.yaml": _env(
+            "KnowledgeBase",
+            "handbook",
+            {"description": "Company handbook", "chunk_target_tokens": 800},
+        ),
+        "models/main-gpt.yaml": _env(
+            "ModelProfile",
+            "main-gpt",
+            {
+                "provider": "openai",
+                "model": "gpt-4o",
+                "params": {},
+                "is_default": False,
+                "credential": None,
+            },
+        ),
+        "agents/helper.yaml": _env(
+            "Agent",
+            "helper",
+            {
+                "instructions": "Help the user.",
+                "memory_mode": "long_term",
+                "model_tier": None,
+                "allow_general_subagents": False,
+                "model_profile": "main-gpt",
+                "persona": "friendly",
+                "skills": ["greet"],
+                "knowledge_bases": ["handbook"],
+                "policies": ["no-slang"],
+                "tools": [],
+            },
+        ),
+        "flows/filter-noop.yaml": _env("Flow", "filter-noop", flow_spec),
+    }
+
+
+async def test_round_trip_is_resource_identical(
+    ws_app: FastAPI, app_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    ws_a, _ = await _register(ws_app, admin_engine, "a")
+    ws_b, _ = await _register(ws_app, admin_engine, "b")
+
+    async with _tx(app_engine, ws_a) as conn:
+        report = await import_workspace(conn, ws_a, registry, _sample_snapshot())
+    # every kind created, nothing updated on a fresh workspace
+    assert set(report.created) == {
+        "Persona",
+        "Policy",
+        "Skill",
+        "KnowledgeBase",
+        "ModelProfile",
+        "Agent",
+        "Flow",
+    }
+    assert not report.updated
+
+    async with _tx(app_engine, ws_a) as conn:
+        export_a = await export_workspace(conn, registry)
+        # imported flow is a draft: no active version registered
+        active = (
+            await conn.execute(
+                text("SELECT active_version_id FROM flows WHERE name = 'filter-noop'")
+            )
+        ).scalar_one()
+    assert active is None
+    # the agent's refs came back as names, not ids (name-based sync)
+    agent_spec = yaml.safe_load(export_a["agents/helper.yaml"])["spec"]
+    assert agent_spec["persona"] == "friendly"
+    assert agent_spec["skills"] == ["greet"]
+    assert agent_spec["policies"] == ["no-slang"]
+    assert agent_spec["model_profile"] == "main-gpt"
+
+    # import A's export into B, re-export → byte-identical (fixed point)
+    async with _tx(app_engine, ws_b) as conn:
+        await import_workspace(conn, ws_b, registry, export_a)
+    async with _tx(app_engine, ws_b) as conn:
+        export_b = await export_workspace(conn, registry)
+    assert export_a == export_b
+
+
+async def test_reimport_updates_by_name_as_new_draft_version(
+    ws_app: FastAPI, app_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    ws, _ = await _register(ws_app, admin_engine, "u")
+    async with _tx(app_engine, ws) as conn:
+        await import_workspace(conn, ws, registry, _sample_snapshot())
+    async with _tx(app_engine, ws) as conn:
+        report = await import_workspace(conn, ws, registry, _sample_snapshot())
+    # second import upserts existing names — no duplicates created
+    assert not report.created
+    assert set(report.updated) == {
+        "Persona",
+        "Policy",
+        "Skill",
+        "KnowledgeBase",
+        "ModelProfile",
+        "Agent",
+        "Flow",
+    }
+    async with _tx(app_engine, ws) as conn:
+        agents = (await conn.execute(text("SELECT count(*) FROM agents"))).scalar_one()
+        versions = (await conn.execute(text("SELECT count(*) FROM agent_versions"))).scalar_one()
+    assert agents == 1
+    assert versions == 2  # the re-import added a new version
+
+
+async def test_import_rejects_secret_material(
+    ws_app: FastAPI, app_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    ws, _ = await _register(ws_app, admin_engine, "s")
+    snapshot = _sample_snapshot()
+    snapshot["skills/leaky.md"] = (
+        b"---\nname: leaky\ndescription: bad\n---\n"
+        b"aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\n"
+    )
+    with pytest.raises(TemplateError) as excinfo:
+        async with _tx(app_engine, ws) as conn:
+            await import_workspace(conn, ws, registry, snapshot)
+    assert excinfo.value.code == "secret_material_found"
+
+
+async def test_v1_sync_endpoints_require_admin_and_round_trip(
+    ws_app: FastAPI, app_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    ws_a, key_a = await _register(ws_app, admin_engine, "api-a")
+    async with _tx(app_engine, ws_a) as conn:
+        await import_workspace(conn, ws_a, registry, _sample_snapshot())
+
+    transport = httpx.ASGITransport(app=ws_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        # register on this client so it holds a session cookie to mint keys with
+        reg = await client.post(
+            "/api/auth/register",
+            json={
+                "name": "Sync reader",
+                "email": f"sync-reader-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert reg.status_code == 201, reg.text
+
+        # pin the /v1 workspace to A's, then export over A's admin key
+        ws_app.state.v1.workspace_id = ws_a
+        export = await client.get("/v1/sync/export", headers={"Authorization": f"Bearer {key_a}"})
+        assert export.status_code == 200, export.text
+        assert export.headers["content-type"] == "application/zip"
+
+        # a non-admin key is refused (scope enforcement)
+        minted = await client.post(
+            "/api/keys", json={"name": "reader", "scopes": ["read:runs"]}, headers=CSRF
+        )
+        assert minted.status_code == 201, minted.text
+        forbidden = await client.get(
+            "/v1/sync/export", headers={"Authorization": f"Bearer {minted.json()['key']}"}
+        )
+        assert forbidden.status_code == 403
+
+        # import the exported archive into a fresh workspace B over its key
+        ws_b, key_b = await _register(ws_app, admin_engine, "api-b")
+        ws_app.state.v1.workspace_id = ws_b
+        body = {"data_base64": base64.b64encode(export.content).decode("ascii")}
+        imported = await client.post(
+            "/v1/sync/import", json=body, headers={"Authorization": f"Bearer {key_b}"}
+        )
+        assert imported.status_code == 200, imported.text
+        report = imported.json()
+        assert "filter-noop" in report["created"]["Flow"]
+        assert not report["updated"]

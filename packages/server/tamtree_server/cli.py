@@ -7,6 +7,9 @@ Orchestrator/batch service roles land with their features (§18.2).
 """
 
 import argparse
+import base64
+import io
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -384,6 +387,118 @@ def _template(args: "argparse.Namespace") -> int:
         return 1
 
 
+_SYNC_DIRS = ("flows", "agents", "skills", "policies", "models", "personas", "knowledge")
+
+
+def _sync_config_path() -> "Path":
+    from pathlib import Path
+
+    root = os.environ.get("TAMTREE_CONFIG_DIR")
+    return (Path(root) if root else Path.home() / ".tamtree") / "config.json"
+
+
+def _sync(args: "argparse.Namespace") -> int:
+    """P9.6 `tamtree login|pull|push` — Git sync over HTTP against a running
+    instance with a scoped API key (the dev→staging→prod promotion path). The
+    endpoints (`/v1/sync/export|import`) require the key's `admin` scope."""
+    import json
+    import sys
+    import zipfile
+    from pathlib import Path
+
+    import httpx
+
+    config_path = _sync_config_path()
+
+    def _load_config() -> dict[str, str]:
+        if not config_path.exists():
+            raise SystemExit("not logged in — run `tamtree login <url>` first")
+        loaded: dict[str, str] = json.loads(config_path.read_text())
+        return loaded
+
+    if args.sync_command == "login":
+        key = args.key or os.environ.get("TAMTREE_API_KEY") or input("API key (ttk_...): ").strip()
+        if not key:
+            raise SystemExit("an API key is required")
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        config_path.write_text(
+            json.dumps({"base_url": args.url.rstrip("/"), "api_key": key}, indent=2)
+        )
+        config_path.chmod(0o600)  # the file holds a secret
+        print(f"logged in to {args.url} — config saved to {config_path}")
+        return 0
+
+    config = _load_config()
+    base_url, api_key = config["base_url"], config["api_key"]
+    headers = {"Authorization": f"Bearer {api_key}"}
+
+    def _report_http_error(error: httpx.HTTPStatusError) -> int:
+        try:
+            body = error.response.json()
+            code = body.get("code", "error")
+            message = body.get("message", error.response.text)
+            print(f"error ({code}): {message}", file=sys.stderr)
+            if body.get("detail"):
+                print(f"  {body['detail']}", file=sys.stderr)
+        except ValueError:
+            print(f"error: HTTP {error.response.status_code}", file=sys.stderr)
+        return 1
+
+    try:
+        with httpx.Client(base_url=base_url, headers=headers, timeout=60.0) as client:
+            if args.sync_command == "pull":
+                target = Path(args.dir)
+                response = client.get("/v1/sync/export")
+                response.raise_for_status()
+                target.mkdir(parents=True, exist_ok=True)
+                count = 0
+                with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+                    for name in archive.namelist():
+                        # the server already rejects unsafe paths on export;
+                        # normalize defensively before writing to disk
+                        safe = os.path.normpath(name)
+                        if safe.startswith(("..", "/")) or os.path.isabs(safe):
+                            raise SystemExit(f"refusing unsafe path in archive: {name!r}")
+                        out = target / safe
+                        out.parent.mkdir(parents=True, exist_ok=True)
+                        out.write_bytes(archive.read(name))
+                        count += 1
+                print(f"pulled {count} file(s) into {target}/")
+                return 0
+
+            # push
+            source = Path(args.dir)
+            snapshot: dict[str, bytes] = {}
+            for directory in _SYNC_DIRS:
+                base = source / directory
+                if not base.is_dir():
+                    continue
+                for path in sorted(base.rglob("*")):
+                    if path.is_file():
+                        snapshot[path.relative_to(source).as_posix()] = path.read_bytes()
+            if not snapshot:
+                raise SystemExit(f"no resource files found under {source}/ (expected {_SYNC_DIRS})")
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+                for name in sorted(snapshot):
+                    archive.writestr(name, snapshot[name])
+            body = {"data_base64": base64.b64encode(buffer.getvalue()).decode("ascii")}
+            response = client.post("/v1/sync/import", json=body)
+            response.raise_for_status()
+            report = response.json()
+            created = sum(len(names) for names in report.get("created", {}).values())
+            updated = sum(len(names) for names in report.get("updated", {}).values())
+            print(
+                f"pushed {len(snapshot)} file(s): {created} created, {updated} updated — as drafts"
+            )
+            return 0
+    except httpx.HTTPStatusError as error:
+        return _report_http_error(error)
+    except httpx.HTTPError as error:
+        print(f"error: could not reach {base_url}: {error}", file=sys.stderr)
+        return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="tamtree")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -450,6 +565,16 @@ def main(argv: list[str] | None = None) -> int:
         help="bind a model slot (repeatable)",
     )
 
+    login = subparsers.add_parser("login", help="store an instance URL + API key for Git sync")
+    login.add_argument("url", help="base URL of the Tamtree instance, e.g. https://tamtree.example")
+    login.add_argument("--key", default=None, help="API key (else $TAMTREE_API_KEY or prompt)")
+    pull = subparsers.add_parser("pull", help="fetch the workspace's config as YAML (P9.6)")
+    pull.add_argument("--dir", default="tamtree-workspace", help="target directory")
+    push = subparsers.add_parser(
+        "push", help="upsert local YAML into the workspace as drafts (P9.6)"
+    )
+    push.add_argument("--dir", default="tamtree-workspace", help="source directory")
+
     args = parser.parse_args(argv)
     if args.command == "api":
         _run_api(args.host, args.port, args.reload)
@@ -467,6 +592,9 @@ def main(argv: list[str] | None = None) -> int:
         return _rotate_keys(args.keys_command, getattr(args, "workspace", None))
     elif args.command == "template":
         return _template(args)
+    elif args.command in ("login", "pull", "push"):
+        args.sync_command = args.command
+        return _sync(args)
     return 0
 
 

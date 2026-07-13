@@ -74,6 +74,11 @@ def _to_result(response: Any) -> ChatResult:
 
 
 def _to_chunk(chunk: Any) -> ChatGenerationChunk | None:
+    """Content/tool delta for one streamed frame. Usage is deliberately NOT
+    attached here — LL1: the streaming loop tracks the last-seen usage and emits
+    it once (a provider may put usage on content chunks *and* the final
+    empty-`choices` frame; LangChain sums chunk usage, so attaching it per-chunk
+    would double-count). Empty-`choices` frames carry only usage → None here."""
     if not chunk.choices:
         return None
     delta = chunk.choices[0].delta
@@ -86,12 +91,14 @@ def _to_chunk(chunk: Any) -> ChatGenerationChunk | None:
         )
         for call in (getattr(delta, "tool_calls", None) or [])
     ]
-    message = AIMessageChunk(
-        content=delta.content or "",
-        tool_call_chunks=chunks,
-        usage_metadata=_usage_metadata(getattr(chunk, "usage", None)),
-    )
+    message = AIMessageChunk(content=delta.content or "", tool_call_chunks=chunks)
     return ChatGenerationChunk(message=message)
+
+
+def _usage_chunk(usage: UsageMetadata) -> ChatGenerationChunk:
+    """The single content-less frame that carries a streamed call's token usage
+    (LL1) — emitted once, after the stream, with the last-seen usage."""
+    return ChatGenerationChunk(message=AIMessageChunk(content="", usage_metadata=usage))
 
 
 class TamtreeChatModel(BaseChatModel):
@@ -166,11 +173,20 @@ class TamtreeChatModel(BaseChatModel):
         run_manager: CallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> Iterator[ChatGenerationChunk]:
+        # LL1: ask OpenAI-style providers for a final usage frame; LiteLLM
+        # normalizes/strips it per provider.
+        kwargs.setdefault("stream_options", {"include_usage": True})
         response = self.router.completion(**self._request(messages, stop, stream=True, **kwargs))
+        last_usage: UsageMetadata | None = None
         for raw in response:
+            usage = _usage_metadata(getattr(raw, "usage", None))
+            if usage is not None:
+                last_usage = usage  # last-wins: at most one usage frame counted
             chunk = _to_chunk(raw)
             if chunk is not None:
                 yield chunk
+        if last_usage is not None:
+            yield _usage_chunk(last_usage)
 
     async def _astream(
         self,
@@ -179,10 +195,15 @@ class TamtreeChatModel(BaseChatModel):
         run_manager: AsyncCallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[ChatGenerationChunk]:
+        kwargs.setdefault("stream_options", {"include_usage": True})
         response = await self.router.acompletion(
             **self._request(messages, stop, stream=True, **kwargs)
         )
+        last_usage: UsageMetadata | None = None
         async for raw in response:
+            usage = _usage_metadata(getattr(raw, "usage", None))
+            if usage is not None:
+                last_usage = usage
             chunk = _to_chunk(raw)
             if chunk is not None:
                 content = chunk.message.content
@@ -191,6 +212,8 @@ class TamtreeChatModel(BaseChatModel):
 
                     await emit_token_delta(content)
                 yield chunk
+        if last_usage is not None:
+            yield _usage_chunk(last_usage)
 
 
 def get_chat_model(profile: ModelProfile, router: Router | None = None) -> TamtreeChatModel:

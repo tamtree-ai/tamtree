@@ -252,11 +252,18 @@ class LlmChatNode:
             emitted = False
             try:
                 response = await routers.get(profile).acompletion(
-                    model=profile.name, messages=messages, stream=True
+                    model=profile.name,
+                    messages=messages,
+                    stream=True,
+                    # LL1: request the final usage frame for OpenAI-style
+                    # providers (LiteLLM strips it where unsupported).
+                    stream_options={"include_usage": True},
                 )
                 async for chunk in response:
                     usage = getattr(chunk, "usage", None)
                     if usage is not None:
+                        # last-wins: the final usage frame is authoritative, so
+                        # a provider that repeats usage never double-counts.
                         tokens_in = int(getattr(usage, "prompt_tokens", 0) or 0)
                         tokens_out = int(getattr(usage, "completion_tokens", 0) or 0)
                     if not chunk.choices:

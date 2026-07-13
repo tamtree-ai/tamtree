@@ -242,6 +242,35 @@ async def test_valid_json_wrong_schema_counts_as_invalid(scripted: Any) -> None:
     assert router.calls == 2
 
 
+# -- LL1: streamed token-usage capture (LLM Chat node) -----------------------
+
+
+async def test_llm_chat_captures_usage_from_final_empty_choices_frame(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The LLM-Chat node requests the final usage frame (`include_usage`) and
+    records the tokens it carries — the OpenAI-style streamed-spend path."""
+
+    class _UsageTailRouter:
+        async def acompletion(self, **kwargs: Any) -> Any:
+            assert kwargs.get("stream_options") == {"include_usage": True}
+
+            async def gen() -> Any:
+                yield SimpleNamespace(
+                    choices=[SimpleNamespace(delta=SimpleNamespace(content="hi"))], usage=None
+                )
+                yield SimpleNamespace(
+                    choices=[], usage=SimpleNamespace(prompt_tokens=9, completion_tokens=4)
+                )
+
+            return gen()
+
+    monkeypatch.setattr(ai_nodes, "build_router", lambda profiles: _UsageTailRouter())
+    outputs = await LlmChatNode().execute(_ctx({"prompt": "ping"}))
+    assert outputs["main"][0].json_["text"] == "hi"
+    assert outputs["main"][0].json_["usage"] == {"tokens_in": 9, "tokens_out": 4}
+
+
 # -- P6.6 routing & cascades -------------------------------------------------
 
 

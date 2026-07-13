@@ -65,6 +65,106 @@ async def test_async_stream_reassembles_the_response() -> None:
     assert "".join(str(part.content) for part in parts) == FAKE_RESPONSE
 
 
+# -- LL1: streamed token-usage capture ---------------------------------------
+
+
+def _delta(content: str, usage: Any = None) -> Any:
+    return SimpleNamespace(
+        choices=[SimpleNamespace(delta=SimpleNamespace(content=content, tool_calls=None))],
+        usage=usage,
+    )
+
+
+def _usage_frame(prompt: int, completion: int) -> Any:
+    # An OpenAI-style final frame: empty choices, usage only.
+    return SimpleNamespace(
+        choices=[],
+        usage=SimpleNamespace(
+            prompt_tokens=prompt, completion_tokens=completion, total_tokens=prompt + completion
+        ),
+    )
+
+
+def test_stream_requests_include_usage(monkeypatch: pytest.MonkeyPatch) -> None:
+    model = get_chat_model(_fake_profile())
+    captured: dict[str, Any] = {}
+
+    def fake_completion(**kwargs: Any) -> Any:
+        captured.update(kwargs)
+        return iter([])
+
+    monkeypatch.setattr(model.router, "completion", fake_completion)
+    list(model._stream([HumanMessage("ping")]))
+    assert captured["stream"] is True
+    assert captured["stream_options"] == {"include_usage": True}
+
+
+def test_stream_surfaces_final_empty_choices_usage(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The bug LL1 fixes: the trailing empty-`choices` usage frame was dropped,
+    # so OpenAI-style streamed spend was invisible. Now it surfaces once, on a
+    # content-less chunk, and content chunks carry no usage.
+    model = get_chat_model(_fake_profile())
+    frames = [_delta("hi"), _delta(" there"), _usage_frame(5, 3)]
+    monkeypatch.setattr(model.router, "completion", lambda **kw: iter(frames))
+
+    chunks = list(model._stream([HumanMessage("ping")]))
+    with_usage = [
+        getattr(c.message, "usage_metadata", None)
+        for c in chunks
+        if getattr(c.message, "usage_metadata", None)
+    ]
+    assert with_usage == [{"input_tokens": 5, "output_tokens": 3, "total_tokens": 8}]
+    assert "".join(str(c.message.content) for c in chunks) == "hi there"
+
+
+def test_stream_usage_is_last_wins_no_double_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A provider that repeats usage on a content frame AND the final frame is
+    # counted once (last-wins), never summed — the Anthropic no-double-count
+    # guarantee.
+    model = get_chat_model(_fake_profile())
+    dup = SimpleNamespace(prompt_tokens=5, completion_tokens=3, total_tokens=8)
+    frames = [_delta("hi", usage=dup), _usage_frame(5, 3)]
+    monkeypatch.setattr(model.router, "completion", lambda **kw: iter(frames))
+
+    chunks = list(model._stream([HumanMessage("ping")]))
+    with_usage = [
+        getattr(c.message, "usage_metadata", None)
+        for c in chunks
+        if getattr(c.message, "usage_metadata", None)
+    ]
+    assert with_usage == [{"input_tokens": 5, "output_tokens": 3, "total_tokens": 8}]
+    # Aggregating the whole stream (as LangChain does) yields the usage once.
+    agg = chunks[0].message
+    for c in chunks[1:]:
+        agg = agg + c.message
+    assert getattr(agg, "usage_metadata", None) == {
+        "input_tokens": 5,
+        "output_tokens": 3,
+        "total_tokens": 8,
+    }
+
+
+async def test_astream_surfaces_final_usage_frame(monkeypatch: pytest.MonkeyPatch) -> None:
+    model = get_chat_model(_fake_profile())
+
+    async def agen() -> Any:
+        for frame in [_delta("hi"), _usage_frame(7, 2)]:
+            yield frame
+
+    async def fake_acompletion(**kwargs: Any) -> Any:
+        assert kwargs["stream_options"] == {"include_usage": True}
+        return agen()
+
+    monkeypatch.setattr(model.router, "acompletion", fake_acompletion)
+    chunks = [c async for c in model._astream([HumanMessage("ping")])]
+    with_usage = [
+        getattr(c.message, "usage_metadata", None)
+        for c in chunks
+        if getattr(c.message, "usage_metadata", None)
+    ]
+    assert with_usage == [{"input_tokens": 7, "output_tokens": 2, "total_tokens": 9}]
+
+
 def test_shared_router_is_reused() -> None:
     """Workers build one Router from the DB and hand it to every profile."""
     profile = _fake_profile()

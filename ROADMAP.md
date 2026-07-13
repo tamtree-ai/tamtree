@@ -300,7 +300,7 @@
     record non-zero tokens; kill-switch/quota tests green; no double-count on Anthropic; new
     empty-choices usage-chunk test in `test_providers.py` + mirror in `test_nodes.py`; Tier-2 smoke
     asserts `usage.tokens_out > 0`
-- [ ] P10.11 **CW6** — browser-verified crew HiL approval (closes the P4.11 safety-UX deviation) → §6.8
+- [x] P10.11 **CW6** — browser-verified crew HiL approval (closes the P4.11 safety-UX deviation) → §6.8 *(2026-07-13 — the standing P4.11 deviation is closed: crew HiL approve/reject/edit now verified in a real browser against the dev stack. **`ScriptedToolModel`** (`providers.py`, dev-only): a `fake`-provider profile carrying `params.scripted_tool` emits one side-effecting tool call then a final answer — the piece LiteLLM `mock_response` (fixed string) never could; `get_chat_model` routes to it (never in prod — only `seed --dev`, which refuses under `TAMTREE_ENV=prod`, writes such a profile). Step is a pure function of the ToolMessage count (replay-safe); the final answer echoes the effective (possibly edited) tool message, or a refusal when the gate rejected. **`dev.action`** (`dev_tools.py`): a harmless no-network echo side-effecting tool, registered in `build_tool_runtime` only when `TAMTREE_ENV != prod`. **Untrusted-channel preview**: new `conversations.preview_untrusted` (migration 0039; engine role already holds table INSERT, no synthetic end-user / no new grant) — `create_conversation` sets it from `ConversationCreate.simulate_untrusted`, and the message-start path ORs it into `untrusted_channel` (SEC-F3 unchanged: making a run untrusted only *adds* the §6.8 gate). The editor "Test your crew" panel gained an **"As customer"** toggle (creates the thread on that channel; conversation now created lazily on first message so the toggle is honoured). **Dev seed**: a "Refund Assistant (crew, HiL demo)" crew — scripted profile + `dev.action` tool + reusable agent + crew flow, idempotent, outside the examples corpus so it never ships in the prod gallery. **Browser-verified** (`e2e/crew-hil.spec.ts`, 3/3 green on the dev stack): park → **approve** (tool runs, crew completes), **reject** (tool skipped, crew refuses), **edit-args** (tool runs with the substituted args, echoed in the final answer). +6 backend tests (5 `test_providers.py`, 1 `test_conversations.py` untrusted-channel) +1 FE vitest. Gates: ruff / format / mypy **358** / lint-imports 5-0 / **1207 pytest, 11 skipped** (8 helm-render skips, no helm binary); FE typecheck / eslint / **230 vitest** / build; `/v1` OpenAPI snapshot regen (additive `simulate_untrusted`).)*
   - Build: dev-only `ScriptedToolModel` in `providers.py` (gated like FakeModel) replaying
     tool-call→`final_answer`; dev-seed a crew with a side-effecting tool on an untrusted channel so a
     run parks on `awaiting_human: approval`; extend `e2e/skills-and-crew.spec.ts` (or a new spec):
@@ -2204,7 +2204,11 @@ tool calls, so no run parks on `awaiting_human` outside the test-only scripted
 follow-up. Gates green: **617 pytest / 116+2 vitest**. **P4 is now fully
 closed (P4.1–P4.11).** Next: P6 planning, but first — **integrate `main` (this
 P4 work) with `p5/connectors` (P5)**, which diverged from the same
-P4.10-split baseline.
+P4.10-split baseline. **[RESOLVED 2026-07-13 by P10.11/CW6 — the crew-HiL
+interrupt IS now browser-verified: a dev-only `ScriptedToolModel` emits the
+tool call, a seeded `dev.action` side-effecting tool + the editor "As customer"
+untrusted-channel preview make a dev run park on `awaiting_human: approval`, and
+`e2e/crew-hil.spec.ts` drives approve/reject/edit → resume in a real browser.]**
 
 **2026-07-07 (eleventh session) — P4.10 Batch A complete.** Budgets UI,
 402 integration tests, kill-switch audit event. Gates green (611 pytest /

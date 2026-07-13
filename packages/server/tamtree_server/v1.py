@@ -840,6 +840,13 @@ async def get_run_steps(run_id: str, deps: DepsDep) -> StepPage:
 
 class ConversationCreate(BaseModel):
     flow_id: str
+    # SEC-F3 preview: bind the thread to a synthetic end user so its runs count
+    # as untrusted-channel — the builder can exercise the §6.8 approval gate
+    # from the editor test chat exactly as a real customer channel would
+    # (P10.11/CW6). Off by default; real untrusted channels bind their own end
+    # user. Making a run untrusted only *adds* the approval gate, never removes
+    # one, so this is always safe to honour.
+    simulate_untrusted: bool = False
 
 
 class ConversationOut(BaseModel):
@@ -889,10 +896,15 @@ async def create_conversation(body: ConversationCreate, deps: DepsDep) -> Conver
         conversation_id = str(uuid7())
         await conn.execute(
             text(
-                "INSERT INTO conversations (id, workspace_id, flow_id)"
-                " VALUES (:id, :workspace_id, :flow_id)"
+                "INSERT INTO conversations (id, workspace_id, flow_id, preview_untrusted)"
+                " VALUES (:id, :workspace_id, :flow_id, :preview_untrusted)"
             ),
-            {"id": conversation_id, "workspace_id": deps.workspace_id, "flow_id": body.flow_id},
+            {
+                "id": conversation_id,
+                "workspace_id": deps.workspace_id,
+                "flow_id": body.flow_id,
+                "preview_untrusted": body.simulate_untrusted,
+            },
         )
         row = (
             await conn.execute(
@@ -968,7 +980,7 @@ async def post_conversation_message(
             await conn.execute(
                 text(
                     "SELECT c.id, c.flow_id, c.current_workflow_id, c.end_user_id,"
-                    " f.task_queue, v.version"
+                    " c.preview_untrusted, f.task_queue, v.version"
                     " FROM conversations c"
                     " JOIN flows f ON f.id = c.flow_id"
                     " LEFT JOIN flow_versions v ON v.id = f.active_version_id"
@@ -1046,9 +1058,10 @@ async def post_conversation_message(
                         flow_version=int(row.version),
                         workspace_id=deps.workspace_id,
                         conversation_id=conversation_id,
-                        # SEC-F3: an end-user identity marks the run
+                        # SEC-F3: an end-user identity (a real customer channel)
+                        # or the editor-preview marker makes the run
                         # untrusted-channel; API-key traffic is trusted.
-                        untrusted_channel=row.end_user_id is not None,
+                        untrusted_channel=row.end_user_id is not None or row.preview_untrusted,
                         # P6.4: carry the end user so the crew recalls their
                         # memory (block ⑤) and extraction runs at finalize.
                         end_user_id=(str(row.end_user_id) if row.end_user_id is not None else None),

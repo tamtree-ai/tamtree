@@ -81,6 +81,30 @@ describe('CrewChatPanel', () => {
     });
   });
 
+  it('creates an untrusted-channel thread when "As customer" is on', async () => {
+    const fetchMock = stubConversationApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+
+    render(<CrewChatPanel flowId="flow-1" />);
+    fireEvent.click(screen.getByLabelText('Test as customer'));
+    fireEvent.click(await screen.findByText('Send a test message'));
+
+    await waitFor(() => {
+      const bodies = fetchMock.mock.calls
+        .filter(
+          ([url, init]) => String(url).endsWith('/api/conversations') && init?.method === 'POST',
+        )
+        .map(([, init]) => JSON.parse(String((init as RequestInit).body)) as Record<string, unknown>);
+      // Toggling on creates the thread as an untrusted channel.
+      expect(bodies).toContainEqual({ flow_id: 'flow-1', simulate_untrusted: true });
+    });
+    // Let the run stream open within the stubbed window (avoids a post-teardown
+    // EventSource access when the message response resolves).
+    await waitFor(() =>
+      expect(FakeEventSource.instances.some((s) => s.url.includes('run-1'))).toBe(true),
+    );
+  });
+
   it('enables reply input only on awaiting_human', async () => {
     stubConversationApi();
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);

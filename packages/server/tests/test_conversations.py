@@ -154,11 +154,16 @@ async def _client(app: FastAPI) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
 
 
-async def _create_crew_conversation(api: httpx.AsyncClient) -> str:
+async def _create_crew_conversation(
+    api: httpx.AsyncClient, *, simulate_untrusted: bool = False
+) -> str:
     flow = await api.post("/v1/flows", json={"name": "crew", "definition": CREW_DEFINITION})
     assert flow.status_code == 201, flow.text
     assert flow.json()["task_queue"] == TQ_CREW  # §6.11 crew default routing
-    conversation = await api.post("/v1/conversations", json={"flow_id": flow.json()["id"]})
+    conversation = await api.post(
+        "/v1/conversations",
+        json={"flow_id": flow.json()["id"], "simulate_untrusted": simulate_untrusted},
+    )
     assert conversation.status_code == 201, conversation.text
     body: dict[str, Any] = conversation.json()
     assert body["current_workflow_id"] is None
@@ -385,3 +390,43 @@ async def test_decision_message_reaches_the_parked_workflow(
         assert decision.json()["run_id"] == run_id  # signaled, not restarted
         await temporal_env.client.get_workflow_handle(f"conv-{conversation_id}-{run_id}").result()
         assert runner.calls[1]["resume_value"] == {"decision": "approve"}
+
+
+async def test_simulate_untrusted_conversation_runs_on_the_untrusted_channel(
+    temporal_env: WorkflowEnvironment,
+    registry: PluginRegistry,
+    engine_role_engine: AsyncEngine,
+    workspace_id: str,
+) -> None:
+    """P10.11/CW6: `simulate_untrusted` binds the thread to a synthetic end
+    user so its run counts as untrusted-channel (SEC-F3) — the mechanism that
+    lets the editor test chat exercise the §6.8 approval gate. A default
+    conversation stays trusted."""
+    runner = ParkThenAnswerRunner()
+    app, worker_ctx = _stack(temporal_env, registry, engine_role_engine, workspace_id, runner)
+    async with (
+        await _client(app) as api,
+        create_worker(temporal_env.client, worker_ctx, TQ_CREW),
+    ):
+        conversation_id = await _create_crew_conversation(api, simulate_untrusted=True)
+        first = await api.post(
+            f"/v1/conversations/{conversation_id}/message", json={"content": "refund it"}
+        )
+        assert first.status_code == 202
+        for _ in range(200):
+            if runner.calls:
+                break
+            await asyncio.sleep(0.05)
+        assert runner.calls, "the parked segment never ran"
+        assert runner.calls[0]["run"]["untrusted_channel"] is True
+        async with engine_role_engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            preview_untrusted = (
+                await conn.execute(
+                    text("SELECT preview_untrusted FROM conversations WHERE id = :id"),
+                    {"id": conversation_id},
+                )
+            ).scalar_one()
+        assert preview_untrusted is True

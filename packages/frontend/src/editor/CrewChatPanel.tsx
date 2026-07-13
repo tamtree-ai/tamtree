@@ -37,25 +37,23 @@ export function CrewChatPanel({ flowId }: CrewChatPanelProps) {
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const bootstrapped = useRef(false);
+  const [asCustomer, setAsCustomer] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const activeRunIdRef = useRef<string | null>(null);
   activeRunIdRef.current = activeRunId;
+  const asCustomerRef = useRef(false);
+  asCustomerRef.current = asCustomer;
 
+  // Created lazily on the first message so the channel toggle below is honoured
+  // (a thread's trusted/untrusted channel is fixed at creation).
   const ensureConversation = useCallback(async () => {
     if (conversationId) return conversationId;
-    const conversation = await createConversation(flowId);
+    // §6.8 preview: an untrusted-channel thread routes side-effecting tools
+    // through the approval gate, so the builder sees the customer's experience.
+    const conversation = await createConversation(flowId, asCustomerRef.current);
     setConversationId(conversation.id);
     return conversation.id;
   }, [conversationId, flowId]);
-
-  useEffect(() => {
-    if (bootstrapped.current) return;
-    bootstrapped.current = true;
-    void ensureConversation().catch((cause: unknown) => {
-      setError(runTriggerErrorMessage(cause));
-    });
-  }, [ensureConversation]);
 
   useRunStream(activeRunId, {
     onEvent: (data) => {
@@ -122,8 +120,13 @@ export function CrewChatPanel({ flowId }: CrewChatPanelProps) {
     setProgress(null);
     setActiveRunId(null);
     setError(null);
-    bootstrapped.current = false;
   }, []);
+
+  const toggleAsCustomer = useCallback(() => {
+    // A thread's channel is fixed at creation, so switching starts a fresh one.
+    setAsCustomer((value) => !value);
+    restart();
+  }, [restart]);
 
   const awaiting = progress?.awaitingHuman ?? null;
   const inputEnabled = progress?.chatStatus === 'awaiting_human';
@@ -133,7 +136,18 @@ export function CrewChatPanel({ flowId }: CrewChatPanelProps) {
     <aside className="flex min-h-0 flex-col border-l border-hairline bg-surface">
       <div className="flex items-center gap-2 border-b border-hairline px-3.5 py-2.5">
         <h2 className="text-[13.5px] font-semibold text-ink">Test your crew</h2>
-        <span className="ml-auto" />
+        <label
+          className="ml-auto flex items-center gap-1.5 text-[12px] text-ink-3"
+          title="Run as an untrusted customer channel — side-effecting tools ask for your approval (§6.8)"
+        >
+          <input
+            type="checkbox"
+            checked={asCustomer}
+            onChange={toggleAsCustomer}
+            aria-label="Test as customer"
+          />
+          As customer
+        </label>
         <Button variant="ghost" size="sm" title="Restart conversation" onClick={restart}>
           ↺
         </Button>

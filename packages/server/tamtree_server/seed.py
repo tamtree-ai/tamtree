@@ -27,6 +27,7 @@ from tamtree_sdk import FlowDefinition, PluginRegistry
 from tamtree_sdk.ids import uuid7
 
 from tamtree_server.auth import generate_api_key
+from tamtree_server.dev_tools import DEV_ACTION_ENTRYPOINT
 from tamtree_server.v1 import _validate_definition
 
 __all__ = ["DEV_EMAIL", "DEV_PASSWORD", "SeedSummary", "default_examples_dir", "seed_dev"]
@@ -40,6 +41,13 @@ DEV_WORKSPACE_NAME = "Tamtree Dev"
 FAKEMODEL_PROFILE = "FakeModel (dev)"
 OLLAMA_PROFILE = "Ollama (local)"
 DEV_API_KEY_NAME = "dev (seeded)"
+
+# P10.11/CW6: a browser-verifiable crew-HiL fixture. The lead runs on a scripted
+# fake profile that emits one side-effecting tool call then a final answer, so an
+# untrusted-channel run organically parks on a §6.8 approval gate.
+HIL_CREW_NAME = "Refund Assistant (crew, HiL demo)"
+HIL_SCRIPTED_PROFILE = "Scripted HiL (dev)"
+HIL_TOOL_NAME = "Send refund (demo)"
 
 # Plain-language gallery titles for the golden-file corpus (fallback: the
 # file stem, de-hyphenated).
@@ -182,6 +190,128 @@ async def _ensure_profile(
     return True
 
 
+async def _ensure_hil_demo_crew(
+    conn: AsyncConnection, workspace_id: str, registry: PluginRegistry
+) -> bool:
+    """Install the P10.11/CW6 crew-HiL fixture (idempotent by flow name).
+
+    Wires, in one transaction: a `dev.action` side-effecting tool, a scripted
+    `fake` model profile whose `scripted_tool` block drives a tool call →
+    final-answer sequence against that tool, a reusable lead agent bound to
+    both, and a crew flow referencing the agent. On an untrusted-channel run
+    (the editor's "As customer" preview, or a real widget channel) the lead's
+    scripted tool call lands on the §6.8 approval gate. Returns True when it
+    created the crew on this run."""
+    exists = (
+        await conn.execute(
+            text("SELECT 1 FROM flows WHERE workspace_id = :ws AND name = :name"),
+            {"ws": workspace_id, "name": HIL_CREW_NAME},
+        )
+    ).first()
+    if exists:
+        return False
+
+    tool_id = str(uuid7())
+    await conn.execute(
+        text(
+            "INSERT INTO tools (id, workspace_id, name, description, kind, side_effecting,"
+            " entrypoint, review_status)"
+            " VALUES (:id, :ws, :name, :desc, 'native', true, :entrypoint, 'approved')"
+        ),
+        {
+            "id": tool_id,
+            "ws": workspace_id,
+            "name": HIL_TOOL_NAME,
+            "desc": "Dev-only echo action used to demo the human-in-the-loop approval gate.",
+            "entrypoint": DEV_ACTION_ENTRYPOINT,
+        },
+    )
+
+    scripted = {
+        "tool_name": tool_id,  # the crew binds the tool by its id
+        "tool_input": {"message": "Refund order #4021 ($120) to the customer"},
+        "prelude": "I'll send that refund now.",
+        "final_text": "Done — the refund has been sent.",
+        "reject_text": "Understood — I won't send the refund without your approval.",
+    }
+    profile_id = str(uuid7())
+    await conn.execute(
+        text(
+            "INSERT INTO model_profiles (id, workspace_id, name, provider, model, params,"
+            " is_default)"
+            " VALUES (:id, :ws, :name, 'fake', 'fakemodel', CAST(:params AS jsonb), false)"
+        ),
+        {
+            "id": profile_id,
+            "ws": workspace_id,
+            "name": HIL_SCRIPTED_PROFILE,
+            "params": json.dumps({"scripted_tool": scripted}),
+        },
+    )
+
+    agent_id, version_id = str(uuid7()), str(uuid7())
+    await conn.execute(
+        text("INSERT INTO agents (id, workspace_id, name) VALUES (:id, :ws, :name)"),
+        {"id": agent_id, "ws": workspace_id, "name": f"{HIL_CREW_NAME} lead"},
+    )
+    await conn.execute(
+        text(
+            "INSERT INTO agent_versions (id, workspace_id, agent_id, version, instructions,"
+            " model_profile_id)"
+            " VALUES (:id, :ws, :aid, 1, :ins, :mp)"
+        ),
+        {
+            "id": version_id,
+            "ws": workspace_id,
+            "aid": agent_id,
+            "ins": "You are a support agent. Use your tool to take the requested action.",
+            "mp": profile_id,
+        },
+    )
+    await conn.execute(
+        text(
+            "INSERT INTO agent_tools (workspace_id, agent_version_id, tool_id, attach_order)"
+            " VALUES (:ws, :vid, :tid, 0)"
+        ),
+        {"ws": workspace_id, "vid": version_id, "tid": tool_id},
+    )
+    await conn.execute(
+        text("UPDATE agents SET active_version_id = :vid WHERE id = :id"),
+        {"vid": version_id, "id": agent_id},
+    )
+
+    definition = FlowDefinition.model_validate(
+        {
+            "api_version": "tamtree.dev/v1",
+            "flow_type": "crew",
+            "nodes": [
+                {
+                    "id": "lead",
+                    "type": "tamtree.agent",
+                    "position": [80.0, 160.0],
+                    "params": {"agent_id": agent_id, "members": []},
+                }
+            ],
+            "connections": [],
+            "nodes_in_order": ["lead"],
+        }
+    )
+    _validate_definition(definition, registry)
+    await conn.execute(
+        text(
+            "INSERT INTO flows (workspace_id, name, flow_type, task_queue, draft_definition)"
+            " VALUES (:ws, :name, 'crew', :task_queue, CAST(:definition AS jsonb))"
+        ),
+        {
+            "ws": workspace_id,
+            "name": HIL_CREW_NAME,
+            "task_queue": TQ_CREW,
+            "definition": json.dumps(definition.model_dump(mode="json", by_alias=True)),
+        },
+    )
+    return True
+
+
 async def seed_dev(
     engine: AsyncEngine,
     registry: PluginRegistry,
@@ -281,6 +411,15 @@ async def seed_dev(
                 },
             )
             flows_created += 1
+
+        # P10.11/CW6: the crew-HiL browser-verify fixture (its own profile +
+        # tool + agent, so it lives outside the examples corpus / prod gallery).
+        if await _ensure_hil_demo_crew(conn, workspace_id, registry):
+            flows_created += 1
+            profiles_created += 1
+        else:
+            flows_existing += 1
+            profiles_existing += 1
 
         # A ready-to-use /v1 key (SEC-A5). The plaintext is recoverable only
         # at creation, so idempotency here means: print it on the first run,

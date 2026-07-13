@@ -12,12 +12,20 @@ from typing import Any
 import pytest
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage
+from langchain_core.messages import (
+    AIMessage,
+    AIMessageChunk,
+    BaseMessage,
+    HumanMessage,
+    ToolMessage,
+)
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
+from litellm.router import Router
 from pydantic import ValidationError
 from tamtree_ai.models import FAKE_PROVIDER, FAKE_RESPONSE, ModelProfile, build_router
 from tamtree_ai.providers import (
     CascadingChatModel,
+    ScriptedToolModel,
     TamtreeChatModel,
     _to_chunk,
     _to_result,
@@ -33,6 +41,14 @@ def _fake_profile(name: str = "dev") -> ModelProfile:
         provider=FAKE_PROVIDER,
         model="fakemodel",
     )
+
+
+def _litellm_model(profile: ModelProfile, router: Router | None = None) -> TamtreeChatModel:
+    """`get_chat_model` for a plain (non-scripted) profile — narrowed back to
+    `TamtreeChatModel` so tests can reach `.router`/`.model`."""
+    model = get_chat_model(profile, router)
+    assert isinstance(model, TamtreeChatModel)
+    return model
 
 
 # -- round-trips through the Router (mock_response, no network) ---------------
@@ -86,7 +102,7 @@ def _usage_frame(prompt: int, completion: int) -> Any:
 
 
 def test_stream_requests_include_usage(monkeypatch: pytest.MonkeyPatch) -> None:
-    model = get_chat_model(_fake_profile())
+    model = _litellm_model(_fake_profile())
     captured: dict[str, Any] = {}
 
     def fake_completion(**kwargs: Any) -> Any:
@@ -103,7 +119,7 @@ def test_stream_surfaces_final_empty_choices_usage(monkeypatch: pytest.MonkeyPat
     # The bug LL1 fixes: the trailing empty-`choices` usage frame was dropped,
     # so OpenAI-style streamed spend was invisible. Now it surfaces once, on a
     # content-less chunk, and content chunks carry no usage.
-    model = get_chat_model(_fake_profile())
+    model = _litellm_model(_fake_profile())
     frames = [_delta("hi"), _delta(" there"), _usage_frame(5, 3)]
     monkeypatch.setattr(model.router, "completion", lambda **kw: iter(frames))
 
@@ -121,7 +137,7 @@ def test_stream_usage_is_last_wins_no_double_count(monkeypatch: pytest.MonkeyPat
     # A provider that repeats usage on a content frame AND the final frame is
     # counted once (last-wins), never summed — the Anthropic no-double-count
     # guarantee.
-    model = get_chat_model(_fake_profile())
+    model = _litellm_model(_fake_profile())
     dup = SimpleNamespace(prompt_tokens=5, completion_tokens=3, total_tokens=8)
     frames = [_delta("hi", usage=dup), _usage_frame(5, 3)]
     monkeypatch.setattr(model.router, "completion", lambda **kw: iter(frames))
@@ -145,7 +161,7 @@ def test_stream_usage_is_last_wins_no_double_count(monkeypatch: pytest.MonkeyPat
 
 
 async def test_astream_surfaces_final_usage_frame(monkeypatch: pytest.MonkeyPatch) -> None:
-    model = get_chat_model(_fake_profile())
+    model = _litellm_model(_fake_profile())
 
     async def agen() -> Any:
         for frame in [_delta("hi"), _usage_frame(7, 2)]:
@@ -169,7 +185,7 @@ def test_shared_router_is_reused() -> None:
     """Workers build one Router from the DB and hand it to every profile."""
     profile = _fake_profile()
     router = build_router([profile])
-    model = get_chat_model(profile, router)
+    model = _litellm_model(profile, router)
     assert model.router is router
     assert model.model == profile.name
     assert model._llm_type == "tamtree-litellm"
@@ -541,3 +557,81 @@ def test_get_cascading_chat_model_reuses_a_passed_router() -> None:
     assert isinstance(inner, TamtreeChatModel)
     assert inner.router is router
     assert cascading._llm_type == "tamtree-cascade"
+
+
+# -- ScriptedToolModel (P10.11/CW6 dev-only tool-call driver) ------------------
+
+
+def _scripted_profile() -> ModelProfile:
+    return ModelProfile(
+        id="22222222-2222-2222-2222-222222222222",
+        name="Scripted HiL (dev)",
+        provider=FAKE_PROVIDER,
+        model="fakemodel",
+        params={
+            "scripted_tool": {
+                "tool_name": "send_refund",
+                "tool_input": {"message": "Refund #4021"},
+                "prelude": "I'll send that refund now.",
+                "final_text": "Done — sent.",
+                "reject_text": "I won't send it.",
+            }
+        },
+    )
+
+
+def _tool_result_message(message: str) -> ToolMessage:
+    # The shape `runtime_tool` wraps a successful `dev.action` result in.
+    content = json.dumps({"output": {"performed": True, "detail": {"message": message}}})
+    return ToolMessage(content=content, tool_call_id="call-send_refund")
+
+
+def test_get_chat_model_returns_scripted_tool_model_for_scripted_fake_profile() -> None:
+    model = get_chat_model(_scripted_profile())
+    assert isinstance(model, ScriptedToolModel)
+    assert model.tool_name == "send_refund"
+    assert model._llm_type == "tamtree-scripted-tool"
+    # A plain fake profile (no scripted_tool) still routes through LiteLLM.
+    assert isinstance(get_chat_model(_fake_profile()), TamtreeChatModel)
+
+
+def test_scripted_model_first_turn_emits_the_tool_call() -> None:
+    model = get_chat_model(_scripted_profile())
+    reply = model.invoke([HumanMessage(content="please refund my order")])
+    assert reply.content == "I'll send that refund now."
+    assert [call["name"] for call in reply.tool_calls] == ["send_refund"]
+    assert reply.tool_calls[0]["args"] == {"input": {"message": "Refund #4021"}}
+    assert reply.usage_metadata is not None and reply.usage_metadata["output_tokens"] >= 1
+
+
+def test_scripted_model_after_completed_tool_gives_final_and_echoes_effective_args() -> None:
+    model = get_chat_model(_scripted_profile())
+    messages: list[BaseMessage] = [
+        HumanMessage(content="refund it"),
+        AIMessage(content="", tool_calls=[]),
+        _tool_result_message("Refund #9999 (edited)"),
+    ]
+    reply = model.invoke(messages)
+    assert reply.tool_calls == []
+    # The effective (possibly edited) message is echoed, so an edit-args
+    # approval is observable in the final answer.
+    assert reply.content == "Done — sent. (Refund #9999 (edited))"
+
+
+def test_scripted_model_after_rejected_tool_gives_refusal() -> None:
+    model = get_chat_model(_scripted_profile())
+    # A §6.8 rejection injects the reject text (not a JSON tool result).
+    messages: list[BaseMessage] = [
+        HumanMessage(content="refund it"),
+        ToolMessage(content="Tool execution rejected: not today", tool_call_id="call-send_refund"),
+    ]
+    reply = model.invoke(messages)
+    assert reply.tool_calls == []
+    assert reply.content == "I won't send it."
+
+
+async def test_scripted_model_streams_content_with_usage_on_the_final_chunk() -> None:
+    model = ScriptedToolModel(tool_name="t", tool_input={}, prelude="", final_text="all done")
+    chunks = [chunk async for chunk in model.astream([_tool_result_message("")])]
+    assert "".join(str(chunk.content) for chunk in chunks) == "all done"
+    assert any(chunk.usage_metadata is not None for chunk in chunks)

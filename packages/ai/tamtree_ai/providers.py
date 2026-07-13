@@ -17,6 +17,7 @@ from langchain_core.messages import (
     AIMessage,
     AIMessageChunk,
     BaseMessage,
+    ToolMessage,
     convert_to_openai_messages,
 )
 from langchain_core.messages.ai import UsageMetadata
@@ -26,13 +27,14 @@ from langchain_core.runnables import Runnable
 from langchain_core.tools import BaseTool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from litellm.router import Router
-from pydantic import ConfigDict, PrivateAttr, field_validator
+from pydantic import ConfigDict, Field, PrivateAttr, field_validator
 
 from tamtree_ai.cascade import AttemptRecord, CascadeExhaustedError, CascadeOutcome, run_cascade
-from tamtree_ai.models import ModelProfile, build_router
+from tamtree_ai.models import FAKE_PROVIDER, ModelProfile, build_router
 
 __all__ = [
     "CascadingChatModel",
+    "ScriptedToolModel",
     "TamtreeChatModel",
     "get_cascading_chat_model",
     "get_chat_model",
@@ -216,10 +218,22 @@ class TamtreeChatModel(BaseChatModel):
             yield _usage_chunk(last_usage)
 
 
-def get_chat_model(profile: ModelProfile, router: Router | None = None) -> TamtreeChatModel:
+def get_chat_model(profile: ModelProfile, router: Router | None = None) -> BaseChatModel:
     """The §5.1 entry point: a chat model for one profile. Pass the shared
     Router where one exists (workers build it once from the DB); omitting it
-    builds a single-profile Router — fine for one-off calls and tests."""
+    builds a single-profile Router — fine for one-off calls and tests.
+
+    A `fake`-provider profile whose params carry a `scripted_tool` block gets a
+    `ScriptedToolModel` (P10.11/CW6): the LiteLLM `mock_response` behind the
+    fake provider can only return a fixed string, so a scripted tool-call — the
+    thing that makes a crew run park on a §6.8 approval gate — has no other way
+    to reach a real dev-stack run. Only `tamtree seed --dev` writes such a
+    profile (the CLI refuses under `TAMTREE_ENV=prod`), so this never fires in
+    production."""
+    if profile.provider == FAKE_PROVIDER:
+        script = profile.params.get("scripted_tool")
+        if isinstance(script, dict):
+            return ScriptedToolModel.from_script(script)
     return TamtreeChatModel(router=router or build_router([profile]), model=profile.name)
 
 
@@ -435,3 +449,170 @@ def get_cascading_chat_model(
         TamtreeChatModel(router=shared, model=profile.name) for profile in profiles
     ]
     return CascadingChatModel(models=models, should_escalate=should_escalate)
+
+
+# -- dev-only scripted tool model (P10.11/CW6) --------------------------------
+
+_SCRIPTED_CHARS_PER_TOKEN = 4
+
+
+def _scripted_token_count(text: str) -> int:
+    return max(1, len(text) // _SCRIPTED_CHARS_PER_TOKEN)
+
+
+def _echoed_message(tool_content: str) -> str | None:
+    """The effective `message` a completed dev-action tool call carried, read
+    back from its `ToolMessage` (`runtime_tool` wraps a successful result as
+    `{"output": {...}, "deduplicated": ...}`). None when the last tool step did
+    not complete successfully — i.e. the §6.8 gate rejected it, so the middleware
+    injected the reject text instead of a tool result."""
+    try:
+        data = json.loads(tool_content)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, dict) or "output" not in data:
+        return None
+    output = data.get("output")
+    detail = output.get("detail") if isinstance(output, dict) else None
+    message = detail.get("message") if isinstance(detail, dict) else None
+    return str(message) if message is not None else ""
+
+
+class ScriptedToolModel(BaseChatModel):
+    """Dev-only scripted stand-in that emits ONE tool call and then a final
+    answer — the piece the `fake` provider (LiteLLM `mock_response`, fixed
+    string) cannot do, so a real dev-stack crew run can organically park on an
+    `awaiting_human: approval` gate (P10.11/CW6). Reached only through a
+    `fake`-provider profile carrying `params.scripted_tool` (seeded by `tamtree
+    seed --dev`, which refuses under `TAMTREE_ENV=prod`).
+
+    Replay-safe by construction: the step is a pure function of how many
+    `ToolMessage`s are already in the transcript (0 → the scripted tool call;
+    ≥1 → the final answer), so a segment retried from its checkpoint recomputes
+    the same reply. On the final turn it inspects the last tool result: a
+    completed call yields `final_text` (with the effective message echoed, so an
+    edit-args approval is visible); a gate rejection yields `reject_text`.
+    """
+
+    tool_name: str
+    tool_input: dict[str, Any] = Field(default_factory=dict)
+    prelude: str = ""
+    final_text: str = "Done."
+    reject_text: str = "I won't do that without your approval."
+    chunk_chars: int = 12
+    calls: list[list[BaseMessage]] = Field(default_factory=list)
+
+    @classmethod
+    def from_script(cls, script: dict[str, Any]) -> "ScriptedToolModel":
+        return cls(
+            tool_name=str(script["tool_name"]),
+            tool_input=dict(script.get("tool_input") or {}),
+            prelude=str(script.get("prelude") or ""),
+            final_text=str(script.get("final_text") or "Done."),
+            reject_text=str(script.get("reject_text") or "I won't do that without your approval."),
+        )
+
+    @property
+    def _llm_type(self) -> str:
+        return "tamtree-scripted-tool"
+
+    def bind_tools(
+        self,
+        tools: Sequence[dict[str, Any] | type | Callable[..., Any] | BaseTool],
+        *,
+        tool_choice: str | dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> Runnable[LanguageModelInput, AIMessage]:
+        formatted = [convert_to_openai_tool(tool) for tool in tools]
+        if tool_choice is not None:
+            kwargs["tool_choice"] = tool_choice
+        return self.bind(tools=formatted, **kwargs)
+
+    def _final_text(self, messages: list[BaseMessage]) -> str:
+        last_tool = next(
+            (m for m in reversed(messages) if isinstance(m, ToolMessage)),
+            None,
+        )
+        echoed = _echoed_message(str(last_tool.content)) if last_tool is not None else None
+        if echoed is None:
+            return self.reject_text
+        return f"{self.final_text} ({echoed})" if echoed else self.final_text
+
+    def _reply(self, messages: list[BaseMessage]) -> AIMessage:
+        self.calls.append(list(messages))
+        done = sum(1 for m in messages if isinstance(m, ToolMessage))
+        if done == 0:
+            text, tool_calls = (
+                self.prelude,
+                [
+                    {
+                        "name": self.tool_name,
+                        "args": {"input": dict(self.tool_input)},
+                        "id": f"call-{self.tool_name}",
+                        "type": "tool_call",
+                    }
+                ],
+            )
+        else:
+            text, tool_calls = self._final_text(messages), []
+        prompt_tokens = sum(_scripted_token_count(str(m.content)) for m in messages)
+        usage = UsageMetadata(
+            input_tokens=prompt_tokens,
+            output_tokens=_scripted_token_count(text),
+            total_tokens=prompt_tokens + _scripted_token_count(text),
+        )
+        return AIMessage(content=text, tool_calls=tool_calls, usage_metadata=usage)
+
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: CallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        return ChatResult(generations=[ChatGeneration(message=self._reply(messages))])
+
+    async def _agenerate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: AsyncCallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        return self._generate(messages, stop, None, **kwargs)
+
+    def _chunks(self, message: AIMessage) -> Iterator[ChatGenerationChunk]:
+        text = str(message.content)
+        pieces = [
+            text[start : start + self.chunk_chars]
+            for start in range(0, len(text), self.chunk_chars)
+        ] or [""]
+        for piece in pieces[:-1]:
+            yield ChatGenerationChunk(message=AIMessageChunk(content=piece))
+        yield ChatGenerationChunk(
+            message=AIMessageChunk(content=pieces[-1], usage_metadata=message.usage_metadata)
+        )
+
+    def _stream(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: CallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> Iterator[ChatGenerationChunk]:
+        yield from self._chunks(self._reply(messages))
+
+    async def _astream(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: AsyncCallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> AsyncIterator[ChatGenerationChunk]:
+        from tamtree_ai.events import emit_token_delta
+
+        for chunk in self._chunks(self._reply(messages)):
+            content = chunk.message.content
+            if isinstance(content, str) and content:
+                await emit_token_delta(content)
+            yield chunk

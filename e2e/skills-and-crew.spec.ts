@@ -10,14 +10,10 @@
  *    reply stream in over SSE — proves conversation creation, the worker's
  *    `CrewWorkflow`, and the chat event adapter all work end-to-end.
  *
- * NOT covered here: the crew-HiL *interrupt* (approve/reject/edit). The dev
- * `fake` model provider returns a fixed string via LiteLLM `mock_response`
- * and cannot emit a tool call, so no dev run can organically park on
- * `awaiting_human` — HiL park/resume is only inducible via a test-only
- * scripted `SegmentRunner` (see `packages/server/tests/test_conversations.py`,
- * `packages/engine/tests/test_crew_workflow.py`). That path is backend-tested
- * only; closing the *browser* HiL gap needs new dev-only tooling (a
- * scriptable/tool-emitting dev model), tracked separately in ROADMAP.md.
+ * The crew-HiL *interrupt* (approve/reject/edit) is covered by its own spec,
+ * `crew-hil.spec.ts` (P10.11/CW6): a dev-only `ScriptedToolModel` + a seeded
+ * side-effecting tool let a dev run organically park on `awaiting_human` in the
+ * browser, closing the standing P4.11 deviation.
  */
 
 import { expect, test } from '@playwright/test';

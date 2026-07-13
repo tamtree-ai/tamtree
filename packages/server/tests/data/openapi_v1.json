@@ -861,6 +861,11 @@
           "flow_id": {
             "title": "Flow Id",
             "type": "string"
+          },
+          "simulate_untrusted": {
+            "default": false,
+            "title": "Simulate Untrusted",
+            "type": "boolean"
           }
         },
         "required": [

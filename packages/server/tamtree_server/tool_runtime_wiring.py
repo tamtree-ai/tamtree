@@ -18,6 +18,7 @@ from tamtree_sdk.tools import ToolRuntime, ToolSpec
 
 from tamtree_server.credentials import credential_auth_headers
 from tamtree_server.crypto import EnvelopeCrypto
+from tamtree_server.dev_tools import DEV_ACTION_ENTRYPOINT, DevActionRuntime
 from tamtree_server.idempotency import PostgresIdempotencyStore
 from tamtree_server.knowledge_search import ENTRYPOINT as KNOWLEDGE_SEARCH
 from tamtree_server.knowledge_search import KnowledgeSearchRuntime
@@ -25,6 +26,7 @@ from tamtree_server.memory_tools import ENTRYPOINT_READ as MEMORY_READ
 from tamtree_server.memory_tools import ENTRYPOINT_WRITE as MEMORY_WRITE
 from tamtree_server.memory_tools import MemoryReadRuntime, MemoryWriteRuntime
 from tamtree_server.modelresolver import PostgresModelResolver
+from tamtree_server.settings import Settings
 
 __all__ = ["build_tool_runtime"]
 
@@ -74,17 +76,22 @@ def build_tool_runtime(
     if not isinstance(subprocess_runtime, ToolRuntime):
         raise RuntimeError("subprocess tool runtime plugin is missing or invalid")
     resolver = models or PostgresModelResolver(db_engine, crypto)
+    native_runtimes: dict[str, ToolRuntime] = {
+        KNOWLEDGE_SEARCH: KnowledgeSearchRuntime(
+            engine=db_engine, registry=registry, models=resolver
+        ),
+        MEMORY_READ: MemoryReadRuntime(engine=db_engine, registry=registry, models=resolver),
+        MEMORY_WRITE: MemoryWriteRuntime(engine=db_engine, registry=registry, models=resolver),
+    }
+    # Dev-only echo tool for the crew-HiL browser verify (P10.11/CW6); never
+    # registered in production, and only the dev seed ever attaches it.
+    if Settings().env != "prod":
+        native_runtimes[DEV_ACTION_ENTRYPOINT] = DevActionRuntime()
     return CompositeToolRuntime(
         code_runtime=subprocess_runtime,
         idempotency_factory=lambda workspace_id: PostgresIdempotencyStore(
             db_engine, workspace_id=workspace_id
         ),
-        native_runtimes={
-            KNOWLEDGE_SEARCH: KnowledgeSearchRuntime(
-                engine=db_engine, registry=registry, models=resolver
-            ),
-            MEMORY_READ: MemoryReadRuntime(engine=db_engine, registry=registry, models=resolver),
-            MEMORY_WRITE: MemoryWriteRuntime(engine=db_engine, registry=registry, models=resolver),
-        },
+        native_runtimes=native_runtimes,
         mcp_auth_resolver=_build_mcp_auth_resolver(db_engine, registry),
     )

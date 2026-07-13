@@ -1,0 +1,103 @@
+/**
+ * P10.11 / CW6 — the crew human-in-the-loop approval gate, browser-verified.
+ *
+ * Closes the standing P4.11 deviation. The seeded "Refund Assistant (crew, HiL
+ * demo)" runs on a scripted `fake` profile (`ScriptedToolModel`) that emits one
+ * side-effecting tool call (`dev.action`) then a final answer. Running it on the
+ * editor chat's "As customer" (untrusted-channel) preview makes the tool call
+ * land on the §6.8 approval gate, so a run organically parks on `awaiting_human:
+ * approval` in a real browser — the piece the fixed-string `mock_response` fake
+ * model never could.
+ *
+ * Three decisions, each on a fresh parked run:
+ *   - approve      → the tool runs, the crew completes
+ *   - reject       → the tool is skipped, the crew refuses
+ *   - edit-args    → the tool runs with the edited arguments (echoed back)
+ *
+ * Drives a running dev stack (`make infra`, API + Vite, `tamtree worker`); the
+ * worker must poll `tq-crew`.
+ */
+
+import { expect, test, type Page } from '@playwright/test';
+
+const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
+const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
+const CREW = 'Refund Assistant (crew, HiL demo)';
+
+async function login(page: Page) {
+  await page.goto('/login');
+  await page.fill('#email', EMAIL);
+  await page.fill('#password', PASSWORD);
+  await page.click('button[type=submit]');
+  await page.waitForURL('**/dashboard');
+}
+
+/** Open the HiL demo crew editor, publishing once (chats route to the published
+ * version, §6.9), and return its "Test your crew" panel. */
+async function openParkedCrew(page: Page) {
+  await page.goto('/flows');
+  const row = page.locator('tr', { hasText: CREW });
+  await expect(row).toBeVisible();
+  await row.click();
+  await page.waitForURL('**/flows/*/edit');
+
+  const publishButton = page.getByRole('button', { name: 'Publish' });
+  if (await publishButton.isEnabled()) {
+    await publishButton.click();
+    await expect(page.getByRole('button', { name: 'Publishing…' })).toHaveCount(0);
+  }
+
+  const panel = page.getByRole('complementary').filter({ hasText: 'Test your crew' });
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
+/** Send the first message on the untrusted "As customer" channel and wait for
+ * the run to park on the approval card. */
+async function park(panel: ReturnType<Page['getByRole']>) {
+  await panel.getByLabel('Test as customer').check();
+  await panel.getByRole('button', { name: 'Send a test message' }).click();
+  await expect(panel.getByRole('button', { name: 'Approve', exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+}
+
+test('crew HiL: approve runs the tool and the crew completes', async ({ page }) => {
+  await login(page);
+  const panel = await openParkedCrew(page);
+  await park(panel);
+
+  await panel.getByRole('button', { name: 'Approve', exact: true }).click();
+  await expect(panel.getByText(/the refund has been sent/i)).toBeVisible({ timeout: 30_000 });
+});
+
+test('crew HiL: reject skips the tool and the crew refuses', async ({ page }) => {
+  await login(page);
+  const panel = await openParkedCrew(page);
+  await park(panel);
+
+  await panel.getByRole('button', { name: 'Reject' }).click();
+  await expect(panel.getByText(/won't send the refund without your approval/i)).toBeVisible({
+    timeout: 30_000,
+  });
+});
+
+test('crew HiL: approve-with-edits runs the tool with the edited arguments', async ({ page }) => {
+  await login(page);
+  const panel = await openParkedCrew(page);
+  await park(panel);
+
+  // Substitute the tool arguments (the approval card's args textarea), then
+  // approve the edited call.
+  const edited = { input: { message: 'Refund order #7777 (edited by the operator)' } };
+  await panel.locator('textarea').fill(JSON.stringify(edited));
+  await panel.getByRole('button', { name: 'Approve with edits' }).click();
+
+  // The run resumes and the approval card unmounts…
+  await expect(panel.getByRole('button', { name: 'Approve with edits' })).toHaveCount(0, {
+    timeout: 30_000,
+  });
+  // …leaving the scripted final answer, which echoes the effective (edited)
+  // message — proof the tool ran with the substituted arguments.
+  await expect(panel.getByText(/the refund has been sent.*edited by the operator/i)).toBeVisible();
+});

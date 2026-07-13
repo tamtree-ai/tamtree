@@ -18,8 +18,11 @@ export interface MessageAccepted {
   run_id: string;
 }
 
-export const createConversation = (flowId: string) =>
-  api<Conversation>('/api/conversations', { method: 'POST', body: { flow_id: flowId } });
+export const createConversation = (flowId: string, simulateUntrusted = false) =>
+  api<Conversation>('/api/conversations', {
+    method: 'POST',
+    body: { flow_id: flowId, simulate_untrusted: simulateUntrusted },
+  });
 
 export const postConversationMessage = (
   conversationId: string,

@@ -64,6 +64,8 @@ from tamtree_server.v1 import ApiError, V1Deps
 from tamtree_server.v1 import router as v1_router
 from tamtree_server.vectorstores_api import vector_stores_router
 from tamtree_server.webhook import webhook_router
+from tamtree_server.widget_runtime import widget_runtime_router
+from tamtree_server.widgets_api import widgets_router
 from tamtree_server.workspace_api import workspace_router
 
 _McpLifespan = Callable[[FastAPI], AbstractAsyncContextManager[None]]
@@ -291,6 +293,7 @@ def create_app(
     if feedback_v1_router is not None:
         app.include_router(feedback_v1_router)  # run feedback + eval-case auto-seed (P7.6)
     app.include_router(webhook_router)  # public trigger ingress (P3.2)
+    app.include_router(widget_runtime_router)  # public embeddable widget runtime (P8.4, WS6)
 
     # Every studio router mounts behind the P9.3 role x endpoint authz matrix
     # (`authz.py`) — a session below the route's minimum role gets a 403, and
@@ -317,6 +320,7 @@ def create_app(
         change_proposals_router,  # trace-to-fix instruction edits (P7.7)
         vector_stores_router,  # vector store inventory (P6.3)
         agents_router,  # agents CRUD (P-AGENTS)
+        widgets_router,  # embeddable widget builder CRUD (P8.4, WS6)
     ]
     if models_router is not None:
         studio_routers.append(models_router)  # model profiles + price book (P4.1)
@@ -360,6 +364,32 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    # WS6 widget runtime is embedded on arbitrary customer origins, so the
+    # locked studio CORS above cannot cover it. Reflect the request Origin for
+    # `/v1/widgets/*` **without credentials** (the widget uses a bearer/query
+    # `vt_` token, never cookies) — the real authorization is the per-widget
+    # origin allowlist + token re-check in `widget_runtime.py`, so reflecting
+    # here only lets the browser make the request the server still gates.
+    # Added after CORSMiddleware so it is the outermost layer and answers the
+    # cross-origin preflight before the locked policy would reject it.
+    @app.middleware("http")
+    async def widget_cors(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        if not request.url.path.startswith("/v1/widgets"):
+            return await call_next(request)
+        origin = request.headers.get("origin")
+        response = (
+            Response(status_code=204) if request.method == "OPTIONS" else await call_next(request)
+        )
+        if origin is not None:
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Vary"] = "Origin"
+            response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+            response.headers["Access-Control-Allow-Headers"] = "authorization, content-type"
+            response.headers["Access-Control-Max-Age"] = "600"
+        return response
 
     @app.exception_handler(ApiError)
     async def api_error_handler(request: Request, exc: ApiError) -> JSONResponse:

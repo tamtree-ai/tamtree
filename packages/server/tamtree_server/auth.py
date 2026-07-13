@@ -48,19 +48,24 @@ from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError
 
 __all__ = [
+    "VISITOR_TTL_S",
     "ApiKeyAuth",
     "AuthDeps",
     "LoginThrottle",
     "SessionAuthProvider",
     "SessionWorkspaceResolver",
+    "VisitorClaims",
     "api_key_context",
     "auth_router",
     "generate_api_key",
     "hash_api_key",
+    "mint_visitor_token",
     "require_workspace",
     "resolve_jwt_secret",
     "session_context",
     "studio_router",
+    "verify_visitor_token",
+    "visitor_token_needs_refresh",
 ]
 
 logger = logging.getLogger("tamtree.auth")
@@ -291,6 +296,89 @@ def resolve_jwt_secret(settings: Settings) -> str:
     else:
         logger.warning("TAMTREE_JWT_SECRET is unset — sessions will not survive a restart")
     return secrets.token_urlsafe(48)
+
+
+# -- widget visitor tokens (SEC-E4, WS6) --------------------------------------
+
+# The `/v1/widgets/{id}` runtime authenticates a browser visitor with an
+# HMAC-signed JWT (`vt_<jwt>`) minted by the session endpoint after an origin
+# check. The claims bind the token to one widget, one visitor, one workspace,
+# and the origin it was minted for; the SSE/message routes re-validate the
+# request `Origin` against the `origin` claim on every connect (not only at
+# mint). A fresh token is rolled when the presented one is past 50 % TTL, so
+# sessions live 7 days without any long-lived static token.
+VISITOR_SCHEME = "vt"
+VISITOR_TTL_S = 7 * 24 * 3600
+VISITOR_ISS = "tamtree"
+VISITOR_AUD = "widget"
+
+
+@dataclass(frozen=True)
+class VisitorClaims:
+    """A verified `vt_` token: the widget/visitor/workspace it is bound to,
+    the origin it was minted for, and its `iat`/`exp` (for the rolling
+    refresh)."""
+
+    widget_id: str
+    visitor_id: str
+    workspace_id: str
+    origin: str
+    issued_at: int
+    expires_at: int
+
+
+def mint_visitor_token(
+    secret: str, *, widget_id: str, visitor_id: str, workspace_id: str, origin: str
+) -> str:
+    """SEC-E4 visitor JWT: `vt_<HS256 jwt>` with the WS6 claim set, TTL 7 d."""
+    now = int(time.time())
+    claims = {
+        "widget_id": widget_id,
+        "visitor_id": visitor_id,
+        "workspace_id": workspace_id,
+        "origin": origin,
+        "iss": VISITOR_ISS,
+        "aud": VISITOR_AUD,
+        "iat": now,
+        "exp": now + VISITOR_TTL_S,
+    }
+    return f"{VISITOR_SCHEME}_{jwt.encode(claims, secret, algorithm=JWT_ALG)}"
+
+
+def verify_visitor_token(secret: str, token: str) -> VisitorClaims | None:
+    """Decode + verify a `vt_` token (signature, `iss`/`aud`, expiry, pinned
+    HS256 — SEC-A3). Returns `None` for any malformed, forged, or expired
+    token. Origin is *not* checked here — the route re-validates the request
+    `Origin` against `VisitorClaims.origin` on every connect (SEC-E4)."""
+    prefix = f"{VISITOR_SCHEME}_"
+    if not token.startswith(prefix):
+        return None
+    try:
+        decoded = jwt.decode(
+            token[len(prefix) :],
+            secret,
+            algorithms=[JWT_ALG],  # pinned (SEC-A3)
+            issuer=VISITOR_ISS,
+            audience=VISITOR_AUD,
+        )
+    except jwt.InvalidTokenError:
+        return None
+    try:
+        return VisitorClaims(
+            widget_id=str(decoded["widget_id"]),
+            visitor_id=str(decoded["visitor_id"]),
+            workspace_id=str(decoded["workspace_id"]),
+            origin=str(decoded["origin"]),
+            issued_at=int(decoded["iat"]),
+            expires_at=int(decoded["exp"]),
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def visitor_token_needs_refresh(claims: VisitorClaims) -> bool:
+    """SEC-E4 rolling refresh: true once the token is past 50 % of its TTL."""
+    return int(time.time()) >= claims.issued_at + (claims.expires_at - claims.issued_at) // 2
 
 
 class LoginThrottle:

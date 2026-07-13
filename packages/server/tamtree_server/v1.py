@@ -74,7 +74,7 @@ try:
 except ModuleNotFoundError:  # kernel-only boot (§20.1) — no `mcp` SDK installed
     pass
 
-__all__ = ["ApiError", "V1Deps", "router"]
+__all__ = ["ApiError", "V1Deps", "route_conversation_message", "router"]
 
 router = APIRouter(prefix="/v1")
 if _mcp_http_endpoint is not None:
@@ -151,7 +151,15 @@ async def _v1_auth(request: Request) -> AsyncIterator[WorkspaceContext | None]:
     enforced here (429; a concurrency permit is returned after the response
     via the dependency teardown)."""
     route = request.scope.get("route")
-    if not isinstance(route, APIRoute) or not route.path_format.startswith("/v1"):
+    if (
+        not isinstance(route, APIRoute)
+        or not route.path_format.startswith("/v1")
+        # The WS6 widget runtime (`/v1/widgets/*`) authenticates browser
+        # visitors with an origin check + a `vt_` visitor token, not an API
+        # key — it does its own auth in `widget_runtime.py`, so it must not
+        # hit the Bearer gate here (SEC-E4).
+        or route.path_format.startswith("/v1/widgets")
+    ):
         yield None
         return
     if getattr(request.app.state, "auth", None) is None:
@@ -1001,6 +1009,131 @@ async def _publish_human_message(deps: V1Deps, run_id: str, message: HumanMessag
     )
 
 
+async def route_conversation_message(
+    conn: AsyncConnection,
+    deps: V1Deps,
+    conversation_id: str,
+    message: HumanMessage,
+    audit_ctx: "WorkspaceContext",
+    *,
+    surface: str,
+) -> str:
+    """§6.9 conversation routing core — shared by the `/v1/conversations`
+    endpoint and the WS6 widget runtime. The caller owns the transaction (and
+    its RLS context) and publishes the human message after commit; this
+    row-locks the thread, signals a live workflow or starts a fresh
+    `CrewWorkflow` bound to the same thread, audits a run that *starts*, and
+    returns the run id. `surface` labels the audit row (studio/v1/widget)."""
+    if deps.temporal is None:
+        raise ApiError(500, "internal", "temporal is unavailable")
+    # 1. Row lock — serializes racing messages (message-vs-message).
+    row = (
+        await conn.execute(
+            text(
+                "SELECT c.id, c.flow_id, c.current_workflow_id, c.end_user_id,"
+                " c.preview_untrusted, f.task_queue, v.version"
+                " FROM conversations c"
+                " JOIN flows f ON f.id = c.flow_id"
+                " LEFT JOIN flow_versions v ON v.id = f.active_version_id"
+                " WHERE c.id = :id FOR UPDATE OF c"
+            ),
+            {"id": conversation_id},
+        )
+    ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"conversation {conversation_id} not found")
+    workflow_id: str | None = row.current_workflow_id
+    # 2. Live pointer -> signal; NotFound/AlreadyCompleted -> stale
+    #    pointer, fall through (message-vs-completion).
+    if workflow_id is not None:
+        try:
+            await deps.temporal.get_workflow_handle(workflow_id).signal(
+                CrewWorkflow.human_input, message
+            )
+        except RPCError as error:
+            if error.status != RPCStatusCode.NOT_FOUND:
+                raise
+            workflow_id = None
+    # 3. No (live) workflow -> create the run and start one.
+    if workflow_id is None:
+        if row.version is None:
+            raise ApiError(409, "conflict", f"flow {row.flow_id} has no published version")
+        # P4.9: a fresh CrewWorkflow is a new run — gate it; a signal to
+        # a live workflow rides on (the kill-switch cancels in-flight).
+        await check_budget(conn, deps.workspace_id)
+        # P9.7: same rule for the concurrent-run quota — this transaction
+        # also carries the INSERT, so the advisory lock covers it.
+        await check_concurrency(conn, deps.workspace_id)
+        run_id = str(uuid7())
+        await conn.execute(
+            text(
+                "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
+                " trigger_type, conversation_id)"
+                " VALUES (:id, :workspace_id, :flow_id, :version, 'queued', 'chat',"
+                " :conversation_id)"
+            ),
+            {
+                "id": run_id,
+                "workspace_id": deps.workspace_id,
+                "flow_id": str(row.flow_id),
+                "version": int(row.version),
+                "conversation_id": conversation_id,
+            },
+        )
+        # SEC-H1 run trigger — only a message that *starts* a run is a
+        # trigger; a signal into a live workflow is input to an already
+        # audited run.
+        await record_audit(
+            conn,
+            audit_ctx,
+            action="run.trigger",
+            target_type="conversation",
+            target_id=conversation_id,
+            metadata={"run_id": run_id, "trigger": "chat", "surface": surface},
+        )
+        workflow_id = f"conv-{conversation_id}-{run_id}"
+        with contextlib.suppress(WorkflowAlreadyStartedError):
+            await deps.temporal.start_workflow(
+                CrewWorkflow.run,
+                CrewRunInput(
+                    run_id=run_id,
+                    flow_id=str(row.flow_id),
+                    flow_version=int(row.version),
+                    workspace_id=deps.workspace_id,
+                    conversation_id=conversation_id,
+                    # SEC-F3: an end-user identity (a real customer channel)
+                    # or the editor-preview marker makes the run
+                    # untrusted-channel; API-key traffic is trusted.
+                    untrusted_channel=row.end_user_id is not None or row.preview_untrusted,
+                    # P6.4: carry the end user so the crew recalls their
+                    # memory (block ⑤) and extraction runs at finalize.
+                    end_user_id=(str(row.end_user_id) if row.end_user_id is not None else None),
+                    # §6.12 scenario 3: if the thread holds a pending
+                    # interrupt from a torn-down workflow, the fresh
+                    # workflow resumes it with this payload.
+                    resume_value=message.resume_payload(),
+                ),
+                id=workflow_id,
+                task_queue=str(row.task_queue),
+            )
+        await conn.execute(
+            text(
+                "UPDATE conversations SET current_workflow_id = :workflow_id,"
+                " last_active_at = now(), updated_at = now() WHERE id = :id"
+            ),
+            {"workflow_id": workflow_id, "id": conversation_id},
+        )
+    else:
+        run_id = workflow_id.removeprefix(f"conv-{conversation_id}-")
+        await conn.execute(
+            text(
+                "UPDATE conversations SET last_active_at = now(), updated_at = now() WHERE id = :id"
+            ),
+            {"id": conversation_id},
+        )
+    return run_id
+
+
 @router.post(
     "/conversations/{conversation_id}/message",
     status_code=202,
@@ -1015,123 +1148,16 @@ async def post_conversation_message(
     the same thread."""
     if deps.temporal is None:
         raise ApiError(500, "internal", "temporal is unavailable")
+    message = HumanMessage(
+        content=body.content, decision=body.decision, edited_args=body.edited_args
+    )
+    audit_ctx = _audit_ctx(deps, context)
+    surface = "studio" if audit_ctx.principal.startswith("user:") else "v1"
     async with _tx(deps) as conn:
-        # 1. Row lock — serializes racing messages (message-vs-message).
-        row = (
-            await conn.execute(
-                text(
-                    "SELECT c.id, c.flow_id, c.current_workflow_id, c.end_user_id,"
-                    " c.preview_untrusted, f.task_queue, v.version"
-                    " FROM conversations c"
-                    " JOIN flows f ON f.id = c.flow_id"
-                    " LEFT JOIN flow_versions v ON v.id = f.active_version_id"
-                    " WHERE c.id = :id FOR UPDATE OF c"
-                ),
-                {"id": conversation_id},
-            )
-        ).first()
-        if row is None:
-            raise ApiError(404, "not_found", f"conversation {conversation_id} not found")
-        workflow_id: str | None = row.current_workflow_id
-        # 2. Live pointer -> signal; NotFound/AlreadyCompleted -> stale
-        #    pointer, fall through (message-vs-completion).
-        message = HumanMessage(
-            content=body.content, decision=body.decision, edited_args=body.edited_args
+        run_id = await route_conversation_message(
+            conn, deps, conversation_id, message, audit_ctx, surface=surface
         )
-        if workflow_id is not None:
-            try:
-                await deps.temporal.get_workflow_handle(workflow_id).signal(
-                    CrewWorkflow.human_input, message
-                )
-            except RPCError as error:
-                if error.status != RPCStatusCode.NOT_FOUND:
-                    raise
-                workflow_id = None
-        # 3. No (live) workflow -> create the run and start one.
-        if workflow_id is None:
-            if row.version is None:
-                raise ApiError(409, "conflict", f"flow {row.flow_id} has no published version")
-            # P4.9: a fresh CrewWorkflow is a new run — gate it; a signal to
-            # a live workflow rides on (the kill-switch cancels in-flight).
-            await check_budget(conn, deps.workspace_id)
-            # P9.7: same rule for the concurrent-run quota — this transaction
-            # also carries the INSERT, so the advisory lock covers it.
-            await check_concurrency(conn, deps.workspace_id)
-            run_id = str(uuid7())
-            await conn.execute(
-                text(
-                    "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
-                    " trigger_type, conversation_id)"
-                    " VALUES (:id, :workspace_id, :flow_id, :version, 'queued', 'chat',"
-                    " :conversation_id)"
-                ),
-                {
-                    "id": run_id,
-                    "workspace_id": deps.workspace_id,
-                    "flow_id": str(row.flow_id),
-                    "version": int(row.version),
-                    "conversation_id": conversation_id,
-                },
-            )
-            # SEC-H1 run trigger — only a message that *starts* a run is a
-            # trigger; a signal into a live workflow is input to an already
-            # audited run. The studio proxy passes its session context.
-            audit_ctx = _audit_ctx(deps, context)
-            await record_audit(
-                conn,
-                audit_ctx,
-                action="run.trigger",
-                target_type="conversation",
-                target_id=conversation_id,
-                metadata={
-                    "run_id": run_id,
-                    "trigger": "chat",
-                    "surface": "studio" if audit_ctx.principal.startswith("user:") else "v1",
-                },
-            )
-            workflow_id = f"conv-{conversation_id}-{run_id}"
-            with contextlib.suppress(WorkflowAlreadyStartedError):
-                await deps.temporal.start_workflow(
-                    CrewWorkflow.run,
-                    CrewRunInput(
-                        run_id=run_id,
-                        flow_id=str(row.flow_id),
-                        flow_version=int(row.version),
-                        workspace_id=deps.workspace_id,
-                        conversation_id=conversation_id,
-                        # SEC-F3: an end-user identity (a real customer channel)
-                        # or the editor-preview marker makes the run
-                        # untrusted-channel; API-key traffic is trusted.
-                        untrusted_channel=row.end_user_id is not None or row.preview_untrusted,
-                        # P6.4: carry the end user so the crew recalls their
-                        # memory (block ⑤) and extraction runs at finalize.
-                        end_user_id=(str(row.end_user_id) if row.end_user_id is not None else None),
-                        # §6.12 scenario 3: if the thread holds a pending
-                        # interrupt from a torn-down workflow, the fresh
-                        # workflow resumes it with this payload.
-                        resume_value=message.resume_payload(),
-                    ),
-                    id=workflow_id,
-                    task_queue=str(row.task_queue),
-                )
-            await conn.execute(
-                text(
-                    "UPDATE conversations SET current_workflow_id = :workflow_id,"
-                    " last_active_at = now(), updated_at = now() WHERE id = :id"
-                ),
-                {"workflow_id": workflow_id, "id": conversation_id},
-            )
-        else:
-            run_id = workflow_id.removeprefix(f"conv-{conversation_id}-")
-            await conn.execute(
-                text(
-                    "UPDATE conversations SET last_active_at = now(), updated_at = now()"
-                    " WHERE id = :id"
-                ),
-                {"id": conversation_id},
-            )
     await _publish_human_message(deps, run_id, message)
-    # 4. COMMIT (the context manager) -> 202 {run_id}.
     return MessageAccepted(run_id=run_id)
 
 

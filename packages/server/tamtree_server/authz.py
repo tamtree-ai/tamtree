@@ -77,6 +77,12 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("DELETE", "/api/agents/{agent_id}"): _EDITOR,
     ("GET", "/api/agents/{agent_id}"): _VIEWER,
     ("PATCH", "/api/agents/{agent_id}"): _EDITOR,
+    # -- embeddable widgets (P8.4, WS6) — content CRUD, so editor --
+    ("GET", "/api/widgets"): _VIEWER,
+    ("POST", "/api/widgets"): _EDITOR,
+    ("GET", "/api/widgets/{widget_id}"): _VIEWER,
+    ("PATCH", "/api/widgets/{widget_id}"): _EDITOR,
+    ("DELETE", "/api/widgets/{widget_id}"): _EDITOR,
     # -- budgets + usage (P4.9) — spend is readable, limits are admin config --
     ("DELETE", "/api/budgets"): _ADMIN,
     ("GET", "/api/budgets"): _VIEWER,

@@ -5846,6 +5846,46 @@
         "title": "SeedFromRun",
         "type": "object"
       },
+      "SessionIn": {
+        "properties": {
+          "visitor_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visitor Id"
+          }
+        },
+        "title": "SessionIn",
+        "type": "object"
+      },
+      "SessionOut": {
+        "properties": {
+          "expires_in": {
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          },
+          "visitor_id": {
+            "title": "Visitor Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "visitor_id",
+          "expires_in"
+        ],
+        "title": "SessionOut",
+        "type": "object"
+      },
       "SkillCreate": {
         "properties": {
           "content_md": {
@@ -7044,6 +7084,285 @@
         "title": "VectorStorePage",
         "type": "object"
       },
+      "WidgetConfigOut": {
+        "description": "The public, secret-free display config the embed renders from.",
+        "properties": {
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          },
+          "widget_id": {
+            "title": "Widget Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "widget_id",
+          "name",
+          "type",
+          "config"
+        ],
+        "title": "WidgetConfigOut",
+        "type": "object"
+      },
+      "WidgetConversationOut": {
+        "properties": {
+          "conversation_id": {
+            "title": "Conversation Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversation_id"
+        ],
+        "title": "WidgetConversationOut",
+        "type": "object"
+      },
+      "WidgetCreate": {
+        "properties": {
+          "allowed_origins": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Origins",
+            "type": "array"
+          },
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
+          },
+          "flow_id": {
+            "minLength": 1,
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "is_active": {
+            "default": true,
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "rate_limit_rpm": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Limit Rpm"
+          },
+          "widget_type": {
+            "default": "chat",
+            "title": "Widget Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "flow_id"
+        ],
+        "title": "WidgetCreate",
+        "type": "object"
+      },
+      "WidgetMessageIn": {
+        "properties": {
+          "content": {
+            "default": "",
+            "title": "Content",
+            "type": "string"
+          },
+          "conversation_id": {
+            "title": "Conversation Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversation_id"
+        ],
+        "title": "WidgetMessageIn",
+        "type": "object"
+      },
+      "WidgetMessageOut": {
+        "properties": {
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token"
+          }
+        },
+        "required": [
+          "run_id"
+        ],
+        "title": "WidgetMessageOut",
+        "type": "object"
+      },
+      "WidgetOut": {
+        "properties": {
+          "allowed_origins": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Origins",
+            "type": "array"
+          },
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "rate_limit_rpm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Limit Rpm"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "widget_type": {
+            "title": "Widget Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "flow_id",
+          "widget_type",
+          "allowed_origins",
+          "config",
+          "rate_limit_rpm",
+          "is_active",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "WidgetOut",
+        "type": "object"
+      },
+      "WidgetUpdate": {
+        "properties": {
+          "allowed_origins": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Origins"
+          },
+          "config": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config"
+          },
+          "is_active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Active"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "rate_limit_rpm": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Limit Rpm"
+          }
+        },
+        "title": "WidgetUpdate",
+        "type": "object"
+      },
       "WorkspaceOut": {
         "properties": {
           "created_at": {
@@ -7812,6 +8131,234 @@
           }
         },
         "summary": "Sync Import"
+      }
+    },
+    "/v1/widgets/{widget_id}/config": {
+      "get": {
+        "description": "Public display config for the embed. No token (the embed needs it to\nrender the launcher), no secrets (none are stored).",
+        "operationId": "get_widget_config_v1_widgets__widget_id__config_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "widget_id",
+            "required": true,
+            "schema": {
+              "title": "Widget Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WidgetConfigOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Widget Config",
+        "tags": [
+          "widgets"
+        ]
+      }
+    },
+    "/v1/widgets/{widget_id}/conversation": {
+      "post": {
+        "description": "Open (or reuse) the visitor's durable thread on the widget's crew flow.\nThe thread binds the visitor as an `end_users` identity \u2192 untrusted\nchannel (\u00a76.8) + cross-session memory (P6.4).",
+        "operationId": "open_widget_conversation_v1_widgets__widget_id__conversation_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "widget_id",
+            "required": true,
+            "schema": {
+              "title": "Widget Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WidgetConversationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open Widget Conversation",
+        "tags": [
+          "widgets"
+        ]
+      }
+    },
+    "/v1/widgets/{widget_id}/message": {
+      "post": {
+        "description": "Send a visitor turn: route it into the thread (signal a live crew or\nstart one), returning the run id to stream. Rate-limited per visitor;\nrolls a fresh token when the presented one is past half its TTL.",
+        "operationId": "post_widget_message_v1_widgets__widget_id__message_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "widget_id",
+            "required": true,
+            "schema": {
+              "title": "Widget Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WidgetMessageIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WidgetMessageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Widget Message",
+        "tags": [
+          "widgets"
+        ]
+      }
+    },
+    "/v1/widgets/{widget_id}/session": {
+      "post": {
+        "description": "SEC-E4 session mint: origin allowlist check \u2192 a 7-day `vt_` visitor\nJWT bound to (widget, visitor, workspace, origin). 403 for a disallowed\norigin.",
+        "operationId": "create_widget_session_v1_widgets__widget_id__session_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "widget_id",
+            "required": true,
+            "schema": {
+              "title": "Widget Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Widget Session",
+        "tags": [
+          "widgets"
+        ]
+      }
+    },
+    "/v1/widgets/{widget_id}/stream": {
+      "get": {
+        "description": "\u00a76.10 run lifecycle SSE for the widget. The token arrives via `?token=`\n(`EventSource` cannot set headers); the browser still sends `Origin`, which\nis re-validated against the token claim. `?run_id=` selects the run;\n`Last-Event-ID`/`?after=` replays; `?tokens=false` drops live deltas.",
+        "operationId": "stream_widget_run_v1_widgets__widget_id__stream_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "widget_id",
+            "required": true,
+            "schema": {
+              "title": "Widget Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stream Widget Run",
+        "tags": [
+          "widgets"
+        ]
       }
     }
   }

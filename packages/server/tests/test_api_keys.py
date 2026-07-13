@@ -38,6 +38,11 @@ CSRF = {"X-Tamtree-Client": "studio"}
 # Routes deliberately without a scope declaration (see module docstring).
 V1_SCOPE_EXEMPT = frozenset({("GET", "/v1/openapi.json")})
 
+# The WS6 widget runtime authenticates browser visitors with an origin check +
+# a `vt_` visitor token (SEC-E4), not an API key with scopes — so every
+# `/v1/widgets/*` route is exempt from the scope-collection rule.
+V1_SCOPE_EXEMPT_PREFIXES = ("/v1/widgets",)
+
 FLOW_DEFINITION: dict[str, Any] = {
     "flow_type": "pipeline",
     "nodes": [
@@ -74,6 +79,10 @@ def test_every_v1_route_declares_exactly_one_scope() -> None:
             for dep in route.dependencies
             if (required := getattr(dep.dependency, "required_scope", None)) is not None
         ]
+        if route.path_format.startswith(V1_SCOPE_EXEMPT_PREFIXES):
+            if declared:
+                offenders.append(f"{route.path_format}: widget route must not declare a scope")
+            continue
         for method in (route.methods or set()) - {"HEAD", "OPTIONS"}:
             if (method, route.path_format) in V1_SCOPE_EXEMPT:
                 if declared:

@@ -1,0 +1,439 @@
+"""P8.4 widget runtime (WS6) — the public `/v1/widgets/{id}` surface an
+embedded chat widget talks to. Unlike the rest of `/v1` (API-key + scopes),
+this surface authenticates a browser visitor with an origin check + an
+HMAC-signed visitor JWT (`vt_`, SEC-E4), so it is exempt from the `/v1`
+Bearer gate (`_v1_auth` skips `/v1/widgets/*`; the scope-collection test
+exempts it too) and does its own auth here.
+
+Flow: the embed fetches `GET .../config` (public display config), mints a
+session with `POST .../session` (origin allowlist → `vt_` token), opens a
+conversation with `POST .../conversation`, sends turns with `POST
+.../message`, and streams the run over `GET .../stream` (token via query —
+`EventSource` cannot set headers). Every authenticated route re-validates the
+request `Origin` against the token's `origin` claim (SEC-E4). Widget traffic
+is an **untrusted channel** (§6.8): the conversation binds the visitor as an
+`end_users` identity, so risky tool calls route through the approval gate and
+the crew recalls the visitor's memory across sessions.
+"""
+
+import uuid
+from dataclasses import replace
+from typing import Any
+
+from fastapi import APIRouter, Request, Response
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+from sqlalchemy import text
+from tamtree_engine import HumanMessage
+from tamtree_sdk.hooks import WorkspaceContext
+
+from tamtree_server.auth import (
+    VISITOR_TTL_S,
+    VisitorClaims,
+    mint_visitor_token,
+    resolve_jwt_secret,
+    verify_visitor_token,
+    visitor_token_needs_refresh,
+)
+from tamtree_server.endusers_api import resolve_end_user
+from tamtree_server.events import run_sse_frames
+from tamtree_server.ratelimit import KeyLimits, RateLimited
+from tamtree_server.settings import Settings
+from tamtree_server.v1 import (
+    ApiError,
+    V1Deps,
+    _base_deps,
+    _publish_human_message,
+    route_conversation_message,
+)
+
+__all__ = ["WIDGET_CHANNEL", "widget_runtime_router"]
+
+widget_runtime_router = APIRouter(prefix="/v1/widgets", tags=["widgets"])
+
+# The `end_user_identities.channel` a widget visitor is resolved under (P6.4).
+WIDGET_CHANNEL = "widget"
+# Fallback per-visitor request budget when a widget sets no `rate_limit_rpm`.
+DEFAULT_WIDGET_RPM = 60
+
+
+# -- widget lookup + auth ------------------------------------------------------
+
+
+class _Widget:
+    """A widget row loaded via the public (pre-auth) lookup policy."""
+
+    def __init__(self, row: Any) -> None:
+        self.id = str(row.id)
+        self.workspace_id = str(row.workspace_id)
+        self.flow_id = str(row.flow_id)
+        self.name = str(row.name)
+        self.widget_type = str(row.widget_type)
+        self.allowed_origins: list[str] = list(row.allowed_origins or [])
+        self.config: dict[str, Any] = dict(row.config or {})
+        self.rate_limit_rpm: int | None = row.rate_limit_rpm
+        self.is_active = bool(row.is_active)
+
+
+async def _load_widget(deps: V1Deps, widget_id: str) -> _Widget:
+    """Resolve a widget id → its row without any workspace context, via the
+    `widget_public_lookup` RLS policy keyed by `app.widget_id` (0040), exactly
+    as the webhook ingress resolves a path (0004). 404 for unknown ids."""
+    try:
+        uuid.UUID(widget_id)  # guard the policy's `::uuid` cast
+    except ValueError:
+        raise ApiError(404, "not_found", "no such widget") from None
+    async with deps.db.begin() as conn:
+        await conn.execute(text("SELECT set_config('app.widget_id', :id, true)"), {"id": widget_id})
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT id, workspace_id, flow_id, name, widget_type, allowed_origins,"
+                    " config, rate_limit_rpm, is_active FROM widgets WHERE id = :id"
+                ),
+                {"id": widget_id},
+            )
+        ).first()
+    if row is None:
+        raise ApiError(404, "not_found", "no such widget")
+    return _Widget(row)
+
+
+def _origin_allowed(origin: str | None, allowed: list[str]) -> bool:
+    """SEC-E4 origin allowlist: an exact scheme+host+port match, or an
+    explicit `"*"` wildcard the builder opts into. An empty allowlist denies
+    everything (a widget must declare where it may be embedded)."""
+    if "*" in allowed:
+        return True
+    return origin is not None and origin in allowed
+
+
+def _require_origin(widget: _Widget, request: Request) -> str:
+    origin = request.headers.get("origin")
+    if not _origin_allowed(origin, widget.allowed_origins):
+        raise ApiError(403, "forbidden", "this origin is not allowed to embed this widget")
+    assert origin is not None or "*" in widget.allowed_origins
+    return origin or ""
+
+
+def _secret(request: Request) -> str:
+    """The HMAC key for `vt_` tokens. In a real boot the session auth deps
+    already hold the resolved `jwt_secret`, so widget and session tokens share
+    one key; otherwise (injected test mode) resolve once from settings and
+    cache it on `app.state` so mint and verify agree across requests (a fresh
+    `resolve_jwt_secret` in dev mints a *new* random secret each call)."""
+    state = request.app.state
+    auth = getattr(state, "auth", None)
+    if auth is not None:
+        return str(auth.jwt_secret)
+    cached = getattr(state, "widget_jwt_secret", None)
+    if cached is None:
+        settings: Settings = getattr(state, "settings", None) or Settings()
+        cached = resolve_jwt_secret(settings)
+        state.widget_jwt_secret = cached
+    return str(cached)
+
+
+def _verify_visitor(request: Request, widget: _Widget, token: str, origin: str) -> VisitorClaims:
+    """Verify a `vt_` token (SEC-E4): signature/expiry, that it was minted for
+    *this* widget, and that the presented `Origin` matches the token's claim
+    (re-validated on every connect, not only at mint)."""
+    claims = verify_visitor_token(_secret(request), token)
+    if claims is None or claims.widget_id != widget.id:
+        raise ApiError(401, "unauthorized", "invalid or expired widget session token")
+    if origin != claims.origin:
+        raise ApiError(403, "forbidden", "origin does not match this widget session")
+    return claims
+
+
+def _deps_for(request: Request, widget: _Widget) -> V1Deps:
+    """A workspace-scoped `V1Deps` for the widget's owning workspace (its
+    `db`/`temporal`/`events` handles reused; RLS context set per `_tx`)."""
+    return replace(_base_deps(request), workspace_id=widget.workspace_id)
+
+
+async def _rate_limit(request: Request, widget: _Widget, visitor_id: str) -> None:
+    """Per-widget, per-visitor request budget (SEC-E4 "per-widget rate
+    limits"), reusing the P9.7 limiter; fails open on Redis trouble."""
+    limiter = getattr(request.app.state, "rate_limiter", None)
+    if limiter is None:
+        return
+    limits = KeyLimits(
+        key_ref=f"widget:{widget.id}:{visitor_id}",
+        rate_limit_rpm=widget.rate_limit_rpm or DEFAULT_WIDGET_RPM,
+    )
+    try:
+        await limiter.acquire(limits)
+    except RateLimited as error:
+        detail = {"retry_after_s": error.retry_after_s} if error.retry_after_s is not None else None
+        raise ApiError(
+            429, "rate_limited", "too many messages — slow down and retry", detail=detail
+        ) from error
+
+
+# -- schemas ------------------------------------------------------------------
+
+
+class WidgetConfigOut(BaseModel):
+    """The public, secret-free display config the embed renders from."""
+
+    widget_id: str
+    name: str
+    type: str
+    config: dict[str, Any]
+
+
+class SessionIn(BaseModel):
+    # The localStorage visitor id, so a returning visitor keeps one `end_users`
+    # identity (and their memory). Absent on a first visit — the server mints
+    # one. Client-controlled by nature (anonymous public surface).
+    visitor_id: str | None = None
+
+
+class SessionOut(BaseModel):
+    token: str
+    visitor_id: str
+    expires_in: int
+
+
+class WidgetConversationOut(BaseModel):
+    conversation_id: str
+
+
+class WidgetMessageIn(BaseModel):
+    conversation_id: str
+    content: str = ""
+
+
+class WidgetMessageOut(BaseModel):
+    run_id: str
+    # A freshly rolled token when the presented one passed 50 % TTL (SEC-E4);
+    # the client swaps it in for subsequent requests. Null otherwise.
+    token: str | None = None
+
+
+# -- routes -------------------------------------------------------------------
+
+
+@widget_runtime_router.get("/{widget_id}/config")
+async def get_widget_config(widget_id: str, request: Request) -> WidgetConfigOut:
+    """Public display config for the embed. No token (the embed needs it to
+    render the launcher), no secrets (none are stored)."""
+    widget = await _load_widget(_base_deps(request), widget_id)
+    if not widget.is_active:
+        raise ApiError(404, "not_found", "no such widget")
+    return WidgetConfigOut(
+        widget_id=widget.id, name=widget.name, type=widget.widget_type, config=widget.config
+    )
+
+
+@widget_runtime_router.post("/{widget_id}/session", status_code=201)
+async def create_widget_session(widget_id: str, body: SessionIn, request: Request) -> SessionOut:
+    """SEC-E4 session mint: origin allowlist check → a 7-day `vt_` visitor
+    JWT bound to (widget, visitor, workspace, origin). 403 for a disallowed
+    origin."""
+    deps = _base_deps(request)
+    widget = await _load_widget(deps, widget_id)
+    if not widget.is_active:
+        raise ApiError(404, "not_found", "no such widget")
+    origin = _require_origin(widget, request)
+    visitor_id = body.visitor_id or str(uuid.uuid4())
+    token = mint_visitor_token(
+        _secret(request),
+        widget_id=widget.id,
+        visitor_id=visitor_id,
+        workspace_id=widget.workspace_id,
+        origin=origin,
+    )
+    return SessionOut(token=token, visitor_id=visitor_id, expires_in=VISITOR_TTL_S)
+
+
+def _bearer(request: Request) -> str:
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        raise ApiError(401, "unauthorized", "missing widget session token")
+    return token.strip()
+
+
+@widget_runtime_router.post("/{widget_id}/conversation", status_code=201)
+async def open_widget_conversation(widget_id: str, request: Request) -> WidgetConversationOut:
+    """Open (or reuse) the visitor's durable thread on the widget's crew flow.
+    The thread binds the visitor as an `end_users` identity → untrusted
+    channel (§6.8) + cross-session memory (P6.4)."""
+    deps = _base_deps(request)
+    widget = await _load_widget(deps, widget_id)
+    if not widget.is_active:
+        raise ApiError(404, "not_found", "no such widget")
+    origin = _require_origin(widget, request)
+    claims = _verify_visitor(request, widget, _bearer(request), origin)
+    scoped = _deps_for(request, widget)
+    async with scoped.db.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"),
+            {"ws": widget.workspace_id},
+        )
+        flow = (
+            await conn.execute(
+                text("SELECT flow_type FROM flows WHERE id = :id"), {"id": widget.flow_id}
+            )
+        ).first()
+        if flow is None:
+            raise ApiError(404, "not_found", "widget flow not found")
+        if flow.flow_type != "crew":
+            raise ApiError(409, "conflict", "widget flow must be a crew flow")
+        end_user_id = await resolve_end_user(
+            conn, widget.workspace_id, channel=WIDGET_CHANNEL, external_id=claims.visitor_id
+        )
+        # Reuse the visitor's most recent thread on this flow so a reload
+        # continues the same conversation; else open a new one.
+        existing = (
+            await conn.execute(
+                text(
+                    "SELECT id FROM conversations WHERE flow_id = :flow AND end_user_id = :eu"
+                    " ORDER BY created_at DESC LIMIT 1"
+                ),
+                {"flow": widget.flow_id, "eu": end_user_id},
+            )
+        ).first()
+        if existing is not None:
+            return WidgetConversationOut(conversation_id=str(existing.id))
+        from tamtree_sdk.ids import uuid7
+
+        conversation_id = str(uuid7())
+        await conn.execute(
+            text(
+                "INSERT INTO conversations (id, workspace_id, flow_id, end_user_id)"
+                " VALUES (:id, :ws, :flow, :eu)"
+            ),
+            {
+                "id": conversation_id,
+                "ws": widget.workspace_id,
+                "flow": widget.flow_id,
+                "eu": end_user_id,
+            },
+        )
+    return WidgetConversationOut(conversation_id=conversation_id)
+
+
+@widget_runtime_router.post("/{widget_id}/message", status_code=202)
+async def post_widget_message(
+    widget_id: str, body: WidgetMessageIn, request: Request
+) -> WidgetMessageOut:
+    """Send a visitor turn: route it into the thread (signal a live crew or
+    start one), returning the run id to stream. Rate-limited per visitor;
+    rolls a fresh token when the presented one is past half its TTL."""
+    deps = _base_deps(request)
+    widget = await _load_widget(deps, widget_id)
+    if not widget.is_active:
+        raise ApiError(404, "not_found", "no such widget")
+    origin = _require_origin(widget, request)
+    claims = _verify_visitor(request, widget, _bearer(request), origin)
+    await _rate_limit(request, widget, claims.visitor_id)
+    scoped = _deps_for(request, widget)
+    message = HumanMessage(content=body.content)
+    audit_ctx = WorkspaceContext(
+        workspace_id=widget.workspace_id,
+        principal=f"widget:{widget.id}",
+        role=None,
+        scopes=[],
+    )
+    async with scoped.db.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"),
+            {"ws": widget.workspace_id},
+        )
+        # A visitor may only message a thread they own on this widget's flow.
+        owns = (
+            await conn.execute(
+                text(
+                    "SELECT eu.id FROM conversations c"
+                    " JOIN end_user_identities eu ON eu.end_user_id = c.end_user_id"
+                    " WHERE c.id = :cid AND c.flow_id = :flow"
+                    " AND eu.channel = :ch AND eu.external_id = :vid"
+                ),
+                {
+                    "cid": body.conversation_id,
+                    "flow": widget.flow_id,
+                    "ch": WIDGET_CHANNEL,
+                    "vid": claims.visitor_id,
+                },
+            )
+        ).first()
+        if owns is None:
+            raise ApiError(404, "not_found", "conversation not found")
+        run_id = await route_conversation_message(
+            conn, scoped, body.conversation_id, message, audit_ctx, surface="widget"
+        )
+    await _publish_human_message(scoped, run_id, message)
+    refreshed = None
+    if visitor_token_needs_refresh(claims):
+        refreshed = mint_visitor_token(
+            _secret(request),
+            widget_id=widget.id,
+            visitor_id=claims.visitor_id,
+            workspace_id=widget.workspace_id,
+            origin=origin,
+        )
+    return WidgetMessageOut(run_id=run_id, token=refreshed)
+
+
+@widget_runtime_router.get("/{widget_id}/stream", response_class=StreamingResponse)
+async def stream_widget_run(widget_id: str, request: Request) -> Response:
+    """§6.10 run lifecycle SSE for the widget. The token arrives via `?token=`
+    (`EventSource` cannot set headers); the browser still sends `Origin`, which
+    is re-validated against the token claim. `?run_id=` selects the run;
+    `Last-Event-ID`/`?after=` replays; `?tokens=false` drops live deltas."""
+    deps = _base_deps(request)
+    widget = await _load_widget(deps, widget_id)
+    if not widget.is_active:
+        raise ApiError(404, "not_found", "no such widget")
+    origin = _require_origin(widget, request)
+    token = request.query_params.get("token", "")
+    claims = _verify_visitor(request, widget, token, origin)
+    run_id = request.query_params.get("run_id")
+    if not run_id:
+        raise ApiError(422, "validation_error", "run_id is required")
+    scoped = _deps_for(request, widget)
+    if scoped.events is None:
+        raise ApiError(500, "internal", "event stream is unavailable")
+    # Workspace-scoped + visitor-scoped: the run must belong to a thread this
+    # visitor owns, so one widget's visitor can never stream another's run.
+    async with scoped.db.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"),
+            {"ws": widget.workspace_id},
+        )
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT r.status FROM runs r"
+                    " JOIN conversations c ON c.id = r.conversation_id"
+                    " JOIN end_user_identities eu ON eu.end_user_id = c.end_user_id"
+                    " WHERE r.id = :rid AND c.flow_id = :flow"
+                    " AND eu.channel = :ch AND eu.external_id = :vid"
+                ),
+                {
+                    "rid": run_id,
+                    "flow": widget.flow_id,
+                    "ch": WIDGET_CHANNEL,
+                    "vid": claims.visitor_id,
+                },
+            )
+        ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"run {run_id} not found")
+    from tamtree_engine import TERMINAL_STATUSES
+
+    last_event_id = request.headers.get("Last-Event-ID") or request.query_params.get("after")
+    include_tokens = request.query_params.get("tokens", "true").lower() != "false"
+    return StreamingResponse(
+        run_sse_frames(
+            scoped.events,
+            run_id,
+            last_event_id=last_event_id,
+            terminal_at_connect=str(row.status) in TERMINAL_STATUSES,
+            include_tokens=include_tokens,
+        ),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

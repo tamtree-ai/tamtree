@@ -1,7 +1,8 @@
 // All widget CSS, scoped under `.tamtree-widget` and injected once into the
 // host page. Kept as a string (not an external stylesheet) so the runtime
 // makes zero external requests beyond the API (P8.1). Theming flows through the
-// `--tt-accent` custom property set from the widget config.
+// `--tt-accent` custom property set from the widget config; the chat, composer,
+// and the bubble/window/fullscreen/inline display modes land in P8.2.
 
 export const WIDGET_STYLES = `
 .tamtree-widget {
@@ -9,6 +10,9 @@ export const WIDGET_STYLES = `
   --tt-fg: #1a1a1a;
   --tt-bg: #ffffff;
   --tt-muted: #6b6b6b;
+  --tt-user-bg: var(--tt-accent);
+  --tt-agent-bg: #f1f1f0;
+  --tt-hairline: #e7e7e5;
   position: fixed;
   bottom: 20px;
   z-index: 2147483000;
@@ -19,6 +23,7 @@ export const WIDGET_STYLES = `
 }
 .tamtree-widget.tt-right { right: 20px; }
 .tamtree-widget.tt-left { left: 20px; }
+.tamtree-widget.tt-mode-inline { position: static; }
 .tamtree-widget * { box-sizing: border-box; }
 
 .tamtree-widget .tt-launcher {
@@ -55,6 +60,26 @@ export const WIDGET_STYLES = `
 .tamtree-widget.tt-right .tt-panel { right: 0; }
 .tamtree-widget.tt-left .tt-panel { left: 0; }
 
+/* Display modes (P8.2). */
+.tamtree-widget .tt-panel.tt-window { width: 420px; height: 640px; }
+.tamtree-widget .tt-panel.tt-fullscreen {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  max-width: 100vw;
+  max-height: 100vh;
+  border-radius: 0;
+}
+.tamtree-widget .tt-panel.tt-inline {
+  position: static;
+  width: 100%;
+  height: 100%;
+  min-height: 420px;
+  box-shadow: none;
+  border: 1px solid var(--tt-hairline);
+}
+
 .tamtree-widget .tt-header {
   background: var(--tt-accent);
   color: #fff;
@@ -62,6 +87,7 @@ export const WIDGET_STYLES = `
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex: none;
 }
 .tamtree-widget .tt-title { font-weight: 600; }
 .tamtree-widget .tt-close {
@@ -79,4 +105,116 @@ export const WIDGET_STYLES = `
   overflow-y: auto;
 }
 .tamtree-widget .tt-greeting { color: var(--tt-muted); }
+
+/* Transcript. */
+.tamtree-widget .tt-messages { display: flex; flex-direction: column; gap: 10px; }
+.tamtree-widget .tt-msg {
+  max-width: 85%;
+  padding: 8px 12px;
+  border-radius: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tamtree-widget .tt-msg-user {
+  align-self: flex-end;
+  background: var(--tt-user-bg);
+  color: #fff;
+  border-bottom-right-radius: 4px;
+}
+.tamtree-widget .tt-msg-assistant {
+  align-self: flex-start;
+  background: var(--tt-agent-bg);
+  color: var(--tt-fg);
+  border-bottom-left-radius: 4px;
+}
+.tamtree-widget .tt-msg-assistant.tt-streaming::after {
+  content: "▍";
+  margin-left: 1px;
+  animation: tt-blink 1s steps(2, start) infinite;
+}
+@keyframes tt-blink { to { visibility: hidden; } }
+.tamtree-widget .tt-msg p { margin: 0 0 8px; }
+.tamtree-widget .tt-msg p:last-child { margin-bottom: 0; }
+.tamtree-widget .tt-msg ul,
+.tamtree-widget .tt-msg ol { margin: 0 0 8px; padding-left: 20px; }
+.tamtree-widget .tt-msg code {
+  background: rgba(0, 0, 0, 0.06);
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+}
+.tamtree-widget .tt-msg pre {
+  background: rgba(0, 0, 0, 0.06);
+  padding: 10px 12px;
+  border-radius: 8px;
+  overflow-x: auto;
+  margin: 0 0 8px;
+}
+.tamtree-widget .tt-msg pre code { background: none; padding: 0; }
+.tamtree-widget .tt-msg a { color: var(--tt-accent); }
+
+.tamtree-widget .tt-typing { display: flex; gap: 4px; padding: 10px 4px; }
+.tamtree-widget .tt-typing span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tt-muted);
+  opacity: 0.5;
+  animation: tt-bounce 1.2s infinite ease-in-out;
+}
+.tamtree-widget .tt-typing span:nth-child(2) { animation-delay: 0.15s; }
+.tamtree-widget .tt-typing span:nth-child(3) { animation-delay: 0.3s; }
+@keyframes tt-bounce { 0%, 60%, 100% { transform: translateY(0); } 30% { transform: translateY(-4px); } }
+
+.tamtree-widget .tt-error { color: #b3261e; margin: 8px 0 0; }
+
+/* Composer. */
+.tamtree-widget .tt-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--tt-hairline);
+  flex: none;
+}
+.tamtree-widget .tt-input {
+  flex: 1;
+  resize: none;
+  border: 1px solid var(--tt-hairline);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font: inherit;
+  color: var(--tt-fg);
+  background: var(--tt-bg);
+  max-height: 120px;
+}
+.tamtree-widget .tt-input:focus { outline: 2px solid var(--tt-accent); outline-offset: -1px; }
+.tamtree-widget .tt-send {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border: none;
+  border-radius: 10px;
+  background: var(--tt-accent);
+  color: #fff;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.tamtree-widget .tt-send:disabled { opacity: 0.45; cursor: default; }
+.tamtree-widget .tt-send svg { width: 18px; height: 18px; }
+
+@media (prefers-color-scheme: dark) {
+  .tamtree-widget {
+    --tt-fg: #f4f4f2;
+    --tt-bg: #1e1e1e;
+    --tt-muted: #a0a0a0;
+    --tt-agent-bg: #2b2b2b;
+    --tt-hairline: #3a3a3a;
+  }
+  .tamtree-widget .tt-msg code,
+  .tamtree-widget .tt-msg pre { background: rgba(255, 255, 255, 0.08); }
+}
 `;

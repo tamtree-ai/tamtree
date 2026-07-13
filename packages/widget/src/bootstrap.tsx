@@ -52,15 +52,19 @@ export async function initWidget(options: WidgetOptions): Promise<WidgetInstance
   injectStyles(doc);
   const container = options.target ?? doc.createElement('div');
   container.className = 'tamtree-widget';
-  const position = config.config.position === 'bottom-left' ? 'tt-left' : 'tt-right';
-  container.classList.add(position);
+  const mode = config.config.mode ?? 'bubble';
+  container.classList.add(`tt-mode-${mode}`);
+  // `inline` mode renders in the page flow, so it ignores corner docking.
+  if (mode !== 'inline') {
+    container.classList.add(config.config.position === 'bottom-left' ? 'tt-left' : 'tt-right');
+  }
   if (config.config.accent) {
     container.style.setProperty('--tt-accent', config.config.accent);
   }
   container.dataset.widgetId = config.widget_id;
   if (!options.target) doc.body.appendChild(container);
 
-  render(<Widget config={config} />, container);
+  render(<Widget config={config} apiBase={options.apiBase} />, container);
 
   return {
     container,

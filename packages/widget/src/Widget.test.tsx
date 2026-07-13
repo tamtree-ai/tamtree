@@ -1,0 +1,149 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { initWidget } from './index';
+import type { WidgetConfig } from './types';
+
+const CONFIG: WidgetConfig = {
+  widget_id: 'w-1',
+  name: 'Shop assistant',
+  type: 'chat',
+  config: { greeting: 'Hi there!', title: 'Support', mode: 'bubble' },
+};
+
+/** A stand-in for the browser `EventSource` (jsdom has none): captures the URL
+ * and lets a test drive the SSE stream. */
+class MockEventSource {
+  static instances: MockEventSource[] = [];
+  url: string;
+  closed = false;
+  private listeners: Record<string, ((event: MessageEvent<string>) => void)[]> = {};
+  constructor(url: string) {
+    this.url = url;
+    MockEventSource.instances.push(this);
+  }
+  addEventListener(name: string, fn: (event: MessageEvent<string>) => void): void {
+    (this.listeners[name] ??= []).push(fn);
+  }
+  close(): void {
+    this.closed = true;
+  }
+  emit(name: string, data: unknown): void {
+    const event = { data: JSON.stringify(data) } as MessageEvent<string>;
+    for (const fn of this.listeners[name] ?? []) fn(event);
+  }
+}
+
+/** Route the runtime's four fetches by URL suffix. */
+function mockApi(): void {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url.endsWith('/config')) return json(CONFIG);
+      if (url.endsWith('/session')) {
+        return json({ token: 'vt_test', visitor_id: 'visitor-1', expires_in: 604800 });
+      }
+      if (url.endsWith('/conversation')) return json({ conversation_id: 'conv-1' });
+      if (url.endsWith('/message')) return json({ run_id: 'run-1', token: null });
+      throw new Error(`unexpected fetch ${url}`);
+    }),
+  );
+}
+
+function json(body: unknown): Response {
+  return new Response(JSON.stringify(body), { status: 200 });
+}
+
+async function mountAndOpen(): Promise<HTMLElement> {
+  const target = document.createElement('div');
+  document.body.appendChild(target);
+  await initWidget({ widgetId: 'w-1', apiBase: 'https://api.example.com', target });
+  (target.querySelector('.tt-launcher') as HTMLButtonElement).click();
+  await Promise.resolve();
+  return target;
+}
+
+async function typeAndSend(target: HTMLElement, text: string): Promise<void> {
+  const input = target.querySelector('.tt-input') as HTMLTextAreaElement;
+  input.value = text;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  // Wait for Preact to flush the controlled-input state (the send button
+  // enables) before submitting, so the submit handler sees the typed value.
+  const send = target.querySelector('.tt-send') as HTMLButtonElement;
+  await vi.waitFor(() => expect(send.disabled).toBe(false));
+  (target.querySelector('.tt-composer') as HTMLFormElement).dispatchEvent(
+    new Event('submit', { bubbles: true, cancelable: true }),
+  );
+}
+
+beforeEach(() => {
+  MockEventSource.instances = [];
+  vi.stubGlobal('EventSource', MockEventSource as unknown as typeof EventSource);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  document.body.innerHTML = '';
+  document.head.innerHTML = '';
+});
+
+describe('Widget chat (P8.2)', () => {
+  it('sends a message, opens the SSE stream, and renders the streamed reply', async () => {
+    mockApi();
+    const target = await mountAndOpen();
+
+    await typeAndSend(target, 'Where is my order?');
+
+    // The optimistic user message shows immediately.
+    await vi.waitFor(() =>
+      expect(target.querySelector('.tt-msg-user')?.textContent).toBe('Where is my order?'),
+    );
+
+    // Session → conversation → message → stream all resolved.
+    await vi.waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
+    const source = MockEventSource.instances[0];
+    expect(source.url).toContain('/v1/widgets/w-1/stream');
+    expect(source.url).toContain('token=vt_test');
+    expect(source.url).toContain('run_id=run-1');
+
+    source.emit('token', { event: 'token', delta: 'It ships ' });
+    source.emit('token', { event: 'token', delta: '**today**.' });
+    await vi.waitFor(() => {
+      const assistant = target.querySelector('.tt-msg-assistant');
+      expect(assistant?.innerHTML).toContain('<strong>today</strong>');
+    });
+
+    // Terminal event closes the stream (no reconnect loop on a finished run).
+    source.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+    await vi.waitFor(() => expect(source.closed).toBe(true));
+  });
+
+  it('shows an error and does not open a stream when the API is unreachable', async () => {
+    mockApi();
+    (fetch as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (url: string) => {
+      if (url.endsWith('/config')) return json(CONFIG);
+      throw new Error('network down');
+    });
+    const target = await mountAndOpen();
+
+    await typeAndSend(target, 'hello');
+
+    await vi.waitFor(() => expect(target.querySelector('.tt-error')).not.toBeNull());
+    expect(MockEventSource.instances).toHaveLength(0);
+  });
+});
+
+describe('Widget inline mode', () => {
+  it('renders the chat inline with no launcher', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => json({ ...CONFIG, config: { ...CONFIG.config, mode: 'inline' } })),
+    );
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    await initWidget({ widgetId: 'w-1', apiBase: 'https://api.example.com', target });
+
+    expect(target.querySelector('.tt-launcher')).toBeNull();
+    expect(target.querySelector('.tt-panel.tt-inline')).not.toBeNull();
+    expect(target.querySelector('.tt-composer')).not.toBeNull();
+  });
+});

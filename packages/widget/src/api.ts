@@ -1,19 +1,117 @@
-import type { WidgetConfig } from './types';
+import type { WidgetConfig, WidgetMessageResult, WidgetSession } from './types';
 
-export class WidgetApiError extends Error {}
+export class WidgetApiError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+  }
+}
+
+function endpoint(apiBase: string, widgetId: string, suffix: string): string {
+  return `${apiBase}/v1/widgets/${encodeURIComponent(widgetId)}/${suffix}`;
+}
+
+async function request<T>(url: string, init: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(url, init);
+  } catch (cause) {
+    throw new WidgetApiError('could not reach the Tamtree API', undefined, { cause });
+  }
+  if (!response.ok) {
+    throw new WidgetApiError(`widget request failed (${response.status})`, response.status);
+  }
+  return (await response.json()) as T;
+}
 
 /** Fetch a widget's public display config. Throws `WidgetApiError` on a
  * missing/inactive widget (404) or any non-2xx response. */
 export async function fetchConfig(apiBase: string, widgetId: string): Promise<WidgetConfig> {
-  const url = `${apiBase}/v1/widgets/${encodeURIComponent(widgetId)}/config`;
-  let response: Response;
-  try {
-    response = await fetch(url, { headers: { accept: 'application/json' } });
-  } catch (cause) {
-    throw new WidgetApiError(`could not reach the Tamtree API at ${apiBase}`, { cause });
-  }
-  if (!response.ok) {
-    throw new WidgetApiError(`widget config request failed (${response.status})`);
-  }
-  return (await response.json()) as WidgetConfig;
+  return request<WidgetConfig>(endpoint(apiBase, widgetId, 'config'), {
+    headers: { accept: 'application/json' },
+  });
+}
+
+/** Mint a visitor session (SEC-E4): the server checks the request `Origin`
+ * against the widget's allowlist, then returns a `vt_` token bound to
+ * (widget, visitor, workspace, origin). Passing a stored `visitorId` keeps a
+ * returning visitor on the same `end_users` identity (and crew memory). */
+export async function createSession(
+  apiBase: string,
+  widgetId: string,
+  visitorId: string | null,
+): Promise<WidgetSession> {
+  const out = await request<{ token: string; visitor_id: string; expires_in: number }>(
+    endpoint(apiBase, widgetId, 'session'),
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ visitor_id: visitorId }),
+    },
+  );
+  return { token: out.token, visitorId: out.visitor_id, expiresIn: out.expires_in };
+}
+
+/** Open (or reuse) the visitor's durable thread on the widget's crew flow. The
+ * server returns the most recent thread for this visitor, so a reload continues
+ * the same conversation. */
+export async function openConversation(
+  apiBase: string,
+  widgetId: string,
+  token: string,
+): Promise<string> {
+  const out = await request<{ conversation_id: string }>(
+    endpoint(apiBase, widgetId, 'conversation'),
+    {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
+    },
+  );
+  return out.conversation_id;
+}
+
+/** Send one visitor turn. Returns the run id to stream and, when the presented
+ * token has passed half its TTL, a freshly rolled token to swap in. */
+export async function sendMessage(
+  apiBase: string,
+  widgetId: string,
+  token: string,
+  conversationId: string,
+  content: string,
+): Promise<WidgetMessageResult> {
+  const out = await request<{ run_id: string; token: string | null }>(
+    endpoint(apiBase, widgetId, 'message'),
+    {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      body: JSON.stringify({ conversation_id: conversationId, content }),
+    },
+  );
+  return { runId: out.run_id, token: out.token };
+}
+
+/** The `EventSource` URL for a run's §6.10 lifecycle stream. The `vt_` token
+ * rides in the query string because `EventSource` cannot set an
+ * `Authorization` header; the browser still sends `Origin`, which the server
+ * re-validates against the token claim. `after` resumes from a prior entry id
+ * (manual replay; native reconnects use the `Last-Event-ID` header). */
+export function streamUrl(
+  apiBase: string,
+  widgetId: string,
+  token: string,
+  runId: string,
+  after?: string | null,
+): string {
+  const url = new URL(endpoint(apiBase, widgetId, 'stream'));
+  url.searchParams.set('token', token);
+  url.searchParams.set('run_id', runId);
+  if (after) url.searchParams.set('after', after);
+  return url.toString();
 }

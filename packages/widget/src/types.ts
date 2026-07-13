@@ -1,18 +1,29 @@
 // The public shape of `GET /v1/widgets/{id}/config` (secret-free display
 // config the embed renders from). `config` is an open bag so the builder can
-// add display keys without a client release; P8.1 reads the ones below.
+// add display keys without a client release; the keys the runtime reads are
+// declared below.
+
+/** How the widget presents itself on the host page (P8.2):
+ *  - `bubble` — a floating launcher that opens a docked panel (default);
+ *  - `window` — the panel opens larger, still docked to a corner;
+ *  - `fullscreen` — the panel fills the viewport when open;
+ *  - `inline` — no launcher; the chat renders directly into the mount target
+ *    (in the page flow), for a host that gives the widget its own region. */
+export type WidgetMode = 'bubble' | 'window' | 'fullscreen' | 'inline';
 
 export interface WidgetDisplayConfig {
-  /** Launcher/panel placement. P8.2 adds window/fullscreen/inline. */
-  mode?: 'bubble';
+  /** Launcher/panel placement. Defaults to `bubble`. */
+  mode?: WidgetMode;
   /** Opening line shown when the panel first opens. */
   greeting?: string;
   /** Panel header text; falls back to the widget name. */
   title?: string;
   /** Brand accent color (any CSS color); drives the launcher + header. */
   accent?: string;
-  /** Corner the launcher docks to. */
+  /** Corner the launcher/panel docks to (not used by `inline`). */
   position?: 'bottom-right' | 'bottom-left';
+  /** Placeholder shown in the composer input. */
+  placeholder?: string;
   [key: string]: unknown;
 }
 
@@ -30,4 +41,19 @@ export interface WidgetOptions {
   apiBase: string;
   /** Where to mount; defaults to a container appended to `document.body`. */
   target?: HTMLElement;
+}
+
+/** The `POST /v1/widgets/{id}/session` result: a `vt_` visitor token plus the
+ * resolved visitor id (server-minted on a first visit, persisted client-side). */
+export interface WidgetSession {
+  token: string;
+  visitorId: string;
+  expiresIn: number;
+}
+
+/** The `POST /v1/widgets/{id}/message` result: the run to stream, and a rolled
+ * token when the presented one passed 50 % of its TTL (SEC-E4). */
+export interface WidgetMessageResult {
+  runId: string;
+  token: string | null;
 }

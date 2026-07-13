@@ -124,6 +124,9 @@ class PricedResolver:
     ) -> list[dict[str, Any]]:
         return []  # nodes here never resolve a profile
 
+    async def test_connection(self, workspace_id: str, profile_id: str) -> dict[str, Any]:
+        return {"ok": True, "message": "connected", "latency_ms": 0}
+
     async def resolve_pricing(self, provider: str, model: str) -> dict[str, Any] | None:
         if (provider, model) != ("fake", "fake-model"):
             return None

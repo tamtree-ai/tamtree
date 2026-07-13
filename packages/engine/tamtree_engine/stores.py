@@ -259,6 +259,14 @@ class ModelResolver(Protocol):
         model is unpriced (the step's usage still ledgers with cost 0)."""
         ...
 
+    async def test_connection(self, workspace_id: str, profile_id: str) -> dict[str, Any]:
+        """CHG-B3 (§7): resolve + decrypt the profile **inside the worker** and
+        probe the provider with one minimal completion. Returns
+        `{"ok": bool, "message": str, "latency_ms": int}`. This is the seam that
+        keeps provider-credential decryption out of the `api` process — `api`
+        holds no provider credentials at all (architecture §7)."""
+        ...
+
 
 @runtime_checkable
 class SegmentRunner(Protocol):

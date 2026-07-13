@@ -16,7 +16,7 @@ import json
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -24,11 +24,10 @@ from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
-from tamtree_ai.models import FAKE_PROVIDER, ModelProfile, TestConnectionResult, test_connection
+from tamtree_ai.models import FAKE_PROVIDER, TestConnectionResult
 from tamtree_sdk.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
-from tamtree_server.credential_types import aws_credential_params
 from tamtree_server.crypto import EnvelopeCrypto
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
@@ -460,39 +459,38 @@ async def delete_profile(profile_id: str, ctx: WorkspaceDep, deps: DepsDep) -> R
 
 @models_router.post("/{profile_id}/test")
 async def test_profile(profile_id: str, ctx: WorkspaceDep, deps: DepsDep) -> TestConnectionResult:
-    """The models-page "Test connection" button: one minimal completion via
-    the Router layer. Provider `fake` short-circuits — it is the mock seam
-    itself, so there is nothing real to probe."""
+    """The models-page "Test connection" button. The probe runs **on a worker**
+    (CHG-B3): `api` holds no provider credentials (§7), so it only validates the
+    profile row exists, then drives `TestConnectionWorkflow` on `tq-crew`, which
+    resolves + decrypts the credential inside the worker. Provider `fake`
+    short-circuits here — it is the mock seam itself, nothing to probe."""
     async with _tx(deps, ctx.workspace_id) as conn:
+        # Existence check only — no decrypt in the api process.
         row = await _fetch_profile(conn, ctx.workspace_id, profile_id)
         if row.provider == FAKE_PROVIDER:
             return TestConnectionResult(ok=True, message="connected", latency_ms=0)
-        api_key = None
-        credential_params: dict[str, str] = {}
-        if row.credential_id is not None:
-            enc = (
-                await conn.execute(
-                    text(
-                        "SELECT data_enc, type FROM credentials"
-                        " WHERE id = :id AND workspace_id = :ws"
-                    ),
-                    {"id": str(row.credential_id), "ws": ctx.workspace_id},
-                )
-            ).first()
-            if enc is not None:
-                decrypted = await _crypto(deps).decrypt(conn, ctx.workspace_id, enc.data_enc)
-                if enc.type == "aws_sigv4":
-                    credential_params = aws_credential_params(json.loads(decrypted))
-                else:
-                    api_key = decrypted
-    profile = ModelProfile(
-        id=str(row.id),
-        name=row.name,
-        provider=row.provider,
-        model=row.model,
-        params=row.params or {},
-        api_key=api_key,
-        credential_params=credential_params,
-        is_default=row.is_default,
-    )
-    return await test_connection(profile)
+
+    if deps.temporal is None:
+        raise ApiError(500, "internal", "temporal is unavailable")
+
+    from tamtree_engine.runtime import TQ_CREW
+    from tamtree_engine.temporal import TestConnectionInput, TestConnectionWorkflow
+    from temporalio.client import WorkflowFailureError
+    from temporalio.service import RPCError
+
+    try:
+        result = await deps.temporal.execute_workflow(
+            TestConnectionWorkflow.run,
+            TestConnectionInput(workspace_id=ctx.workspace_id, profile_id=profile_id),
+            id=f"model-test-{profile_id}-{uuid7()}",
+            task_queue=TQ_CREW,
+            execution_timeout=timedelta(seconds=15),
+        )
+    except (WorkflowFailureError, RPCError, TimeoutError):
+        # No worker is polling tq-crew (or it did not answer in time): the
+        # workflow hits its execution timeout. Surface it as a friendly result,
+        # not a 500 — the UI shows the provider/probe message in plain language.
+        return TestConnectionResult(
+            ok=False, message="worker did not respond — is a worker running?", latency_ms=0
+        )
+    return TestConnectionResult(ok=result.ok, message=result.message, latency_ms=result.latency_ms)

@@ -10,6 +10,11 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+# `tamtree_ai.models` is the litellm-only Router layer (no langchain), so
+# importing it here does not drag the harness stack into the server import
+# graph (§20.2 rule 3) — the same layer `models_api` already imports.
+from tamtree_ai.models import ModelProfile, test_connection
+
 from tamtree_server.credential_types import aws_credential_params
 from tamtree_server.crypto import EnvelopeCrypto
 
@@ -67,6 +72,49 @@ class PostgresModelResolver:
             "credential_params": credential_params,
             "is_default": row.is_default,
         }
+
+    async def test_connection(self, workspace_id: str, profile_id: str) -> dict[str, Any]:
+        """CHG-B3: the worker-side test-connection probe. Fetch the profile by
+        id, decrypt its credential **here** (the worker holds provider keys, not
+        `api` — §7), and run one minimal completion. The `fake` provider is
+        short-circuited by the caller, so this never probes it."""
+        async with self._db.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT p.id, p.name, p.provider, p.model, p.params, p.is_default,"
+                        " c.data_enc, c.type AS credential_type"
+                        " FROM model_profiles p"
+                        " LEFT JOIN credentials c ON c.id = p.credential_id"
+                        " WHERE p.workspace_id = :ws AND p.id = :id LIMIT 1"
+                    ),
+                    {"ws": workspace_id, "id": profile_id},
+                )
+            ).first()
+            if row is None:
+                return {"ok": False, "message": "model profile not found", "latency_ms": 0}
+            api_key = None
+            credential_params: dict[str, str] = {}
+            if row.data_enc is not None:
+                decrypted = await self._crypto.decrypt(conn, workspace_id, row.data_enc)
+                if row.credential_type == "aws_sigv4":
+                    credential_params = aws_credential_params(json.loads(decrypted))
+                else:
+                    api_key = decrypted
+        profile = ModelProfile(
+            id=str(row.id),
+            name=row.name,
+            provider=row.provider,
+            model=row.model,
+            params=row.params or {},
+            api_key=api_key,
+            credential_params=credential_params,
+            is_default=row.is_default,
+        )
+        return (await test_connection(profile)).model_dump()
 
     async def resolve_route(
         self,

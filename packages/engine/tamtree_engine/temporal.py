@@ -18,6 +18,7 @@ from temporalio import activity, workflow
 with workflow.unsafe.imports_passed_through():
     from pydantic import BaseModel
     from temporalio.client import Client
+    from temporalio.common import RetryPolicy
     from temporalio.contrib.pydantic import pydantic_data_converter
     from temporalio.worker import Worker
     from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner, SandboxRestrictions
@@ -70,6 +71,23 @@ class HelloInput(BaseModel):
     wait_seconds: float = 0.0
 
 
+class TestConnectionInput(BaseModel):
+    """CHG-B3 test-connection probe payload — no secrets cross the wire, the
+    worker resolves + decrypts the credential itself (§7)."""
+
+    workspace_id: str
+    profile_id: str
+
+
+class ProbeResult(BaseModel):
+    """The engine-side mirror of `tamtree_ai.models.TestConnectionResult`;
+    the engine never imports the AI layer's types (sibling layers, rule 1)."""
+
+    ok: bool
+    message: str
+    latency_ms: int
+
+
 class SystemActivities:
     """Class-based activities receiving the RuntimeContext (§6.5)."""
 
@@ -103,6 +121,17 @@ class SystemActivities:
             implementation=type(implementation).__qualname__,
         )
 
+    @activity.defn
+    async def probe_model_connection(self, inp: TestConnectionInput) -> ProbeResult:
+        """CHG-B3: resolve + decrypt the model profile through the
+        `ModelResolver` seam (in this worker) and probe the provider. Provider
+        errors come back as `ok=False` from the seam, not as activity failures,
+        so no retry is warranted."""
+        if self._ctx.models is None:
+            raise RuntimeError("model resolver unavailable on this worker")
+        result = await self._ctx.models.test_connection(inp.workspace_id, inp.profile_id)
+        return ProbeResult(**result)
+
 
 @workflow.defn
 class HelloWorkflow:
@@ -120,6 +149,24 @@ class HelloWorkflow:
         )
 
 
+@workflow.defn
+class TestConnectionWorkflow:
+    """CHG-B3: a one-activity wrapper so the `api` can drive the worker-side
+    probe synchronously (`execute_workflow`) without holding any provider
+    credential. Single attempt — `probe_model_connection` already turns
+    provider failures into a result, so a retry would only repeat a real
+    outcome."""
+
+    @workflow.run
+    async def run(self, inp: TestConnectionInput) -> ProbeResult:
+        return await workflow.execute_activity_method(
+            SystemActivities.probe_model_connection,
+            inp,
+            start_to_close_timeout=timedelta(seconds=15),
+            retry_policy=RetryPolicy(maximum_attempts=1),
+        )
+
+
 WORKFLOWS: list[type] = [
     CrewWorkflow,
     EvalRunWorkflow,
@@ -131,6 +178,7 @@ WORKFLOWS: list[type] = [
     PromotionWorkflow,
     ScheduleFireWorkflow,
     SkillScanWorkflow,
+    TestConnectionWorkflow,
 ]
 
 
@@ -173,6 +221,7 @@ def create_worker(
         workflows=WORKFLOWS,
         activities=[
             system.resolve_extension,
+            system.probe_model_connection,
             pipeline.load_execution_plan,
             pipeline.run_node,
             pipeline.create_scheduled_run,

@@ -18,12 +18,17 @@ from cryptography.exceptions import InvalidTag
 from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine import EngineSettings, RuntimeContext
+from tamtree_engine.runtime import TQ_CREW
+from tamtree_engine.temporal import create_worker
 from tamtree_sdk import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.crypto import EnvelopeCrypto
 from tamtree_server.modelresolver import PostgresModelResolver
 from tamtree_server.v1 import V1Deps
+from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.testing import WorkflowEnvironment
 
 CSRF = {"X-Tamtree-Client": "studio"}
 ROOT_KEY = b"\x07" * 32  # test-only root key
@@ -482,6 +487,101 @@ async def test_fake_provider_short_circuits(api: tuple[httpx.AsyncClient, str]) 
     profile = await _create(client, "fake dev", provider="fake", model="fake-model")
     result = (await client.post(f"/api/models/{profile['id']}/test", headers=CSRF)).json()
     assert result == {"ok": True, "message": "connected", "latency_ms": 0}
+
+
+# -- test connection routes through a worker (CHG-B3) ----------------------------
+
+
+class _FakeProbeResolver:
+    """A ModelResolver whose only exercised method is the probe — the worker
+    activity calls just `test_connection`; the other seam methods satisfy the
+    protocol but are never hit here."""
+
+    async def test_connection(self, workspace_id: str, profile_id: str) -> dict[str, Any]:
+        return {"ok": True, "message": "connected", "latency_ms": 7}
+
+    async def resolve_profile(
+        self, workspace_id: str, name: str | None = None
+    ) -> dict[str, Any] | None:
+        return None
+
+    async def resolve_route(
+        self,
+        workspace_id: str,
+        *,
+        tier: str | None = None,
+        profile_name: str | None = None,
+    ) -> list[dict[str, Any]]:
+        return []
+
+    async def resolve_pricing(self, provider: str, model: str) -> dict[str, Any] | None:
+        return None
+
+
+@pytest.fixture(scope="module")
+async def temporal_env() -> AsyncIterator[WorkflowEnvironment]:
+    env = await WorkflowEnvironment.start_time_skipping(data_converter=pydantic_data_converter)
+    try:
+        yield env
+    finally:
+        await env.shutdown()
+
+
+@pytest.fixture
+async def temporal_api(
+    app_engine: AsyncEngine, crypto: EnvelopeCrypto, temporal_env: WorkflowEnvironment
+) -> AsyncIterator[tuple[httpx.AsyncClient, str]]:
+    """Like the `api` fixture, but with a Temporal client wired so `/test`
+    can drive `TestConnectionWorkflow` on `tq-crew`."""
+    app = create_app(
+        V1Deps(
+            db=app_engine,
+            registry=PluginRegistry(),
+            workspace_id=str(uuid.uuid4()),
+            crypto=crypto,
+            temporal=temporal_env.client,
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="models-test-secret-0123456789abcdef"),
+    )
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        register = await client.post(
+            "/api/auth/register",
+            json={
+                "name": "Probe Tester",
+                "email": f"probe-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert register.status_code == 201, register.text
+        yield client, register.json()["workspace_id"]
+
+
+async def test_test_connection_probes_through_worker(
+    temporal_api: tuple[httpx.AsyncClient, str], temporal_env: WorkflowEnvironment
+) -> None:
+    client, _ = temporal_api
+    profile = await _create(client, "probed", provider="openai", model="gpt-x", api_key="sk-x")
+    ctx = RuntimeContext(
+        registry=PluginRegistry(), settings=EngineSettings(), models=_FakeProbeResolver()
+    )
+    async with create_worker(temporal_env.client, ctx, TQ_CREW):
+        result = (await client.post(f"/api/models/{profile['id']}/test", headers=CSRF)).json()
+    assert result == {"ok": True, "message": "connected", "latency_ms": 7}
+
+
+async def test_test_connection_friendly_failure_without_worker(
+    temporal_api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """No worker polls tq-crew: the workflow hits its execution timeout and the
+    endpoint returns a friendly result, not a 500 (time-skipping fast-forwards
+    the 15s timeout)."""
+    client, _ = temporal_api
+    profile = await _create(client, "unpolled", provider="openai", model="gpt-x", api_key="sk-x")
+    result = (await client.post(f"/api/models/{profile['id']}/test", headers=CSRF)).json()
+    assert result["ok"] is False
+    assert "worker did not respond" in result["message"]
 
 
 # -- envelope crypto ---------------------------------------------------------------

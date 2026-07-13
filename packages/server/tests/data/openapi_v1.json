@@ -7725,6 +7725,39 @@
         "summary": "Get Run Steps"
       }
     },
+    "/v1/runs/{run_id}/stream": {
+      "get": {
+        "description": "\u00a76.10 run lifecycle stream as Server-Sent Events for an external client\n(CW1) \u2014 the same stream the studio consumes, now on the public `/v1`\nsurface so integrations get pushed think/act/observe/token/\u2026\u2192`run_complete`\nframes instead of polling `GET \u2026/runs/{id}`.\n\n`Last-Event-ID` (header or `?after=`) replays from exactly that stream\nposition; `?tokens=false` omits the best-effort live token deltas (and their\npub/sub channel). Replayed lifecycle events never carry tokens (\u00a76.10). The\nstream ends after the terminal event; a run already finished at connect ends\nafter a short grace if its stream has expired (fall back to `GET \u2026/steps`).\nThe P9.7 concurrency permit taken in `_v1_auth` is held for the connection's\nlifetime, so a long-lived stream counts against the key's `max_concurrency`.",
+        "operationId": "stream_run_v1_runs__run_id__stream_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stream Run"
+      }
+    },
     "/v1/sync/export": {
       "get": {
         "description": "The whole workspace's config tier as a downloadable WS7-layout zip.",

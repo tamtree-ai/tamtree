@@ -27,7 +27,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
 from sqlalchemy import text
@@ -62,7 +62,7 @@ from tamtree_server.concurrency import (
     concurrency_exceeded,
 )
 from tamtree_server.crypto import EnvelopeCrypto
-from tamtree_server.events import TERMINAL_EVENTS, RedisRunEventStream
+from tamtree_server.events import TERMINAL_EVENTS, RedisRunEventStream, run_sse_frames
 from tamtree_server.ratelimit import KeyRateLimiter, RateLimited
 
 _McpEndpoint = Callable[..., Awaitable[None]]
@@ -833,6 +833,47 @@ async def get_run(run_id: str, deps: DepsDep) -> RunOut:
 async def get_run_steps(run_id: str, deps: DepsDep) -> StepPage:
     detail = await _fetch_run_detail(deps, run_id)
     return StepPage(items=detail.steps, next_cursor=None)
+
+
+@router.get(
+    "/runs/{run_id}/stream",
+    dependencies=[scope("read:runs")],
+    response_class=StreamingResponse,
+)
+async def stream_run(run_id: str, request: Request, deps: DepsDep) -> Response:
+    """§6.10 run lifecycle stream as Server-Sent Events for an external client
+    (CW1) — the same stream the studio consumes, now on the public `/v1`
+    surface so integrations get pushed think/act/observe/token/…→`run_complete`
+    frames instead of polling `GET …/runs/{id}`.
+
+    `Last-Event-ID` (header or `?after=`) replays from exactly that stream
+    position; `?tokens=false` omits the best-effort live token deltas (and their
+    pub/sub channel). Replayed lifecycle events never carry tokens (§6.10). The
+    stream ends after the terminal event; a run already finished at connect ends
+    after a short grace if its stream has expired (fall back to `GET …/steps`).
+    The P9.7 concurrency permit taken in `_v1_auth` is held for the connection's
+    lifetime, so a long-lived stream counts against the key's `max_concurrency`."""
+    async with _tx(deps) as conn:  # workspace-scoped: a cross-workspace run 404s
+        row = (
+            await conn.execute(text("SELECT status FROM runs WHERE id = :id"), {"id": run_id})
+        ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"run {run_id} not found")
+    if deps.events is None:
+        raise ApiError(500, "internal", "event stream is unavailable")
+    last_event_id = request.headers.get("Last-Event-ID") or request.query_params.get("after")
+    include_tokens = request.query_params.get("tokens", "true").lower() != "false"
+    return StreamingResponse(
+        run_sse_frames(
+            deps.events,
+            run_id,
+            last_event_id=last_event_id,
+            terminal_at_connect=str(row.status) in TERMINAL_STATUSES,
+            include_tokens=include_tokens,
+        ),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 # -- conversations (§6.9) ----------------------------------------------------

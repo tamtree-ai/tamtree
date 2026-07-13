@@ -19,11 +19,19 @@ from typing import Any
 from redis.asyncio import Redis
 from tamtree_sdk.events import RunEvent, TokenEvent, run_event_adapter
 
-__all__ = ["RedisRunEventStream"]
+__all__ = ["FINISHED_STREAM_GRACE_S", "RedisRunEventStream", "run_sse_frames", "sse_frame"]
 
 TERMINAL_EVENTS = frozenset({"run_complete", "run_failed"})
 POST_TERMINAL_TTL_SECONDS = 86_400  # 24 h (§6.10)
 STREAM_MAXLEN = 4096
+# A run whose stream has already expired (or finishes with nothing left to
+# replay) ends after this grace instead of hanging — the caller falls back to
+# `GET …/steps`.
+FINISHED_STREAM_GRACE_S = 5.0
+
+
+def sse_frame(entry_id: str, event_name: str, data: str) -> str:
+    return f"id: {entry_id}\nevent: {event_name}\ndata: {data}\n\n"
 
 
 def _events_key(run_id: str) -> str:
@@ -159,3 +167,37 @@ class RedisRunEventStream:
             with contextlib.suppress(asyncio.CancelledError):
                 await lifecycle_task
                 await tokens_task
+
+
+async def run_sse_frames(
+    events: RedisRunEventStream,
+    run_id: str,
+    *,
+    last_event_id: str | None,
+    terminal_at_connect: bool,
+    include_tokens: bool = True,
+    grace_s: float = FINISHED_STREAM_GRACE_S,
+) -> AsyncIterator[str]:
+    """The §6.10 run lifecycle stream as SSE `id:/event:/data:` frames — shared
+    by the studio (`/api/runs/{id}/stream`) and public (`/v1/runs/{id}/stream`)
+    routes. `last_event_id` replays from exactly that position; `include_tokens`
+    merges the best-effort live token deltas (`False` skips the pub/sub channel
+    entirely). Replayed lifecycle events never carry tokens (§6.10 — token ids
+    are synthetic and non-replayable). A run already terminal at connect ends
+    after `grace_s` rather than hanging when its stream has expired."""
+    subscribe = events.subscribe_with_tokens if include_tokens else events.subscribe
+
+    async def frames() -> AsyncIterator[str]:
+        async for entry_id, event in subscribe(run_id, last_event_id):
+            yield sse_frame(entry_id, event.event, event.model_dump_json())
+
+    if terminal_at_connect:
+        try:
+            async with asyncio.timeout(grace_s):
+                async for frame in frames():
+                    yield frame
+        except TimeoutError:
+            return
+    else:
+        async for frame in frames():
+            yield frame

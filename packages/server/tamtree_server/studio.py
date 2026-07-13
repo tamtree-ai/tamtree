@@ -25,7 +25,6 @@ scopes to the session's workspace: the RLS GUC is set per-transaction and
 each query also filters by `workspace_id` (belt and braces).
 """
 
-import asyncio
 import contextlib
 import json
 import uuid
@@ -56,6 +55,7 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.events import run_sse_frames
 from tamtree_server.publishing import dispatch_promotion, stage_publish
 from tamtree_server.triggers import deregister_flow_triggers, register_flow_triggers
 from tamtree_server.v1 import (
@@ -82,10 +82,6 @@ from tamtree_server.v1 import (
 __all__ = ["studio_flows_router"]
 
 studio_flows_router = APIRouter(prefix="/api", dependencies=[Depends(require_workspace)])
-
-# A finished run whose Redis stream has expired has nothing to tail; cap the
-# wait so the client falls back to /steps instead of hanging on silence.
-FINISHED_STREAM_GRACE_S = 5.0
 
 
 @asynccontextmanager
@@ -1052,10 +1048,6 @@ async def get_node_output(
 # -- SSE ------------------------------------------------------------------------
 
 
-def _sse_frame(entry_id: str, event_name: str, data: str) -> str:
-    return f"id: {entry_id}\nevent: {event_name}\ndata: {data}\n\n"
-
-
 @studio_flows_router.get("/runs/{run_id}/stream")
 async def stream_run(run_id: str, request: Request, ctx: WorkspaceDep, deps: DepsDep) -> Response:
     """§6.10 lifecycle stream as SSE. `Last-Event-ID` (header or `?after=`)
@@ -1066,26 +1058,14 @@ async def stream_run(run_id: str, request: Request, ctx: WorkspaceDep, deps: Dep
         raise ApiError(500, "internal", "event stream is unavailable")
     async with _tx(deps, ctx.workspace_id) as conn:
         run = await _fetch_run(conn, ctx.workspace_id, run_id)
-    terminal_at_connect = str(run.status) in TERMINAL_STATUSES
     last_event_id = request.headers.get("Last-Event-ID") or request.query_params.get("after")
-    events = deps.events
-
-    async def tail() -> AsyncIterator[str]:
-        try:
-            if terminal_at_connect:
-                async with asyncio.timeout(FINISHED_STREAM_GRACE_S):
-                    async for entry_id, event in events.subscribe_with_tokens(
-                        run_id, last_event_id
-                    ):
-                        yield _sse_frame(entry_id, event.event, event.model_dump_json())
-            else:
-                async for entry_id, event in events.subscribe_with_tokens(run_id, last_event_id):
-                    yield _sse_frame(entry_id, event.event, event.model_dump_json())
-        except TimeoutError:
-            return
-
     return StreamingResponse(
-        tail(),
+        run_sse_frames(
+            deps.events,
+            run_id,
+            last_event_id=last_event_id,
+            terminal_at_connect=str(run.status) in TERMINAL_STATUSES,
+        ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

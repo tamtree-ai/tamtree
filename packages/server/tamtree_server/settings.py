@@ -94,6 +94,11 @@ class Settings(BaseSettings):
     # the directory exists) the API serves it — §4's "server + frontend
     # (static)" api service. Unset in dev/tests, where Vite serves the SPA.
     static_dir: str | None = Field(default=None, validation_alias="TAMTREE_STATIC_DIR")
+    # P10.6: the WS9 gallery + `seed --dev` corpus live in `examples/`. From a
+    # source checkout it resolves relative to the package; the production image
+    # ships the corpus and sets this so a `--no-editable` install (where the
+    # package lands in site-packages) still finds it.
+    examples_dir: str = Field(default="", validation_alias="TAMTREE_EXAMPLES_DIR")
     # P9.7 concurrent-run quota: the instance-wide default cap applied when
     # `workspaces.max_concurrent_runs` is NULL. Kept as a raw string so a
     # malformed value degrades to unlimited (fail-open) instead of failing

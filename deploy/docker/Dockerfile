@@ -64,8 +64,12 @@ RUN useradd --system --user-group --home-dir /app --shell /usr/sbin/nologin tamt
 WORKDIR /app
 COPY --from=python-builder --chown=tamtree:tamtree /app/.venv /app/.venv
 COPY --from=frontend --chown=tamtree:tamtree /src/packages/frontend/dist /app/static
+# The WS9 gallery + `seed --dev` corpus (P10.6): a --no-editable install can't
+# resolve examples/ relative to the package, so ship it and point at it.
+COPY --chown=tamtree:tamtree examples /app/examples
 ENV PATH="/app/.venv/bin:$PATH" \
-    TAMTREE_STATIC_DIR=/app/static
+    TAMTREE_STATIC_DIR=/app/static \
+    TAMTREE_EXAMPLES_DIR=/app/examples
 USER tamtree
 EXPOSE 8000
 # Meaningful for the api role only (the worker serves no HTTP); compose/Helm

@@ -1,0 +1,92 @@
+# Self-host production guide
+
+Tamtree is Compose-first, Helm for production and scale. Compose gets you
+running on one host in minutes; Kubernetes is the scale and SaaS path — never a
+prerequisite.
+
+## Deployment shapes
+
+| Shape | Command | When |
+|---|---|---|
+| All-in-one | `docker compose up` (`tamtree all`) | single host, evaluation, small prod |
+| Split roles, one host | `docker-compose.scale.yml` overlay | scale roles independently on one host |
+| Kubernetes | the [Helm chart](https://github.com/tamtree/tamtree/tree/main/deploy/helm) | multi-node, autoscaling, SaaS |
+
+Every shape runs the **same image**; the role is selected by command (§18.2).
+Service boundaries, task-queue assignments, and database grants are identical
+across shapes — moving between them is configuration, not architecture.
+
+## Backing services (bring-your-own)
+
+Any bundled service can be swapped for a managed one by pointing an environment
+variable at your endpoint:
+
+| Service | Bundled | Managed via |
+|---|---|---|
+| Postgres (+pgvector) | container | `TAMTREE_DATABASE_URL` — RDS, Cloud SQL, Neon, Supabase, … |
+| Redis | container | `TAMTREE_REDIS_URL` (use `rediss://` + AUTH for TLS) |
+| Temporal | `auto-setup` (dev) / official Helm chart (prod) | `TAMTREE_TEMPORAL_ADDRESS` |
+| Object store | `file://` volume (single-node) | `TAMTREE_OBJECT_STORE=s3://…` + `TAMTREE_S3_ENDPOINT_URL` |
+| Vector store | pgvector | `TAMTREE_QDRANT_URL` |
+
+### Object store and multi-node (important)
+
+The `file://` object store only works when every process shares one disk. In any
+**multi-node** deployment set `TAMTREE_MULTI_NODE=true` and configure an
+S3-compatible object store (`TAMTREE_OBJECT_STORE=s3://<bucket>`). With
+`TAMTREE_MULTI_NODE=true`, a `file://` object store is **refused at boot** — this
+is deliberate (a shared local volume cannot back pods on different nodes). Any
+S3-compatible endpoint works: AWS S3, GCS, Cloudflare R2, or MinIO (set
+`TAMTREE_S3_ENDPOINT_URL`); credentials come from the standard `AWS_*`
+environment.
+
+## Kubernetes (Helm)
+
+The chart deploys the app tier as one Deployment per role from the single image,
+with KEDA autoscaling worker pools on Temporal task-queue backlog. See
+[`deploy/helm/README.md`](https://github.com/tamtree/tamtree/blob/main/deploy/helm/README.md)
+for the full values reference. In short:
+
+```sh
+# Demo (bundled infra):
+helm install tt deploy/helm/tamtree \
+  --set image.repository=<registry>/tamtree --set image.tag=0.1.0 \
+  --set secrets.rootKey="$(openssl rand -base64 32)" \
+  --set secrets.jwtSecret="$(openssl rand -base64 32)"
+```
+
+For production: turn the bundled infra **off** (`postgresql.enabled=false`,
+`redis.enabled=false`, `temporal.enabled=false`, `minio.enabled=false`), point
+at managed services, and supply secrets via a pre-created Secret
+(`secrets.existingSecret`). KEDA must be installed cluster-wide, or set
+`keda.enabled=false` for static replicas.
+
+Security posture is enforced by the chart: every Tamtree pod runs
+`runAsNonRoot` + `readOnlyRootFilesystem` + dropped capabilities (SEC-D2), and
+TLS is required at ingress (SEC-H3).
+
+## The Temporal dev-vs-prod boundary (§15)
+
+The bundled `temporalio/auto-setup` container is a **development convenience** —
+a single process that self-provisions its schema. It is fine for Compose and for
+kind smoke tests, **not** for production.
+
+For production, run a real Temporal cluster:
+
+- Use the [official Temporal Helm chart](https://github.com/temporalio/helm-charts)
+  (or Temporal Cloud) with a **dedicated Postgres/Cassandra** — Temporal's
+  history is write-heavy and must be isolated from the app OLTP database.
+- Point `TAMTREE_TEMPORAL_ADDRESS` at its frontend service and set
+  `temporal.enabled=false` in the Helm values.
+- The two namespaces (`tamtree-runs`, `tamtree-system`) are created by the
+  `temporal-namespaces` init job; ensure they exist with your retention policy.
+
+## Secrets & transport
+
+- `TAMTREE_ROOT_KEY` (credential encryption) and `TAMTREE_JWT_SECRET` (sessions)
+  are required in prod — boot refuses empty or short values (SEC-A3). Supply real
+  values or an existing Secret; never commit them.
+- Prefer TLS on every backing connection: `sslmode=require` for Postgres,
+  `rediss://` for Redis, TLS/mTLS for Temporal. A prod boot logs a warning for
+  any plaintext backing connection (it warns rather than refuses — private
+  networks are legitimate).

@@ -1,8 +1,9 @@
 # Contributing to Tamtree
 
-> Stub (P0.7). The full contributor quickstart lands with the docs site
-> (P10.6). Architecture: [docs/architecture.md](docs/architecture.md);
-> task tracker: [ROADMAP.md](ROADMAP.md).
+> User-facing docs live in [`docs/`](docs/) (built with MkDocs — `mkdocs serve`);
+> architecture is [docs/architecture.md](docs/architecture.md); the task tracker
+> is [ROADMAP.md](ROADMAP.md). This page is the contributor quickstart: the
+> from-source product loop, the gates, and plugin live-dev.
 
 ## Prerequisites
 

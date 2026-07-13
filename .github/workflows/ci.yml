@@ -93,6 +93,14 @@ jobs:
       # the smoke itself — the microkernel claim, falsifiable.
       - run: make kernel-smoke
 
+  docs-build:
+    name: mkdocs build --strict (P10.6)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run --with mkdocs-material mkdocs build --strict
+
   # ---- P10.4 deployment jobs -------------------------------------------------
   # Build the production image once and share it (as a tarball artifact) with
   # the Compose smoke, kind/Helm smoke, and trivy scan below.

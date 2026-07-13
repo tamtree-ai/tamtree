@@ -1,0 +1,49 @@
+site_name: Tamtree
+site_description: Agent-first workflow orchestrator — self-host docs
+docs_dir: docs
+repo_url: https://github.com/tamtree/tamtree
+edit_uri: ""
+
+theme:
+  name: material
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: green
+      toggle:
+        icon: material/weather-night
+        name: Dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: green
+      toggle:
+        icon: material/weather-sunny
+        name: Light mode
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+
+markdown_extensions:
+  - admonition
+  - pymdownx.superfences
+  - pymdownx.highlight
+  - toc:
+      permalink: true
+
+# Internal design notes that are not part of the published site.
+not_in_nav: |
+  frontend-design-alignment.md
+
+nav:
+  - Home: index.md
+  - Quickstart (Compose): quickstart.md
+  - Self-host production guide: self-hosting.md
+  - Guides:
+      - Authoring nodes & tools: authoring-nodes.md
+      - Plugins: plugins.md
+      - MCP (client & server): mcp.md
+      - Embeddable widget: widgets.md
+  - API reference: api-reference.md
+  - Contributing: contributing.md
+  - Architecture: architecture.md

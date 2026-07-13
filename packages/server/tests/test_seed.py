@@ -6,6 +6,7 @@ touching anything (SEC-A3 boot-refusal pattern)."""
 import io
 import uuid
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 import httpx
 import pytest
@@ -116,3 +117,17 @@ async def test_printed_credentials_open_the_gallery(
 def test_seed_refuses_prod(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TAMTREE_ENV", "prod")
     assert cli_main(["seed", "--dev"]) != 0
+
+
+def test_examples_dir_honors_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # P10.6: the production image sets TAMTREE_EXAMPLES_DIR because a
+    # --no-editable install can't resolve examples/ relative to the package.
+    monkeypatch.setenv("TAMTREE_EXAMPLES_DIR", str(tmp_path))
+    assert default_examples_dir() == tmp_path
+
+
+def test_examples_dir_falls_back_to_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("TAMTREE_EXAMPLES_DIR", raising=False)
+    resolved = default_examples_dir()
+    assert resolved.name == "examples"
+    assert (resolved / "kernel-smoke.flow.json").exists()

@@ -12,9 +12,12 @@
 **/.DS_Store
 docs
 snapshots
-examples
 ee
 demo
+# examples/ is NOT ignored: the runtime image ships the WS9 gallery + seed --dev
+# corpus (P10.6, TAMTREE_EXAMPLES_DIR). Drop the dev-only bits from the image.
+examples/**/*.golden.json
+examples/plugins
 **/test-results
 # e2e is not built into the image, but pnpm --frozen-lockfile validates every
 # workspace importer, so its package.json must stay in the context.

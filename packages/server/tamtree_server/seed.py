@@ -55,8 +55,18 @@ FLOW_NAMES = {
 
 
 def default_examples_dir() -> Path:
-    """The from-source checkout's `examples/` (the product loop is
-    from-source by definition — D15)."""
+    """Where the `examples/` corpus lives (the WS9 gallery + `seed --dev`).
+
+    `TAMTREE_EXAMPLES_DIR` wins when set (the production image ships the corpus
+    and points here — a `--no-editable` install puts this module in
+    site-packages, so the source-relative fallback below would miss). Otherwise
+    the from-source checkout's `examples/` (the product loop is from-source by
+    definition — D15)."""
+    from tamtree_server.settings import Settings
+
+    configured = Settings().examples_dir
+    if configured:
+        return Path(configured)
     return Path(__file__).resolve().parents[3] / "examples"
 
 

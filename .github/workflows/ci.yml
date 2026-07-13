@@ -60,6 +60,8 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      # P8.6 (WS6): the embeddable widget bundle must stay under the gz budget.
+      - run: pnpm --filter @tamtree/widget size
 
   license-audit:
     name: license audit + ee/ boundary + n8n ban (§18.3, §8, §19.4)

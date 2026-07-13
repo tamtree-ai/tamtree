@@ -434,3 +434,66 @@ async def test_message_rate_limited_per_widget(stack: Any, redis_client: Redis) 
         await asyncio.sleep(0)  # let any started workflow settle
     finally:
         app.state.rate_limiter = None
+
+
+# -- P8.6 security: no secret / internal strings in any widget-served payload --
+
+
+async def test_no_secret_or_internal_strings_in_widget_payloads(stack: Any) -> None:
+    """The public widget surface is served to an anonymous visitor on an
+    untrusted origin. It must never carry the widget signing secret, and the
+    public config must not leak internal identifiers or the origin allowlist
+    (which would enable enumeration / partner disclosure)."""
+    api, engine, ws, _runner, _app = stack
+    flow_id = await _crew_flow(api)
+    # A second allowlisted origin the visitor must never learn about.
+    secret_origin = "https://internal-partner.example.net"
+    widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN, secret_origin])
+
+    bodies: list[str] = []
+
+    config = await api.get(f"/v1/widgets/{widget_id}/config")
+    assert config.status_code == 200, config.text
+    # The config payload carries ONLY display fields — no workspace_id/flow_id,
+    # no allowed_origins, no rate_limit_rpm.
+    assert set(config.json()) == {"widget_id", "name", "type", "config"}
+    bodies.append(config.text)
+
+    # The iframe hosted page is widget-served too.
+    bodies.append((await api.get(f"/widget/{widget_id}/embed")).text)
+
+    session = await api.post(
+        f"/v1/widgets/{widget_id}/session",
+        json={"visitor_id": "sec"},
+        headers={"Origin": ORIGIN},
+    )
+    assert session.status_code == 201, session.text
+    bodies.append(session.text)
+    token = session.json()["token"]
+    auth = {"Origin": ORIGIN, "Authorization": f"Bearer {token}"}
+
+    conv = await api.post(f"/v1/widgets/{widget_id}/conversation", headers=auth)
+    bodies.append(conv.text)
+    conversation_id = conv.json()["conversation_id"]
+
+    message = await api.post(
+        f"/v1/widgets/{widget_id}/message",
+        json={"conversation_id": conversation_id, "content": "hello"},
+        headers=auth,
+    )
+    bodies.append(message.text)
+    run_id = message.json()["run_id"]
+
+    async with api.stream(
+        "GET",
+        f"/v1/widgets/{widget_id}/stream",
+        params={"run_id": run_id, "token": token},
+        headers={"Origin": ORIGIN},
+    ) as response:
+        bodies.append((await response.aread()).decode())
+
+    haystack = "\n".join(bodies)
+    # The widget HMAC signing secret must never traverse to a visitor.
+    assert JWT_SECRET not in haystack
+    # The other allowlisted origin must not leak on any widget-served payload.
+    assert secret_origin not in haystack

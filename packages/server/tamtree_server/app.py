@@ -13,6 +13,7 @@ origin do the rest); CORS allows only the `TAMTREE_PUBLIC_URL` origin.
 `/v1` is header-auth-only and never reads cookies.
 """
 
+import html
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
@@ -20,7 +21,7 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.cors import CORSMiddleware
@@ -157,6 +158,51 @@ def _mount_spa(app: FastAPI) -> None:
         if full_path and "/" not in full_path and candidate.is_file():
             return FileResponse(candidate)  # top-level files: favicon.ico, vite.svg, …
         return FileResponse(index_file)  # client-side routing → index.html
+
+
+def _mount_widget(app: FastAPI) -> None:
+    """P8.5 (WS6): serve the embeddable widget bundle + a hosted iframe page.
+
+    - `GET /widget.js` streams the built `@tamtree/widget` IIFE (path from
+      `TAMTREE_WIDGET_BUNDLE`) so a customer's `<script src=".../widget.js">`
+      embed has a real, cacheable source. 404 when the bundle isn't configured
+      (dev/tests: build it and point the setting at it). The bundle is the
+      public, secret-free runtime — safe to serve to any origin.
+    - `GET /widget/{id}/embed` returns a minimal first-party page that boots the
+      widget, so a host that can't run arbitrary scripts can `<iframe>` it. The
+      widget then talks to this same origin, so the widget's allowlist must
+      include this Tamtree host (or `*`).
+
+    Both are registered before `_mount_spa` so they win over the SPA catch-all."""
+
+    @app.get("/widget.js", include_in_schema=False)
+    async def widget_bundle() -> FileResponse:
+        bundle = Settings().widget_bundle_path
+        if not bundle or not Path(bundle).is_file():
+            raise ApiError(404, "not_found", "widget bundle not available")
+        return FileResponse(
+            bundle,
+            media_type="text/javascript",
+            headers={"Cache-Control": "public, max-age=300"},
+        )
+
+    @app.get("/widget/{widget_id}/embed", include_in_schema=False)
+    async def widget_embed_page(widget_id: str) -> HTMLResponse:
+        # widget_id lands in an HTML attribute — escape it (invalid ids simply
+        # fail the runtime's own config fetch, which degrades to nothing).
+        safe_id = html.escape(widget_id, quote=True)
+        api_base = html.escape(Settings().public_url.rstrip("/"), quote=True)
+        page = (
+            "<!doctype html><html lang=en><head><meta charset=utf-8>"
+            '<meta name=viewport content="width=device-width,initial-scale=1">'
+            "<title>Tamtree</title>"
+            "<style>html,body{margin:0;height:100%;background:transparent}</style>"
+            "</head><body>"
+            f'<script src="/widget.js" data-widget-id="{safe_id}"'
+            f' data-api-base="{api_base}" defer></script>'
+            "</body></html>"
+        )
+        return HTMLResponse(page, headers={"Cache-Control": "public, max-age=300"})
 
 
 @asynccontextmanager
@@ -404,6 +450,7 @@ def create_app(
         code = _STATUS_CODES.get(exc.status_code, "internal")
         return ApiError(exc.status_code, code, str(exc.detail)).response()
 
+    _mount_widget(app)  # widget bundle + iframe page, before the SPA catch-all
     _mount_spa(app)  # last: the SPA catch-all must lose to every route above
     return app
 

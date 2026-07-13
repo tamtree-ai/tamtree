@@ -21,6 +21,7 @@ import {
   Lightbulb,
   ListChecks,
   LogOut,
+  MessageCircle,
   MessageSquareHeart,
   Moon,
   Search,
@@ -83,6 +84,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       { to: '/models', label: 'Models', icon: Cpu },
       { to: '/routing', label: 'Routing', icon: Waypoints },
       { to: '/credentials', label: 'Credentials', icon: KeyRound },
+      { to: '/widgets', label: 'Widgets', icon: MessageCircle },
     ],
   },
 ];

@@ -94,6 +94,11 @@ class Settings(BaseSettings):
     # the directory exists) the API serves it — §4's "server + frontend
     # (static)" api service. Unset in dev/tests, where Vite serves the SPA.
     static_dir: str | None = Field(default=None, validation_alias="TAMTREE_STATIC_DIR")
+    # P8.5 (WS6): the built embeddable widget IIFE (`@tamtree/widget` →
+    # `dist/tamtree-widget.iife.js`). When set (and the file exists) the API
+    # serves it at `GET /widget.js` so a customer's embed snippet has a real,
+    # cacheable source. Unset in dev/tests (build + point this at it to embed).
+    widget_bundle_path: str | None = Field(default=None, validation_alias="TAMTREE_WIDGET_BUNDLE")
     # P10.6: the WS9 gallery + `seed --dev` corpus live in `examples/`. From a
     # source checkout it resolves relative to the package; the production image
     # ships the corpus and sets this so a `--no-editable` install (where the

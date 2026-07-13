@@ -81,6 +81,37 @@ For production, run a real Temporal cluster:
 - The two namespaces (`tamtree-runs`, `tamtree-system`) are created by the
   `temporal-namespaces` init job; ensure they exist with your retention policy.
 
+## Using AWS Bedrock
+
+Bedrock is a first-class model provider. On a self-host / single-tenant /
+dedicated deployment, the AI worker authenticates to Bedrock with **one AWS
+identity** shared by the whole install.
+
+1. **Create the model profile** in Studio → Models: provider *Bedrock (AWS)*,
+   model = the exact Bedrock model id or cross-region inference profile (e.g.
+   `us.anthropic.claude-sonnet-4-5-20250929-v1:0`). Region is optional if
+   `AWS_REGION` is set on the worker. Enable model access for that model in the
+   Bedrock console first.
+2. **Put the AWS credentials on the worker** (the `tamtree all` container, or
+   the split `worker-runs`), not on `api`:
+   - **Kubernetes (preferred):** an IAM role via instance profile / IRSA on the
+     worker ServiceAccount
+     ([`serviceaccount.yaml`](https://github.com/tamtree/tamtree/blob/main/deploy/helm/tamtree/templates/serviceaccount.yaml)).
+     The chart also already injects `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`
+     from its Secret into every worker via `envFrom`, so if you populate those
+     for S3 they cover Bedrock too — provided the IAM principal holds
+     `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream`.
+   - **Compose:** add the `AWS_*` vars to the shared `x-app-env` anchor in
+     `deploy/docker/docker-compose.yml` (the Compose `.env` is
+     substitution-only — it is not injected into containers, so the anchor is
+     the place to add them).
+
+> **Tenancy constraint.** Worker-level AWS credentials are a single operator
+> identity shared by every workspace — appropriate for self-host,
+> single-tenant, or dedicated-tier deployments only. Pooled multi-tenant SaaS
+> requires **per-workspace** AWS credentials, attached to the model profile in
+> the encrypted credential store.
+
 ## Secrets & transport
 
 - `TAMTREE_ROOT_KEY` (credential encryption) and `TAMTREE_JWT_SECRET` (sessions)

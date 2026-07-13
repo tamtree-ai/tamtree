@@ -1,0 +1,121 @@
+"""Deployment smoke (P10.4): drive a real flow run against a *running* Tamtree
+instance over HTTP — the Compose and kind/Helm CI jobs both point this at their
+API. It exercises the whole path (studio auth → /v1 key → publish → Temporal
+worker → object store → run) end to end, on the deterministic FakeModel-free
+pipeline nodes so it needs no model credentials.
+
+    uv run python scripts/deploy_smoke.py --base-url http://localhost:8000
+
+Exits 0 only when the run reaches `succeeded`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+import uuid
+
+import httpx
+
+# A trivial published-and-runnable pipeline: manual trigger → set a field. No
+# model profile required, terminates in well under a second.
+SMOKE_FLOW = {
+    "api_version": "tamtree.dev/v1",
+    "flow_type": "pipeline",
+    "nodes": [
+        {"id": "start", "type": "tamtree.manual_trigger", "position": [0.0, 0.0]},
+        {
+            "id": "greet",
+            "type": "tamtree.set",
+            "position": [200.0, 0.0],
+            "params": {"fields": {"greeting": "hello"}},
+        },
+    ],
+    "connections": [{"from_node": "start", "to_node": "greet"}],
+    "nodes_in_order": ["start", "greet"],
+}
+
+TERMINAL = {"succeeded", "failed", "cancelled", "canceled", "error"}
+
+
+def _status(payload: dict) -> str:
+    # run_flow returns a RunDetail ({run: {...}}); get_run returns a RunOut.
+    run = payload.get("run", payload)
+    return str(run.get("status", "")).lower()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--base-url", default="http://localhost:8000")
+    parser.add_argument("--timeout", type=float, default=120.0, help="run poll budget (s)")
+    args = parser.parse_args()
+    base = args.base_url.rstrip("/")
+
+    suffix = uuid.uuid4().hex[:8]
+    email = f"smoke-{suffix}@tamtree.test"
+    # SEC-A4: mutating /api requests must carry the studio-client header.
+    studio = {"X-Tamtree-Client": "studio"}
+    with httpx.Client(base_url=base, timeout=30.0) as client:
+        # 1. Register a fresh workspace (sets the studio session cookie).
+        reg = client.post(
+            "/api/auth/register",
+            headers=studio,
+            json={"name": "Smoke", "email": email, "password": "smoke-pw-123456"},
+        )
+        reg.raise_for_status()
+        print(f"registered {email}")
+
+        # 2. Mint a /v1 API key (studio-session authenticated, one-time plaintext).
+        key_resp = client.post(
+            "/api/keys",
+            headers=studio,
+            json={"name": "smoke", "scopes": ["run:flow", "read:runs", "write:flows"]},
+        )
+        key_resp.raise_for_status()
+        api_key = key_resp.json()["key"]
+        auth = {"Authorization": f"Bearer {api_key}"}
+        print("minted /v1 key")
+
+        # 3. Create + publish v1 in one call (ungated workspace ⇒ runnable).
+        create = client.post(
+            "/v1/flows",
+            headers=auth,
+            json={"name": f"smoke-{suffix}", "definition": SMOKE_FLOW},
+        )
+        create.raise_for_status()
+        flow_id = create.json()["id"]
+        print(f"created + published flow {flow_id}")
+
+        # 4. Run it. 200 ⇒ already terminal within the sync window; 202 ⇒ poll.
+        run = client.post(f"/v1/flows/{flow_id}/run", headers=auth)
+        run.raise_for_status()
+        run_id = _status_and_id(run.json())
+        status = _status(run.json())
+        print(f"run {run_id} started (status={status or 'queued'})")
+
+        # 5. Poll to a terminal status.
+        deadline = time.monotonic() + args.timeout
+        while status not in TERMINAL:
+            if time.monotonic() > deadline:
+                print(f"TIMEOUT: run {run_id} still {status!r} after {args.timeout}s")
+                return 1
+            time.sleep(1.0)
+            poll = client.get(f"/v1/runs/{run_id}", headers=auth)
+            poll.raise_for_status()
+            status = _status(poll.json())
+
+    if status == "succeeded":
+        print(f"SMOKE PASS: run {run_id} succeeded")
+        return 0
+    print(f"SMOKE FAIL: run {run_id} ended {status!r}")
+    return 1
+
+
+def _status_and_id(payload: dict) -> str:
+    run = payload.get("run", payload)
+    return str(run["id"])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

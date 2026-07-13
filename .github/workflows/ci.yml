@@ -93,6 +93,131 @@ jobs:
       # the smoke itself — the microkernel claim, falsifiable.
       - run: make kernel-smoke
 
+  # ---- P10.4 deployment jobs -------------------------------------------------
+  # Build the production image once and share it (as a tarball artifact) with
+  # the Compose smoke, kind/Helm smoke, and trivy scan below.
+  build-image:
+    name: build production image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          tags: tamtree:ci
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          outputs: type=docker,dest=/tmp/tamtree-image.tar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tamtree-image
+          path: /tmp/tamtree-image.tar
+          retention-days: 1
+
+  compose-smoke:
+    name: Compose smoke (up → health → scripted run)
+    needs: build-image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: tamtree-image
+          path: /tmp
+      - run: docker load --input /tmp/tamtree-image.tar
+      - name: Bring the stack up (4 containers + init jobs), wait for health
+        working-directory: deploy/docker
+        env:
+          TAMTREE_IMAGE: tamtree:ci
+          TAMTREE_ROOT_KEY: ci-root-key-0123456789abcdef0123456789abcdef
+          TAMTREE_JWT_SECRET: ci-jwt-secret-0123456789abcdef0123456789abcdef
+        run: docker compose up -d --wait --wait-timeout 300
+      - name: Scripted API flow run (register → publish → run → succeeded)
+        run: uv run --with httpx python scripts/deploy_smoke.py --base-url http://localhost:8000
+      - name: Dump logs on failure
+        if: failure()
+        working-directory: deploy/docker
+        run: docker compose logs --tail 200
+      - name: Tear down
+        if: always()
+        working-directory: deploy/docker
+        env:
+          TAMTREE_ROOT_KEY: ci
+          TAMTREE_JWT_SECRET: ci
+        run: docker compose down -v
+
+  helm-smoke:
+    name: kind Helm install + smoke
+    needs: build-image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: azure/setup-helm@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: tamtree-image
+          path: /tmp
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+      - name: Load the image into kind
+        run: |
+          docker load --input /tmp/tamtree-image.tar
+          kind load docker-image tamtree:ci --name chart-testing
+      - name: helm install (bundled infra, KEDA off — CRDs not installed here)
+        # No --wait: workers only become Ready once the post-install namespaces
+        # hook runs, so waiting on main-resource readiness first would deadlock.
+        # helm still blocks on the hook Jobs (migrate/namespaces/bucket).
+        run: |
+          helm install tt deploy/helm/tamtree \
+            --set image.repository=tamtree --set image.tag=ci --set image.pullPolicy=Never \
+            --set keda.enabled=false \
+            --set secrets.rootKey=ci-root-key-0123456789abcdef0123456789abcdef \
+            --set secrets.jwtSecret=ci-jwt-secret-0123456789abcdef0123456789abcdef \
+            --timeout 600s
+      - name: Wait for the app to roll out (migrations already ran as hooks)
+        run: |
+          kubectl rollout status deploy/tt-tamtree-api --timeout=300s
+          kubectl rollout status deploy/tt-tamtree-worker-default --timeout=300s
+      - name: Port-forward the API and run the smoke
+        run: |
+          kubectl port-forward svc/tt-tamtree-api 8000:8000 &
+          for _ in $(seq 1 30); do
+            curl -fsS http://localhost:8000/api/health >/dev/null 2>&1 && break || sleep 2
+          done
+          uv run --with httpx python scripts/deploy_smoke.py --base-url http://localhost:8000
+      - name: Dump state on failure
+        if: failure()
+        run: |
+          kubectl get pods,jobs
+          kubectl describe pods -l app.kubernetes.io/part-of=tamtree | tail -100
+          kubectl logs -l app.kubernetes.io/component=api --tail 100 || true
+
+  trivy-scan:
+    name: trivy image scan (SEC-G2)
+    needs: build-image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tamtree-image
+          path: /tmp
+      - run: docker load --input /tmp/tamtree-image.tar
+      - name: Scan for HIGH/CRITICAL with a known fix
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: tamtree:ci
+          format: table
+          exit-code: "1"
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          vuln-type: os,library
+
   live-smoke:
     name: nightly live smoke (one API model + Ollama, P4.11)
     # Nightly only — never on PR/push: it costs API tokens and needs Ollama.

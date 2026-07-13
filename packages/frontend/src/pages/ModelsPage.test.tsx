@@ -120,4 +120,39 @@ describe('ModelsPage', () => {
       api_key: 'sk-ant-secret',
     });
   });
+
+  it('creates a Bedrock profile with a region and no API key', async () => {
+    // Radix Select drives itself with pointer capture + scrollIntoView, neither
+    // of which jsdom implements — stub them so the dropdown can open.
+    Element.prototype.hasPointerCapture = () => false;
+    Element.prototype.releasePointerCapture = () => {};
+    Element.prototype.scrollIntoView = () => {};
+
+    const fetchMock = stubApi([]);
+    mount();
+    fireEvent.click(await screen.findByText('Add model'));
+
+    fireEvent.pointerDown(screen.getByLabelText('Provider'), { button: 0, pointerType: 'mouse' });
+    fireEvent.click(await screen.findByRole('option', { name: 'Bedrock (AWS)' }));
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Bedrock Claude' } });
+    fireEvent.change(screen.getByLabelText('Model'), {
+      target: { value: 'us.anthropic.claude-sonnet-4-5-20250929-v1:0' },
+    });
+    fireEvent.change(screen.getByLabelText('AWS region (optional)'), {
+      target: { value: 'us-east-1' },
+    });
+    fireEvent.click(screen.getByText('Save model'));
+    await screen.findByText('Add model'); // form closes after the save resolves
+
+    const post = fetchMock.mock.calls.find(([, init]) => (init as RequestInit)?.method === 'POST');
+    expect(post).toBeTruthy();
+    const body = JSON.parse(String((post![1] as RequestInit).body));
+    expect(body).toEqual({
+      name: 'Bedrock Claude',
+      provider: 'bedrock',
+      model: 'us.anthropic.claude-sonnet-4-5-20250929-v1:0',
+      params: { aws_region_name: 'us-east-1' },
+    });
+  });
 });

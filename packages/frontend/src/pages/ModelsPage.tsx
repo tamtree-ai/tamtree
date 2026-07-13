@@ -33,11 +33,12 @@ import {
 const PROVIDERS = [
   { value: 'anthropic', label: 'Anthropic', needsKey: true },
   { value: 'openai', label: 'OpenAI', needsKey: true },
+  { value: 'bedrock', label: 'Bedrock (AWS)', needsKey: false },
   { value: 'ollama', label: 'Ollama (local)', needsKey: false },
   { value: 'fake', label: 'FakeModel (dev)', needsKey: false },
 ] as const;
 
-const EMPTY_FORM = { name: '', provider: 'anthropic', model: '', apiKey: '', baseUrl: '' };
+const EMPTY_FORM = { name: '', provider: 'anthropic', model: '', apiKey: '', baseUrl: '', region: '' };
 
 export function ModelsPage() {
   const queryClient = useQueryClient();
@@ -54,7 +55,17 @@ export function ModelsPage() {
         name: form.name.trim(),
         provider: form.provider,
         model: form.model.trim(),
-        params: form.baseUrl.trim() ? { base_url: form.baseUrl.trim() } : {},
+        // Bedrock authenticates with AWS SigV4 (no API key); the region is the
+        // only per-profile routing param, the rest comes from the worker's AWS
+        // credential chain. Other keyless providers carry a base_url instead.
+        params:
+          form.provider === 'bedrock'
+            ? form.region.trim()
+              ? { aws_region_name: form.region.trim() }
+              : {}
+            : form.baseUrl.trim()
+              ? { base_url: form.baseUrl.trim() }
+              : {},
         ...(form.apiKey.trim() ? { api_key: form.apiKey.trim() } : {}),
       }),
     onSuccess: () => {
@@ -81,6 +92,10 @@ export function ModelsPage() {
   });
 
   const provider = PROVIDERS.find((entry) => entry.value === form.provider);
+  const isBedrock = form.provider === 'bedrock';
+  const modelPlaceholder = isBedrock
+    ? 'e.g. us.anthropic.claude-sonnet-4-5-20250929-v1:0'
+    : 'e.g. claude-sonnet-5';
   const canSave = form.name.trim() !== '' && form.model.trim() !== '';
 
   return (
@@ -138,7 +153,7 @@ export function ModelsPage() {
               <Label htmlFor="model-model">Model</Label>
               <Input
                 id="model-model"
-                placeholder="e.g. claude-sonnet-5"
+                placeholder={modelPlaceholder}
                 value={form.model}
                 onChange={(event) => setForm({ ...form, model: event.target.value })}
               />
@@ -154,6 +169,16 @@ export function ModelsPage() {
                   onChange={(event) => setForm({ ...form, apiKey: event.target.value })}
                 />
               </div>
+            ) : isBedrock ? (
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="model-region">AWS region (optional)</Label>
+                <Input
+                  id="model-region"
+                  placeholder="e.g. us-east-1"
+                  value={form.region}
+                  onChange={(event) => setForm({ ...form, region: event.target.value })}
+                />
+              </div>
             ) : (
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="model-url">Server address (optional)</Label>
@@ -166,6 +191,13 @@ export function ModelsPage() {
               </div>
             )}
           </div>
+          {isBedrock && (
+            <p className="mt-3 text-xs text-ink-3">
+              Bedrock uses AWS credentials (IAM role or <code>AWS_*</code> environment variables)
+              from the AI worker — there’s no API key. Enable model access for the model in your
+              Bedrock console first.
+            </p>
+          )}
           {create.isError && (
             <p className="mt-3 text-sm text-critical-ink">
               {create.error instanceof Error ? create.error.message : 'Something went wrong.'}

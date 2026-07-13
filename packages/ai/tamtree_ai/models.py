@@ -44,6 +44,10 @@ class ModelProfile(BaseModel):
     model: str
     params: dict[str, Any] = Field(default_factory=dict)
     api_key: str | None = None
+    # Resolved secret call-params injected by the caller (e.g. Bedrock SigV4
+    # keys for an `aws_sigv4` credential). Merged into the LiteLLM call after
+    # `params`; like `api_key`, this layer never reads the credential store.
+    credential_params: dict[str, str] = Field(default_factory=dict)
     is_default: bool = False
 
 
@@ -61,6 +65,9 @@ def _litellm_params(profile: ModelProfile) -> dict[str, Any]:
     litellm_params: dict[str, Any] = {
         "model": f"{profile.provider}/{profile.model}",
         **params,
+        # Credential params (e.g. Bedrock SigV4 keys) win on key collision —
+        # a stored `aws_region_name` overrides one in plaintext `params`.
+        **profile.credential_params,
     }
     if api_base is not None:
         litellm_params["api_base"] = api_base

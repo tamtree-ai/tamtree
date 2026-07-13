@@ -155,4 +155,46 @@ describe('ModelsPage', () => {
       params: { aws_region_name: 'us-east-1' },
     });
   });
+
+  it('sends per-workspace AWS keys as aws_credential, params region-only', async () => {
+    Element.prototype.hasPointerCapture = () => false;
+    Element.prototype.releasePointerCapture = () => {};
+    Element.prototype.scrollIntoView = () => {};
+
+    const fetchMock = stubApi([]);
+    mount();
+    fireEvent.click(await screen.findByText('Add model'));
+
+    fireEvent.pointerDown(screen.getByLabelText('Provider'), { button: 0, pointerType: 'mouse' });
+    fireEvent.click(await screen.findByRole('option', { name: 'Bedrock (AWS)' }));
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Bedrock BYO' } });
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'anthropic.claude' } });
+    fireEvent.change(screen.getByLabelText('AWS access key ID (optional)'), {
+      target: { value: 'AKIATEST' },
+    });
+    fireEvent.change(screen.getByLabelText('AWS secret access key'), {
+      target: { value: 'shhh-secret' },
+    });
+    fireEvent.change(screen.getByLabelText('AWS region (optional)'), {
+      target: { value: 'us-east-1' },
+    });
+    fireEvent.click(screen.getByText('Save model'));
+    await screen.findByText('Add model');
+
+    const post = fetchMock.mock.calls.find(([, init]) => (init as RequestInit)?.method === 'POST');
+    const body = JSON.parse(String((post![1] as RequestInit).body));
+    expect(body).toEqual({
+      name: 'Bedrock BYO',
+      provider: 'bedrock',
+      model: 'anthropic.claude',
+      params: { aws_region_name: 'us-east-1' },
+      aws_credential: {
+        aws_access_key_id: 'AKIATEST',
+        aws_secret_access_key: 'shhh-secret',
+        aws_region_name: 'us-east-1',
+      },
+    });
+    expect(body.api_key).toBeUndefined();
+  });
 });

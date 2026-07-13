@@ -2,7 +2,29 @@
 
 from pydantic import BaseModel, Field
 
-__all__ = ["CREDENTIAL_TYPES", "CredentialFieldSpec", "CredentialTypeSpec"]
+__all__ = [
+    "AWS_SIGV4_RUNTIME_KEYS",
+    "CREDENTIAL_TYPES",
+    "CredentialFieldSpec",
+    "CredentialTypeSpec",
+    "aws_credential_params",
+]
+
+# The subset of a decrypted `aws_sigv4` payload that becomes LiteLLM per-call
+# params. Excludes the reserved AssumeRole fields (`aws_role_arn`,
+# `aws_external_id`) — those are stored but ignored in v1 (CHG-B2).
+AWS_SIGV4_RUNTIME_KEYS = (
+    "aws_access_key_id",
+    "aws_secret_access_key",
+    "aws_session_token",
+    "aws_region_name",
+)
+
+
+def aws_credential_params(payload: dict[str, str]) -> dict[str, str]:
+    """The runtime SigV4 params from a decrypted `aws_sigv4` payload: the
+    four LiteLLM keys, empties dropped, reserved fields excluded."""
+    return {key: payload[key] for key in AWS_SIGV4_RUNTIME_KEYS if payload.get(key)}
 
 
 class CredentialFieldSpec(BaseModel):
@@ -47,6 +69,49 @@ CREDENTIAL_TYPES: dict[str, CredentialTypeSpec] = {
             ),
         ],
         test_url_field="test_url",
+    ),
+    "aws_sigv4": CredentialTypeSpec(
+        type="aws_sigv4",
+        display_name="AWS SigV4 (Bedrock)",
+        description="Per-workspace AWS access keys for signing Bedrock model calls.",
+        auth_kind="api_key",
+        fields=[
+            CredentialFieldSpec(
+                name="aws_access_key_id",
+                label="AWS access key ID",
+                secret=False,
+                placeholder="AKIA...",
+            ),
+            CredentialFieldSpec(
+                name="aws_secret_access_key", label="AWS secret access key", secret=True
+            ),
+            CredentialFieldSpec(
+                name="aws_session_token",
+                label="AWS session token",
+                secret=True,
+                required=False,
+            ),
+            CredentialFieldSpec(
+                name="aws_region_name",
+                label="AWS region",
+                secret=False,
+                required=False,
+                placeholder="us-east-1",
+            ),
+            CredentialFieldSpec(
+                name="aws_role_arn",
+                label="Role ARN (reserved)",
+                secret=False,
+                required=False,
+                placeholder="arn:aws:iam::123456789012:role/…",
+            ),
+            CredentialFieldSpec(
+                name="aws_external_id",
+                label="External ID (reserved)",
+                secret=False,
+                required=False,
+            ),
+        ],
     ),
     "basic_auth": CredentialTypeSpec(
         type="basic_auth",

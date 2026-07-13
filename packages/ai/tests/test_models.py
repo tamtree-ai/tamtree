@@ -60,6 +60,50 @@ def test_base_url_params_become_api_base() -> None:
         assert params["temperature"] == 0.2  # sampling params ride along
 
 
+def test_credential_params_merged_into_litellm_call() -> None:
+    # Bedrock SigV4 keys ride in credential_params, injected per call with no
+    # bearer api_key.
+    [entry] = model_list(
+        [
+            _profile(
+                provider="bedrock",
+                model="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+                credential_params={
+                    "aws_access_key_id": "AKIA",
+                    "aws_secret_access_key": "shhh",
+                    "aws_region_name": "us-east-1",
+                },
+            )
+        ]
+    )
+    params = entry["litellm_params"]
+    assert params["aws_access_key_id"] == "AKIA"
+    assert params["aws_secret_access_key"] == "shhh"
+    assert params["aws_region_name"] == "us-east-1"
+    assert "api_key" not in params  # SigV4, not a bearer key
+
+
+def test_credential_params_win_over_plaintext_params() -> None:
+    # A credential region overrides one set in plaintext params (merged after).
+    [entry] = model_list(
+        [
+            _profile(
+                provider="bedrock",
+                model="m",
+                params={"aws_region_name": "eu-west-1", "temperature": 0.3},
+                credential_params={
+                    "aws_access_key_id": "AKIA",
+                    "aws_secret_access_key": "shhh",
+                    "aws_region_name": "us-east-1",
+                },
+            )
+        ]
+    )
+    params = entry["litellm_params"]
+    assert params["aws_region_name"] == "us-east-1"  # credential wins
+    assert params["temperature"] == 0.3  # unrelated params ride along
+
+
 def test_fake_provider_gets_mock_response() -> None:
     [entry] = model_list([_profile(provider=FAKE_PROVIDER, model="fakemodel")])
     params = entry["litellm_params"]

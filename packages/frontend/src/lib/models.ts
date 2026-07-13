@@ -25,16 +25,23 @@ export interface ModelProfileCreate {
   model: string;
   params?: Record<string, unknown>;
   api_key?: string;
+  /** Per-workspace Bedrock SigV4 keys (mutually exclusive with `api_key`). */
+  aws_credential?: Record<string, string>;
   is_default?: boolean;
 }
 
-/** `api_key` omitted = keep the stored key, '' = remove it, else replace. */
+/**
+ * Each credential is tri-state: omitted = keep the stored credential, an empty
+ * value ('' for `api_key`, `{}` for `aws_credential`) = remove it, else
+ * replace. At most one of `api_key` / `aws_credential` per request.
+ */
 export interface ModelProfileUpdate {
   name?: string;
   provider?: string;
   model?: string;
   params?: Record<string, unknown>;
   api_key?: string;
+  aws_credential?: Record<string, string>;
   is_default?: boolean;
 }
 

@@ -4511,6 +4511,20 @@
             ],
             "title": "Api Key"
           },
+          "aws_credential": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aws Credential"
+          },
           "is_default": {
             "default": false,
             "title": "Is Default",
@@ -4622,7 +4636,7 @@
         "type": "object"
       },
       "ModelProfileUpdate": {
-        "description": "Partial update; `api_key` absent/None = keep the stored key,\nempty string = remove it, anything else = replace it.",
+        "description": "Partial update. Each credential field is tri-state: absent/None = keep\nthe stored credential, an empty value (``\"\"`` for `api_key`, ``{}`` for\n`aws_credential`) = remove it, anything else = replace it. A request may\ncarry at most one of `api_key` / `aws_credential` (a profile holds one\ncredential row).",
         "properties": {
           "api_key": {
             "anyOf": [
@@ -4634,6 +4648,20 @@
               }
             ],
             "title": "Api Key"
+          },
+          "aws_credential": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aws Credential"
           },
           "is_default": {
             "anyOf": [

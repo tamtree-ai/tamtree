@@ -38,7 +38,17 @@ const PROVIDERS = [
   { value: 'fake', label: 'FakeModel (dev)', needsKey: false },
 ] as const;
 
-const EMPTY_FORM = { name: '', provider: 'anthropic', model: '', apiKey: '', baseUrl: '', region: '' };
+const EMPTY_FORM = {
+  name: '',
+  provider: 'anthropic',
+  model: '',
+  apiKey: '',
+  baseUrl: '',
+  region: '',
+  awsAccessKeyId: '',
+  awsSecretAccessKey: '',
+  awsSessionToken: '',
+};
 
 export function ModelsPage() {
   const queryClient = useQueryClient();
@@ -50,24 +60,41 @@ export function ModelsPage() {
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['model-profiles'] });
 
   const create = useMutation({
-    mutationFn: () =>
-      createModelProfile({
+    mutationFn: () => {
+      const isBedrock = form.provider === 'bedrock';
+      // A Bedrock profile with an access key brings per-workspace SigV4 creds
+      // (stored encrypted); left empty it falls back to the worker's AWS
+      // credential chain. The region is the only param that ever rides in
+      // plaintext `params` — the secrets go in `aws_credential`.
+      const awsCredential =
+        isBedrock && form.awsAccessKeyId.trim()
+          ? {
+              aws_access_key_id: form.awsAccessKeyId.trim(),
+              aws_secret_access_key: form.awsSecretAccessKey.trim(),
+              ...(form.awsSessionToken.trim()
+                ? { aws_session_token: form.awsSessionToken.trim() }
+                : {}),
+              ...(form.region.trim() ? { aws_region_name: form.region.trim() } : {}),
+            }
+          : null;
+      return createModelProfile({
         name: form.name.trim(),
         provider: form.provider,
         model: form.model.trim(),
-        // Bedrock authenticates with AWS SigV4 (no API key); the region is the
-        // only per-profile routing param, the rest comes from the worker's AWS
-        // credential chain. Other keyless providers carry a base_url instead.
-        params:
-          form.provider === 'bedrock'
-            ? form.region.trim()
-              ? { aws_region_name: form.region.trim() }
-              : {}
-            : form.baseUrl.trim()
-              ? { base_url: form.baseUrl.trim() }
-              : {},
-        ...(form.apiKey.trim() ? { api_key: form.apiKey.trim() } : {}),
-      }),
+        params: isBedrock
+          ? form.region.trim()
+            ? { aws_region_name: form.region.trim() }
+            : {}
+          : form.baseUrl.trim()
+            ? { base_url: form.baseUrl.trim() }
+            : {},
+        ...(awsCredential
+          ? { aws_credential: awsCredential }
+          : form.apiKey.trim()
+            ? { api_key: form.apiKey.trim() }
+            : {}),
+      });
+    },
     onSuccess: () => {
       setForm(EMPTY_FORM);
       setAdding(false);
@@ -170,15 +197,48 @@ export function ModelsPage() {
                 />
               </div>
             ) : isBedrock ? (
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="model-region">AWS region (optional)</Label>
-                <Input
-                  id="model-region"
-                  placeholder="e.g. us-east-1"
-                  value={form.region}
-                  onChange={(event) => setForm({ ...form, region: event.target.value })}
-                />
-              </div>
+              <>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="model-aws-key">AWS access key ID (optional)</Label>
+                  <Input
+                    id="model-aws-key"
+                    placeholder="AKIA…"
+                    value={form.awsAccessKeyId}
+                    onChange={(event) => setForm({ ...form, awsAccessKeyId: event.target.value })}
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="model-aws-secret">AWS secret access key</Label>
+                  <Input
+                    id="model-aws-secret"
+                    type="password"
+                    placeholder="Paste the secret access key"
+                    value={form.awsSecretAccessKey}
+                    onChange={(event) =>
+                      setForm({ ...form, awsSecretAccessKey: event.target.value })
+                    }
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="model-aws-token">AWS session token (optional)</Label>
+                  <Input
+                    id="model-aws-token"
+                    type="password"
+                    placeholder="For temporary credentials"
+                    value={form.awsSessionToken}
+                    onChange={(event) => setForm({ ...form, awsSessionToken: event.target.value })}
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="model-region">AWS region (optional)</Label>
+                  <Input
+                    id="model-region"
+                    placeholder="e.g. us-east-1"
+                    value={form.region}
+                    onChange={(event) => setForm({ ...form, region: event.target.value })}
+                  />
+                </div>
+              </>
             ) : (
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="model-url">Server address (optional)</Label>
@@ -193,9 +253,10 @@ export function ModelsPage() {
           </div>
           {isBedrock && (
             <p className="mt-3 text-xs text-ink-3">
-              Bedrock uses AWS credentials (IAM role or <code>AWS_*</code> environment variables)
-              from the AI worker — there’s no API key. Enable model access for the model in your
-              Bedrock console first.
+              Enter an access key to use this workspace’s own AWS credentials (stored encrypted).
+              Leave it blank to fall back to the AI worker’s credentials (IAM role or{' '}
+              <code>AWS_*</code> environment). Enable model access for the model in your Bedrock
+              console first.
             </p>
           )}
           {create.isError && (

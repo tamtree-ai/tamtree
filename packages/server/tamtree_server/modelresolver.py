@@ -4,11 +4,13 @@ the engine/ai role — SELECT on both tables plus `workspace_keys` (migration
 0006) — and decrypts the API key here so AI nodes receive a ready-to-use
 profile dict and never touch the credential store themselves."""
 
+import json
 from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from tamtree_server.credential_types import aws_credential_params
 from tamtree_server.crypto import EnvelopeCrypto
 
 __all__ = ["PostgresModelResolver"]
@@ -33,7 +35,7 @@ class PostgresModelResolver:
                 await conn.execute(
                     text(
                         "SELECT p.id, p.name, p.provider, p.model, p.params, p.is_default,"
-                        " c.data_enc"
+                        " c.data_enc, c.type AS credential_type"
                         " FROM model_profiles p"
                         " LEFT JOIN credentials c ON c.id = p.credential_id"
                         f" WHERE p.workspace_id = :ws AND {where}"
@@ -45,8 +47,16 @@ class PostgresModelResolver:
             if row is None:
                 return None
             api_key = None
+            credential_params: dict[str, str] = {}
             if row.data_enc is not None:
-                api_key = await self._crypto.decrypt(conn, workspace_id, row.data_enc)
+                decrypted = await self._crypto.decrypt(conn, workspace_id, row.data_enc)
+                if row.credential_type == "aws_sigv4":
+                    # AWS keys ride in `credential_params` (merged into the
+                    # LiteLLM call), not as a bearer `api_key`. Reserved
+                    # AssumeRole fields are dropped here — ignored in v1.
+                    credential_params = aws_credential_params(json.loads(decrypted))
+                else:
+                    api_key = decrypted
         return {
             "id": str(row.id),
             "name": row.name,
@@ -54,6 +64,7 @@ class PostgresModelResolver:
             "model": row.model,
             "params": row.params or {},
             "api_key": api_key,
+            "credential_params": credential_params,
             "is_default": row.is_default,
         }
 

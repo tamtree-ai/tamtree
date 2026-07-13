@@ -28,6 +28,7 @@ from tamtree_ai.models import FAKE_PROVIDER, ModelProfile, TestConnectionResult,
 from tamtree_sdk.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.credential_types import aws_credential_params
 from tamtree_server.crypto import EnvelopeCrypto
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
@@ -69,18 +70,23 @@ class ModelProfileCreate(BaseModel):
     model: str = Field(min_length=1, max_length=200)
     params: dict[str, Any] = Field(default_factory=dict)
     api_key: str | None = None
+    aws_credential: dict[str, str] | None = None
     is_default: bool = False
 
 
 class ModelProfileUpdate(BaseModel):
-    """Partial update; `api_key` absent/None = keep the stored key,
-    empty string = remove it, anything else = replace it."""
+    """Partial update. Each credential field is tri-state: absent/None = keep
+    the stored credential, an empty value (``""`` for `api_key`, ``{}`` for
+    `aws_credential`) = remove it, anything else = replace it. A request may
+    carry at most one of `api_key` / `aws_credential` (a profile holds one
+    credential row)."""
 
     name: str | None = Field(default=None, min_length=1, max_length=200)
     provider: str | None = Field(default=None, min_length=1, max_length=100)
     model: str | None = Field(default=None, min_length=1, max_length=200)
     params: dict[str, Any] | None = None
     api_key: str | None = None
+    aws_credential: dict[str, str] | None = None
     is_default: bool | None = None
 
 
@@ -172,25 +178,70 @@ async def _check_name_free(
         raise ApiError(409, "conflict", f"a model profile named {name!r} already exists")
 
 
-async def _store_api_key(
+# -- credential payload validation -------------------------------------------
+
+# The `aws_sigv4` payload (CHG-B2). The two reserved fields are stored but never
+# acted on in v1 — they exist so a future cross-account AssumeRole resolver is an
+# additive branch, not a schema migration.
+_AWS_SIGV4_REQUIRED = ("aws_access_key_id", "aws_secret_access_key")
+_AWS_SIGV4_KEYS = (
+    *_AWS_SIGV4_REQUIRED,
+    "aws_session_token",
+    "aws_region_name",
+    "aws_role_arn",
+    "aws_external_id",
+)
+
+
+def _validate_aws_credential(cred: dict[str, str]) -> str:
+    """Validate an `aws_credential` payload and return the JSON to encrypt.
+    Only the schema keys are allowed; the two required keys must be non-empty.
+    Empty values are dropped so the stored blob carries only what was set."""
+    unknown = sorted(set(cred) - set(_AWS_SIGV4_KEYS))
+    if unknown:
+        raise ApiError(422, "validation_error", f"unknown AWS credential field(s): {unknown}")
+    for key in _AWS_SIGV4_REQUIRED:
+        if not cred.get(key):
+            raise ApiError(422, "validation_error", f"{key} is required for an AWS credential")
+    return json.dumps({key: cred[key] for key in _AWS_SIGV4_KEYS if cred.get(key)})
+
+
+def _reject_aws_params(params: dict[str, Any] | None) -> None:
+    """Close the plaintext-JSONB footgun: AWS secrets must go through the
+    encrypted credential, never `model_profiles.params`. Only the non-secret
+    `aws_region_name` routing param is allowed there."""
+    if not params:
+        return
+    for key in params:
+        if key.startswith("aws_") and key != "aws_region_name":
+            raise ApiError(
+                422, "validation_error", "AWS secrets belong in the credential, not params"
+            )
+
+
+async def _store_model_credential(
     conn: AsyncConnection,
     crypto: EnvelopeCrypto,
     workspace_id: str,
     profile_name: str,
-    api_key: str,
+    plaintext: str,
+    cred_type: str,
     existing_credential_id: str | None,
 ) -> str:
-    """Write the key into `credentials` (§7) and return the row id."""
-    data_enc = await crypto.encrypt(conn, workspace_id, api_key)
+    """Write an opaque credential string into `credentials` (§7) under the
+    given `type` and return the row id. For `api_key` the plaintext is the
+    bearer key; for `aws_sigv4` it is `json.dumps` of the validated payload."""
+    data_enc = await crypto.encrypt(conn, workspace_id, plaintext)
     if existing_credential_id is not None:
         await conn.execute(
             text(
-                "UPDATE credentials SET data_enc = :data, name = :name, updated_at = now()"
-                " WHERE id = :id AND workspace_id = :ws"
+                "UPDATE credentials SET data_enc = :data, name = :name, type = :type,"
+                " updated_at = now() WHERE id = :id AND workspace_id = :ws"
             ),
             {
                 "data": data_enc,
                 "name": profile_name,
+                "type": cred_type,
                 "id": existing_credential_id,
                 "ws": workspace_id,
             },
@@ -200,9 +251,15 @@ async def _store_api_key(
     await conn.execute(
         text(
             "INSERT INTO credentials (id, workspace_id, name, type, data_enc)"
-            " VALUES (:id, :ws, :name, 'api_key', :data)"
+            " VALUES (:id, :ws, :name, :type, :data)"
         ),
-        {"id": credential_id, "ws": workspace_id, "name": profile_name, "data": data_enc},
+        {
+            "id": credential_id,
+            "ws": workspace_id,
+            "name": profile_name,
+            "type": cred_type,
+            "data": data_enc,
+        },
     )
     return credential_id
 
@@ -287,13 +344,23 @@ async def list_profiles(ctx: WorkspaceDep, deps: DepsDep) -> ModelProfilePage:
 async def create_profile(
     body: ModelProfileCreate, ctx: WorkspaceDep, deps: DepsDep
 ) -> ModelProfileOut:
+    if body.api_key and body.aws_credential:
+        raise ApiError(
+            422, "validation_error", "provide either api_key or aws_credential, not both"
+        )
+    _reject_aws_params(body.params)
     profile_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
         await _check_name_free(conn, ctx.workspace_id, body.name)
         credential_id = None
         if body.api_key:
-            credential_id = await _store_api_key(
-                conn, _crypto(deps), ctx.workspace_id, body.name, body.api_key, None
+            credential_id = await _store_model_credential(
+                conn, _crypto(deps), ctx.workspace_id, body.name, body.api_key, "api_key", None
+            )
+        elif body.aws_credential:
+            plaintext = _validate_aws_credential(body.aws_credential)
+            credential_id = await _store_model_credential(
+                conn, _crypto(deps), ctx.workspace_id, body.name, plaintext, "aws_sigv4", None
             )
         if body.is_default:
             await _clear_default(conn, ctx.workspace_id)
@@ -323,6 +390,11 @@ async def create_profile(
 async def update_profile(
     profile_id: str, body: ModelProfileUpdate, ctx: WorkspaceDep, deps: DepsDep
 ) -> ModelProfileOut:
+    if body.api_key is not None and body.aws_credential is not None:
+        raise ApiError(
+            422, "validation_error", "provide either api_key or aws_credential, not both"
+        )
+    _reject_aws_params(body.params)
     async with _tx(deps, ctx.workspace_id) as conn:
         current = await _fetch_profile(conn, ctx.workspace_id, profile_id)
         name = body.name if body.name is not None else current.name
@@ -330,12 +402,17 @@ async def update_profile(
             await _check_name_free(conn, ctx.workspace_id, body.name, exclude_id=profile_id)
 
         credential_id = str(current.credential_id) if current.credential_id else None
-        if body.api_key == "":
+        if body.api_key == "" or body.aws_credential == {}:
             await _drop_credential(conn, ctx.workspace_id, credential_id)
             credential_id = None
         elif body.api_key is not None:
-            credential_id = await _store_api_key(
-                conn, _crypto(deps), ctx.workspace_id, name, body.api_key, credential_id
+            credential_id = await _store_model_credential(
+                conn, _crypto(deps), ctx.workspace_id, name, body.api_key, "api_key", credential_id
+            )
+        elif body.aws_credential is not None:
+            plaintext = _validate_aws_credential(body.aws_credential)
+            credential_id = await _store_model_credential(
+                conn, _crypto(deps), ctx.workspace_id, name, plaintext, "aws_sigv4", credential_id
             )
 
         if body.is_default:
@@ -391,15 +468,23 @@ async def test_profile(profile_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Tes
         if row.provider == FAKE_PROVIDER:
             return TestConnectionResult(ok=True, message="connected", latency_ms=0)
         api_key = None
+        credential_params: dict[str, str] = {}
         if row.credential_id is not None:
             enc = (
                 await conn.execute(
-                    text("SELECT data_enc FROM credentials WHERE id = :id AND workspace_id = :ws"),
+                    text(
+                        "SELECT data_enc, type FROM credentials"
+                        " WHERE id = :id AND workspace_id = :ws"
+                    ),
                     {"id": str(row.credential_id), "ws": ctx.workspace_id},
                 )
             ).first()
             if enc is not None:
-                api_key = await _crypto(deps).decrypt(conn, ctx.workspace_id, enc.data_enc)
+                decrypted = await _crypto(deps).decrypt(conn, ctx.workspace_id, enc.data_enc)
+                if enc.type == "aws_sigv4":
+                    credential_params = aws_credential_params(json.loads(decrypted))
+                else:
+                    api_key = decrypted
     profile = ModelProfile(
         id=str(row.id),
         name=row.name,
@@ -407,6 +492,7 @@ async def test_profile(profile_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Tes
         model=row.model,
         params=row.params or {},
         api_key=api_key,
+        credential_params=credential_params,
         is_default=row.is_default,
     )
     return await test_connection(profile)

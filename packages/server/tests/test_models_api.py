@@ -7,6 +7,7 @@ short-circuit — plus the §7 envelope crypto: seal/open round-trip through
 workspace."""
 
 import asyncio
+import json
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -21,6 +22,7 @@ from tamtree_sdk import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.crypto import EnvelopeCrypto
+from tamtree_server.modelresolver import PostgresModelResolver
 from tamtree_server.v1 import V1Deps
 
 CSRF = {"X-Tamtree-Client": "studio"}
@@ -229,6 +231,220 @@ async def test_responses_never_leak_key_material(api: tuple[httpx.AsyncClient, s
         await client.put(f"/api/models/{profile['id']}", json={"name": "leaky?"}, headers=CSRF),
     ):
         assert secret not in response.text
+
+
+# -- aws_sigv4 per-workspace Bedrock credential (CHG-B2) -------------------------
+
+
+async def _stored_credential(
+    admin_engine: AsyncEngine,
+    crypto: EnvelopeCrypto,
+    workspace_id: str,
+    profile_id: str,
+) -> tuple[str, str] | None:
+    """The (type, decrypted-plaintext) of a profile's credential row."""
+    async with admin_engine.begin() as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT c.type, c.data_enc FROM model_profiles p"
+                    " JOIN credentials c ON c.id = p.credential_id"
+                    " WHERE p.id = :id"
+                ),
+                {"id": profile_id},
+            )
+        ).first()
+        if row is None:
+            return None
+        return row.type, await crypto.decrypt(conn, workspace_id, row.data_enc)
+
+
+async def test_aws_credential_stores_and_resolves(
+    api: tuple[httpx.AsyncClient, str],
+    app_engine: AsyncEngine,
+    admin_engine: AsyncEngine,
+    crypto: EnvelopeCrypto,
+) -> None:
+    client, workspace_id = api
+    profile = await _create(
+        client,
+        "bedrock",
+        provider="bedrock",
+        model="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        is_default=True,
+        aws_credential={
+            "aws_access_key_id": "AKIATEST",
+            "aws_secret_access_key": "shhh-secret",
+            "aws_session_token": "sess-tok",
+            "aws_region_name": "us-east-1",
+            # Reserved AssumeRole fields: accepted + stored, ignored by the resolver.
+            "aws_role_arn": "arn:aws:iam::123456789012:role/tt",
+            "aws_external_id": "ext-1",
+        },
+    )
+    assert profile["has_credential"] is True
+    assert "aws_secret_access_key" not in json.dumps(profile)  # never echoed back
+
+    # Stored as a single aws_sigv4 credential row holding the JSON payload.
+    stored = await _stored_credential(admin_engine, crypto, workspace_id, profile["id"])
+    assert stored is not None
+    cred_type, plaintext = stored
+    assert cred_type == "aws_sigv4"
+    assert json.loads(plaintext)["aws_role_arn"] == "arn:aws:iam::123456789012:role/tt"
+
+    # The resolver returns runtime SigV4 params only — reserved fields dropped,
+    # no bearer api_key.
+    resolver = PostgresModelResolver(app_engine, crypto)
+    resolved = await resolver.resolve_profile(workspace_id, "bedrock")
+    assert resolved is not None
+    assert resolved["api_key"] is None
+    assert resolved["credential_params"] == {
+        "aws_access_key_id": "AKIATEST",
+        "aws_secret_access_key": "shhh-secret",
+        "aws_session_token": "sess-tok",
+        "aws_region_name": "us-east-1",
+    }
+
+
+async def test_aws_credential_and_api_key_rejected(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    response = await client.post(
+        "/api/models",
+        json={
+            "name": "both",
+            "provider": "bedrock",
+            "model": "m",
+            "api_key": "sk-x",
+            "aws_credential": {"aws_access_key_id": "AKIA", "aws_secret_access_key": "s"},
+        },
+        headers=CSRF,
+    )
+    assert response.status_code == 422, response.text
+
+
+async def test_aws_secret_in_params_rejected(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    # A secret smuggled into plaintext JSONB params is refused; region is allowed.
+    bad = await client.post(
+        "/api/models",
+        json={
+            "name": "smuggle",
+            "provider": "bedrock",
+            "model": "m",
+            "params": {"aws_secret_access_key": "leaked"},
+        },
+        headers=CSRF,
+    )
+    assert bad.status_code == 422, bad.text
+    ok = await client.post(
+        "/api/models",
+        json={
+            "name": "region-ok",
+            "provider": "bedrock",
+            "model": "m",
+            "params": {"aws_region_name": "us-east-1"},
+        },
+        headers=CSRF,
+    )
+    assert ok.status_code == 201, ok.text
+
+
+async def test_aws_credential_required_fields(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    # Missing the required secret access key.
+    missing = await client.post(
+        "/api/models",
+        json={
+            "name": "incomplete",
+            "provider": "bedrock",
+            "model": "m",
+            "aws_credential": {"aws_access_key_id": "AKIA"},
+        },
+        headers=CSRF,
+    )
+    assert missing.status_code == 422, missing.text
+    # An unknown field is rejected too.
+    unknown = await client.post(
+        "/api/models",
+        json={
+            "name": "extra",
+            "provider": "bedrock",
+            "model": "m",
+            "aws_credential": {
+                "aws_access_key_id": "AKIA",
+                "aws_secret_access_key": "s",
+                "aws_secret_backdoor": "x",
+            },
+        },
+        headers=CSRF,
+    )
+    assert unknown.status_code == 422, unknown.text
+
+
+async def test_aws_credential_removal(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    client, workspace_id = api
+    profile = await _create(
+        client,
+        "bedrock-drop",
+        provider="bedrock",
+        model="m",
+        aws_credential={"aws_access_key_id": "AKIA", "aws_secret_access_key": "s"},
+    )
+    removed = (
+        await client.put(f"/api/models/{profile['id']}", json={"aws_credential": {}}, headers=CSRF)
+    ).json()
+    assert removed["has_credential"] is False
+    async with admin_engine.begin() as conn:
+        count = (
+            await conn.execute(
+                text("SELECT count(*) FROM credentials WHERE workspace_id = :ws"),
+                {"ws": workspace_id},
+            )
+        ).scalar_one()
+    assert count == 0
+
+
+async def test_aws_credential_cross_workspace_decrypt_fails(
+    api: tuple[httpx.AsyncClient, str],
+    app_engine: AsyncEngine,
+    admin_engine: AsyncEngine,
+    crypto: EnvelopeCrypto,
+) -> None:
+    """SEC-B1: an aws_sigv4 ciphertext is AAD-bound to its workspace DEK —
+    decrypting it under a different workspace's context fails."""
+    client, workspace_id = api
+    profile = await _create(
+        client,
+        "bedrock-bound",
+        provider="bedrock",
+        model="m",
+        aws_credential={"aws_access_key_id": "AKIA", "aws_secret_access_key": "s"},
+    )
+    stored = await _stored_credential(admin_engine, crypto, workspace_id, profile["id"])
+    assert stored is not None
+    async with admin_engine.begin() as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT c.data_enc FROM model_profiles p"
+                    " JOIN credentials c ON c.id = p.credential_id WHERE p.id = :id"
+                ),
+                {"id": profile["id"]},
+            )
+        ).first()
+    assert row is not None
+    other_workspace = await _fresh_workspace(admin_engine)
+    async with app_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": other_workspace}
+        )
+        # Give the other workspace its own DEK, then try to open the foreign
+        # blob under it — the AAD binding (its workspace id) makes it fail.
+        await crypto.encrypt(conn, other_workspace, "seed")
+        with pytest.raises((InvalidTag, ValueError)):
+            await crypto.decrypt(conn, other_workspace, row.data_enc)
 
 
 # -- price book -------------------------------------------------------------------

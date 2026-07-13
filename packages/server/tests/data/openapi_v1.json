@@ -424,6 +424,40 @@
         "title": "ApplyProposal",
         "type": "object"
       },
+      "AttachmentRef": {
+        "description": "P8.7 (WS6): a stored upload the chat harness turns into model input.\nRefs-not-payloads (\u00a76.2) \u2014 only this small descriptor rides Temporal\nhistory and the `human_input` signal; the bytes stay in the object store\nunder `key`, fetched activity-side by the harness at segment build. The\ncontent type is validated against the server-side allowlist before a ref\nis ever minted, so the harness trusts it to pick the model-input shape.",
+        "properties": {
+          "content_type": {
+            "title": "Content Type",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "content_type",
+          "size",
+          "key"
+        ],
+        "title": "AttachmentRef",
+        "type": "object"
+      },
       "AuditEntryOut": {
         "properties": {
           "action": {
@@ -7212,6 +7246,14 @@
       },
       "WidgetMessageIn": {
         "properties": {
+          "attachments": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AttachmentRef"
+            },
+            "title": "Attachments",
+            "type": "array"
+          },
           "content": {
             "default": "",
             "title": "Content",
@@ -8384,6 +8426,49 @@
           }
         },
         "summary": "Stream Widget Run",
+        "tags": [
+          "widgets"
+        ]
+      }
+    },
+    "/v1/widgets/{widget_id}/upload": {
+      "post": {
+        "description": "P8.7 (WS6): store one chat upload and return its ref. The file rides the\nraw request body (`Content-Type` is its type, `X-Filename` its name); the\nwidget lists the returned ref on its next `POST .../message`. Strict\nuntrusted-channel handling (\u00a76.8): origin + visitor-token re-check and the\nper-visitor rate limit, then a content-type allowlist (415), a hard size\ncap (413), and a secret-scan of text uploads (422) \u2014 all before a byte is\nstored.",
+        "operationId": "upload_widget_file_v1_widgets__widget_id__upload_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "widget_id",
+            "required": true,
+            "schema": {
+              "title": "Widget Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentRef"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Widget File",
         "tags": [
           "widgets"
         ]

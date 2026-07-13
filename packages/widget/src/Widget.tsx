@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 
-import { createSession, openConversation, sendMessage, streamUrl } from './api';
+import {
+  createSession,
+  openConversation,
+  sendMessage,
+  streamUrl,
+  uploadFile,
+  WidgetApiError,
+} from './api';
 import {
   appendUserMessage,
   applyWidgetEvent,
@@ -10,7 +17,7 @@ import {
 } from './chat';
 import { renderMarkdown } from './markdown';
 import { followRun, type RunFollower } from './stream';
-import type { WidgetConfig, WidgetMode } from './types';
+import type { AttachmentRef, WidgetConfig, WidgetMode } from './types';
 import { loadVisitorId, saveVisitorId } from './visitor';
 
 interface WidgetProps {
@@ -56,15 +63,23 @@ export function Widget({ config, apiBase }: WidgetProps) {
   }, [apiBase, widgetId]);
 
   const send = useCallback(
-    async (raw: string) => {
+    async (raw: string, attachments: AttachmentRef[]) => {
       const content = raw.trim();
-      if (!content || sending) return;
+      if ((!content && attachments.length === 0) || sending) return;
       setSessionError(null);
-      setChat((current) => appendUserMessage(current, content));
+      const names = attachments.map((a) => a.name);
+      setChat((current) => appendUserMessage(current, content, names));
       setSending(true);
       try {
         const { token, conversationId } = await ensureSession();
-        const result = await sendMessage(apiBase, widgetId, token, conversationId, content);
+        const result = await sendMessage(
+          apiBase,
+          widgetId,
+          token,
+          conversationId,
+          content,
+          attachments,
+        );
         if (result.token) tokenRef.current = result.token;
         followerRef.current?.close();
         followerRef.current = followRun(
@@ -79,6 +94,17 @@ export function Widget({ config, apiBase }: WidgetProps) {
       }
     },
     [apiBase, widgetId, ensureSession, sending],
+  );
+
+  // Upload one file for the next turn (P8.7): mint/reuse the session, then hand
+  // the ref back to the composer for its chip list. A rejected upload throws a
+  // `WidgetApiError` carrying the server's plain-language reason.
+  const upload = useCallback(
+    async (file: File): Promise<AttachmentRef> => {
+      const { token } = await ensureSession();
+      return uploadFile(apiBase, widgetId, token, file);
+    },
+    [apiBase, widgetId, ensureSession],
   );
 
   const last = chat.messages[chat.messages.length - 1];
@@ -100,6 +126,7 @@ export function Widget({ config, apiBase }: WidgetProps) {
         error={sessionError ?? chat.error}
         sending={sending}
         onSend={send}
+        onUpload={upload}
         onClose={null}
       />
     );
@@ -118,6 +145,7 @@ export function Widget({ config, apiBase }: WidgetProps) {
           error={sessionError ?? chat.error}
           sending={sending}
           onSend={send}
+          onUpload={upload}
           onClose={() => setOpen(false)}
         />
       )}
@@ -142,7 +170,8 @@ interface PanelProps {
   showTyping: boolean;
   error: string | null;
   sending: boolean;
-  onSend: (content: string) => void;
+  onSend: (content: string, attachments: AttachmentRef[]) => void;
+  onUpload: (file: File) => Promise<AttachmentRef>;
   onClose: (() => void) | null;
 }
 
@@ -173,7 +202,17 @@ function Panel(props: PanelProps) {
             {props.messages.map((message) =>
               message.role === 'user' ? (
                 <div key={message.id} class="tt-msg tt-msg-user">
-                  {message.content}
+                  {message.content && <span>{message.content}</span>}
+                  {message.attachments && message.attachments.length > 0 && (
+                    <div class="tt-msg-files">
+                      {message.attachments.map((name, i) => (
+                        <span key={i} class="tt-file-chip">
+                          <PaperclipIcon />
+                          {name}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <AssistantMessage key={message.id} message={message} />
@@ -184,7 +223,12 @@ function Panel(props: PanelProps) {
         {props.showTyping && <TypingIndicator />}
         {props.error && <p class="tt-error">{props.error}</p>}
       </div>
-      <Composer placeholder={props.placeholder} disabled={props.sending} onSend={props.onSend} />
+      <Composer
+        placeholder={props.placeholder}
+        disabled={props.sending}
+        onSend={props.onSend}
+        onUpload={props.onUpload}
+      />
     </div>
   );
 }
@@ -214,17 +258,50 @@ function TypingIndicator() {
 interface ComposerProps {
   placeholder: string;
   disabled: boolean;
-  onSend: (content: string) => void;
+  onSend: (content: string, attachments: AttachmentRef[]) => void;
+  onUpload: (file: File) => Promise<AttachmentRef>;
 }
 
-function Composer({ placeholder, disabled, onSend }: ComposerProps) {
+// The upload allowlist mirrors the server (P8.7); it just narrows the native
+// file picker — the server is the authority and rejects anything else (415).
+const UPLOAD_ACCEPT =
+  'image/png,image/jpeg,image/gif,image/webp,text/plain,text/markdown,text/csv,.md,.csv,application/pdf';
+
+function Composer({ placeholder, disabled, onUpload, onSend }: ComposerProps) {
   const [value, setValue] = useState('');
+  const [attachments, setAttachments] = useState<AttachmentRef[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
   const submit = () => {
     const content = value.trim();
-    if (!content) return;
-    onSend(content);
+    if ((!content && attachments.length === 0) || uploading) return;
+    onSend(content, attachments);
     setValue('');
+    setAttachments([]);
+    setUploadError(null);
   };
+
+  const pickFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setUploadError(null);
+    setUploading(true);
+    try {
+      for (const file of Array.from(files)) {
+        const ref = await onUpload(file);
+        setAttachments((current) => [...current, ref]);
+      }
+    } catch (error) {
+      setUploadError(
+        error instanceof WidgetApiError ? error.message : 'That file could not be attached.',
+      );
+    } finally {
+      setUploading(false);
+      if (fileRef.current) fileRef.current.value = '';
+    }
+  };
+
   return (
     <form
       class="tt-composer"
@@ -233,22 +310,65 @@ function Composer({ placeholder, disabled, onSend }: ComposerProps) {
         submit();
       }}
     >
-      <textarea
-        class="tt-input"
-        rows={1}
-        placeholder={placeholder}
-        value={value}
-        onInput={(event) => setValue((event.target as HTMLTextAreaElement).value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' && !event.shiftKey) {
-            event.preventDefault();
-            submit();
-          }
-        }}
-      />
-      <button class="tt-send" type="submit" aria-label="Send" disabled={disabled || value.trim() === ''}>
-        <SendIcon />
-      </button>
+      {(attachments.length > 0 || uploadError) && (
+        <div class="tt-attachments">
+          {attachments.map((att) => (
+            <span key={att.id} class="tt-file-chip">
+              <PaperclipIcon />
+              {att.name}
+              <button
+                type="button"
+                class="tt-file-remove"
+                aria-label={`Remove ${att.name}`}
+                onClick={() => setAttachments((current) => current.filter((a) => a.id !== att.id))}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+          {uploadError && <span class="tt-file-error">{uploadError}</span>}
+        </div>
+      )}
+      <div class="tt-composer-row">
+        <input
+          ref={fileRef}
+          type="file"
+          class="tt-file-input"
+          accept={UPLOAD_ACCEPT}
+          multiple
+          onChange={(event) => void pickFiles((event.target as HTMLInputElement).files)}
+        />
+        <button
+          type="button"
+          class="tt-attach"
+          aria-label="Attach a file"
+          disabled={disabled || uploading}
+          onClick={() => fileRef.current?.click()}
+        >
+          <PaperclipIcon />
+        </button>
+        <textarea
+          class="tt-input"
+          rows={1}
+          placeholder={placeholder}
+          value={value}
+          onInput={(event) => setValue((event.target as HTMLTextAreaElement).value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.shiftKey) {
+              event.preventDefault();
+              submit();
+            }
+          }}
+        />
+        <button
+          class="tt-send"
+          type="submit"
+          aria-label="Send"
+          disabled={disabled || uploading || (value.trim() === '' && attachments.length === 0)}
+        >
+          <SendIcon />
+        </button>
+      </div>
     </form>
   );
 }
@@ -258,6 +378,18 @@ function ChatIcon() {
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
       <path
         d="M21 11.5a8.38 8.38 0 0 1-8.5 8.5 8.5 8.5 0 0 1-3.8-.9L3 21l1.9-5.7A8.38 8.38 0 0 1 4 11.5 8.5 8.5 0 0 1 12.5 3 8.38 8.38 0 0 1 21 11.5z"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+    </svg>
+  );
+}
+
+function PaperclipIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <path
+        d="M21.44 11.05 12.25 20.24a5.5 5.5 0 0 1-7.78-7.78l9.19-9.19a3.5 3.5 0 0 1 4.95 4.95l-9.2 9.19a1.5 1.5 0 0 1-2.12-2.12l8.49-8.49"
         stroke-linecap="round"
         stroke-linejoin="round"
       />

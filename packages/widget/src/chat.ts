@@ -15,6 +15,8 @@ export interface WidgetChatMessage {
   content: string;
   /** True while tokens are still streaming into an assistant message. */
   streaming?: boolean;
+  /** Filenames of any uploads sent with a user turn (P8.7), shown as chips. */
+  attachments?: string[];
 }
 
 export interface WidgetChatState {
@@ -36,11 +38,17 @@ export function initialChatState(): WidgetChatState {
 }
 
 /** Optimistically add the visitor's message (instant feedback on send). */
-export function appendUserMessage(state: WidgetChatState, content: string): WidgetChatState {
+export function appendUserMessage(
+  state: WidgetChatState,
+  content: string,
+  attachments: string[] = [],
+): WidgetChatState {
+  const message: WidgetChatMessage = { id: nextId('user'), role: 'user', content };
+  if (attachments.length > 0) message.attachments = attachments;
   return {
     ...state,
     status: 'running',
-    messages: [...state.messages, { id: nextId('user'), role: 'user', content }],
+    messages: [...state.messages, message],
   };
 }
 

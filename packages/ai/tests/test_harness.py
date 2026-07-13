@@ -65,12 +65,19 @@ PROFILE: dict[str, Any] = {
 class MemoryObjectStore:
     def __init__(self) -> None:
         self.docs: dict[str, Any] = {}
+        self.blobs: dict[str, bytes] = {}
 
     async def put_json(self, key: str, value: Any) -> None:
         self.docs[key] = value
 
     async def get_json(self, key: str) -> Any | None:
         return self.docs.get(key)
+
+    async def put_bytes(self, key: str, data: bytes) -> None:
+        self.blobs[key] = data
+
+    async def get_bytes(self, key: str) -> bytes | None:
+        return self.blobs.get(key)
 
 
 class StaticFlows:
@@ -1250,3 +1257,65 @@ async def test_without_simulate_side_effecting_tool_executes_for_real() -> None:
     assert result["kind"] == "final_answer"
     assert runtime.executions == [("deploy", {"env": "prod"})]
     assert "ws/ws-1/runs/run-1/toolcalls.json" not in store.docs
+
+
+# -- P8.7 (WS6) chat attachments ----------------------------------------------
+
+
+def test_attachment_block_image_becomes_data_url() -> None:
+    from tamtree_ai.harness import _attachment_block
+
+    block = _attachment_block(
+        {"name": "shot.png", "content_type": "image/png", "size": 3, "key": "k"}, b"PNG"
+    )
+    assert block["type"] == "image_url"
+    assert block["image_url"]["url"].startswith("data:image/png;base64,")
+
+
+def test_attachment_block_text_is_inlined() -> None:
+    from tamtree_ai.harness import _attachment_block
+
+    block = _attachment_block(
+        {"name": "note.txt", "content_type": "text/plain", "size": 5, "key": "k"}, b"hello"
+    )
+    assert block["type"] == "text"
+    assert "note.txt" in block["text"]
+    assert "hello" in block["text"]
+
+
+def test_attachment_block_pdf_and_missing_bytes_degrade_to_named_ref() -> None:
+    from tamtree_ai.harness import _attachment_block
+
+    pdf = _attachment_block(
+        {"name": "doc.pdf", "content_type": "application/pdf", "size": 9, "key": "k"}, b"%PDF-1.7 "
+    )
+    assert pdf["type"] == "text"
+    assert "doc.pdf" in pdf["text"] and "not available inline" in pdf["text"]
+
+    missing = _attachment_block(
+        {"name": "gone.png", "content_type": "image/png", "size": 3, "key": "k"}, None
+    )
+    assert missing["type"] == "text"
+    assert "gone.png" in missing["text"]
+
+
+async def test_user_content_is_plain_string_without_attachments() -> None:
+    runner, _ = _runner(FakeModel(responses=[AIMessage(content="ok")]), crew_flow())
+    assert await runner._user_content("just text", []) == "just text"
+
+
+async def test_user_content_builds_multimodal_blocks() -> None:
+    runner, store = _runner(FakeModel(responses=[AIMessage(content="ok")]), crew_flow())
+    await store.put_bytes("k/img", b"PNGDATA")
+    await store.put_bytes("k/csv", b"a,b\n1,2\n")
+    content = await runner._user_content(
+        "look",
+        [
+            {"name": "p.png", "content_type": "image/png", "size": 7, "key": "k/img"},
+            {"name": "d.csv", "content_type": "text/csv", "size": 8, "key": "k/csv"},
+        ],
+    )
+    assert isinstance(content, list)
+    assert content[0] == {"type": "text", "text": "look"}
+    assert content[1]["type"] == "image_url"
+    assert content[2]["type"] == "text" and "1,2" in content[2]["text"]

@@ -65,6 +65,26 @@ The widget bundle is served by the API at `GET /widget.js` (built from
 - **No secrets in any payload.** The public config, bundle, and stream carry no
   workspace secrets; markdown is rendered through an allowlist sanitizer.
 
+## File upload
+
+Visitors can attach files to a chat message. The composer's attach control
+uploads each file to `POST /v1/widgets/{id}/upload` (visitor-token + origin
+re-check, per-visitor rate limit) and lists the returned reference on the next
+message; the crew then sees images as image blocks and text/CSV/Markdown inline,
+with a named reference for PDFs and anything else.
+
+Uploads are handled as an untrusted channel:
+
+- **Allowlist.** Only `image/png|jpeg|gif|webp`, `text/plain|markdown|csv`, and
+  `application/pdf` are accepted (anything else → `415`).
+- **Size cap.** A hard per-file limit (`TAMTREE_WIDGET_MAX_UPLOAD_BYTES`, default
+  5 MiB) is enforced before storage (`413`).
+- **Secret scan.** Text uploads are scanned for credential-like content and
+  rejected on a hit (`422`) — a visitor cannot smuggle a secret into the crew's
+  context via an attachment.
+- **Ownership.** A stored upload is namespaced by workspace + widget + visitor, so
+  one visitor can never reference another visitor's (or another widget's) file.
+
 ## Safety
 
 The widget is an untrusted channel (§6.8): it is subject to the same guardrails

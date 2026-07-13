@@ -172,12 +172,57 @@ export const WIDGET_STYLES = `
 /* Composer. */
 .tamtree-widget .tt-composer {
   display: flex;
-  align-items: flex-end;
+  flex-direction: column;
   gap: 8px;
   padding: 10px 12px;
   border-top: 1px solid var(--tt-hairline);
   flex: none;
 }
+.tamtree-widget .tt-composer-row { display: flex; align-items: flex-end; gap: 8px; }
+.tamtree-widget .tt-file-input { display: none; }
+.tamtree-widget .tt-attach {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--tt-hairline);
+  border-radius: 10px;
+  background: var(--tt-bg);
+  color: var(--tt-muted);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.tamtree-widget .tt-attach:disabled { opacity: 0.45; cursor: default; }
+.tamtree-widget .tt-attach svg { width: 18px; height: 18px; }
+/* Attachment chips (composer pending list + sent user turns). */
+.tamtree-widget .tt-attachments,
+.tamtree-widget .tt-msg-files { display: flex; flex-wrap: wrap; gap: 6px; }
+.tamtree-widget .tt-msg-files { margin-top: 6px; }
+.tamtree-widget .tt-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.06);
+  color: var(--tt-fg);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.tamtree-widget .tt-msg-user .tt-file-chip { background: rgba(255, 255, 255, 0.22); color: #fff; }
+.tamtree-widget .tt-file-chip svg { width: 12px; height: 12px; flex: none; }
+.tamtree-widget .tt-file-remove {
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  padding: 0 0 0 2px;
+}
+.tamtree-widget .tt-file-error { color: #b3261e; font-size: 12px; align-self: center; }
 .tamtree-widget .tt-input {
   flex: 1;
   resize: none;
@@ -215,6 +260,7 @@ export const WIDGET_STYLES = `
     --tt-hairline: #3a3a3a;
   }
   .tamtree-widget .tt-msg code,
-  .tamtree-widget .tt-msg pre { background: rgba(255, 255, 255, 0.08); }
+  .tamtree-widget .tt-msg pre,
+  .tamtree-widget .tt-file-chip { background: rgba(255, 255, 255, 0.08); }
 }
 `;

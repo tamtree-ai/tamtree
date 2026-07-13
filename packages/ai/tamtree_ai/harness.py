@@ -18,6 +18,7 @@ the engine reaches this through `RuntimeContext.crew`. The LangGraph
 stream -> §17.4 `RunEvent` adapter lands at P4.6.
 """
 
+import base64
 import json
 import logging
 import re
@@ -156,6 +157,9 @@ class ObjectStore(Protocol):
     async def put_json(self, key: str, value: Any) -> None: ...
 
     async def get_json(self, key: str) -> Any | None: ...
+
+    # P8.7: chat attachment bytes (uploads) the harness fetches at segment build.
+    async def get_bytes(self, key: str) -> bytes | None: ...
 
 
 @runtime_checkable
@@ -355,6 +359,44 @@ def _run_pipeline_tool() -> BaseTool:
     )
 
 
+# -- P8.7 (WS6) chat attachments ----------------------------------------------
+# The server validates every upload's content type against this same allowlist
+# before it mints a ref, so the harness trusts `content_type` to pick the
+# model-input shape (§6.2 refs-not-payloads: only the ref rode history; the
+# harness fetches the bytes here, at segment build).
+_IMAGE_CONTENT_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
+_TEXT_CONTENT_TYPES = frozenset({"text/plain", "text/markdown", "text/csv"})
+# Cap the inline-extracted text so one large upload can't blow the context
+# window; the crew still gets a named reference beyond it.
+_MAX_INLINE_TEXT_CHARS = 20_000
+
+
+def _attachment_block(att: dict[str, Any], data: bytes | None) -> dict[str, Any]:
+    """One attachment → a model content block (pure; `data` is the fetched
+    bytes, None when the object could not be loaded). Images on the allowlist
+    become a base64 data-URL image block (multimodal); allowlisted text types
+    are decoded inline; everything else (and any load/decode miss) degrades to
+    a named reference so the crew still knows a file was attached."""
+    name = str(att.get("name", "file"))
+    content_type = str(att.get("content_type", ""))
+    size = int(att.get("size", 0))
+    named_ref = (
+        f"[Attached file: {name} ({content_type or 'unknown type'}, {size} bytes) — "
+        "the visitor uploaded this; its contents are not available inline]"
+    )
+    if data is None:
+        return {"type": "text", "text": named_ref}
+    if content_type in _IMAGE_CONTENT_TYPES:
+        b64 = base64.b64encode(data).decode("ascii")
+        return {"type": "image_url", "image_url": {"url": f"data:{content_type};base64,{b64}"}}
+    if content_type in _TEXT_CONTENT_TYPES:
+        text = data.decode("utf-8", errors="replace")
+        if len(text) > _MAX_INLINE_TEXT_CHARS:
+            text = text[:_MAX_INLINE_TEXT_CHARS] + "\n…[truncated]"
+        return {"type": "text", "text": f"[Attached file: {name}]\n{text}"}
+    return {"type": "text", "text": named_ref}
+
+
 class _TurnClock:
     """Shared mutable turn counter: the segment loop advances it, tool
     shims read it for the §17.6 idempotency key."""
@@ -532,6 +574,33 @@ class CrewSegmentRunner:
             if isinstance(message, str) and message.strip():
                 return message
         return await self._initial_message(run)
+
+    @staticmethod
+    def _resume_attachments(value: Any) -> list[dict[str, Any]]:
+        """The P8.7 attachment refs carried on a chat turn's `resume_value`
+        dict (empty for a bare reply or a non-chat trigger)."""
+        if isinstance(value, dict):
+            atts = value.get("attachments")
+            if isinstance(atts, list):
+                return [a for a in atts if isinstance(a, dict)]
+        return []
+
+    async def _user_content(self, text: str, attachments: list[dict[str, Any]]) -> Any:
+        """Build the graph's opening user message content for a chat turn.
+        With no attachments this is just the text string (the existing path,
+        unchanged). With attachments it becomes a content-block list — the
+        text plus one block per upload (image / inline text / named ref),
+        fetching each object's bytes here (refs-not-payloads, §6.2)."""
+        if not attachments:
+            return text
+        blocks: list[dict[str, Any]] = []
+        if text:
+            blocks.append({"type": "text", "text": text})
+        for att in attachments:
+            key = str(att.get("key", ""))
+            data = await self._store.get_bytes(key) if key else None
+            blocks.append(_attachment_block(att, data))
+        return blocks or text
 
     async def _recall_memory(self, run: _SegmentRun, query: str) -> str:
         """Block ⑤: the end user's durable facts, recalled by embedding
@@ -1000,22 +1069,33 @@ class CrewSegmentRunner:
             # timeout defaults arrive here exactly like a human reply.
             input_ = self._resume_command(pending, seg.resume_value)
         elif not has_checkpoint:
-            opener = seg.resume_value if isinstance(seg.resume_value, str) else None
+            attachments = self._resume_attachments(seg.resume_value)
+            if isinstance(seg.resume_value, str):
+                opener = seg.resume_value
+            elif isinstance(seg.resume_value, dict):
+                opener = str(seg.resume_value.get("message") or "")
+            else:
+                opener = ""
+            # An image-only turn keeps an empty opener (just the image blocks);
+            # a truly empty non-chat opener still falls back to the trigger doc.
+            text_ = opener or ("" if attachments else await self._initial_message(run))
             input_ = {
                 "messages": [
-                    {
-                        "role": "user",
-                        "content": opener or await self._initial_message(run),
-                    }
+                    {"role": "user", "content": await self._user_content(text_, attachments)}
                 ]
             }
         elif seg.resume_value is not None:
-            content = (
+            attachments = self._resume_attachments(seg.resume_value)
+            content_text = (
                 seg.resume_value
                 if isinstance(seg.resume_value, str)
                 else str(seg.resume_value.get("message", ""))
             )
-            input_ = {"messages": [{"role": "user", "content": content}]}
+            input_ = {
+                "messages": [
+                    {"role": "user", "content": await self._user_content(content_text, attachments)}
+                ]
+            }
         else:
             input_ = None  # continue from the last checkpoint (turn-budget rollover)
 

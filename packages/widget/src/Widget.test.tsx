@@ -44,6 +44,15 @@ function mockApi(): void {
       }
       if (url.endsWith('/conversation')) return json({ conversation_id: 'conv-1' });
       if (url.endsWith('/message')) return json({ run_id: 'run-1', token: null });
+      if (url.endsWith('/upload')) {
+        return json({
+          id: 'att-1',
+          name: 'notes.txt',
+          content_type: 'text/plain',
+          size: 4,
+          key: 'widgets/ws/w-1/visitor-1/att-1',
+        });
+      }
       throw new Error(`unexpected fetch ${url}`);
     }),
   );
@@ -73,6 +82,13 @@ async function typeAndSend(target: HTMLElement, text: string): Promise<void> {
   (target.querySelector('.tt-composer') as HTMLFormElement).dispatchEvent(
     new Event('submit', { bubbles: true, cancelable: true }),
   );
+}
+
+async function attachFile(target: HTMLElement, file: File): Promise<void> {
+  const input = target.querySelector('.tt-file-input') as HTMLInputElement;
+  Object.defineProperty(input, 'files', { value: [file], configurable: true });
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  await Promise.resolve();
 }
 
 beforeEach(() => {
@@ -129,6 +145,62 @@ describe('Widget chat (P8.2)', () => {
 
     await vi.waitFor(() => expect(target.querySelector('.tt-error')).not.toBeNull());
     expect(MockEventSource.instances).toHaveLength(0);
+  });
+});
+
+describe('Widget file upload (P8.7)', () => {
+  it('attaches a file, shows a chip, and sends the ref with the next message', async () => {
+    mockApi();
+    const target = await mountAndOpen();
+
+    await attachFile(target, new File(['note'], 'notes.txt', { type: 'text/plain' }));
+    await vi.waitFor(() =>
+      expect(target.querySelector('.tt-attachments .tt-file-chip')?.textContent).toContain(
+        'notes.txt',
+      ),
+    );
+
+    await typeAndSend(target, 'here you go');
+
+    // The message body carries the uploaded ref.
+    const fetchMock = fetch as unknown as ReturnType<typeof vi.fn>;
+    const messageCall = fetchMock.mock.calls.find((c) => String(c[0]).endsWith('/message'));
+    expect(messageCall).toBeDefined();
+    const body = JSON.parse((messageCall![1] as RequestInit).body as string);
+    expect(body.attachments[0].key).toBe('widgets/ws/w-1/visitor-1/att-1');
+
+    // The sent user turn shows the file chip, and the composer chip clears.
+    await vi.waitFor(() =>
+      expect(target.querySelector('.tt-msg-user .tt-file-chip')?.textContent).toContain(
+        'notes.txt',
+      ),
+    );
+    expect(target.querySelector('.tt-attachments')).toBeNull();
+  });
+
+  it('surfaces the server reject reason when an upload fails', async () => {
+    mockApi();
+    (fetch as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (url: string) => {
+      if (url.endsWith('/config')) return json(CONFIG);
+      if (url.endsWith('/session')) {
+        return json({ token: 'vt_test', visitor_id: 'visitor-1', expires_in: 604800 });
+      }
+      if (url.endsWith('/conversation')) return json({ conversation_id: 'conv-1' });
+      if (url.endsWith('/upload')) {
+        return new Response(
+          JSON.stringify({ error: { code: 'payload_too_large', message: 'the file is too large' } }),
+          { status: 413 },
+        );
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    const target = await mountAndOpen();
+
+    await attachFile(target, new File(['x'], 'big.png', { type: 'image/png' }));
+    await vi.waitFor(() =>
+      expect(target.querySelector('.tt-file-error')?.textContent).toBe('the file is too large'),
+    );
+    expect(target.querySelector('.tt-file-chip')).toBeNull();
   });
 });
 

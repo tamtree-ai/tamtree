@@ -1,4 +1,9 @@
-import type { WidgetConfig, WidgetMessageResult, WidgetSession } from './types';
+import type {
+  AttachmentRef,
+  WidgetConfig,
+  WidgetMessageResult,
+  WidgetSession,
+} from './types';
 
 export class WidgetApiError extends Error {
   constructor(
@@ -22,7 +27,18 @@ async function request<T>(url: string, init: RequestInit): Promise<T> {
     throw new WidgetApiError('could not reach the Tamtree API', undefined, { cause });
   }
   if (!response.ok) {
-    throw new WidgetApiError(`widget request failed (${response.status})`, response.status);
+    // Surface the §11.1 envelope's plain-language message when present, so a
+    // reject (too large / disallowed type / secret found) reads for a visitor.
+    let message = `widget request failed (${response.status})`;
+    try {
+      const body = (await response.json()) as { error?: { message?: unknown } };
+      if (typeof body?.error?.message === 'string' && body.error.message) {
+        message = body.error.message;
+      }
+    } catch {
+      // non-JSON body — keep the generic message
+    }
+    throw new WidgetApiError(message, response.status);
   }
   return (await response.json()) as T;
 }
@@ -81,6 +97,7 @@ export async function sendMessage(
   token: string,
   conversationId: string,
   content: string,
+  attachments: AttachmentRef[] = [],
 ): Promise<WidgetMessageResult> {
   const out = await request<{ run_id: string; token: string | null }>(
     endpoint(apiBase, widgetId, 'message'),
@@ -91,10 +108,33 @@ export async function sendMessage(
         'content-type': 'application/json',
         accept: 'application/json',
       },
-      body: JSON.stringify({ conversation_id: conversationId, content }),
+      body: JSON.stringify({ conversation_id: conversationId, content, attachments }),
     },
   );
   return { runId: out.run_id, token: out.token };
+}
+
+/** Upload one file for the chat (P8.7). The file rides as the raw request body
+ * (its `Content-Type` is the file's type; `X-Filename` carries the name); the
+ * server validates the type/size and secret-scans text before storing, then
+ * returns a ref to list on the next `sendMessage`. Surfaces the server's
+ * plain-language reject (415/413/422) via `WidgetApiError`. */
+export async function uploadFile(
+  apiBase: string,
+  widgetId: string,
+  token: string,
+  file: File,
+): Promise<AttachmentRef> {
+  return request<AttachmentRef>(endpoint(apiBase, widgetId, 'upload'), {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': file.type || 'application/octet-stream',
+      'x-filename': encodeURIComponent(file.name),
+      accept: 'application/json',
+    },
+    body: file,
+  });
 }
 
 /** The `EventSource` URL for a run's §6.10 lifecycle stream. The `vt_` token

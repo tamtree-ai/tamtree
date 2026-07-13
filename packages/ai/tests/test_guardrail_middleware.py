@@ -67,12 +67,16 @@ def crew_flow(**params: Any) -> FlowDefinition:
 class MemoryObjectStore:
     def __init__(self) -> None:
         self.docs: dict[str, Any] = {}
+        self.blobs: dict[str, bytes] = {}
 
     async def put_json(self, key: str, value: Any) -> None:
         self.docs[key] = value
 
     async def get_json(self, key: str) -> Any | None:
         return self.docs.get(key)
+
+    async def get_bytes(self, key: str) -> bytes | None:
+        return self.blobs.get(key)
 
 
 class StaticFlows:

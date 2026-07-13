@@ -19,12 +19,13 @@ the crew recalls the visitor's memory across sessions.
 import uuid
 from dataclasses import replace
 from typing import Any
+from urllib.parse import unquote
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import text
-from tamtree_engine import HumanMessage
+from tamtree_engine import AttachmentRef, HumanMessage
 from tamtree_sdk.hooks import WorkspaceContext
 
 from tamtree_server.auth import (
@@ -55,6 +56,14 @@ widget_runtime_router = APIRouter(prefix="/v1/widgets", tags=["widgets"])
 WIDGET_CHANNEL = "widget"
 # Fallback per-visitor request budget when a widget sets no `rate_limit_rpm`.
 DEFAULT_WIDGET_RPM = 60
+
+# P8.7 (WS6) upload allowlist (untrusted channel §6.8): only these content
+# types may be stored. The harness keys off the same list to pick the model
+# input shape — images become multimodal blocks, text is inlined, `pdf` (and
+# anything else here) degrades to a named reference for the crew.
+WIDGET_IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
+WIDGET_TEXT_TYPES = frozenset({"text/plain", "text/markdown", "text/csv"})
+WIDGET_UPLOAD_TYPES = WIDGET_IMAGE_TYPES | WIDGET_TEXT_TYPES | frozenset({"application/pdf"})
 
 
 # -- widget lookup + auth ------------------------------------------------------
@@ -203,6 +212,10 @@ class WidgetConversationOut(BaseModel):
 class WidgetMessageIn(BaseModel):
     conversation_id: str
     content: str = ""
+    # P8.7 (WS6): uploads from `POST .../upload`. Each ref is re-validated
+    # against the visitor's own key namespace before it reaches the crew, so a
+    # forged/foreign key cannot smuggle in another visitor's file.
+    attachments: list[AttachmentRef] = []
 
 
 class WidgetMessageOut(BaseModel):
@@ -315,6 +328,84 @@ async def open_widget_conversation(widget_id: str, request: Request) -> WidgetCo
     return WidgetConversationOut(conversation_id=conversation_id)
 
 
+def _visitor_key_prefix(widget: _Widget, visitor_id: str) -> str:
+    """The object-store namespace one visitor's uploads live under. It encodes
+    workspace + widget + visitor, so ownership is provable from the key alone
+    (no DB row) — a message can only reference a ref under its own prefix, so
+    one visitor can never reference another visitor's (or another widget's)
+    file."""
+    return f"widgets/{widget.workspace_id}/{widget.id}/{visitor_id}/"
+
+
+def _max_upload_bytes(request: Request) -> int:
+    settings: Settings = getattr(request.app.state, "settings", None) or Settings()
+    return int(settings.widget_max_upload_bytes)
+
+
+@widget_runtime_router.post("/{widget_id}/upload", status_code=201)
+async def upload_widget_file(widget_id: str, request: Request) -> AttachmentRef:
+    """P8.7 (WS6): store one chat upload and return its ref. The file rides the
+    raw request body (`Content-Type` is its type, `X-Filename` its name); the
+    widget lists the returned ref on its next `POST .../message`. Strict
+    untrusted-channel handling (§6.8): origin + visitor-token re-check and the
+    per-visitor rate limit, then a content-type allowlist (415), a hard size
+    cap (413), and a secret-scan of text uploads (422) — all before a byte is
+    stored."""
+    deps = _base_deps(request)
+    widget = await _load_widget(deps, widget_id)
+    if not widget.is_active:
+        raise ApiError(404, "not_found", "no such widget")
+    origin = _require_origin(widget, request)
+    claims = _verify_visitor(request, widget, _bearer(request), origin)
+    await _rate_limit(request, widget, claims.visitor_id)
+
+    content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if content_type not in WIDGET_UPLOAD_TYPES:
+        raise ApiError(
+            415,
+            "unsupported_media_type",
+            f"files of type {content_type or 'unknown'} are not allowed",
+        )
+
+    cap = _max_upload_bytes(request)
+    too_large = f"the file is too large (the limit is {cap} bytes)"
+    declared = request.headers.get("content-length")
+    if declared is not None and declared.isdigit() and int(declared) > cap:
+        raise ApiError(413, "payload_too_large", too_large)
+    data = await request.body()
+    if len(data) > cap:
+        raise ApiError(413, "payload_too_large", too_large)
+    if not data:
+        raise ApiError(422, "validation_error", "the file is empty")
+
+    # Secret-scan text-extractable uploads before anything is stored (§6.8): a
+    # customer must not be able to smuggle a credential into the crew's context
+    # via an attachment. Reuses the WS3 skill scanner (lazy import — keeps the
+    # widget router kernel-smoke-safe, tamtree_ai is not a kernel package).
+    if content_type in WIDGET_TEXT_TYPES:
+        from tamtree_ai.skillscan import scan_skill_markdown
+
+        verdict = scan_skill_markdown(data.decode("utf-8", errors="replace"))
+        if verdict.status != "clean":
+            rules = ", ".join(sorted({f.rule for f in verdict.findings}))
+            raise ApiError(
+                422,
+                "secret_material_found",
+                f"the file looks like it contains secrets ({rules}) and was not accepted",
+            )
+
+    store = deps.object_store
+    if store is None:
+        raise ApiError(500, "internal", "file storage is unavailable")
+    name = unquote(request.headers.get("x-filename", "") or "").strip() or "upload"
+    attachment_id = str(uuid.uuid4())
+    key = f"{_visitor_key_prefix(widget, claims.visitor_id)}{attachment_id}"
+    await store.put_bytes(key, data)
+    return AttachmentRef(
+        id=attachment_id, name=name, content_type=content_type, size=len(data), key=key
+    )
+
+
 @widget_runtime_router.post("/{widget_id}/message", status_code=202)
 async def post_widget_message(
     widget_id: str, body: WidgetMessageIn, request: Request
@@ -329,8 +420,14 @@ async def post_widget_message(
     origin = _require_origin(widget, request)
     claims = _verify_visitor(request, widget, _bearer(request), origin)
     await _rate_limit(request, widget, claims.visitor_id)
+    # P8.7: a message may only reference uploads under this visitor's own key
+    # namespace — a forged/foreign ref is rejected before it reaches the crew.
+    prefix = _visitor_key_prefix(widget, claims.visitor_id)
+    for att in body.attachments:
+        if not att.key.startswith(prefix):
+            raise ApiError(404, "not_found", "attachment not found")
     scoped = _deps_for(request, widget)
-    message = HumanMessage(content=body.content)
+    message = HumanMessage(content=body.content, attachments=body.attachments)
     audit_ctx = WorkspaceContext(
         workspace_id=widget.workspace_id,
         principal=f"widget:{widget.id}",

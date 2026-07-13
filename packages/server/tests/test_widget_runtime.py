@@ -127,10 +127,13 @@ async def stack(
     workspace_id: str,
 ) -> AsyncIterator[tuple[httpx.AsyncClient, AsyncEngine, str, AnswerImmediatelyRunner, FastAPI]]:
     runner = AnswerImmediatelyRunner()
+    # One store shared by the API (widget uploads land here) and the worker (the
+    # harness reads attachment bytes from it) so P8.7 refs round-trip end-to-end.
+    object_store = InMemoryObjectStore()
     worker_ctx = RuntimeContext(
         registry=registry,
         settings=EngineSettings(),
-        object_store=InMemoryObjectStore(),
+        object_store=object_store,
         flows=PostgresFlowProvider(engine_role_engine),
         runs=PostgresRunStore(engine_role_engine),
         crew=runner,
@@ -143,6 +146,7 @@ async def stack(
             workspace_id=workspace_id,
             temporal=temporal_env.client,
             events=RedisRunEventStream(redis_client),
+            object_store=object_store,
         ),
     )
     # Injected mode (no key auth on `/v1/flows`); pin the widget-token secret so
@@ -497,3 +501,145 @@ async def test_no_secret_or_internal_strings_in_widget_payloads(stack: Any) -> N
     assert JWT_SECRET not in haystack
     # The other allowlisted origin must not leak on any widget-served payload.
     assert secret_origin not in haystack
+
+
+# -- P8.7 file upload ----------------------------------------------------------
+
+
+async def _upload(
+    api: httpx.AsyncClient,
+    widget_id: str,
+    token: str,
+    *,
+    content_type: str,
+    data: bytes,
+    filename: str = "note.txt",
+) -> httpx.Response:
+    return await api.post(
+        f"/v1/widgets/{widget_id}/upload",
+        content=data,
+        headers={
+            "Origin": ORIGIN,
+            "Authorization": f"Bearer {token}",
+            "Content-Type": content_type,
+            "X-Filename": filename,
+        },
+    )
+
+
+async def test_upload_stores_and_returns_ref(stack: Any) -> None:
+    api, engine, ws, _runner, _app = stack
+    flow_id = await _crew_flow(api)
+    widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
+    token = await _session(api, widget_id)
+
+    resp = await _upload(
+        api, widget_id, token, content_type="text/plain", data=b"a quiet note", filename="hi.txt"
+    )
+    assert resp.status_code == 201, resp.text
+    ref = resp.json()
+    assert set(ref) == {"id", "name", "content_type", "size", "key"}
+    assert ref["name"] == "hi.txt"
+    assert ref["content_type"] == "text/plain"
+    assert ref["size"] == len(b"a quiet note")
+    # The key encodes workspace + widget + visitor so ownership is provable.
+    assert ref["key"].startswith(f"widgets/{ws}/{widget_id}/e2e/")
+
+
+async def test_upload_rejects_disallowed_type(stack: Any) -> None:
+    api, engine, ws, _runner, _app = stack
+    flow_id = await _crew_flow(api)
+    widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
+    token = await _session(api, widget_id)
+    resp = await _upload(
+        api, widget_id, token, content_type="application/x-msdownload", data=b"MZ..."
+    )
+    assert resp.status_code == 415
+    assert resp.json()["error"]["code"] == "unsupported_media_type"
+
+
+async def test_upload_rejects_over_size_cap(stack: Any) -> None:
+    api, engine, ws, _runner, app = stack
+    app.state.settings = type("S", (), {"widget_max_upload_bytes": 16})()
+    try:
+        flow_id = await _crew_flow(api)
+        widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
+        token = await _session(api, widget_id)
+        resp = await _upload(api, widget_id, token, content_type="text/plain", data=b"x" * 64)
+        assert resp.status_code == 413
+        assert resp.json()["error"]["code"] == "payload_too_large"
+    finally:
+        app.state.settings = None
+
+
+async def test_upload_rejects_secret_in_text(stack: Any) -> None:
+    api, engine, ws, _runner, _app = stack
+    flow_id = await _crew_flow(api)
+    widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
+    token = await _session(api, widget_id)
+    secret = b"aws_secret_access_key = AKIAIOSFODNN7EXAMPLEwJalrXUtnFEMIK7MDENGbPxRfiCY\n"
+    resp = await _upload(api, widget_id, token, content_type="text/plain", data=secret)
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "secret_material_found"
+
+
+async def test_message_rejects_foreign_attachment(stack: Any) -> None:
+    api, engine, ws, _runner, _app = stack
+    flow_id = await _crew_flow(api)
+    widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
+    token = await _session(api, widget_id)
+    auth = {"Origin": ORIGIN, "Authorization": f"Bearer {token}"}
+    conv = await api.post(f"/v1/widgets/{widget_id}/conversation", headers=auth)
+    conversation_id = conv.json()["conversation_id"]
+
+    # A ref whose key belongs to a different visitor is refused (§6.8).
+    foreign = {
+        "id": str(uuid.uuid4()),
+        "name": "steal.txt",
+        "content_type": "text/plain",
+        "size": 3,
+        "key": f"widgets/{ws}/{widget_id}/someone-else/{uuid.uuid4()}",
+    }
+    resp = await api.post(
+        f"/v1/widgets/{widget_id}/message",
+        json={"conversation_id": conversation_id, "content": "hi", "attachments": [foreign]},
+        headers=auth,
+    )
+    assert resp.status_code == 404
+
+
+async def test_message_carries_own_attachment_to_crew(stack: Any) -> None:
+    api, engine, ws, runner, _app = stack
+    flow_id = await _crew_flow(api)
+    widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
+    token = await _session(api, widget_id)
+    auth = {"Origin": ORIGIN, "Authorization": f"Bearer {token}"}
+
+    up = await _upload(
+        api, widget_id, token, content_type="text/csv", data=b"a,b\n1,2\n", filename="data.csv"
+    )
+    assert up.status_code == 201, up.text
+    ref = up.json()
+
+    conv = await api.post(f"/v1/widgets/{widget_id}/conversation", headers=auth)
+    conversation_id = conv.json()["conversation_id"]
+    msg = await api.post(
+        f"/v1/widgets/{widget_id}/message",
+        json={"conversation_id": conversation_id, "content": "look at this", "attachments": [ref]},
+        headers=auth,
+    )
+    assert msg.status_code == 202, msg.text
+    run_id = msg.json()["run_id"]
+    async with api.stream(
+        "GET",
+        f"/v1/widgets/{widget_id}/stream",
+        params={"run_id": run_id, "token": token},
+        headers={"Origin": ORIGIN},
+    ) as response:
+        _parse_sse((await response.aread()).decode())
+
+    # The resume payload the crew segment received carries the attachment ref.
+    resume = runner.calls[0]["resume_value"]
+    assert isinstance(resume, dict)
+    assert resume["message"] == "look at this"
+    assert resume["attachments"][0]["key"] == ref["key"]

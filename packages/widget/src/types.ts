@@ -57,3 +57,14 @@ export interface WidgetMessageResult {
   runId: string;
   token: string | null;
 }
+
+/** A stored upload (P8.7): the `POST /v1/widgets/{id}/upload` result. The
+ * bytes live server-side under `key`; the widget lists the ref on its next
+ * message and the crew renders it (image / inline text / named reference). */
+export interface AttachmentRef {
+  id: string;
+  name: string;
+  content_type: string;
+  size: number;
+  key: string;
+}

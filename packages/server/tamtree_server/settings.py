@@ -99,6 +99,11 @@ class Settings(BaseSettings):
     # serves it at `GET /widget.js` so a customer's embed snippet has a real,
     # cacheable source. Unset in dev/tests (build + point this at it to embed).
     widget_bundle_path: str | None = Field(default=None, validation_alias="TAMTREE_WIDGET_BUNDLE")
+    # P8.7 (WS6): hard cap on a single widget chat upload (untrusted channel,
+    # §6.8). Over this the upload endpoint returns 413 before storing a byte.
+    widget_max_upload_bytes: int = Field(
+        default=5 * 1024 * 1024, validation_alias="TAMTREE_WIDGET_MAX_UPLOAD_BYTES"
+    )
     # P10.6: the WS9 gallery + `seed --dev` corpus live in `examples/`. From a
     # source checkout it resolves relative to the package; the production image
     # ships the corpus and sets this so a `--no-editable` install (where the

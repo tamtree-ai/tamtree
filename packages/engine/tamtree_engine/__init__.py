@@ -35,6 +35,7 @@ from tamtree_engine.lifecycle import (
 from tamtree_engine.local import LocalRunResult, run_flow_locally
 from tamtree_engine.models import (
     MAX_NESTING_DEPTH,
+    AttachmentRef,
     CollectPipelineCallInput,
     CrewRunInput,
     CrewSegmentInput,
@@ -140,6 +141,7 @@ __all__ = [
     "TQ_DEFAULT",
     "TQ_HEAVY",
     "TQ_IO",
+    "AttachmentRef",
     "CollectPipelineCallInput",
     "CrewActivities",
     "CrewRunInput",

@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 __all__ = [
     "MAX_NESTING_DEPTH",
     "AsyncGuardrailInput",
+    "AttachmentRef",
     "CollectPipelineCallInput",
     "CrewRunInput",
     "CrewSegmentInput",
@@ -155,26 +156,52 @@ class CrewRunInput(RunInput):
         return self.model_copy(update={"start_turns": turns, "resume_value": resume})
 
 
+class AttachmentRef(BaseModel):
+    """P8.7 (WS6): a stored upload the chat harness turns into model input.
+    Refs-not-payloads (§6.2) — only this small descriptor rides Temporal
+    history and the `human_input` signal; the bytes stay in the object store
+    under `key`, fetched activity-side by the harness at segment build. The
+    content type is validated against the server-side allowlist before a ref
+    is ever minted, so the harness trusts it to pick the model-input shape."""
+
+    id: str
+    name: str
+    content_type: str
+    size: int
+    key: str
+
+
 class HumanMessage(BaseModel):
     """§6.8: one `human_input` signal payload — the inbox entry a parked
     `CrewWorkflow` resumes on. A plain reply carries only `content`; an
     approval verdict sets `decision` (+ `edited_args` for `edit`, with
-    `content` doubling as the reject/respond message)."""
+    `content` doubling as the reject/respond message). P8.7: a chat turn may
+    also carry `attachments` (uploads) the harness renders into model input."""
 
     content: str = ""
     decision: HumanDecision | None = None
     edited_args: dict[str, Any] | None = None
+    # P8.7 (WS6): append-only, back-compat — older payloads have no field and
+    # deserialize to []. Only the widget message surface sets it today.
+    attachments: list[AttachmentRef] = Field(default_factory=list)
 
     def resume_payload(self) -> str | dict[str, Any]:
         """What the harness resumes the graph with (§6.8): the reply text
-        for `input` interrupts, a decision dict for `approval` gates."""
-        if self.decision is None:
+        for `input` interrupts, a decision dict for `approval` gates. P8.7: a
+        plain reply that carries attachments becomes a `{message, attachments}`
+        dict so the refs survive to the harness (a bare reply stays a string —
+        back-compat with every existing chat/HiL path)."""
+        if self.decision is None and not self.attachments:
             return self.content
-        payload: dict[str, Any] = {"decision": self.decision}
+        payload: dict[str, Any] = {}
+        if self.decision is not None:
+            payload["decision"] = self.decision
         if self.content:
             payload["message"] = self.content
         if self.edited_args is not None:
             payload["args"] = self.edited_args
+        if self.attachments:
+            payload["attachments"] = [a.model_dump() for a in self.attachments]
         return payload
 
 

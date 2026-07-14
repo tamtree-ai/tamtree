@@ -63,7 +63,6 @@ function buildPill(
     const name = nodeNames[seg.nodeId];
     const known = name !== undefined;
     span.className = known ? REF_PILL : REF_PILL_UNKNOWN;
-    span.setAttribute('data-node-id', seg.nodeId);
     span.textContent = `${known ? name : seg.nodeId} · ${seg.field}`;
     span.title = known ? seg.raw : `Unknown step "${seg.nodeId}" — ${seg.raw}`;
   } else {
@@ -86,17 +85,18 @@ function buildDom(el: HTMLElement, value: string, nodeNames: Record<string, stri
 
 /** Update ref pills' visible labels (and known/unknown styling) after a step
  *  rename — labels only; `data-raw` is untouched, so serialization is unchanged
- *  and no `onChange` fires. */
+ *  and no `onChange` fires. The nodeId/field come from `data-raw` (the canonical
+ *  source), so relabeling is idempotent regardless of what the label shows. */
 function relabelPills(el: HTMLElement, nodeNames: Record<string, string>): void {
   el.querySelectorAll<HTMLSpanElement>('span[data-kind="ref"]').forEach((span) => {
-    const nodeId = span.getAttribute('data-node-id') ?? '';
     const raw = span.getAttribute('data-raw') ?? '';
-    const field = span.textContent?.split(' · ').slice(1).join(' · ') ?? '';
-    const name = nodeNames[nodeId];
+    const seg = parseSegments(raw)[0];
+    if (!seg || seg.kind !== 'ref') return;
+    const name = nodeNames[seg.nodeId];
     const known = name !== undefined;
     span.className = known ? REF_PILL : REF_PILL_UNKNOWN;
-    span.textContent = `${known ? name : nodeId} · ${field}`;
-    span.title = known ? raw : `Unknown step "${nodeId}" — ${raw}`;
+    span.textContent = `${known ? name : seg.nodeId} · ${seg.field}`;
+    span.title = known ? raw : `Unknown step "${seg.nodeId}" — ${raw}`;
   });
 }
 

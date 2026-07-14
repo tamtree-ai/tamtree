@@ -12,7 +12,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
 import { Label } from '../components/ui/label';
@@ -27,7 +27,7 @@ import { Switch } from '../components/ui/switch';
 import { cn } from '../lib/utils';
 import { listAgents } from '../lib/agents';
 import { listCredentials, listCredentialTypes, oauthAuthorizeUrl } from '../lib/credentials';
-import { CONTROL_CLASS } from './controls';
+import { CONTROL_CLASS, toText } from './controls';
 import { ExpressionModeField } from './ExpressionModeField';
 import { ModelPickerControl } from './ModelPickerControl';
 import { KIND_TILE } from './tiles';
@@ -59,12 +59,6 @@ interface FieldControlProps {
   upstreamSteps?: { id: string; name: string }[];
   runId?: string;
   pinnedData?: PinnedData;
-}
-
-function toText(value: unknown): string {
-  if (value == null) return '';
-  if (typeof value === 'string') return value;
-  return JSON.stringify(value, null, 2);
 }
 
 /** JSON params hold real objects in `NodeInstance.params` (§17.10) — parse
@@ -551,6 +545,13 @@ export function ParamPanel({
   onRunFrom,
   runFromDisabled,
 }: ParamPanelProps) {
+  // Stable identity so PillInput's relabel effect fires only on an actual
+  // upstream change, not on every keystroke-driven re-render. Declared before
+  // the early return to keep the hook order unconditional.
+  const nodeNames = useMemo(
+    () => Object.fromEntries(upstreamSteps.map((step) => [step.id, step.name])),
+    [upstreamSteps],
+  );
   if (!instance || !manifest) {
     return (
       <aside className="flex h-full w-full items-center justify-center border-l border-hairline bg-surface p-6 text-center text-[13px] text-ink-3">
@@ -561,7 +562,6 @@ export function ParamPanel({
 
   const tile = KIND_TILE[manifest.kind];
   const values = instance.params;
-  const nodeNames = Object.fromEntries(upstreamSteps.map((step) => [step.id, step.name]));
   // P10.18: `model_profile` (+`model_tier`) render as one unified picker.
   const hasModelPicker = manifest.params.some((field) => field.name === 'model_profile');
   const hasModelTier =

@@ -8,7 +8,7 @@
 import { useEffect, useRef } from 'react';
 
 import { cn } from '../lib/utils';
-import { CONTROL_CLASS } from './controls';
+import { CONTROL_CLASS, toText } from './controls';
 import { makeRef } from './expression-pills';
 import { InsertDataMenu } from './InsertDataMenu';
 import { PillInput, type PillInputHandle } from './PillInput';
@@ -26,11 +26,6 @@ interface ExpressionModeFieldProps {
   upstreamNames: string[];
   runId?: string;
   pinnedData?: PinnedData;
-}
-
-function toText(value: unknown): string {
-  if (value == null) return '';
-  return typeof value === 'string' ? value : String(value);
 }
 
 export function ExpressionModeField({

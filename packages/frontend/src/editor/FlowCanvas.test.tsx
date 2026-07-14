@@ -77,6 +77,8 @@ function renderPanel(props: Partial<Parameters<typeof EditorSidePanel>[0]> = {})
           selected={null}
           selectedId={null}
           upstreamNames={[]}
+          upstreamSteps={[]}
+          pinnedData={{}}
           onParamChange={vi.fn()}
           onCredentialChange={vi.fn()}
           {...props}

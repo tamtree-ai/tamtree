@@ -12,7 +12,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router';
 
 import { Label } from '../components/ui/label';
@@ -28,9 +28,17 @@ import { cn } from '../lib/utils';
 import { listAgents } from '../lib/agents';
 import { listCredentials, listCredentialTypes, oauthAuthorizeUrl } from '../lib/credentials';
 import { CONTROL_CLASS } from './controls';
+import { InsertDataMenu } from './InsertDataMenu';
 import { ModelPickerControl } from './ModelPickerControl';
+import { PillInput, type PillInputHandle } from './PillInput';
 import { KIND_TILE } from './tiles';
-import type { CredentialRequirement, NodeInstance, NodeManifest, ParamField } from './types';
+import type {
+  CredentialRequirement,
+  NodeInstance,
+  NodeManifest,
+  ParamField,
+  PinnedData,
+} from './types';
 
 /** A field is visible unless a `display_options.show` clause excludes it: for
  *  each named sibling param, the current value must be one of the listed
@@ -46,6 +54,12 @@ interface FieldControlProps {
   value: unknown;
   upstreamNames: string[];
   onChange: (value: unknown) => void;
+  /** P10.19 data pills (string params only). Optional so the Radix-select /
+   *  JSON controls, which never see them, keep their narrower prop types. */
+  nodeNames?: Record<string, string>;
+  upstreamSteps?: { id: string; name: string }[];
+  runId?: string;
+  pinnedData?: PinnedData;
 }
 
 function toText(value: unknown): string {
@@ -66,7 +80,8 @@ export function parseJsonParam(raw: string): unknown {
 }
 
 /** The single control for one field, dispatched on `field.type`. */
-function FieldControl({ field, value, upstreamNames, onChange }: FieldControlProps) {
+function FieldControl(props: FieldControlProps) {
+  const { field, value, upstreamNames, onChange } = props;
   switch (field.type) {
     case 'boolean':
       return (
@@ -148,6 +163,8 @@ function FieldControl({ field, value, upstreamNames, onChange }: FieldControlPro
       return null; // rendered as a callout by the row, no control
 
     case 'string':
+      return <StringControl {...props} />;
+
     default:
       return (
         <ExpressionControl
@@ -334,6 +351,40 @@ function SelectControl({ field, value, onChange }: Omit<FieldControlProps, 'upst
   );
 }
 
+/** P10.19: string params render as a pill editor plus an "Insert data" popover
+ *  that drops upstream fields in as `{{ $node(...).json[...] }}` references.
+ *  `code` params keep `ExpressionControl` (scripts, not prose-with-references). */
+function StringControl({
+  field,
+  value,
+  onChange,
+  nodeNames = {},
+  upstreamSteps = [],
+  runId,
+  pinnedData = {},
+}: FieldControlProps) {
+  const pillRef = useRef<PillInputHandle>(null);
+  return (
+    <div className="flex flex-col gap-1.5">
+      <PillInput
+        ref={pillRef}
+        value={toText(value)}
+        onChange={onChange}
+        ariaLabel={field.label}
+        nodeNames={nodeNames}
+      />
+      <div>
+        <InsertDataMenu
+          steps={upstreamSteps}
+          runId={runId}
+          pinnedData={pinnedData}
+          onPick={(nodeId, fieldKey) => pillRef.current?.insertRef(nodeId, fieldKey)}
+        />
+      </div>
+    </div>
+  );
+}
+
 interface ExpressionControlProps extends FieldControlProps {
   multiline?: boolean;
 }
@@ -461,6 +512,13 @@ export interface ParamPanelProps {
   manifest: NodeManifest | null;
   /** Display names of steps feeding the selected node (for expression hints). */
   upstreamNames: string[];
+  /** P10.19: upstream steps (id + name) feeding this node — the "Insert data"
+   *  source for string params, and the pill-label lookup. */
+  upstreamSteps?: { id: string; name: string }[];
+  /** Last test run id, if any — the fallback data source for pills. */
+  runId?: string;
+  /** Draft pinned outputs (P3.4) — the preferred pill data source. */
+  pinnedData?: PinnedData;
   onChange: (name: string, value: unknown) => void;
   /** Binds a manifest credential slot into `NodeInstance.credentials[type]`. */
   onCredentialChange?: (type: string, credentialId: string) => void;
@@ -473,6 +531,9 @@ export function ParamPanel({
   instance,
   manifest,
   upstreamNames,
+  upstreamSteps = [],
+  runId,
+  pinnedData,
   onChange,
   onCredentialChange,
   onRunFrom,
@@ -488,6 +549,7 @@ export function ParamPanel({
 
   const tile = KIND_TILE[manifest.kind];
   const values = instance.params;
+  const nodeNames = Object.fromEntries(upstreamSteps.map((step) => [step.id, step.name]));
   // P10.18: `model_profile` (+`model_tier`) render as one unified picker.
   const hasModelPicker = manifest.params.some((field) => field.name === 'model_profile');
   const hasModelTier =
@@ -555,6 +617,10 @@ export function ParamPanel({
                 field={field}
                 value={values[field.name] ?? field.default ?? null}
                 upstreamNames={upstreamNames}
+                nodeNames={nodeNames}
+                upstreamSteps={upstreamSteps}
+                runId={runId}
+                pinnedData={pinnedData}
                 onChange={(value) => onChange(field.name, value)}
               />
             ),

@@ -137,14 +137,21 @@ describe('ParamPanel field rendering', () => {
     expect(screen.getByText(/select a step to configure/i)).toBeInTheDocument();
   });
 
-  it('reports edits to text fields via onChange', () => {
+  it('reports edits to string fields via onChange (P10.19 pill editor)', () => {
     const { onChange } = panel([FIELDS.string]);
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'hello' } });
+    const box = screen.getByRole('textbox', { name: 'Name' });
+    box.textContent = 'hello';
+    fireEvent.input(box);
     expect(onChange).toHaveBeenCalledWith('name', 'hello');
   });
 
-  it('lists upstream step names as expression hints on text fields', () => {
-    panel([FIELDS.string], {}, ['Tidy order data', 'Fetch orders']);
+  it('offers an Insert data button on string fields (P10.19)', () => {
+    panel([FIELDS.string]);
+    expect(screen.getByRole('button', { name: /insert data/i })).toBeInTheDocument();
+  });
+
+  it('lists upstream step names as expression hints on code fields', () => {
+    panel([FIELDS.code], {}, ['Tidy order data', 'Fetch orders']);
     expect(screen.getByText(/Tidy order data · Fetch orders/)).toBeInTheDocument();
   });
 

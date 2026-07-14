@@ -689,11 +689,34 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
         >
           Name
         </label>
-        <div>
-          <input
-            class="w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand font-mono text-[12px]"
-            value=""
+        <div
+          class="flex flex-col gap-1.5"
+        >
+          <div
+            aria-label="Name"
+            aria-multiline="false"
+            class="w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand whitespace-pre-wrap break-words caret-brand"
+            contenteditable="true"
+            role="textbox"
+            spellcheck="false"
           />
+          <div>
+            <button
+              aria-expanded="false"
+              aria-haspopup="dialog"
+              class="inline-flex items-center gap-1 rounded-[6px] border border-hairline-2 bg-surface px-[8px] py-[3px] text-[12px] text-ink-2 hover:bg-surface-2"
+              data-state="closed"
+              type="button"
+            >
+              <span
+                aria-hidden="true"
+                class="text-[13px] leading-none"
+              >
+                ＋
+              </span>
+              Insert data
+            </button>
+          </div>
         </div>
       </div>
     </div>

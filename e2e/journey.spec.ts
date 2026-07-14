@@ -29,6 +29,8 @@ test('builds, runs, and inspects a flow in the browser', async ({ page }) => {
   await page.goto('/flows');
   await expect(page.getByText('Set fields with expressions')).toBeVisible();
   await page.getByRole('button', { name: 'New workflow' }).click();
+  // WS9 type-picker dialog: pipeline is the default kind
+  await page.getByRole('button', { name: 'Create & open canvas' }).click();
   await page.waitForURL('**/flows/*/edit');
   const triggerNode = page.locator('.react-flow__node', { hasText: 'Manual Trigger' });
   await expect(triggerNode).toBeVisible();

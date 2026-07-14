@@ -396,7 +396,33 @@
     `modelresolver.py::resolve_route`, keep tiers selectable with the fallback hint)
   - Accept: plan §5 tests 1–11 green; Embed renders tier-less; non-AI nodes byte-identical;
     e2e persistence round-trip; pin/tier/default all execute
-- [ ] P10.19 Data pills + Insert-data menu for string params (plan file `02-phase2-data-pills.md`)
+- [x] P10.19 Data pills + Insert-data menu for string params (plan file `02-phase2-data-pills.md`)
+      *(2026-07-15 — shipped, all four Fable checkpoints cleared (CP-2/CP-3 reviewed inline).
+      Pure `expression-pills.ts` mirrors the engine tokenizer (`interpolate.py::_find_close` +
+      `evaluator.py::_scan_string_end`); round-trip law holds for every string by construction
+      (parse slices into contiguous verbatim pieces, serialize concatenates `raw`). **Decision
+      (flagged CP-2):** `makeRef` `\`-escapes id/field and parse unescapes the semantic values —
+      the engine parses `$node("…")`/`json["…"]` as Python string literals, so escaping *is*
+      matching the engine (handles field keys with `"`/`\`); `raw` stays verbatim so round-trip is
+      unaffected. `PillInput.tsx` = a contentEditable managed imperatively (React renders only the
+      empty root → reconciler never clobbers the caret); all input handling native
+      (beforeinput allowlist, paste→plain-text, IME guard, backspace-atomic-pill fallback,
+      controlled-sync rebuild only when `value !== lastEmitted`, `relabelPills` on rename).
+      `InsertDataMenu.tsx` owns `open` + a lazy `useQueries` gated on open (reuses OutputDrawer's
+      exact query key) — **field resolution co-located in the menu, not FlowCanvas**, since that's
+      what actually makes fetching lazy-on-open. `components/ui/popover.tsx` = new Radix Popover
+      wrapper (+`@radix-ui/react-popover`, I8). `ParamPanel` `case 'string'` → `StringControl`
+      (PillInput + Insert-data); `code` keeps `ExpressionControl`; **string stays single-line**
+      (matches today's `<input>` — no newline regression). `FlowCanvas` adds an `upstreamSteps`
+      memo, threads `runId`/`pinnedData`/`nodeNames`. **Gates:** typecheck / eslint / build /
+      **337 vitest (+72: 58 pill-core, 11 PillInput, 3 menu; ParamPanel snapshot + 2 string tests
+      updated for the new control)**; Python untouched. **e2e `data-pills.spec.ts` PASSES on the
+      live dev stack** (build Manual Trigger→Set Fields→If, run via worker, Insert-data pill from
+      the run output, save+reload re-renders from the stored string, the definition carries the
+      exact `{{ $node("<id>").json["greeting"] }}`, typed expr → ƒx chip → byte-identical).
+      `journey.spec.ts` fixed en passant for a **pre-existing** New-workflow-dialog drift (unrelated
+      to pills — the WS9 type-picker dialog was added after journey was written) and passes.
+      LLM Chat prompt / Classify / Extract are the identical `type:'string'` → StringControl path.)*
   - Build: pure `expression-pills.ts` (parse/serialize, byte-exact round-trip law) →
     `PillInput.tsx` (constrained contentEditable) → `InsertDataMenu.tsx` (upstream fields from
     pinned data / last run output, lazy fetch, OutputDrawer's query key) → `ParamPanel` wiring
@@ -428,6 +454,20 @@
 ---
 
 ## Session notes
+
+**2026-07-15 — P10.19 data pills shipped (the big editor-UX phase).** On branch
+`feat/model-data-ux`, frontend-only, Python untouched. Pure `expression-pills.ts`
+mirrors the engine tokenizer; `PillInput.tsx` (imperative contentEditable, native
+input handling), `InsertDataMenu.tsx` (lazy `useQueries` popover), new
+`components/ui/popover.tsx` (Radix); `ParamPanel` `case 'string'` → `StringControl`
+(PillInput + Insert-data), `code` unchanged; `FlowCanvas` adds `upstreamSteps`.
+Four Fable checkpoints cleared inline (CP-2 tokenizer/escaping decision reviewed;
+CP-3 event handling reviewed). Gates: typecheck / eslint / build / **337 vitest
+(+72)** green. **e2e `data-pills.spec.ts` PASSES on the live dev stack** (worker +
+API :8000 + vite :5173); `journey.spec.ts` fixed for a pre-existing New-workflow
+dialog drift (unrelated to pills) and passes. Details in the P10.19 checkbox note.
+**Next: P10.20 (ƒx toggle, plan file 03) — CP-4 is a full-branch `/code-review`
+before merging `feat/model-data-ux` → `main`, then the P8/P10.7 cut sequence.**
 
 **2026-07-14 — P10.18 unified model picker shipped; editor-UX set P10.18–P10.20
 added as release blockers (user direction: land before the v0.1.0 tag).** Plan

@@ -1,0 +1,350 @@
+/** Data-pill editor (P10.19) — a constrained `contentEditable` that renders
+ *  `{{ $node(...).json[...] }}` references as atomic pills mixed with free text,
+ *  and serializes back to the exact stored string via `expression-pills.ts`.
+ *
+ *  The DOM is managed imperatively (React renders only the empty editable root)
+ *  so React reconciliation never clobbers the caret. `expression-pills.ts` is
+ *  the correctness core; this file is rendering + input constraints around it.
+ *  Real-browser caret precision (adjacent pills, backspace-atomic) is proven by
+ *  the Playwright e2e — jsdom's contentEditable is only partial.
+ */
+import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
+
+import { cn } from '../lib/utils';
+import { CONTROL_CLASS } from './controls';
+import { makeRef, parseSegments, type Segment } from './expression-pills';
+
+export interface PillInputHandle {
+  /** Insert a reference pill at the caret (or append if the caret is elsewhere).
+   *  Inserts exactly the pill — no surrounding spaces (invariant I3). */
+  insertRef: (nodeId: string, field: string) => void;
+  focus: () => void;
+}
+
+interface PillInputProps {
+  value: string;
+  onChange: (value: string) => void;
+  multiline?: boolean;
+  ariaLabel: string;
+  /** id → display name for the current graph; unknown ids still render as pills
+   *  showing the raw id, styled as a warning. */
+  nodeNames: Record<string, string>;
+  ref?: Ref<PillInputHandle>;
+}
+
+const PILL_BASE =
+  'inline-block align-baseline select-none rounded-[6px] border px-[7px] text-[12px] mx-[1px] max-w-[240px] overflow-hidden text-ellipsis whitespace-nowrap';
+const REF_PILL = cn(PILL_BASE, 'bg-brand-soft text-brand-ink border-brand-soft-2 font-semibold');
+const REF_PILL_UNKNOWN = cn(
+  PILL_BASE,
+  'bg-warning-soft text-warning-ink border-warning font-semibold',
+);
+const EXPR_PILL = cn(PILL_BASE, 'bg-neutral-soft text-ink-2 border-hairline-2 font-mono');
+
+/** The inner text of a `{{ … }}` expr chip, braces stripped and trimmed. */
+function exprInner(raw: string): string {
+  return raw.slice(2, -2).trim();
+}
+
+/** Build the atomic pill element for a ref/expr segment. Labels are set via
+ *  `textContent` (never innerHTML): step/field names come from user + run data
+ *  and are treated as hostile. `data-raw` carries the verbatim source so
+ *  serialization never reconstructs from the (possibly renamed) label. */
+function buildPill(
+  doc: Document,
+  seg: Extract<Segment, { kind: 'ref' | 'expr' }>,
+  nodeNames: Record<string, string>,
+): HTMLSpanElement {
+  const span = doc.createElement('span');
+  span.setAttribute('contenteditable', 'false');
+  span.setAttribute('data-raw', seg.raw);
+  span.setAttribute('data-kind', seg.kind);
+  if (seg.kind === 'ref') {
+    const name = nodeNames[seg.nodeId];
+    const known = name !== undefined;
+    span.className = known ? REF_PILL : REF_PILL_UNKNOWN;
+    span.setAttribute('data-node-id', seg.nodeId);
+    span.textContent = `${known ? name : seg.nodeId} · ${seg.field}`;
+    span.title = known ? seg.raw : `Unknown step "${seg.nodeId}" — ${seg.raw}`;
+  } else {
+    span.className = EXPR_PILL;
+    span.textContent = `ƒx ${exprInner(seg.raw)}`;
+    span.title = seg.raw;
+  }
+  return span;
+}
+
+/** Replace the editable root's children with the rendered segments of `value`.
+ *  Allowed to reset the caret to the end — only runs on external changes. */
+function buildDom(el: HTMLElement, value: string, nodeNames: Record<string, string>): void {
+  const doc = el.ownerDocument;
+  el.replaceChildren();
+  for (const seg of parseSegments(value)) {
+    el.append(seg.kind === 'text' ? doc.createTextNode(seg.text) : buildPill(doc, seg, nodeNames));
+  }
+}
+
+/** Update ref pills' visible labels (and known/unknown styling) after a step
+ *  rename — labels only; `data-raw` is untouched, so serialization is unchanged
+ *  and no `onChange` fires. */
+function relabelPills(el: HTMLElement, nodeNames: Record<string, string>): void {
+  el.querySelectorAll<HTMLSpanElement>('span[data-kind="ref"]').forEach((span) => {
+    const nodeId = span.getAttribute('data-node-id') ?? '';
+    const raw = span.getAttribute('data-raw') ?? '';
+    const field = span.textContent?.split(' · ').slice(1).join(' · ') ?? '';
+    const name = nodeNames[nodeId];
+    const known = name !== undefined;
+    span.className = known ? REF_PILL : REF_PILL_UNKNOWN;
+    span.textContent = `${known ? name : nodeId} · ${field}`;
+    span.title = known ? raw : `Unknown step "${nodeId}" — ${raw}`;
+  });
+}
+
+/** Serialize the DOM back to the stored string. Text nodes contribute their
+ *  text; pills contribute `data-raw`; browser-inserted `<br>`/block wrappers
+ *  (from Enter in multiline) normalize to `\n` (or `""` when single-line). */
+function serialize(root: HTMLElement, multiline: boolean): string {
+  const parts: string[] = [];
+  const walk = (node: Node): void => {
+    node.childNodes.forEach((child) => {
+      if (child.nodeType === Node.TEXT_NODE) {
+        parts.push(child.textContent ?? '');
+        return;
+      }
+      if (child.nodeType !== Node.ELEMENT_NODE) return;
+      const el = child as HTMLElement;
+      const raw = el.getAttribute('data-raw');
+      if (raw !== null) {
+        parts.push(raw);
+        return;
+      }
+      if (el.tagName === 'BR') {
+        if (multiline) parts.push('\n');
+        return;
+      }
+      // Block wrapper (Chromium wraps each Enter line in a <div>): its content
+      // starts a new line.
+      if ((el.tagName === 'DIV' || el.tagName === 'P') && multiline && parts.length > 0) {
+        parts.push('\n');
+      }
+      walk(el);
+    });
+  };
+  walk(root);
+  return parts.join('');
+}
+
+const ALLOWED_INPUT_TYPES = new Set([
+  'insertText',
+  'insertReplacementText',
+  'insertFromPaste',
+  'insertCompositionText',
+  'historyUndo',
+  'historyRedo',
+]);
+
+export function PillInput({
+  value,
+  onChange,
+  multiline = false,
+  ariaLabel,
+  nodeNames,
+  ref,
+}: PillInputProps) {
+  const editorRef = useRef<HTMLDivElement>(null);
+  const lastEmittedRef = useRef<string | null>(null);
+  const composingRef = useRef(false);
+  // Latest props, read by the once-attached native listeners.
+  const onChangeRef = useRef(onChange);
+  const multilineRef = useRef(multiline);
+  const nodeNamesRef = useRef(nodeNames);
+  onChangeRef.current = onChange;
+  multilineRef.current = multiline;
+  nodeNamesRef.current = nodeNames;
+
+  const emitChange = () => {
+    const el = editorRef.current;
+    if (!el) return;
+    const serialized = serialize(el, multilineRef.current);
+    lastEmittedRef.current = serialized;
+    onChangeRef.current(serialized);
+  };
+
+  // Controlled sync: rebuild only when `value` differs from what we last
+  // emitted (external change — node switch, ƒx toggle, undo from parent).
+  // Initial `lastEmittedRef` is null, so this also does the first render.
+  useEffect(() => {
+    const el = editorRef.current;
+    if (!el) return;
+    if (value !== lastEmittedRef.current) {
+      buildDom(el, value, nodeNamesRef.current);
+      lastEmittedRef.current = value;
+    }
+  }, [value]);
+
+  // Step rename: relabel pills in place (never rebuild, never emit).
+  useEffect(() => {
+    const el = editorRef.current;
+    if (el) relabelPills(el, nodeNames);
+  }, [nodeNames]);
+
+  useImperativeHandle(
+    ref,
+    (): PillInputHandle => ({
+      insertRef: (nodeId, field) => {
+        const el = editorRef.current;
+        if (!el) return;
+        const pill = buildPill(el.ownerDocument, makeRef(nodeId, field), nodeNamesRef.current);
+        const sel = el.ownerDocument.getSelection();
+        if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
+          const range = sel.getRangeAt(0);
+          range.deleteContents();
+          range.insertNode(pill);
+          range.setStartAfter(pill);
+          range.collapse(true);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        } else {
+          el.append(pill);
+        }
+        emitChange();
+      },
+      focus: () => editorRef.current?.focus(),
+    }),
+  );
+
+  // All contentEditable input handling is native (React's synthetic events are
+  // unreliable for contentEditable). Attached once; handlers read latest props
+  // from refs.
+  useEffect(() => {
+    const el = editorRef.current;
+    if (!el) return;
+
+    const onBeforeInput = (event: Event) => {
+      const e = event as InputEvent;
+      const t = e.inputType;
+      const allowed =
+        ALLOWED_INPUT_TYPES.has(t) ||
+        t.startsWith('delete') ||
+        ((t === 'insertParagraph' || t === 'insertLineBreak') && multilineRef.current);
+      if (!allowed) e.preventDefault();
+    };
+
+    const onInput = () => {
+      if (composingRef.current) return;
+      emitChange();
+    };
+
+    const onCompositionStart = () => {
+      composingRef.current = true;
+    };
+    const onCompositionEnd = () => {
+      composingRef.current = false;
+      emitChange();
+    };
+
+    const onPaste = (event: Event) => {
+      const e = event as ClipboardEvent;
+      e.preventDefault();
+      const text = e.clipboardData?.getData('text/plain') ?? '';
+      if (!text) return;
+      const doc = el.ownerDocument;
+      // execCommand is still the only reliable caret-preserving insert path.
+      const inserted = doc.execCommand?.('insertText', false, text) ?? false;
+      if (!inserted) {
+        const sel = doc.getSelection();
+        if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
+          const range = sel.getRangeAt(0);
+          range.deleteContents();
+          range.insertNode(doc.createTextNode(text));
+          range.collapse(false);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        } else {
+          el.append(doc.createTextNode(text));
+        }
+        emitChange();
+      }
+    };
+
+    // Atomic-delete fallback: contentEditable=false children are usually atomic,
+    // but browsers differ — explicitly remove a pill when Backspace lands right
+    // after it (or Delete right before it).
+    const removeAdjacentPill = (forward: boolean): boolean => {
+      const sel = el.ownerDocument.getSelection();
+      if (!sel || sel.rangeCount === 0 || !sel.isCollapsed) return false;
+      const range = sel.getRangeAt(0);
+      let target: Node | null = null;
+      const { startContainer: node, startOffset: offset } = range;
+      if (node === el) {
+        target = forward ? el.childNodes[offset] ?? null : el.childNodes[offset - 1] ?? null;
+      } else if (node.nodeType === Node.TEXT_NODE) {
+        const atEdge = forward ? offset === (node.textContent?.length ?? 0) : offset === 0;
+        if (atEdge) target = forward ? node.nextSibling : node.previousSibling;
+      }
+      if (target && (target as HTMLElement).getAttribute?.('data-raw') !== null) {
+        (target as HTMLElement).remove();
+        return true;
+      }
+      return false;
+    };
+
+    const onKeyDown = (event: Event) => {
+      const e = event as KeyboardEvent;
+      if (e.key === 'Enter' && !multilineRef.current) {
+        e.preventDefault();
+        return;
+      }
+      if ((e.key === 'Backspace' && removeAdjacentPill(false)) || (e.key === 'Delete' && removeAdjacentPill(true))) {
+        e.preventDefault();
+        emitChange();
+      }
+    };
+
+    // Pasted `{{ }}` text stays raw until blur, then becomes pills. Rebuild only
+    // if the DOM's pill count disagrees with what the string parses to.
+    const onBlur = () => {
+      const s = serialize(el, multilineRef.current);
+      const parsedPills = parseSegments(s).filter((seg) => seg.kind !== 'text').length;
+      const domPills = el.querySelectorAll('[data-raw]').length;
+      if (parsedPills !== domPills) {
+        buildDom(el, s, nodeNamesRef.current);
+        lastEmittedRef.current = s;
+      }
+    };
+
+    el.addEventListener('beforeinput', onBeforeInput);
+    el.addEventListener('input', onInput);
+    el.addEventListener('compositionstart', onCompositionStart);
+    el.addEventListener('compositionend', onCompositionEnd);
+    el.addEventListener('paste', onPaste);
+    el.addEventListener('keydown', onKeyDown);
+    el.addEventListener('blur', onBlur);
+    return () => {
+      el.removeEventListener('beforeinput', onBeforeInput);
+      el.removeEventListener('input', onInput);
+      el.removeEventListener('compositionstart', onCompositionStart);
+      el.removeEventListener('compositionend', onCompositionEnd);
+      el.removeEventListener('paste', onPaste);
+      el.removeEventListener('keydown', onKeyDown);
+      el.removeEventListener('blur', onBlur);
+    };
+  }, []);
+
+  return (
+    <div
+      ref={editorRef}
+      contentEditable
+      suppressContentEditableWarning
+      role="textbox"
+      aria-multiline={multiline}
+      aria-label={ariaLabel}
+      spellCheck={false}
+      className={cn(
+        CONTROL_CLASS,
+        'whitespace-pre-wrap break-words caret-brand',
+        multiline && 'min-h-[92px] leading-relaxed',
+      )}
+    />
+  );
+}

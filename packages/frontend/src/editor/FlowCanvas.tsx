@@ -61,6 +61,9 @@ export interface EditorSidePanelProps {
   selected: CanvasNode | null;
   selectedId: string | null;
   upstreamNames: string[];
+  upstreamSteps: { id: string; name: string }[];
+  runId?: string;
+  pinnedData: PinnedData;
   onParamChange: (name: string, value: unknown) => void;
   onCredentialChange: (type: string, credentialId: string) => void;
   onRunFrom?: (nodeId: string) => void;
@@ -81,6 +84,9 @@ export function EditorSidePanel({
   selected,
   selectedId,
   upstreamNames,
+  upstreamSteps,
+  runId,
+  pinnedData,
   onParamChange,
   onCredentialChange,
   onRunFrom,
@@ -98,6 +104,9 @@ export function EditorSidePanel({
           instance={selected?.data.instance ?? null}
           manifest={selected?.data.manifest ?? null}
           upstreamNames={upstreamNames}
+          upstreamSteps={upstreamSteps}
+          runId={runId}
+          pinnedData={pinnedData}
           onChange={onParamChange}
           onCredentialChange={onCredentialChange}
           onRunFrom={
@@ -290,16 +299,18 @@ function FlowCanvasInner({
 
   const showCrewChat = definition.flow_type === 'crew';
 
-  /* Names of steps whose edges feed the selected node — the expression hints. */
-  const upstreamNames = useMemo(() => {
+  /* Steps whose edges feed the selected node — the "Insert data" source and the
+     expression hints. `upstreamNames` stays derived from it for the code hint. */
+  const upstreamSteps = useMemo(() => {
     if (!selected) return [];
     const sources = new Set(
       edges.filter((edge) => edge.target === selected.id).map((edge) => edge.source),
     );
     return nodes
       .filter((node) => sources.has(node.id))
-      .map((node) => node.data.manifest?.display_name ?? node.id);
+      .map((node) => ({ id: node.id, name: node.data.manifest?.display_name ?? node.id }));
   }, [selected, edges, nodes]);
+  const upstreamNames = useMemo(() => upstreamSteps.map((step) => step.name), [upstreamSteps]);
 
   const onParamChange = useCallback(
     (name: string, value: unknown) => {
@@ -402,6 +413,9 @@ function FlowCanvasInner({
         selected={selected}
         selectedId={selectedId}
         upstreamNames={upstreamNames}
+        upstreamSteps={upstreamSteps}
+        runId={run?.runId}
+        pinnedData={pinnedData}
         onParamChange={onParamChange}
         onCredentialChange={onCredentialChange}
         onRunFrom={onRunFrom}

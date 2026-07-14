@@ -28,6 +28,19 @@ error back to the lead); the segment then retries under the §6.4.1
 exactly-once contract. Isolating member failures would require forking
 deepagents (out of scope, §20.2).
 
+Member attribution + spend (CW5/LL5, v1 boundary): the segment streams with
+`stream_mode="updates"` (interrupt-safe), under which a subagent runs entirely
+inside the `tools` node and its **internal** messages never surface to the
+parent stream. So a member's token/act/think events are not individually
+streamed, and a member's LLM spend is **not separately metered** — the
+`crew.usage` step captures the lead-segment's spend at the lead's resolved
+profile. What IS attributed: the delegation (`act` with `act_type="delegate"`,
+`target=member`) and the member's **returned result** (the `task` ToolMessage
+→ an `observe` stamped with `member`, CW5). Full per-member streaming + spend
+metering would require `subgraphs=True` streaming, which rewrites this
+interrupt/budget/exactly-once loop — deferred rather than destabilize the
+§6.4.1 path (tracked as a known v1 limitation).
+
 Nothing outside `packages/ai` imports deepagents/langchain (§20.2 rule 3);
 the engine reaches this through `RuntimeContext.crew`. The LangGraph
 stream -> §17.4 `RunEvent` adapter lands at P4.6.

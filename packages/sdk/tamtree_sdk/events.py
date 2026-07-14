@@ -23,6 +23,9 @@ class TokenEvent(_Base):
     event: Literal["token"] = "token"
     step_id: str
     delta: str
+    # CW5: the crew member this event is attributed to (`None` = the lead).
+    # Additive; existing consumers ignore it.
+    member: str | None = None
 
 
 class StepStartEvent(_Base):
@@ -48,6 +51,8 @@ class ThinkEvent(_Base):
     event: Literal["think"] = "think"
     iteration: int
     summary: str
+    # CW5: attributed member (`None` = the lead). Additive.
+    member: str | None = None
 
 
 class ActEvent(_Base):
@@ -61,6 +66,9 @@ class ObserveEvent(_Base):
     event: Literal["observe"] = "observe"
     iteration: int
     summary: str
+    # CW5: attributed member (`None` = the lead). A member's returned result
+    # (the `task` tool result) carries the member's name. Additive.
+    member: str | None = None
 
 
 class AwaitingHumanEvent(_Base):
@@ -80,6 +88,10 @@ class GuardrailEvent(_Base):
     rule: str
     action: str
     detail: str | None
+    # CW7 (§14.1): set when an async-tier `retract_and_regenerate` fires — the
+    # step whose already-streamed content must be retracted on the chat
+    # surface. Additive; `None` for every other guardrail decision.
+    retracted_step_id: str | None = None
 
 
 class UsageEvent(_Base):

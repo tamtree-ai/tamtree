@@ -313,6 +313,12 @@ class GuardrailActivities:
                 )
             )
             if self._ctx.events is not None:
+                # CW7 (§14.1): a `retract_and_regenerate` decision carries the
+                # step whose already-streamed content the chat surface must
+                # retract. (The async tier is record-only/best-effort, so it
+                # does not itself re-run the model — the retraction removes the
+                # flagged content; regeneration stays a future slice.)
+                retracted = inp.step_id if decision.action == "retract_and_regenerate" else None
                 await self._ctx.events.publish(
                     GuardrailEvent(
                         run_id=inp.run.run_id,
@@ -321,6 +327,7 @@ class GuardrailActivities:
                         rule=decision.detector,
                         action=decision.action,
                         detail=decision.detail,
+                        retracted_step_id=retracted,
                     )
                 )
 

@@ -81,14 +81,39 @@ export function ActBubble({
   );
 }
 
-export function ObserveBubble({ summary }: { summary: string }) {
+export function ObserveBubble({
+  summary,
+  member,
+}: {
+  summary: string;
+  member?: string | null;
+}) {
   return (
     <TraceBubble
       tag="SAW"
       className="border border-dashed border-hairline-2 bg-surface-2 text-ink-3"
     >
-      {summary}
+      {member ? (
+        // CW5: a member's returned result is chipped with the member's name.
+        <>
+          <span className="mr-1.5 rounded bg-neutral-soft px-1 text-[10px] font-semibold text-ink-2">
+            {member}
+          </span>
+          {summary}
+        </>
+      ) : (
+        summary
+      )}
     </TraceBubble>
+  );
+}
+
+export function RetractedBubble() {
+  // CW7: shown in place of an answer an async guardrail retracted.
+  return (
+    <div className="max-w-[85%] self-start rounded-[9px] border border-dashed border-hairline-2 bg-surface-2 px-[11px] py-1.5 text-[12px] italic text-ink-3">
+      This message was retracted by a guardrail.
+    </div>
   );
 }
 
@@ -250,7 +275,7 @@ export function ChatMessageList({ items }: { items: ChatItem[] }) {
               <ActBubble key={item.id} actType={item.actType} target={item.target} />
             );
           case 'observe':
-            return <ObserveBubble key={item.id} summary={item.summary} />;
+            return <ObserveBubble key={item.id} summary={item.summary} member={item.member} />;
           case 'guardrail':
             return (
               <GuardrailBadge
@@ -262,6 +287,8 @@ export function ChatMessageList({ items }: { items: ChatItem[] }) {
             );
           case 'banner':
             return <RunBanner key={item.id} status={item.status} message={item.message} />;
+          case 'retracted':
+            return <RetractedBubble key={item.id} />;
           default:
             return null;
         }

@@ -118,6 +118,9 @@ class CrewEventEmitter:
         self._tokens_in = 0
         self._tokens_out = 0
         self._streamed_this_turn = False
+        # CW5: `task` tool_call_id -> member name, so the member's returned
+        # result (the ToolMessage for that call) is attributed to the member.
+        self._member_by_call: dict[str, str] = {}
 
     @property
     def tokens_in(self) -> int:
@@ -190,6 +193,11 @@ class CrewEventEmitter:
                 if act_type == "delegate"
                 else name
             )
+            if act_type == "delegate":
+                call_id = call.get("id")
+                if isinstance(call_id, str) and call_id:
+                    # Attribute this delegation's returned result (CW5).
+                    self._member_by_call[call_id] = target
             await self._publish(
                 ActEvent(
                     run_id=self._run_id,
@@ -202,6 +210,12 @@ class CrewEventEmitter:
             )
 
     async def on_tool_message(self, message: ToolMessage) -> None:
+        # CW5: a `task` result is the member's returned work — attribute it.
+        # (The member's internal token/act/think events run inside the
+        # subagent subgraph and don't surface to the parent `stream_mode=
+        # "updates"` stream, so per-member attribution is at delegation +
+        # result granularity in v1; see the harness module docstring.)
+        member = self._member_by_call.get(str(getattr(message, "tool_call_id", "")))
         await self._publish(
             ObserveEvent(
                 run_id=self._run_id,
@@ -209,6 +223,7 @@ class CrewEventEmitter:
                 ts=_now(),
                 iteration=self._iteration,
                 summary=_observe_summary(message.content),
+                member=member,
             )
         )
 

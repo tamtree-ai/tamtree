@@ -31,7 +31,7 @@ export type ChatItem =
   | { id: string; type: 'assistant'; content: string; streaming?: boolean }
   | { id: string; type: 'think'; iteration: number; summary: string }
   | { id: string; type: 'act'; iteration: number; actType: 'tool' | 'delegate'; target: string }
-  | { id: string; type: 'observe'; iteration: number; summary: string }
+  | { id: string; type: 'observe'; iteration: number; summary: string; member?: string | null }
   | {
       id: string;
       type: 'guardrail';
@@ -40,7 +40,9 @@ export type ChatItem =
       detail: string | null;
       iteration: number;
     }
-  | { id: string; type: 'banner'; status: 'succeeded' | 'failed'; message?: string };
+  | { id: string; type: 'banner'; status: 'succeeded' | 'failed'; message?: string }
+  // CW7: a placeholder left in place of an answer an async guardrail retracted.
+  | { id: string; type: 'retracted' };
 
 export interface UsageState {
   tokensIn: number;
@@ -100,6 +102,7 @@ interface ObservePayload {
   event: 'observe';
   iteration: number;
   summary: string;
+  member?: string | null; // CW5: the crew member this result is attributed to
 }
 interface AwaitingHumanPayload {
   event: 'awaiting_human';
@@ -117,6 +120,7 @@ interface GuardrailPayload {
   action: string;
   detail: string | null;
   iteration?: number;
+  retracted_step_id?: string | null; // CW7: retract the flagged streamed answer
 }
 interface UsagePayload {
   event: 'usage';
@@ -218,6 +222,20 @@ function finalizeAssistantStream(messages: ChatItem[]): ChatItem[] {
   const last = messages[messages.length - 1];
   if (last?.type === 'assistant' && last.streaming) {
     return [...messages.slice(0, -1), { ...last, streaming: false }];
+  }
+  return messages;
+}
+
+/** CW7: replace the most recent assistant answer with a retracted placeholder
+ * (the crew streams all answers under one `crew` step, so the flagged content
+ * is the latest assistant bubble). No-op when there is no assistant bubble. */
+function retractLastAssistant(messages: ChatItem[]): ChatItem[] {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i].type === 'assistant') {
+      const next = [...messages];
+      next[i] = { id: messages[i].id, type: 'retracted' };
+      return next;
+    }
   }
   return messages;
 }
@@ -341,6 +359,7 @@ export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress
             type: 'observe',
             iteration: data.iteration,
             summary: data.summary,
+            member: data.member ?? null,
           },
         ],
       };
@@ -369,11 +388,16 @@ export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress
           },
         ],
       };
-    case 'guardrail':
+    case 'guardrail': {
+      // CW7: a `retract_and_regenerate` decision pulls the flagged answer off
+      // the surface, then leaves the guardrail badge explaining why.
+      const base = data.retracted_step_id
+        ? retractLastAssistant(progress.messages)
+        : progress.messages;
       return {
         ...progress,
         messages: [
-          ...progress.messages,
+          ...base,
           {
             id: chatId('guardrail'),
             type: 'guardrail',
@@ -384,6 +408,7 @@ export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress
           },
         ],
       };
+    }
     case 'usage':
       return {
         ...progress,

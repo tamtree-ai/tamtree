@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ObserveBubble } from './chat/ChatBubbles';
 import { CrewChatPanel } from './CrewChatPanel';
 import { applyRunEvent, newRunProgress } from './run';
 
@@ -170,5 +171,60 @@ describe('CrewChatPanel', () => {
       delta: 'Hi there',
     });
     expect(progress.messages[0]).toMatchObject({ type: 'assistant', content: 'Hi there' });
+  });
+
+  it('attributes a member-labelled observe result and renders its chip (CW5)', () => {
+    const progress = applyRunEvent(newRunProgress('run-1'), {
+      event: 'observe',
+      iteration: 1,
+      summary: 'Refund issued.',
+      member: 'Billing Specialist',
+    });
+    expect(progress.messages[0]).toMatchObject({
+      type: 'observe',
+      summary: 'Refund issued.',
+      member: 'Billing Specialist',
+    });
+    const observe = progress.messages[0];
+    if (observe.type !== 'observe') throw new Error('expected an observe item');
+    render(<ObserveBubble summary={observe.summary} member={observe.member} />);
+    expect(screen.getByText('Billing Specialist')).toBeInTheDocument();
+    expect(screen.getByText('Refund issued.')).toBeInTheDocument();
+  });
+
+  it('retracts the streamed answer on a retract_and_regenerate guardrail (CW7)', () => {
+    let progress = applyRunEvent(newRunProgress('run-1'), {
+      event: 'token',
+      step_id: 'crew',
+      delta: 'The moon is made of cheese.',
+    });
+    expect(progress.messages[0]).toMatchObject({ type: 'assistant' });
+    progress = applyRunEvent(progress, {
+      event: 'guardrail',
+      rule: 'grounded',
+      action: 'retract_and_regenerate',
+      detail: 'ungrounded',
+      retracted_step_id: 'crew',
+    });
+    // The assistant answer became a retracted placeholder; the badge is shown.
+    expect(progress.messages.some((m) => m.type === 'assistant')).toBe(false);
+    expect(progress.messages.some((m) => m.type === 'retracted')).toBe(true);
+    expect(progress.messages.some((m) => m.type === 'guardrail')).toBe(true);
+  });
+
+  it('leaves the answer in place for a non-retracting guardrail', () => {
+    let progress = applyRunEvent(newRunProgress('run-1'), {
+      event: 'token',
+      step_id: 'crew',
+      delta: 'A fine answer.',
+    });
+    progress = applyRunEvent(progress, {
+      event: 'guardrail',
+      rule: 'grounded',
+      action: 'flag',
+      detail: null,
+    });
+    expect(progress.messages.some((m) => m.type === 'assistant')).toBe(true);
+    expect(progress.messages.some((m) => m.type === 'retracted')).toBe(false);
   });
 });

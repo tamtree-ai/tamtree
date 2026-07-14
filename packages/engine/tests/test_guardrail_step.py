@@ -408,3 +408,31 @@ async def test_async_tier_flags_ungrounded_output_off_the_hot_path(client: Clien
     flagged = next(e for e in gateway.events if e.detector == "grounded")
     assert flagged.tier == "async" and flagged.action == "flag"
     assert any(e.rule == "grounded" and e.action == "flag" for e in events.guardrail())
+
+
+async def test_async_retract_and_regenerate_carries_the_retracted_step_id(
+    client: Client,
+) -> None:
+    """CW7 (§14.1): an async-tier `retract_and_regenerate` decision publishes a
+    `guardrail` SSE carrying the step whose already-streamed content the chat
+    surface must retract. The run still succeeds (the async tier never blocks)."""
+    judge = StubDetector(
+        "grounded", passes=frozenset({"out"}), tier="async", needle="moon is cheese"
+    )
+    gateway = FakeGateway([GuardrailRule(detector="grounded", action="retract_and_regenerate")])
+    ctx, _, events = _runtime(
+        SeedNode({"text": "what is the moon?"}),
+        ScriptedAiNode([{"text": "the moon is cheese", "chunk_ids": ["c1"]}]),
+        [judge],
+        gateway,
+    )
+    result = await _execute(client, ctx, _run("run-g-retract"))
+    assert isinstance(result, RunOutput) and result.status == "succeeded"
+    retract = next(e for e in events.guardrail() if e.action == "retract_and_regenerate")
+    assert retract.retracted_step_id == "ai"
+    # A non-retracting decision leaves the field unset.
+    assert all(
+        e.retracted_step_id is None
+        for e in events.guardrail()
+        if e.action != "retract_and_regenerate"
+    )

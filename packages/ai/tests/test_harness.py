@@ -681,6 +681,42 @@ async def test_parallel_member_exception_fails_the_segment() -> None:
     assert set(model.intervals) == {"alpha", "beta"}
 
 
+async def test_member_result_observe_event_is_attributed() -> None:
+    """CW5: a member's returned result (the `task` tool result) streams as an
+    `observe` event carrying the member's name, so the chat panel can label
+    who produced it. (Member *internal* token/act/think events run inside the
+    subagent subgraph and are not individually streamed in v1 — attribution is
+    at delegation + result granularity; see the harness docstring.)"""
+    model = FanOutModel(
+        member_delay=0.0,
+        lead_script=[
+            AIMessage(
+                content="Delegating.",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": "do A", "subagent_type": "alpha"},
+                        "id": "call-a",
+                    }
+                ],
+            ),
+            AIMessage(content="Alpha finished."),
+        ],
+    )
+    recorder = RecordingEvents()
+    flow = crew_flow(
+        members=[{"name": "alpha", "description": "A.", "instructions": "You are MEMBER-ALPHA."}]
+    )
+    runner, _ = _runner(model, flow, events=recorder)
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    from tamtree_sdk.events import ObserveEvent
+
+    observes = [e for e in recorder.lifecycle if isinstance(e, ObserveEvent)]
+    assert observes and observes[0].member == "alpha"
+    assert "alpha done" in observes[0].summary
+
+
 # -- CW3 slice 1: crew members carry tools & skills ---------------------------
 
 

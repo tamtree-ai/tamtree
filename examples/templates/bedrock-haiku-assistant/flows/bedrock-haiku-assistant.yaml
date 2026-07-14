@@ -1,0 +1,17 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: bedrock-haiku-assistant
+  display_name: Bedrock Haiku assistant
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: crew
+  nodes:
+    - id: lead
+      type: tamtree.agent
+      position: [80.0, 160.0]
+      params:
+        agent_id: haiku-assistant
+  connections: []
+  nodes_in_order:
+    - lead

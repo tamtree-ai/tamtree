@@ -38,6 +38,14 @@ function stubApi(items: ModelProfile[]) {
         }),
       );
     }
+    if (init?.method === 'PUT') {
+      return Promise.resolve(
+        new Response(JSON.stringify(profile({ id: 'edited' })), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    }
     return Promise.resolve(
       new Response(JSON.stringify({ items }), {
         status: 200,
@@ -154,6 +162,43 @@ describe('ModelsPage', () => {
       model: 'us.anthropic.claude-sonnet-4-5-20250929-v1:0',
       params: { aws_region_name: 'us-east-1' },
     });
+  });
+
+  it('edits a profile through the row Edit action, keeping the saved key', async () => {
+    const fetchMock = stubApi([
+      profile({
+        id: 'p1',
+        name: 'Bedrock Haiku',
+        provider: 'bedrock',
+        model: 'us.anthropic.claude-haiku-4-5',
+        params: { aws_region_name: 'us-east-1' },
+        has_credential: true,
+      }),
+    ]);
+    mount();
+
+    fireEvent.click(await screen.findByText('Edit'));
+    const modelInput = screen.getByLabelText('Model') as HTMLInputElement;
+    expect(modelInput.value).toBe('us.anthropic.claude-haiku-4-5');
+    fireEvent.change(modelInput, {
+      target: { value: 'us.anthropic.claude-haiku-4-5-20251001-v1:0' },
+    });
+    fireEvent.click(screen.getByText('Save changes'));
+    await screen.findByText('Add model'); // form closes after the save resolves
+
+    const put = fetchMock.mock.calls.find(([, init]) => (init as RequestInit)?.method === 'PUT');
+    expect(put).toBeTruthy();
+    expect(String(put![0])).toContain('/api/models/p1');
+    const body = JSON.parse(String((put![1] as RequestInit).body));
+    expect(body).toEqual({
+      name: 'Bedrock Haiku',
+      provider: 'bedrock',
+      model: 'us.anthropic.claude-haiku-4-5-20251001-v1:0',
+      params: { aws_region_name: 'us-east-1' },
+    });
+    // Credential fields left blank → not sent, so the stored key is kept.
+    expect(body.api_key).toBeUndefined();
+    expect(body.aws_credential).toBeUndefined();
   });
 
   it('sends per-workspace AWS keys as aws_credential, params region-only', async () => {

@@ -106,7 +106,7 @@ describe('CrewChatPanel', () => {
     );
   });
 
-  it('enables reply input only on awaiting_human', async () => {
+  it('disables input mid-run and enables reply on awaiting_human', async () => {
     stubConversationApi();
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
 
@@ -131,6 +131,28 @@ describe('CrewChatPanel', () => {
       'Reply as the customer, or answer the agent…',
     );
     expect((enabled as HTMLInputElement).disabled).toBe(false);
+  });
+
+  it('re-enables input to continue the thread after a run completes', async () => {
+    stubConversationApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+
+    render(<CrewChatPanel flowId="flow-1" />);
+    fireEvent.click(await screen.findByText('Send a test message'));
+
+    await waitFor(() =>
+      expect(FakeEventSource.instances.some((s) => s.url.includes('run-1'))).toBe(true),
+    );
+    const stream = FakeEventSource.instances.find((s) => s.url.includes('run-1'));
+    // A normal conversational turn: the crew replies, then the run completes
+    // without any human-in-the-loop gate.
+    stream?.emit('token', { event: 'token', step_id: 'crew', delta: 'Hello! 👋' });
+    stream?.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+
+    // The input must accept a follow-up message rather than staying stuck on
+    // "Waiting for the agent…".
+    const followUp = await screen.findByPlaceholderText('Send a message…');
+    expect((followUp as HTMLInputElement).disabled).toBe(false);
   });
 
   it('posts an approval decision with edited args', async () => {

@@ -727,7 +727,7 @@ async def run_flow(
         flow = (
             await conn.execute(
                 text(
-                    "SELECT f.id, f.task_queue, f.sync_timeout_ms, v.version"
+                    "SELECT f.id, f.flow_type, f.task_queue, f.sync_timeout_ms, v.version"
                     " FROM flows f LEFT JOIN flow_versions v ON v.id = f.active_version_id"
                     " WHERE f.id = :id"
                 ),
@@ -736,6 +736,13 @@ async def run_flow(
         ).first()
         if flow is None:
             raise ApiError(404, "not_found", f"flow {flow_id} not found")
+        if flow.flow_type == "crew":
+            raise ApiError(
+                409,
+                "conflict",
+                "crew flows run through conversations, not the run endpoint;"
+                " start a conversation on this flow instead",
+            )
         if flow.version is None:
             raise ApiError(409, "conflict", f"flow {flow_id} has no published version")
         if idempotency_key is not None:

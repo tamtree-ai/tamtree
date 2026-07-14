@@ -902,6 +902,13 @@ async def test_run(
         if not draft:
             raise ApiError(409, "conflict", f"flow {flow_id} has no draft definition")
         definition = FlowDefinition.model_validate(draft)
+        if definition.flow_type == "crew":
+            raise ApiError(
+                409,
+                "conflict",
+                "crew flows run through conversations, not a test run;"
+                " start a conversation on this flow instead",
+            )
         # A skill scan may have flipped since the draft was saved (P4.8).
         await _check_skill_attachments(conn, definition, deps.registry)
         await check_budget(conn, ctx.workspace_id)  # P4.9: 402 before the run

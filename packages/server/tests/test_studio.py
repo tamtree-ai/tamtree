@@ -186,6 +186,22 @@ async def test_crew_flow_create_sets_type_and_queue(api: httpx.AsyncClient) -> N
     assert row["flow_type"] == "crew"
 
 
+async def test_crew_flow_cannot_be_test_run(api: httpx.AsyncClient) -> None:
+    """A crew root runs through the harness, not the pipeline path — a test run
+    must be refused with a clear 409, not a cryptic activity crash."""
+    created = await api.post(
+        "/api/flows",
+        json={"name": "no-run crew", "flow_type": "crew", "definition": CREW_DEFINITION},
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    resp = await api.post(f"/api/flows/{created.json()['id']}/test-run", headers=CSRF)
+    assert resp.status_code == 409, resp.text
+    error = resp.json()["error"]
+    assert error["code"] == "conflict"
+    assert "conversation" in error["message"]
+
+
 async def test_invalid_draft_rejected(api: httpx.AsyncClient) -> None:
     definition = {
         "flow_type": "pipeline",

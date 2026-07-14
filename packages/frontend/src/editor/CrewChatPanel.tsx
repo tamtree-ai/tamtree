@@ -129,7 +129,11 @@ export function CrewChatPanel({ flowId }: CrewChatPanelProps) {
   }, [restart]);
 
   const awaiting = progress?.awaitingHuman ?? null;
-  const inputEnabled = progress?.chatStatus === 'awaiting_human';
+  // The crew accepts a message whenever it is not mid-run: awaiting a human,
+  // idle before the first turn, or after a turn completes (a completed run
+  // leaves a stale pointer, so the next message continues the same thread —
+  // §6.9). Only an in-flight run blocks the input.
+  const inputEnabled = progress?.chatStatus !== 'running';
   const canStart = !progress || progress.messages.length === 0;
 
   return (
@@ -190,9 +194,11 @@ export function CrewChatPanel({ flowId }: CrewChatPanelProps) {
           enabled={inputEnabled}
           pending={pending}
           placeholder={
-            inputEnabled
+            progress?.chatStatus === 'awaiting_human'
               ? 'Reply as the customer, or answer the agent…'
-              : 'Waiting for the agent…'
+              : inputEnabled
+                ? 'Send a message…'
+                : 'Waiting for the agent…'
           }
           onSend={(content) => void postMessage({ content })}
         />

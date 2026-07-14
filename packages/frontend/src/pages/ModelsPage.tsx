@@ -27,6 +27,7 @@ import {
   testModelProfile,
   updateModelProfile,
   type ModelProfile,
+  type ModelProfileCreate,
   type TestConnectionResult,
 } from '../lib/models';
 
@@ -50,56 +51,92 @@ const EMPTY_FORM = {
   awsSessionToken: '',
 };
 
+type ModelForm = typeof EMPTY_FORM;
+
+/**
+ * Build the request body shared by create and update. A Bedrock profile with an
+ * access key brings per-workspace SigV4 creds (stored encrypted); left empty it
+ * falls back to the worker's AWS credential chain. Region is the only param that
+ * ever rides in plaintext `params` — the secrets go in `aws_credential`. On an
+ * update, blank credential fields simply aren't sent, so the stored key is kept.
+ */
+function composeBody(form: ModelForm): ModelProfileCreate {
+  const isBedrock = form.provider === 'bedrock';
+  const awsCredential =
+    isBedrock && form.awsAccessKeyId.trim()
+      ? {
+          aws_access_key_id: form.awsAccessKeyId.trim(),
+          aws_secret_access_key: form.awsSecretAccessKey.trim(),
+          ...(form.awsSessionToken.trim() ? { aws_session_token: form.awsSessionToken.trim() } : {}),
+          ...(form.region.trim() ? { aws_region_name: form.region.trim() } : {}),
+        }
+      : null;
+  return {
+    name: form.name.trim(),
+    provider: form.provider,
+    model: form.model.trim(),
+    params: isBedrock
+      ? form.region.trim()
+        ? { aws_region_name: form.region.trim() }
+        : {}
+      : form.baseUrl.trim()
+        ? { base_url: form.baseUrl.trim() }
+        : {},
+    ...(awsCredential
+      ? { aws_credential: awsCredential }
+      : form.apiKey.trim()
+        ? { api_key: form.apiKey.trim() }
+        : {}),
+  };
+}
+
+/** Prefill the form from an existing profile. Credential fields stay blank —
+ * the stored key is kept unless the user retypes one. */
+function formFromProfile(profile: ModelProfile): ModelForm {
+  const params = profile.params ?? {};
+  return {
+    name: profile.name,
+    provider: profile.provider,
+    model: profile.model,
+    apiKey: '',
+    baseUrl: typeof params.base_url === 'string' ? params.base_url : '',
+    region: typeof params.aws_region_name === 'string' ? params.aws_region_name : '',
+    awsAccessKeyId: '',
+    awsSecretAccessKey: '',
+    awsSessionToken: '',
+  };
+}
+
 export function ModelsPage() {
   const queryClient = useQueryClient();
   const profiles = useQuery({ queryKey: ['model-profiles'], queryFn: listModelProfiles });
   const [adding, setAdding] = useState(false);
-  const [form, setForm] = useState(EMPTY_FORM);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [form, setForm] = useState<ModelForm>(EMPTY_FORM);
   const [testResults, setTestResults] = useState<Record<string, TestConnectionResult>>({});
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['model-profiles'] });
+  const isEditing = editingId !== null;
+  const closeForm = () => {
+    setForm(EMPTY_FORM);
+    setAdding(false);
+    setEditingId(null);
+  };
+  const editProfile = (profile: ModelProfile) => {
+    setForm(formFromProfile(profile));
+    setEditingId(profile.id);
+    setAdding(false);
+  };
 
-  const create = useMutation({
-    mutationFn: () => {
-      const isBedrock = form.provider === 'bedrock';
-      // A Bedrock profile with an access key brings per-workspace SigV4 creds
-      // (stored encrypted); left empty it falls back to the worker's AWS
-      // credential chain. The region is the only param that ever rides in
-      // plaintext `params` — the secrets go in `aws_credential`.
-      const awsCredential =
-        isBedrock && form.awsAccessKeyId.trim()
-          ? {
-              aws_access_key_id: form.awsAccessKeyId.trim(),
-              aws_secret_access_key: form.awsSecretAccessKey.trim(),
-              ...(form.awsSessionToken.trim()
-                ? { aws_session_token: form.awsSessionToken.trim() }
-                : {}),
-              ...(form.region.trim() ? { aws_region_name: form.region.trim() } : {}),
-            }
-          : null;
-      return createModelProfile({
-        name: form.name.trim(),
-        provider: form.provider,
-        model: form.model.trim(),
-        params: isBedrock
-          ? form.region.trim()
-            ? { aws_region_name: form.region.trim() }
-            : {}
-          : form.baseUrl.trim()
-            ? { base_url: form.baseUrl.trim() }
-            : {},
-        ...(awsCredential
-          ? { aws_credential: awsCredential }
-          : form.apiKey.trim()
-            ? { api_key: form.apiKey.trim() }
-            : {}),
-      });
-    },
-    onSuccess: () => {
-      setForm(EMPTY_FORM);
-      setAdding(false);
-      invalidate();
-    },
+  // Create and update share one form and one submit path — the body is the same
+  // shape; only the verb (POST vs PUT) and blank-credential semantics differ.
+  const save = useMutation({
+    mutationFn: () =>
+      editingId
+        ? updateModelProfile(editingId, composeBody(form))
+        : createModelProfile(composeBody(form)),
+    onSuccess: closeForm,
+    onSettled: invalidate,
   });
 
   const setDefault = useMutation({
@@ -135,19 +172,25 @@ export function ModelsPage() {
             never shown again.
           </p>
         </div>
-        <Button onClick={() => setAdding((open) => !open)}>
-          {adding ? 'Cancel' : 'Add model'}
+        <Button onClick={() => (adding || isEditing ? closeForm() : setAdding(true))}>
+          {adding || isEditing ? 'Cancel' : 'Add model'}
         </Button>
       </div>
 
-      {adding && (
+      {(adding || isEditing) && (
         <form
           className="mt-6 rounded border border-hairline bg-surface p-5 shadow-card"
           onSubmit={(event) => {
             event.preventDefault();
-            create.mutate();
+            save.mutate();
           }}
         >
+          {isEditing && (
+            <p className="mb-4 text-sm text-ink-2">
+              Editing <span className="font-medium text-ink">{form.name}</span>. Leave the
+              credential fields blank to keep the saved key.
+            </p>
+          )}
           <div className="grid grid-cols-2 gap-4">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="model-name">Name</Label>
@@ -259,14 +302,14 @@ export function ModelsPage() {
               console first.
             </p>
           )}
-          {create.isError && (
+          {save.isError && (
             <p className="mt-3 text-sm text-critical-ink">
-              {create.error instanceof Error ? create.error.message : 'Something went wrong.'}
+              {save.error instanceof Error ? save.error.message : 'Something went wrong.'}
             </p>
           )}
           <div className="mt-4 flex justify-end">
-            <Button type="submit" disabled={!canSave || create.isPending}>
-              Save model
+            <Button type="submit" disabled={!canSave || save.isPending}>
+              {isEditing ? 'Save changes' : 'Save model'}
             </Button>
           </div>
         </form>
@@ -359,14 +402,19 @@ export function ModelsPage() {
                       </div>
                     </td>
                     <td className="px-4.5 py-3 text-right">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={remove.isPending}
-                        onClick={() => remove.mutate(profile.id)}
-                      >
-                        Remove
-                      </Button>
+                      <div className="flex items-center justify-end gap-1">
+                        <Button variant="ghost" size="sm" onClick={() => editProfile(profile)}>
+                          Edit
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={remove.isPending}
+                          onClick={() => remove.mutate(profile.id)}
+                        >
+                          Remove
+                        </Button>
+                      </div>
                     </td>
                   </tr>
                 );

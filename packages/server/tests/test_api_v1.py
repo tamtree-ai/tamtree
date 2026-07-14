@@ -202,6 +202,24 @@ async def test_sync_run_returns_terminal_result_with_steps(api: httpx.AsyncClien
     assert len(step_page["items"]) == 2
 
 
+async def test_run_endpoint_rejects_crew_flow(api: httpx.AsyncClient) -> None:
+    """Crews run through conversations; the pipeline run path refuses them with
+    a clear 409 instead of dispatching the crew root down the pipeline (which
+    raises deep in an activity)."""
+    crew = {
+        "flow_type": "crew",
+        "nodes": [{"id": "lead", "type": "tamtree.agent", "position": [0.0, 0.0], "params": {}}],
+        "connections": [],
+        "nodes_in_order": ["lead"],
+    }
+    flow = (await api.post("/v1/flows", json={"name": "crew", "definition": crew})).json()
+    response = await api.post(f"/v1/flows/{flow['id']}/run")
+    assert response.status_code == 409, response.text
+    error = response.json()["error"]
+    assert error["code"] == "conflict"
+    assert "conversation" in error["message"]
+
+
 async def test_idempotent_replay_returns_the_original_run(api: httpx.AsyncClient) -> None:
     flow = await _create_flow(api)
     headers = {"Idempotency-Key": f"key-{uuid.uuid4()}"}

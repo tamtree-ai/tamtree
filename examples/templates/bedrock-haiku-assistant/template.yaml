@@ -1,0 +1,18 @@
+apiVersion: tamtree.dev/v1
+kind: Template
+metadata:
+  name: bedrock-haiku-assistant
+  version: 1.0.0
+  description: A one-agent crew — a fast, concise assistant. Installs as a draft
+    with no bindings needed; after cloning, point the agent at an Amazon Bedrock
+    Claude Haiku model profile (provider bedrock, model
+    us.anthropic.claude-haiku-4-5-20251001-v1:0) and publish.
+spec:
+  requires:
+    plugins:
+      - name: tamtree-ai
+        contracts:
+          plugin: "^0.1"
+  resources:
+    - agents/haiku-assistant.yaml
+    - flows/bedrock-haiku-assistant.yaml

@@ -8,6 +8,7 @@ from tamtree_ai.models import (
     FAKE_PROVIDER,
     FAKE_RESPONSE,
     ModelProfile,
+    _sanitize_error,
     build_router,
     model_list,
 )
@@ -129,3 +130,43 @@ async def test_connection_failure_is_a_result_not_an_exception() -> None:
     result = await probe_connection(_profile(provider="no-such-provider", model="nope"))
     assert result.ok is False
     assert result.message  # the provider's message surfaces to the UI
+
+
+async def test_router_single_deployment_never_black_holes() -> None:
+    """LL3: a single-deployment profile that keeps returning 429 must still
+    reach the provider on every call — never a Router "No deployments
+    available" black-hole (the cascade above can't fail over an availability
+    error). `disable_cooldowns=True` in `build_router` pins this."""
+    router = build_router(
+        [
+            _profile(
+                name="p1",
+                provider=FAKE_PROVIDER,
+                model="fakemodel",
+                params={"mock_response": "litellm.RateLimitError"},
+            )
+        ]
+    )
+    for _ in range(6):
+        try:
+            await router.acompletion(
+                model="p1", messages=[{"role": "user", "content": "hi"}], max_tokens=1
+            )
+            raise AssertionError("expected the mock rate-limit error to surface")
+        except Exception as error:  # pinning the surfaced error type
+            message = str(error)
+            assert "No deployments available" not in message
+            assert "rate limit" in message.lower()
+
+
+def test_sanitize_error_strips_endpoint_urls() -> None:
+    """LL6: a provider error carrying the `api_base` URL must not leak it to
+    the models UI — the URL is replaced, the human-readable text stays."""
+    error = Exception(
+        "AuthenticationError: invalid key calling https://api.secret.internal/v1/chat/completions"
+    )
+    message = _sanitize_error(error)
+    assert "https://" not in message
+    assert "secret.internal" not in message
+    assert "[endpoint]" in message
+    assert "AuthenticationError: invalid key" in message

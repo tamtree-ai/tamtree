@@ -250,6 +250,23 @@ def test_to_result_handles_empty_arguments() -> None:
     assert generation.message.tool_calls[0]["args"] == {}  # type: ignore[attr-defined]
 
 
+def test_truncated_tool_call_arguments_raise_a_clear_value_error() -> None:
+    """LL6: a `max_tokens`-truncated tool call leaves half-written JSON — the
+    adapter must raise a ValueError naming the tool (truncation) instead of a
+    bare JSONDecodeError deep in the parse."""
+    message = SimpleNamespace(
+        content=None,
+        tool_calls=[
+            SimpleNamespace(
+                id="call_3",
+                function=SimpleNamespace(name="place_order", arguments='{"order_id": "42'),
+            )
+        ],
+    )
+    with pytest.raises(ValueError, match=r"place_order.*truncated"):
+        _to_result(_completion(message))
+
+
 def test_to_chunk_carries_tool_call_deltas() -> None:
     delta = SimpleNamespace(
         content=None,

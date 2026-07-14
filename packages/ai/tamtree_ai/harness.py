@@ -604,8 +604,16 @@ class CrewSegmentRunner:
         candidates (pin `profile_name` → `tier` route → workspace default);
         a single candidate is used directly, an ordered list becomes a
         `CascadingChatModel` that fails over (and, once the P7 judge is wired,
-        escalates) across them. The injected `model_factory` still builds one
-        model per profile — cascade just wraps them."""
+        escalates) across them. The injected `model_factory` builds one model
+        per profile — cascade just wraps them.
+
+        LL4: the default factory (`get_chat_model` without a shared Router)
+        builds a **fresh single-profile Router per call**, so the lead and each
+        member get their own Router each segment (no cross-segment
+        connection-pool reuse). Sharing a Router per profile is a deferred perf
+        optimization only — the cache key would have to include the profile's
+        key material (two profiles on the same provider model with different
+        keys must not collide), so it is not worth the footgun pre-v1."""
         profiles = await self._models.resolve_route(
             workspace_id, tier=tier, profile_name=profile_name
         )

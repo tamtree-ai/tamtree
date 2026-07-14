@@ -12,6 +12,7 @@ The reserved provider ``fake`` (the §13/D15 dev profile seeded by
 through the exact same Router path with no key and no network.
 """
 
+import re
 import time
 from typing import Any
 
@@ -98,15 +99,36 @@ def model_list(profiles: list[ModelProfile]) -> list[dict[str, Any]]:
 
 
 def build_router(profiles: list[ModelProfile]) -> Router:
-    """The only place a Router is constructed (§5.1): routing, fallback and
-    cost tracking stay inside LiteLLM; everything above talks to profiles."""
-    return Router(model_list=model_list(profiles))
+    """The only place a Router is constructed (§5.1). LL2/D9: routing and
+    fallover are rebuilt OUTSIDE LiteLLM (the `CascadingChatModel` fails over
+    across profiles, `cascade.py`), so LiteLLM's own per-deployment cooldown
+    adds no value here and could black-hole a single-deployment profile after
+    a 429 burst (LL3 — a cooled-down lone deployment surfaces as "no
+    deployments available", which the cascade can't fail over). `Router`
+    already skips cooldown when a model-group has one deployment at the pinned
+    1.91.0 (pinned by `test_router_single_deployment_never_black_holes`);
+    `disable_cooldowns=True` makes that guarantee explicit and bump-proof —
+    every call reaches the provider, and the cascade decides fallover."""
+    return Router(model_list=model_list(profiles), disable_cooldowns=True)
+
+
+_URL_RE = re.compile(r"https?://\S+")
+
+
+def _sanitize_error(error: Exception) -> str:
+    """LL6: a provider error string can embed the request URL (`api_base`) and
+    header/body fragments. Strip URLs before the message reaches the models UI
+    — keep the provider's human-readable text, drop the endpoint plumbing."""
+    text = _URL_RE.sub("[endpoint]", str(error))
+    # Collapse the whitespace an excised URL can leave behind.
+    return re.sub(r"\s{2,}", " ", text).strip()
 
 
 async def test_connection(profile: ModelProfile) -> TestConnectionResult:
     """The models-UI "Test connection" probe: one minimal completion through
     a single-profile Router. Failures come back as a result, not an
-    exception — the UI shows the provider's message in plain language."""
+    exception — the UI shows the provider's message in plain language (URLs
+    stripped, LL6)."""
     started = time.monotonic()
     try:
         # Router construction validates the provider — an unknown provider
@@ -119,6 +141,6 @@ async def test_connection(profile: ModelProfile) -> TestConnectionResult:
         )
     except Exception as error:  # provider errors are the expected failure mode
         latency_ms = int((time.monotonic() - started) * 1000)
-        return TestConnectionResult(ok=False, message=str(error), latency_ms=latency_ms)
+        return TestConnectionResult(ok=False, message=_sanitize_error(error), latency_ms=latency_ms)
     latency_ms = int((time.monotonic() - started) * 1000)
     return TestConnectionResult(ok=True, message="connected", latency_ms=latency_ms)

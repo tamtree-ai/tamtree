@@ -5,6 +5,12 @@ messages and the OpenAI-format payloads LiteLLM normalizes to.
 
 Nothing outside `packages/ai` may import this module (it pulls in
 `langchain_core`; §20.2 rule 3) — the server talks to `models.py` instead.
+
+LL6 coupling note: `CascadingChatModel._generate` (the sync cascade path)
+calls each inner model's private `_generate` directly, bypassing the callback
+manager — contained within this seam, but a langchain bump that renames or
+reworks `_generate` breaks it. The async path (`run_cascade`/`_agenerate`) is
+the primary one; the FakeModel cascade suite is the regression net.
 """
 
 import json
@@ -53,15 +59,24 @@ def _usage_metadata(usage: Any) -> UsageMetadata | None:
 
 def _tool_calls(message: Any) -> list[dict[str, Any]]:
     calls = getattr(message, "tool_calls", None) or []
-    return [
-        {
-            "name": call.function.name,
-            "args": json.loads(call.function.arguments or "{}"),
-            "id": call.id,
-            "type": "tool_call",
-        }
-        for call in calls
-    ]
+    parsed: list[dict[str, Any]] = []
+    for call in calls:
+        raw = call.function.arguments or "{}"
+        try:
+            args = json.loads(raw)
+        except json.JSONDecodeError as error:
+            # LL6: a `max_tokens`-truncated response leaves the tool-call JSON
+            # half-written. Surface it as a clear ValueError naming the tool
+            # (likely truncation) instead of a bare JSONDecodeError deep in the
+            # adapter — the harness can then react to it as a segment error.
+            raise ValueError(
+                f"tool call {call.function.name!r} has unparseable arguments"
+                " (response likely truncated by max_tokens)"
+            ) from error
+        parsed.append(
+            {"name": call.function.name, "args": args, "id": call.id, "type": "tool_call"}
+        )
+    return parsed
 
 
 def _to_result(response: Any) -> ChatResult:

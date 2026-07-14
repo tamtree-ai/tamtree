@@ -35,7 +35,8 @@ First public release: an agent-first workflow orchestrator you can self-host.
 - **Editor: data pills** — text fields show upstream references as inline pills;
   an "Insert data" menu drops a step's field in (sourced from pinned data or the
   last test run) without hand-writing `{{ }}`. The stored expression is
-  byte-identical to what the engine executes.
+  byte-identical to what the engine executes. A per-field `ƒx` toggle switches
+  any text field between the pill view and a raw expression editor.
 - **Tools & MCP** — tools execute through a `ToolRuntime` with idempotency keys;
   external MCP servers register by URL, and published flows are exposed as MCP
   tools.

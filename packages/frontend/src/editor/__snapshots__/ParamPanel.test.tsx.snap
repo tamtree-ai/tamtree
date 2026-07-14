@@ -684,11 +684,23 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
       <div
         class="flex flex-col gap-1.5"
       >
-        <label
-          class="text-[13px] font-semibold text-ink"
+        <div
+          class="flex items-center justify-between gap-2"
         >
-          Name
-        </label>
+          <label
+            class="text-[13px] font-semibold text-ink"
+          >
+            Name
+          </label>
+          <button
+            aria-pressed="false"
+            class="rounded-[6px] border px-[7px] py-[1px] font-mono text-[11px] font-semibold border-hairline-2 text-ink-3 hover:bg-surface-2"
+            title="Edit as expression"
+            type="button"
+          >
+            ƒx
+          </button>
+        </div>
         <div
           class="flex flex-col gap-1.5"
         >

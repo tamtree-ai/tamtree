@@ -142,4 +142,19 @@ test('inserts, persists, and round-trips data pills on a string param', async ({
   // and the serialized string is byte-identical to what was entered
   await page.getByRole('button', { name: 'Save' }).click();
   await expect.poll(conditionOf).toBe(typed);
+
+  // -- P10.20 ƒx toggle: flip the field to a raw expression editor and back ----
+  const fx = page.getByRole('button', { name: 'ƒx' });
+  await fx.click();
+  // now a textarea showing the exact stored string (mode is render-only)
+  await expect(page.getByRole('textbox', { name: 'Condition' })).toHaveValue(typed);
+  await fx.click(); // back to the pill view
+  await expect(
+    page.getByRole('textbox', { name: 'Condition' }).getByText('ƒx $json["x"]'),
+  ).toBeVisible();
+
+  // -- and the ƒx-authored expression still executes end-to-end ----------------
+  await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByRole('button', { name: /Test run/ }).click();
+  await expect(page.getByText('Run succeeded')).toBeVisible({ timeout: 60_000 });
 });

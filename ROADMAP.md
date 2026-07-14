@@ -430,7 +430,23 @@
   - Accept: plan's unit fixtures 1–14 + component tests + e2e (pill insert, backspace-atomic,
     reload re-render, raw definition carries exact `{{ $node("<id>").json["<field>"] }}`,
     pre-change flow runs identically)
-- [ ] P10.20 ƒx expression mode toggle (plan file `03-phase3-fx-expression-mode.md`)
+- [x] P10.20 ƒx expression mode toggle (plan file `03-phase3-fx-expression-mode.md`)
+      *(2026-07-15 — shipped; the small final editor-UX phase. New `ExpressionModeField.tsx`
+      replaces the P10.19 StringControl: a per-string-field ƒx toggle (in the label row, `FxToggle`
+      in `ParamPanel`) flips the pill view to a mono textarea showing the exact stored string.
+      **Render-mode only** — mode is transient `useState` in `FieldRow` (never persisted, I1; the
+      per-node key resets it); toggling is lossless by the P10.19 round-trip law (pill→ƒx shows
+      `value`, ƒx→pill re-renders PillInput from `value`, no separate parse/serialize). Insert-data
+      works in both modes: pill mode → `PillInput.insertRef`; ƒx mode → splice `makeRef(...).raw` at
+      the textarea `selectionStart/End` (I3, no surrounding spaces) + refocus. ƒx mode also keeps
+      the upstream `{{ }}` hint line. Focus follows the mode switch. **Model-picker ƒx path was
+      already delivered in P10.18** (raw-expression input, `{{ }}` mounts in ƒx, `applySelection`
+      clears tier, back button) — no rework needed. **Gates:** typecheck / eslint / build /
+      **343 vitest (+6: 5 ExpressionModeField + 1 ParamPanel toggle; string snapshot re-recorded
+      for the toggle)**; Python untouched. **e2e `data-pills.spec.ts` extended + passes** (flip
+      Condition to ƒx → textarea shows the exact string, flip back → ƒx chip, then a Test run
+      succeeds with the ƒx-authored expression). CP-4 = full-branch `/code-review` before merging
+      `feat/model-data-ux` → `main`.)*
   - Build: `ExpressionModeField.tsx` per-string-field toggle (render-mode only, never
     persisted); ƒx path in the model picker (expression → `model_profile`, clears tier);
     insert-data splices canonical ref at the textarea caret
@@ -454,6 +470,15 @@
 ---
 
 ## Session notes
+
+**2026-07-15 (cont.) — P10.20 ƒx toggle shipped → the whole editor-UX set
+P10.18–P10.20 is DONE.** `ExpressionModeField.tsx` (per-string-field ƒx toggle,
+render-mode only) replaces P10.19's StringControl; model-picker ƒx was already
+done in P10.18. **343 vitest (+6)**, gates green, Python untouched; e2e extended
++ passes. Product `feat/model-data-ux` now carries P10.18 (`d5522dd`), P10.19
+(`d051ffe`), P10.20. **Next: ⛔ CP-4 — a full-branch `/code-review` of
+`feat/model-data-ux` before merging → `main`**, then the release sequence
+(bump `0.1.0.dev0`→`0.1.0`, date the CHANGELOG, `make gates`, tag `v0.1.0`).
 
 **2026-07-15 — P10.19 data pills shipped (the big editor-UX phase).** On branch
 `feat/model-data-ux`, frontend-only, Python untouched. Pure `expression-pills.ts`

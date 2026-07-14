@@ -12,7 +12,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router';
 
 import { Label } from '../components/ui/label';
@@ -28,9 +28,8 @@ import { cn } from '../lib/utils';
 import { listAgents } from '../lib/agents';
 import { listCredentials, listCredentialTypes, oauthAuthorizeUrl } from '../lib/credentials';
 import { CONTROL_CLASS } from './controls';
-import { InsertDataMenu } from './InsertDataMenu';
+import { ExpressionModeField } from './ExpressionModeField';
 import { ModelPickerControl } from './ModelPickerControl';
-import { PillInput, type PillInputHandle } from './PillInput';
 import { KIND_TILE } from './tiles';
 import type {
   CredentialRequirement,
@@ -163,8 +162,8 @@ function FieldControl(props: FieldControlProps) {
       return null; // rendered as a callout by the row, no control
 
     case 'string':
-      return <StringControl {...props} />;
-
+      // `string` is routed to ExpressionModeField by FieldRow (it carries the
+      // ƒx toggle state); this fallback keeps the switch total.
     default:
       return (
         <ExpressionControl
@@ -351,40 +350,6 @@ function SelectControl({ field, value, onChange }: Omit<FieldControlProps, 'upst
   );
 }
 
-/** P10.19: string params render as a pill editor plus an "Insert data" popover
- *  that drops upstream fields in as `{{ $node(...).json[...] }}` references.
- *  `code` params keep `ExpressionControl` (scripts, not prose-with-references). */
-function StringControl({
-  field,
-  value,
-  onChange,
-  nodeNames = {},
-  upstreamSteps = [],
-  runId,
-  pinnedData = {},
-}: FieldControlProps) {
-  const pillRef = useRef<PillInputHandle>(null);
-  return (
-    <div className="flex flex-col gap-1.5">
-      <PillInput
-        ref={pillRef}
-        value={toText(value)}
-        onChange={onChange}
-        ariaLabel={field.label}
-        nodeNames={nodeNames}
-      />
-      <div>
-        <InsertDataMenu
-          steps={upstreamSteps}
-          runId={runId}
-          pinnedData={pinnedData}
-          onPick={(nodeId, fieldKey) => pillRef.current?.insertRef(nodeId, fieldKey)}
-        />
-      </div>
-    </div>
-  );
-}
-
 interface ExpressionControlProps extends FieldControlProps {
   multiline?: boolean;
 }
@@ -455,9 +420,33 @@ function ModelPickerRow({
   );
 }
 
+/** Per-string-field ƒx toggle (P10.20) — flips the pill view to a raw
+ *  expression editor. Render-mode only; never persisted. */
+function FxToggle({ pressed, onToggle }: { pressed: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      title="Edit as expression"
+      onClick={onToggle}
+      className={cn(
+        'rounded-[6px] border px-[7px] py-[1px] font-mono text-[11px] font-semibold',
+        pressed
+          ? 'border-brand-soft-2 bg-brand-soft text-brand-ink'
+          : 'border-hairline-2 text-ink-3 hover:bg-surface-2',
+      )}
+    >
+      ƒx
+    </button>
+  );
+}
+
 /** One labelled row: label, required marker, the control, and help text. */
 function FieldRow(props: FieldControlProps) {
   const { field } = props;
+  // ƒx (raw-expression) mode for string fields — transient; the per-node key on
+  // FieldRow resets it when the selected node changes (invariant I1).
+  const [fxMode, setFxMode] = useState(false);
   if (field.type === 'notice') {
     return (
       <div className="flex gap-2 rounded-[8px] border border-hairline bg-surface-2 px-3 py-2.5 text-[13px] text-ink-2">
@@ -468,6 +457,7 @@ function FieldRow(props: FieldControlProps) {
   }
 
   const isBoolean = field.type === 'boolean';
+  const isString = field.type === 'string';
   // `options`, and any field with a dynamic `load_options_method`, use the
   // Radix Select; `multi_options` renders its own checkbox list.
   const useSelect =
@@ -475,6 +465,18 @@ function FieldRow(props: FieldControlProps) {
     (field.type !== 'multi_options' && Boolean(field.load_options_method));
   const control = useSelect ? (
     <SelectControl field={field} value={props.value} onChange={props.onChange} />
+  ) : isString ? (
+    <ExpressionModeField
+      ariaLabel={field.label}
+      value={props.value}
+      onChange={props.onChange}
+      fxMode={fxMode}
+      nodeNames={props.nodeNames}
+      upstreamSteps={props.upstreamSteps}
+      upstreamNames={props.upstreamNames}
+      runId={props.runId}
+      pinnedData={props.pinnedData}
+    />
   ) : (
     <FieldControl {...props} />
   );
@@ -493,12 +495,22 @@ function FieldRow(props: FieldControlProps) {
     );
   }
 
+  const label = (
+    <Label>
+      {field.label}
+      {field.required && <span className="ml-0.5 text-critical-ink">*</span>}
+    </Label>
+  );
   return (
     <div className="flex flex-col gap-1.5">
-      <Label>
-        {field.label}
-        {field.required && <span className="ml-0.5 text-critical-ink">*</span>}
-      </Label>
+      {isString ? (
+        <div className="flex items-center justify-between gap-2">
+          {label}
+          <FxToggle pressed={fxMode} onToggle={() => setFxMode((m) => !m)} />
+        </div>
+      ) : (
+        label
+      )}
       {control}
       {field.description && field.type !== 'code' && field.type !== 'string' && (
         <p className="text-[12px] text-ink-3">{field.description}</p>

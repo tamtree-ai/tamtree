@@ -1,0 +1,82 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+
+import { ExpressionModeField } from './ExpressionModeField';
+import type { PinnedData } from './types';
+
+beforeAll(() => {
+  window.HTMLElement.prototype.scrollIntoView = vi.fn();
+  window.HTMLElement.prototype.hasPointerCapture = vi.fn();
+  window.HTMLElement.prototype.releasePointerCapture = vi.fn();
+});
+
+const MIXED = 'Hello {{ $node("n1").json["x"] }} and {{ $json["y"] }}';
+
+function renderField(props: Partial<Parameters<typeof ExpressionModeField>[0]> = {}) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const onChange = vi.fn();
+  const result = render(
+    <QueryClientProvider client={client}>
+      <ExpressionModeField
+        ariaLabel="Prompt"
+        value={MIXED}
+        onChange={onChange}
+        fxMode={false}
+        upstreamNames={[]}
+        {...props}
+      />
+    </QueryClientProvider>,
+  );
+  return { ...result, onChange };
+}
+
+describe('ExpressionModeField', () => {
+  it('1. ƒx mode shows a textarea with the exact stored string', () => {
+    renderField({ fxMode: true });
+    const box = screen.getByRole('textbox', { name: 'Prompt' }) as HTMLTextAreaElement;
+    expect(box.tagName).toBe('TEXTAREA');
+    expect(box.value).toBe(MIXED);
+  });
+
+  it('2. editing in ƒx mode fires onChange with the raw string, unmodified', () => {
+    const { onChange } = renderField({ fxMode: true, value: 'a' });
+    const box = screen.getByRole('textbox', { name: 'Prompt' });
+    fireEvent.change(box, { target: { value: '  spaced {{ raw }}  ' } });
+    expect(onChange).toHaveBeenCalledWith('  spaced {{ raw }}  ');
+  });
+
+  it('pill mode renders refs as pills and exprs as ƒx chips', () => {
+    const { container } = renderField({ fxMode: false, nodeNames: { n1: 'Trigger' } });
+    expect(container.querySelector('[data-kind="ref"]')?.textContent).toBe('Trigger · x');
+    expect(container.querySelector('[data-kind="expr"]')?.textContent).toBe('ƒx $json["y"]');
+  });
+
+  it('4. insert-data in ƒx mode splices the canonical ref at the caret', async () => {
+    const pinnedData: PinnedData = { n1: [{ json: { greeting: 'hi' } }] };
+    const { onChange } = renderField({
+      fxMode: true,
+      value: 'AB',
+      upstreamSteps: [{ id: 'n1', name: 'Trigger' }],
+      pinnedData,
+    });
+    const box = screen.getByRole('textbox', { name: 'Prompt' }) as HTMLTextAreaElement;
+    box.focus();
+    box.setSelectionRange(1, 1); // caret between A and B
+    fireEvent.click(screen.getByRole('button', { name: /Insert data/i }));
+    fireEvent.click(screen.getByRole('button', { name: /greeting/ }));
+    expect(onChange).toHaveBeenCalledWith('A{{ $node("n1").json["greeting"] }}B');
+  });
+
+  it('5. whitespace-only and empty values are untouched by rendering in either mode', () => {
+    // fxMode shows the raw whitespace verbatim; pill mode serializes it back unchanged
+    const ws = renderField({ fxMode: true, value: '   ' });
+    expect((screen.getByRole('textbox', { name: 'Prompt' }) as HTMLTextAreaElement).value).toBe('   ');
+    ws.unmount();
+    const empty = renderField({ fxMode: true, value: '' });
+    expect((screen.getByRole('textbox', { name: 'Prompt' }) as HTMLTextAreaElement).value).toBe('');
+    // neither render fired onChange (toggling/rendering never mutates the value)
+    expect(ws.onChange).not.toHaveBeenCalled();
+    expect(empty.onChange).not.toHaveBeenCalled();
+  });
+});

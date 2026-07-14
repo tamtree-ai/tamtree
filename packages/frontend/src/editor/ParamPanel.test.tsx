@@ -155,6 +155,26 @@ describe('ParamPanel field rendering', () => {
     expect(screen.getByText(/Tidy order data · Fetch orders/)).toBeInTheDocument();
   });
 
+  it('ƒx toggle flips a string field between pill view and a raw textarea (P10.20)', () => {
+    const { onChange } = panel([FIELDS.string], { name: '{{ $json["x"] }}' });
+    const toggle = screen.getByRole('button', { name: 'ƒx' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    // pill view first: the expression renders as a ƒx chip, not a textarea
+    expect(screen.getByRole('textbox', { name: 'Name' }).tagName).not.toBe('TEXTAREA');
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    const raw = screen.getByRole('textbox', { name: 'Name' }) as HTMLTextAreaElement;
+    expect(raw.tagName).toBe('TEXTAREA');
+    expect(raw.value).toBe('{{ $json["x"] }}');
+
+    fireEvent.click(toggle); // back to pills
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('textbox', { name: 'Name' }).tagName).not.toBe('TEXTAREA');
+    // the toggle itself never edits the value
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it('renders a dynamic (load_options) select with a loading placeholder', () => {
     panel([FIELDS.load_options]);
     expect(screen.getByText(/loading choices/i)).toBeInTheDocument();

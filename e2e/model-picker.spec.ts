@@ -1,0 +1,51 @@
+/**
+ * P10.18 — the unified model picker round-trips through the stored definition.
+ *
+ * Add an LLM Chat step, pick a routing tier from the grouped Model picker,
+ * save, reload the editor, and the selection is still there (i.e. the picker
+ * wrote `model_tier` and cleared `model_profile` into the draft, and renders
+ * the pair back correctly). Fixture: `tamtree seed --dev` (same as journey).
+ */
+
+import { expect, test } from '@playwright/test';
+
+const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
+const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
+
+test('model picker selection persists across save and reload', async ({ page }) => {
+  await page.goto('/login');
+  await page.fill('#email', EMAIL);
+  await page.fill('#password', PASSWORD);
+  await page.click('button[type=submit]');
+  await page.waitForURL('**/dashboard');
+
+  await page.goto('/flows');
+  await page.getByRole('button', { name: 'New workflow' }).click();
+  await page.waitForURL('**/flows/*/edit');
+
+  // add LLM Chat via palette search + click-to-add, then select it
+  await page.getByLabel('Search steps').fill('llm chat');
+  await page.getByRole('button', { name: 'LLM Chat' }).click();
+  const llmNode = page.locator('.react-flow__node', { hasText: 'LLM Chat' });
+  await expect(llmNode).toBeVisible();
+  await llmNode.click();
+
+  // ONE unified picker: no separate "Routing tier" row in the panel
+  const picker = page.getByRole('combobox', { name: 'Model' });
+  await expect(picker).toBeVisible();
+  await expect(picker).toContainText('Workspace default');
+  await expect(page.getByText('Routing tier')).toHaveCount(0);
+
+  // pick the Fast tier from the Smart-routing group
+  await picker.click();
+  await expect(page.getByText('Smart routing')).toBeVisible();
+  await page.getByRole('option', { name: /^Fast/ }).click();
+  await expect(picker).toContainText('Fast');
+
+  await page.getByRole('button', { name: 'Save' }).click();
+  await page.reload();
+
+  // the stored pair renders back: tier still selected on the same node
+  await page.locator('.react-flow__node', { hasText: 'LLM Chat' }).click();
+  await expect(page.getByRole('combobox', { name: 'Model' })).toContainText('Fast');
+});

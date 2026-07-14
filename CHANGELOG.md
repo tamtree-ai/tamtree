@@ -28,6 +28,10 @@ First public release: an agent-first workflow orchestrator you can self-host.
 - **Model layer** — LiteLLM Router over 100+ providers (API and local), with
   per-workspace model profiles, tier routing, and a cascade for fallover; AWS
   Bedrock via per-workspace SigV4 credentials.
+- **Editor: unified model picker** — AI steps show one grouped Model dropdown
+  (Smart-routing tiers with plain-language hints + the workspace's model
+  profiles and default) instead of a free-text profile name beside a separate
+  tier field; an `{{ }}` value keeps working as a raw expression.
 - **Tools & MCP** — tools execute through a `ToolRuntime` with idempotency keys;
   external MCP servers register by URL, and published flows are exposed as MCP
   tools.

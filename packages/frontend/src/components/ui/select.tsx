@@ -13,6 +13,35 @@ import { cn } from '../../lib/utils';
 
 export const Select = SelectPrimitive.Root;
 export const SelectValue = SelectPrimitive.Value;
+export const SelectGroup = SelectPrimitive.Group;
+
+/** Uppercase group caption, after the demo's panel group headers. */
+export const SelectLabel = forwardRef<
+  React.ElementRef<typeof SelectPrimitive.Label>,
+  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Label>
+>(({ className, ...props }, ref) => (
+  <SelectPrimitive.Label
+    ref={ref}
+    className={cn(
+      'px-2.5 pt-2 pb-1 text-[10.5px] font-semibold tracking-[.08em] text-ink-3 uppercase',
+      className,
+    )}
+    {...props}
+  />
+));
+SelectLabel.displayName = 'SelectLabel';
+
+export const SelectSeparator = forwardRef<
+  React.ElementRef<typeof SelectPrimitive.Separator>,
+  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Separator>
+>(({ className, ...props }, ref) => (
+  <SelectPrimitive.Separator
+    ref={ref}
+    className={cn('mx-1 my-1 h-px bg-hairline', className)}
+    {...props}
+  />
+));
+SelectSeparator.displayName = 'SelectSeparator';
 
 export const SelectTrigger = forwardRef<
   React.ElementRef<typeof SelectPrimitive.Trigger>,
@@ -59,8 +88,12 @@ SelectContent.displayName = 'SelectContent';
 
 export const SelectItem = forwardRef<
   React.ElementRef<typeof SelectPrimitive.Item>,
-  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Item>
->(({ className, children, ...props }, ref) => (
+  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Item> & {
+    /** Muted right-aligned annotation shown in the list only — kept outside
+     *  `ItemText` so it never leaks into the trigger's `SelectValue`. */
+    hint?: string;
+  }
+>(({ className, children, hint, ...props }, ref) => (
   <SelectPrimitive.Item
     ref={ref}
     className={cn(
@@ -72,6 +105,9 @@ export const SelectItem = forwardRef<
     {...props}
   >
     <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
+    {hint && (
+      <span className="ml-auto max-w-[55%] truncate pl-3 text-[11.5px] text-ink-3">{hint}</span>
+    )}
     <span className="absolute right-2.5 flex items-center">
       <SelectPrimitive.ItemIndicator>
         <Check className="size-4 text-brand-ink" aria-hidden />

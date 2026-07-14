@@ -154,6 +154,45 @@ describe('ParamPanel field rendering', () => {
   });
 });
 
+describe('unified model picker (P10.18)', () => {
+  const aiParams: ParamField[] = [
+    { name: 'model_profile', label: 'Model', type: 'string' },
+    {
+      name: 'model_tier',
+      label: 'Routing tier',
+      type: 'options',
+      options: [
+        { value: '', label: 'Default (use model above)' },
+        { value: 'fast', label: 'Fast' },
+      ],
+      default: '',
+    },
+    { name: 'prompt', label: 'Prompt', type: 'string', required: true },
+  ];
+
+  it('renders ONE picker for the model_profile+model_tier pair and no tier row', async () => {
+    panel(aiParams);
+    expect(await screen.findByRole('combobox', { name: 'Model' })).toBeInTheDocument();
+    expect(screen.queryByText('Routing tier')).not.toBeInTheDocument();
+    // The other params render normally around it.
+    expect(screen.getByText('Prompt')).toBeInTheDocument();
+  });
+
+  it('renders the picker without tiers when only model_profile exists (Embed)', async () => {
+    panel([
+      { name: 'model_profile', label: 'Model', type: 'string' },
+      { name: 'text', label: 'Text', type: 'string', required: true },
+    ]);
+    expect(await screen.findByRole('combobox', { name: 'Model' })).toBeInTheDocument();
+    expect(screen.queryByText('Smart routing')).not.toBeInTheDocument();
+  });
+
+  it('leaves a lone model_tier param (no model_profile) untouched', () => {
+    panel([aiParams[1]]);
+    expect(screen.getByText('Routing tier')).toBeInTheDocument();
+  });
+});
+
 describe('display_options gating', () => {
   const gated: ParamField[] = [
     {

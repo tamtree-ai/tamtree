@@ -27,6 +27,8 @@ import { Switch } from '../components/ui/switch';
 import { cn } from '../lib/utils';
 import { listAgents } from '../lib/agents';
 import { listCredentials, listCredentialTypes, oauthAuthorizeUrl } from '../lib/credentials';
+import { CONTROL_CLASS } from './controls';
+import { ModelPickerControl } from './ModelPickerControl';
 import { KIND_TILE } from './tiles';
 import type { CredentialRequirement, NodeInstance, NodeManifest, ParamField } from './types';
 
@@ -45,9 +47,6 @@ interface FieldControlProps {
   upstreamNames: string[];
   onChange: (value: unknown) => void;
 }
-
-const CONTROL_CLASS =
-  'w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand';
 
 function toText(value: unknown): string {
   if (value == null) return '';
@@ -371,6 +370,40 @@ function ExpressionControl({ value, upstreamNames, onChange, multiline }: Expres
   );
 }
 
+/** P10.18: the AI steps' `model_profile` (+ optional `model_tier`) pair
+ *  renders as one unified picker row; the tier row is suppressed by the panel.
+ *  Detection is by param name — any node using the convention gets it. */
+function ModelPickerRow({
+  field,
+  profileValue,
+  tierValue,
+  hasTier,
+  onChange,
+}: {
+  field: ParamField;
+  profileValue: unknown;
+  tierValue: unknown;
+  hasTier: boolean;
+  onChange: (name: string, value: unknown) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label>{field.label}</Label>
+      <ModelPickerControl
+        profileValue={profileValue}
+        tierValue={tierValue}
+        hasTier={hasTier}
+        onChange={onChange}
+      />
+      <p className="text-[12px] text-ink-3">
+        {hasTier
+          ? 'Smart routing picks the best model for the tier and falls back automatically. Picking a specific model pins it.'
+          : (field.description ?? 'Blank uses the workspace default.')}
+      </p>
+    </div>
+  );
+}
+
 /** One labelled row: label, required marker, the control, and help text. */
 function FieldRow(props: FieldControlProps) {
   const { field } = props;
@@ -455,7 +488,13 @@ export function ParamPanel({
 
   const tile = KIND_TILE[manifest.kind];
   const values = instance.params;
-  const visible = manifest.params.filter((field) => isFieldVisible(field, values));
+  // P10.18: `model_profile` (+`model_tier`) render as one unified picker.
+  const hasModelPicker = manifest.params.some((field) => field.name === 'model_profile');
+  const hasModelTier =
+    hasModelPicker && manifest.params.some((field) => field.name === 'model_tier');
+  const visible = manifest.params
+    .filter((field) => isFieldVisible(field, values))
+    .filter((field) => !(hasModelTier && field.name === 'model_tier'));
   const slots = manifest.credentials ?? [];
 
   return (
@@ -500,15 +539,26 @@ export function ParamPanel({
         {visible.length === 0 && slots.length === 0 ? (
           <p className="text-[13px] text-ink-3">This step has nothing to configure.</p>
         ) : (
-          visible.map((field) => (
-            <FieldRow
-              key={`${instance.id}:${field.name}`} /* reset field-local state per node */
-              field={field}
-              value={values[field.name] ?? field.default ?? null}
-              upstreamNames={upstreamNames}
-              onChange={(value) => onChange(field.name, value)}
-            />
-          ))
+          visible.map((field) =>
+            hasModelPicker && field.name === 'model_profile' ? (
+              <ModelPickerRow
+                key={`${instance.id}:${field.name}`}
+                field={field}
+                profileValue={values.model_profile ?? ''}
+                tierValue={values.model_tier ?? ''}
+                hasTier={hasModelTier}
+                onChange={onChange}
+              />
+            ) : (
+              <FieldRow
+                key={`${instance.id}:${field.name}`} /* reset field-local state per node */
+                field={field}
+                value={values[field.name] ?? field.default ?? null}
+                upstreamNames={upstreamNames}
+                onChange={(value) => onChange(field.name, value)}
+              />
+            ),
+          )
         )}
       </div>
     </aside>

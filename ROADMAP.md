@@ -370,12 +370,52 @@
   - Accept: a transient 429 burst surfaces as provider errors (cascade food), never a
     Router-availability error
 
+### Editor UX — v0.1 release-shaping (P10.18–P10.20)
+
+> Model & data UX for the flow editor (plan: `../multiagent/changes/model-data-ux/`,
+> interactive mockup linked there). Re-sequenced 2026-07-14 to land **before** the tag at the
+> user's direction. All three are **frontend-only** — invariants in the plan's 00-OVERVIEW
+> (stored flow format frozen; `$node("<node-id>")` keyed by node **id**; whole-string
+> single-expression type preservation; model precedence pin > tier > default unchanged).
+
+- [x] P10.18 Unified Model picker: merge the AI steps' `model_profile` text box + `model_tier`
+      dropdown into one grouped select (plan file `01-phase1-unified-model-picker.md`)
+      *(2026-07-14 — shipped: `ModelPickerControl.tsx` (grouped Radix Select: Smart-routing tiers
+      with configured/fallback hints from `/api/routing-rules`, Your models incl. workspace
+      default, ƒx escape to a raw-expression input that never loses an `{{ }}` value; fetch-error
+      fallback = plain text input) + `ParamPanel` param-name-pair detection (tier row suppressed;
+      Embed renders tier-less; lone `model_tier` untouched); `select.tsx` gains
+      Group/Label/Separator + an ItemText-safe `hint` prop; `CONTROL_CLASS` extracted to
+      `editor/controls.ts`. CP-1 resolved: a tier with no rule falls back to the workspace default
+      (`modelresolver.resolve_route`), so tiers stay selectable with the fallback hint. Write
+      contract exported as `applySelection` and pinned by tests. +19 tests (16 control incl.
+      keyboard-opened menu content, 3 panel) + `e2e/model-picker.spec.ts` persistence round-trip.)*
+  - Build: `ModelPickerControl.tsx` (groups: Smart routing tiers / workspace profiles +
+    default / ƒx escape) + `ParamPanel` detection on the param-name pair; writes exactly one of
+    `model_profile`/`model_tier`, clears the other (empty tier rule falls back to default —
+    `modelresolver.py::resolve_route`, keep tiers selectable with the fallback hint)
+  - Accept: plan §5 tests 1–11 green; Embed renders tier-less; non-AI nodes byte-identical;
+    e2e persistence round-trip; pin/tier/default all execute
+- [ ] P10.19 Data pills + Insert-data menu for string params (plan file `02-phase2-data-pills.md`)
+  - Build: pure `expression-pills.ts` (parse/serialize, byte-exact round-trip law) →
+    `PillInput.tsx` (constrained contentEditable) → `InsertDataMenu.tsx` (upstream fields from
+    pinned data / last run output, lazy fetch, OutputDrawer's query key) → `ParamPanel` wiring
+    (`string` type only; `code` unchanged)
+  - Accept: plan's unit fixtures 1–14 + component tests + e2e (pill insert, backspace-atomic,
+    reload re-render, raw definition carries exact `{{ $node("<id>").json["<field>"] }}`,
+    pre-change flow runs identically)
+- [ ] P10.20 ƒx expression mode toggle (plan file `03-phase3-fx-expression-mode.md`)
+  - Build: `ExpressionModeField.tsx` per-string-field toggle (render-mode only, never
+    persisted); ƒx path in the model picker (expression → `model_profile`, clears tier);
+    insert-data splices canonical ref at the textarea caret
+  - Accept: plan §4 tests; double-toggle byte-identical; e2e conditional-expression run
+
 > **▶ Execute P8 here (widget — ships in v0.1, built late).** After the deployment platform
 > (P10.1–P10.6) and the crew remediation above (P10.12/CW1 is P8.2's public-stream prerequisite),
 > run **P8.1–P8.9** (see the P8 phase above), then tag. The P10 exit requires the P8 exit.
 
-- [ ] P10.7 Release automation: image/chart publish to registry, changelog, `v0.1.0` tag *(**gated on:** release blockers P10.10 (LL1) + P10.11 (CW6) + P10.12 (CW1) green; **P8.1–P8.9 exit** green; the P10.13–P10.17 crew-quality set targets v0.1 but may slip to v0.1.x at the user's call)* — **AUTOMATION BUILT 2026-07-14, NOT YET CUT (awaiting explicit go-ahead to tag).** `.github/workflows/release.yml` triggers on a `v*.*.*` tag: version-gate → build+push image to `ghcr.io/<owner>/<repo>:X.Y.Z`+`:latest` → `helm package`+`helm push` the chart to `oci://ghcr.io/.../charts` → GitHub Release from the `CHANGELOG.md` section (chart `.tgz` attached). `workflow_dispatch` is a **build-only dry run** (pushes nothing). New `scripts/check_release_version.py` asserts pyproject / Chart `version`+`appVersion` / `CHANGELOG.md` / the tag all agree (passes now at 0.1.0). New `CHANGELOG.md` (Keep a Changelog, v0.1.0 entry incl. the member-spend known limitation) + `RELEASING.md` (cut steps + credential story). **Credentials: GHCR needs only the built-in `GITHUB_TOKEN` (`packages: write`) — no external registry secret.** Verified locally: version-check passes (5/5 sources), workflow is valid YAML, changelog-extraction awk yields the right section, script is ruff/format/mypy-clean; `helm package` runs in CI only (no local helm — chart is CI-validated by helm-smoke). **Remaining to actually cut (RELEASING.md): bump pyproject `0.1.0.dev0`→`0.1.0`, date the changelog section, `git tag v0.1.0 && git push origin v0.1.0`.**
-- [ ] P10.9 P10 exit verified *(plus: release blockers P10.10–P10.12 green; **P8 exit** green; any crew-quality items kept in v0.1 green)*
+- [ ] P10.7 Release automation: image/chart publish to registry, changelog, `v0.1.0` tag *(**gated on:** release blockers P10.10 (LL1) + P10.11 (CW6) + P10.12 (CW1) green; **P8.1–P8.9 exit** green; **editor-UX set P10.18–P10.20 green (added 2026-07-14, gates the tag at the user's direction)**; the P10.13–P10.17 crew-quality set targets v0.1 but may slip to v0.1.x at the user's call)* — **AUTOMATION BUILT 2026-07-14, NOT YET CUT (awaiting explicit go-ahead to tag).** `.github/workflows/release.yml` triggers on a `v*.*.*` tag: version-gate → build+push image to `ghcr.io/<owner>/<repo>:X.Y.Z`+`:latest` → `helm package`+`helm push` the chart to `oci://ghcr.io/.../charts` → GitHub Release from the `CHANGELOG.md` section (chart `.tgz` attached). `workflow_dispatch` is a **build-only dry run** (pushes nothing). New `scripts/check_release_version.py` asserts pyproject / Chart `version`+`appVersion` / `CHANGELOG.md` / the tag all agree (passes now at 0.1.0). New `CHANGELOG.md` (Keep a Changelog, v0.1.0 entry incl. the member-spend known limitation) + `RELEASING.md` (cut steps + credential story). **Credentials: GHCR needs only the built-in `GITHUB_TOKEN` (`packages: write`) — no external registry secret.** Verified locally: version-check passes (5/5 sources), workflow is valid YAML, changelog-extraction awk yields the right section, script is ruff/format/mypy-clean; `helm package` runs in CI only (no local helm — chart is CI-validated by helm-smoke). **Remaining to actually cut (RELEASING.md): bump pyproject `0.1.0.dev0`→`0.1.0`, date the changelog section, `git tag v0.1.0 && git push origin v0.1.0`.**
+- [ ] P10.9 P10 exit verified *(plus: release blockers P10.10–P10.12 green; **P8 exit** green; **editor-UX P10.18–P10.20 green**; any crew-quality items kept in v0.1 green)*
 
 ---
 
@@ -388,6 +428,21 @@
 ---
 
 ## Session notes
+
+**2026-07-14 — P10.18 unified model picker shipped; editor-UX set P10.18–P10.20
+added as release blockers (user direction: land before the v0.1.0 tag).** Plan
+lives at `../multiagent/changes/model-data-ux/` (00-OVERVIEW + 3 phase files,
+written for a lower-model executor with Fable checkpoints; re-sequenced same day
+from post-v0.1 to pre-tag). P10.18 delivered per its Definition of done:
+`ModelPickerControl` + `ParamPanel` pair-detection (details in the checkbox
+note), 265 FE tests green, new `e2e/model-picker.spec.ts`. Gates: ruff/format/
+mypy/lint-imports green; pytest **1265 passed** + 1 machine-local failure
+(`test_s3_url_builds_s3_store` — botocore reads this machine's `~/.aws/config`
+`login_session` profile and wants `botocore[crt]`; passes with
+`AWS_CONFIG_FILE=/dev/null`, zero Python touched on the branch — pre-existing
+environment, not a regression). pnpm lint/typecheck/test/build green. **Next:
+P10.19 (data pills — the big one), then P10.20 (ƒx toggle), then the P8/P10.7
+cut sequence.** Branch: `feat/model-data-ux`.
 
 **2026-07-12 — P9.9 P9 exit verified — the P9 phase (Platform completeness,
 WS7) is CLOSED.** Verification pass (no new feature code): confirmed P9's named

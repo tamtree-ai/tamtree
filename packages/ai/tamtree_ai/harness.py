@@ -13,6 +13,21 @@ access through the `providers.py` adapter only, tool execution through
 durability through `TenantCheckpointer` (§10.3 — checkpoint per superstep,
 so a retried segment resumes instead of re-spending, §6.4.1).
 
+Crew members are full configured subagents (CW3): each carries its own
+`tools` and `skills`, materialized through the same `ToolRuntime`/`SkillStore`
+seams as the lead, and a member's side-effecting tool parks on the same §6.8
+approval gate on an untrusted channel. Members are **depth-1**: they receive
+no `SubAgentMiddleware`, so a member cannot itself delegate (deeper
+composition goes through crew-as-node / pipeline-as-tool, `MAX_NESTING_DEPTH`).
+
+Fan-out (CW4, verified P10.14): when the lead emits several `task` calls in
+one turn, LangGraph's ToolNode runs them **concurrently** (overlapping
+wall-clock). deepagents does not isolate a member crash, though — a member
+that raises propagates out and fails the whole segment (not a structured tool
+error back to the lead); the segment then retries under the §6.4.1
+exactly-once contract. Isolating member failures would require forking
+deepagents (out of scope, §20.2).
+
 Nothing outside `packages/ai` imports deepagents/langchain (§20.2 rule 3);
 the engine reaches this through `RuntimeContext.crew`. The LangGraph
 stream -> §17.4 `RunEvent` adapter lands at P4.6.
@@ -255,6 +270,14 @@ class MemberConfig(BaseModel):
     instructions: str = ""
     model_profile: str | None = None
     model_tier: str | None = None  # P6.6: route this member's model (cascade)
+    # CW3 slice 1: a member is a full configured subagent, not a model-only
+    # persona — same `tools`/`skills` types the lead's `CrewConfig` carries.
+    # Materialized through the identical `ToolRuntime`/`SkillStore` seams; a
+    # member's side-effecting tool parks on approval on an untrusted channel
+    # exactly like the lead's (§6.8). Members stay depth-1 (no subagent
+    # middleware) so they cannot re-delegate.
+    tools: list[ToolSpec] = Field(default_factory=list)
+    skills: list[str] = Field(default_factory=list)
 
 
 class CrewConfig(BaseModel):
@@ -515,19 +538,23 @@ class CrewSegmentRunner:
         return await self._flows.load(run.workspace_id, run.flow_id, run.flow_version)
 
     async def _skill_bodies(self, workspace_id: str, config: CrewConfig) -> list[str]:
+        return await self._resolve_skill_bodies(workspace_id, config.skills)
+
+    async def _resolve_skill_bodies(self, workspace_id: str, skills: list[str]) -> list[str]:
         """Resolve pinned skill versions to slot-④ bodies, attachment order
-        preserved (WS3/D6). Non-clean content never reaches the prompt: the
-        CRUD layer already rejects attaching it (409), so a non-clean row
-        here means the scan flipped after pinning — fail the segment loudly
-        instead of injecting the content."""
-        if not config.skills:
+        preserved (WS3/D6) — shared by the lead and every member (CW3).
+        Non-clean content never reaches the prompt: the CRUD layer already
+        rejects attaching it (409), so a non-clean row here means the scan
+        flipped after pinning — fail the segment loudly instead of injecting
+        the content."""
+        if not skills:
             return []
         if self._skills is None:
             raise ValueError("crew has skills attached but no SkillStore is wired")
-        versions = await self._skills.resolve_skills(workspace_id, list(config.skills))
+        versions = await self._skills.resolve_skills(workspace_id, list(skills))
         by_id = {str(version["id"]): version for version in versions}
         bodies: list[str] = []
-        for version_id in config.skills:
+        for version_id in skills:
             version = by_id.get(version_id)
             if version is None:
                 raise ValueError(f"skill version {version_id!r} not found")
@@ -539,6 +566,23 @@ class CrewSegmentRunner:
                 )
             bodies.append(parse_skill_markdown(str(version["content_md"])).body)
         return bodies
+
+    async def _member_prompt(self, workspace_id: str, member: MemberConfig) -> str:
+        """A member's system prompt: its instructions plus any pinned skills in
+        slot-④ order (CW3), assembled with the same builder as the lead but
+        without the harness todo/filesystem sections — a member runs no such
+        middleware. No skills → the plain instructions, unchanged."""
+        base = member.instructions or f"You are {member.name}."
+        bodies = await self._resolve_skill_bodies(workspace_id, member.skills)
+        if not bodies:
+            return base
+        return assemble_system_prompt(
+            PromptAssemblyInput(
+                instructions=base,
+                skills=bodies,
+                include_harness_sections=False,
+            )
+        )
 
     async def _model_for(
         self, workspace_id: str, profile_name: str | None, tier: str | None = None
@@ -754,18 +798,18 @@ class CrewSegmentRunner:
             return [None] * len(facts)
         return [list(vector) for vector in vectors]
 
-    def _tools(
+    def _runtime_tools(
         self,
-        config: CrewConfig,
+        specs: list[ToolSpec],
         run: _SegmentRun,
         clock: _TurnClock,
         runtime: ToolRuntime | None,
     ) -> list[BaseTool]:
-        # Every crew can ask a human (§6.8) and delegate a deterministic
-        # sub-procedure to a pipeline (P4.10c); both park the segment via an
-        # interrupt the workflow drives.
-        tools: list[BaseTool] = [_human_input_tool(), _run_pipeline_tool()]
-        for spec in config.tools:
+        """Materialize a list of `ToolSpec`s into langchain tools through the
+        `ToolRuntime` seam (§17.6) — shared by the lead and every member (CW3),
+        so a member's tool executes and idempotency-dedups identically."""
+        tools: list[BaseTool] = []
+        for spec in specs:
             if runtime is None:
                 raise ValueError("crew has tools attached but no ToolRuntime is wired")
             tools.append(
@@ -778,6 +822,35 @@ class CrewSegmentRunner:
                 )
             )
         return tools
+
+    def _tools(
+        self,
+        config: CrewConfig,
+        run: _SegmentRun,
+        clock: _TurnClock,
+        runtime: ToolRuntime | None,
+    ) -> list[BaseTool]:
+        # Every crew can ask a human (§6.8) and delegate a deterministic
+        # sub-procedure to a pipeline (P4.10c); both park the segment via an
+        # interrupt the workflow drives. Only the lead gets these built-ins —
+        # members are depth-1 (§5.1) and never re-delegate.
+        return [
+            _human_input_tool(),
+            _run_pipeline_tool(),
+            *self._runtime_tools(config.tools, run, clock, runtime),
+        ]
+
+    @staticmethod
+    def _approval_gate(specs: list[ToolSpec]) -> "HumanInTheLoopMiddleware | None":
+        """SEC-F3/§6.8: an untrusted-channel approval gate over the
+        side-effecting tools in `specs` (the per-attachment `allow_autonomous`
+        flag opts a single tool out). None when nothing needs gating — shared
+        by the lead and each member (CW3), so a member's side-effecting tool
+        parks on `awaiting_human: approval` exactly like the lead's."""
+        side_effecting: dict[str, bool | InterruptOnConfig] = {
+            spec.id: True for spec in specs if spec.side_effecting and not spec.allow_autonomous
+        }
+        return HumanInTheLoopMiddleware(interrupt_on=side_effecting) if side_effecting else None
 
     async def _guardrail_middleware(
         self, run: _SegmentRun, emitter: CrewEventEmitter
@@ -838,7 +911,7 @@ class CrewSegmentRunner:
             # First = outermost (§5.1): the guardrail wrap sees the final
             # request and the final response of every lead model call.
             middleware.insert(0, guard)
-        member_middleware: list[AgentMiddleware[Any, Any, Any]] = (
+        base_member_middleware: list[AgentMiddleware[Any, Any, Any]] = (
             [guard] if guard is not None else []
         )
         subagents: list[SubAgent] = []
@@ -848,13 +921,24 @@ class CrewSegmentRunner:
                 if (member.model_profile or member.model_tier)
                 else lead_model
             )
+            # CW3: a member is a full subagent — its own tools (materialized
+            # through the same ToolRuntime seam as the lead) and skills (slot ④
+            # in its system prompt). The approval gate wraps a member's
+            # side-effecting tools on an untrusted channel too (§6.8), so a
+            # member tool never fires unapproved.
+            member_tools = self._runtime_tools(member.tools, run, clock, tool_runtime)
+            member_middleware = list(base_member_middleware)
+            if run.untrusted_channel:
+                member_gate = self._approval_gate(member.tools)
+                if member_gate is not None:
+                    member_middleware.append(member_gate)
             subagents.append(
                 SubAgent(
                     name=member.name,
                     description=member.description or f"Crew member {member.name}.",
-                    system_prompt=member.instructions or f"You are {member.name}.",
+                    system_prompt=await self._member_prompt(run.workspace_id, member),
                     model=member_model,
-                    tools=[],
+                    tools=member_tools,
                     middleware=member_middleware,
                 )
             )
@@ -865,7 +949,7 @@ class CrewSegmentRunner:
                         **GENERAL_PURPOSE_SUBAGENT,
                         "model": lead_model,
                         "tools": [],
-                        "middleware": member_middleware,
+                        "middleware": base_member_middleware,
                     }
                 )
             )
@@ -889,13 +973,9 @@ class CrewSegmentRunner:
         # only — editor test-runs and API-key runs execute directly; the
         # per-attachment `allow_autonomous` flag opts a single tool out.
         if run.untrusted_channel:
-            side_effecting: dict[str, bool | InterruptOnConfig] = {
-                spec.id: True
-                for spec in config.tools
-                if spec.side_effecting and not spec.allow_autonomous
-            }
-            if side_effecting:
-                middleware.append(HumanInTheLoopMiddleware(interrupt_on=side_effecting))
+            lead_gate = self._approval_gate(config.tools)
+            if lead_gate is not None:
+                middleware.append(lead_gate)
         system_prompt = assemble_system_prompt(
             PromptAssemblyInput(
                 policies=config.policies,

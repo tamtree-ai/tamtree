@@ -151,7 +151,11 @@ class AgentNode:
                 "label": "Members",
                 "type": "json",
                 "default": [],
-                "description": "Named crew members; each becomes a delegate subagent.",
+                "description": (
+                    "Named crew members; each becomes a delegate subagent that can carry its"
+                    " own tools and skills (a side-effecting member tool parks on approval on"
+                    " an untrusted channel, like the lead's)."
+                ),
             },
             {
                 "name": "max_iterations",

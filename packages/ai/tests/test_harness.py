@@ -10,8 +10,10 @@ LLM calls."""
 from typing import Any, ClassVar
 
 import pytest
+from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
+from pydantic import Field, PrivateAttr
 from tamtree_ai.harness import CrewSegmentRunner, crew_config_from_flow
 from tamtree_ai.testing.fakes import FakeModel
 from tamtree_sdk import FlowDefinition, NodeManifest, PluginRegistry
@@ -171,7 +173,7 @@ class StaticAgents:
 
 
 def _runner(
-    model: FakeModel,
+    model: BaseChatModel,
     flow: FlowDefinition,
     store: MemoryObjectStore | None = None,
     tool_runtime: Any = None,
@@ -520,6 +522,297 @@ async def test_unknown_member_is_a_tool_error_without_side_effects() -> None:
         if isinstance(message, ToolMessage) and message.tool_call_id == "call-bad"
     )
     assert "hacker" in str(error_reply.content) or "researcher" in str(error_reply.content)
+
+
+# -- CW4: parallel multi-subagent fan-out -------------------------------------
+
+
+class FanOutModel(BaseChatModel):
+    """A crew model that routes by *who is calling* (lead vs. a named member,
+    identified by a marker in the member's system prompt) so two members can
+    run from one shared model. Each member call awaits `member_delay`, and its
+    wall-clock interval is recorded — overlapping intervals prove the two
+    delegations ran concurrently (CW4)."""
+
+    lead_script: list[AIMessage] = Field(default_factory=list)
+    member_delay: float = 0.3
+    intervals: dict[str, tuple[float, float]] = Field(default_factory=dict)
+    fail_members: set[str] = Field(default_factory=set)
+    _cursor: int = PrivateAttr(default=0)
+
+    @property
+    def _llm_type(self) -> str:
+        return "tamtree-fanout"
+
+    def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+        return self.bind(**kwargs)
+
+    def _role(self, messages: list[Any]) -> str:
+        joined = " ".join(str(getattr(m, "content", "")) for m in messages)
+        if "MEMBER-ALPHA" in joined:
+            return "alpha"
+        if "MEMBER-BETA" in joined:
+            return "beta"
+        return "lead"
+
+    def _generate(self, messages: list[Any], *a: Any, **k: Any) -> Any:  # pragma: no cover
+        raise NotImplementedError("FanOutModel is async-only")
+
+    async def _agenerate(self, messages: list[Any], *a: Any, **k: Any) -> Any:
+        import asyncio
+        import time
+
+        from langchain_core.outputs import ChatGeneration, ChatResult
+
+        role = self._role(messages)
+        if role == "lead":
+            message = self.lead_script[self._cursor]
+            self._cursor += 1
+        else:
+            start = time.monotonic()
+            await asyncio.sleep(self.member_delay)
+            self.intervals[role] = (start, time.monotonic())
+            if role in self.fail_members:
+                raise RuntimeError(f"{role} blew up")
+            message = AIMessage(content=f"{role} done")
+        return ChatResult(generations=[ChatGeneration(message=message)])
+
+
+async def test_two_delegations_in_one_turn_run_concurrently() -> None:
+    """CW4 accept: a lead that emits two `task` calls in one AIMessage invokes
+    both members, records two `crew.delegate` steps + two `act(delegate)`
+    events, and the members run concurrently (overlapping wall-clock)."""
+    model = FanOutModel(
+        member_delay=0.3,
+        lead_script=[
+            AIMessage(
+                content="Fanning out.",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": "half A", "subagent_type": "alpha"},
+                        "id": "call-a",
+                    },
+                    {
+                        "name": "task",
+                        "args": {"description": "half B", "subagent_type": "beta"},
+                        "id": "call-b",
+                    },
+                ],
+            ),
+            AIMessage(content="Both halves are done."),
+        ],
+    )
+    events = RecordingEvents()
+    flow = crew_flow(
+        members=[
+            {"name": "alpha", "description": "Half A.", "instructions": "You are MEMBER-ALPHA."},
+            {"name": "beta", "description": "Half B.", "instructions": "You are MEMBER-BETA."},
+        ]
+    )
+    runner, _ = _runner(model, flow, events=events)
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    assert result["kind"] == "final_answer"
+    # Both members were invoked.
+    assert set(model.intervals) == {"alpha", "beta"}
+    # Two delegation run-steps, one per member.
+    delegate_targets = {
+        step["node_id"].rsplit(":", 1)[-1]
+        for step in result["steps"]
+        if step["node_type"] == "crew.delegate"
+    }
+    assert delegate_targets == {"alpha", "beta"}
+    # Two §17.4 act(delegate) events.
+    from tamtree_sdk.events import ActEvent
+
+    act_delegates = sorted(
+        e.target for e in events.lifecycle if isinstance(e, ActEvent) and e.act_type == "delegate"
+    )
+    assert act_delegates == ["alpha", "beta"]
+    # Concurrency: the two members' wall-clock intervals overlap (serial
+    # execution would be disjoint). LangGraph's ToolNode fans out the two
+    # `task` tool calls with `asyncio.gather`; deepagents preserves it.
+    (a_start, a_end), (b_start, b_end) = model.intervals["alpha"], model.intervals["beta"]
+    assert a_start < b_end and b_start < a_end, "member delegations did not overlap"
+
+
+async def test_parallel_member_exception_fails_the_segment() -> None:
+    """CW4 verified behavior (v1): the two delegations DO start concurrently,
+    but deepagents does not isolate a member crash — a raising member
+    propagates out and fails the segment (it does NOT come back to the lead as
+    a structured tool error, and it is not swallowed). The segment then retries
+    under the §6.4.1 exactly-once contract. Documented in `harness.py` and
+    spec §5.1; isolating member failures would require forking deepagents
+    (out of scope, §20.2)."""
+    model = FanOutModel(
+        member_delay=0.05,
+        fail_members={"alpha"},
+        lead_script=[
+            AIMessage(
+                content="Fanning out.",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": "half A", "subagent_type": "alpha"},
+                        "id": "call-a",
+                    },
+                    {
+                        "name": "task",
+                        "args": {"description": "half B", "subagent_type": "beta"},
+                        "id": "call-b",
+                    },
+                ],
+            ),
+            AIMessage(content="unreachable"),
+        ],
+    )
+    flow = crew_flow(
+        members=[
+            {"name": "alpha", "description": "Half A.", "instructions": "You are MEMBER-ALPHA."},
+            {"name": "beta", "description": "Half B.", "instructions": "You are MEMBER-BETA."},
+        ]
+    )
+    runner, _ = _runner(model, flow)
+    with pytest.raises(RuntimeError, match="alpha blew up"):
+        await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    # Both members still started concurrently before the crash (the fan-out
+    # itself is real; only the failure isolation is absent).
+    assert set(model.intervals) == {"alpha", "beta"}
+
+
+# -- CW3 slice 1: crew members carry tools & skills ---------------------------
+
+
+def _member_tool_model(tool_name: str) -> FakeModel:
+    """Lead delegates → member calls its tool → member replies → lead answers.
+    One shared FakeModel drives both roles, so the responses interleave across
+    the lead's and the member's model calls."""
+    return FakeModel(
+        responses=[
+            AIMessage(
+                content="Delegating to the specialist.",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": "Look it up.", "subagent_type": "specialist"},
+                        "id": "call-task",
+                    }
+                ],
+            ),
+            AIMessage(
+                content="Looking it up.",
+                tool_calls=[
+                    {"name": tool_name, "args": {"input": {"q": "launch"}}, "id": "call-tool"}
+                ],
+            ),
+            AIMessage(content="It launched in May."),  # member's reply after the tool
+            AIMessage(content="The launch was in May."),  # lead final answer
+        ]
+    )
+
+
+async def test_member_tool_executes_through_runtime_and_streams() -> None:
+    """CW3: a member is a full subagent — its configured tool executes through
+    the same `ToolRuntime` seam as the lead's, and the call surfaces in the
+    §17.4 stream (act/observe) so the trace shows the member acting."""
+    model = _member_tool_model("lookup")
+    runtime = RecordingToolRuntime()
+    events = RecordingEvents()
+    flow = crew_flow(
+        members=[
+            {
+                "name": "specialist",
+                "description": "Looks things up.",
+                "instructions": "You look things up.",
+                "tools": [{"id": "lookup", "kind": "native", "side_effecting": False}],
+            }
+        ]
+    )
+    runner, _ = _runner(model, flow, tool_runtime=runtime, events=events)
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    # The member's tool ran through the runtime (not `[]`-hardcoded any more).
+    assert runtime.executions == [("lookup", {"q": "launch"})]
+    # The delegation is still traced as a run-step.
+    assert [step["node_type"] for step in result["steps"]] == ["crew.delegate"]
+    # The member's work reaches the §17.4 stream: the lead's delegation is an
+    # `act(delegate)` and the member's returned answer an `observe`. (The
+    # member's *internal* tool-call act runs inside the subagent subgraph, so
+    # its per-member attribution is CW5/P10.15, not this slice.)
+    from tamtree_sdk.events import ActEvent, ObserveEvent
+
+    delegate_targets = [
+        e.target for e in events.lifecycle if isinstance(e, ActEvent) and e.act_type == "delegate"
+    ]
+    assert "specialist" in delegate_targets
+    assert any(isinstance(e, ObserveEvent) for e in events.lifecycle)
+
+
+async def test_untrusted_channel_gates_member_side_effecting_tool() -> None:
+    """CW3 safety-critical (§6.8): a member's side-effecting tool parks on
+    approval on an untrusted channel exactly like the lead's — approve then
+    executes it exactly once."""
+    model = _member_tool_model("refund")
+    runtime = RecordingToolRuntime()
+    flow = crew_flow(
+        members=[
+            {
+                "name": "specialist",
+                "description": "Issues refunds.",
+                "tools": [{"id": "refund", "kind": "native", "side_effecting": True}],
+            }
+        ]
+    )
+    runner, _ = _runner(model, flow, tool_runtime=runtime)
+
+    first = await runner.run_segment(_segment(untrusted=True), heartbeat=_noop_heartbeat)
+    assert first["kind"] == "awaiting_human"
+    assert first["human_kind"] == "approval"
+    assert first["pending_tool"]["name"] == "refund"
+    assert runtime.executions == []  # parked before the member tool fired
+
+    second = await runner.run_segment(
+        _segment(untrusted=True, resume_value={"decision": "approve"}),
+        heartbeat=_noop_heartbeat,
+    )
+    assert second["kind"] == "final_answer"
+    assert runtime.executions == [("refund", {"q": "launch"})]  # exactly once
+
+
+async def test_member_skills_compose_into_the_member_prompt() -> None:
+    """CW3: a member's pinned skills resolve to slot-④ bodies in its own
+    system prompt (the lead's prompt is unaffected)."""
+    skills = StaticSkills(
+        {
+            "v-refunds": {
+                "name": "refunds",
+                "content_md": _skill_md("refunds", "Refunds within 30 days."),
+                "scan_status": "clean",
+            }
+        }
+    )
+    model = _member_tool_model("lookup")
+    flow = crew_flow(
+        members=[
+            {
+                "name": "specialist",
+                "description": "Looks things up.",
+                "instructions": "You look things up.",
+                "skills": ["v-refunds"],
+                "tools": [{"id": "lookup", "kind": "native", "side_effecting": False}],
+            }
+        ]
+    )
+    runner, _ = _runner(model, flow, tool_runtime=RecordingToolRuntime(), skills=skills)
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    # The skill body appears in some model call's system prompt — the member's,
+    # not the lead's (only the member carries the skill).
+    system_prompts = [str(call[0].content) for call in model.calls if call]
+    assert any("Refunds within 30 days." in prompt for prompt in system_prompts)
+    lead_prompt = str(model.calls[0][0].content)
+    assert "Refunds within 30 days." not in lead_prompt
 
 
 async def test_scratch_files_persist_to_the_object_store() -> None:

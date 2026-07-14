@@ -1,0 +1,53 @@
+# Releasing Tamtree
+
+Releases are cut by **pushing a `vX.Y.Z` tag**. That tag triggers
+`.github/workflows/release.yml`, which publishes the production image and the
+Helm chart to GHCR and creates a GitHub Release from `CHANGELOG.md`.
+
+## What the automation does (on a `vX.Y.Z` tag)
+
+1. **Version gate** — `scripts/check_release_version.py --tag vX.Y.Z` asserts the
+   tag, `pyproject.toml`, the Helm chart `version`/`appVersion`, and the top
+   `CHANGELOG.md` entry all agree. A mismatch fails the release before anything
+   is published.
+2. **Image** — builds `deploy/docker/Dockerfile` and pushes
+   `ghcr.io/<owner>/<repo>:X.Y.Z` and `:latest`.
+3. **Helm chart** — `helm package` then `helm push` to
+   `oci://ghcr.io/<owner>/<repo>/charts`.
+4. **GitHub Release** — extracts the `## [X.Y.Z]` section of `CHANGELOG.md` as
+   the release notes and attaches the packaged chart `.tgz`.
+
+## Credentials
+
+- **GHCR (image + chart): none needed beyond the built-in `GITHUB_TOKEN`.** The
+  workflow requests `packages: write` and logs in as `github.actor`. No external
+  registry secret is required.
+- **GitHub Release:** the same `GITHUB_TOKEN` (`contents: write`).
+- If you later publish to a **non-GHCR** registry (Docker Hub, ECR, GAR), add
+  the registry login secret and change the `REGISTRY`/login steps — that is the
+  only part that needs credentials this repo does not already have.
+
+## Cutting a release (manual steps → the tag does the rest)
+
+1. Bump `pyproject.toml` `[project].version` to the final `X.Y.Z` (drop any
+   `.devN`), and set the Helm chart `version` **and** `appVersion` to `X.Y.Z`.
+2. In `CHANGELOG.md`, move the **[Unreleased]** items into a
+   `## [X.Y.Z] - <date>` section and refresh the compare/link footer.
+3. Run the gate locally: `python scripts/check_release_version.py` (expect
+   "release version OK").
+4. Run the full gates (`make gates`) and, ideally, a dry run of the release
+   workflow (Actions → **release** → *Run workflow*) — it builds the image and
+   packages the chart **without pushing or releasing**.
+5. Commit, then tag and push:
+   ```sh
+   git tag vX.Y.Z
+   git push origin vX.Y.Z
+   ```
+   Pushing the tag is the release action — the workflow publishes from there.
+
+## Notes
+
+- The main `ci.yml` already builds the image and runs the Compose/Helm/Trivy
+  smokes on every push; `release.yml` is only the publish-and-tag path.
+- `workflow_dispatch` is a **dry run**: it builds and packages but pushes
+  nothing and creates no release — safe to run any time to validate the build.

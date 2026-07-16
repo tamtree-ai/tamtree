@@ -513,7 +513,18 @@ async def duplicate_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Stud
     matrix, same as flow update."""
     new_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
-        source = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        # A targeted existence/name read — the copy only needs the source name,
+        # so avoid the full `_FLOW_SELECT` (draft JSONB + correlated subqueries).
+        # The explicit 404 mirrors `_fetch_flow`: without it a missing/foreign
+        # source would insert 0 rows and surface as a confusing later error.
+        source = (
+            await conn.execute(
+                text("SELECT name FROM flows WHERE id = :src AND workspace_id = :ws"),
+                {"src": flow_id, "ws": ctx.workspace_id},
+            )
+        ).first()
+        if source is None:
+            raise ApiError(404, "not_found", f"flow {flow_id} not found")
         taken = {
             row.name
             for row in await conn.execute(
@@ -522,15 +533,17 @@ async def duplicate_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Stud
             )
         }
         new_name = _duplicate_name(source.name, taken)
-        # INSERT … SELECT copies draft_definition/flow_type/task_queue straight
-        # from the source row: the draft is duplicated byte-for-byte and never
-        # revalidated or reshaped. active_version_id / is_active keep their
-        # column defaults (NULL / false) — the copy is a pristine draft.
+        # INSERT … SELECT copies draft_definition/flow_type/task_queue/folder_id
+        # straight from the source row: the draft is duplicated byte-for-byte and
+        # never revalidated or reshaped, and the copy lands in the same folder as
+        # its source. active_version_id / is_active keep their column defaults
+        # (NULL / false) — the copy is a pristine draft.
         await conn.execute(
             text(
                 "INSERT INTO flows (id, workspace_id, name, flow_type, task_queue,"
-                " draft_definition)"
-                " SELECT :new_id, workspace_id, :name, flow_type, task_queue, draft_definition"
+                " folder_id, draft_definition)"
+                " SELECT :new_id, workspace_id, :name, flow_type, task_queue,"
+                " folder_id, draft_definition"
                 " FROM flows WHERE id = :src AND workspace_id = :ws"
             ),
             {"new_id": new_id, "name": new_name, "src": flow_id, "ws": ctx.workspace_id},

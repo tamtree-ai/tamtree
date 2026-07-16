@@ -396,6 +396,25 @@ async def test_duplicate_writes_audit_row(
     assert row.metadata["source_flow_id"] == flow["id"]
 
 
+async def test_duplicate_preserves_the_source_folder(api: httpx.AsyncClient) -> None:
+    flow = await _create_flow(api, name="filed flow")
+    folder = await api.post("/api/folders", json={"name": "Campaigns"}, headers=CSRF)
+    assert folder.status_code == 201, folder.text
+    folder_id = folder.json()["id"]
+    filed = await api.put(
+        f"/api/flows/{flow['id']}/organization",
+        json={"folder_id": folder_id, "tag_ids": []},
+        headers=CSRF,
+    )
+    assert filed.status_code == 200, filed.text
+    assert filed.json()["folder_id"] == folder_id
+
+    copy = (await api.post(f"/api/flows/{flow['id']}/duplicate", headers=CSRF)).json()
+    # The duplicate lands in the same folder as its source (INSERT … SELECT
+    # carries folder_id), rather than silently unfiled.
+    assert copy["folder_id"] == folder_id
+
+
 # -- publish + activation lifecycle (P3.1) ----------------------------------------
 
 

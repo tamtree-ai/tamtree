@@ -451,7 +451,18 @@
     persisted); ƒx path in the model picker (expression → `model_profile`, clears tier);
     insert-data splices canonical ref at the textarea caret
   - Accept: plan §4 tests; double-toggle byte-identical; e2e conditional-expression run
-- [ ] P10.21 One-click duplicate/clone (G2; plan `../agent-orchestrator/changes/interfacing-feature-gaps/OPUS-EXECUTION-PLAN.md` Batch 1)
+- [x] P10.21 One-click duplicate/clone (G2; plan `../agent-orchestrator/changes/interfacing-feature-gaps/OPUS-EXECUTION-PLAN.md` Batch 1)
+      *(2026-07-16 — shipped on `feat/editor-gaps`. `POST /api/flows/{flow_id}/duplicate` in
+      `studio.py` copies `draft_definition`/`flow_type`/`task_queue`/`folder_id` verbatim via
+      `INSERT … SELECT` into a fresh flow (new id, `"<name> (copy)"` de-duped `(copy 2)…`,
+      `active_version_id` NULL, no `flow_versions`, no trigger registration), writes a
+      `flow.duplicate` audit row; explicit workspace-scoped 404 before the insert. Frontend
+      "Duplicate" row action invalidates the flows query and opens the copy's editor. CP-A review
+      fixed: `folder_id` was dropped from the INSERT…SELECT (copy landed unfiled) and the source
+      read used the full `_FLOW_SELECT` when only the name was needed — both corrected, with a
+      server test asserting the copy inherits the source folder. Gates green: server
+      ruff/format/mypy/lint-imports + `test_studio.py` duplicate suite (7, +1 folder), FE
+      typecheck/eslint/vitest/build.)*
   - Build: `POST /api/flows/{flow_id}/duplicate` in `studio.py` (editor authz via the §11.1
     matrix, workspace-scoped 404) — copies `draft_definition` **verbatim** into a fresh flow
     (new id, name `"<name> (copy)"` de-duped `(copy 2)…`, `active_version_id = NULL`, no
@@ -461,7 +472,22 @@
   - Accept: server tests (independent draft, name de-dup, cross-workspace 404, viewer 403, no
     `flow_versions`/`active_version_id` on the copy, audit row) + 1 FE vitest; live: duplicate a
     seeded flow → new draft opens → edit it → source unchanged → copy has no published version
-- [ ] P10.22 Canvas undo/redo (G1; plan `../agent-orchestrator/changes/interfacing-feature-gaps/OPUS-EXECUTION-PLAN.md` Batch 1)
+- [x] P10.22 Canvas undo/redo (G1; plan `../agent-orchestrator/changes/interfacing-feature-gaps/OPUS-EXECUTION-PLAN.md` Batch 1)
+      *(2026-07-16 — shipped on `feat/editor-gaps`. FE-only bounded (`HISTORY_CAP=100`) history of
+      draft-`FlowDefinition` snapshots in `history.ts`, driven from `FlowCanvas`: one entry per
+      user-visible mutation (add/connect/param/pin/delete via `pendingCommit`, drag coalesced on
+      drag-end), never on selection/viewport; Cmd/Ctrl-Z + Shift/Ctrl-Y gated by `isEditableTarget`
+      so PillInput/CodeMirror keep their own text undo; toolbar buttons with disabled states; stacks
+      reset on canvas re-mount (outside-editor draft replacement); restore flows through the normal
+      draft-save path. CP-A review fixed: (1) text/expression params committed per keystroke — now
+      update the live draft per keystroke and record one history entry on blur (ParamPanel
+      `onInput`/`onCommit` + a FieldRow focusout boundary), mirroring JsonControl; (2) pin/unpin now
+      flag their own undo entry; (3) the cycle-catch clears `pendingCommit` instead of leaking it
+      into a later commit that wiped redo; (4) undo keys bound at the document (not the non-focusable
+      wrapper) so a palette-click-only session gets keyboard undo, still `isEditableTarget`-gated;
+      (5) `applyDraft` reconciles `selectedId` so the inspector never points at a removed node. Gates
+      green: FE typecheck/eslint/vitest (359, +3 commit-boundary)/build; `FlowCanvas`/`history`/e2e
+      `undo-redo.spec.ts` behavior preserved.)*
   - Build: FE-only bounded history stack of draft-`FlowDefinition` snapshots beside the editor
     draft state; one entry per user-visible mutation (drag coalesced on drag-end, param commit on
     blur, never on selection/viewport); Cmd/Ctrl-Z + Shift/Ctrl-Y **only when focus is on the

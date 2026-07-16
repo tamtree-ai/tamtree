@@ -408,6 +408,34 @@ async def test_stream_rejects_run_from_another_visitor(stack: Any) -> None:
     assert resp.status_code == 404
 
 
+async def test_stream_allows_missing_origin_when_claim_matches_allowlist(stack: Any) -> None:
+    """Same-origin EventSource often omits Origin; the signed claim must still
+    satisfy the allowlist (SEC-E4) without comparing to an empty string."""
+    api, engine, ws, _runner, _app = stack
+    flow_id = await _crew_flow(api)
+    widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
+    token = await _session(api, widget_id)
+    auth = {"Origin": ORIGIN, "Authorization": f"Bearer {token}"}
+    conv = await api.post(f"/v1/widgets/{widget_id}/conversation", headers=auth)
+    conversation_id = conv.json()["conversation_id"]
+    message = await api.post(
+        f"/v1/widgets/{widget_id}/message",
+        json={"conversation_id": conversation_id, "content": "ping"},
+        headers=auth,
+    )
+    assert message.status_code == 202, message.text
+    run_id = message.json()["run_id"]
+
+    # No Origin header — the failure mode of same-origin EventSource via the
+    # Vite proxy (and prod same-host embeds).
+    resp = await api.get(
+        f"/v1/widgets/{widget_id}/stream",
+        params={"run_id": run_id, "token": token},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["content-type"].startswith("text/event-stream")
+
+
 # -- per-widget rate limit ----------------------------------------------------
 
 

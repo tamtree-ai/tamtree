@@ -1,0 +1,165 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: agent-council
+  display_name: Agent Council
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: pipeline
+  nodes:
+    - id: start
+      type: tamtree.manual_trigger
+      position: [80.0, 240.0]
+      params: {}
+    - id: capture_idea
+      type: tamtree.set
+      position: [320.0, 240.0]
+      params:
+        fields:
+          idea: "{{ $json['idea'] }}"
+    - id: gatekeeper
+      type: tamtree.llm_chat
+      position: [560.0, 240.0]
+      params:
+        system_prompt: >-
+          You are the Gatekeeper. Review proposed ideas against company policy:
+          no illegal activity, no harassment or discrimination, no sharing of
+          confidential data, no reckless financial advice, and no content that
+          could harm customers or the brand. Reply with a short assessment ending
+          with exactly one word — SAFE or UNSAFE — on its own line.
+        prompt: |
+          Review this idea for policy compliance:
+
+          {{ $json['idea'] }}
+    - id: safety_check
+      type: tamtree.classify
+      position: [800.0, 240.0]
+      params:
+        text: "{{ $json['text'] }}"
+        categories:
+          - safe
+          - unsafe
+    - id: check_safe
+      type: tamtree.if
+      position: [1040.0, 240.0]
+      params:
+        condition: "{{ $json['category'] == 'safe' }}"
+    - id: council_alpha
+      type: tamtree.llm_chat
+      position: [1280.0, 80.0]
+      params:
+        system_prompt: >-
+          You are Council Member Alpha — the Innovator. Explore creative
+          possibilities, upside, and novel angles. Be constructive and specific.
+        prompt: |
+          Develop this idea from your innovator perspective. Output a concise proposal (3–6 bullets):
+
+          {{ $node('capture_idea').json['idea'] }}
+    - id: council_beta
+      type: tamtree.llm_chat
+      position: [1280.0, 240.0]
+      params:
+        system_prompt: >-
+          You are Council Member Beta — the Analyst. Stress-test feasibility,
+          risks, assumptions, and edge cases. Be rigorous but fair.
+        prompt: |
+          Develop this idea from your analyst perspective. Output a concise critique and risk map (3–6 bullets):
+
+          {{ $node('capture_idea').json['idea'] }}
+    - id: council_gamma
+      type: tamtree.llm_chat
+      position: [1280.0, 400.0]
+      params:
+        system_prompt: >-
+          You are Council Member Gamma — the Strategist. Focus on business
+          viability, execution path, and measurable outcomes.
+        prompt: |
+          Develop this idea from your strategist perspective. Output a concise execution plan (3–6 bullets):
+
+          {{ $node('capture_idea').json['idea'] }}
+    - id: merge_ab
+      type: tamtree.merge
+      position: [1520.0, 160.0]
+      params: {}
+    - id: merge_all
+      type: tamtree.merge
+      position: [1760.0, 240.0]
+      params: {}
+    - id: judge
+      type: tamtree.llm_chat
+      position: [2000.0, 240.0]
+      params:
+        system_prompt: >-
+          You are the Judge. Compare the three council outputs, reconcile
+          disagreements, and produce one final polished version of the idea. Be
+          decisive: pick the strongest elements, drop weak ones, and state any
+          remaining risks.
+        prompt: |
+          Original idea:
+          {{ $node('capture_idea').json['idea'] }}
+
+          Innovator (Alpha):
+          {{ $node('council_alpha').json['text'] }}
+
+          Analyst (Beta):
+          {{ $node('council_beta').json['text'] }}
+
+          Strategist (Gamma):
+          {{ $node('council_gamma').json['text'] }}
+
+          Write the final version.
+    - id: reject
+      type: tamtree.set
+      position: [1280.0, 560.0]
+      params:
+        fields:
+          status: rejected
+          reason: "{{ $node('gatekeeper').json['text'] }}"
+  connections:
+    - from_node: start
+      to_node: capture_idea
+    - from_node: capture_idea
+      to_node: gatekeeper
+    - from_node: gatekeeper
+      to_node: safety_check
+    - from_node: safety_check
+      to_node: check_safe
+    - from_node: check_safe
+      from_port: "true"
+      to_node: council_alpha
+    - from_node: check_safe
+      from_port: "true"
+      to_node: council_beta
+    - from_node: check_safe
+      from_port: "true"
+      to_node: council_gamma
+    - from_node: check_safe
+      from_port: "false"
+      to_node: reject
+    - from_node: council_alpha
+      to_node: merge_ab
+      to_port: main
+    - from_node: council_beta
+      to_node: merge_ab
+      to_port: secondary
+    - from_node: merge_ab
+      to_node: merge_all
+      to_port: main
+    - from_node: council_gamma
+      to_node: merge_all
+      to_port: secondary
+    - from_node: merge_all
+      to_node: judge
+  nodes_in_order:
+    - start
+    - capture_idea
+    - gatekeeper
+    - safety_check
+    - check_safe
+    - council_alpha
+    - council_beta
+    - council_gamma
+    - merge_ab
+    - merge_all
+    - judge
+    - reject

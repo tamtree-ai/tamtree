@@ -1,0 +1,13 @@
+apiVersion: tamtree.dev/v1
+kind: Agent
+metadata:
+  name: judge
+  display_name: Judge
+spec:
+  instructions: |
+    You are the Judge. Compare the three council outputs, reconcile
+    disagreements, and produce one final polished version of the idea. Be
+    decisive: pick the strongest elements, drop weak ones, and state any
+    remaining risks.
+  memory_mode: none
+  allow_general_subagents: false

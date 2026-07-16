@@ -117,12 +117,25 @@ def _origin_allowed(origin: str | None, allowed: list[str]) -> bool:
     return origin is not None and origin in allowed
 
 
-def _require_origin(widget: _Widget, request: Request) -> str:
+def _require_origin(
+    widget: _Widget, request: Request, *, allow_missing: bool = False
+) -> str | None:
+    """Return the request `Origin`, or `None` when it is absent and
+    `allow_missing` is set.
+
+    Same-origin `EventSource` (the SSE stream) often omits `Origin`; the
+    stream endpoint passes `allow_missing=True` and `_verify_visitor` then
+    re-checks the token's signed origin claim against the allowlist instead.
+    Session mint and credentialed POSTs keep the default (Origin required).
+    """
     origin = request.headers.get("origin")
+    if origin is None:
+        if allow_missing:
+            return None
+        raise ApiError(403, "forbidden", "this origin is not allowed to embed this widget")
     if not _origin_allowed(origin, widget.allowed_origins):
         raise ApiError(403, "forbidden", "this origin is not allowed to embed this widget")
-    assert origin is not None or "*" in widget.allowed_origins
-    return origin or ""
+    return origin
 
 
 def _secret(request: Request) -> str:
@@ -143,14 +156,24 @@ def _secret(request: Request) -> str:
     return str(cached)
 
 
-def _verify_visitor(request: Request, widget: _Widget, token: str, origin: str) -> VisitorClaims:
+def _verify_visitor(
+    request: Request, widget: _Widget, token: str, origin: str | None
+) -> VisitorClaims:
     """Verify a `vt_` token (SEC-E4): signature/expiry, that it was minted for
     *this* widget, and that the presented `Origin` matches the token's claim
-    (re-validated on every connect, not only at mint)."""
+    (re-validated on every connect, not only at mint).
+
+    When `origin` is `None` (same-origin EventSource may omit the header),
+    fall back to the signed claim and re-check that claim against the
+    allowlist — still SEC-E4, just without a live header to compare.
+    """
     claims = verify_visitor_token(_secret(request), token)
     if claims is None or claims.widget_id != widget.id:
         raise ApiError(401, "unauthorized", "invalid or expired widget session token")
-    if origin != claims.origin:
+    if origin is None:
+        if not _origin_allowed(claims.origin or None, widget.allowed_origins):
+            raise ApiError(403, "forbidden", "this origin is not allowed to embed this widget")
+    elif origin != claims.origin:
         raise ApiError(403, "forbidden", "origin does not match this widget session")
     return claims
 
@@ -250,6 +273,7 @@ async def create_widget_session(widget_id: str, body: SessionIn, request: Reques
     if not widget.is_active:
         raise ApiError(404, "not_found", "no such widget")
     origin = _require_origin(widget, request)
+    assert origin is not None  # session mint requires Origin
     visitor_id = body.visitor_id or str(uuid.uuid4())
     token = mint_visitor_token(
         _secret(request),
@@ -469,7 +493,7 @@ async def post_widget_message(
             widget_id=widget.id,
             visitor_id=claims.visitor_id,
             workspace_id=widget.workspace_id,
-            origin=origin,
+            origin=origin or claims.origin,
         )
     return WidgetMessageOut(run_id=run_id, token=refreshed)
 
@@ -477,14 +501,18 @@ async def post_widget_message(
 @widget_runtime_router.get("/{widget_id}/stream", response_class=StreamingResponse)
 async def stream_widget_run(widget_id: str, request: Request) -> Response:
     """§6.10 run lifecycle SSE for the widget. The token arrives via `?token=`
-    (`EventSource` cannot set headers); the browser still sends `Origin`, which
-    is re-validated against the token claim. `?run_id=` selects the run;
-    `Last-Event-ID`/`?after=` replays; `?tokens=false` drops live deltas."""
+    (`EventSource` cannot set headers). When the browser sends `Origin` it is
+    re-validated against the token claim; same-origin EventSource often omits
+    it, in which case the signed claim is checked against the allowlist
+    instead (SEC-E4). `?run_id=` selects the run; `Last-Event-ID`/`?after=`
+    replays; `?tokens=false` drops live deltas."""
     deps = _base_deps(request)
     widget = await _load_widget(deps, widget_id)
     if not widget.is_active:
         raise ApiError(404, "not_found", "no such widget")
-    origin = _require_origin(widget, request)
+    # allow_missing: same-origin EventSource (dev Vite proxy / prod same-host)
+    # often omits Origin — see `_require_origin` / `_verify_visitor`.
+    origin = _require_origin(widget, request, allow_missing=True)
     token = request.query_params.get("token", "")
     claims = _verify_visitor(request, widget, token, origin)
     run_id = request.query_params.get("run_id")

@@ -1,0 +1,19 @@
+apiVersion: tamtree.dev/v1
+kind: Policy
+metadata:
+  name: company-policy
+  display_name: Company policy
+spec:
+  enforcement: mandatory
+  content_md: |
+    # Company policy (draft)
+
+    All proposed ideas must comply with the following rules:
+
+    1. **Legal & ethical** — No illegal activity, fraud, or harassment.
+    2. **Privacy** — No sharing of customer PII or confidential business data.
+    3. **Safety** — No content that could harm customers, employees, or the brand.
+    4. **Financial prudence** — No reckless financial advice or guaranteed-return claims.
+    5. **Fairness** — No discrimination; inclusive language and outcomes.
+
+    The Gatekeeper agent enforces this policy before ideas reach the council.

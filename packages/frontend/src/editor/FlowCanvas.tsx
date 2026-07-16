@@ -23,7 +23,16 @@ import {
   type IsValidConnection,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 
 import {
   edgeId,
@@ -32,6 +41,7 @@ import {
   newNodeInstance,
   type CanvasNode,
 } from './convert';
+import { canRedo, canUndo, historyReducer, initHistory } from './history';
 import { NodePalette, PALETTE_DRAG_TYPE } from './NodePalette';
 import { CrewChatPanel } from './CrewChatPanel';
 import { OutputDrawer } from './OutputDrawer';
@@ -50,6 +60,17 @@ const DROP_OFFSET = { x: 95, y: 24 };
 function handleName(handle: string | null | undefined, prefix: 'in-' | 'out-'): string {
   if (!handle) return 'main';
   return handle.startsWith(prefix) ? handle.slice(prefix.length) : handle;
+}
+
+/** True when a keystroke landed inside something that owns its own text undo —
+ * a form field, a contentEditable (PillInput), or a CodeMirror surface (the ƒx
+ * expression editors). Canvas undo/redo must never intercept those keys. */
+export function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (target.isContentEditable) return true;
+  return target.closest('[contenteditable="true"], .cm-editor') !== null;
 }
 
 export interface EditorSidePanelProps {
@@ -152,17 +173,81 @@ function FlowCanvasInner({
   const clickDrops = useRef(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
+  /* P10.22 undo/redo: a bounded, FE-only stack of draft snapshots, initialized
+     from the mount definition (so it resets whenever the canvas is re-mounted
+     for a fresh flow load — the only outside-the-editor draft replacement in
+     this architecture, since the canvas otherwise owns the live graph). */
+  const [history, dispatchHistory] = useReducer(historyReducer, definition, initHistory);
+  /* The most recently emitted draft (final drag position included) — drag-end
+     commits this directly rather than waiting on a further render. */
+  const latestDraft = useRef<FlowDefinition>(definition);
+  /* Set by a discrete structural edit (add/connect/param/delete) so the next
+     emitted draft is pushed as one history entry; never set during a drag or
+     on selection/viewport changes. */
+  const pendingCommit = useRef(false);
+
   /* Report the serializable draft upward after every graph edit. Mid-edit
      graphs can be cyclic through main ports — skip those reports (the last
-     acyclic draft stands until the cycle is broken). */
+     acyclic draft stands until the cycle is broken). A discrete edit flagged
+     `pendingCommit` is coalesced into exactly one undo entry here, after the
+     new graph state has rendered. */
   useEffect(() => {
     if (!onDefinitionChange) return;
+    let draft: FlowDefinition;
     try {
-      onDefinitionChange(graphToFlow(nodes, edges, definition, pinnedData));
+      draft = graphToFlow(nodes, edges, definition, pinnedData);
     } catch {
       /* cycle in progress */
+      return;
+    }
+    onDefinitionChange(draft);
+    latestDraft.current = draft;
+    if (pendingCommit.current) {
+      pendingCommit.current = false;
+      dispatchHistory({ type: 'commit', definition: draft });
     }
   }, [nodes, edges, definition, pinnedData, onDefinitionChange]);
+
+  /* Restore a snapshot onto the canvas. Runs through the same state as a live
+     edit (which re-emits it via onDefinitionChange → the normal save path), and
+     never sets `pendingCommit`, so applying an undo never pushes a new entry. */
+  const applyDraft = useCallback(
+    (snapshot: FlowDefinition) => {
+      const graph = flowToGraph(snapshot, manifests);
+      setNodes(graph.nodes);
+      setEdges(graph.edges);
+      setPinnedData(snapshot.pinned_data ?? {});
+    },
+    [manifests, setNodes, setEdges, setPinnedData],
+  );
+
+  const undo = useCallback(() => {
+    if (!canUndo(history)) return;
+    applyDraft(history.past[history.past.length - 1]!);
+    dispatchHistory({ type: 'undo' });
+  }, [history, applyDraft]);
+
+  const redo = useCallback(() => {
+    if (!canRedo(history)) return;
+    applyDraft(history.future[0]!);
+    dispatchHistory({ type: 'redo' });
+  }, [history, applyDraft]);
+
+  const onCanvasKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (!(event.metaKey || event.ctrlKey)) return;
+      if (isEditableTarget(event.target)) return; // PillInput / CodeMirror own their undo
+      const key = event.key.toLowerCase();
+      if (key === 'z' && !event.shiftKey) {
+        event.preventDefault();
+        undo();
+      } else if ((key === 'z' && event.shiftKey) || key === 'y') {
+        event.preventDefault();
+        redo();
+      }
+    },
+    [undo, redo],
+  );
 
   /* Pin state → node badges. */
   useEffect(() => {
@@ -226,6 +311,7 @@ function FlowCanvasInner({
         to_port: handleName(connection.targetHandle, 'in-'),
       });
       setEdges((current) => addEdge({ ...connection, id }, current));
+      pendingCommit.current = true;
     },
     [setEdges],
   );
@@ -245,6 +331,7 @@ function FlowCanvasInner({
           },
         ];
       });
+      pendingCommit.current = true;
     },
     [setNodes],
   );
@@ -331,6 +418,7 @@ function FlowCanvasInner({
             : node,
         ),
       );
+      pendingCommit.current = true;
     },
     [selectedId, setNodes],
   );
@@ -356,9 +444,23 @@ function FlowCanvasInner({
             : node,
         ),
       );
+      pendingCommit.current = true;
     },
     [selectedId, setNodes],
   );
+
+  /* Drag-end coalesces the whole move into one entry: the final position is
+     already in `latestDraft` (updated by the last drag render), so commit it
+     directly rather than flagging a further render. */
+  const onNodeDragStop = useCallback(() => {
+    dispatchHistory({ type: 'commit', definition: latestDraft.current });
+  }, []);
+
+  /* Delete key / programmatic removal: React batches the node + its edges into
+     one render, so a single flagged commit captures the whole deletion. */
+  const onDeleteCommit = useCallback(() => {
+    pendingCommit.current = true;
+  }, []);
 
   return (
     <div
@@ -369,7 +471,29 @@ function FlowCanvasInner({
       }
     >
       <NodePalette manifests={manifests} onAdd={onPaletteAdd} />
-      <div ref={wrapper} className="relative min-w-0">
+      <div ref={wrapper} className="relative min-w-0" onKeyDown={onCanvasKeyDown}>
+        <div className="absolute left-3 top-3 z-10 flex items-center gap-1 rounded-md border border-hairline bg-surface/95 p-1 shadow-card backdrop-blur">
+          <button
+            type="button"
+            aria-label="Undo"
+            title="Undo (⌘Z)"
+            disabled={!canUndo(history)}
+            onClick={undo}
+            className="rounded px-2 py-1 text-[13px] font-medium text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+          >
+            ↶
+          </button>
+          <button
+            type="button"
+            aria-label="Redo"
+            title="Redo (⇧⌘Z)"
+            disabled={!canRedo(history)}
+            onClick={redo}
+            className="rounded px-2 py-1 text-[13px] font-medium text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+          >
+            ↷
+          </button>
+        </div>
         <ReactFlow
           nodes={nodes}
           edges={edges}
@@ -377,6 +501,9 @@ function FlowCanvasInner({
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}
+          onNodeDragStop={onNodeDragStop}
+          onNodesDelete={onDeleteCommit}
+          onEdgesDelete={onDeleteCommit}
           onSelectionChange={onSelectionChange}
           isValidConnection={isValidConnection}
           onDragOver={onDragOver}

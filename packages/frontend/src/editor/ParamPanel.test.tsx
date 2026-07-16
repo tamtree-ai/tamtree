@@ -287,6 +287,84 @@ describe('json param commit', () => {
   });
 });
 
+describe('history commit boundary (P10.22)', () => {
+  function panelWithHistory(params: ParamField[], values: Record<string, unknown> = {}) {
+    const manifest: NodeManifest = {
+      name: 'tamtree.demo',
+      display_name: 'Demo Step',
+      description: '',
+      category: 'Core',
+      kind: 'action',
+      inputs: [],
+      outputs: [],
+      params,
+    };
+    const instance: NodeInstance = {
+      id: 'demo_1',
+      type: 'tamtree.demo',
+      type_version: 1,
+      params: values,
+      position: [0, 0],
+      settings: DEFAULT_NODE_SETTINGS,
+      credentials: {},
+    };
+    const onChange = vi.fn();
+    const onInput = vi.fn();
+    const onCommit = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ParamPanel
+            instance={instance}
+            manifest={manifest}
+            upstreamNames={[]}
+            onChange={onChange}
+            onInput={onInput}
+            onCommit={onCommit}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    return { onChange, onInput, onCommit };
+  }
+
+  it('text/code fields update live via onInput per keystroke, then commit once on blur', () => {
+    const { onChange, onInput, onCommit } = panelWithHistory([FIELDS.code]);
+    const textarea = screen.getByRole('textbox');
+
+    fireEvent.change(textarea, { target: { value: 'a' } });
+    fireEvent.change(textarea, { target: { value: 'ab' } });
+    // Every keystroke is a live draft update — never a per-keystroke commit.
+    expect(onInput).toHaveBeenCalledTimes(2);
+    expect(onInput).toHaveBeenLastCalledWith('code', 'ab');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onCommit).not.toHaveBeenCalled();
+
+    // Blur records exactly one history entry for the whole edit.
+    fireEvent.blur(textarea);
+    expect(onCommit).toHaveBeenCalledTimes(1);
+  });
+
+  it('number fields also defer their history commit to blur', () => {
+    const { onChange, onInput, onCommit } = panelWithHistory([FIELDS.number]);
+    const input = screen.getByRole('spinbutton');
+    fireEvent.change(input, { target: { value: '5' } });
+    expect(onInput).toHaveBeenCalledWith('count', 5);
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.blur(input);
+    expect(onCommit).toHaveBeenCalledTimes(1);
+  });
+
+  it('discrete fields (boolean) commit on change, not through onInput', () => {
+    const { onChange, onInput } = panelWithHistory([FIELDS.boolean]);
+    fireEvent.click(screen.getByRole('switch', { name: 'Enabled' }));
+    // A switch toggle is its own entry: routed through the committing onChange.
+    expect(onChange).toHaveBeenCalledWith('on', false);
+    expect(onInput).not.toHaveBeenCalled();
+  });
+});
+
 describe('manifest credential slots', () => {
   const slack: Credential = {
     id: '01980000-0000-7000-8000-00000000c001',

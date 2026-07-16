@@ -31,7 +31,6 @@ import {
   useRef,
   useState,
   type DragEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 
 import {
@@ -86,6 +85,11 @@ export interface EditorSidePanelProps {
   runId?: string;
   pinnedData: PinnedData;
   onParamChange: (name: string, value: unknown) => void;
+  /** Live (per-keystroke) update for text/expression params — no history entry.
+   *  Defaults to `onParamChange` when omitted (tests / non-canvas callers). */
+  onParamInput?: (name: string, value: unknown) => void;
+  /** Blur-time history commit for text/expression params (one entry per edit). */
+  onParamCommit?: () => void;
   onCredentialChange: (type: string, credentialId: string) => void;
   onRunFrom?: (nodeId: string) => void;
   runPending?: boolean;
@@ -109,6 +113,8 @@ export function EditorSidePanel({
   runId,
   pinnedData,
   onParamChange,
+  onParamInput,
+  onParamCommit,
   onCredentialChange,
   onRunFrom,
   runPending,
@@ -129,6 +135,8 @@ export function EditorSidePanel({
           runId={runId}
           pinnedData={pinnedData}
           onChange={onParamChange}
+          onInput={onParamInput}
+          onCommit={onParamCommit}
           onCredentialChange={onCredentialChange}
           onRunFrom={
             onRunFrom && selectedId && !showCrewChat ? () => onRunFrom(selectedId) : undefined
@@ -197,7 +205,11 @@ function FlowCanvasInner({
     try {
       draft = graphToFlow(nodes, edges, definition, pinnedData);
     } catch {
-      /* cycle in progress */
+      /* Cycle in progress: this transient graph is never emitted. Abandon any
+         pending commit rather than carrying the stale flag forward — the edit
+         that breaks the cycle will flag its own. Leaving it set would fire a
+         spurious commit (wiping redo) on the next unrelated successful pass. */
+      pendingCommit.current = false;
       return;
     }
     onDefinitionChange(draft);
@@ -217,6 +229,12 @@ function FlowCanvasInner({
       setNodes(graph.nodes);
       setEdges(graph.edges);
       setPinnedData(snapshot.pinned_data ?? {});
+      /* Reconcile the inspector: if the restored graph no longer contains the
+         selected node (undo of an add, redo of a delete), drop the selection so
+         the panel never points at a node that isn't on the canvas. */
+      setSelectedId((current) =>
+        current && graph.nodes.some((node) => node.id === current) ? current : null,
+      );
     },
     [manifests, setNodes, setEdges, setPinnedData],
   );
@@ -233,10 +251,15 @@ function FlowCanvasInner({
     dispatchHistory({ type: 'redo' });
   }, [history, applyDraft]);
 
-  const onCanvasKeyDown = useCallback(
-    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+  /* Undo/redo keys are bound at the document while the canvas is mounted, not on
+     the wrapper div: a wrapper listener only fires once focus already sits on a
+     focusable descendant, so a palette-click-only session (focus stays on the
+     palette button, a sibling subtree) never reached it. `isEditableTarget`
+     still excludes text-input contexts (PillInput / CodeMirror own their undo). */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey)) return;
-      if (isEditableTarget(event.target)) return; // PillInput / CodeMirror own their undo
+      if (isEditableTarget(event.target)) return;
       const key = event.key.toLowerCase();
       if (key === 'z' && !event.shiftKey) {
         event.preventDefault();
@@ -245,9 +268,10 @@ function FlowCanvasInner({
         event.preventDefault();
         redo();
       }
-    },
-    [undo, redo],
-  );
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [undo, redo]);
 
   /* Pin state → node badges. */
   useEffect(() => {
@@ -262,12 +286,14 @@ function FlowCanvasInner({
 
   const pinNode = useCallback((nodeId: string, items: PinnedItem[]) => {
     setPinnedData((current) => ({ ...current, [nodeId]: items }));
+    pendingCommit.current = true; // pin is its own discrete undo entry
   }, []);
 
   const unpinNode = useCallback((nodeId: string) => {
     setPinnedData((current) =>
       Object.fromEntries(Object.entries(current).filter(([id]) => id !== nodeId)),
     );
+    pendingCommit.current = true; // unpin is its own discrete undo entry
   }, []);
 
   /* Live run progress → node status rings. */
@@ -399,7 +425,11 @@ function FlowCanvasInner({
   }, [selected, edges, nodes]);
   const upstreamNames = useMemo(() => upstreamSteps.map((step) => step.name), [upstreamSteps]);
 
-  const onParamChange = useCallback(
+  /* Live draft update for a param — mutates the selected node's params and
+     re-emits (autosave stays keystroke-responsive). Whether this becomes its
+     own history entry is the caller's choice: discrete controls commit here,
+     text/expression controls defer to blur (see below). */
+  const setParam = useCallback(
     (name: string, value: unknown) => {
       if (!selectedId) return;
       setNodes((current) =>
@@ -418,10 +448,28 @@ function FlowCanvasInner({
             : node,
         ),
       );
-      pendingCommit.current = true;
     },
     [selectedId, setNodes],
   );
+
+  /* Discrete controls (select / switch / checkbox) fire once per user action:
+     the change is its own undo entry, committed after the resulting render. */
+  const onParamChange = useCallback(
+    (name: string, value: unknown) => {
+      setParam(name, value);
+      if (selectedId) pendingCommit.current = true;
+    },
+    [setParam, selectedId],
+  );
+
+  /* Text/expression controls fire per keystroke: update the live draft only —
+     no per-keystroke history entry (that would evict genuine structural history
+     under HISTORY_CAP). `onParamCommit` (blur) records exactly one entry for the
+     whole edit, mirroring how JsonControl already batches to its blur boundary. */
+  const onParamInput = setParam;
+  const onParamCommit = useCallback(() => {
+    dispatchHistory({ type: 'commit', definition: latestDraft.current });
+  }, []);
 
   /* Manifest credential slots bind like params, but into the §17.10
    * `NodeInstance.credentials` map (slot type -> stored credential id). */
@@ -471,7 +519,7 @@ function FlowCanvasInner({
       }
     >
       <NodePalette manifests={manifests} onAdd={onPaletteAdd} />
-      <div ref={wrapper} className="relative min-w-0" onKeyDown={onCanvasKeyDown}>
+      <div ref={wrapper} className="relative min-w-0">
         <div className="absolute left-3 top-3 z-10 flex items-center gap-1 rounded-md border border-hairline bg-surface/95 p-1 shadow-card backdrop-blur">
           <button
             type="button"
@@ -544,6 +592,8 @@ function FlowCanvasInner({
         runId={run?.runId}
         pinnedData={pinnedData}
         onParamChange={onParamChange}
+        onParamInput={onParamInput}
+        onParamCommit={onParamCommit}
         onCredentialChange={onCredentialChange}
         onRunFrom={onRunFrom}
         runPending={runPending}

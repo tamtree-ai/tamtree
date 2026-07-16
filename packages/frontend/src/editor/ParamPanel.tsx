@@ -53,6 +53,9 @@ interface FieldControlProps {
   value: unknown;
   upstreamNames: string[];
   onChange: (value: unknown) => void;
+  /** Blur-time history commit (P10.22): text/expression fields update the draft
+   *  live via `onChange` per keystroke but record one undo entry on blur. */
+  onCommit?: () => void;
   /** P10.19 data pills (string params only). Optional so the Radix-select /
    *  JSON controls, which never see them, keep their narrower prop types. */
   nodeNames?: Record<string, string>;
@@ -60,6 +63,21 @@ interface FieldControlProps {
   runId?: string;
   pinnedData?: PinnedData;
 }
+
+/** Param types whose control fires once per user action (select / switch /
+ *  checkbox, or a textarea that already batches to blur): the change is its own
+ *  undo entry. Every other type (string / code / number / unknown) edits text
+ *  per keystroke, so it updates the draft live and commits one entry on blur. */
+const COMMITS_ON_CHANGE = new Set<ParamField['type']>([
+  'boolean',
+  'options',
+  'multi_options',
+  'json',
+  'collection',
+  'credential',
+  'agent_reference',
+  'notice',
+]);
 
 /** JSON params hold real objects in `NodeInstance.params` (§17.10) — parse
  *  as soon as the text is valid JSON; otherwise keep the raw string (it may
@@ -477,7 +495,7 @@ function FieldRow(props: FieldControlProps) {
 
   if (isBoolean) {
     return (
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex items-start justify-between gap-3" onBlur={props.onCommit}>
         <div>
           <Label>{field.label}</Label>
           {field.description && (
@@ -496,7 +514,9 @@ function FieldRow(props: FieldControlProps) {
     </Label>
   );
   return (
-    <div className="flex flex-col gap-1.5">
+    // onBlur (focusout) bubbles from the inner control: text/expression fields
+    // record their single history entry here, on the P10.22 commit boundary.
+    <div className="flex flex-col gap-1.5" onBlur={props.onCommit}>
       {isString ? (
         <div className="flex items-center justify-between gap-2">
           {label}
@@ -526,6 +546,11 @@ export interface ParamPanelProps {
   /** Draft pinned outputs (P3.4) — the preferred pill data source. */
   pinnedData?: PinnedData;
   onChange: (name: string, value: unknown) => void;
+  /** P10.22: live (per-keystroke) update for text/expression params — no undo
+   *  entry. Defaults to `onChange` when omitted (non-canvas callers / tests). */
+  onInput?: (name: string, value: unknown) => void;
+  /** P10.22: blur-time history commit for text/expression params. */
+  onCommit?: () => void;
   /** Binds a manifest credential slot into `NodeInstance.credentials[type]`. */
   onCredentialChange?: (type: string, credentialId: string) => void;
   /** Partial execution (P3.4): run the flow from this step only. */
@@ -541,6 +566,8 @@ export function ParamPanel({
   runId,
   pinnedData,
   onChange,
+  onInput,
+  onCommit,
   onCredentialChange,
   onRunFrom,
   runFromDisabled,
@@ -633,7 +660,13 @@ export function ParamPanel({
                 upstreamSteps={upstreamSteps}
                 runId={runId}
                 pinnedData={pinnedData}
-                onChange={(value) => onChange(field.name, value)}
+                onChange={(value) =>
+                  (COMMITS_ON_CHANGE.has(field.type) ? onChange : (onInput ?? onChange))(
+                    field.name,
+                    value,
+                  )
+                }
+                onCommit={onCommit}
               />
             ),
           )

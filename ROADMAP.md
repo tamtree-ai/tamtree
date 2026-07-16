@@ -370,7 +370,7 @@
   - Accept: a transient 429 burst surfaces as provider errors (cascade food), never a
     Router-availability error
 
-### Editor UX — v0.1 release-shaping (P10.18–P10.20)
+### Editor UX — v0.1 release-shaping (P10.18–P10.22)
 
 > Model & data UX for the flow editor (plan: `../multiagent/changes/model-data-ux/`,
 > interactive mockup linked there). Re-sequenced 2026-07-14 to land **before** the tag at the
@@ -451,13 +451,33 @@
     persisted); ƒx path in the model picker (expression → `model_profile`, clears tier);
     insert-data splices canonical ref at the textarea caret
   - Accept: plan §4 tests; double-toggle byte-identical; e2e conditional-expression run
+- [ ] P10.21 One-click duplicate/clone (G2; plan `../agent-orchestrator/changes/interfacing-feature-gaps/OPUS-EXECUTION-PLAN.md` Batch 1)
+  - Build: `POST /api/flows/{flow_id}/duplicate` in `studio.py` (editor authz via the §11.1
+    matrix, workspace-scoped 404) — copies `draft_definition` **verbatim** into a fresh flow
+    (new id, name `"<name> (copy)"` de-duped `(copy 2)…`, `active_version_id = NULL`, no
+    `flow_versions` rows, no trigger registration — the create path never registers triggers),
+    writes a `flow.duplicate` audit row; frontend "Duplicate" row action → invalidate + open the
+    copy's editor
+  - Accept: server tests (independent draft, name de-dup, cross-workspace 404, viewer 403, no
+    `flow_versions`/`active_version_id` on the copy, audit row) + 1 FE vitest; live: duplicate a
+    seeded flow → new draft opens → edit it → source unchanged → copy has no published version
+- [ ] P10.22 Canvas undo/redo (G1; plan `../agent-orchestrator/changes/interfacing-feature-gaps/OPUS-EXECUTION-PLAN.md` Batch 1)
+  - Build: FE-only bounded history stack of draft-`FlowDefinition` snapshots beside the editor
+    draft state; one entry per user-visible mutation (drag coalesced on drag-end, param commit on
+    blur, never on selection/viewport); Cmd/Ctrl-Z + Shift/Ctrl-Y **only when focus is on the
+    canvas** (never inside text input / contentEditable / CodeMirror — PillInput owns its own
+    undo); toolbar buttons with disabled states; stacks cleared when the draft is replaced from
+    outside the editor; restore goes through the normal draft-save path (no new persistence)
+  - Accept: reducer unit tests (push/undo/redo/cap/coalesce/invalidate) + component test (Cmd-Z
+    after node-delete restores it; Cmd-Z inside a text field does NOT fire canvas undo) + e2e
+    (add → move → delete → undo ×3 → redo ×2 → Test run still succeeds)
 
 > **▶ Execute P8 here (widget — ships in v0.1, built late).** After the deployment platform
 > (P10.1–P10.6) and the crew remediation above (P10.12/CW1 is P8.2's public-stream prerequisite),
 > run **P8.1–P8.9** (see the P8 phase above), then tag. The P10 exit requires the P8 exit.
 
-- [ ] P10.7 Release automation: image/chart publish to registry, changelog, `v0.1.0` tag *(**gated on:** release blockers P10.10 (LL1) + P10.11 (CW6) + P10.12 (CW1) green; **P8.1–P8.9 exit** green; **editor-UX set P10.18–P10.20 green (added 2026-07-14, gates the tag at the user's direction)**; the P10.13–P10.17 crew-quality set targets v0.1 but may slip to v0.1.x at the user's call)* — **AUTOMATION BUILT 2026-07-14, NOT YET CUT (awaiting explicit go-ahead to tag).** `.github/workflows/release.yml` triggers on a `v*.*.*` tag: version-gate → build+push image to `ghcr.io/<owner>/<repo>:X.Y.Z`+`:latest` → `helm package`+`helm push` the chart to `oci://ghcr.io/.../charts` → GitHub Release from the `CHANGELOG.md` section (chart `.tgz` attached). `workflow_dispatch` is a **build-only dry run** (pushes nothing). New `scripts/check_release_version.py` asserts pyproject / Chart `version`+`appVersion` / `CHANGELOG.md` / the tag all agree (passes now at 0.1.0). New `CHANGELOG.md` (Keep a Changelog, v0.1.0 entry incl. the member-spend known limitation) + `RELEASING.md` (cut steps + credential story). **Credentials: GHCR needs only the built-in `GITHUB_TOKEN` (`packages: write`) — no external registry secret.** Verified locally: version-check passes (5/5 sources), workflow is valid YAML, changelog-extraction awk yields the right section, script is ruff/format/mypy-clean; `helm package` runs in CI only (no local helm — chart is CI-validated by helm-smoke). **Remaining to actually cut (RELEASING.md): bump pyproject `0.1.0.dev0`→`0.1.0`, date the changelog section, `git tag v0.1.0 && git push origin v0.1.0`.**
-- [ ] P10.9 P10 exit verified *(plus: release blockers P10.10–P10.12 green; **P8 exit** green; **editor-UX P10.18–P10.20 green**; any crew-quality items kept in v0.1 green)*
+- [ ] P10.7 Release automation: image/chart publish to registry, changelog, `v0.1.0` tag *(**gated on:** release blockers P10.10 (LL1) + P10.11 (CW6) + P10.12 (CW1) green; **P8.1–P8.9 exit** green; **editor-UX set P10.18–P10.20 green (added 2026-07-14, gates the tag at the user's direction)**; **editor-gap set P10.21 (duplicate) + P10.22 (undo/redo) green (added 2026-07-16, pre-tag blockers per the G1–G3 gap-closure plan)**; the P10.13–P10.17 crew-quality set targets v0.1 but may slip to v0.1.x at the user's call)* — **AUTOMATION BUILT 2026-07-14, NOT YET CUT (awaiting explicit go-ahead to tag).** `.github/workflows/release.yml` triggers on a `v*.*.*` tag: version-gate → build+push image to `ghcr.io/<owner>/<repo>:X.Y.Z`+`:latest` → `helm package`+`helm push` the chart to `oci://ghcr.io/.../charts` → GitHub Release from the `CHANGELOG.md` section (chart `.tgz` attached). `workflow_dispatch` is a **build-only dry run** (pushes nothing). New `scripts/check_release_version.py` asserts pyproject / Chart `version`+`appVersion` / `CHANGELOG.md` / the tag all agree (passes now at 0.1.0). New `CHANGELOG.md` (Keep a Changelog, v0.1.0 entry incl. the member-spend known limitation) + `RELEASING.md` (cut steps + credential story). **Credentials: GHCR needs only the built-in `GITHUB_TOKEN` (`packages: write`) — no external registry secret.** Verified locally: version-check passes (5/5 sources), workflow is valid YAML, changelog-extraction awk yields the right section, script is ruff/format/mypy-clean; `helm package` runs in CI only (no local helm — chart is CI-validated by helm-smoke). **Remaining to actually cut (RELEASING.md): bump pyproject `0.1.0.dev0`→`0.1.0`, date the changelog section, `git tag v0.1.0 && git push origin v0.1.0`.**
+- [ ] P10.9 P10 exit verified *(plus: release blockers P10.10–P10.12 green; **P8 exit** green; **editor-UX P10.18–P10.20 green**; **editor-gaps P10.21–P10.22 green**; any crew-quality items kept in v0.1 green)*
 
 ---
 

@@ -489,6 +489,64 @@ async def delete_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Respons
     return Response(status_code=204)
 
 
+def _duplicate_name(original: str, taken: set[str]) -> str:
+    """`"<name> (copy)"`, then `"<name> (copy 2)"`, `"(copy 3)"`… until free.
+    Names aren't unique-constrained, but a predictable free name keeps the
+    flows list readable after repeated duplication."""
+    candidate = f"{original} (copy)"
+    if candidate not in taken:
+        return candidate
+    n = 2
+    while f"{original} (copy {n})" in taken:
+        n += 1
+    return f"{original} (copy {n})"
+
+
+@studio_flows_router.post("/flows/{flow_id}/duplicate", status_code=201)
+async def duplicate_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> StudioFlowOut:
+    """Clone a flow's **draft** into a brand-new draft flow (G2). The copy is
+    independent: a fresh id, `"<name> (copy)"`, the source's `draft_definition`
+    verbatim (invariant: the stored format is copied, never transformed), and
+    nothing else — `active_version_id` stays NULL, no `flow_versions` rows are
+    copied, and no triggers are registered (only publish/activate register
+    triggers, §6.2). Editor authz + workspace-scoped 404 come from the §11.1
+    matrix, same as flow update."""
+    new_id = str(uuid7())
+    async with _tx(deps, ctx.workspace_id) as conn:
+        source = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        taken = {
+            row.name
+            for row in await conn.execute(
+                text("SELECT name FROM flows WHERE workspace_id = :ws"),
+                {"ws": ctx.workspace_id},
+            )
+        }
+        new_name = _duplicate_name(source.name, taken)
+        # INSERT … SELECT copies draft_definition/flow_type/task_queue straight
+        # from the source row: the draft is duplicated byte-for-byte and never
+        # revalidated or reshaped. active_version_id / is_active keep their
+        # column defaults (NULL / false) — the copy is a pristine draft.
+        await conn.execute(
+            text(
+                "INSERT INTO flows (id, workspace_id, name, flow_type, task_queue,"
+                " draft_definition)"
+                " SELECT :new_id, workspace_id, :name, flow_type, task_queue, draft_definition"
+                " FROM flows WHERE id = :src AND workspace_id = :ws"
+            ),
+            {"new_id": new_id, "name": new_name, "src": flow_id, "ws": ctx.workspace_id},
+        )
+        await record_audit(
+            conn,
+            ctx,
+            action="flow.duplicate",
+            target_type="flow",
+            target_id=new_id,
+            metadata={"source_flow_id": flow_id},
+        )
+        row = await _fetch_flow(conn, ctx.workspace_id, new_id)
+    return _flow_out(row)
+
+
 # -- publish + activation lifecycle (P3.1, WS1) --------------------------------
 
 

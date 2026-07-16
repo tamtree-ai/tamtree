@@ -255,6 +255,70 @@ describe('FlowsPage create dialog', () => {
   });
 });
 
+describe('FlowsPage duplicate', () => {
+  it('posts to the duplicate endpoint and refetches the flows list', async () => {
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    const flowRow = {
+      id: 'flow-1',
+      name: 'Support triage',
+      flow_type: 'pipeline',
+      definition: { flow_type: 'pipeline', nodes: [], connections: [] },
+      published_version: 1,
+      is_active: true,
+      publish_status: 'idle',
+      folder_id: null,
+      tags: [],
+      created_at: '2026-07-01T10:00:00',
+      updated_at: '2026-07-01T10:00:00',
+    };
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).split('?')[0];
+      if (path.endsWith('/api/flows/flow-1/duplicate') && init?.method === 'POST')
+        return Promise.resolve(
+          json({ ...flowRow, id: 'flow-2', name: 'Support triage (copy)' }, 201),
+        );
+      if (path.endsWith('/api/flows')) return Promise.resolve(json({ items: [flowRow] }));
+      return Promise.resolve(json({ items: [] }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { FlowsPage } = await import('./FlowsPage');
+
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/flows']}>
+          <FlowsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Duplicate' }));
+
+    await waitFor(() => {
+      const post = fetchMock.mock.calls.find(
+        ([url, init]) =>
+          String(url).endsWith('/api/flows/flow-1/duplicate') &&
+          (init as RequestInit | undefined)?.method === 'POST',
+      );
+      expect(post).toBeTruthy();
+    });
+    // the success handler invalidates ['flows'] → the list is refetched
+    await waitFor(() => {
+      const listReads = fetchMock.mock.calls.filter(
+        ([url, init]) =>
+          String(url).split('?')[0].endsWith('/api/flows') &&
+          (init as RequestInit | undefined)?.method !== 'POST',
+      );
+      expect(listReads.length).toBeGreaterThan(1);
+    });
+  });
+});
+
 function stubExportApi(exportResponse: () => Response) {
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), {

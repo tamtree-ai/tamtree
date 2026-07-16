@@ -133,6 +133,11 @@ export const createFlow = (
 export const updateFlow = (id: string, body: { name?: string; definition?: FlowDefinition }) =>
   api<StudioFlow>(`/api/flows/${id}`, { method: 'PUT', body });
 
+/** P10.21 (G2): clone a flow's draft into a fresh, independent draft flow.
+ *  Returns the new flow (`"<name> (copy)"`, no published version, no triggers). */
+export const duplicateFlow = (id: string) =>
+  api<StudioFlow>(`/api/flows/${id}/duplicate`, { method: 'POST' });
+
 /** P3.1 lifecycle: draft → publish (immutable version) → activate (triggers on). */
 export const publishFlow = (id: string) =>
   api<StudioFlow>(`/api/flows/${id}/publish`, { method: 'POST' });

@@ -245,6 +245,157 @@ async def test_flows_are_workspace_scoped(api: httpx.AsyncClient, stack: FastAPI
         assert flow["id"] not in [item["id"] for item in listed["items"]]
 
 
+# -- duplicate / clone (P10.21, G2) ------------------------------------------------
+
+
+async def _add_viewer(
+    api: httpx.AsyncClient, stack: FastAPI, admin_engine: AsyncEngine
+) -> httpx.AsyncClient:
+    """A second, viewer-role client in the same workspace as `api`'s owner."""
+    from argon2 import PasswordHasher
+
+    hasher = PasswordHasher(time_cost=1, memory_cost=8 * 1024, parallelism=1)
+    workspace_id = (await api.get("/api/auth/me")).json()["workspace_id"]
+    email = f"viewer-{uuid.uuid4().hex[:10]}@example.com"
+    password = "viewer pass long enough"
+    async with admin_engine.begin() as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "INSERT INTO users (email, password_hash, display_name)"
+                    " VALUES (:email, :hash, 'Viewer') RETURNING id"
+                ),
+                {"email": email, "hash": hasher.hash(password)},
+            )
+        ).one()
+        await conn.execute(
+            text(
+                "INSERT INTO workspace_memberships (workspace_id, user_id, role)"
+                " VALUES (:ws, :user, 'viewer')"
+            ),
+            {"ws": workspace_id, "user": str(row.id)},
+        )
+    transport = httpx.ASGITransport(app=stack)
+    viewer = httpx.AsyncClient(transport=transport, base_url="http://test")
+    login = await viewer.post(
+        "/api/auth/login", json={"email": email, "password": password}, headers=CSRF
+    )
+    assert login.status_code == 200, login.text
+    return viewer
+
+
+async def test_duplicate_makes_an_independent_draft(api: httpx.AsyncClient) -> None:
+    flow = await _create_flow(api, name="orig flow")
+
+    dup = await api.post(f"/api/flows/{flow['id']}/duplicate", headers=CSRF)
+    assert dup.status_code == 201, dup.text
+    copy = dup.json()
+    assert copy["id"] != flow["id"]
+    assert copy["name"] == "orig flow (copy)"
+    assert copy["published_version"] == 0
+    assert copy["is_active"] is False
+    assert copy["definition"] == flow["definition"]  # draft copied verbatim
+
+    # Editing the copy must not touch the source: change the Set node's field.
+    changed = json.loads(json.dumps(DRAFT_DEFINITION))
+    changed["nodes"][1]["params"]["fields"]["greeting"] = "changed"
+    await api.put(f"/api/flows/{copy['id']}", json={"definition": changed}, headers=CSRF)
+    source_after = (await api.get(f"/api/flows/{flow['id']}")).json()
+    assert source_after["definition"]["nodes"][1]["params"]["fields"]["greeting"] == "hello"
+    copy_after = (await api.get(f"/api/flows/{copy['id']}")).json()
+    assert copy_after["definition"]["nodes"][1]["params"]["fields"]["greeting"] == "changed"
+
+
+async def test_duplicate_dedups_the_name(api: httpx.AsyncClient) -> None:
+    flow = await _create_flow(api, name="report")
+    first = await api.post(f"/api/flows/{flow['id']}/duplicate", headers=CSRF)
+    assert first.json()["name"] == "report (copy)"
+    second = await api.post(f"/api/flows/{flow['id']}/duplicate", headers=CSRF)
+    assert second.json()["name"] == "report (copy 2)"
+    # Duplicating a copy chains predictably rather than colliding.
+    third = await api.post(f"/api/flows/{first.json()['id']}/duplicate", headers=CSRF)
+    assert third.json()["name"] == "report (copy) (copy)"
+
+
+async def test_duplicate_is_workspace_scoped_404(api: httpx.AsyncClient, stack: FastAPI) -> None:
+    flow = await _create_flow(api, name="mine to keep")
+    transport = httpx.ASGITransport(app=stack)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as other:
+        register = await other.post(
+            "/api/auth/register",
+            json={
+                "name": "Other",
+                "email": f"other-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert register.status_code == 201
+        resp = await other.post(f"/api/flows/{flow['id']}/duplicate", headers=CSRF)
+        assert resp.status_code == 404
+        assert resp.json()["error"]["code"] == "not_found"
+
+
+async def test_duplicate_forbidden_for_viewer(
+    api: httpx.AsyncClient, stack: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    flow = await _create_flow(api, name="viewer cannot copy")
+    viewer = await _add_viewer(api, stack, admin_engine)
+    try:
+        resp = await viewer.post(f"/api/flows/{flow['id']}/duplicate", headers=CSRF)
+        assert resp.status_code == 403
+        assert resp.json()["error"]["code"] == "forbidden"
+    finally:
+        await viewer.aclose()
+
+
+async def test_duplicate_copies_no_versions_or_active_pointer(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    flow = await _create_flow(api, name="published source")
+    await api.post(f"/api/flows/{flow['id']}/publish", headers=CSRF)
+
+    copy = (await api.post(f"/api/flows/{flow['id']}/duplicate", headers=CSRF)).json()
+    assert copy["published_version"] == 0
+
+    async with admin_engine.begin() as conn:
+        versions = (
+            await conn.execute(
+                text("SELECT count(*) AS n FROM flow_versions WHERE flow_id = :id"),
+                {"id": copy["id"]},
+            )
+        ).one()
+        active = (
+            await conn.execute(
+                text("SELECT active_version_id FROM flows WHERE id = :id"),
+                {"id": copy["id"]},
+            )
+        ).one()
+    assert versions.n == 0
+    assert active.active_version_id is None
+
+
+async def test_duplicate_writes_audit_row(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    flow = await _create_flow(api, name="audited copy")
+    copy = (await api.post(f"/api/flows/{flow['id']}/duplicate", headers=CSRF)).json()
+
+    async with admin_engine.begin() as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT action, target_type, target_id, metadata FROM audit_log"
+                    " WHERE action = 'flow.duplicate' AND target_id = :id"
+                ),
+                {"id": copy["id"]},
+            )
+        ).one()
+    assert row.target_type == "flow"
+    assert str(row.target_id) == copy["id"]
+    assert row.metadata["source_flow_id"] == flow["id"]
+
+
 # -- publish + activation lifecycle (P3.1) ----------------------------------------
 
 

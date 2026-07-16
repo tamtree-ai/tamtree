@@ -150,6 +150,7 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("POST", "/api/flows"): _EDITOR,
     ("DELETE", "/api/flows/{flow_id}"): _EDITOR,
     ("GET", "/api/flows/{flow_id}"): _VIEWER,
+    ("POST", "/api/flows/{flow_id}/duplicate"): _EDITOR,
     ("PUT", "/api/flows/{flow_id}"): _EDITOR,
     ("POST", "/api/flows/{flow_id}/activate"): _EDITOR,
     ("POST", "/api/flows/{flow_id}/deactivate"): _EDITOR,

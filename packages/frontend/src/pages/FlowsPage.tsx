@@ -16,7 +16,7 @@ import { Input } from '../components/ui/input';
 import { newNodeInstance } from '../editor/convert';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { api, ApiError } from '../lib/api';
-import { createFlow, listFlows, type StudioFlow } from '../lib/flows';
+import { createFlow, duplicateFlow, listFlows, type StudioFlow } from '../lib/flows';
 import { relativeTime } from '../lib/format';
 import {
   createFolder,
@@ -303,6 +303,14 @@ export function FlowsPage() {
     onError: (cause, flow) => setExportError(exportErrorMessage(cause, flow.name)),
   });
 
+  const duplicate = useMutation({
+    mutationFn: (flow: StudioFlow) => duplicateFlow(flow.id),
+    onSuccess: (copy) => {
+      void queryClient.invalidateQueries({ queryKey: ['flows'] });
+      void navigate(`/flows/${copy.id}/edit`);
+    },
+  });
+
   const openDialog = () => {
     setKind('pipeline');
     setDialogOpen(true);
@@ -480,6 +488,19 @@ export function FlowsPage() {
                       {exportFlow.isPending && exportFlow.variables?.id === flow.id
                         ? 'Exporting…'
                         : 'Export'}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={duplicate.isPending && duplicate.variables?.id === flow.id}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        duplicate.mutate(flow);
+                      }}
+                    >
+                      {duplicate.isPending && duplicate.variables?.id === flow.id
+                        ? 'Duplicating…'
+                        : 'Duplicate'}
                     </Button>
                     <Button
                       variant="ghost"

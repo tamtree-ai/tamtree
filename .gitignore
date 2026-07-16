@@ -41,3 +41,6 @@ test-results/
 snapshots/**/*
 !snapshots/**/.gitignore
 !snapshots/**/MANIFEST.md
+
+# local dev runtime output
+var/

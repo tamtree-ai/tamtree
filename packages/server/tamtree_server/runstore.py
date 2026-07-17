@@ -17,6 +17,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_engine import (
+    PolledRunSpec,
+    PolledTrigger,
     RunLifecycleStatus,
     StepRecord,
     TriggeredRun,
@@ -475,6 +477,264 @@ class PostgresRunStore:
             workspace_id, flow_id, trigger="error", action="run.concurrency_skip"
         )
         return None
+
+    async def create_polled_run(
+        self,
+        workspace_id: str,
+        flow_id: str,
+        trigger_id: str,
+        *,
+        specs: list[PolledRunSpec],
+        cursor: dict[str, Any],
+        seen_keys: list[str],
+        sample: dict[str, Any] | None,
+    ) -> list[TriggeredRun] | None:
+        """P12.1 TR1 exactly-once core (CP-T2): the fire's run row(s) and the
+        `trigger_state` cursor/dedupe advance commit in one nested transaction,
+        so a crash leaves either "not fired" (cursor unmoved → the retry
+        re-fires) or "fired and advanced" (the runs exist → recovered via
+        `poll_fire_runs`). Same admission gate order as `create_triggered_run`.
+        Trigger items were already persisted at each spec's `input_ref`."""
+        if not specs:
+            return None
+        if await self.budget_exceeded(workspace_id):
+            await self._audit_fire_skip(
+                workspace_id, flow_id, trigger="polling", action="budget.kill_switch"
+            )
+            await self.record_poll_state(workspace_id, trigger_id, status="skipped")
+            return None
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            flow = (
+                await conn.execute(
+                    text(
+                        "SELECT f.task_queue, f.is_active, v.version"
+                        " FROM flows f JOIN flow_versions v ON v.id = f.active_version_id"
+                        " WHERE f.id = :id"
+                    ),
+                    {"id": flow_id},
+                )
+            ).first()
+            if flow is None or not flow.is_active:
+                # Deactivated between the fire and the fetch — skip (the orphan
+                # run is never created; the cursor does not advance).
+                await self._write_poll_state(conn, trigger_id, status="skipped")
+                return None
+            if await concurrency_exceeded(conn, workspace_id):
+                replay = await self._poll_fire_runs_in_tx(conn, specs, flow)
+                if replay is not None:
+                    return replay  # replayed fire at the cap: hand its runs back
+                # fresh fire over the cap: fall through to the skip + audit below
+            else:
+                try:
+                    async with conn.begin_nested():
+                        results = [
+                            await self._insert_polled_run(conn, workspace_id, flow_id, flow, spec)
+                            for spec in specs
+                        ]
+                        # Atomic with the run rows: advancing the cursor and the
+                        # run creation are one commit — the exactly-once seam.
+                        await self._write_poll_state(
+                            conn,
+                            trigger_id,
+                            status="ok",
+                            cursor=cursor,
+                            seen_keys=seen_keys,
+                            sample=sample,
+                            fired_delta=len(specs),
+                        )
+                    return results
+                except IntegrityError:  # replayed fire: hand back the committed runs
+                    replay = await self._poll_fire_runs_in_tx(conn, specs, flow)
+                    if replay is None:
+                        raise
+                    return replay
+        await self._audit_fire_skip(
+            workspace_id, flow_id, trigger="polling", action="run.concurrency_skip"
+        )
+        await self.record_poll_state(workspace_id, trigger_id, status="skipped")
+        return None
+
+    async def _insert_polled_run(
+        self, conn: AsyncConnection, workspace_id: str, flow_id: str, flow: Any, spec: PolledRunSpec
+    ) -> TriggeredRun:
+        """One `trigger_type='polling'` run row + its SEC-H1 audit, inside the
+        caller's nested transaction. The pre-generated `run_id` keys the trigger
+        items at `input_ref`; `idempotency_key` makes a retry converge."""
+        await conn.execute(
+            text(
+                "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
+                " trigger_type, idempotency_key, input_ref)"
+                " VALUES (:id, :ws, :flow_id, :version, 'queued', 'polling', :key, :input_ref)"
+            ),
+            {
+                "id": spec.run_id,
+                "ws": workspace_id,
+                "flow_id": flow_id,
+                "version": int(flow.version),
+                "key": spec.idempotency_key,
+                "input_ref": spec.input_ref,
+            },
+        )
+        await conn.execute(
+            _AUDIT_INSERT,
+            {
+                "ws": workspace_id,
+                "action": "run.trigger",
+                "flow": flow_id,
+                "outcome": "success",
+                "metadata": json.dumps({"run_id": spec.run_id, "trigger": "polling"}),
+            },
+        )
+        return TriggeredRun(
+            run_id=spec.run_id,
+            flow_version=int(flow.version),
+            task_queue=str(flow.task_queue),
+        )
+
+    async def _poll_fire_runs_in_tx(
+        self, conn: AsyncConnection, specs: list[PolledRunSpec], flow: Any
+    ) -> list[TriggeredRun] | None:
+        """The fire's runs if *all* of them already exist (a full replay);
+        None when none/some do (a fresh fire, or a partial write to re-raise)."""
+        rows = (
+            await conn.execute(
+                text("SELECT id, idempotency_key FROM runs WHERE idempotency_key = ANY(:keys)"),
+                {"keys": [spec.idempotency_key for spec in specs]},
+            )
+        ).all()
+        by_key = {str(row.idempotency_key): str(row.id) for row in rows}
+        if len(by_key) != len(specs):
+            return None
+        return [
+            TriggeredRun(
+                run_id=by_key[spec.idempotency_key],
+                flow_version=int(flow.version),
+                task_queue=str(flow.task_queue),
+            )
+            for spec in specs
+        ]
+
+    async def load_poll_trigger(
+        self, workspace_id: str, trigger_id: str
+    ) -> PolledTrigger | None:
+        """See RunStore.load_poll_trigger — trigger config joined to its durable
+        `trigger_state` row, under workspace context (I1)."""
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT t.config, t.enabled, ts.cursor, ts.seen_keys"
+                        " FROM triggers t JOIN trigger_state ts ON ts.trigger_id = t.id"
+                        " WHERE t.id = :tid"
+                    ),
+                    {"tid": trigger_id},
+                )
+            ).first()
+        if row is None:
+            return None
+        return PolledTrigger(
+            config=dict(row.config or {}),
+            enabled=bool(row.enabled),
+            cursor=dict(row.cursor or {}),
+            seen_keys=list(row.seen_keys or []),
+        )
+
+    async def poll_fire_runs(
+        self, workspace_id: str, *, idempotency_prefix: str
+    ) -> list[TriggeredRun]:
+        """P12.1 recovery: the runs already committed for one fire (idempotency
+        keys begin `poll:{workflow_id}:`), in stable order — hand back rather
+        than re-fetch against the advanced cursor."""
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT r.id, r.flow_version, f.task_queue"
+                        " FROM runs r JOIN flows f ON f.id = r.flow_id"
+                        " WHERE r.idempotency_key LIKE :prefix"
+                        " ORDER BY r.idempotency_key"
+                    ),
+                    {"prefix": idempotency_prefix + "%"},
+                )
+            ).all()
+        return [
+            TriggeredRun(
+                run_id=str(row.id),
+                flow_version=int(row.flow_version),
+                task_queue=str(row.task_queue),
+            )
+            for row in rows
+        ]
+
+    async def record_poll_state(
+        self,
+        workspace_id: str,
+        trigger_id: str,
+        *,
+        status: str,
+        cursor: dict[str, Any] | None = None,
+        seen_keys: list[str] | None = None,
+        sample: dict[str, Any] | None = None,
+        error: str | None = None,
+    ) -> None:
+        """P12.1 health/dedupe write for a fire that created no run. Own
+        best-effort transaction — a failed state write must never fail the
+        fire (I8/P7.6)."""
+        try:
+            async with self._engine.begin() as conn:
+                await self._begin(conn, workspace_id)
+                await self._write_poll_state(
+                    conn,
+                    trigger_id,
+                    status=status,
+                    cursor=cursor,
+                    seen_keys=seen_keys,
+                    sample=sample,
+                    error=error,
+                )
+        except Exception:
+            logger.warning("trigger_state health write failed", exc_info=True)
+
+    async def _write_poll_state(
+        self,
+        conn: AsyncConnection,
+        trigger_id: str,
+        *,
+        status: str,
+        cursor: dict[str, Any] | None = None,
+        seen_keys: list[str] | None = None,
+        sample: dict[str, Any] | None = None,
+        error: str | None = None,
+        fired_delta: int = 0,
+    ) -> None:
+        """UPDATE `trigger_state` in the caller's transaction: always the health
+        fields, and cursor/seen_keys/sample/fired_count only when supplied."""
+        sets = [
+            "last_status = :status",
+            "last_error = :error",
+            "last_fire_at = now()",
+            "updated_at = now()",
+        ]
+        params: dict[str, Any] = {"tid": trigger_id, "status": status, "error": error}
+        if cursor is not None:
+            sets.append("cursor = CAST(:cursor AS jsonb)")
+            params["cursor"] = json.dumps(cursor)
+        if seen_keys is not None:
+            sets.append("seen_keys = :seen_keys")
+            params["seen_keys"] = seen_keys
+        if sample is not None:
+            sets.append("last_sample = CAST(:sample AS jsonb)")
+            params["sample"] = json.dumps(sample)
+        if fired_delta:
+            sets.append("fired_count = fired_count + :fired_delta")
+            params["fired_delta"] = fired_delta
+        await conn.execute(
+            text(f"UPDATE trigger_state SET {', '.join(sets)} WHERE trigger_id = :tid"),
+            params,
+        )
 
 
 class PostgresPluginGate:

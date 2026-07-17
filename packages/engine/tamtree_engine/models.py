@@ -47,9 +47,12 @@ __all__ = [
     "PlanEdge",
     "PlanNode",
     "PollFireInput",
+    "PolledRunSpec",
+    "PolledTrigger",
     "PreparePipelineCallInput",
     "PrivacyEraseInput",
     "PublishedFlow",
+    "RecordPollErrorInput",
     "ResumeValue",
     "RunInput",
     "RunOutput",
@@ -107,6 +110,40 @@ class PollFireInput(BaseModel):
     trigger_id: str
     flow_id: str
     workspace_id: str
+
+
+class PolledRunSpec(BaseModel):
+    """One run a polling fire will create (P12.1 TR1). The activity pre-generates
+    the run id (so it can persist the trigger items at `input_ref` *before* the
+    admission transaction) and a per-run idempotency key
+    (`poll:{workflow_id}:{index}`, workflow-derived so an activity retry
+    reconstructs it without re-reading the advanced cursor). `batch` fire mode
+    yields one spec; `per_item` yields one per new item (capped)."""
+
+    run_id: str
+    idempotency_key: str
+    input_ref: str
+
+
+class PolledTrigger(BaseModel):
+    """A polling trigger's config + durable dedupe state, loaded together for
+    one fire (P12.1 TR1). `config` carries the node params + credential refs;
+    `cursor.baselined` marks that the first (no-backfill) poll has run."""
+
+    config: dict[str, Any]
+    enabled: bool
+    cursor: dict[str, Any]
+    seen_keys: list[str]
+
+
+class RecordPollErrorInput(BaseModel):
+    """Fail-soft health write (P12.1 TR1): after the poll activity exhausts its
+    retries, the workflow records a **sanitized** message on `trigger_state`
+    (never a raw exception/URL) so a broken trigger is visible without blocking
+    other triggers, tenants, or the API (I8)."""
+
+    fire: PollFireInput
+    message: str
 
 
 class TriggeredRun(BaseModel):

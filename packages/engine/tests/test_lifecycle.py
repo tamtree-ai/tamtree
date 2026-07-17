@@ -105,6 +105,38 @@ class FakeRunStore:
     ) -> TriggeredRun | None:
         return None  # lifecycle tests never fire schedules
 
+    async def create_polled_run(
+        self,
+        workspace_id: str,
+        flow_id: str,
+        trigger_id: str,
+        *,
+        specs: Any,
+        cursor: Any,
+        seen_keys: Any,
+        sample: Any,
+    ) -> None:
+        return None
+
+    async def load_poll_trigger(self, workspace_id: str, trigger_id: str) -> None:
+        return None
+
+    async def poll_fire_runs(self, workspace_id: str, *, idempotency_prefix: str) -> list[Any]:
+        return []
+
+    async def record_poll_state(
+        self,
+        workspace_id: str,
+        trigger_id: str,
+        *,
+        status: str,
+        cursor: Any = None,
+        seen_keys: Any = None,
+        sample: Any = None,
+        error: Any = None,
+    ) -> None:
+        return None
+
     async def create_error_run(
         self, workspace_id: str, flow_id: str, *, failed_run_id: str, idempotency_key: str
     ) -> TriggeredRun | None:

@@ -32,6 +32,8 @@ if TYPE_CHECKING:
         OnlineJudgeOutcome,
         OnlineRollupResult,
         OnlineSampleRun,
+        PolledRunSpec,
+        PolledTrigger,
         PromotionGateItem,
         PromotionOutcome,
         PublishedFlow,
@@ -213,6 +215,61 @@ class RunStore(Protocol):
         error run — error runs never cascade. Published is enough: unlike
         triggered runs, the handler needs no active trigger registration.
         Idempotent per `idempotency_key` (one handler run per failed run)."""
+        ...
+
+    async def create_polled_run(
+        self,
+        workspace_id: str,
+        flow_id: str,
+        trigger_id: str,
+        *,
+        specs: "list[PolledRunSpec]",
+        cursor: dict[str, Any],
+        seen_keys: list[str],
+        sample: dict[str, Any] | None,
+    ) -> "list[TriggeredRun] | None":
+        """P12.1 TR1: insert the fire's `trigger_type='polling'` run(s) — one in
+        `batch` mode, up to N in `per_item` — and advance `trigger_state`
+        (cursor, seen_keys, health) **in the same transaction**, so a crash
+        leaves either "not fired" or "fired and advanced", never a lost or
+        duplicated batch. None (skip) when the flow is inactive/unpublished, the
+        budget kill-switch is on, or the P9.7 quota is reached; the trigger
+        items were already persisted at each spec's `input_ref`. Idempotent per
+        spec `idempotency_key`."""
+        ...
+
+    async def load_poll_trigger(
+        self, workspace_id: str, trigger_id: str
+    ) -> "PolledTrigger | None":
+        """P12.1 TR1: the trigger's config + durable dedupe state for one fire,
+        under workspace context (I1). None when the trigger is gone (a fire may
+        race deactivation — the poll then completes quietly)."""
+        ...
+
+    async def poll_fire_runs(
+        self, workspace_id: str, *, idempotency_prefix: str
+    ) -> "list[TriggeredRun]":
+        """P12.1 recovery: the runs already committed for one fire (their
+        idempotency keys share `poll:{workflow_id}:`). Non-empty means a prior
+        activity attempt committed the fire but crashed before returning — hand
+        these back rather than re-fetching against the now-advanced cursor."""
+        ...
+
+    async def record_poll_state(
+        self,
+        workspace_id: str,
+        trigger_id: str,
+        *,
+        status: str,
+        cursor: dict[str, Any] | None = None,
+        seen_keys: list[str] | None = None,
+        sample: dict[str, Any] | None = None,
+        error: str | None = None,
+    ) -> None:
+        """P12.1 TR1 health/dedupe write for a fire that created no run — a
+        baseline, an unchanged feed (`ok`), a gated skip (`skipped`), or a
+        failed poll (`error`, sanitized message). Own best-effort transaction:
+        observability never blocks execution (I8/P7.6)."""
         ...
 
 

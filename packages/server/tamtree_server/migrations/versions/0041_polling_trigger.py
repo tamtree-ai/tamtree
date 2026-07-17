@@ -14,6 +14,14 @@ engine-owned `triggers` row, seeds this in the same transaction), and the
 **app role** holds SELECT only (the phase-2 health UI reads it). No role gets
 DELETE; the cascade handles removal.
 
+Plan deviation (recorded, CP-T1): the executor plan (`changes/triggers`,
+phase-1 task 1) listed `app role INSERT` "registration seeds the row". That is
+dropped — registration writes the engine-owned `triggers` row, so it provably
+runs as `tamtree_engine`, and the `trigger_state` seed rides the same engine
+transaction. Granting app INSERT would be an unusable privilege that weakens
+the ownership map; if a genuine app-role write appears in phase 2 it is a
+one-line additive grant (the 0035 precedent).
+
 Enum-only part: `polling` appends to `trigger_kind` (append-only — Postgres
 cannot drop enum values, the 0026/0032 precedent).
 """

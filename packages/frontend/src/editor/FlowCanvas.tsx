@@ -36,6 +36,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 
 import { listTriggerHealth, type TriggerHealth } from '../lib/flows';
+import type { UpstreamRef } from './InsertDataMenu';
 import {
   edgeId,
   flowToGraph,
@@ -84,7 +85,7 @@ export interface EditorSidePanelProps {
   selected: CanvasNode | null;
   selectedId: string | null;
   upstreamNames: string[];
-  upstreamSteps: { id: string; name: string }[];
+  upstreamSteps: UpstreamRef[];
   runId?: string;
   pinnedData: PinnedData;
   onParamChange: (name: string, value: unknown) => void;
@@ -134,6 +135,7 @@ export function EditorSidePanel({
           instance={selected?.data.instance ?? null}
           manifest={selected?.data.manifest ?? null}
           health={selected?.data.health}
+          flowId={flowId}
           upstreamNames={upstreamNames}
           upstreamSteps={upstreamSteps}
           runId={runId}
@@ -453,7 +455,14 @@ function FlowCanvasInner({
     );
     return nodes
       .filter((node) => sources.has(node.id))
-      .map((node) => ({ id: node.id, name: node.data.manifest?.display_name ?? node.id }));
+      .map((node) => ({
+        id: node.id,
+        name: node.data.manifest?.display_name ?? node.id,
+        // P12.2 TR10e (c): a trigger upstream can offer fields from its own
+        // declaration/last fire when there is no run data to read.
+        isTrigger: node.data.manifest?.kind === 'trigger',
+        triggerSchema: node.data.instance.params.input_schema,
+      }));
   }, [selected, edges, nodes]);
   const upstreamNames = useMemo(() => upstreamSteps.map((step) => step.name), [upstreamSteps]);
 

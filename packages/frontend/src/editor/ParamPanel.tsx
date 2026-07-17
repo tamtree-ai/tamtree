@@ -31,6 +31,7 @@ import type { TriggerHealth } from '../lib/flows';
 import { CONTROL_CLASS, toText } from './controls';
 import { ExpressionModeField } from './ExpressionModeField';
 import { ModelPickerControl } from './ModelPickerControl';
+import type { UpstreamRef } from './InsertDataMenu';
 import { KIND_TILE } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
 import type {
@@ -61,8 +62,10 @@ interface FieldControlProps {
   /** P10.19 data pills (string params only). Optional so the Radix-select /
    *  JSON controls, which never see them, keep their narrower prop types. */
   nodeNames?: Record<string, string>;
-  upstreamSteps?: { id: string; name: string }[];
+  upstreamSteps?: UpstreamRef[];
   runId?: string;
+  /** P12.2 TR10e (c): lets the pill menu read a trigger's payload sample. */
+  flowId?: string;
   pinnedData?: PinnedData;
 }
 
@@ -489,6 +492,7 @@ function FieldRow(props: FieldControlProps) {
       upstreamSteps={props.upstreamSteps}
       upstreamNames={props.upstreamNames}
       runId={props.runId}
+      flowId={props.flowId}
       pinnedData={props.pinnedData}
     />
   ) : (
@@ -575,11 +579,13 @@ export interface ParamPanelProps {
   manifest: NodeManifest | null;
   /** P12.2 TR10e: this node's trigger health, when it is a registered trigger. */
   health?: TriggerHealth;
+  /** Flow id — lets the pill menu read a trigger's stored payload sample. */
+  flowId?: string;
   /** Display names of steps feeding the selected node (for expression hints). */
   upstreamNames: string[];
   /** P10.19: upstream steps (id + name) feeding this node — the "Insert data"
    *  source for string params, and the pill-label lookup. */
-  upstreamSteps?: { id: string; name: string }[];
+  upstreamSteps?: UpstreamRef[];
   /** Last test run id, if any — the fallback data source for pills. */
   runId?: string;
   /** Draft pinned outputs (P3.4) — the preferred pill data source. */
@@ -601,6 +607,7 @@ export function ParamPanel({
   instance,
   manifest,
   health,
+  flowId,
   upstreamNames,
   upstreamSteps = [],
   runId,
@@ -699,6 +706,7 @@ export function ParamPanel({
                 nodeNames={nodeNames}
                 upstreamSteps={upstreamSteps}
                 runId={runId}
+                flowId={flowId}
                 pinnedData={pinnedData}
                 onChange={(value) =>
                   (COMMITS_ON_CHANGE.has(field.type) ? onChange : (onInput ?? onChange))(

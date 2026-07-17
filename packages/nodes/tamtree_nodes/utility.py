@@ -49,6 +49,28 @@ def _item(json: dict[str, Any], source: Item | None = None) -> Item:
     return Item.model_validate({"json": json, "binary": source.binary if source else None})
 
 
+# P12.2 TR10e (c): the "what does this trigger send?" declaration, shared by the
+# kinds whose payload only the author knows (manual/webhook/poll). Same value
+# shape as `subworkflow_trigger.input_schema` — JSON Schema over an item's json
+# payload — so one editor control and one mental model cover all of them.
+#
+# Unlike the sub-workflow trigger's, this one is **descriptive, not enforced**:
+# nothing is rejected for failing to match. It exists so the very first step of
+# a flow can offer real fields to pick from (P10.19 pills) before the trigger
+# has ever fired. Enforcing it would mean a webhook silently 4xx-ing a tenant's
+# live events over a stale declaration — a much worse trade than a wrong pill.
+_PAYLOAD_SCHEMA_PARAM: dict[str, Any] = {
+    "name": "input_schema",
+    "label": "Fields this trigger sends",
+    "type": "json",
+    "description": (
+        "Optional JSON Schema describing the data this trigger produces, so "
+        "later steps can offer its fields before it has ever run. Nothing is "
+        "rejected for not matching."
+    ),
+}
+
+
 class ManualTriggerNode:
     name: ClassVar[str] = "tamtree.manual_trigger"
     manifest: ClassVar[NodeManifest] = _manifest(
@@ -57,6 +79,7 @@ class ManualTriggerNode:
         description="Starts the flow when you run it from the editor or CLI.",
         kind="trigger",
         inputs=[],
+        params=[_PAYLOAD_SCHEMA_PARAM],
     )
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
@@ -104,6 +127,7 @@ class WebhookTriggerNode:
                     "the original run instead of starting a new one."
                 ),
             },
+            _PAYLOAD_SCHEMA_PARAM,
         ],
     )
 

@@ -549,3 +549,36 @@ async def test_oversized_sample_is_reported_not_half_stored(
     trigger_out = (await api.get(f"/api/runs/{run_id}/nodes/hook/output")).json()
     (run_item,) = trigger_out["ports"]["main"]
     assert run_item["json"]["body"]["blob"] == "x" * (17 * 1024)
+
+
+async def test_declared_input_schema_reaches_the_health_endpoint(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """TR10e (c): the trigger's declared `input_schema` rides `triggers.config`,
+    so the editor can offer node-1 pills from it before a single fire. It is a
+    declaration, not a gate — the fire below is admitted either way."""
+    path = _path()
+    schema = {"type": "object", "properties": {"order_id": {"type": "string"}}}
+    definition = _definition(path)
+    definition["nodes"][0]["params"]["input_schema"] = schema
+    created = await api.post(
+        "/api/flows", json={"name": "declared", "definition": definition}, headers=CSRF
+    )
+    flow_id = created.json()["id"]
+    assert (await api.post(f"/api/flows/{flow_id}/publish", headers=CSRF)).status_code == 200
+    assert (await api.post(f"/api/flows/{flow_id}/activate", headers=CSRF)).status_code == 200
+
+    async with admin_engine.connect() as conn:
+        config = (
+            await conn.execute(
+                text("SELECT config FROM triggers WHERE flow_id = :id"), {"id": flow_id}
+            )
+        ).scalar_one()
+    assert config["input_schema"] == schema
+
+    # A payload that does not match the declaration still runs: this is a hint
+    # for the editor, never a filter on a tenant's live events.
+    response = await api.post(f"/webhook/{path}", json={"totally": "different"})
+    assert response.status_code == 202, response.text
+    (item,) = (await api.get(f"/api/flows/{flow_id}/triggers")).json()["items"]
+    assert item["fired_count"] == 1

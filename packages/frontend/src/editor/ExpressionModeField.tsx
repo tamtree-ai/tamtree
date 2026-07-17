@@ -10,7 +10,7 @@ import { useEffect, useRef } from 'react';
 import { cn } from '../lib/utils';
 import { CONTROL_CLASS, toText } from './controls';
 import { makeRef } from './expression-pills';
-import { InsertDataMenu } from './InsertDataMenu';
+import { InsertDataMenu, type UpstreamRef } from './InsertDataMenu';
 import { PillInput, type PillInputHandle } from './PillInput';
 import type { PinnedData } from './types';
 
@@ -21,7 +21,9 @@ interface ExpressionModeFieldProps {
   /** ƒx (raw expression) vs pill view — owned by the parent's label-row toggle. */
   fxMode: boolean;
   nodeNames?: Record<string, string>;
-  upstreamSteps?: { id: string; name: string }[];
+  upstreamSteps?: UpstreamRef[];
+  /** P12.2 TR10e (c): lets the menu read a trigger's stored payload sample. */
+  flowId?: string;
   /** Display names of upstream steps — the ƒx-mode `{{ }}` hint line. */
   upstreamNames: string[];
   runId?: string;
@@ -37,6 +39,7 @@ export function ExpressionModeField({
   upstreamSteps = [],
   upstreamNames,
   runId,
+  flowId,
   pinnedData = {},
 }: ExpressionModeFieldProps) {
   const pillRef = useRef<PillInputHandle>(null);
@@ -110,6 +113,7 @@ export function ExpressionModeField({
         <InsertDataMenu
           steps={upstreamSteps}
           runId={runId}
+          flowId={flowId}
           pinnedData={pinnedData}
           onPick={insertRef}
         />

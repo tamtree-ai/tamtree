@@ -66,7 +66,7 @@ class PollTriggerNode:
                 "type": "string",
                 "description": (
                     "Expression selecting the list of items in the response, "
-                    "e.g. {{ $json.items }}. Leave empty to treat the whole "
+                    "e.g. {{ $json['items'] }}. Leave empty to treat the whole "
                     "response as one item (a top-level list becomes its elements)."
                 ),
             },

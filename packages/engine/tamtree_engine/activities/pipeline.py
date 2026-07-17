@@ -5,6 +5,7 @@ implementations resolve exclusively through `RuntimeContext.registry`
 deterministic per-(run, node) keys so retries stay idempotent.
 """
 
+import base64
 import json
 import logging
 import time
@@ -24,7 +25,7 @@ from tamtree_sdk.events import (
     TokenEvent,
 )
 from tamtree_sdk.extensions import CredentialProvider
-from tamtree_sdk.http_client import SafeHttpClient, check_egress_host
+from tamtree_sdk.http_client import ResponseTooLargeError, SafeHttpClient, check_egress_host
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.pricing import step_cost_usd
 from temporalio import activity
@@ -44,6 +45,9 @@ from tamtree_engine.models import (
     PersistSubflowNodeOutputInput,
     PlanEdge,
     PlanNode,
+    PolledRunSpec,
+    PollFireInput,
+    RecordPollErrorInput,
     RunInput,
     RunOutput,
     ScheduleFireInput,
@@ -54,6 +58,7 @@ from tamtree_engine.models import (
     TriggeredRun,
     WorkflowPlan,
 )
+from tamtree_engine.polling import diff_poll_items
 from tamtree_engine.runtime import TQ_DEFAULT, RuntimeContext
 from tamtree_engine.stores import (
     FlowProvider,
@@ -138,6 +143,25 @@ def _wait_seconds(node: NodeInstance) -> float:
             f"wait node {node.id!r} has a non-numeric 'seconds' param: {raw!r}",
             non_retryable=True,
         ) from error
+
+
+_PER_ITEM_RUN_CAP = 25  # per_item fire mode: at most N runs per fire (I1 burst bound)
+
+
+def _poll_batches(
+    items: list[dict[str, Any]], fire_mode: str
+) -> list[list[dict[str, Any]]]:
+    """Split a fire's new items into per-run batches (P12.1 TR1): one batch of
+    all items in `batch` mode; one item per run in `per_item`, capped at
+    `_PER_ITEM_RUN_CAP` with the overflow folded into the last run so a burst
+    never starts unbounded runs."""
+    if fire_mode != "per_item":
+        return [items]
+    if len(items) <= _PER_ITEM_RUN_CAP:
+        return [[item] for item in items]
+    batches: list[list[dict[str, Any]]] = [[item] for item in items[: _PER_ITEM_RUN_CAP - 1]]
+    batches.append(items[_PER_ITEM_RUN_CAP - 1 :])
+    return batches
 
 
 def _step_complete_event(
@@ -672,6 +696,152 @@ class PipelineActivities:
             inp.flow_id,
             "schedule",
             idempotency_key=f"sched:{activity.info().workflow_id}",
+        )
+
+    @activity.defn
+    async def execute_poll(self, inp: PollFireInput) -> list[TriggeredRun]:
+        """P12.1 TR1 poll fire (§6.2, tq-io): fetch → dedupe against the durable
+        cursor → (only when there is something new) create the run(s) with the
+        items as trigger input. Returns the runs the workflow should start
+        (empty = nothing new / trigger gone / admission-skipped). Fail-soft
+        (I8): fetch/parse failures raise for bounded retries, then the workflow
+        records the error on `trigger_state`; one dead endpoint never poisons
+        other triggers or tenants."""
+        if self._ctx.runs is None:
+            raise ApplicationError("worker booted without a run store", non_retryable=True)
+        runs = self._ctx.runs
+        idem_prefix = f"poll:{activity.info().workflow_id}:"
+
+        # Recover a fire that committed but crashed before returning: the cursor
+        # already advanced, so re-fetching would find nothing — hand its runs back.
+        recovered = await runs.poll_fire_runs(inp.workspace_id, idempotency_prefix=idem_prefix)
+        if recovered:
+            return recovered
+
+        trigger = await runs.load_poll_trigger(inp.workspace_id, inp.trigger_id)
+        if trigger is None or not trigger.enabled:
+            return []  # deactivated/deleted between the fire and the run
+        config = trigger.config
+        url = config.get("url")
+        if not isinstance(url, str) or not url.strip():
+            await runs.record_poll_state(
+                inp.workspace_id,
+                inp.trigger_id,
+                status="error",
+                error="the trigger has no address configured",
+            )
+            return []
+
+        body = await self._fetch_poll(inp.workspace_id, url, config.get("credentials") or {})
+        diff = diff_poll_items(
+            body,
+            items_path=str(config.get("items_path") or ""),
+            dedupe_key=str(config.get("dedupe_key") or "id"),
+            seen_keys=trigger.seen_keys,
+            baselined=bool(trigger.cursor.get("baselined")),
+        )
+        if not diff.new_items:
+            # Baseline (no backfill) or unchanged feed: advance dedupe state, no run.
+            await runs.record_poll_state(
+                inp.workspace_id,
+                inp.trigger_id,
+                status="ok",
+                cursor=diff.next_cursor,
+                seen_keys=diff.next_seen,
+            )
+            return []
+
+        fire_mode = str(config.get("fire_mode") or "batch")
+        specs: list[PolledRunSpec] = []
+        for index, batch in enumerate(_poll_batches(diff.new_items, fire_mode)):
+            run_id = str(uuid7())
+            input_ref = trigger_input_key(inp.workspace_id, run_id)
+            # Persist the items BEFORE the admission tx: a crash here leaves a
+            # harmless orphan object, and the engine reads them back at this key.
+            await self._store().put_json(
+                input_ref,
+                {"main": [{"json": item, "binary": None} for item in batch]},
+            )
+            specs.append(
+                PolledRunSpec(
+                    run_id=run_id, idempotency_key=f"{idem_prefix}{index}", input_ref=input_ref
+                )
+            )
+
+        created = await runs.create_polled_run(
+            inp.workspace_id,
+            inp.flow_id,
+            inp.trigger_id,
+            specs=specs,
+            cursor=diff.next_cursor,
+            seen_keys=diff.next_seen,
+            sample={"item": diff.new_items[0]},
+        )
+        return created or []
+
+    async def _fetch_poll(
+        self, workspace_id: str, url: str, credential_refs: dict[str, Any]
+    ) -> Any:
+        """GET the endpoint through SafeHttpClient (SSRF/egress by construction,
+        size-capped) with optional §7 auth decrypted in this worker. Failures
+        raise a *sanitized* ApplicationError (no URL/secret) for the bounded
+        retry + fail-soft path."""
+        headers = await self._poll_auth_headers(workspace_id, credential_refs)
+        client = SafeHttpClient(
+            block_private=self._ctx.settings.egress_block_private,
+            max_response_bytes=self._ctx.settings.max_poll_response_bytes,
+        )
+        try:
+            response = await client.get(url, headers=headers)
+            response.raise_for_status()
+            return response.json()
+        except ResponseTooLargeError as error:
+            raise ApplicationError(
+                "the endpoint returned too much data", type="PollFetchError"
+            ) from error
+        except httpx.HTTPStatusError as error:
+            raise ApplicationError(
+                f"the endpoint returned HTTP {error.response.status_code}", type="PollFetchError"
+            ) from error
+        except (httpx.HTTPError, ValueError) as error:
+            # ValueError covers EgressPolicyError + JSON decode; the message stays
+            # generic so no URL or secret leaks into trigger_state (LL6).
+            raise ApplicationError(
+                "the endpoint could not be reached", type="PollFetchError"
+            ) from error
+        finally:
+            await client.aclose()
+
+    async def _poll_auth_headers(
+        self, workspace_id: str, credential_refs: dict[str, Any]
+    ) -> dict[str, str]:
+        """Resolve at most one bound HTTP credential (§7, decrypted in-worker)
+        into request headers — bearer > basic > api_key. No binding = no auth."""
+        provider = self._credential_provider()
+        if not credential_refs or provider is None:
+            return {}
+        for type_ in ("bearer", "basic_auth", "api_key"):
+            credential_id = credential_refs.get(type_)
+            if not credential_id:
+                continue
+            data = await provider.get(workspace_id, str(credential_id))
+            if type_ == "bearer":
+                return {"Authorization": f"Bearer {data.get('token', '')}"}
+            if type_ == "basic_auth":
+                raw = f"{data.get('username', '')}:{data.get('password', '')}".encode()
+                return {"Authorization": "Basic " + base64.b64encode(raw).decode()}
+            header_name = str(data.get("header_name") or "Authorization")
+            return {header_name: data.get("api_key", "")}
+        return {}
+
+    @activity.defn
+    async def record_poll_error(self, inp: RecordPollErrorInput) -> None:
+        """Fail-soft (I8): persist the workflow's sanitized poll error on
+        `trigger_state` after the fetch retries are exhausted."""
+        if self._ctx.runs is None:
+            return
+        await self._ctx.runs.record_poll_state(
+            inp.fire.workspace_id, inp.fire.trigger_id, status="error", error=inp.message
         )
 
     @activity.defn

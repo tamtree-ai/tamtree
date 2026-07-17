@@ -29,7 +29,7 @@ from tamtree_server.events import RedisRunEventStream
 from tamtree_server.flowprovider import PostgresFlowProvider
 from tamtree_server.runstore import PostgresRunStore
 from tamtree_server.v1 import V1Deps
-from temporalio.client import ScheduleOverlapPolicy
+from temporalio.client import ScheduleActionStartWorkflow, ScheduleOverlapPolicy
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.service import RPCError
 from temporalio.testing import WorkflowEnvironment
@@ -186,7 +186,9 @@ async def test_activation_creates_schedule_on_io_queue_and_seeds_state(
         str(row.temporal_schedule_id)
     ).describe()
     assert description.schedule.policy.overlap == ScheduleOverlapPolicy.SKIP
-    assert description.schedule.action.task_queue == "tq-io"
+    action = description.schedule.action
+    assert isinstance(action, ScheduleActionStartWorkflow)
+    assert action.task_queue == "tq-io"
     assert description.schedule.spec.intervals[0].every == timedelta(minutes=5)
 
 

@@ -72,6 +72,7 @@ with workflow.unsafe.imports_passed_through():
         PrivacyEraseInput,
         PromotionInput,
         PromotionOutcome,
+        RecordPollErrorInput,
         RunInput,
         RunOutput,
         RunStatus,
@@ -249,15 +250,50 @@ class PollFireWorkflow:
     running so the Schedule's SKIP overlap policy meters *fires*, never
     pipelines).
 
-    NOTE (CP-T1): the body is completed in phase-1 task 3/4 (the `execute_poll`
-    activity + exactly-once ordering). This class exists now so trigger
-    registration can reference the Schedule action; it is registered with the
-    worker but never invoked until activation lands a Schedule.
+    Fail-soft (I8): the fetch/dedupe activity retries a bounded number of times;
+    on final failure the workflow records a sanitized error on `trigger_state`
+    and completes, so one broken endpoint never blocks the Schedule or other
+    tenants. `per_item` mode returns several runs — one child each.
     """
 
     @workflow.run
-    async def run(self, inp: PollFireInput) -> str | None:
-        raise NotImplementedError("PollFireWorkflow body lands in P12.1 task 3/4")
+    async def run(self, inp: PollFireInput) -> list[str]:
+        try:
+            triggered = await workflow.execute_activity_method(
+                PipelineActivities.execute_poll,
+                inp,
+                start_to_close_timeout=timedelta(minutes=5),
+                retry_policy=RetryPolicy(maximum_attempts=3),
+            )
+        except ActivityError as error:
+            # Bounded retries exhausted: record the sanitized error and complete
+            # (observability never blocks execution — P7.6).
+            await workflow.execute_activity_method(
+                PipelineActivities.record_poll_error,
+                RecordPollErrorInput(fire=inp, message=_error_message(error)),
+                start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                retry_policy=_HOUSEKEEPING_RETRY,
+            )
+            return []
+        started: list[str] = []
+        for run in triggered:
+            # A replayed fire may find its run already started — idempotent;
+            # ABANDON keeps the child running so SKIP overlap meters *fires*.
+            with contextlib.suppress(WorkflowAlreadyStartedError):
+                await workflow.start_child_workflow(
+                    PipelineWorkflow.run,
+                    RunInput(
+                        run_id=run.run_id,
+                        flow_id=inp.flow_id,
+                        flow_version=run.flow_version,
+                        workspace_id=inp.workspace_id,
+                    ),
+                    id=f"run-{run.run_id}",
+                    task_queue=run.task_queue,
+                    parent_close_policy=workflow.ParentClosePolicy.ABANDON,
+                )
+            started.append(run.run_id)
+        return started
 
 
 @workflow.defn

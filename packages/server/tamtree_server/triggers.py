@@ -84,6 +84,13 @@ async def register_flow_triggers(
             # the count reflects only already-registered polling triggers.
             await _require_poll(conn, workspace_id=workspace_id, node=node)
         trigger_id = str(uuid7())
+        # Persist the node's credential *references* (type -> credential_id, never
+        # secrets — I7) so the worker resolves auth from `triggers.config` without
+        # reloading the flow definition. Only kinds that bind credentials (polling)
+        # carry the key.
+        config_payload = {"node_id": node.id, **node.params}
+        if node.credentials:
+            config_payload["credentials"] = node.credentials
         await conn.execute(
             text(
                 "INSERT INTO triggers (id, workspace_id, flow_id, type, config)"
@@ -94,7 +101,7 @@ async def register_flow_triggers(
                 "ws": workspace_id,
                 "flow_id": flow_id,
                 "type": kind,
-                "config": json.dumps({"node_id": node.id, **node.params}),
+                "config": json.dumps(config_payload),
             },
         )
         if kind == "webhook":

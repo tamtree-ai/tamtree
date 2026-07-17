@@ -227,6 +227,8 @@ def create_worker(
             pipeline.load_execution_plan,
             pipeline.run_node,
             pipeline.create_scheduled_run,
+            pipeline.execute_poll,
+            pipeline.record_poll_error,
             pipeline.run_agent_step,
             pipeline.persist_error_output,
             pipeline.persist_crew_node_output,

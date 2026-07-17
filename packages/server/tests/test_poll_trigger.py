@@ -38,11 +38,16 @@ CSRF = {"X-Tamtree-Client": "studio"}
 
 
 def _definition(
-    *, url: str | None = "https://feed.example.com/items", interval_minutes: Any = 5
+    *,
+    url: str | None = "https://feed.example.com/items",
+    interval_minutes: Any = 5,
+    jitter_seconds: Any = None,
 ) -> dict[str, Any]:
     params: dict[str, Any] = {"interval_minutes": interval_minutes}
     if url is not None:
         params["url"] = url
+    if jitter_seconds is not None:
+        params["jitter_seconds"] = jitter_seconds
     return {
         "flow_type": "pipeline",
         "nodes": [
@@ -216,6 +221,32 @@ async def test_deactivate_deletes_schedule_and_cascades_state(
             )
         ).scalar_one()
     assert remaining == 0
+
+
+async def test_jitter_lands_on_the_poll_schedule(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    temporal_env: WorkflowEnvironment,
+) -> None:
+    """P12.2 TR10a: polling shares the schedule-policy read path, but only
+    `jitter_seconds` applies to it — overlap stays SKIP and there is no
+    catch-up (the durable cursor makes a missed check a no-op)."""
+    response, flow_id = await _activate(api, _definition(jitter_seconds=20))
+    assert response.status_code == 200, response.text
+    row = await _poll_trigger_row(admin_engine, flow_id)
+    assert row is not None
+
+    description = await temporal_env.client.get_schedule_handle(
+        str(row.temporal_schedule_id)
+    ).describe()
+    assert description.schedule.spec.jitter == timedelta(seconds=20)
+    assert description.schedule.policy.overlap == ScheduleOverlapPolicy.SKIP
+
+
+async def test_jitter_above_the_cap_blocks_activation(api: httpx.AsyncClient) -> None:
+    response, _ = await _activate(api, _definition(jitter_seconds=301))
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
 
 
 async def test_missing_url_blocks_activation(api: httpx.AsyncClient) -> None:

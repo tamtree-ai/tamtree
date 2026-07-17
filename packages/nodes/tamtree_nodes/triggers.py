@@ -87,6 +87,21 @@ class PollTriggerNode:
                     {"value": "per_item", "label": "Once per new item"},
                 ],
             },
+            {
+                # TR10a: polling keeps overlap SKIP (a check that overruns the
+                # next one must never double-fetch) and needs no catch-up — the
+                # durable cursor means a missed check loses nothing, the next
+                # one picks the items up. Jitter is the policy that does apply:
+                # it spreads popular intervals across tenants (I1 fairness).
+                "name": "jitter_seconds",
+                "label": "Spread the check time (seconds)",
+                "type": "number",
+                "default": 0,
+                "description": (
+                    "Run each check at a random moment up to N seconds after it is "
+                    "due, instead of exactly on the interval."
+                ),
+            },
         ],
     )
 

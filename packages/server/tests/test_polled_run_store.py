@@ -2,7 +2,7 @@
 `create_polled_run` creates the run(s) and advances `trigger_state` in one
 transaction, is idempotent per fire, and skips (never fails) at the P9.7
 concurrency cap; `poll_fire_runs` recovers a committed fire; `load_poll_trigger`
-/ `record_poll_state` round-trip the durable state.
+/ `record_trigger_state` round-trip the durable state.
 
 These exercise `PostgresRunStore` directly (no Temporal) so the admission +
 cursor-advance atomicity is asserted precisely."""
@@ -33,17 +33,29 @@ def store(engine_role_engine: AsyncEngine) -> PostgresRunStore:
 
 
 async def _seed_poll_trigger(
-    admin_engine: AsyncEngine, ws_id: str, flow_id: str, *, config: dict[str, Any] | None = None
+    admin_engine: AsyncEngine,
+    ws_id: str,
+    flow_id: str,
+    *,
+    config: dict[str, Any] | None = None,
+    kind: str = "polling",
 ) -> str:
-    """A `polling` trigger row + its seeded (un-baselined) trigger_state row."""
+    """A trigger row + its seeded (un-baselined) trigger_state row. Registration
+    seeds the state row for every kind (P12.2 TR10e), so `kind` selects one."""
     trigger_id = str(uuid7())
     async with admin_engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO triggers (id, workspace_id, flow_id, type, config)"
-                " VALUES (:id, :ws, :flow, 'polling', CAST(:config AS jsonb))"
+                " VALUES (:id, :ws, :flow, CAST(:kind AS trigger_kind), CAST(:config AS jsonb))"
             ),
-            {"id": trigger_id, "ws": ws_id, "flow": flow_id, "config": _json(config or {})},
+            {
+                "id": trigger_id,
+                "ws": ws_id,
+                "flow": flow_id,
+                "kind": kind,
+                "config": _json(config or {}),
+            },
         )
         await conn.execute(
             text("INSERT INTO trigger_state (trigger_id, workspace_id) VALUES (:tid, :ws)"),
@@ -254,8 +266,84 @@ async def test_load_poll_trigger_and_record_state(
     assert loaded.cursor == {} and loaded.seen_keys == []
     assert await store.load_poll_trigger(ws, str(uuid.uuid4())) is None
 
-    await store.record_poll_state(
+    await store.record_trigger_state(
         ws, trigger, status="error", error="the endpoint could not be reached"
     )
     state = await _state(admin_engine, trigger)
     assert state["last_status"] == "error"
+
+
+# -- P12.2 TR10e: schedule-fire health via `create_triggered_run` -------------
+
+
+async def test_scheduled_fire_records_health(
+    store: PostgresRunStore, admin_engine: AsyncEngine
+) -> None:
+    ws = await _seed_workspace(admin_engine)
+    flow = await _seed_active_flow(admin_engine, ws)
+    trigger = await _seed_poll_trigger(admin_engine, ws, flow, kind="schedule")
+
+    created = await store.create_triggered_run(
+        ws, flow, "schedule", idempotency_key="sched:wf-h1", trigger_id=trigger
+    )
+    assert created is not None
+    state = await _state(admin_engine, trigger)
+    assert state["last_status"] == "ok"
+    assert state["fired_count"] == 1
+
+
+async def test_replayed_scheduled_fire_counts_once(
+    store: PostgresRunStore, admin_engine: AsyncEngine
+) -> None:
+    """`fired_count` counts fires, not activity attempts: the health write sits
+    in the same nested block as the run INSERT, so a replay rolls it back with
+    the duplicate."""
+    ws = await _seed_workspace(admin_engine)
+    flow = await _seed_active_flow(admin_engine, ws)
+    trigger = await _seed_poll_trigger(admin_engine, ws, flow, kind="schedule")
+
+    first = await store.create_triggered_run(
+        ws, flow, "schedule", idempotency_key="sched:wf-h2", trigger_id=trigger
+    )
+    replay = await store.create_triggered_run(
+        ws, flow, "schedule", idempotency_key="sched:wf-h2", trigger_id=trigger
+    )
+    assert first is not None and replay is not None
+    assert first.run_id == replay.run_id
+    assert (await _state(admin_engine, trigger))["fired_count"] == 1
+
+
+async def test_scheduled_fire_at_the_cap_records_skipped(
+    store: PostgresRunStore, admin_engine: AsyncEngine
+) -> None:
+    """The P9.7 quota skip has no caller to answer with a 429 — `skipped` on
+    the health row is the only place a tenant can see it happened."""
+    ws = await _seed_workspace(admin_engine, cap=1)
+    flow = await _seed_active_flow(admin_engine, ws)
+    trigger = await _seed_poll_trigger(admin_engine, ws, flow, kind="schedule")
+    await _seed_live_run(admin_engine, ws, flow)
+
+    created = await store.create_triggered_run(
+        ws, flow, "schedule", idempotency_key="sched:wf-h3", trigger_id=trigger
+    )
+    assert created is None
+    state = await _state(admin_engine, trigger)
+    assert state["last_status"] == "skipped"
+    assert state["fired_count"] == 0
+    assert await _audit_actions(admin_engine, ws, "run.concurrency_skip")
+
+
+async def test_fire_without_a_trigger_id_records_nothing(
+    store: PostgresRunStore, admin_engine: AsyncEngine
+) -> None:
+    """Back-compat: a Schedule registered before TR10e carries no `trigger_id`.
+    The fire still creates its run — it just records no health."""
+    ws = await _seed_workspace(admin_engine)
+    flow = await _seed_active_flow(admin_engine, ws)
+    trigger = await _seed_poll_trigger(admin_engine, ws, flow, kind="schedule")
+
+    created = await store.create_triggered_run(ws, flow, "schedule", idempotency_key="sched:wf-h4")
+    assert created is not None
+    state = await _state(admin_engine, trigger)
+    assert state["last_status"] is None
+    assert state["fired_count"] == 0

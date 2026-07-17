@@ -103,7 +103,13 @@ class FakeRunStore(PollStoreStubs):
         return None  # lifecycle tests never route conversations
 
     async def create_triggered_run(
-        self, workspace_id: str, flow_id: str, trigger_type: str, *, idempotency_key: str
+        self,
+        workspace_id: str,
+        flow_id: str,
+        trigger_type: str,
+        *,
+        idempotency_key: str,
+        trigger_id: str | None = None,
     ) -> TriggeredRun | None:
         return None  # lifecycle tests never fire schedules
 

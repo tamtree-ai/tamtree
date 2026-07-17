@@ -1,6 +1,6 @@
 """Shared no-op implementations of the P12.1 polling additions to the
 `RunStore` protocol (`create_polled_run` / `load_poll_trigger` /
-`poll_fire_runs` / `record_poll_state`), mixed into each workflow test's fake
+`poll_fire_runs` / `record_trigger_state`), mixed into each workflow test's fake
 store — the workflows under test never fire a poll, and a protocol change
 lands here once instead of in every fake."""
 
@@ -27,7 +27,7 @@ class PollStoreStubs:
     async def poll_fire_runs(self, workspace_id: str, *, idempotency_prefix: str) -> list[Any]:
         return []
 
-    async def record_poll_state(
+    async def record_trigger_state(
         self,
         workspace_id: str,
         trigger_id: str,

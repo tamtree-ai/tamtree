@@ -132,6 +132,15 @@ async def register_flow_triggers(
                 "config": json.dumps(config_payload),
             },
         )
+        # Seed the durable cursor/dedupe/health row in the same transaction as
+        # the trigger row (defaults fill the rest); it dies with the trigger via
+        # ON DELETE CASCADE. Every kind gets one (P12.2 TR10e — phase 1 seeded
+        # polling only): the row is what makes a trigger's health reportable
+        # before it has ever fired ("never fired" is itself a health answer).
+        await conn.execute(
+            text("INSERT INTO trigger_state (trigger_id, workspace_id) VALUES (:tid, :ws)"),
+            {"tid": trigger_id, "ws": workspace_id},
+        )
         if kind == "webhook":
             await _register_webhook_path(
                 conn, workspace_id=workspace_id, flow_id=flow_id, node=node
@@ -140,13 +149,6 @@ async def register_flow_triggers(
             _require_schedule(node)
             schedules.append((trigger_id, node))
         elif kind == "polling":
-            # Seed the durable cursor/dedupe/health row in the same transaction
-            # as the trigger row (defaults fill the rest); it dies with the
-            # trigger via ON DELETE CASCADE.
-            await conn.execute(
-                text("INSERT INTO trigger_state (trigger_id, workspace_id) VALUES (:tid, :ws)"),
-                {"tid": trigger_id, "ws": workspace_id},
-            )
             polls.append((trigger_id, node))
 
     # Temporal Schedules last: every DB-level validation has already passed.
@@ -191,7 +193,9 @@ async def register_flow_triggers(
             Schedule(
                 action=ScheduleActionStartWorkflow(
                     ScheduleFireWorkflow.run,
-                    ScheduleFireInput(flow_id=flow_id, workspace_id=workspace_id),
+                    ScheduleFireInput(
+                        flow_id=flow_id, workspace_id=workspace_id, trigger_id=trigger_id
+                    ),
                     id=f"fire-{trigger_id}",
                     task_queue=TQ_DEFAULT,
                 ),

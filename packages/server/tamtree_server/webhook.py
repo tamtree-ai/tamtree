@@ -15,6 +15,7 @@ Respond modes (per the trigger node's `respond` param):
 import asyncio
 import contextlib
 import json
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Request, Response
@@ -28,16 +29,41 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tamtree_server.audit import record_audit
 from tamtree_server.events import TERMINAL_EVENTS
+from tamtree_server.runstore import write_trigger_state
 from tamtree_server.studio import _tx
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps, check_budget, check_concurrency
 
 __all__ = ["webhook_router"]
+
+logger = logging.getLogger(__name__)
 
 webhook_router = APIRouter()
 
 # Inbound credentials never become run data (P3.2 build rule): callers
 # authenticate the *webhook*, not the flow's downstream steps.
 STRIPPED_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization", "x-api-key"})
+
+
+async def _record_fire(
+    deps: V1Deps, workspace_id: str, trigger_id: str | None, *, status: str
+) -> None:
+    """P12.2 TR10e: record the fire on the trigger's health row — best-effort,
+    its own transaction, swallowing every failure (I8).
+
+    By the time this runs the ingress has already admitted the run and started
+    its workflow. Letting a health write 500 the response would tell the caller
+    their delivery failed when it did not, and a well-behaved caller would then
+    redeliver: observability must never rewrite the outcome it observes (P7.6).
+    """
+    if trigger_id is None:
+        return
+    try:
+        async with _tx(deps, workspace_id) as conn:
+            await write_trigger_state(
+                conn, trigger_id, status=status, fired_delta=1 if status == "ok" else 0
+            )
+    except Exception:
+        logger.warning("webhook trigger_state health write failed", exc_info=True)
 
 
 def _accepted(run_id: str, status: str) -> JSONResponse:
@@ -237,6 +263,10 @@ async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Respons
             id=f"run-{run_id}",
             task_queue=str(flow.task_queue),
         )
+    # The fire is committed and started: record it before answering, on both
+    # respond modes (`when_finished` blocks for the run below, and health is
+    # about the *fire*, not the run's outcome — runs have their own surface).
+    await _record_fire(deps, workspace_id, trigger_id, status="ok")
 
     if respond != "when_finished":
         return _accepted(run_id, "queued")

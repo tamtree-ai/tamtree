@@ -416,3 +416,78 @@ async def test_idempotency_key_is_trigger_scoped(
     assert run_a != run_b
     assert await _run_count(admin_engine, flow_a["id"]) == 1
     assert await _run_count(admin_engine, flow_b["id"]) == 1
+
+
+# -- P12.2 TR10e: trigger health ------------------------------------------------
+
+
+async def _trigger_state(admin_engine: AsyncEngine, flow_id: str) -> dict[str, Any] | None:
+    async with admin_engine.connect() as conn:
+        row = (
+            (
+                await conn.execute(
+                    text(
+                        "SELECT ts.last_status, ts.last_fire_at, ts.fired_count"
+                        " FROM trigger_state ts JOIN triggers t ON t.id = ts.trigger_id"
+                        " WHERE t.flow_id = :id"
+                    ),
+                    {"id": flow_id},
+                )
+            )
+            .mappings()
+            .first()
+        )
+    return dict(row) if row is not None else None
+
+
+async def test_activation_seeds_the_health_row_for_a_webhook_trigger(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """Phase 1 seeded `trigger_state` for polling only; TR10e seeds every kind,
+    so "registered but never fired" is itself reportable."""
+    flow = await _activated_flow(api, _path())
+
+    state = await _trigger_state(admin_engine, flow["id"])
+    assert state is not None
+    assert state["last_status"] is None
+    assert state["last_fire_at"] is None
+    assert state["fired_count"] == 0
+
+
+async def test_webhook_fire_records_health(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    path = _path()
+    flow = await _activated_flow(api, path)
+
+    assert (await api.post(f"/webhook/{path}", json={"order": 1})).status_code == 202
+    assert (await api.post(f"/webhook/{path}", json={"order": 2})).status_code == 202
+
+    state = await _trigger_state(admin_engine, flow["id"])
+    assert state is not None
+    assert state["last_status"] == "ok"
+    assert state["last_fire_at"] is not None
+    assert state["fired_count"] == 2
+
+
+async def test_health_write_failure_never_fails_the_ingress(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """I8: the run is already admitted and started when health is written — a
+    failure there must not tell the caller their delivery failed (they would
+    redeliver a request that in fact ran)."""
+    path = _path()
+    flow = await _activated_flow(api, path)
+
+    async def _boom(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("trigger_state is on fire")
+
+    monkeypatch.setattr("tamtree_server.webhook.write_trigger_state", _boom)
+    response = await api.post(f"/webhook/{path}", json={"order": 1})
+
+    assert response.status_code == 202, response.text
+    run = await _wait_terminal(api, response.json()["run_id"])
+    assert run["status"] == "succeeded"
+    # The fire ran; only its health went unrecorded.
+    state = await _trigger_state(admin_engine, flow["id"])
+    assert state is not None and state["fired_count"] == 0

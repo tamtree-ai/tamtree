@@ -687,8 +687,9 @@ class PipelineActivities:
     async def create_scheduled_run(self, inp: ScheduleFireInput) -> TriggeredRun | None:
         """One Schedule fire → one queued run (P3.3, §6.2). None when the
         flow is inactive/unpublished (the fire is skipped, not failed). The
-        fire's workflow id keys idempotency, so activity retries never
-        create a second run."""
+        fire's workflow id keys idempotency, so activity retries never create a
+        second run. The store records the fire on the trigger's health row in
+        the same transaction (P12.2 TR10e)."""
         if self._ctx.runs is None:
             raise ApplicationError("worker booted without a run store", non_retryable=True)
         return await self._ctx.runs.create_triggered_run(
@@ -696,6 +697,7 @@ class PipelineActivities:
             inp.flow_id,
             "schedule",
             idempotency_key=f"sched:{activity.info().workflow_id}",
+            trigger_id=inp.trigger_id,
         )
 
     @activity.defn
@@ -724,7 +726,7 @@ class PipelineActivities:
         config = trigger.config
         url = config.get("url")
         if not isinstance(url, str) or not url.strip():
-            await runs.record_poll_state(
+            await runs.record_trigger_state(
                 inp.workspace_id,
                 inp.trigger_id,
                 status="error",
@@ -747,7 +749,7 @@ class PipelineActivities:
             raise ApplicationError(str(error), type="PollFetchError", non_retryable=True) from error
         if not diff.new_items:
             # Baseline (no backfill) or unchanged feed: advance dedupe state, no run.
-            await runs.record_poll_state(
+            await runs.record_trigger_state(
                 inp.workspace_id,
                 inp.trigger_id,
                 status="ok",
@@ -849,7 +851,7 @@ class PipelineActivities:
         `trigger_state` after the fetch retries are exhausted."""
         if self._ctx.runs is None:
             return
-        await self._ctx.runs.record_poll_state(
+        await self._ctx.runs.record_trigger_state(
             inp.fire.workspace_id, inp.fire.trigger_id, status="error", error=inp.message
         )
 

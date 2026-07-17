@@ -196,13 +196,22 @@ class RunStore(Protocol):
         ...
 
     async def create_triggered_run(
-        self, workspace_id: str, flow_id: str, trigger_type: str, *, idempotency_key: str
+        self,
+        workspace_id: str,
+        flow_id: str,
+        trigger_type: str,
+        *,
+        idempotency_key: str,
+        trigger_id: str | None = None,
     ) -> "TriggeredRun | None":
         """§6.2 "created by the schedule": insert a queued run pinned to the
         flow's *published* version, or return None when the flow is inactive
         or unpublished (a Schedule may fire during deactivation). Idempotent
         per `idempotency_key` (at-least-once activity retries must not start
-        two runs for one fire)."""
+        two runs for one fire).
+
+        `trigger_id` (P12.2 TR10e) records the fire — including a skip — on the
+        trigger's health row; None records nothing."""
         ...
 
     async def create_error_run(
@@ -253,7 +262,7 @@ class RunStore(Protocol):
         these back rather than re-fetching against the now-advanced cursor."""
         ...
 
-    async def record_poll_state(
+    async def record_trigger_state(
         self,
         workspace_id: str,
         trigger_id: str,

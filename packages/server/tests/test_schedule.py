@@ -340,3 +340,43 @@ async def test_missing_cron_blocks_activation(api: httpx.AsyncClient) -> None:
     response = await api.post(f"/api/flows/{flow_id}/activate", headers=CSRF)
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "validation_error"
+
+
+async def test_a_fire_records_trigger_health(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    temporal_env: WorkflowEnvironment,
+) -> None:
+    """P12.2 TR10e end to end: activation seeds the health row, and a fire
+    records itself on it through `create_scheduled_run` → the store."""
+    flow = await _activated_flow(api)
+    schedule_id = await _schedule_id(admin_engine, flow["id"])
+    assert schedule_id is not None
+
+    async def _state() -> dict[str, Any] | None:
+        async with admin_engine.connect() as conn:
+            row = (
+                (
+                    await conn.execute(
+                        text(
+                            "SELECT ts.last_status, ts.fired_count FROM trigger_state ts"
+                            " JOIN triggers t ON t.id = ts.trigger_id WHERE t.flow_id = :id"
+                        ),
+                        {"id": flow["id"]},
+                    )
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row is not None else None
+
+    seeded = await _state()
+    assert seeded is not None and seeded["last_status"] is None
+
+    await temporal_env.client.get_schedule_handle(schedule_id).trigger()
+    await _wait_for_scheduled_run(api, flow["id"])
+
+    fired = await _state()
+    assert fired is not None
+    assert fired["last_status"] == "ok"
+    assert fired["fired_count"] == 1

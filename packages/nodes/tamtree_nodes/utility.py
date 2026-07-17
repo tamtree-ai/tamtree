@@ -94,6 +94,16 @@ class WebhookTriggerNode:
                     {"value": "when_finished", "label": "When the flow finishes"},
                 ],
             },
+            {
+                "name": "idempotency_header",
+                "label": "Idempotency header",
+                "type": "string",
+                "description": (
+                    "Optional request header (e.g. X-Idempotency-Key) whose value "
+                    "makes redeliveries safe: a repeat with the same value returns "
+                    "the original run instead of starting a new one."
+                ),
+            },
         ],
     )
 

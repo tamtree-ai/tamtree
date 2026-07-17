@@ -173,6 +173,14 @@ export function InsertDataMenu({
   });
 
   const anyPinned = resolved.some((s) => s.pinned);
+  // Say where the fields actually came from — pinned data, a test run, or (for a
+  // trigger step) its declared/observed payload. "From your last test run" alone
+  // is false the moment a trigger contributes fields it has never run for.
+  const subtitle = hasTrigger
+    ? 'From pinned data, a test run, or the trigger'
+    : anyPinned
+      ? 'From your last test run · pinned ✓'
+      : 'From your last test run';
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -190,9 +198,7 @@ export function InsertDataMenu({
       <PopoverContent aria-label="Insert data">
         <div className="border-b border-hairline px-3 py-2">
           <p className="text-[12.5px] font-semibold text-ink">Insert data</p>
-          <p className="text-[11.5px] text-ink-3">
-            From your last test run{anyPinned && ' · pinned ✓'}
-          </p>
+          <p className="text-[11.5px] text-ink-3">{subtitle}</p>
         </div>
         <div className="max-h-[280px] overflow-y-auto py-1">
           {resolved.length === 0 ? (

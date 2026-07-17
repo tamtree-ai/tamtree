@@ -59,7 +59,14 @@ def evaluate_item_filter(filter_expr: str, item: dict[str, Any]) -> FilterOutcom
     try:
         return FilterOutcome(passes=bool(resolve(expression, scope)))
     except ExpressionError as error:
-        return FilterOutcome(passes=True, error=str(error.message))
+        # The evaluator's message is precise but reads as a raw exception
+        # ("'NoneType' object is not subscriptable"); the health panel shows
+        # this verbatim to a non-technical author, so frame it as a sentence
+        # about their filter. The underlying detail stays, for whoever can use
+        # it. (The message is already secret-safe — it never carries the item.)
+        return FilterOutcome(
+            passes=True, error=f"this trigger's filter couldn't be checked: {error.message}"
+        )
 
 
 def filter_items(

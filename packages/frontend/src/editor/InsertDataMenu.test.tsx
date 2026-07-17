@@ -123,6 +123,20 @@ describe('trigger field sources (P12.2 TR10e c)', () => {
     expect(onPick).toHaveBeenCalledWith('hook', 'order_id');
   });
 
+  it('does not claim the fields came from a test run when a trigger sourced them', () => {
+    // The declared-schema fields above have never run — the subtitle must not
+    // say "From your last test run".
+    open(
+      <InsertDataMenu
+        steps={[{ id: 'hook', name: 'Webhook Trigger', isTrigger: true, triggerSchema: SCHEMA }]}
+        pinnedData={{}}
+        onPick={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText(/from your last test run/i)).toBeNull();
+    expect(screen.getByText(/from pinned data, a test run, or the trigger/i)).toBeInTheDocument();
+  });
+
   it('tells a bare trigger what to do instead of "run a test"', () => {
     open(
       <InsertDataMenu

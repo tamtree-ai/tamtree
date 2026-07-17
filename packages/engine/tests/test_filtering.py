@@ -45,6 +45,15 @@ def test_a_broken_expression_fails_open_and_reports() -> None:
     assert outcome.error
 
 
+def test_a_broken_filter_error_reads_as_a_sentence_not_an_exception() -> None:
+    """The health panel shows `last_error` verbatim to a non-technical author,
+    so it is framed as a sentence about their filter (the raw evaluator detail
+    is kept on the end for whoever can use it)."""
+    outcome = evaluate_item_filter("{{ $json['body']['x'] }}", {"body": None})
+    assert outcome.error is not None
+    assert outcome.error.startswith("this trigger's filter couldn't be checked:")
+
+
 def test_dot_access_is_an_error_not_a_silent_drop() -> None:
     """§6.7 has no dot access on dicts — the mistake authors will actually make.
     It must read as a broken filter (fail open + report), never as "no match"."""

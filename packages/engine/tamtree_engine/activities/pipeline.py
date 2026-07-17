@@ -69,6 +69,7 @@ from tamtree_engine.stores import (
     FlowProvider,
     ModelResolver,
     ObjectStore,
+    WorkspaceObjectStore,
     draft_definition_key,
     nested_trigger_input_key,
     run_options_key,
@@ -555,7 +556,11 @@ class PipelineActivities:
             node=node,
             inputs=inputs,
             node_items=node_items,
-            store=self._store(),
+            # Phase 0 (assets): the node sees a workspace-bound store handle, so
+            # `put_binary` writes under `ws/{ws}/…` and `get_binary` rejects a
+            # forged cross-tenant `storage_key` before dereference (§10.3-style
+            # wrapper; 01-current-state.md §6).
+            store=WorkspaceObjectStore(self._store(), inp.run.workspace_id),
             models=self._ctx.models,
             publish=self._publish,
             credential_provider=self._credential_provider(),

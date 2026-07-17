@@ -10,7 +10,9 @@ from tamtree_engine import (
     EngineSettings,
     FileObjectStore,
     InMemoryObjectStore,
+    ObjectStoreTenantError,
     RuntimeContext,
+    WorkspaceObjectStore,
     draft_definition_key,
 )
 from tamtree_engine.activities.pipeline import PipelineActivities
@@ -64,6 +66,68 @@ async def test_files_stay_under_root(tmp_path: Path) -> None:
     files = list(root.rglob("*.json"))
     assert len(files) == 1
     assert files[0].is_relative_to(root)
+
+
+# -- WorkspaceObjectStore (Phase 0 tenant wrapper) -----------------------------
+
+
+def _ws_store(workspace_id: str = "w1") -> tuple[WorkspaceObjectStore, InMemoryObjectStore]:
+    inner = InMemoryObjectStore()
+    return WorkspaceObjectStore(inner, workspace_id), inner
+
+
+async def test_ws_store_roundtrips_own_keys() -> None:
+    ws, inner = _ws_store()
+    await ws.put_bytes("ws/w1/binary/b1", b"payload")
+    assert await ws.get_bytes("ws/w1/binary/b1") == b"payload"
+    # It is a pass-through wrapper: the backend holds the same (unrewritten) key.
+    assert inner._bytes["ws/w1/binary/b1"] == b"payload"
+    await ws.put_json("ws/w1/assets/a1/content", {"k": 1})
+    assert await ws.get_json("ws/w1/assets/a1/content") == {"k": 1}
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "ws/w2/binary/b1",  # forged foreign tenant (the 01-current-state §6 read)
+        "ws/../w1/binary/b1",  # traversal to escape the ws segment
+        "../ws/w1/binary/b1",  # relative escape above the root
+        "/ws/w1/binary/b1",  # absolute escape (empty first segment)
+        "binary/b1",  # missing ws/{ws} prefix entirely
+        "ws/w1",  # workspace root, no object under it
+        "ws/w11/binary/b1",  # prefix look-alike, not this workspace
+        "wsx/w1/binary/b1",  # not the ws namespace
+        "ws/w1/../w2/binary/b1",  # traversal back out of the workspace
+    ],
+)
+async def test_ws_store_rejects_escape_and_forgery(key: str) -> None:
+    ws, inner = _ws_store()
+    for op in (
+        lambda: ws.put_bytes(key, b"x"),
+        lambda: ws.get_bytes(key),
+        lambda: ws.put_json(key, {}),
+        lambda: ws.get_json(key),
+        lambda: ws.delete_prefix(key),
+    ):
+        with pytest.raises(ObjectStoreTenantError):
+            await op()
+    # Nothing reached the backend on a rejected write.
+    assert inner._bytes == {} and inner._json == {}
+
+
+async def test_ws_store_forged_key_cannot_read_another_tenant() -> None:
+    # A binary genuinely written for w2 is unreadable through a w1-bound handle,
+    # even though both share one backend (the cross-tenant read is closed).
+    inner = InMemoryObjectStore()
+    await inner.put_bytes("ws/w2/binary/secret", b"tenant-2 bytes")
+    w1 = WorkspaceObjectStore(inner, "w1")
+    with pytest.raises(ObjectStoreTenantError):
+        await w1.get_bytes("ws/w2/binary/secret")
+
+
+def test_ws_store_rejects_bad_workspace_id() -> None:
+    with pytest.raises(ObjectStoreTenantError):
+        WorkspaceObjectStore(InMemoryObjectStore(), "../evil")
 
 
 # -- draft-run definition loading (§6.2 flow_version = 0) -----------------------

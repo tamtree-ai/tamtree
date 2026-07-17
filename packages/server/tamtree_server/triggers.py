@@ -18,11 +18,19 @@ flows.
 
 import contextlib
 import json
+from datetime import timedelta
 
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
-from tamtree_engine import TQ_DEFAULT, ScheduleFireInput, ScheduleFireWorkflow
+from tamtree_engine import (
+    TQ_DEFAULT,
+    TQ_IO,
+    PollFireInput,
+    PollFireWorkflow,
+    ScheduleFireInput,
+    ScheduleFireWorkflow,
+)
 from tamtree_sdk import FlowDefinition, NodeInstance
 from tamtree_sdk.ids import uuid7
 from temporalio.client import (
@@ -31,12 +39,14 @@ from temporalio.client import (
 from temporalio.client import (
     Schedule,
     ScheduleActionStartWorkflow,
+    ScheduleIntervalSpec,
     ScheduleOverlapPolicy,
     SchedulePolicy,
     ScheduleSpec,
 )
 from temporalio.service import RPCError
 
+from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError
 
 __all__ = ["deregister_flow_triggers", "register_flow_triggers"]
@@ -46,6 +56,7 @@ __all__ = ["deregister_flow_triggers", "register_flow_triggers"]
 TRIGGER_NODE_KINDS: dict[str, str] = {
     "tamtree.webhook_trigger": "webhook",
     "tamtree.schedule_trigger": "schedule",
+    "tamtree.poll_trigger": "polling",
 }
 
 
@@ -63,10 +74,15 @@ async def register_flow_triggers(
         conn, workspace_id=workspace_id, flow_id=flow_id, temporal=temporal
     )
     schedules: list[tuple[str, NodeInstance]] = []  # trigger row id -> node
+    polls: list[tuple[str, NodeInstance]] = []  # trigger row id -> node
     for node in definition.nodes:
         kind = TRIGGER_NODE_KINDS.get(node.type)
         if kind is None:
             continue
+        if kind == "polling":
+            # Validate (incl. the I1 per-workspace cap) *before* the INSERT so
+            # the count reflects only already-registered polling triggers.
+            await _require_poll(conn, workspace_id=workspace_id, node=node)
         trigger_id = str(uuid7())
         await conn.execute(
             text(
@@ -88,8 +104,47 @@ async def register_flow_triggers(
         elif kind == "schedule":
             _require_cron(node)
             schedules.append((trigger_id, node))
+        elif kind == "polling":
+            # Seed the durable cursor/dedupe/health row in the same transaction
+            # as the trigger row (defaults fill the rest); it dies with the
+            # trigger via ON DELETE CASCADE.
+            await conn.execute(
+                text("INSERT INTO trigger_state (trigger_id, workspace_id) VALUES (:tid, :ws)"),
+                {"tid": trigger_id, "ws": workspace_id},
+            )
+            polls.append((trigger_id, node))
 
     # Temporal Schedules last: every DB-level validation has already passed.
+    for trigger_id, node in polls:
+        if temporal is None:
+            raise ApiError(500, "internal", "temporal is unavailable")
+        schedule_id = f"tamtree-trigger-{trigger_id}"
+        await temporal.create_schedule(
+            schedule_id,
+            Schedule(
+                action=ScheduleActionStartWorkflow(
+                    PollFireWorkflow.run,
+                    PollFireInput(
+                        trigger_id=trigger_id, flow_id=flow_id, workspace_id=workspace_id
+                    ),
+                    id=f"fire-{trigger_id}",
+                    # I1 fairness: poll fires run on tq-io, never tq-default —
+                    # one tenant's chatty polls must not starve pipeline work.
+                    task_queue=TQ_IO,
+                ),
+                spec=ScheduleSpec(
+                    intervals=[
+                        ScheduleIntervalSpec(every=_poll_interval(node)),
+                    ]
+                ),
+                # A slow poll never stampedes: skip a fire while the prior one runs.
+                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+            ),
+        )
+        await conn.execute(
+            text("UPDATE triggers SET temporal_schedule_id = :sid WHERE id = :id"),
+            {"sid": schedule_id, "id": trigger_id},
+        )
     for trigger_id, node in schedules:
         if temporal is None:
             raise ApiError(500, "internal", "temporal is unavailable")
@@ -123,6 +178,57 @@ def _require_cron(node: NodeInstance) -> None:
             422,
             "validation_error",
             f"schedule trigger {node.id!r} has no 'cron' — set one before activating",
+        )
+
+
+def _poll_interval_minutes(node: NodeInstance) -> float:
+    """The validated `interval_minutes` param as a number (default 5)."""
+    raw = node.params.get("interval_minutes", 5)
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        raise ApiError(
+            422,
+            "validation_error",
+            f"poll trigger {node.id!r} 'interval_minutes' must be a number",
+        ) from None
+
+
+def _poll_interval(node: NodeInstance) -> timedelta:
+    return timedelta(minutes=_poll_interval_minutes(node))
+
+
+async def _require_poll(conn: AsyncConnection, *, workspace_id: str, node: NodeInstance) -> None:
+    """TR1 activation validation (I1 caps): a non-empty address, an interval at
+    or above the instance floor, and the workspace under its polling-trigger
+    cap. Runs before the trigger INSERT so the cap count excludes this row."""
+    url = node.params.get("url")
+    if not isinstance(url, str) or not url.strip():
+        raise ApiError(
+            422,
+            "validation_error",
+            f"poll trigger {node.id!r} has no 'url' — set the address to check before activating",
+        )
+    settings = Settings()
+    if _poll_interval_minutes(node) < settings.min_poll_interval_minutes:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"poll trigger {node.id!r} checks too often — the minimum is every "
+            f"{settings.min_poll_interval_minutes} minute(s)",
+        )
+    count = (
+        await conn.execute(
+            text("SELECT count(*) FROM triggers WHERE workspace_id = :ws AND type = 'polling'"),
+            {"ws": workspace_id},
+        )
+    ).scalar_one()
+    if int(count) >= settings.max_polling_triggers_per_workspace:
+        raise ApiError(
+            422,
+            "validation_error",
+            "this workspace already has the maximum "
+            f"{settings.max_polling_triggers_per_workspace} polling triggers",
         )
 
 

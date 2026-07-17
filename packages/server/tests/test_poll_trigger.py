@@ -1,0 +1,239 @@
+"""P12.1 CP-T1 acceptance: TR1 polling-trigger *registration*. Activation
+creates a Temporal Schedule (interval spec, overlap SKIP) on `tq-io` (I1
+fairness), seeds the durable `trigger_state` row, and enforces the activation
+guards — a non-empty address, the interval floor, and the per-workspace cap
+(I1). Deactivation deletes the Schedule and cascades the state row away.
+
+Firing the poll (the `execute_poll` activity + exactly-once ordering) lands in
+phase-1 task 3/4 and is covered after CP-T2 — this module never triggers the
+Schedule, so it needs no `tq-io` worker.
+"""
+
+import uuid
+from collections.abc import AsyncIterator
+from datetime import timedelta
+from typing import Any
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from redis.asyncio import Redis
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine import TQ_DEFAULT, EngineSettings, InMemoryObjectStore, RuntimeContext
+from tamtree_engine.temporal import create_worker
+from tamtree_sdk import PluginRegistry
+from tamtree_server.app import create_app
+from tamtree_server.auth import AuthDeps
+from tamtree_server.events import RedisRunEventStream
+from tamtree_server.flowprovider import PostgresFlowProvider
+from tamtree_server.runstore import PostgresRunStore
+from tamtree_server.v1 import V1Deps
+from temporalio.client import ScheduleOverlapPolicy
+from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.service import RPCError
+from temporalio.testing import WorkflowEnvironment
+
+CSRF = {"X-Tamtree-Client": "studio"}
+
+
+def _definition(
+    *, url: str | None = "https://feed.example.com/items", interval_minutes: Any = 5
+) -> dict[str, Any]:
+    params: dict[str, Any] = {"interval_minutes": interval_minutes}
+    if url is not None:
+        params["url"] = url
+    return {
+        "flow_type": "pipeline",
+        "nodes": [
+            {
+                "id": "poll",
+                "type": "tamtree.poll_trigger",
+                "position": [0.0, 0.0],
+                "params": params,
+            },
+            {
+                "id": "greet",
+                "type": "tamtree.set",
+                "position": [1.0, 0.0],
+                "params": {"fields": {"greeting": "hello"}},
+            },
+        ],
+        "connections": [{"from_node": "poll", "to_node": "greet"}],
+        "nodes_in_order": ["poll", "greet"],
+    }
+
+
+@pytest.fixture(scope="module")
+async def temporal_env() -> AsyncIterator[WorkflowEnvironment]:
+    environment = await WorkflowEnvironment.start_local(data_converter=pydantic_data_converter)
+    try:
+        yield environment
+    finally:
+        await environment.shutdown()
+
+
+@pytest.fixture(scope="module")
+def registry() -> PluginRegistry:
+    reg = PluginRegistry()
+    reg.discover()
+    return reg
+
+
+@pytest.fixture
+async def stack(
+    temporal_env: WorkflowEnvironment,
+    registry: PluginRegistry,
+    engine_role_engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    redis_client: Redis,
+) -> AsyncIterator[FastAPI]:
+    object_store = InMemoryObjectStore()
+    worker_ctx = RuntimeContext(
+        registry=registry,
+        settings=EngineSettings(),
+        object_store=object_store,
+        flows=PostgresFlowProvider(engine_role_engine),
+        runs=PostgresRunStore(engine_role_engine),
+        events=RedisRunEventStream(redis_client),
+    )
+    app = create_app(
+        V1Deps(
+            db=engine_role_engine,
+            registry=registry,
+            workspace_id=str(uuid.uuid4()),
+            temporal=temporal_env.client,
+            events=RedisRunEventStream(redis_client),
+            object_store=object_store,
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="poll-test-secret-0123456789abcdef"),
+    )
+    async with create_worker(temporal_env.client, worker_ctx, TQ_DEFAULT):
+        yield app
+
+
+@pytest.fixture
+async def api(stack: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=stack)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        register = await client.post(
+            "/api/auth/register",
+            json={
+                "name": "Poll Tester",
+                "email": f"poll-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert register.status_code == 201, register.text
+        yield client
+
+
+async def _activate(
+    api: httpx.AsyncClient, definition: dict[str, Any]
+) -> tuple[httpx.Response, str]:
+    """Create → publish → activate; returns the activate response and flow id."""
+    created = await api.post(
+        "/api/flows", json={"name": "poll flow", "definition": definition}, headers=CSRF
+    )
+    assert created.status_code == 201, created.text
+    flow_id = str(created.json()["id"])
+    assert (await api.post(f"/api/flows/{flow_id}/publish", headers=CSRF)).status_code == 200
+    response = await api.post(f"/api/flows/{flow_id}/activate", headers=CSRF)
+    return response, flow_id
+
+
+async def _poll_trigger_row(admin_engine: AsyncEngine, flow_id: str) -> Any:
+    async with admin_engine.begin() as conn:
+        return (
+            await conn.execute(
+                text(
+                    "SELECT id, temporal_schedule_id FROM triggers"
+                    " WHERE flow_id = :id AND type = 'polling'"
+                ),
+                {"id": flow_id},
+            )
+        ).first()
+
+
+async def test_activation_creates_schedule_on_io_queue_and_seeds_state(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    temporal_env: WorkflowEnvironment,
+) -> None:
+    response, flow_id = await _activate(api, _definition(interval_minutes=5))
+    assert response.status_code == 200, response.text
+
+    row = await _poll_trigger_row(admin_engine, flow_id)
+    assert row is not None and row.temporal_schedule_id
+
+    # The state row is seeded ready for the first fire.
+    async with admin_engine.begin() as conn:
+        state = (
+            await conn.execute(
+                text(
+                    "SELECT cursor, seen_keys, fired_count"
+                    " FROM trigger_state WHERE trigger_id = :tid"
+                ),
+                {"tid": str(row.id)},
+            )
+        ).first()
+    assert state is not None
+    assert state.fired_count == 0
+    assert list(state.seen_keys) == []
+
+    description = await temporal_env.client.get_schedule_handle(
+        str(row.temporal_schedule_id)
+    ).describe()
+    assert description.schedule.policy.overlap == ScheduleOverlapPolicy.SKIP
+    assert description.schedule.action.task_queue == "tq-io"
+    assert description.schedule.spec.intervals[0].every == timedelta(minutes=5)
+
+
+async def test_deactivate_deletes_schedule_and_cascades_state(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    temporal_env: WorkflowEnvironment,
+) -> None:
+    response, flow_id = await _activate(api, _definition())
+    assert response.status_code == 200, response.text
+    row = await _poll_trigger_row(admin_engine, flow_id)
+    assert row is not None
+    schedule_id = str(row.temporal_schedule_id)
+    trigger_id = str(row.id)
+
+    assert (await api.post(f"/api/flows/{flow_id}/deactivate", headers=CSRF)).status_code == 200
+
+    with pytest.raises(RPCError):
+        await temporal_env.client.get_schedule_handle(schedule_id).describe()
+    async with admin_engine.begin() as conn:
+        remaining = (
+            await conn.execute(
+                text("SELECT count(*) FROM trigger_state WHERE trigger_id = :tid"),
+                {"tid": trigger_id},
+            )
+        ).scalar_one()
+    assert remaining == 0
+
+
+async def test_missing_url_blocks_activation(api: httpx.AsyncClient) -> None:
+    response, _ = await _activate(api, _definition(url=None))
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
+async def test_interval_below_floor_blocks_activation(api: httpx.AsyncClient) -> None:
+    response, _ = await _activate(api, _definition(interval_minutes=0))
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
+async def test_per_workspace_cap_blocks_activation(
+    api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TAMTREE_MAX_POLLING_TRIGGERS_PER_WORKSPACE", "1")
+    first, _ = await _activate(api, _definition())
+    assert first.status_code == 200, first.text
+    second, _ = await _activate(api, _definition())
+    assert second.status_code == 422
+    assert second.json()["error"]["code"] == "validation_error"

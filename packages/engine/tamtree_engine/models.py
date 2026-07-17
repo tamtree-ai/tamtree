@@ -46,6 +46,7 @@ __all__ = [
     "PipelineCallResult",
     "PlanEdge",
     "PlanNode",
+    "PollFireInput",
     "PreparePipelineCallInput",
     "PrivacyEraseInput",
     "PublishedFlow",
@@ -92,6 +93,18 @@ class ScheduleFireInput(BaseModel):
     created by the fire's activity (§6.2: runs are created by the
     API/webhook/schedule, never inside workflow code)."""
 
+    flow_id: str
+    workspace_id: str
+
+
+class PollFireInput(BaseModel):
+    """One polling-trigger fire (P12.1 TR1): the Schedule starts a
+    `PollFireWorkflow` with the trigger coordinates. The fire's activity fetches
+    the endpoint, deduplicates against the durable cursor, and (only when there
+    is something new) creates the run row — like `ScheduleFireInput` plus the
+    `trigger_id` that keys the cursor/dedupe state."""
+
+    trigger_id: str
     flow_id: str
     workspace_id: str
 

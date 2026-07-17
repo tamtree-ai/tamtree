@@ -67,6 +67,7 @@ with workflow.unsafe.imports_passed_through():
         PipelineCallPlan,
         PipelineCallResult,
         PlanNode,
+        PollFireInput,
         PreparePipelineCallInput,
         PrivacyEraseInput,
         PromotionInput,
@@ -90,6 +91,7 @@ __all__ = [
     "KbIngestWorkflow",
     "OnlineEvalWorkflow",
     "PipelineWorkflow",
+    "PollFireWorkflow",
     "PrivacyEraseWorkflow",
     "PromotionWorkflow",
     "ScheduleFireWorkflow",
@@ -236,6 +238,26 @@ class ScheduleFireWorkflow:
                 parent_close_policy=workflow.ParentClosePolicy.ABANDON,
             )
         return start.run_id
+
+
+@workflow.defn
+class PollFireWorkflow:
+    """One polling-trigger fire (P12.1 TR1): fetch + dedupe in an activity,
+    then — only when there is something new — start the `PipelineWorkflow`
+    child on the flow's queue (`ScheduleFireWorkflow` pattern: the run row and
+    cursor advance commit atomically in the activity, ABANDON keeps the child
+    running so the Schedule's SKIP overlap policy meters *fires*, never
+    pipelines).
+
+    NOTE (CP-T1): the body is completed in phase-1 task 3/4 (the `execute_poll`
+    activity + exactly-once ordering). This class exists now so trigger
+    registration can reference the Schedule action; it is registered with the
+    worker but never invoked until activation lands a Schedule.
+    """
+
+    @workflow.run
+    async def run(self, inp: PollFireInput) -> str | None:
+        raise NotImplementedError("PollFireWorkflow body lands in P12.1 task 3/4")
 
 
 @workflow.defn

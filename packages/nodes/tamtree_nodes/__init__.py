@@ -17,6 +17,7 @@ from tamtree_nodes.connectors.launch import (
     TelegramSendMessageNode,
 )
 from tamtree_nodes.http import HttpRequestNode
+from tamtree_nodes.triggers import PollTriggerNode
 from tamtree_nodes.utility import (
     CrewNode,
     ErrorTriggerNode,
@@ -53,6 +54,7 @@ UtilityNode = (
     | ScheduleTriggerNode
     | CodeNode
     | HttpRequestNode
+    | PollTriggerNode
     | SlackPostMessageNode
     | GitHubCreateIssueNode
     | TelegramSendMessageNode
@@ -82,6 +84,7 @@ UTILITY_NODES: list[Any] = [
     ScheduleTriggerNode(),
     CodeNode(),
     HttpRequestNode(),
+    PollTriggerNode(),
     *CONNECTOR_NODES,
 ]
 
@@ -97,6 +100,7 @@ __all__ = [
     "ManualTriggerNode",
     "MergeNode",
     "NoOpNode",
+    "PollTriggerNode",
     "ScheduleTriggerNode",
     "SetNode",
     "SubprocessToolRuntime",

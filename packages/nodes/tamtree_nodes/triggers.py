@@ -1,0 +1,94 @@
+"""WS1 polling & ingress trigger nodes (P12 Triggers v1.1).
+
+These are `kind="trigger"` nodes: activation registers them (a Temporal
+Schedule for polling, per-kind ingress rows for the rest) and each fire
+injects the fetched/received items as the node's "main" input — `execute`
+passes them through, exactly like `WebhookTriggerNode`. The node carries only
+config + credential *references* (I7 — no secret material); the worker
+resolves and decrypts credentials at fire time.
+
+Split out of `utility.py` (which was getting long); registered through the
+same `tamtree.nodes` entry point via `UTILITY_NODES`.
+"""
+
+from typing import ClassVar
+
+from tamtree_sdk import ExecutionContext, Item, NodeManifest
+
+from tamtree_nodes.utility import _manifest
+
+__all__ = ["PollTriggerNode"]
+
+
+class PollTriggerNode:
+    """TR1 generic polling trigger: on a Temporal-Schedule interval the worker
+    fetches `url`, extracts items via `items_path`, deduplicates them against a
+    durable per-trigger cursor, and starts a run for the new items. Optional
+    HTTP auth resolves from the §7 credential store (decrypted in the worker).
+    `execute` passes the injected new items through (empty item on editor
+    test-runs, like Manual)."""
+
+    name: ClassVar[str] = "tamtree.poll_trigger"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.poll_trigger",
+        display_name="Poll for new data",
+        description="Checks an address on a schedule and starts the flow for anything new.",
+        kind="trigger",
+        inputs=[],
+        # Optional HTTP auth via the §7 store — the flow supplies the credential
+        # id (type -> id), never an inline secret (I7). All three are optional;
+        # the poll activity uses whichever one the flow supplies (at most one
+        # kind of HTTP auth per poll). Covers token-in-header/query, HTTP basic,
+        # and bearer feeds.
+        credentials=[
+            {"type": "api_key", "required": False},
+            {"type": "basic_auth", "required": False},
+            {"type": "bearer", "required": False},
+        ],
+        params=[
+            {
+                "name": "url",
+                "label": "Address to check",
+                "type": "string",
+                "required": True,
+                "description": "The HTTP address fetched on each check.",
+            },
+            {
+                "name": "interval_minutes",
+                "label": "How often to check (minutes)",
+                "type": "number",
+                "default": 5,
+                "description": "Minutes between checks.",
+            },
+            {
+                "name": "items_path",
+                "label": "Where the items are",
+                "type": "string",
+                "description": (
+                    "Expression selecting the list of items in the response, "
+                    "e.g. {{ $json.items }}. Leave empty to treat the whole "
+                    "response as one item (a top-level list becomes its elements)."
+                ),
+            },
+            {
+                "name": "dedupe_key",
+                "label": "Unique field",
+                "type": "string",
+                "default": "id",
+                "description": "The field on each item that says whether it has been seen before.",
+            },
+            {
+                "name": "fire_mode",
+                "label": "Start a run",
+                "type": "options",
+                "default": "batch",
+                "options": [
+                    {"value": "batch", "label": "Once for all new items"},
+                    {"value": "per_item", "label": "Once per new item"},
+                ],
+            },
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        return {"main": ctx.input_items() or [Item()]}

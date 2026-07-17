@@ -17,6 +17,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_engine import (
+    PER_ITEM_RUN_CAP,
     PolledRunSpec,
     PolledTrigger,
     RunLifecycleStatus,
@@ -644,10 +645,12 @@ class PostgresRunStore:
     ) -> list[TriggeredRun]:
         """P12.1 recovery: the runs already committed for one fire (idempotency
         keys begin `poll:{workflow_id}:`), in stable order — hand back rather
-        than re-fetch against the advanced cursor."""
-        # Escape LIKE metacharacters in the prefix so a `_`/`%`/`\` in a
-        # workflow id can never widen the match to another fire's runs.
-        escaped = idempotency_prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        than re-fetch against the advanced cursor. A fire's key indices are
+        bounded by `PER_ITEM_RUN_CAP`, so the exact candidate keys are
+        enumerable — an `= ANY` the unique (workspace_id, idempotency_key)
+        index serves, where a `LIKE prefix%` scan would not (CP-T5: exact
+        matching also makes wildcard widening impossible by construction)."""
+        keys = [f"{idempotency_prefix}{index}" for index in range(PER_ITEM_RUN_CAP)]
         async with self._engine.begin() as conn:
             await self._begin(conn, workspace_id)
             rows = (
@@ -655,10 +658,10 @@ class PostgresRunStore:
                     text(
                         "SELECT r.id, r.flow_version, f.task_queue"
                         " FROM runs r JOIN flows f ON f.id = r.flow_id"
-                        " WHERE r.idempotency_key LIKE :prefix ESCAPE '\\'"
+                        " WHERE r.idempotency_key = ANY(:keys)"
                         " ORDER BY r.idempotency_key"
                     ),
-                    {"prefix": escaped + "%"},
+                    {"keys": keys},
                 )
             ).all()
         return [

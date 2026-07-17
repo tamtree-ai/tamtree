@@ -1,10 +1,17 @@
 """P12.1 unit tests for the pure polling diff (`diff_poll_items`): extraction
 variants, baseline/no-backfill, dedupe by key and by content hash, the
-seen-window cap, and within-response de-duplication."""
+seen-window cap, oversized-response refusal, and within-response
+de-duplication."""
 
 from typing import Any
 
-from tamtree_engine.polling import SEEN_KEYS_CAP, PollDiff, diff_poll_items
+import pytest
+from tamtree_engine.polling import (
+    SEEN_KEYS_CAP,
+    FeedTooLargeError,
+    PollDiff,
+    diff_poll_items,
+)
 
 
 def _keys(
@@ -62,6 +69,17 @@ def test_seen_window_is_capped_to_newest_keys() -> None:
     assert len(diff.next_seen) == SEEN_KEYS_CAP
     assert diff.next_seen[-1] == "new"  # newest kept
     assert "k0" not in diff.next_seen  # oldest evicted
+
+
+def test_response_larger_than_seen_window_is_refused() -> None:
+    """A single response beyond SEEN_KEYS_CAP cannot be deduped with bounded
+    memory — baselining it would evict keys for items still in the feed and
+    re-fire them on every later poll, so it raises instead (no-backfill I8)."""
+    oversized = [{"id": str(i)} for i in range(SEEN_KEYS_CAP + 1)]
+    with pytest.raises(FeedTooLargeError):
+        _keys(oversized, baselined=False)
+    with pytest.raises(FeedTooLargeError):
+        _keys(oversized, baselined=True)
 
 
 def test_items_path_selects_nested_list() -> None:

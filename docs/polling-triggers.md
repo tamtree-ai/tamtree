@@ -43,6 +43,12 @@ faster than that window may re-run an item it had forgotten — size the *Unique
 field* and check interval accordingly. There is no cursor/high-water mark for
 generic polling; dedupe is by remembered keys.
 
+A single check that returns **more than 5,000 items** fails with an error
+recorded on the trigger: a response larger than the dedupe window cannot be
+tracked reliably, and processing it anyway would re-run forgotten items on
+every later check. Point *Where the items are* at a smaller (e.g. paginated
+or most-recent) listing instead.
+
 ## Per-item mode limits
 
 *Once per new item* starts at most **25 runs per check**; if a single check

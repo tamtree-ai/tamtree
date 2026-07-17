@@ -230,6 +230,16 @@ async def test_interval_below_floor_blocks_activation(api: httpx.AsyncClient) ->
     assert response.json()["error"]["code"] == "validation_error"
 
 
+@pytest.mark.parametrize("interval", ["nan", "inf", "-inf"])
+async def test_non_finite_interval_blocks_activation(api: httpx.AsyncClient, interval: str) -> None:
+    """NaN slips past any `<` floor comparison and both NaN and inf blow up
+    `timedelta` only *after* the trigger rows are written — reject at
+    validation (422), never a 500 mid-activation."""
+    response, _ = await _activate(api, _definition(interval_minutes=interval))
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
 async def test_per_workspace_cap_blocks_activation(
     api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -12,7 +12,9 @@ Two properties matter and are unit-tested in isolation:
 * **Bounded dedupe memory.** `seen_keys` is capped at the newest
   `SEEN_KEYS_CAP` keys; a feed churning faster than that window may re-fire an
   item it had forgotten (documented, acceptable for v1 — imap/cursor kinds in
-  later phases carry a real high-water mark in `cursor`).
+  later phases carry a real high-water mark in `cursor`). A *single response*
+  larger than the window is refused outright (`FeedTooLargeError`): baselining
+  it would drop keys for items still in the feed and re-fire them forever.
 """
 
 from __future__ import annotations
@@ -29,6 +31,18 @@ from tamtree_engine.expressions import ExpressionScope, resolve
 # Newest N dedupe keys retained per trigger (task 4 constant). Large enough for
 # busy feeds, bounded so `trigger_state.seen_keys` never grows without limit.
 SEEN_KEYS_CAP = 5000
+
+# per_item fire mode: at most N runs per fire (I1 burst bound). Also bounds the
+# idempotency-key indices a fire can use (`poll:{workflow_id}:{0..N-1}`), which
+# the store's crash-recovery lookup relies on.
+PER_ITEM_RUN_CAP = 25
+
+
+class FeedTooLargeError(ValueError):
+    """A single response held more items than `SEEN_KEYS_CAP` — the dedupe
+    window cannot cover the feed, so polling it would silently re-fire
+    forgotten items on every check. Raised instead, so the trigger records a
+    visible error and the no-backfill promise holds."""
 
 
 @dataclass(frozen=True)
@@ -99,6 +113,11 @@ def diff_poll_items(
     fires nothing; `baselined=True` fires only keys absent from `seen_keys`.
     """
     items = _extract(body, items_path)
+    if len(items) > SEEN_KEYS_CAP:
+        raise FeedTooLargeError(
+            f"the response holds {len(items)} items — more than the "
+            f"{SEEN_KEYS_CAP} this trigger can track"
+        )
     keyed = [(_key(item, dedupe_key), item) for item in items]
 
     if not baselined:

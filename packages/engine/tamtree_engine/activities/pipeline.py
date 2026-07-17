@@ -5,7 +5,7 @@ implementations resolve exclusively through `RuntimeContext.registry`
 deterministic per-(run, node) keys so retries stay idempotent.
 """
 
-import base64
+import contextlib
 import json
 import logging
 import time
@@ -25,7 +25,12 @@ from tamtree_sdk.events import (
     TokenEvent,
 )
 from tamtree_sdk.extensions import CredentialProvider
-from tamtree_sdk.http_client import ResponseTooLargeError, SafeHttpClient, check_egress_host
+from tamtree_sdk.http_client import (
+    ResponseTooLargeError,
+    SafeHttpClient,
+    check_egress_host,
+    credential_auth_headers,
+)
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.pricing import step_cost_usd
 from temporalio import activity
@@ -58,7 +63,7 @@ from tamtree_engine.models import (
     TriggeredRun,
     WorkflowPlan,
 )
-from tamtree_engine.polling import diff_poll_items
+from tamtree_engine.polling import PER_ITEM_RUN_CAP, FeedTooLargeError, diff_poll_items
 from tamtree_engine.runtime import TQ_DEFAULT, RuntimeContext
 from tamtree_engine.stores import (
     FlowProvider,
@@ -145,22 +150,17 @@ def _wait_seconds(node: NodeInstance) -> float:
         ) from error
 
 
-_PER_ITEM_RUN_CAP = 25  # per_item fire mode: at most N runs per fire (I1 burst bound)
-
-
-def _poll_batches(
-    items: list[dict[str, Any]], fire_mode: str
-) -> list[list[dict[str, Any]]]:
+def _poll_batches(items: list[dict[str, Any]], fire_mode: str) -> list[list[dict[str, Any]]]:
     """Split a fire's new items into per-run batches (P12.1 TR1): one batch of
     all items in `batch` mode; one item per run in `per_item`, capped at
-    `_PER_ITEM_RUN_CAP` with the overflow folded into the last run so a burst
+    `PER_ITEM_RUN_CAP` with the overflow folded into the last run so a burst
     never starts unbounded runs."""
     if fire_mode != "per_item":
         return [items]
-    if len(items) <= _PER_ITEM_RUN_CAP:
+    if len(items) <= PER_ITEM_RUN_CAP:
         return [[item] for item in items]
-    batches: list[list[dict[str, Any]]] = [[item] for item in items[: _PER_ITEM_RUN_CAP - 1]]
-    batches.append(items[_PER_ITEM_RUN_CAP - 1 :])
+    batches: list[list[dict[str, Any]]] = [[item] for item in items[: PER_ITEM_RUN_CAP - 1]]
+    batches.append(items[PER_ITEM_RUN_CAP - 1 :])
     return batches
 
 
@@ -733,13 +733,18 @@ class PipelineActivities:
             return []
 
         body = await self._fetch_poll(inp.workspace_id, url, config.get("credentials") or {})
-        diff = diff_poll_items(
-            body,
-            items_path=str(config.get("items_path") or ""),
-            dedupe_key=str(config.get("dedupe_key") or "id"),
-            seen_keys=trigger.seen_keys,
-            baselined=bool(trigger.cursor.get("baselined")),
-        )
+        try:
+            diff = diff_poll_items(
+                body,
+                items_path=str(config.get("items_path") or ""),
+                dedupe_key=str(config.get("dedupe_key") or "id"),
+                seen_keys=trigger.seen_keys,
+                baselined=bool(trigger.cursor.get("baselined")),
+            )
+        except FeedTooLargeError as error:
+            # Deterministic for this response — retrying cannot shrink the feed,
+            # so skip the bounded retries and record the (sanitized) error now.
+            raise ApplicationError(str(error), type="PollFetchError", non_retryable=True) from error
         if not diff.new_items:
             # Baseline (no backfill) or unchanged feed: advance dedupe state, no run.
             await runs.record_poll_state(
@@ -777,7 +782,15 @@ class PipelineActivities:
             seen_keys=diff.next_seen,
             sample={"item": diff.new_items[0]},
         )
-        return created or []
+        if created is None:
+            # Admission skipped (inactive flow / budget / quota): the cursor did
+            # not advance, so the next fire re-persists fresh objects under new
+            # run ids — delete these so repeated skips never accumulate orphans.
+            for spec in specs:
+                with contextlib.suppress(Exception):
+                    await self._store().delete_prefix(spec.input_ref)
+            return []
+        return created
 
     async def _fetch_poll(
         self, workspace_id: str, url: str, credential_refs: dict[str, Any]
@@ -816,7 +829,9 @@ class PipelineActivities:
         self, workspace_id: str, credential_refs: dict[str, Any]
     ) -> dict[str, str]:
         """Resolve at most one bound HTTP credential (§7, decrypted in-worker)
-        into request headers — bearer > basic > api_key. No binding = no auth."""
+        into request headers — bearer > basic > api_key. No binding = no auth;
+        a bound credential with no usable secret (e.g. an empty token) also
+        sends none, matching `credential_auth_headers` everywhere else."""
         provider = self._credential_provider()
         if not credential_refs or provider is None:
             return {}
@@ -825,13 +840,7 @@ class PipelineActivities:
             if not credential_id:
                 continue
             data = await provider.get(workspace_id, str(credential_id))
-            if type_ == "bearer":
-                return {"Authorization": f"Bearer {data.get('token', '')}"}
-            if type_ == "basic_auth":
-                raw = f"{data.get('username', '')}:{data.get('password', '')}".encode()
-                return {"Authorization": "Basic " + base64.b64encode(raw).decode()}
-            header_name = str(data.get("header_name") or "Authorization")
-            return {header_name: data.get("api_key", "")}
+            return credential_auth_headers(type_, data)
         return {}
 
     @activity.defn

@@ -187,11 +187,12 @@ async def test_poll_fire_runs_recovers_a_committed_fire(
     assert await store.poll_fire_runs(ws, idempotency_prefix="poll:wf-other:") == []
 
 
-async def test_poll_fire_runs_escapes_like_wildcards(
+async def test_poll_fire_runs_treats_prefix_metacharacters_literally(
     store: PostgresRunStore, admin_engine: AsyncEngine
 ) -> None:
-    """A `_` in the prefix is matched literally, not as a LIKE wildcard — so a
-    recovery prefix can never widen to another fire's runs."""
+    """CP-T5 regression: a `_` in the prefix can never widen recovery to
+    another fire's runs (exact `= ANY` key matching — a LIKE pattern would
+    treat `_` as any-char)."""
     ws = await _seed_workspace(admin_engine)
     flow = await _seed_active_flow(admin_engine, ws)
     trigger = await _seed_poll_trigger(admin_engine, ws, flow)
@@ -199,7 +200,6 @@ async def test_poll_fire_runs_escapes_like_wildcards(
         ws, flow, trigger, specs=[_spec("poll:wfXa:0")], cursor={}, seen_keys=[], sample=None
     )
 
-    # Unescaped, "poll:wf_a:%" would match "poll:wfXa:0" (_ = any char).
     assert await store.poll_fire_runs(ws, idempotency_prefix="poll:wf_a:") == []
     assert len(await store.poll_fire_runs(ws, idempotency_prefix="poll:wfXa:")) == 1
 

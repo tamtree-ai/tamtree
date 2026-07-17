@@ -238,9 +238,7 @@ class RunStore(Protocol):
         spec `idempotency_key`."""
         ...
 
-    async def load_poll_trigger(
-        self, workspace_id: str, trigger_id: str
-    ) -> "PolledTrigger | None":
+    async def load_poll_trigger(self, workspace_id: str, trigger_id: str) -> "PolledTrigger | None":
         """P12.1 TR1: the trigger's config + durable dedupe state for one fire,
         under workspace context (I1). None when the trigger is gone (a fire may
         race deactivation — the poll then completes quietly)."""

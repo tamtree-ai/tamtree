@@ -40,6 +40,8 @@ from temporalio.client import Client, WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 
+from .poll_store_stubs import PollStoreStubs
+
 WS = "11111111-1111-1111-1111-111111111111"
 
 
@@ -96,7 +98,7 @@ class AnswerRunner:
         return None
 
 
-class NullRunStore:
+class NullRunStore(PollStoreStubs):
     async def transition_run(
         self,
         workspace_id: str,
@@ -123,38 +125,6 @@ class NullRunStore:
 
     async def create_triggered_run(
         self, workspace_id: str, flow_id: str, trigger_type: str, *, idempotency_key: str
-    ) -> None:
-        return None
-
-    async def create_polled_run(
-        self,
-        workspace_id: str,
-        flow_id: str,
-        trigger_id: str,
-        *,
-        specs: Any,
-        cursor: Any,
-        seen_keys: Any,
-        sample: Any,
-    ) -> None:
-        return None
-
-    async def load_poll_trigger(self, workspace_id: str, trigger_id: str) -> None:
-        return None
-
-    async def poll_fire_runs(self, workspace_id: str, *, idempotency_prefix: str) -> list[Any]:
-        return []
-
-    async def record_poll_state(
-        self,
-        workspace_id: str,
-        trigger_id: str,
-        *,
-        status: str,
-        cursor: Any = None,
-        seen_keys: Any = None,
-        sample: Any = None,
-        error: Any = None,
     ) -> None:
         return None
 

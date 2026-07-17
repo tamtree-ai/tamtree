@@ -36,6 +36,8 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 
+from .poll_store_stubs import PollStoreStubs
+
 
 class AgentRootNode:
     """Registry stand-in for the crew's Agent root node (kind ai_root)."""
@@ -96,7 +98,7 @@ class ScriptedRunner:
         self.erased.append((workspace_id, conversation_ids))
 
 
-class SpyRunStore:
+class SpyRunStore(PollStoreStubs):
     def __init__(self) -> None:
         self.steps: list[StepRecord] = []
         self.transitions: list[tuple[str, RunLifecycleStatus]] = []
@@ -128,38 +130,6 @@ class SpyRunStore:
 
     async def create_triggered_run(
         self, workspace_id: str, flow_id: str, trigger_type: str, *, idempotency_key: str
-    ) -> None:
-        return None
-
-    async def create_polled_run(
-        self,
-        workspace_id: str,
-        flow_id: str,
-        trigger_id: str,
-        *,
-        specs: Any,
-        cursor: Any,
-        seen_keys: Any,
-        sample: Any,
-    ) -> None:
-        return None
-
-    async def load_poll_trigger(self, workspace_id: str, trigger_id: str) -> None:
-        return None
-
-    async def poll_fire_runs(self, workspace_id: str, *, idempotency_prefix: str) -> list[Any]:
-        return []
-
-    async def record_poll_state(
-        self,
-        workspace_id: str,
-        trigger_id: str,
-        *,
-        status: str,
-        cursor: Any = None,
-        seen_keys: Any = None,
-        sample: Any = None,
-        error: Any = None,
     ) -> None:
         return None
 

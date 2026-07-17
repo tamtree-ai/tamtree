@@ -89,6 +89,7 @@ from tamtree_engine.models import (
     UsageTotals,
     WorkflowPlan,
 )
+from tamtree_engine.polling import PER_ITEM_RUN_CAP
 from tamtree_engine.runtime import (
     ALL_TASK_QUEUES,
     NAMESPACE_RUNS,
@@ -139,6 +140,7 @@ __all__ = [
     "MAX_NESTING_DEPTH",
     "NAMESPACE_RUNS",
     "NAMESPACE_SYSTEM",
+    "PER_ITEM_RUN_CAP",
     "RUN_STATUSES",
     "TERMINAL_STATUSES",
     "TQ_CREW",

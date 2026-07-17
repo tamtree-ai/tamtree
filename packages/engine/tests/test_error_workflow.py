@@ -37,8 +37,10 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 
+from .poll_store_stubs import PollStoreStubs
 
-class DispatchingRunStore:
+
+class DispatchingRunStore(PollStoreStubs):
     """RunStore double whose `create_error_run` records the dispatch and —
     when armed — hands back the handler run the workflow then starts."""
 
@@ -80,38 +82,6 @@ class DispatchingRunStore:
 
     async def create_triggered_run(
         self, workspace_id: str, flow_id: str, trigger_type: str, *, idempotency_key: str
-    ) -> None:
-        return None
-
-    async def create_polled_run(
-        self,
-        workspace_id: str,
-        flow_id: str,
-        trigger_id: str,
-        *,
-        specs: Any,
-        cursor: Any,
-        seen_keys: Any,
-        sample: Any,
-    ) -> None:
-        return None
-
-    async def load_poll_trigger(self, workspace_id: str, trigger_id: str) -> None:
-        return None
-
-    async def poll_fire_runs(self, workspace_id: str, *, idempotency_prefix: str) -> list[Any]:
-        return []
-
-    async def record_poll_state(
-        self,
-        workspace_id: str,
-        trigger_id: str,
-        *,
-        status: str,
-        cursor: Any = None,
-        seen_keys: Any = None,
-        sample: Any = None,
-        error: Any = None,
     ) -> None:
         return None
 

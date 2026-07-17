@@ -32,13 +32,19 @@ CSRF = {"X-Tamtree-Client": "studio"}
 
 
 def _definition(
-    path: str | None, respond: str = "immediately", *, idempotency_header: str | None = None
+    path: str | None,
+    respond: str = "immediately",
+    *,
+    idempotency_header: str | None = None,
+    filter_expr: str | None = None,
 ) -> dict[str, Any]:
     params: dict[str, Any] = {"respond": respond}
     if path is not None:
         params["path"] = path
     if idempotency_header is not None:
         params["idempotency_header"] = idempotency_header
+    if filter_expr is not None:
+        params["filter"] = filter_expr
     return {
         "flow_type": "pipeline",
         "nodes": [
@@ -138,12 +144,15 @@ async def _activated_flow(
     respond: str = "immediately",
     *,
     idempotency_header: str | None = None,
+    filter_expr: str | None = None,
 ) -> dict[str, Any]:
     created = await api.post(
         "/api/flows",
         json={
             "name": f"hook {path[-6:]}",
-            "definition": _definition(path, respond, idempotency_header=idempotency_header),
+            "definition": _definition(
+                path, respond, idempotency_header=idempotency_header, filter_expr=filter_expr
+            ),
         },
         headers=CSRF,
     )
@@ -582,3 +591,99 @@ async def test_declared_input_schema_reaches_the_health_endpoint(
     assert response.status_code == 202, response.text
     (item,) = (await api.get(f"/api/flows/{flow_id}/triggers")).json()["items"]
     assert item["fired_count"] == 1
+
+
+# -- P12.2 TR10b: ingress filters -----------------------------------------------
+
+
+async def test_matching_request_starts_a_run(api: httpx.AsyncClient) -> None:
+    path = _path()
+    await _activated_flow(api, path, filter_expr="{{ $json['body']['status'] == 'open' }}")
+
+    response = await api.post(f"/webhook/{path}", json={"status": "open"})
+    assert response.status_code == 202, response.text
+    assert (await _wait_terminal(api, response.json()["run_id"]))["status"] == "succeeded"
+
+
+async def test_filtered_request_starts_nothing(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """A filtered delivery is a success from the caller's side — we received it
+    and decided it was not interesting — so it answers 200, not 202: there is no
+    run to poll for. Nothing is spent: no run row, no audit, no workflow."""
+    path = _path()
+    flow = await _activated_flow(api, path, filter_expr="{{ $json['body']['status'] == 'open' }}")
+
+    response = await api.post(f"/webhook/{path}", json={"status": "closed"})
+    assert response.status_code == 200, response.text
+    assert response.json() == {"filtered": True}
+    assert "run_id" not in response.json()
+
+    assert await _run_count(admin_engine, flow["id"]) == 0
+    async with admin_engine.connect() as conn:
+        audits = (
+            await conn.execute(
+                text(
+                    "SELECT count(*) FROM audit_log WHERE action = 'run.trigger'"
+                    " AND target_id = :flow"
+                ),
+                {"flow": flow["id"]},
+            )
+        ).scalar_one()
+    assert audits == 0
+
+    state = await _trigger_state(admin_engine, flow["id"])
+    assert state is not None
+    assert state["last_status"] == "filtered"
+    assert state["fired_count"] == 0
+
+
+async def test_filtered_count_is_visible_on_the_health_endpoint(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """ "My trigger never fires" must be answerable without guessing: the filter
+    said no, and the count says how often."""
+    path = _path()
+    flow = await _activated_flow(api, path, filter_expr="{{ $json['body']['status'] == 'open' }}")
+
+    for _ in range(3):
+        assert (await api.post(f"/webhook/{path}", json={"status": "closed"})).status_code == 200
+    assert (await api.post(f"/webhook/{path}", json={"status": "open"})).status_code == 202
+
+    (item,) = (await api.get(f"/api/flows/{flow['id']}/triggers")).json()["items"]
+    assert item["filtered_count"] == 3
+    assert item["fired_count"] == 1
+
+
+async def test_a_broken_filter_fails_open_and_records_the_error(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """I8: a typo must not silently discard a tenant's production events. The
+    request runs, and the health row says the filter is broken."""
+    path = _path()
+    flow = await _activated_flow(api, path, filter_expr="{{ $json.body.status == 'open' }}")
+
+    response = await api.post(f"/webhook/{path}", json={"status": "closed"})
+    assert response.status_code == 202, response.text
+
+    (item,) = (await api.get(f"/api/flows/{flow['id']}/triggers")).json()["items"]
+    assert item["fired_count"] == 1
+    assert item["last_status"] == "ok"
+    # The event ran; the health row is where the broken filter surfaces.
+    assert item["last_error"]
+
+
+async def test_filter_cannot_reach_beyond_the_item(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """SEC boundary: there are no prior nodes at ingress, so a filter that tries
+    to read one fails open (and is recorded) rather than resolving anything."""
+    path = _path()
+    flow = await _activated_flow(api, path, filter_expr="{{ $node('other').json['x'] }}")
+
+    response = await api.post(f"/webhook/{path}", json={"status": "open"})
+    assert response.status_code == 202, response.text  # fail open, never a 500
+
+    (item,) = (await api.get(f"/api/flows/{flow['id']}/triggers")).json()["items"]
+    assert item["fired_count"] == 1
+    assert item["last_error"]  # "unknown node 'other'" — it resolved nothing

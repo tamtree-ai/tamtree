@@ -15,7 +15,7 @@ from typing import ClassVar
 
 from tamtree_sdk import ExecutionContext, Item, NodeManifest
 
-from tamtree_nodes.utility import _PAYLOAD_SCHEMA_PARAM, _manifest
+from tamtree_nodes.utility import _FILTER_PARAM, _PAYLOAD_SCHEMA_PARAM, _manifest
 
 __all__ = ["PollTriggerNode"]
 
@@ -102,6 +102,7 @@ class PollTriggerNode:
                     "due, instead of exactly on the interval."
                 ),
             },
+            _FILTER_PARAM,
             _PAYLOAD_SCHEMA_PARAM,
         ],
     )

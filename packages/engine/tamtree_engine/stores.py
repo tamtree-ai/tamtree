@@ -272,6 +272,7 @@ class RunStore(Protocol):
         seen_keys: list[str] | None = None,
         sample: dict[str, Any] | None = None,
         error: str | None = None,
+        filtered_delta: int = 0,
     ) -> None:
         """P12.1 TR1 health/dedupe write for a fire that created no run — a
         baseline, an unchanged feed (`ok`), a gated skip (`skipped`), or a

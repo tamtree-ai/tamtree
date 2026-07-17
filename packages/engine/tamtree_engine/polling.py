@@ -27,6 +27,7 @@ from typing import Any
 from tamtree_sdk import Item
 
 from tamtree_engine.expressions import ExpressionScope, resolve
+from tamtree_engine.filtering import filter_items
 
 # Newest N dedupe keys retained per trigger (task 4 constant). Large enough for
 # busy feeds, bounded so `trigger_state.seen_keys` never grows without limit.
@@ -47,12 +48,17 @@ class FeedTooLargeError(ValueError):
 
 @dataclass(frozen=True)
 class PollDiff:
-    """The outcome of one diff: the new items to fire (empty on a baseline or
-    an unchanged feed) and the advanced dedupe state to persist."""
+    """The outcome of one diff: the new items to fire (empty on a baseline, an
+    unchanged feed, or one whose new items were all filtered out) and the
+    advanced dedupe state to persist."""
 
     new_items: list[dict[str, Any]] = field(default_factory=list)
     next_seen: list[str] = field(default_factory=list)
     next_cursor: dict[str, Any] = field(default_factory=dict)
+    #: TR10b: how many genuinely-new items this poll's filter dropped.
+    filtered_count: int = 0
+    #: TR10b: the first filter-expression error, when the filter itself broke.
+    filter_error: str | None = None
 
 
 def _content_hash(item: dict[str, Any]) -> str:
@@ -106,11 +112,20 @@ def diff_poll_items(
     dedupe_key: str,
     seen_keys: list[str],
     baselined: bool,
+    filter_expr: str = "",
 ) -> PollDiff:
     """Diff a fetched body against the durable dedupe state (see module docstring).
 
     `baselined=False` (the first successful poll) records everything as seen and
     fires nothing; `baselined=True` fires only keys absent from `seen_keys`.
+
+    `filter_expr` (TR10b) is applied to the new items — **after** their keys are
+    recorded as seen, never before. This is the subtle bit: a filtered item is
+    still an item this trigger has *dealt with*. If its key were left out of
+    `next_seen`, it would come back as new on the next poll, be re-evaluated,
+    be dropped again, and repeat for as long as it stays in the feed — so a
+    filter over a busy feed would grow into a permanent re-evaluation of every
+    item it ever rejected. Seen means judged, not fired.
     """
     items = _extract(body, items_path)
     if len(items) > SEEN_KEYS_CAP:
@@ -137,8 +152,14 @@ def diff_poll_items(
         fresh.append((key, item))
         fresh_keys_added.add(key)
 
+    # Every fresh key is recorded as seen regardless of the filter's verdict
+    # (see the docstring); only `new_items` narrows to what passed.
+    next_seen = _capped(seen_keys + [key for key, _ in fresh])
+    kept, filtered_count, filter_error = filter_items(filter_expr, [item for _, item in fresh])
     return PollDiff(
-        new_items=[item for _, item in fresh],
-        next_seen=_capped(seen_keys + [key for key, _ in fresh]),
+        new_items=kept,
+        next_seen=next_seen,
         next_cursor={"baselined": True},
+        filtered_count=filtered_count,
+        filter_error=filter_error,
     )

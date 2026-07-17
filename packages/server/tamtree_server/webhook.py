@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from tamtree_engine import TERMINAL_STATUSES, PipelineWorkflow, RunInput, trigger_input_key
+from tamtree_engine.filtering import evaluate_item_filter
 from tamtree_sdk.hooks import WorkspaceContext
 from tamtree_sdk.ids import uuid7
 from temporalio.exceptions import WorkflowAlreadyStartedError
@@ -68,6 +69,8 @@ async def _record_fire(
     *,
     status: str,
     sample: dict[str, Any] | None = None,
+    error: str | None = None,
+    filtered_delta: int = 0,
 ) -> None:
     """P12.2 TR10e: record the fire on the trigger's health row — best-effort,
     its own transaction, swallowing every failure (I8).
@@ -86,7 +89,9 @@ async def _record_fire(
                 trigger_id,
                 status=status,
                 sample=sample,
+                error=error,
                 fired_delta=1 if status == "ok" else 0,
+                filtered_delta=filtered_delta,
             )
     except Exception:
         logger.warning("webhook trigger_state health write failed", exc_info=True)
@@ -188,6 +193,7 @@ async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Respons
     respond = "immediately"
     trigger_id: str | None = None
     idempotency_header: str | None = None
+    filter_expr = ""
     for row in trigger_rows:
         config = row.config or {}
         if config.get("path") == path:
@@ -195,6 +201,7 @@ async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Respons
             trigger_id = str(row.id)
             header = config.get("idempotency_header")
             idempotency_header = header if isinstance(header, str) and header.strip() else None
+            filter_expr = str(config.get("filter") or "")
 
     # TR10c: Stripe-style redelivery. When the trigger names an idempotency
     # header and the caller sends it, key the run on the (trigger, value) pair —
@@ -221,9 +228,21 @@ async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Respons
         if original is not None:
             return _accepted(str(original.id), str(original.status))
 
+    item = await _trigger_item(request)
+
+    # TR10b: judge the request before spending anything on it — no run row, no
+    # object write, no workflow. The filter reads the item's `json` payload,
+    # which is what `$json` means to every other §6.7 expression, rather than
+    # the item envelope around it. A filtered delivery is a success from the
+    # caller's side — we received it and decided it was not interesting — so it
+    # answers 200, not 202: there is no run to poll for.
+    verdict = evaluate_item_filter(filter_expr, item["json"])
+    if not verdict.passes:
+        await _record_fire(deps, workspace_id, trigger_id, status="filtered", filtered_delta=1)
+        return JSONResponse({"filtered": True}, status_code=200)
+
     run_id = str(uuid7())
     input_ref = trigger_input_key(workspace_id, run_id)
-    item = await _trigger_item(request)
     await deps.object_store.put_json(input_ref, {"main": [item]})
     duplicate: tuple[str, str] | None = None
     async with _tx(deps, workspace_id) as conn:
@@ -293,7 +312,16 @@ async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Respons
     # The fire is committed and started: record it before answering, on both
     # respond modes (`when_finished` blocks for the run below, and health is
     # about the *fire*, not the run's outcome — runs have their own surface).
-    await _record_fire(deps, workspace_id, trigger_id, status="ok", sample=_redacted_sample(item))
+    # `verdict.error` carries a broken filter's message: the item was let
+    # through (fail open), and this is what makes the mistake findable.
+    await _record_fire(
+        deps,
+        workspace_id,
+        trigger_id,
+        status="ok",
+        sample=_redacted_sample(item),
+        error=verdict.error,
+    )
 
     if respond != "when_finished":
         return _accepted(run_id, "queued")

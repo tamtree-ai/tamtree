@@ -37,5 +37,6 @@ class PollStoreStubs:
         seen_keys: Any = None,
         sample: Any = None,
         error: Any = None,
+        filtered_delta: int = 0,
     ) -> None:
         return None

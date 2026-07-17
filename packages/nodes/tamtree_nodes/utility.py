@@ -70,6 +70,23 @@ _PAYLOAD_SCHEMA_PARAM: dict[str, Any] = {
     ),
 }
 
+# P12.2 TR10b: the ingress filter, shared by the kinds that receive items from
+# outside (webhook/poll). Evaluated per item at ingress — an item that does not
+# match starts no run at all, which is the point: it costs nothing.
+#
+# Field access is subscript-only (§6.7 has no dot access on dicts), so the
+# example must read `$json['status']`, never `$json.status`.
+_FILTER_PARAM: dict[str, Any] = {
+    "name": "filter",
+    "label": "Only start when",
+    "type": "string",
+    "description": (
+        "Optional condition each item must meet to start a run, e.g. "
+        "{{ $json['status'] == 'open' }}. Items that do not match are ignored. "
+        "Leave empty to accept everything."
+    ),
+}
+
 
 class ManualTriggerNode:
     name: ClassVar[str] = "tamtree.manual_trigger"
@@ -127,6 +144,7 @@ class WebhookTriggerNode:
                     "the original run instead of starting a new one."
                 ),
             },
+            _FILTER_PARAM,
             _PAYLOAD_SCHEMA_PARAM,
         ],
     )

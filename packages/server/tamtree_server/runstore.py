@@ -76,6 +76,7 @@ async def write_trigger_state(
     sample: dict[str, Any] | None = None,
     error: str | None = None,
     fired_delta: int = 0,
+    filtered_delta: int = 0,
 ) -> None:
     """P12.1/P12.2 TR10e: UPDATE `trigger_state` in the caller's (already
     workspace-scoped) transaction — always the health fields, and
@@ -106,6 +107,9 @@ async def write_trigger_state(
     if fired_delta:
         sets.append("fired_count = fired_count + :fired_delta")
         params["fired_delta"] = fired_delta
+    if filtered_delta:
+        sets.append("filtered_count = filtered_count + :filtered_delta")
+        params["filtered_delta"] = filtered_delta
     await conn.execute(
         text(f"UPDATE trigger_state SET {', '.join(sets)} WHERE trigger_id = :tid"),
         params,
@@ -776,6 +780,7 @@ class PostgresRunStore:
         seen_keys: list[str] | None = None,
         sample: dict[str, Any] | None = None,
         error: str | None = None,
+        filtered_delta: int = 0,
     ) -> None:
         """P12.1 health/dedupe write for a fire that created no run. Own
         best-effort transaction — a failed state write must never fail the
@@ -791,6 +796,7 @@ class PostgresRunStore:
                     seen_keys=seen_keys,
                     sample=sample,
                     error=error,
+                    filtered_delta=filtered_delta,
                 )
         except Exception:
             logger.warning("trigger_state health write failed", exc_info=True)

@@ -280,3 +280,74 @@ async def test_per_workspace_cap_blocks_activation(
     second, _ = await _activate(api, _definition())
     assert second.status_code == 422
     assert second.json()["error"]["code"] == "validation_error"
+
+
+# -- P12.2 TR10e: the health endpoint -------------------------------------------
+
+
+async def test_trigger_health_endpoint_reports_a_registered_poll(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """A registered-but-never-fired trigger reports itself with null health and
+    a live `next_fire_at` from its Temporal Schedule."""
+    response, flow_id = await _activate(api, _definition(interval_minutes=5))
+    assert response.status_code == 200, response.text
+
+    health = await api.get(f"/api/flows/{flow_id}/triggers")
+    assert health.status_code == 200, health.text
+    (item,) = health.json()["items"]
+    assert item["kind"] == "polling"
+    assert item["node_id"] == "poll"
+    assert item["enabled"] is True
+    assert item["last_status"] is None
+    assert item["last_fire_at"] is None
+    assert item["fired_count"] == 0
+    assert item["filtered_count"] == 0
+    assert item["last_sample"] is None
+    assert item["next_fire_at"] is not None  # the Schedule has upcoming fires
+
+
+async def test_trigger_health_reports_a_recorded_fire(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """The endpoint reads what the fire paths write — asserted here against a
+    state row written directly, so it covers the read half alone."""
+    response, flow_id = await _activate(api, _definition())
+    assert response.status_code == 200, response.text
+    row = await _poll_trigger_row(admin_engine, flow_id)
+    assert row is not None
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE trigger_state SET last_status = 'error', last_fire_at = now(),"
+                " last_error = 'the endpoint could not be reached', fired_count = 3,"
+                " last_sample = CAST(:sample AS jsonb) WHERE trigger_id = :tid"
+            ),
+            {"tid": str(row.id), "sample": '{"item": {"id": "42", "status": "open"}}'},
+        )
+
+    (item,) = (await api.get(f"/api/flows/{flow_id}/triggers")).json()["items"]
+    assert item["last_status"] == "error"
+    assert item["last_error"] == "the endpoint could not be reached"
+    assert item["fired_count"] == 3
+    assert item["last_sample"] == {"item": {"id": "42", "status": "open"}}
+
+
+async def test_trigger_health_is_empty_before_activation(api: httpx.AsyncClient) -> None:
+    """Drawing a trigger node is not registering one: health exists from
+    activation, and the editor needs to tell those states apart."""
+    created = await api.post(
+        "/api/flows", json={"name": "draft only", "definition": _definition()}, headers=CSRF
+    )
+    flow_id = created.json()["id"]
+
+    health = await api.get(f"/api/flows/{flow_id}/triggers")
+    assert health.status_code == 200
+    assert health.json()["items"] == []
+
+
+async def test_trigger_health_404s_on_an_unknown_flow(api: httpx.AsyncClient) -> None:
+    response = await api.get(f"/api/flows/{uuid.uuid4()}/triggers")
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "not_found"

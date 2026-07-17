@@ -33,6 +33,9 @@ import {
   type DragEvent,
 } from 'react';
 
+import { useQuery } from '@tanstack/react-query';
+
+import { listTriggerHealth, type TriggerHealth } from '../lib/flows';
 import {
   edgeId,
   flowToGraph,
@@ -130,6 +133,7 @@ export function EditorSidePanel({
         <ParamPanel
           instance={selected?.data.instance ?? null}
           manifest={selected?.data.manifest ?? null}
+          health={selected?.data.health}
           upstreamNames={upstreamNames}
           upstreamSteps={upstreamSteps}
           runId={runId}
@@ -306,6 +310,34 @@ function FlowCanvasInner({
       }),
     );
   }, [run, setNodes]);
+
+  /* P12.2 TR10e: registered-trigger health → the dot on trigger nodes. Polled
+     on a 30 s interval and on window focus — fires are minutes apart at best
+     (the poll-interval floor), so this needs no SSE. Empty until the flow is
+     activated; a failed fetch simply leaves the dots off. */
+  const triggerHealth = useQuery({
+    queryKey: ['trigger-health', flowId],
+    queryFn: () => listTriggerHealth(flowId),
+    enabled: Boolean(flowId),
+    refetchInterval: 30_000,
+    refetchOnWindowFocus: true,
+  });
+  const healthByNode = useMemo(() => {
+    const byNode = new Map<string, TriggerHealth>();
+    for (const item of triggerHealth.data?.items ?? []) {
+      if (item.node_id) byNode.set(item.node_id, item);
+    }
+    return byNode;
+  }, [triggerHealth.data]);
+  useEffect(() => {
+    setNodes((current) =>
+      current.map((node) => {
+        const health = healthByNode.get(node.id);
+        if (node.data.health === health) return node;
+        return { ...node, data: { ...node.data, health } };
+      }),
+    );
+  }, [healthByNode, setNodes]);
 
   const portType = useCallback(
     (nodeId: string, handle: string | null | undefined, side: 'inputs' | 'outputs') => {

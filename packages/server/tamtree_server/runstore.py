@@ -46,6 +46,26 @@ _AUDIT_INSERT = text(
 )
 
 
+# TR10e sample cap. `last_sample` is a convenience — it shows the user what
+# arrived and gives the P10.19 pills real field names — never the payload of
+# record (that is the run's own trigger input, in the object store). 16 KB keeps
+# a health read cheap no matter how fat a tenant's events are.
+SAMPLE_MAX_BYTES = 16 * 1024
+
+
+def _capped_sample(sample: dict[str, Any]) -> dict[str, Any]:
+    """`sample` when it serializes under the cap, else a marker in its place.
+
+    Slicing the encoded JSON at 16 KB would store a broken object, and the
+    pills that read this need whole keys — so an oversized sample is reported
+    as oversized rather than half-stored.
+    """
+    encoded = json.dumps(sample, default=str).encode("utf-8")
+    if len(encoded) <= SAMPLE_MAX_BYTES:
+        return sample
+    return {"truncated": True, "bytes": len(encoded)}
+
+
 async def write_trigger_state(
     conn: AsyncConnection,
     trigger_id: str,
@@ -82,7 +102,7 @@ async def write_trigger_state(
         params["seen_keys"] = seen_keys
     if sample is not None:
         sets.append("last_sample = CAST(:sample AS jsonb)")
-        params["sample"] = json.dumps(sample)
+        params["sample"] = json.dumps(_capped_sample(sample), default=str)
     if fired_delta:
         sets.append("fired_count = fired_count + :fired_delta")
         params["fired_delta"] = fired_delta

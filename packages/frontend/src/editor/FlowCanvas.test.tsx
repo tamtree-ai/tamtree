@@ -288,3 +288,84 @@ describe('FlowCanvas undo/redo', () => {
     expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled();
   });
 });
+
+describe('trigger health on the canvas (P12.2 TR10e)', () => {
+  /* React Flow leaves a node `visibility: hidden` until it is measured, and
+     jsdom never measures — so canvas nodes are outside the accessibility tree
+     here and `getByRole`/`getByLabelText` cannot see them (an accessible name
+     computes to "" for a hidden element). The dot is queried off the container
+     instead; a real browser renders it normally. */
+  const dot = (container: HTMLElement) => container.querySelector('[role="status"]');
+
+  function stubHealth(items: unknown[]) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        const body = url.includes('/triggers') ? { items } : { items: [] };
+        return Promise.resolve(
+          new Response(JSON.stringify(body), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }),
+    );
+  }
+
+  function health(overrides: Record<string, unknown> = {}) {
+    return {
+      trigger_id: 't1',
+      kind: 'schedule',
+      node_id: 'trigger_1',
+      enabled: true,
+      last_fire_at: new Date().toISOString(),
+      last_status: 'ok',
+      last_error: null,
+      fired_count: 1,
+      filtered_count: 0,
+      next_fire_at: null,
+      last_sample: null,
+      ...overrides,
+    };
+  }
+
+  function renderCanvas() {
+    stubResizeObserver();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <FlowCanvas
+            flowId="flow-1"
+            definition={triggerOnlyDefinition()}
+            manifests={CANVAS_MANIFESTS}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('shows no dot when the flow has no registered triggers', async () => {
+    stubHealth([]);
+    const { container } = renderCanvas();
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    expect(dot(container)).toBeNull();
+  });
+
+  it('matches health onto the node it was registered from', async () => {
+    stubHealth([health({ last_status: 'error', last_error: 'the endpoint could not be reached' })]);
+    const { container } = renderCanvas();
+
+    await waitFor(() => expect(dot(container)).not.toBeNull());
+    expect(dot(container)!.getAttribute('aria-label')).toBe('Trigger: Not working');
+    expect(dot(container)!.getAttribute('title')).toContain('the endpoint could not be reached');
+  });
+
+  it('leaves a node alone when the health belongs to a different node', async () => {
+    stubHealth([health({ node_id: 'some_other_node' })]);
+    const { container } = renderCanvas();
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    expect(dot(container)).toBeNull();
+  });
+});

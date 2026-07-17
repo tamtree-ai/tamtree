@@ -7,6 +7,7 @@
 
 import type { Edge, Node } from '@xyflow/react';
 
+import type { TriggerHealth } from '../lib/flows';
 import type {
   Connection,
   FlowDefinition,
@@ -23,6 +24,9 @@ export interface TamtreeNodeData {
   runStatus: RunStatus;
   /** This step's output is pinned (P3.4): test runs reuse the pinned items. */
   pinned?: boolean;
+  /** P12.2 TR10e: this trigger's registration health, once the flow is active.
+   *  Undefined on every non-trigger node and on unregistered triggers. */
+  health?: TriggerHealth;
   [key: string]: unknown;
 }
 

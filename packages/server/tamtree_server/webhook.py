@@ -44,8 +44,30 @@ webhook_router = APIRouter()
 STRIPPED_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization", "x-api-key"})
 
 
+def _redacted_sample(item: dict[str, Any]) -> dict[str, Any]:
+    """The stored `last_sample` for a webhook fire (P12.2 TR10e).
+
+    `_trigger_item` has already dropped `STRIPPED_HEADERS` from the item the run
+    receives, so this re-strip is a guard, not the strip: the sample is read
+    back by the health API and the editor, and a future change to the item
+    shape must not be able to turn auth material into stored, displayed data.
+    """
+    payload = dict(item.get("json") or {})
+    headers = payload.get("headers")
+    if isinstance(headers, dict):
+        payload["headers"] = {
+            name: value for name, value in headers.items() if name.lower() not in STRIPPED_HEADERS
+        }
+    return {"item": payload}
+
+
 async def _record_fire(
-    deps: V1Deps, workspace_id: str, trigger_id: str | None, *, status: str
+    deps: V1Deps,
+    workspace_id: str,
+    trigger_id: str | None,
+    *,
+    status: str,
+    sample: dict[str, Any] | None = None,
 ) -> None:
     """P12.2 TR10e: record the fire on the trigger's health row — best-effort,
     its own transaction, swallowing every failure (I8).
@@ -60,7 +82,11 @@ async def _record_fire(
     try:
         async with _tx(deps, workspace_id) as conn:
             await write_trigger_state(
-                conn, trigger_id, status=status, fired_delta=1 if status == "ok" else 0
+                conn,
+                trigger_id,
+                status=status,
+                sample=sample,
+                fired_delta=1 if status == "ok" else 0,
             )
     except Exception:
         logger.warning("webhook trigger_state health write failed", exc_info=True)
@@ -197,7 +223,8 @@ async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Respons
 
     run_id = str(uuid7())
     input_ref = trigger_input_key(workspace_id, run_id)
-    await deps.object_store.put_json(input_ref, {"main": [await _trigger_item(request)]})
+    item = await _trigger_item(request)
+    await deps.object_store.put_json(input_ref, {"main": [item]})
     duplicate: tuple[str, str] | None = None
     async with _tx(deps, workspace_id) as conn:
         await check_budget(conn, workspace_id)  # P4.9: 402 before the INSERT
@@ -266,7 +293,7 @@ async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Respons
     # The fire is committed and started: record it before answering, on both
     # respond modes (`when_finished` blocks for the run below, and health is
     # about the *fire*, not the run's outcome — runs have their own surface).
-    await _record_fire(deps, workspace_id, trigger_id, status="ok")
+    await _record_fire(deps, workspace_id, trigger_id, status="ok", sample=_redacted_sample(item))
 
     if respond != "when_finished":
         return _accepted(run_id, "queued")

@@ -5,6 +5,7 @@ headers never reach the trigger items, and unknown paths get the §11.1
 envelope."""
 
 import asyncio
+import json
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -491,3 +492,60 @@ async def test_health_write_failure_never_fails_the_ingress(
     # The fire ran; only its health went unrecorded.
     state = await _trigger_state(admin_engine, flow["id"])
     assert state is not None and state["fired_count"] == 0
+
+
+async def test_webhook_fire_stores_a_redacted_sample(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """TR10e sample capture: the fire stores what arrived so the editor (and
+    the P10.19 pills) can show real fields — with auth material stripped. The
+    sample is read back by the health API, so a leak here is a leak to every
+    viewer of the flow."""
+    path = _path()
+    flow = await _activated_flow(api, path)
+
+    response = await api.post(
+        f"/webhook/{path}?source=test",
+        json={"order": 42, "status": "open"},
+        headers={
+            "Authorization": "Bearer super-secret",
+            "X-Api-Key": "also-secret",
+            "Cookie": "session=secret",
+            "X-Custom": "kept",
+        },
+    )
+    assert response.status_code == 202, response.text
+
+    (item,) = (await api.get(f"/api/flows/{flow['id']}/triggers")).json()["items"]
+    sample = item["last_sample"]["item"]
+    assert sample["body"] == {"order": 42, "status": "open"}
+    assert sample["query"] == {"source": "test"}
+    assert sample["headers"]["x-custom"] == "kept"
+    for stripped in ("authorization", "x-api-key", "cookie"):
+        assert stripped not in sample["headers"]
+    assert "super-secret" not in json.dumps(item)
+    assert "also-secret" not in json.dumps(item)
+
+
+async def test_oversized_sample_is_reported_not_half_stored(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """A sample over the 16 KB cap becomes a marker: slicing the JSON would
+    store a broken object, and the pills that read it need whole keys. The run
+    itself still gets the full payload."""
+    path = _path()
+    flow = await _activated_flow(api, path)
+
+    response = await api.post(f"/webhook/{path}", json={"blob": "x" * (17 * 1024)})
+    assert response.status_code == 202, response.text
+
+    (item,) = (await api.get(f"/api/flows/{flow['id']}/triggers")).json()["items"]
+    assert item["last_sample"]["truncated"] is True
+    assert item["last_sample"]["bytes"] > 16 * 1024
+    assert item["last_status"] == "ok"
+
+    run_id = response.json()["run_id"]
+    assert (await _wait_terminal(api, run_id))["status"] == "succeeded"
+    trigger_out = (await api.get(f"/api/runs/{run_id}/nodes/hook/output")).json()
+    (run_item,) = trigger_out["ports"]["main"]
+    assert run_item["json"]["body"]["blob"] == "x" * (17 * 1024)

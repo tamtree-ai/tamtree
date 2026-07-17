@@ -187,6 +187,23 @@ async def test_poll_fire_runs_recovers_a_committed_fire(
     assert await store.poll_fire_runs(ws, idempotency_prefix="poll:wf-other:") == []
 
 
+async def test_poll_fire_runs_escapes_like_wildcards(
+    store: PostgresRunStore, admin_engine: AsyncEngine
+) -> None:
+    """A `_` in the prefix is matched literally, not as a LIKE wildcard — so a
+    recovery prefix can never widen to another fire's runs."""
+    ws = await _seed_workspace(admin_engine)
+    flow = await _seed_active_flow(admin_engine, ws)
+    trigger = await _seed_poll_trigger(admin_engine, ws, flow)
+    await store.create_polled_run(
+        ws, flow, trigger, specs=[_spec("poll:wfXa:0")], cursor={}, seen_keys=[], sample=None
+    )
+
+    # Unescaped, "poll:wf_a:%" would match "poll:wfXa:0" (_ = any char).
+    assert await store.poll_fire_runs(ws, idempotency_prefix="poll:wf_a:") == []
+    assert len(await store.poll_fire_runs(ws, idempotency_prefix="poll:wfXa:")) == 1
+
+
 async def test_skips_and_audits_at_concurrency_cap(
     store: PostgresRunStore, admin_engine: AsyncEngine
 ) -> None:

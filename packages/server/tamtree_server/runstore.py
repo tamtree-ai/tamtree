@@ -615,9 +615,7 @@ class PostgresRunStore:
             for spec in specs
         ]
 
-    async def load_poll_trigger(
-        self, workspace_id: str, trigger_id: str
-    ) -> PolledTrigger | None:
+    async def load_poll_trigger(self, workspace_id: str, trigger_id: str) -> PolledTrigger | None:
         """See RunStore.load_poll_trigger — trigger config joined to its durable
         `trigger_state` row, under workspace context (I1)."""
         async with self._engine.begin() as conn:
@@ -647,6 +645,9 @@ class PostgresRunStore:
         """P12.1 recovery: the runs already committed for one fire (idempotency
         keys begin `poll:{workflow_id}:`), in stable order — hand back rather
         than re-fetch against the advanced cursor."""
+        # Escape LIKE metacharacters in the prefix so a `_`/`%`/`\` in a
+        # workflow id can never widen the match to another fire's runs.
+        escaped = idempotency_prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         async with self._engine.begin() as conn:
             await self._begin(conn, workspace_id)
             rows = (
@@ -654,10 +655,10 @@ class PostgresRunStore:
                     text(
                         "SELECT r.id, r.flow_version, f.task_queue"
                         " FROM runs r JOIN flows f ON f.id = r.flow_id"
-                        " WHERE r.idempotency_key LIKE :prefix"
+                        " WHERE r.idempotency_key LIKE :prefix ESCAPE '\\'"
                         " ORDER BY r.idempotency_key"
                     ),
-                    {"prefix": idempotency_prefix + "%"},
+                    {"prefix": escaped + "%"},
                 )
             ).all()
         return [

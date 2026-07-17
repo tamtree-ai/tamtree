@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Protocol, runtime_checkable
 
 import httpx
 
+from tamtree_sdk.assets import AssetStore
 from tamtree_sdk.items import BinaryRef, Item
 from tamtree_sdk.manifest import NodeManifest
 
@@ -43,6 +44,14 @@ class ExecutionContext(Protocol):
     ) -> BinaryRef: ...
 
     async def get_binary(self, ref: BinaryRef) -> bytes: ...
+
+    @property
+    def assets(self) -> AssetStore: ...
+
+    # P14 Phase 1: the workspace Asset Library (§17.3). `Save Asset` graduates
+    # a run's bytes into a durable, listable object; `Load`/`List Asset` read
+    # them back. Tenant-scoped by the engine — a node can never reach another
+    # workspace's library.
 
     async def emit_event(self, event: "RunEvent") -> None: ...
 

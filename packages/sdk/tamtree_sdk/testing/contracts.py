@@ -8,6 +8,7 @@ against your implementation. Bases are deliberately not collected directly
 
 import pytest
 
+from tamtree_sdk.assets import AssetInfo, AssetStore
 from tamtree_sdk.context import ExecutionContext, Node
 from tamtree_sdk.extensions import (
     CredentialProvider,
@@ -398,6 +399,53 @@ class AuditSinkContract:
         sink = self.make_sink()
         assert isinstance(sink, AuditSink)
         await sink.record(AuditEntry(action="flow.publish", workspace_id="ws_a"))
+
+
+class AssetStoreContract:
+    """§17.3 `AssetStore` conformance: immutable save with content-hash dedupe,
+    resolve by id/name, and filtered listing (all tenant-scoped)."""
+
+    def make_store(self) -> AssetStore:
+        raise NotImplementedError("override make_store()")
+
+    async def test_save_then_resolve_by_id_and_name(self) -> None:
+        store = self.make_store()
+        assert isinstance(store, AssetStore)
+        info = await store.save(
+            data=b"logo-bytes", name="logo", mime_type="image/png", metadata={"tags": ["brand"]}
+        )
+        assert isinstance(info, AssetInfo)
+        assert info.kind == "image"  # auto-detected from the MIME type
+        assert info.source == "generated"  # a save from a run is generated
+        assert info.content_storage_key == f"{info.storage_key}/content"
+        assert (await store.resolve(asset_id=info.id)) == info
+        assert (await store.resolve(name="logo")) == info
+
+    async def test_save_dedupes_identical_bytes(self) -> None:
+        store = self.make_store()
+        first = await store.save(data=b"same", name="a", mime_type="text/plain")
+        again = await store.save(data=b"same", name="b", mime_type="text/plain")
+        assert again.id == first.id  # content-hash dedupe returns the existing asset
+
+    async def test_resolve_missing_returns_none(self) -> None:
+        store = self.make_store()
+        assert await store.resolve(asset_id="nope") is None
+        assert await store.resolve(name="nope") is None
+        assert await store.resolve() is None
+
+    async def test_list_filters_by_kind_and_tags(self) -> None:
+        store = self.make_store()
+        await store.save(
+            data=b"img", name="pic", mime_type="image/png", metadata={"tags": ["promo"]}
+        )
+        await store.save(data=b"doc", name="notes", mime_type="text/plain")
+        images = await store.list(kind="image")
+        assert [a.name for a in images] == ["pic"]
+        promo = await store.list(tags=["promo"])
+        assert [a.name for a in promo] == ["pic"]
+        by_name = await store.list(name_query="not")
+        assert [a.name for a in by_name] == ["notes"]
+        assert await store.list(kind="video") == []
 
 
 class NodeContract:

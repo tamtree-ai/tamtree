@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pydantic import BaseModel
 from tamtree_sdk import PluginRegistry
 
+from tamtree_engine.assets import AssetTxFactory
 from tamtree_engine.stores import (
     EvalGateway,
     EventPublisher,
@@ -72,3 +73,4 @@ class RuntimeContext:
     evals: EvalGateway | None = None  # WS4 eval plan/case-run/score seam (P7.4)
     promotions: PromotionGateway | None = None  # WS4 promotion-gate finalize seam (P7.5)
     skill_scans: SkillScanGateway | None = None  # WS3 async skill-scan seam (P7.8, D6)
+    asset_db: AssetTxFactory | None = None  # P14 Asset Library seam (`ctx.assets` DB txns)

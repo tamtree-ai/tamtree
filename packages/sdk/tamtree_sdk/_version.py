@@ -2,4 +2,6 @@
 
 from typing import Final
 
-CONTRACTS_VERSION: Final = "1.0.0"
+# 1.1.0 (P14 Phase 1): additive — `ExecutionContext.assets` + the `AssetStore`
+# seam (§17.3). Backward-compatible, so plugins pinned to `^1.0` still load.
+CONTRACTS_VERSION: Final = "1.1.0"

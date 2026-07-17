@@ -4,6 +4,7 @@ any third-party plugin would use (D10)."""
 
 from typing import Any
 
+from tamtree_nodes.assets import ListAssetsNode, LoadAssetNode, SaveAssetNode
 from tamtree_nodes.code import CodeNode, SubprocessToolRuntime
 from tamtree_nodes.connectors import CONNECTOR_NODES
 from tamtree_nodes.connectors.launch import (
@@ -63,6 +64,9 @@ UtilityNode = (
     | GmailSendNode
     | S3PutObjectNode
     | PostgresQueryNode
+    | SaveAssetNode
+    | LoadAssetNode
+    | ListAssetsNode
 )
 
 # `tamtree.nodes` entry-point target: the registry registers each instance
@@ -85,6 +89,9 @@ UTILITY_NODES: list[Any] = [
     CodeNode(),
     HttpRequestNode(),
     PollTriggerNode(),
+    SaveAssetNode(),
+    LoadAssetNode(),
+    ListAssetsNode(),
     *CONNECTOR_NODES,
 ]
 
@@ -97,10 +104,13 @@ __all__ = [
     "FilterNode",
     "HttpRequestNode",
     "IfNode",
+    "ListAssetsNode",
+    "LoadAssetNode",
     "ManualTriggerNode",
     "MergeNode",
     "NoOpNode",
     "PollTriggerNode",
+    "SaveAssetNode",
     "ScheduleTriggerNode",
     "SetNode",
     "SubprocessToolRuntime",

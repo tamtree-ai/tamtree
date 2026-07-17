@@ -8,6 +8,11 @@ from tamtree_engine.activities import (
     SkillScanActivities,
     WorkspaceHeavyLimiter,
 )
+from tamtree_engine.assets import (
+    AssetRecord,
+    AssetTxFactory,
+    DbAssetStore,
+)
 from tamtree_engine.expressions import (
     ExpressionError,
     ExpressionScope,
@@ -149,6 +154,8 @@ __all__ = [
     "TQ_DEFAULT",
     "TQ_HEAVY",
     "TQ_IO",
+    "AssetRecord",
+    "AssetTxFactory",
     "AttachmentRef",
     "CollectPipelineCallInput",
     "CrewActivities",
@@ -156,6 +163,7 @@ __all__ = [
     "CrewSegmentInput",
     "CrewSpec",
     "CrewWorkflow",
+    "DbAssetStore",
     "EmitOutputInput",
     "EngineSettings",
     "EvalActivities",

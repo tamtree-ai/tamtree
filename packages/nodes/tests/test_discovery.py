@@ -22,6 +22,9 @@ EXPECTED_NODES = {
     "tamtree.gmail_send",
     "tamtree.s3_put_object",
     "tamtree.postgres_query",
+    "tamtree.save_asset",
+    "tamtree.load_asset",
+    "tamtree.list_assets",
 }
 
 

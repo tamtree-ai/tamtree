@@ -1,12 +1,109 @@
 """Fakes for contract tests. Full ``NodeTestKit`` is in ``node_test_kit`` (P5.4)."""
 
+import hashlib
 import logging
+from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
 
+from tamtree_sdk.assets import AssetInfo, AssetSource
 from tamtree_sdk.events import RunEvent
 from tamtree_sdk.items import BinaryRef, Item
+
+
+def _detect_kind(mime_type: str) -> str:
+    top, _, sub = mime_type.lower().partition("/")
+    if top in {"image", "video", "audio"}:
+        return top
+    if top == "font" or "font" in sub or sub == "vnd.ms-fontobject":
+        return "font"
+    return "other"
+
+
+class FakeAssetStore:
+    """In-memory `AssetStore` (§17.3) for exercising the asset nodes. Shares
+    the owning context's binary dict so a `save` then a later `get_binary`
+    (via a `Load Asset` `BinaryRef`) resolves the same bytes; content-hash
+    dedupe and name/kind/tag filters mirror the real store."""
+
+    def __init__(self, *, workspace_id: str, run_id: str, binaries: dict[str, bytes]) -> None:
+        self._workspace_id = workspace_id
+        self._run_id = run_id
+        self._binaries = binaries
+        self._assets: list[AssetInfo] = []
+
+    def _seed(self, info: AssetInfo, data: bytes) -> None:
+        self._binaries[info.content_storage_key] = data
+        self._assets.append(info)
+
+    async def save(
+        self,
+        *,
+        data: bytes | BinaryRef,
+        name: str,
+        mime_type: str,
+        kind: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> AssetInfo:
+        raw = self._binaries[data.storage_key] if isinstance(data, BinaryRef) else data
+        content_hash = hashlib.sha256(raw).hexdigest()
+        for existing in self._assets:
+            if existing.content_hash == content_hash:
+                return existing
+        asset_id = f"asset_{len(self._assets)}"
+        now = datetime.now(UTC)
+        info = AssetInfo(
+            id=asset_id,
+            workspace_id=self._workspace_id,
+            name=name,
+            kind=kind or _detect_kind(mime_type),
+            mime_type=mime_type,
+            size_bytes=len(raw),
+            storage_key=f"ws/{self._workspace_id}/assets/{asset_id}",
+            content_hash=content_hash,
+            created_by_run_id=self._run_id,
+            created_at=now,
+            updated_at=now,
+            metadata=dict(metadata or {}),
+        )
+        self._seed(info, raw)
+        return info
+
+    async def resolve(
+        self, *, asset_id: str | None = None, name: str | None = None
+    ) -> AssetInfo | None:
+        if asset_id:
+            return next((a for a in self._assets if a.id == asset_id), None)
+        if name:
+            matches = [a for a in self._assets if a.name == name]
+            return matches[-1] if matches else None
+        return None
+
+    async def list(
+        self,
+        *,
+        kind: str | None = None,
+        source: AssetSource | None = None,
+        tags: Sequence[str] | None = None,
+        name_query: str | None = None,
+        created_after: datetime | None = None,
+        created_before: datetime | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[AssetInfo]:
+        results = list(reversed(self._assets))  # newest first
+        if kind:
+            results = [a for a in results if a.kind == kind]
+        if source:
+            results = [a for a in results if a.source == source]
+        if tags:
+            wanted = set(tags)
+            results = [a for a in results if wanted <= set(a.metadata.get("tags", []))]
+        if name_query:
+            results = [a for a in results if name_query.lower() in a.name.lower()]
+        return results[offset : offset + limit]
 
 
 class FakeExecutionContext:
@@ -38,6 +135,9 @@ class FakeExecutionContext:
         self._model_profiles = model_profiles or {}
         self._routing_rules = routing_rules or {}  # P6.6: tier -> ordered profile names
         self._binaries: dict[str, bytes] = {}
+        self.assets = FakeAssetStore(
+            workspace_id=workspace_id, run_id=run_id, binaries=self._binaries
+        )
         self._http: httpx.AsyncClient | None = None
         self._egress_block_private = egress_block_private
         self._egress_allowlist = list(egress_allowlist or [])

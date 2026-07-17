@@ -7,6 +7,7 @@ suites against your plugin. Requires the `testing` extra
 (`pip install tamtree-plugin-sdk[testing]`).
 """
 
+from tamtree_sdk.testing import AssetStoreContract as AssetStoreContract
 from tamtree_sdk.testing import AuditSinkContract as AuditSinkContract
 from tamtree_sdk.testing import AuthProviderContract as AuthProviderContract
 from tamtree_sdk.testing import Cassette as Cassette
@@ -29,6 +30,7 @@ from tamtree_sdk.testing import VectorStoreAdapterContract as VectorStoreAdapter
 from tamtree_sdk.testing import WorkspaceResolverContract as WorkspaceResolverContract
 
 __all__ = [
+    "AssetStoreContract",
     "AuditSinkContract",
     "AuthProviderContract",
     "Cassette",

@@ -20,6 +20,7 @@ from typing import Any
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from tamtree_engine import TERMINAL_STATUSES, PipelineWorkflow, RunInput, trigger_input_key
 from tamtree_sdk.hooks import WorkspaceContext
 from tamtree_sdk.ids import uuid7
@@ -128,51 +129,102 @@ async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Respons
             raise not_found  # registrations are deleted on deactivate; belt and braces
         trigger_rows = (
             await conn.execute(
-                text("SELECT config FROM triggers WHERE flow_id = :id AND type = 'webhook'"),
+                text("SELECT id, config FROM triggers WHERE flow_id = :id AND type = 'webhook'"),
                 {"id": flow_id},
             )
         ).all()
     respond = "immediately"
+    trigger_id: str | None = None
+    idempotency_header: str | None = None
     for row in trigger_rows:
         config = row.config or {}
         if config.get("path") == path:
             respond = config.get("respond") or "immediately"
+            trigger_id = str(row.id)
+            header = config.get("idempotency_header")
+            idempotency_header = header if isinstance(header, str) and header.strip() else None
+
+    # TR10c: Stripe-style redelivery. When the trigger names an idempotency
+    # header and the caller sends it, key the run on the (trigger, value) pair —
+    # trigger-scoped, so the same value across workspaces stays two runs (I1).
+    idempotency_key: str | None = None
+    if idempotency_header and trigger_id is not None:
+        header_value = request.headers.get(idempotency_header)
+        if header_value:
+            idempotency_key = f"whk-{trigger_id}-{header_value}"
+
+    if idempotency_key is not None:
+        # A duplicate returns the *original* run in the normal envelope — the
+        # caller cannot tell it was a redelivery, and no second run starts.
+        async with _tx(deps, workspace_id) as conn:
+            original = (
+                await conn.execute(
+                    text(
+                        "SELECT id, status FROM runs"
+                        " WHERE workspace_id = :ws AND idempotency_key = :key"
+                    ),
+                    {"ws": workspace_id, "key": idempotency_key},
+                )
+            ).first()
+        if original is not None:
+            return _accepted(str(original.id), str(original.status))
 
     run_id = str(uuid7())
     input_ref = trigger_input_key(workspace_id, run_id)
     await deps.object_store.put_json(input_ref, {"main": [await _trigger_item(request)]})
+    duplicate: tuple[str, str] | None = None
     async with _tx(deps, workspace_id) as conn:
         await check_budget(conn, workspace_id)  # P4.9: 402 before the INSERT
         await check_concurrency(conn, workspace_id)  # P9.7: 429, same transaction as the INSERT
-        await conn.execute(
-            text(
-                "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
-                " trigger_type, input_ref)"
-                " VALUES (:id, :ws, :flow_id, :version, 'queued', 'webhook', :input_ref)"
-            ),
-            {
-                "id": run_id,
-                "ws": workspace_id,
-                "flow_id": flow_id,
-                "version": int(flow.version),
-                "input_ref": input_ref,
-            },
-        )
-        # SEC-H1 run trigger, atomic with the run row. The caller is
-        # anonymous by design — the webhook path itself is the principal.
-        await record_audit(
-            conn,
-            WorkspaceContext(
-                workspace_id=workspace_id,
-                principal=f"webhook:{path}",
-                role=None,
-                scopes=[],
-            ),
-            action="run.trigger",
-            target_type="flow",
-            target_id=flow_id,
-            metadata={"run_id": run_id, "trigger": "webhook", "path": path},
-        )
+        try:
+            async with conn.begin_nested():  # keep the outer tx usable on conflict
+                await conn.execute(
+                    text(
+                        "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
+                        " trigger_type, input_ref, idempotency_key)"
+                        " VALUES (:id, :ws, :flow_id, :version, 'queued', 'webhook',"
+                        " :input_ref, :key)"
+                    ),
+                    {
+                        "id": run_id,
+                        "ws": workspace_id,
+                        "flow_id": flow_id,
+                        "version": int(flow.version),
+                        "input_ref": input_ref,
+                        "key": idempotency_key,
+                    },
+                )
+                # SEC-H1 run trigger, atomic with the run row (inside the nested
+                # block so a racing duplicate rolls it back too). The caller is
+                # anonymous by design — the webhook path itself is the principal.
+                await record_audit(
+                    conn,
+                    WorkspaceContext(
+                        workspace_id=workspace_id,
+                        principal=f"webhook:{path}",
+                        role=None,
+                        scopes=[],
+                    ),
+                    action="run.trigger",
+                    target_type="flow",
+                    target_id=flow_id,
+                    metadata={"run_id": run_id, "trigger": "webhook", "path": path},
+                )
+        except IntegrityError:  # concurrent redelivery raced us: hand back the original
+            original = (
+                await conn.execute(
+                    text(
+                        "SELECT id, status FROM runs"
+                        " WHERE workspace_id = :ws AND idempotency_key = :key"
+                    ),
+                    {"ws": workspace_id, "key": idempotency_key},
+                )
+            ).first()
+            if original is None:
+                raise
+            duplicate = (str(original.id), str(original.status))
+    if duplicate is not None:
+        return _accepted(*duplicate)
     with contextlib.suppress(WorkflowAlreadyStartedError):  # idempotent retry
         await deps.temporal.start_workflow(
             PipelineWorkflow.run,

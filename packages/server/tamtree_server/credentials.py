@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_sdk.groups import GROUP_CREDENTIAL_PROVIDERS
-from tamtree_sdk.http_client import SafeHttpClient
+from tamtree_sdk.http_client import SafeHttpClient, credential_auth_headers
 from tamtree_sdk.ids import uuid7
 
 from tamtree_server.credential_types import CREDENTIAL_TYPES
@@ -176,26 +176,8 @@ class EnvelopeEncryptionProvider:
         return credential_id
 
 
-def credential_auth_headers(type_: str, data: dict[str, str]) -> dict[str, str]:
-    """The outbound HTTP auth header(s) a credential contributes to a request.
-    Empty for a public/unknown credential or an OAuth credential that has not
-    completed its flow yet (no access token). Single source of truth for auth
-    headers across `test_connection`, the MCP client, and connectors."""
-    if type_ == "bearer":
-        token = data.get("token", "").strip()
-        return {"Authorization": f"Bearer {token}"} if token else {}
-    if type_ == "basic_auth":
-        import base64
-
-        raw = f"{data.get('username', '')}:{data.get('password', '')}".encode()
-        return {"Authorization": f"Basic {base64.b64encode(raw).decode()}"}
-    if type_ == "api_key":
-        header = data.get("header_name") or "Authorization"
-        return {header: data.get("api_key", "")}
-    if type_ == "oauth2":
-        token = data.get("access_token", "").strip()
-        return {"Authorization": f"Bearer {token}"} if token else {}
-    return {}
+# Hoisted to the SDK so the engine's poll fetch can share it (import-linter
+# Rule 1: engine cannot import server); re-exported here for existing callers.
 
 
 async def test_connection(

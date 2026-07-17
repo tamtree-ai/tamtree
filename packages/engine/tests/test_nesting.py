@@ -45,13 +45,15 @@ from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 
+from .poll_store_stubs import PollStoreStubs
+
 STEP_COST = Decimal("0.010500")  # 1000 in + 500 out at the priced fake rate
 
 
 # -- doubles ----------------------------------------------------------------
 
 
-class BudgetedRunStore:
+class BudgetedRunStore(PollStoreStubs):
     """RunStore double: records steps, sums terminal cost, trips
     `budget_exceeded` at `limit` (None = unlimited)."""
 

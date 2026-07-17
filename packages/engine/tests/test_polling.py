@@ -1,0 +1,110 @@
+"""P12.1 unit tests for the pure polling diff (`diff_poll_items`): extraction
+variants, baseline/no-backfill, dedupe by key and by content hash, the
+seen-window cap, oversized-response refusal, and within-response
+de-duplication."""
+
+from typing import Any
+
+import pytest
+from tamtree_engine.polling import (
+    SEEN_KEYS_CAP,
+    FeedTooLargeError,
+    PollDiff,
+    diff_poll_items,
+)
+
+
+def _keys(
+    body: Any,
+    *,
+    dedupe_key: str = "id",
+    seen_keys: list[str] | None = None,
+    baselined: bool = True,
+) -> PollDiff:
+    return diff_poll_items(
+        body,
+        items_path="",
+        dedupe_key=dedupe_key,
+        seen_keys=seen_keys or [],
+        baselined=baselined,
+    )
+
+
+def test_first_poll_baselines_and_fires_nothing() -> None:
+    diff = _keys([{"id": "a"}, {"id": "b"}], baselined=False)
+    assert diff.new_items == []
+    assert set(diff.next_seen) == {"a", "b"}
+    assert diff.next_cursor == {"baselined": True}
+
+
+def test_baselined_poll_fires_only_unseen() -> None:
+    diff = _keys([{"id": "a"}, {"id": "b"}, {"id": "c"}], seen_keys=["a", "b"])
+    assert diff.new_items == [{"id": "c"}]
+    assert set(diff.next_seen) == {"a", "b", "c"}
+
+
+def test_unchanged_feed_fires_nothing() -> None:
+    diff = _keys([{"id": "a"}, {"id": "b"}], seen_keys=["a", "b"])
+    assert diff.new_items == []
+
+
+def test_missing_dedupe_key_falls_back_to_content_hash() -> None:
+    first = _keys([{"title": "hello"}], baselined=False)
+    assert len(first.next_seen) == 1 and first.next_seen[0].startswith("sha256:")
+    # Same content is deduped against the baselined hash; different content fires.
+    again = _keys([{"title": "hello"}, {"title": "world"}], seen_keys=first.next_seen)
+    assert again.new_items == [{"title": "world"}]
+
+
+def test_duplicate_keys_within_one_response_fire_once() -> None:
+    diff = _keys([{"id": "a"}, {"id": "a"}, {"id": "b"}], seen_keys=[])
+    assert diff.new_items == [{"id": "a"}, {"id": "b"}]
+    assert set(diff.next_seen) == {"a", "b"}
+
+
+def test_seen_window_is_capped_to_newest_keys() -> None:
+    seen = [f"k{i}" for i in range(SEEN_KEYS_CAP)]
+    diff = _keys([{"id": "new"}], seen_keys=seen)
+    assert diff.new_items == [{"id": "new"}]
+    assert len(diff.next_seen) == SEEN_KEYS_CAP
+    assert diff.next_seen[-1] == "new"  # newest kept
+    assert "k0" not in diff.next_seen  # oldest evicted
+
+
+def test_response_larger_than_seen_window_is_refused() -> None:
+    """A single response beyond SEEN_KEYS_CAP cannot be deduped with bounded
+    memory — baselining it would evict keys for items still in the feed and
+    re-fire them on every later poll, so it raises instead (no-backfill I8)."""
+    oversized = [{"id": str(i)} for i in range(SEEN_KEYS_CAP + 1)]
+    with pytest.raises(FeedTooLargeError):
+        _keys(oversized, baselined=False)
+    with pytest.raises(FeedTooLargeError):
+        _keys(oversized, baselined=True)
+
+
+def test_items_path_selects_nested_list() -> None:
+    # §6.7 field access is subscript-only: `$json['items']`, never `$json.items`.
+    body = {"items": [{"id": "a"}, {"id": "b"}]}
+    diff = diff_poll_items(
+        body, items_path="{{ $json['items'] }}", dedupe_key="id", seen_keys=["a"], baselined=True
+    )
+    assert diff.new_items == [{"id": "b"}]
+
+
+def test_empty_items_path_top_level_list_becomes_elements() -> None:
+    diff = diff_poll_items(
+        [{"id": "a"}, {"id": "b"}], items_path="", dedupe_key="id", seen_keys=["a"], baselined=True
+    )
+    assert diff.new_items == [{"id": "b"}]
+
+
+def test_empty_items_path_single_object_is_one_item() -> None:
+    diff = diff_poll_items(
+        {"id": "solo"}, items_path="", dedupe_key="id", seen_keys=[], baselined=True
+    )
+    assert diff.new_items == [{"id": "solo"}]
+
+
+def test_non_object_elements_are_wrapped() -> None:
+    diff = diff_poll_items(["x", "y"], items_path="", dedupe_key="id", seen_keys=[], baselined=True)
+    assert diff.new_items == [{"value": "x"}, {"value": "y"}]

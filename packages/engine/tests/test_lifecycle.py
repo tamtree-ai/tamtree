@@ -26,6 +26,8 @@ from tamtree_sdk.events import RunEvent, TokenEvent
 from tamtree_sdk.groups import GROUP_NODES
 from temporalio.testing import ActivityEnvironment
 
+from .poll_store_stubs import PollStoreStubs
+
 
 class TestStateMachine:
     def test_happy_path_chain(self) -> None:
@@ -66,7 +68,7 @@ class TestStateMachine:
         assert {"succeeded", "failed", "cancelled"} == TERMINAL_STATUSES
 
 
-class FakeRunStore:
+class FakeRunStore(PollStoreStubs):
     """Enforces the same state machine a real store must (§6.2)."""
 
     def __init__(self) -> None:

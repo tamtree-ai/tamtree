@@ -40,6 +40,8 @@ from temporalio.client import Client, WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 
+from .poll_store_stubs import PollStoreStubs
+
 WS = "11111111-1111-1111-1111-111111111111"
 
 
@@ -96,7 +98,7 @@ class AnswerRunner:
         return None
 
 
-class NullRunStore:
+class NullRunStore(PollStoreStubs):
     async def transition_run(
         self,
         workspace_id: str,

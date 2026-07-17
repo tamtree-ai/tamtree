@@ -159,6 +159,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
             task_queues=tuple(queues) or ALL_TASK_QUEUES,
             ws_max_concurrent_heavy=settings.ws_max_concurrent_heavy,
             egress_block_private=settings.egress_block_private_effective(),
+            max_poll_response_bytes=settings.max_poll_response_bytes,
         ),
         object_store=object_store,
         flows=flows,

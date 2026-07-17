@@ -37,8 +37,10 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 
+from .poll_store_stubs import PollStoreStubs
 
-class DispatchingRunStore:
+
+class DispatchingRunStore(PollStoreStubs):
     """RunStore double whose `create_error_run` records the dispatch and —
     when armed — hands back the handler run the workflow then starts."""
 

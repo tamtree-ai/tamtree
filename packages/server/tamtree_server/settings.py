@@ -116,6 +116,19 @@ class Settings(BaseSettings):
     default_max_concurrent_runs: str = Field(
         default="", validation_alias="TAMTREE_DEFAULT_MAX_CONCURRENT_RUNS"
     )
+    # P12.1 TR1 polling triggers (I1 per-workspace caps): the max number of
+    # active polling triggers a workspace may register, and the floor on their
+    # poll interval — one tenant's chatty triggers must not starve another's.
+    max_polling_triggers_per_workspace: int = Field(
+        default=50, validation_alias="TAMTREE_MAX_POLLING_TRIGGERS_PER_WORKSPACE"
+    )
+    min_poll_interval_minutes: int = Field(
+        default=1, validation_alias="TAMTREE_MIN_POLL_INTERVAL_MINUTES"
+    )
+    # SEC-E1 mirror: cap the poll response body the worker will read (10 MB).
+    max_poll_response_bytes: int = Field(
+        default=10 * 1024 * 1024, validation_alias="TAMTREE_MAX_POLL_RESPONSE_BYTES"
+    )
 
     def egress_block_private_effective(self) -> bool:
         """SEC-C1 default: block private ranges in prod, allow in dev/Compose."""

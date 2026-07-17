@@ -9,6 +9,7 @@ resolved hosts, timeout and streamed response-size caps.
 from __future__ import annotations
 
 import asyncio
+import base64
 import ipaddress
 import socket
 from typing import Any
@@ -21,7 +22,30 @@ __all__ = [
     "ResponseTooLargeError",
     "SafeHttpClient",
     "check_egress_host",
+    "credential_auth_headers",
 ]
+
+
+def credential_auth_headers(type_: str, data: dict[str, str]) -> dict[str, str]:
+    """The outbound HTTP auth header(s) a credential contributes to a request.
+    Empty for a public/unknown credential or an OAuth credential that has not
+    completed its flow yet (no access token). Single source of truth for auth
+    headers across `test_connection`, the MCP client, connectors, and the
+    polling-trigger fetch."""
+    if type_ == "bearer":
+        token = data.get("token", "").strip()
+        return {"Authorization": f"Bearer {token}"} if token else {}
+    if type_ == "basic_auth":
+        raw = f"{data.get('username', '')}:{data.get('password', '')}".encode()
+        return {"Authorization": f"Basic {base64.b64encode(raw).decode()}"}
+    if type_ == "api_key":
+        header = data.get("header_name") or "Authorization"
+        return {header: data.get("api_key", "")}
+    if type_ == "oauth2":
+        token = data.get("access_token", "").strip()
+        return {"Authorization": f"Bearer {token}"} if token else {}
+    return {}
+
 
 _DEFAULT_TIMEOUT = 30.0
 _DEFAULT_MAX_BYTES = 25 * 1024 * 1024

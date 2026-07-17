@@ -36,6 +36,8 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 
+from .poll_store_stubs import PollStoreStubs
+
 
 class AgentRootNode:
     """Registry stand-in for the crew's Agent root node (kind ai_root)."""
@@ -96,7 +98,7 @@ class ScriptedRunner:
         self.erased.append((workspace_id, conversation_ids))
 
 
-class SpyRunStore:
+class SpyRunStore(PollStoreStubs):
     def __init__(self) -> None:
         self.steps: list[StepRecord] = []
         self.transitions: list[tuple[str, RunLifecycleStatus]] = []

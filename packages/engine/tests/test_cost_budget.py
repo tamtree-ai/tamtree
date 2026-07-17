@@ -45,10 +45,12 @@ from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
 
+from .poll_store_stubs import PollStoreStubs
+
 # -- fakes ---------------------------------------------------------------
 
 
-class BudgetedRunStore:
+class BudgetedRunStore(PollStoreStubs):
     """RunStore double: sums recorded step cost and trips `budget_exceeded`
     at `limit` (None = no budget), like the Postgres ledger check."""
 

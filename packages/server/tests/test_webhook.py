@@ -30,10 +30,14 @@ from temporalio.testing import WorkflowEnvironment
 CSRF = {"X-Tamtree-Client": "studio"}
 
 
-def _definition(path: str | None, respond: str = "immediately") -> dict[str, Any]:
+def _definition(
+    path: str | None, respond: str = "immediately", *, idempotency_header: str | None = None
+) -> dict[str, Any]:
     params: dict[str, Any] = {"respond": respond}
     if path is not None:
         params["path"] = path
+    if idempotency_header is not None:
+        params["idempotency_header"] = idempotency_header
     return {
         "flow_type": "pipeline",
         "nodes": [
@@ -128,11 +132,18 @@ def _path() -> str:
 
 
 async def _activated_flow(
-    api: httpx.AsyncClient, path: str, respond: str = "immediately"
+    api: httpx.AsyncClient,
+    path: str,
+    respond: str = "immediately",
+    *,
+    idempotency_header: str | None = None,
 ) -> dict[str, Any]:
     created = await api.post(
         "/api/flows",
-        json={"name": f"hook {path[-6:]}", "definition": _definition(path, respond)},
+        json={
+            "name": f"hook {path[-6:]}",
+            "definition": _definition(path, respond, idempotency_header=idempotency_header),
+        },
         headers=CSRF,
     )
     assert created.status_code == 201, created.text
@@ -320,3 +331,88 @@ async def test_webhook_role_serves_only_the_ingress(api: httpx.AsyncClient, stac
         assert response.json()["status"] == "succeeded"
         assert (await client.get("/api/flows")).status_code == 404
         assert (await client.post("/v1/flows", json={})).status_code == 404
+
+
+# -- TR10c webhook idempotency -----------------------------------------------------
+
+
+async def _run_count(admin_engine: AsyncEngine, flow_id: str) -> int:
+    async with admin_engine.connect() as conn:
+        return int(
+            (
+                await conn.execute(
+                    text("SELECT count(*) FROM runs WHERE flow_id = :f"), {"f": flow_id}
+                )
+            ).scalar_one()
+        )
+
+
+async def test_idempotent_redelivery_returns_the_original_run(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """A repeat with the same idempotency-header value returns the original run
+    (same run_id, one runs row, one audit row) — no second run."""
+    path = _path()
+    flow = await _activated_flow(api, path, idempotency_header="X-Idempotency-Key")
+    headers = {"X-Idempotency-Key": "evt-42"}
+
+    first = await api.post(f"/webhook/{path}", json={"order": 1}, headers=headers)
+    second = await api.post(f"/webhook/{path}", json={"order": 1}, headers=headers)
+    assert first.status_code == 202 and second.status_code == 202
+    assert first.json()["run_id"] == second.json()["run_id"]
+
+    assert await _run_count(admin_engine, flow["id"]) == 1
+    async with admin_engine.connect() as conn:
+        audits = (
+            await conn.execute(
+                text(
+                    "SELECT count(*) FROM audit_log WHERE action = 'run.trigger'"
+                    " AND metadata ->> 'run_id' = :run_id"
+                ),
+                {"run_id": first.json()["run_id"]},
+            )
+        ).scalar_one()
+    assert audits == 1
+
+
+async def test_distinct_idempotency_values_start_distinct_runs(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    path = _path()
+    flow = await _activated_flow(api, path, idempotency_header="X-Idempotency-Key")
+
+    a = await api.post(f"/webhook/{path}", json={}, headers={"X-Idempotency-Key": "a"})
+    b = await api.post(f"/webhook/{path}", json={}, headers={"X-Idempotency-Key": "b"})
+    assert a.json()["run_id"] != b.json()["run_id"]
+    assert await _run_count(admin_engine, flow["id"]) == 2
+
+
+async def test_missing_header_when_configured_is_non_breaking(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """Configured header absent from the request → processed as an ordinary
+    fire; each delivery starts its own run."""
+    path = _path()
+    flow = await _activated_flow(api, path, idempotency_header="X-Idempotency-Key")
+
+    first = await api.post(f"/webhook/{path}", json={})
+    second = await api.post(f"/webhook/{path}", json={})
+    assert first.json()["run_id"] != second.json()["run_id"]
+    assert await _run_count(admin_engine, flow["id"]) == 2
+
+
+async def test_idempotency_key_is_trigger_scoped(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """The key embeds the trigger id, so the same header value on a different
+    trigger is a different run (the cross-tenant property, I1)."""
+    path_a, path_b = _path(), _path()
+    flow_a = await _activated_flow(api, path_a, idempotency_header="X-Idempotency-Key")
+    flow_b = await _activated_flow(api, path_b, idempotency_header="X-Idempotency-Key")
+    headers = {"X-Idempotency-Key": "shared"}
+
+    run_a = (await api.post(f"/webhook/{path_a}", json={}, headers=headers)).json()["run_id"]
+    run_b = (await api.post(f"/webhook/{path_b}", json={}, headers=headers)).json()["run_id"]
+    assert run_a != run_b
+    assert await _run_count(admin_engine, flow_a["id"]) == 1
+    assert await _run_count(admin_engine, flow_b["id"]) == 1

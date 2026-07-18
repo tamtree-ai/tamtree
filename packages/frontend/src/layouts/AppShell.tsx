@@ -27,6 +27,7 @@ import {
   MessageCircle,
   MessageSquareHeart,
   Moon,
+  Plus,
   Search,
   Settings,
   Shield,
@@ -50,6 +51,8 @@ import {
   useWorkspaces,
 } from '../lib/session';
 import { useTheme } from '../lib/theme';
+import { Button } from '../components/ui/button';
+import { DialogShell, FIELD_CLASS } from '../components/ui/dialog-shell';
 import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover';
 
 const ROLE_LABEL: Record<string, string> = {
@@ -180,11 +183,71 @@ function SidebarLink({ item }: { item: NavItem }) {
 }
 
 /**
+ * A small modal to name and create a new workspace (WM4). On success the
+ * session is re-minted into the new workspace and we land on /dashboard.
+ */
+function CreateWorkspaceDialog({ onClose }: { onClose: () => void }) {
+  const { createWorkspace } = useSessionActions();
+  const navigate = useNavigate();
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!name.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await createWorkspace(name.trim());
+      navigate('/dashboard');
+    } catch (cause) {
+      setError(
+        cause instanceof ApiError ? cause.message : 'Could not create the workspace. Try again.',
+      );
+      setBusy(false);
+    }
+  }
+
+  return (
+    <DialogShell
+      title="Create workspace"
+      subtitle="A fresh, separate space that you'll own."
+      onClose={onClose}
+    >
+      <form className="space-y-4 px-5 py-4" onSubmit={submit}>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="new-workspace-name" className="text-[13px] font-medium text-ink">
+            Name
+          </label>
+          <input
+            id="new-workspace-name"
+            className={FIELD_CLASS}
+            value={name}
+            autoFocus
+            placeholder="e.g. Acme Marketing"
+            onChange={(event) => setName(event.target.value)}
+          />
+        </div>
+        {error && <p className="text-[13px] text-critical-ink">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={!name.trim() || busy}>
+            {busy ? 'Creating…' : 'Create'}
+          </Button>
+        </div>
+      </form>
+    </DialogShell>
+  );
+}
+
+/**
  * WM3 sidebar switcher: the brand block becomes a menu of the caller's
  * workspaces. Membership (not current-workspace role) is the gate, so a
  * single-membership user still gets the menu — consistency over cleverness.
- * "Create workspace" is intentionally absent until the phase-3 capability flag
- * lands (no dead menu entries).
+ * "Create workspace" shows only when the instance allows it (D-WM2 capability).
  */
 export function WorkspaceSwitcher() {
   const { data: user } = useSession();
@@ -195,9 +258,11 @@ export function WorkspaceSwitcher() {
   const [open, setOpen] = useState(false);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
 
   const others = (workspaces.data ?? []).filter((w) => w.id !== user?.workspace_id);
   const canManage = user?.role === 'admin' || user?.role === 'owner';
+  const canCreate = user?.capabilities?.can_create_workspace ?? false;
 
   async function onSwitch(id: string) {
     setError(null);
@@ -268,23 +333,35 @@ export function WorkspaceSwitcher() {
           </button>
         ))}
         {error && <p className="px-2.5 py-1.5 text-[12px] text-critical-ink">{error}</p>}
+        {(canCreate || canManage) && <div className="my-1 border-t border-hairline" />}
+        {canCreate && (
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              setCreateOpen(true);
+            }}
+            className="flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-[13px] text-ink-2 hover:bg-surface-2"
+          >
+            <Plus className="h-4 w-4 shrink-0" aria-hidden />
+            Create workspace
+          </button>
+        )}
         {canManage && (
-          <>
-            <div className="my-1 border-t border-hairline" />
-            <button
-              type="button"
-              onClick={() => {
-                setOpen(false);
-                navigate('/settings');
-              }}
-              className="flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-[13px] text-ink-2 hover:bg-surface-2"
-            >
-              <Settings className="h-4 w-4 shrink-0" aria-hidden />
-              Workspace settings
-            </button>
-          </>
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              navigate('/settings');
+            }}
+            className="flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-[13px] text-ink-2 hover:bg-surface-2"
+          >
+            <Settings className="h-4 w-4 shrink-0" aria-hidden />
+            Workspace settings
+          </button>
         )}
       </PopoverContent>
+      {createOpen && <CreateWorkspaceDialog onClose={() => setCreateOpen(false)} />}
     </Popover>
   );
 }

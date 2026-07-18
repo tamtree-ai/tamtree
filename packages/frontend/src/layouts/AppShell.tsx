@@ -253,13 +253,14 @@ function CreateWorkspaceDialog({ onClose }: { onClose: () => void }) {
 export function WorkspaceSwitcher() {
   const { data: user } = useSession();
   const workspaces = useWorkspaces();
-  const { switchWorkspace } = useSessionActions();
+  const { switchWorkspace, leaveWorkspace } = useSessionActions();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [leaving, setLeaving] = useState(false);
 
   const others = (workspaces.data ?? []).filter((w) => w.id !== user?.workspace_id);
   const canManage = user?.role === 'admin' || user?.role === 'owner';
@@ -283,6 +284,19 @@ export function WorkspaceSwitcher() {
       }
     } finally {
       setPendingId(null);
+    }
+  }
+
+  async function onLeave() {
+    setError(null);
+    setLeaving(true);
+    try {
+      const hasRemaining = await leaveWorkspace();
+      navigate(hasRemaining ? '/dashboard' : '/login');
+    } catch (cause) {
+      // Sole owner (409) surfaces its copy verbatim; anything else is generic.
+      setError(cause instanceof ApiError ? cause.message : 'Could not leave the workspace.');
+      setLeaving(false);
     }
   }
 
@@ -334,7 +348,16 @@ export function WorkspaceSwitcher() {
           </button>
         ))}
         {error && <p className="px-2.5 py-1.5 text-[12px] text-critical-ink">{error}</p>}
-        {(canCreate || canManage) && <div className="my-1 border-t border-hairline" />}
+        <div className="my-1 border-t border-hairline" />
+        <button
+          type="button"
+          disabled={leaving}
+          onClick={() => void onLeave()}
+          className="flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-[13px] text-ink-2 hover:bg-surface-2 disabled:opacity-60"
+        >
+          <LogOut className="h-4 w-4 shrink-0" aria-hidden />
+          {leaving ? 'Leaving…' : 'Leave workspace'}
+        </button>
         {canCreate && (
           <button
             type="button"

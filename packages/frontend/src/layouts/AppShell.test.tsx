@@ -40,6 +40,7 @@ function stubApi(opts: {
   me: SessionUser;
   workspaces: WorkspaceMembership[];
   switch?: { status: number; body: unknown };
+  leave?: { status: number; body: unknown };
 }) {
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
@@ -49,6 +50,10 @@ function stubApi(opts: {
     }
     if (url.includes('/api/auth/workspaces')) return json({ items: opts.workspaces });
     if (url.includes('/api/auth/me')) return json(opts.me);
+    if (url.endsWith('/api/workspaces/leave')) {
+      const r = opts.leave ?? { status: 200, body: opts.me };
+      return json(r.body, r.status);
+    }
     if (url.endsWith('/api/workspaces')) return json(opts.me, 201); // create
     return json({ items: [] });
   });
@@ -186,6 +191,44 @@ describe('WorkspaceSwitcher', () => {
     await waitFor(() =>
       expect(screen.queryByRole('dialog', { name: 'Create workspace' })).not.toBeInTheDocument(),
     );
+  });
+
+  it('leaving the current workspace posts and clears the cache', async () => {
+    const fetchMock = stubApi({ me: userIn('wsA', 'Alpha', 'editor'), workspaces: [alpha, beta] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const clearSpy = vi.spyOn(client, 'clear');
+    mountSwitcher(client);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch workspace' }));
+    fireEvent.click(await screen.findByText('Leave workspace'));
+
+    await waitFor(() => expect(clearSpy).toHaveBeenCalled());
+    const leaveCall = fetchMock.mock.calls.find((call) =>
+      String(call[0]).endsWith('/api/workspaces/leave'),
+    ) as unknown[] | undefined;
+    expect((leaveCall?.[1] as RequestInit | undefined)?.method).toBe('POST');
+  });
+
+  it('surfaces the 409 copy when the sole owner tries to leave', async () => {
+    stubApi({
+      me: userIn('wsA', 'Alpha', 'owner'),
+      workspaces: [alpha],
+      leave: {
+        status: 409,
+        body: { error: { code: 'conflict', message: 'A workspace must keep at least one owner' } },
+      },
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const clearSpy = vi.spyOn(client, 'clear');
+    mountSwitcher(client);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch workspace' }));
+    fireEvent.click(await screen.findByText('Leave workspace'));
+
+    expect(
+      await screen.findByText('A workspace must keep at least one owner'),
+    ).toBeInTheDocument();
+    expect(clearSpy).not.toHaveBeenCalled(); // no cache wipe on a failed leave
   });
 });
 

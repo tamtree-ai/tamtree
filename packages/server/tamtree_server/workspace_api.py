@@ -475,10 +475,18 @@ async def delete_workspace(
         ).one()
         if body.confirm_name != info.name:
             raise ApiError(422, "validation_error", "Type the workspace name exactly to confirm")
+        # Scope every read by workspace_id explicitly — the studio DB role can
+        # bypass RLS (deployments run the API as a superuser), so these must not
+        # lean on the tenant policy the way the NOBYPASSRLS worker roles can.
+        # This mirrors the P9.7 admission count (concurrency.py).
         live = (
             (
                 await conn.execute(
-                    text("SELECT count(*) AS n FROM runs WHERE status IN ('queued', 'running')")
+                    text(
+                        "SELECT count(*) AS n FROM runs"
+                        " WHERE workspace_id = :ws AND status IN ('queued', 'running')"
+                    ),
+                    {"ws": ws},
                 )
             )
             .one()
@@ -495,7 +503,10 @@ async def delete_workspace(
             )
         ]
         conversation_ids = [
-            str(row.id) for row in await conn.execute(text("SELECT id FROM conversations"))
+            str(row.id)
+            for row in await conn.execute(
+                text("SELECT id FROM conversations WHERE workspace_id = :ws"), {"ws": ws}
+            )
         ]
         # Capture Temporal Schedule ids before the cascade drops their rows.
         # The trigger/webhook *rows* cascade with the workspace; only Temporal —

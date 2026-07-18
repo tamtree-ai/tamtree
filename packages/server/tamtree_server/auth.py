@@ -545,6 +545,22 @@ class MeOut(BaseModel):
     role: str
 
 
+class WorkspaceMembershipOut(BaseModel):
+    id: str  # the workspace id
+    name: str
+    slug: str
+    role: str  # the caller's role in that workspace
+
+
+class WorkspaceMembershipList(BaseModel):
+    items: list[WorkspaceMembershipOut]
+    current_workspace_id: str
+
+
+class SwitchWorkspaceBody(BaseModel):
+    workspace_id: uuid.UUID  # non-UUID → the standard 422
+
+
 auth_router = APIRouter(prefix="/api/auth")
 # Everything on this router runs inside a resolved workspace context.
 studio_router = APIRouter(prefix="/api", dependencies=[Depends(require_workspace)])
@@ -622,6 +638,11 @@ async def register(body: RegisterBody, request: Request, response: Response) -> 
                     target_id=invite.invite_id,
                     metadata={"email": body.email, "role": role},
                 )
+            # WM1: a new account lands in the workspace it just created/joined.
+            await conn.execute(
+                text("UPDATE users SET last_workspace_id = :ws WHERE id = :id"),
+                {"ws": workspace_id, "id": str(row.id)},
+            )
     except IntegrityError as error:
         raise ApiError(409, "conflict", "An account with this email already exists") from error
     token = _mint_session(
@@ -694,8 +715,8 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
         user = (
             await conn.execute(
                 text(
-                    "SELECT id, email, password_hash, display_name, token_version "
-                    "FROM users WHERE email = :email"
+                    "SELECT id, email, password_hash, display_name, token_version, "
+                    "last_workspace_id FROM users WHERE email = :email"
                 ),
                 {"email": body.email},
             )
@@ -751,7 +772,15 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
             if body.invite_token is not None
             else "m.user_id = :user"
         )
-        membership_params: dict[str, str] = {"user": str(user.id)}
+        # WM1 landing rule: prefer the workspace this account last used (a NULL
+        # `last_workspace_id`, or one it was since removed from, matches no row
+        # and falls through to the oldest membership — the ASC tie-break). The
+        # invite branch still filters to the inviting workspace, so its landing
+        # is unchanged; binding :last_ws there is harmless.
+        membership_params: dict[str, str | None] = {
+            "user": str(user.id),
+            "last_ws": str(user.last_workspace_id) if user.last_workspace_id else None,
+        }
         if body.invite_token is not None:
             membership_params["ws"] = invite.workspace_id
         membership = (
@@ -759,7 +788,9 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
                 text(
                     "SELECT m.workspace_id, m.role, w.name AS workspace_name "
                     "FROM workspace_memberships m JOIN workspaces w ON w.id = m.workspace_id "
-                    f"WHERE {membership_where} ORDER BY m.created_at LIMIT 1"
+                    f"WHERE {membership_where} "
+                    "ORDER BY (m.workspace_id = CAST(:last_ws AS uuid)) DESC NULLS LAST, "
+                    "m.created_at ASC LIMIT 1"
                 ),
                 membership_params,
             )
@@ -784,6 +815,11 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
                 target_type="user",
                 target_id=str(user.id),
                 metadata={"email": str(user.email)},
+            )
+            # WM1: remember where this login landed for the next one.
+            await conn.execute(
+                text("UPDATE users SET last_workspace_id = :ws WHERE id = :id"),
+                {"ws": str(membership.workspace_id), "id": str(user.id)},
             )
     if membership is None:
         raise ApiError(403, "forbidden", "This account has no workspace")
@@ -939,6 +975,110 @@ async def me(request: Request, context: WorkspaceDep) -> MeOut:
         workspace_id=context.workspace_id,
         workspace_name=str(row.workspace_name),
         role=context.role or "",
+    )
+
+
+@auth_router.get("/workspaces")
+async def list_workspaces(request: Request, context: WorkspaceDep) -> WorkspaceMembershipList:
+    """WM8: every workspace this account belongs to, for the sidebar switcher.
+    The current-workspace role is irrelevant here (a viewer must still see the
+    menu) — membership, resolved pre-context under the 0003 `app.user_id`
+    policy (IW2), is the gate. Ordered by join time, like the login landing."""
+    deps = _auth_deps(request)
+    user_id = context.principal.removeprefix("user:")
+    async with deps.db.begin() as conn:
+        await conn.execute(text("SELECT set_config('app.user_id', :user, true)"), {"user": user_id})
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT m.workspace_id, m.role, w.name, w.slug "
+                    "FROM workspace_memberships m JOIN workspaces w ON w.id = m.workspace_id "
+                    "WHERE m.user_id = :user ORDER BY m.created_at"
+                ),
+                {"user": user_id},
+            )
+        ).all()
+    return WorkspaceMembershipList(
+        items=[
+            WorkspaceMembershipOut(
+                id=str(row.workspace_id),
+                name=str(row.name),
+                slug=str(row.slug),
+                role=str(row.role),
+            )
+            for row in rows
+        ],
+        current_workspace_id=context.workspace_id,
+    )
+
+
+@auth_router.post("/workspaces/switch")
+async def switch_workspace(
+    body: SwitchWorkspaceBody, request: Request, response: Response, context: WorkspaceDep
+) -> MeOut:
+    """WM3: re-mint the session into another of the caller's workspaces (IW1 —
+    one session seam, no second cookie). A switch is not re-authentication: no
+    password, no throttle. Non-membership returns the same 404 whether the
+    workspace exists or not (IW3 enumeration resistance)."""
+    deps = _auth_deps(request)
+    user_id = context.principal.removeprefix("user:")
+    target = str(body.workspace_id)
+    async with deps.db.begin() as conn:
+        await conn.execute(text("SELECT set_config('app.user_id', :user, true)"), {"user": user_id})
+        # One read: the membership (RLS-scoped to the caller) plus the identity
+        # columns MeOut needs and the *live* token_version. Re-reading tv here,
+        # not trusting the cookie's, lets a concurrent password change or
+        # membership removal win over the stale claim (SEC-A3). `users` and
+        # `workspaces` are grants-only, so the join crosses no RLS boundary.
+        membership = (
+            await conn.execute(
+                text(
+                    "SELECT m.role, w.name AS workspace_name, "
+                    "u.email, u.display_name, u.token_version "
+                    "FROM workspace_memberships m "
+                    "JOIN workspaces w ON w.id = m.workspace_id "
+                    "JOIN users u ON u.id = m.user_id "
+                    "WHERE m.user_id = :user AND m.workspace_id = :target"
+                ),
+                {"user": user_id, "target": target},
+            )
+        ).one_or_none()
+        if membership is None:
+            raise ApiError(404, "not_found", "You are not a member of this workspace")
+        await conn.execute(
+            text("UPDATE users SET last_workspace_id = :ws WHERE id = :id"),
+            {"ws": target, "id": user_id},
+        )
+        # The audit row lives in the target workspace (IW5).
+        await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": target})
+        await record_audit(
+            conn,
+            WorkspaceContext(
+                workspace_id=target,
+                principal=f"user:{user_id}",
+                role=str(membership.role),
+                scopes=[],
+            ),
+            action="auth.workspace_switch",
+            target_type="workspace",
+            target_id=target,
+            metadata={"from": context.workspace_id},
+        )
+    token = _mint_session(
+        deps,
+        user_id=user_id,
+        ws=target,
+        role=str(membership.role),
+        tv=int(membership.token_version),
+    )
+    _set_session_cookie(response, deps, token)
+    return MeOut(
+        id=user_id,
+        email=str(membership.email),
+        name=str(membership.display_name or ""),
+        workspace_id=target,
+        workspace_name=str(membership.workspace_name),
+        role=str(membership.role),
     )
 
 

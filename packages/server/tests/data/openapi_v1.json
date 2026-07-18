@@ -3307,6 +3307,37 @@
         "title": "InviteOut",
         "type": "object"
       },
+      "InvitePreview": {
+        "properties": {
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "workspace_name": {
+            "title": "Workspace Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace_name",
+          "role"
+        ],
+        "title": "InvitePreview",
+        "type": "object"
+      },
+      "InviteTokenBody": {
+        "properties": {
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "InviteTokenBody",
+        "type": "object"
+      },
       "Item": {
         "description": "One unit of data on a port; `json` carries structured data, `binary` named attachments.",
         "properties": {
@@ -3961,6 +3992,19 @@
           "revoked_at"
         ],
         "title": "KeyOut",
+        "type": "object"
+      },
+      "LeftWorkspace": {
+        "properties": {
+          "workspaces_remaining": {
+            "title": "Workspaces Remaining",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "workspaces_remaining"
+        ],
+        "title": "LeftWorkspace",
         "type": "object"
       },
       "LoginBody": {
@@ -7559,6 +7603,21 @@
           }
         },
         "title": "WidgetUpdate",
+        "type": "object"
+      },
+      "WorkspaceCreate": {
+        "properties": {
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "WorkspaceCreate",
         "type": "object"
       },
       "WorkspaceMembershipList": {

@@ -21,7 +21,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -31,11 +31,18 @@ from tamtree_sdk.ids import uuid7
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import (
     INVITE_DEFAULT_TTL_HOURS,
+    SESSION_COOKIE,
+    MeOut,
     WorkspaceDep,
+    _auth_deps,
+    _create_workspace,
+    _mint_session,
+    _set_session_cookie,
     generate_invite_token,
     require_workspace,
 )
 from tamtree_server.authz import require_role
+from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 __all__ = ["workspace_router"]
@@ -239,6 +246,158 @@ async def update_workspace(body: WorkspacePatch, deps: DepsDep, ctx: WorkspaceDe
                 metadata=changed,
             )
     return _workspace_out(row)
+
+
+# -- create / leave (WM4/WM5) ---------------------------------------------------
+
+
+class WorkspaceCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+
+class LeftWorkspace(BaseModel):
+    # 0 → the account has no workspace left; the FE routes to /login.
+    workspaces_remaining: int
+
+
+@workspace_router.post("/workspaces", status_code=201)
+async def create_workspace(
+    body: WorkspaceCreate,
+    request: Request,
+    response: Response,
+    deps: DepsDep,
+    ctx: WorkspaceDep,
+) -> MeOut:
+    """WM4: any signed-in member creates a workspace and is switched into it as
+    owner. The instance setting — not the caller's current-workspace role — is
+    the gate (a viewer in workspace A legitimately becomes owner of their new
+    one, D-WM2). Re-mints the one session into the new workspace (IW1)."""
+    settings = getattr(request.app.state, "settings", None) or Settings()
+    if not settings.allow_workspace_create:
+        raise ApiError(403, "forbidden", "Creating workspaces is disabled on this instance")
+    auth_deps = _auth_deps(request)
+    user_id = ctx.principal.removeprefix("user:")
+    async with deps.db.begin() as conn:
+        workspace_id, _ = await _create_workspace(conn, body.name, user_id)
+        user = (
+            await conn.execute(
+                text("SELECT email, display_name, token_version FROM users WHERE id = :id"),
+                {"id": user_id},
+            )
+        ).one()
+        await record_audit(
+            conn,
+            WorkspaceContext(
+                workspace_id=workspace_id, principal=ctx.principal, role="owner", scopes=[]
+            ),
+            action="workspace.create",
+            target_type="workspace",
+            target_id=workspace_id,
+            metadata={"name": body.name},
+        )
+    token = _mint_session(
+        auth_deps, user_id=user_id, ws=workspace_id, role="owner", tv=int(user.token_version)
+    )
+    _set_session_cookie(response, auth_deps, token)
+    return MeOut(
+        id=user_id,
+        email=str(user.email),
+        name=str(user.display_name or ""),
+        workspace_id=workspace_id,
+        workspace_name=body.name,
+        role="owner",
+    )
+
+
+@workspace_router.post("/workspaces/leave")
+async def leave_workspace(
+    request: Request, response: Response, deps: DepsDep, ctx: WorkspaceDep
+) -> MeOut | LeftWorkspace:
+    """WM5: the caller removes their own membership (self-service; removing
+    *others* stays the admin-gated DELETE members route). The sole owner cannot
+    leave — transfer ownership or delete the workspace instead. On success every
+    session is revoked (SEC-A3) and re-minted into the caller's next workspace
+    (last-used-else-oldest, excluding this one); if none remain, the cookie is
+    cleared and the FE routes to /login."""
+    auth_deps = _auth_deps(request)
+    user_id = ctx.principal.removeprefix("user:")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        # IW6: reuse the last-owner guard, never reimplement it.
+        await _guard_last_owner(conn, ctx.workspace_id, user_id)
+        last_ws = (
+            (
+                await conn.execute(
+                    text("SELECT last_workspace_id FROM users WHERE id = :id"), {"id": user_id}
+                )
+            )
+            .one()
+            .last_workspace_id
+        )
+        await conn.execute(
+            text("DELETE FROM workspace_memberships WHERE workspace_id = :ws AND user_id = :user"),
+            {"ws": ctx.workspace_id, "user": user_id},
+        )
+        await record_audit(
+            conn,
+            ctx,
+            action="member.leave",
+            target_type="workspace_member",
+            target_id=user_id,
+            metadata={"role": ctx.role},
+        )
+        await _revoke_sessions(conn, user_id)
+        # Landing among the remaining memberships (0003 policy, app.user_id):
+        # the left workspace no longer matches a row, so the DESC/ASC ordering
+        # falls through to last-used-else-oldest of what remains.
+        await conn.execute(text("SELECT set_config('app.user_id', :user, true)"), {"user": user_id})
+        landing = (
+            await conn.execute(
+                text(
+                    "SELECT m.workspace_id, m.role, w.name AS workspace_name"
+                    " FROM workspace_memberships m JOIN workspaces w ON w.id = m.workspace_id"
+                    " WHERE m.user_id = :user"
+                    " ORDER BY (m.workspace_id = CAST(:last_ws AS uuid)) DESC NULLS LAST,"
+                    " m.created_at ASC LIMIT 1"
+                ),
+                {"user": user_id, "last_ws": str(last_ws) if last_ws else None},
+            )
+        ).one_or_none()
+        if landing is None:
+            await conn.execute(
+                text("UPDATE users SET last_workspace_id = NULL WHERE id = :id"), {"id": user_id}
+            )
+            user = None
+        else:
+            await conn.execute(
+                text("UPDATE users SET last_workspace_id = :ws WHERE id = :id"),
+                {"ws": str(landing.workspace_id), "id": user_id},
+            )
+            user = (
+                await conn.execute(
+                    text("SELECT email, display_name, token_version FROM users WHERE id = :id"),
+                    {"id": user_id},
+                )
+            ).one()
+    if landing is None:
+        response.delete_cookie(SESSION_COOKIE, path="/")
+        return LeftWorkspace(workspaces_remaining=0)
+    assert user is not None
+    token = _mint_session(
+        auth_deps,
+        user_id=user_id,
+        ws=str(landing.workspace_id),
+        role=str(landing.role),
+        tv=int(user.token_version),
+    )
+    _set_session_cookie(response, auth_deps, token)
+    return MeOut(
+        id=user_id,
+        email=str(user.email),
+        name=str(user.display_name or ""),
+        workspace_id=str(landing.workspace_id),
+        workspace_name=str(landing.workspace_name),
+        role=str(landing.role),
+    )
 
 
 # -- members --------------------------------------------------------------------

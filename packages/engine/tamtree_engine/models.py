@@ -92,12 +92,19 @@ ResumeValue = str | dict[str, Any] | None
 
 class ScheduleFireInput(BaseModel):
     """One Temporal-Schedule fire (P3.3): the Schedule starts a
-    `ScheduleFireWorkflow` with only the flow coordinates — the run row is
-    created by the fire's activity (§6.2: runs are created by the
-    API/webhook/schedule, never inside workflow code)."""
+    `ScheduleFireWorkflow` with the flow coordinates — the run row is created
+    by the fire's activity (§6.2: runs are created by the API/webhook/schedule,
+    never inside workflow code).
+
+    `trigger_id` (P12.2 TR10e) keys the fire's `trigger_state` health row. It is
+    optional because Schedules created before TR10e carry a two-field payload:
+    such a fire still runs, it just records no health until the flow is
+    re-activated (registration is delete+recreate, so that refreshes the args).
+    """
 
     flow_id: str
     workspace_id: str
+    trigger_id: str | None = None
 
 
 class PollFireInput(BaseModel):

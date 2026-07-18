@@ -12,6 +12,32 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ## [Unreleased]
 
+### Added
+
+- **Polling triggers** — a *Poll for new data* trigger checks any JSON endpoint
+  on a schedule and starts runs for what's new, deduplicating against a durable
+  per-trigger cursor. The first check baselines the feed, so activating over an
+  endpoint that already lists thousands of rows starts nothing. Optional HTTP
+  auth resolves from the credential store.
+- **Schedule policies** — Schedule triggers choose what happens when a fire
+  overlaps a still-running one (skip / queue one / run in parallel), how far
+  back to catch up after an outage, and how much to spread their start time.
+  Running in parallel does not raise the workspace's concurrent-run quota.
+- **Ingress filters** — Webhook and poll triggers take an *Only start when*
+  condition, checked per item before a run exists: an event that does not match
+  costs nothing. A filter that errors lets the item through and records why,
+  rather than silently discarding events.
+- **Trigger activity** — every registered trigger reports its last fire, its
+  counts, and its next check, on the canvas and in the step's panel. This is the
+  only place a fire skipped by a run limit or budget becomes visible: those have
+  no caller to answer with an error.
+- **Trigger payload fields** — triggers can declare the fields they send (JSON
+  Schema) and remember a sample of the last real fire, so "Insert data" offers
+  real fields on the first step of a flow before it has ever run.
+- **Webhook idempotency** — a webhook trigger can name a header whose value makes
+  redeliveries safe: a repeat returns the original run instead of starting a
+  second one.
+
 ## [0.1.0] - unreleased
 
 First public release: an agent-first workflow orchestrator you can self-host.

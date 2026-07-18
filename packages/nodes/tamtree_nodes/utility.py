@@ -49,6 +49,60 @@ def _item(json: dict[str, Any], source: Item | None = None) -> Item:
     return Item.model_validate({"json": json, "binary": source.binary if source else None})
 
 
+# P12.2 TR10e (c): the "what does this trigger send?" declaration, shared by the
+# kinds whose payload only the author knows (manual/webhook/poll). Same value
+# shape as `subworkflow_trigger.input_schema` — JSON Schema over an item's json
+# payload — so one editor control and one mental model cover all of them.
+#
+# Unlike the sub-workflow trigger's, this one is **descriptive, not enforced**:
+# nothing is rejected for failing to match. It exists so the very first step of
+# a flow can offer real fields to pick from (P10.19 pills) before the trigger
+# has ever fired. Enforcing it would mean a webhook silently 4xx-ing a tenant's
+# live events over a stale declaration — a much worse trade than a wrong pill.
+#
+# A factory, not a shared dict: the schema describes the item's *json payload*,
+# and that shape differs per kind — a webhook wraps the request in
+# {'body': …, 'headers': …, 'query': …}, a poll's item is the feed entry
+# itself. A shared description would coach webhook authors into declaring
+# fields the pills then reference at the wrong depth.
+def _payload_schema_param(shape_note: str = "") -> dict[str, Any]:
+    return {
+        "name": "input_schema",
+        "label": "Fields this trigger sends",
+        "type": "json",
+        "description": (
+            "Optional JSON Schema describing the data this trigger produces, so "
+            "later steps can offer its fields before it has ever run. Nothing is "
+            "rejected for not matching." + shape_note
+        ),
+    }
+
+
+# P12.2 TR10b: the ingress filter, shared by the kinds that receive items from
+# outside (webhook/poll). Evaluated per item at ingress — an item that does not
+# match starts no run at all, which is the point: it costs nothing.
+#
+# A factory for the same reason as the schema param: the in-product example is
+# what authors copy, so it must match the kind's item shape — a webhook's
+# request body sits under `$json['body']`, a poll's feed entry IS `$json`. A
+# flat example on the webhook kind would make a copied filter compare a key
+# that resolves to None, silently dropping every delivery.
+#
+# Field access is subscript-only (§6.7 has no dot access on dicts), so the
+# example must read `$json['status']`, never `$json.status`.
+def _filter_param(example: str) -> dict[str, Any]:
+    return {
+        "name": "filter",
+        "label": "Only start when",
+        "type": "string",
+        "description": (
+            f"Optional condition each item must meet to start a run, e.g. "
+            f"{example}. Items that do not match are ignored. "
+            f"Leave empty to accept everything."
+        ),
+    }
+
+
 class ManualTriggerNode:
     name: ClassVar[str] = "tamtree.manual_trigger"
     manifest: ClassVar[NodeManifest] = _manifest(
@@ -57,6 +111,7 @@ class ManualTriggerNode:
         description="Starts the flow when you run it from the editor or CLI.",
         kind="trigger",
         inputs=[],
+        params=[_payload_schema_param()],
     )
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
@@ -104,6 +159,16 @@ class WebhookTriggerNode:
                     "the original run instead of starting a new one."
                 ),
             },
+            # The webhook item wraps the request: the payload the caller sent is
+            # `$json['body']`, next to `headers` and `query` — both the filter
+            # example and the schema note must say so, or a copied filter/pill
+            # compares a top-level key that is never there.
+            _filter_param("{{ $json['body']['status'] == 'open' }}"),
+            _payload_schema_param(
+                " A webhook's data is {'body': …, 'headers': …, 'query': …} — "
+                "declare those top-level keys (the request payload goes under "
+                "'body'), not the payload's own fields."
+            ),
         ],
     )
 
@@ -113,10 +178,13 @@ class WebhookTriggerNode:
 
 class ScheduleTriggerNode:
     """P3.3 cron trigger: activation creates a Temporal Schedule from the
-    `cron` param (overlap policy: skip); each fire creates a run whose
-    trigger items — if the fire recorded any — are injected like any other
-    trigger's. Execute passes them through (empty item on editor test-runs,
-    like Manual)."""
+    `cron` param; each fire creates a run whose trigger items — if the fire
+    recorded any — are injected like any other trigger's. Execute passes them
+    through (empty item on editor test-runs, like Manual).
+
+    P12.2 TR10a: `overlap`/`catchup_minutes`/`jitter_seconds` expose the
+    Temporal schedule policy the registration used to hard-code (overlap SKIP,
+    no catch-up, no jitter — still the defaults)."""
 
     name: ClassVar[str] = "tamtree.schedule_trigger"
     manifest: ClassVar[NodeManifest] = _manifest(
@@ -139,6 +207,42 @@ class ScheduleTriggerNode:
                 "type": "string",
                 "default": "UTC",
                 "description": "IANA name, e.g. Europe/Berlin.",
+            },
+            {
+                "name": "overlap",
+                "label": "If the previous run is still going",
+                "type": "options",
+                "default": "skip",
+                "options": [
+                    {"value": "skip", "label": "Skip if the previous run is still going"},
+                    {"value": "buffer_one", "label": "Queue one and run it after"},
+                    {"value": "allow", "label": "Run anyway, in parallel"},
+                ],
+                "description": (
+                    "What to do when the schedule comes round again before the "
+                    "last run finished. Running in parallel does not raise your "
+                    "workspace's run limit — that limit still applies."
+                ),
+            },
+            {
+                "name": "catchup_minutes",
+                "label": "Catch up on missed schedules (minutes)",
+                "type": "number",
+                "default": 0,
+                "description": (
+                    "If Tamtree was down, run schedules missed in the last N "
+                    "minutes once it is back. 0 means skip anything missed."
+                ),
+            },
+            {
+                "name": "jitter_seconds",
+                "label": "Spread the start time (seconds)",
+                "type": "number",
+                "default": 0,
+                "description": (
+                    "Start each run at a random moment up to N seconds after the "
+                    "scheduled time. Useful on popular times like the top of the hour."
+                ),
             },
         ],
     )

@@ -1,10 +1,19 @@
-"""P12.1 acceptance: migration 0041 — the `polling` trigger_kind and the
-`trigger_state` table. The blanket §10.3 sweep in test_migration_0002 already
-asserts `trigger_state` has workspace_id + FORCE RLS + the tenant_isolation
-policy (it is auto-discovered); this module adds the §10.1 ownership-map
-grants (engine SELECT/INSERT/UPDATE, app SELECT, neither DELETE) and a
-cross-tenant leakage check that one workspace's engine session cannot read
-another workspace's `trigger_state` row (I1).
+"""P12.1/P12.2 acceptance: migrations 0041 + 0042 — the `polling` trigger_kind
+and the `trigger_state` table. The blanket §10.3 sweep in test_migration_0002
+already asserts `trigger_state` has workspace_id + FORCE RLS + the
+tenant_isolation policy (it is auto-discovered); this module adds the §10.1
+ownership-map grants and a cross-tenant leakage check that one workspace's
+engine session cannot read another workspace's `trigger_state` row (I1).
+
+The map, as of 0042 (which granted the app-role UPDATE that 0041 foresaw —
+the TR10e webhook-ingress health write, an app-surface route):
+
+    tamtree_engine — SELECT, INSERT, UPDATE  (registration seed; poll fire)
+    tamtree_app    — SELECT, UPDATE          (health surface; ingress health)
+
+The app role still has no INSERT (rows are seeded by registration inside the
+engine-owned `triggers` transaction, so app-side code can only ever amend a
+row that already exists) and no role has DELETE (the cascade owns removal).
 """
 
 import uuid
@@ -106,11 +115,11 @@ async def test_trigger_state_is_workspace_isolated(
     assert own == 1
 
 
-async def test_app_role_may_read_but_not_write_trigger_state(
+async def test_app_role_may_read_and_update_trigger_state(
     admin_engine: AsyncEngine, app_engine: AsyncEngine, engine_role_engine: AsyncEngine
 ) -> None:
-    """§10.1: the app role reads trigger_state (phase-2 health UI) but cannot
-    write it — writes are engine-owned."""
+    """§10.1 as of 0042: the app role reads trigger_state (the health surface)
+    and updates it (the webhook ingress records its own fires)."""
     ws_id = await _seed_workspace(admin_engine)
     trigger_id = await _seed_trigger_state(engine_role_engine, ws_id)
 
@@ -124,12 +133,67 @@ async def test_app_role_may_read_but_not_write_trigger_state(
         ).scalar_one()
     assert count == 1
 
-    with pytest.raises(ProgrammingError, match="permission denied"):
-        async with workspace_session(app_factory, ws_id) as session:
+    async with workspace_session(app_factory, ws_id) as session:
+        await session.execute(
+            text(
+                "UPDATE trigger_state SET last_status = 'ok', fired_count = fired_count + 1"
+                " WHERE trigger_id = :tid"
+            ),
+            {"tid": trigger_id},
+        )
+    async with workspace_session(app_factory, ws_id) as session:
+        row = (
             await session.execute(
-                text("UPDATE trigger_state SET last_status = 'nope' WHERE trigger_id = :tid"),
+                text("SELECT last_status, fired_count FROM trigger_state WHERE trigger_id = :tid"),
                 {"tid": trigger_id},
             )
+        ).first()
+    assert row is not None and row.last_status == "ok" and row.fired_count == 1
+
+
+async def test_app_role_may_not_insert_trigger_state(
+    admin_engine: AsyncEngine, app_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """0042 grants UPDATE, deliberately not INSERT: rows are seeded by
+    registration (engine role), so the app surface can only ever amend a row
+    that already exists for a trigger RLS lets it see."""
+    ws_id = await _seed_workspace(admin_engine)
+    await _seed_trigger_state(engine_role_engine, ws_id)
+
+    with pytest.raises(ProgrammingError, match="permission denied"):
+        async with workspace_session(create_session_factory(app_engine), ws_id) as session:
+            await session.execute(
+                text("INSERT INTO trigger_state (trigger_id, workspace_id) VALUES (:tid, :ws)"),
+                {"tid": str(uuid.uuid4()), "ws": ws_id},
+            )
+
+
+async def test_app_role_update_cannot_cross_tenants(
+    admin_engine: AsyncEngine, app_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """I1: the new app-role UPDATE is still fenced by RLS — an app session in
+    ws-B cannot touch ws-A's health row (it matches zero rows, not an error)."""
+    ws_a = await _seed_workspace(admin_engine)
+    ws_b = await _seed_workspace(admin_engine)
+    trigger_id = await _seed_trigger_state(engine_role_engine, ws_a)
+
+    async with workspace_session(create_session_factory(app_engine), ws_b) as session:
+        # RLS hides the row, so this is a permitted no-op rather than an error —
+        # ws-A's untouched row below is what proves nothing was written.
+        await session.execute(
+            text("UPDATE trigger_state SET last_status = 'pwned' WHERE trigger_id = :tid"),
+            {"tid": trigger_id},
+        )
+
+    factory = create_session_factory(engine_role_engine)
+    async with workspace_session(factory, ws_a) as session:
+        row = (
+            await session.execute(
+                text("SELECT last_status FROM trigger_state WHERE trigger_id = :tid"),
+                {"tid": trigger_id},
+            )
+        ).first()
+    assert row is not None and row.last_status is None
 
 
 async def test_no_role_may_delete_trigger_state(

@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Credential, CredentialTypeSpec } from '../lib/credentials';
+import type { TriggerHealth } from '../lib/flows';
 import { isFieldVisible, ParamPanel, parseJsonParam } from './ParamPanel';
 import {
   DEFAULT_NODE_SETTINGS,
@@ -22,6 +23,8 @@ interface PanelOptions {
   credentials?: Credential[];
   /** Type registry returned by /api/credentials/types. */
   credentialTypes?: CredentialTypeSpec[];
+  /** P12.2 TR10e: registered-trigger health for the "Trigger activity" section. */
+  health?: TriggerHealth;
 }
 
 function panel(
@@ -77,6 +80,7 @@ function panel(
         <ParamPanel
           instance={instance}
           manifest={manifest}
+          health={options.health}
           upstreamNames={upstream}
           onChange={onChange}
           onCredentialChange={onCredentialChange}
@@ -431,5 +435,55 @@ describe('manifest credential slots', () => {
   it('matches the snapshot for a credential slot row', () => {
     const { container } = panel([], {}, [], { slots: [{ type: 'slack_api', required: true }] });
     expect(container).toMatchSnapshot();
+  });
+});
+
+describe('trigger activity (P12.2 TR10e)', () => {
+  const health = (overrides: Partial<TriggerHealth> = {}): TriggerHealth => ({
+    trigger_id: 't1',
+    kind: 'polling',
+    node_id: 'demo_1',
+    enabled: true,
+    last_fire_at: new Date().toISOString(),
+    last_status: 'ok',
+    last_error: null,
+    fired_count: 4,
+    filtered_count: 0,
+    next_fire_at: null,
+    last_sample: null,
+    ...overrides,
+  });
+
+  it('is absent for a node with no registered trigger', () => {
+    panel([FIELDS.string]);
+    expect(screen.queryByText('Trigger activity')).toBeNull();
+  });
+
+  it('reports the trigger status and how many runs it started', () => {
+    panel([FIELDS.string], {}, [], { health: health() });
+    expect(screen.getByText('Trigger activity')).toBeTruthy();
+    expect(screen.getByText('Working')).toBeTruthy();
+    expect(screen.getByText('Runs started')).toBeTruthy();
+    expect(screen.getByText('4')).toBeTruthy();
+  });
+
+  it('shows the sanitized error message on a broken trigger', () => {
+    panel([FIELDS.string], {}, [], {
+      health: health({ last_status: 'error', last_error: 'the endpoint could not be reached' }),
+    });
+    expect(screen.getByText('Not working')).toBeTruthy();
+    expect(screen.getByText(/the endpoint could not be reached/)).toBeTruthy();
+  });
+
+  it('omits the filtered-out count when nothing has been filtered', () => {
+    panel([FIELDS.string], {}, [], { health: health() });
+    expect(screen.getByText('Trigger activity')).toBeTruthy();
+    expect(screen.queryByText('Filtered out')).toBeNull();
+  });
+
+  it('counts filtered-out events once there are some', () => {
+    panel([FIELDS.string], {}, [], { health: health({ filtered_count: 7 }) });
+    expect(screen.getByText('Filtered out')).toBeTruthy();
+    expect(screen.getByText('7')).toBeTruthy();
   });
 });

@@ -5,6 +5,7 @@ headers never reach the trigger items, and unknown paths get the §11.1
 envelope."""
 
 import asyncio
+import json
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -27,17 +28,25 @@ from tamtree_server.v1 import V1Deps
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 
+from .test_concurrency_quota import _seed_live_run
+
 CSRF = {"X-Tamtree-Client": "studio"}
 
 
 def _definition(
-    path: str | None, respond: str = "immediately", *, idempotency_header: str | None = None
+    path: str | None,
+    respond: str = "immediately",
+    *,
+    idempotency_header: str | None = None,
+    filter_expr: str | None = None,
 ) -> dict[str, Any]:
     params: dict[str, Any] = {"respond": respond}
     if path is not None:
         params["path"] = path
     if idempotency_header is not None:
         params["idempotency_header"] = idempotency_header
+    if filter_expr is not None:
+        params["filter"] = filter_expr
     return {
         "flow_type": "pipeline",
         "nodes": [
@@ -137,12 +146,15 @@ async def _activated_flow(
     respond: str = "immediately",
     *,
     idempotency_header: str | None = None,
+    filter_expr: str | None = None,
 ) -> dict[str, Any]:
     created = await api.post(
         "/api/flows",
         json={
             "name": f"hook {path[-6:]}",
-            "definition": _definition(path, respond, idempotency_header=idempotency_header),
+            "definition": _definition(
+                path, respond, idempotency_header=idempotency_header, filter_expr=filter_expr
+            ),
         },
         headers=CSRF,
     )
@@ -416,3 +428,296 @@ async def test_idempotency_key_is_trigger_scoped(
     assert run_a != run_b
     assert await _run_count(admin_engine, flow_a["id"]) == 1
     assert await _run_count(admin_engine, flow_b["id"]) == 1
+
+
+# -- P12.2 TR10e: trigger health ------------------------------------------------
+
+
+async def _trigger_state(admin_engine: AsyncEngine, flow_id: str) -> dict[str, Any] | None:
+    async with admin_engine.connect() as conn:
+        row = (
+            (
+                await conn.execute(
+                    text(
+                        "SELECT ts.last_status, ts.last_fire_at, ts.fired_count"
+                        " FROM trigger_state ts JOIN triggers t ON t.id = ts.trigger_id"
+                        " WHERE t.flow_id = :id"
+                    ),
+                    {"id": flow_id},
+                )
+            )
+            .mappings()
+            .first()
+        )
+    return dict(row) if row is not None else None
+
+
+async def test_activation_seeds_the_health_row_for_a_webhook_trigger(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """Phase 1 seeded `trigger_state` for polling only; TR10e seeds every kind,
+    so "registered but never fired" is itself reportable."""
+    flow = await _activated_flow(api, _path())
+
+    state = await _trigger_state(admin_engine, flow["id"])
+    assert state is not None
+    assert state["last_status"] is None
+    assert state["last_fire_at"] is None
+    assert state["fired_count"] == 0
+
+
+async def test_webhook_fire_records_health(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    path = _path()
+    flow = await _activated_flow(api, path)
+
+    assert (await api.post(f"/webhook/{path}", json={"order": 1})).status_code == 202
+    assert (await api.post(f"/webhook/{path}", json={"order": 2})).status_code == 202
+
+    state = await _trigger_state(admin_engine, flow["id"])
+    assert state is not None
+    assert state["last_status"] == "ok"
+    assert state["last_fire_at"] is not None
+    assert state["fired_count"] == 2
+
+
+async def test_gated_delivery_records_skipped_health(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """P12.2 TR10e: the 429 (and 402) admission gates answer the *caller*, who
+    is not the flow's author — without a `skipped` health write the panel would
+    keep reading "Working" while every delivery is turned away. Mirrors the
+    schedule/poll paths' behaviour at the same gates."""
+    path = _path()
+    flow = await _activated_flow(api, path)
+    async with admin_engine.begin() as conn:
+        workspace_id = str(
+            (
+                await conn.execute(
+                    text("SELECT workspace_id FROM flows WHERE id = :id"), {"id": flow["id"]}
+                )
+            ).scalar_one()
+        )
+        await conn.execute(
+            text("UPDATE workspaces SET max_concurrent_runs = 1 WHERE id = :id"),
+            {"id": workspace_id},
+        )
+    await _seed_live_run(admin_engine, workspace_id, flow["id"])
+
+    response = await api.post(f"/webhook/{path}", json={"order": 1})
+
+    assert response.status_code == 429, response.text
+    state = await _trigger_state(admin_engine, flow["id"])
+    assert state is not None
+    assert state["last_status"] == "skipped"
+    assert state["fired_count"] == 0
+
+
+async def test_health_write_failure_never_fails_the_ingress(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """I8: the run is already admitted and started when health is written — a
+    failure there must not tell the caller their delivery failed (they would
+    redeliver a request that in fact ran)."""
+    path = _path()
+    flow = await _activated_flow(api, path)
+
+    async def _boom(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("trigger_state is on fire")
+
+    monkeypatch.setattr("tamtree_server.webhook.write_trigger_state", _boom)
+    response = await api.post(f"/webhook/{path}", json={"order": 1})
+
+    assert response.status_code == 202, response.text
+    run = await _wait_terminal(api, response.json()["run_id"])
+    assert run["status"] == "succeeded"
+    # The fire ran; only its health went unrecorded.
+    state = await _trigger_state(admin_engine, flow["id"])
+    assert state is not None and state["fired_count"] == 0
+
+
+async def test_webhook_fire_stores_a_redacted_sample(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """TR10e sample capture: the fire stores what arrived so the editor (and
+    the P10.19 pills) can show real fields — with auth material stripped. The
+    sample is read back by the health API, so a leak here is a leak to every
+    viewer of the flow."""
+    path = _path()
+    flow = await _activated_flow(api, path)
+
+    response = await api.post(
+        f"/webhook/{path}?source=test",
+        json={"order": 42, "status": "open"},
+        headers={
+            "Authorization": "Bearer super-secret",
+            "X-Api-Key": "also-secret",
+            "Cookie": "session=secret",
+            "X-Custom": "kept",
+        },
+    )
+    assert response.status_code == 202, response.text
+
+    (item,) = (await api.get(f"/api/flows/{flow['id']}/triggers")).json()["items"]
+    sample = item["last_sample"]["item"]
+    assert sample["body"] == {"order": 42, "status": "open"}
+    assert sample["query"] == {"source": "test"}
+    assert sample["headers"]["x-custom"] == "kept"
+    for stripped in ("authorization", "x-api-key", "cookie"):
+        assert stripped not in sample["headers"]
+    assert "super-secret" not in json.dumps(item)
+    assert "also-secret" not in json.dumps(item)
+
+
+async def test_oversized_sample_is_reported_not_half_stored(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """A sample over the 16 KB cap becomes a marker: slicing the JSON would
+    store a broken object, and the pills that read it need whole keys. The run
+    itself still gets the full payload."""
+    path = _path()
+    flow = await _activated_flow(api, path)
+
+    response = await api.post(f"/webhook/{path}", json={"blob": "x" * (17 * 1024)})
+    assert response.status_code == 202, response.text
+
+    (item,) = (await api.get(f"/api/flows/{flow['id']}/triggers")).json()["items"]
+    assert item["last_sample"]["truncated"] is True
+    assert item["last_sample"]["bytes"] > 16 * 1024
+    assert item["last_status"] == "ok"
+
+    run_id = response.json()["run_id"]
+    assert (await _wait_terminal(api, run_id))["status"] == "succeeded"
+    trigger_out = (await api.get(f"/api/runs/{run_id}/nodes/hook/output")).json()
+    (run_item,) = trigger_out["ports"]["main"]
+    assert run_item["json"]["body"]["blob"] == "x" * (17 * 1024)
+
+
+async def test_declared_input_schema_reaches_the_health_endpoint(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """TR10e (c): the trigger's declared `input_schema` rides `triggers.config`,
+    so the editor can offer node-1 pills from it before a single fire. It is a
+    declaration, not a gate — the fire below is admitted either way."""
+    path = _path()
+    schema = {"type": "object", "properties": {"order_id": {"type": "string"}}}
+    definition = _definition(path)
+    definition["nodes"][0]["params"]["input_schema"] = schema
+    created = await api.post(
+        "/api/flows", json={"name": "declared", "definition": definition}, headers=CSRF
+    )
+    flow_id = created.json()["id"]
+    assert (await api.post(f"/api/flows/{flow_id}/publish", headers=CSRF)).status_code == 200
+    assert (await api.post(f"/api/flows/{flow_id}/activate", headers=CSRF)).status_code == 200
+
+    async with admin_engine.connect() as conn:
+        config = (
+            await conn.execute(
+                text("SELECT config FROM triggers WHERE flow_id = :id"), {"id": flow_id}
+            )
+        ).scalar_one()
+    assert config["input_schema"] == schema
+
+    # A payload that does not match the declaration still runs: this is a hint
+    # for the editor, never a filter on a tenant's live events.
+    response = await api.post(f"/webhook/{path}", json={"totally": "different"})
+    assert response.status_code == 202, response.text
+    (item,) = (await api.get(f"/api/flows/{flow_id}/triggers")).json()["items"]
+    assert item["fired_count"] == 1
+
+
+# -- P12.2 TR10b: ingress filters -----------------------------------------------
+
+
+async def test_matching_request_starts_a_run(api: httpx.AsyncClient) -> None:
+    path = _path()
+    await _activated_flow(api, path, filter_expr="{{ $json['body']['status'] == 'open' }}")
+
+    response = await api.post(f"/webhook/{path}", json={"status": "open"})
+    assert response.status_code == 202, response.text
+    assert (await _wait_terminal(api, response.json()["run_id"]))["status"] == "succeeded"
+
+
+async def test_filtered_request_starts_nothing(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """A filtered delivery is a success from the caller's side — we received it
+    and decided it was not interesting — so it answers 200, not 202: there is no
+    run to poll for. Nothing is spent: no run row, no audit, no workflow."""
+    path = _path()
+    flow = await _activated_flow(api, path, filter_expr="{{ $json['body']['status'] == 'open' }}")
+
+    response = await api.post(f"/webhook/{path}", json={"status": "closed"})
+    assert response.status_code == 200, response.text
+    assert response.json() == {"filtered": True}
+    assert "run_id" not in response.json()
+
+    assert await _run_count(admin_engine, flow["id"]) == 0
+    async with admin_engine.connect() as conn:
+        audits = (
+            await conn.execute(
+                text(
+                    "SELECT count(*) FROM audit_log WHERE action = 'run.trigger'"
+                    " AND target_id = :flow"
+                ),
+                {"flow": flow["id"]},
+            )
+        ).scalar_one()
+    assert audits == 0
+
+    state = await _trigger_state(admin_engine, flow["id"])
+    assert state is not None
+    assert state["last_status"] == "filtered"
+    assert state["fired_count"] == 0
+
+
+async def test_filtered_count_is_visible_on_the_health_endpoint(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """ "My trigger never fires" must be answerable without guessing: the filter
+    said no, and the count says how often."""
+    path = _path()
+    flow = await _activated_flow(api, path, filter_expr="{{ $json['body']['status'] == 'open' }}")
+
+    for _ in range(3):
+        assert (await api.post(f"/webhook/{path}", json={"status": "closed"})).status_code == 200
+    assert (await api.post(f"/webhook/{path}", json={"status": "open"})).status_code == 202
+
+    (item,) = (await api.get(f"/api/flows/{flow['id']}/triggers")).json()["items"]
+    assert item["filtered_count"] == 3
+    assert item["fired_count"] == 1
+
+
+async def test_a_broken_filter_fails_open_and_records_the_error(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """I8: a typo must not silently discard a tenant's production events. The
+    request runs, and the health row says the filter is broken."""
+    path = _path()
+    flow = await _activated_flow(api, path, filter_expr="{{ $json.body.status == 'open' }}")
+
+    response = await api.post(f"/webhook/{path}", json={"status": "closed"})
+    assert response.status_code == 202, response.text
+
+    (item,) = (await api.get(f"/api/flows/{flow['id']}/triggers")).json()["items"]
+    assert item["fired_count"] == 1
+    assert item["last_status"] == "ok"
+    # The event ran; the health row is where the broken filter surfaces.
+    assert item["last_error"]
+
+
+async def test_filter_cannot_reach_beyond_the_item(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """SEC boundary: there are no prior nodes at ingress, so a filter that tries
+    to read one fails open (and is recorded) rather than resolving anything."""
+    path = _path()
+    flow = await _activated_flow(api, path, filter_expr="{{ $node('other').json['x'] }}")
+
+    response = await api.post(f"/webhook/{path}", json={"status": "open"})
+    assert response.status_code == 202, response.text  # fail open, never a 500
+
+    (item,) = (await api.get(f"/api/flows/{flow['id']}/triggers")).json()["items"]
+    assert item["fired_count"] == 1
+    assert item["last_error"]  # "unknown node 'other'" — it resolved nothing

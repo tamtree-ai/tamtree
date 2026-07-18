@@ -15,7 +15,7 @@ from typing import ClassVar
 
 from tamtree_sdk import ExecutionContext, Item, NodeManifest
 
-from tamtree_nodes.utility import _manifest
+from tamtree_nodes.utility import _filter_param, _manifest, _payload_schema_param
 
 __all__ = ["PollTriggerNode"]
 
@@ -87,6 +87,25 @@ class PollTriggerNode:
                     {"value": "per_item", "label": "Once per new item"},
                 ],
             },
+            {
+                # TR10a: polling keeps overlap SKIP (a check that overruns the
+                # next one must never double-fetch) and needs no catch-up — the
+                # durable cursor means a missed check loses nothing, the next
+                # one picks the items up. Jitter is the policy that does apply:
+                # it spreads popular intervals across tenants (I1 fairness).
+                "name": "jitter_seconds",
+                "label": "Spread the check time (seconds)",
+                "type": "number",
+                "default": 0,
+                "description": (
+                    "Run each check at a random moment up to N seconds after it is "
+                    "due, instead of exactly on the interval."
+                ),
+            },
+            # A poll item is the feed entry itself, so its fields are top-level
+            # — unlike the webhook's wrapped {'body': …} shape.
+            _filter_param("{{ $json['status'] == 'open' }}"),
+            _payload_schema_param(),
         ],
     )
 

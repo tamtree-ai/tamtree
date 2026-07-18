@@ -25,6 +25,7 @@ scopes to the session's workspace: the RLS GUC is set per-transaction and
 each query also filters by `workspace_id` (belt and braces).
 """
 
+import asyncio
 import contextlib
 import json
 import uuid
@@ -167,6 +168,32 @@ class PublishStatusOut(BaseModel):
     status: Literal["none", "pending_gate", "published", "blocked", "archived"]
     eval_score: float | None = None
     gates: list[GateResultOut] = []
+
+
+class TriggerHealthOut(BaseModel):
+    """One registered trigger's health (P12.2 TR10e): how its last fire went,
+    how many it has had, and — for the time-based kinds — when the next one is
+    due. `last_sample` is the first item of the last successful fire; it also
+    feeds the P10.19 data pills, so node-1 can offer real fields.
+
+    `next_fire_at` is None whenever Temporal cannot be asked: the health
+    surface degrades to "not known", never to an error (I8)."""
+
+    trigger_id: str
+    kind: str
+    node_id: str | None = None
+    enabled: bool
+    last_fire_at: datetime | None = None
+    last_status: str | None = None
+    last_error: str | None = None
+    fired_count: int = 0
+    filtered_count: int = 0
+    next_fire_at: datetime | None = None
+    last_sample: Any | None = None
+
+
+class TriggerHealthPage(BaseModel):
+    items: list[TriggerHealthOut] = []
 
 
 class PromotionGateIn(BaseModel):
@@ -726,6 +753,74 @@ async def get_publish_status(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> 
         eval_score=float(version.eval_score) if version.eval_score is not None else None,
         gates=gates,
     )
+
+
+@studio_flows_router.get("/flows/{flow_id}/triggers")
+async def list_trigger_health(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> TriggerHealthPage:
+    """P12.2 TR10e: this flow's registered triggers and their health — the
+    editor's status dots and "Trigger activity" panel poll it.
+
+    Only *registered* triggers appear: a trigger node exists in the definition
+    from the moment it is drawn, but has no health until activation registers
+    it, and that difference is exactly what the editor needs to show.
+
+    Workspace-scoped by RLS like every studio read (I1). `next_fire_at` is
+    asked of Temporal per schedule and suppressed on failure — a Temporal
+    outage degrades the answer to nulls, it never 500s the editor (I8).
+    """
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT t.id, t.type, t.enabled, t.config, t.temporal_schedule_id,"
+                    " ts.last_fire_at, ts.last_status, ts.last_error, ts.fired_count,"
+                    " ts.filtered_count, ts.last_sample"
+                    " FROM triggers t LEFT JOIN trigger_state ts ON ts.trigger_id = t.id"
+                    " WHERE t.flow_id = :fid ORDER BY t.type, t.id"
+                ),
+                {"fid": flow_id},
+            )
+        ).all()
+    # One Temporal round-trip per schedule, in parallel: the editor polls this
+    # every 30 s, and K serial describes would stack K network RTTs onto it.
+    next_fires = await asyncio.gather(
+        *(_next_fire_at(deps, row.temporal_schedule_id) for row in rows)
+    )
+    items = []
+    for row, next_fire_at in zip(rows, next_fires, strict=True):
+        config = row.config or {}
+        node_id = config.get("node_id")
+        items.append(
+            TriggerHealthOut(
+                trigger_id=str(row.id),
+                kind=str(row.type),
+                node_id=str(node_id) if node_id else None,
+                enabled=bool(row.enabled),
+                last_fire_at=row.last_fire_at,
+                last_status=row.last_status,
+                last_error=row.last_error,
+                fired_count=int(row.fired_count or 0),
+                filtered_count=int(row.filtered_count or 0),
+                next_fire_at=next_fire_at,
+                last_sample=row.last_sample,
+            )
+        )
+    return TriggerHealthPage(items=items)
+
+
+async def _next_fire_at(deps: DepsDep, schedule_id: Any) -> datetime | None:
+    """When the Schedule behind a time-based trigger fires next, or None for
+    the kinds that have no Schedule (webhook) and whenever Temporal cannot
+    answer."""
+    if not schedule_id or deps.temporal is None:
+        return None
+    with contextlib.suppress(Exception):
+        description = await deps.temporal.get_schedule_handle(str(schedule_id)).describe()
+        upcoming = description.info.next_action_times
+        if upcoming:
+            return upcoming[0]
+    return None
 
 
 @studio_flows_router.get("/flows/{flow_id}/gates")

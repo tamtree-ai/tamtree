@@ -14,6 +14,7 @@ import { cn } from '../lib/utils';
 import type { CanvasNode } from './convert';
 import { PORT_COLORS } from './ports';
 import { KIND_TILE } from './tiles';
+import { TONE_DOT, healthBadge } from './trigger-health';
 import type { PortSpec, RunStatus } from './types';
 
 const DATA_PORT_TYPES = new Set(['main', 'error']);
@@ -95,9 +96,12 @@ export const TamtreeNode = memo(function TamtreeNode({
   data,
   selected,
 }: NodeProps<CanvasNode>) {
-  const { instance, manifest, runStatus, pinned } = data;
+  const { instance, manifest, runStatus, pinned, health } = data;
   const tile = KIND_TILE[manifest?.kind ?? 'action'];
   const ring = STATUS_RING[runStatus];
+  // P12.2 TR10e: only registered triggers carry health, so the dot's presence
+  // is itself the "this is live" signal.
+  const badge = health ? healthBadge(health) : null;
 
   const inputs = manifest?.inputs ?? [];
   const outputs = manifest?.outputs ?? [];
@@ -141,6 +145,19 @@ export const TamtreeNode = memo(function TamtreeNode({
           >
             📌 Pinned
           </span>
+        )}
+        {badge && (
+          <span
+            role="status"
+            aria-label={`Trigger: ${badge.label}`}
+            title={badge.tooltip}
+            className={cn(
+              'shrink-0 rounded-full',
+              !pinned && 'ml-auto',
+              'h-2 w-2',
+              TONE_DOT[badge.tone],
+            )}
+          />
         )}
       </div>
 

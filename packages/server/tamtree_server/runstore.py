@@ -32,7 +32,7 @@ from tamtree_sdk.ids import uuid7
 from tamtree_server import telemetry
 from tamtree_server.concurrency import concurrency_exceeded
 
-__all__ = ["PostgresPluginGate", "PostgresRunStore"]
+__all__ = ["PostgresPluginGate", "PostgresRunStore", "write_trigger_state"]
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +44,76 @@ _AUDIT_INSERT = text(
     " target_id, outcome, metadata)"
     " VALUES (:ws, 'system', :action, 'flow', :flow, :outcome, CAST(:metadata AS jsonb))"
 )
+
+
+# TR10e sample cap. `last_sample` is a convenience — it shows the user what
+# arrived and gives the P10.19 pills real field names — never the payload of
+# record (that is the run's own trigger input, in the object store). 16 KB keeps
+# a health read cheap no matter how fat a tenant's events are.
+SAMPLE_MAX_BYTES = 16 * 1024
+
+
+def _capped_sample(sample: dict[str, Any]) -> dict[str, Any]:
+    """`sample` when it serializes under the cap, else a marker in its place.
+
+    Slicing the encoded JSON at 16 KB would store a broken object, and the
+    pills that read this need whole keys — so an oversized sample is reported
+    as oversized rather than half-stored.
+    """
+    encoded = json.dumps(sample, default=str).encode("utf-8")
+    if len(encoded) <= SAMPLE_MAX_BYTES:
+        return sample
+    return {"truncated": True, "bytes": len(encoded)}
+
+
+async def write_trigger_state(
+    conn: AsyncConnection,
+    trigger_id: str,
+    *,
+    status: str,
+    cursor: dict[str, Any] | None = None,
+    seen_keys: list[str] | None = None,
+    sample: dict[str, Any] | None = None,
+    error: str | None = None,
+    fired_delta: int = 0,
+    filtered_delta: int = 0,
+) -> None:
+    """P12.1/P12.2 TR10e: UPDATE `trigger_state` in the caller's (already
+    workspace-scoped) transaction — always the health fields, and
+    cursor/seen_keys/sample/counters only when supplied.
+
+    Module-level rather than a `PostgresRunStore` method because the fire paths
+    do not share a process: the poll fire writes it from the worker (engine
+    role, atomically with the run row — the exactly-once seam), while the
+    webhook ingress writes it from the API (app role, best-effort). One
+    statement builder keeps the two from drifting apart.
+    """
+    sets = [
+        "last_status = :status",
+        "last_error = :error",
+        "last_fire_at = now()",
+        "updated_at = now()",
+    ]
+    params: dict[str, Any] = {"tid": trigger_id, "status": status, "error": error}
+    if cursor is not None:
+        sets.append("cursor = CAST(:cursor AS jsonb)")
+        params["cursor"] = json.dumps(cursor)
+    if seen_keys is not None:
+        sets.append("seen_keys = :seen_keys")
+        params["seen_keys"] = seen_keys
+    if sample is not None:
+        sets.append("last_sample = CAST(:sample AS jsonb)")
+        params["sample"] = json.dumps(_capped_sample(sample), default=str)
+    if fired_delta:
+        sets.append("fired_count = fired_count + :fired_delta")
+        params["fired_delta"] = fired_delta
+    if filtered_delta:
+        sets.append("filtered_count = filtered_count + :filtered_delta")
+        params["filtered_delta"] = filtered_delta
+    await conn.execute(
+        text(f"UPDATE trigger_state SET {', '.join(sets)} WHERE trigger_id = :tid"),
+        params,
+    )
 
 
 class PostgresRunStore:
@@ -270,20 +340,34 @@ class PostgresRunStore:
             )
 
     async def create_triggered_run(
-        self, workspace_id: str, flow_id: str, trigger_type: str, *, idempotency_key: str
+        self,
+        workspace_id: str,
+        flow_id: str,
+        trigger_type: str,
+        *,
+        idempotency_key: str,
+        trigger_id: str | None = None,
     ) -> TriggeredRun | None:
         """§6.2 "created by the schedule" (P3.3): one queued run pinned to
         the published version — None when the flow is inactive/unpublished
         (a Schedule can fire mid-deactivation; skip, don't fail), when the
         budget kill-switch is on, or when the P9.7 concurrent-run quota is
         reached. The idempotency key (unique per fire) makes activity
-        retries replay the original run instead of starting a second one."""
+        retries replay the original run instead of starting a second one.
+
+        `trigger_id` (P12.2 TR10e) makes the fire report its health, including
+        the skips: budget and quota skips are silent by design — no caller, no
+        HTTP status — so `last_status='skipped'` is the only place a tenant can
+        see that their schedule is being gated. None (a pre-TR10e Schedule)
+        records nothing."""
         if await self.budget_exceeded(workspace_id):
             # P4.9: schedule/webhook fires have no HTTP surface for a 402 —
             # the fire is skipped exactly like an inactive flow.
             await self._audit_fire_skip(
                 workspace_id, flow_id, trigger=trigger_type, action="budget.kill_switch"
             )
+            if trigger_id is not None:
+                await self.record_trigger_state(workspace_id, trigger_id, status="skipped")
             return None
         async with self._engine.begin() as conn:
             await self._begin(conn, workspace_id)
@@ -298,6 +382,11 @@ class PostgresRunStore:
                 )
             ).first()
             if flow is None or not flow.is_active:
+                if trigger_id is not None:
+                    # Deregistration cascades the state row away, so this
+                    # usually matches nothing — harmless, and it does record the
+                    # window where the flow is unpublished but still registered.
+                    await write_trigger_state(conn, trigger_id, status="skipped")
                 return None
             # P9.7 concurrent-run quota, in the INSERT's own transaction
             # (advisory-lock exact). A replayed fire whose original run is
@@ -348,6 +437,12 @@ class PostgresRunStore:
                                 "metadata": json.dumps({"run_id": run_id, "trigger": trigger_type}),
                             },
                         )
+                        if trigger_id is not None:
+                            # TR10e health, in the nested block for the same
+                            # reason as the audit: a replayed fire rolls it back
+                            # with the duplicate INSERT, so `fired_count` counts
+                            # fires, not activity attempts.
+                            await write_trigger_state(conn, trigger_id, status="ok", fired_delta=1)
                 except IntegrityError:  # replayed fire: hand back the original run
                     existing = (
                         await conn.execute(
@@ -368,6 +463,8 @@ class PostgresRunStore:
         await self._audit_fire_skip(
             workspace_id, flow_id, trigger=trigger_type, action="run.concurrency_skip"
         )
+        if trigger_id is not None:
+            await self.record_trigger_state(workspace_id, trigger_id, status="skipped")
         return None
 
     async def create_error_run(
@@ -489,6 +586,8 @@ class PostgresRunStore:
         cursor: dict[str, Any],
         seen_keys: list[str],
         sample: dict[str, Any] | None,
+        error: str | None = None,
+        filtered_delta: int = 0,
     ) -> list[TriggeredRun] | None:
         """P12.1 TR1 exactly-once core (CP-T2): the fire's run row(s) and the
         `trigger_state` cursor/dedupe advance commit in one nested transaction,
@@ -502,7 +601,7 @@ class PostgresRunStore:
             await self._audit_fire_skip(
                 workspace_id, flow_id, trigger="polling", action="budget.kill_switch"
             )
-            await self.record_poll_state(workspace_id, trigger_id, status="skipped")
+            await self.record_trigger_state(workspace_id, trigger_id, status="skipped")
             return None
         async with self._engine.begin() as conn:
             await self._begin(conn, workspace_id)
@@ -519,7 +618,7 @@ class PostgresRunStore:
             if flow is None or not flow.is_active:
                 # Deactivated between the fire and the fetch — skip (the orphan
                 # run is never created; the cursor does not advance).
-                await self._write_poll_state(conn, trigger_id, status="skipped")
+                await write_trigger_state(conn, trigger_id, status="skipped")
                 return None
             if await concurrency_exceeded(conn, workspace_id):
                 replay = await self._poll_fire_runs_in_tx(conn, specs, flow)
@@ -535,14 +634,19 @@ class PostgresRunStore:
                         ]
                         # Atomic with the run rows: advancing the cursor and the
                         # run creation are one commit — the exactly-once seam.
-                        await self._write_poll_state(
+                        # `error`/`filtered_delta` ride along (TR10b): a fire
+                        # that started runs can still have dropped items, or let
+                        # them through because its filter is broken.
+                        await write_trigger_state(
                             conn,
                             trigger_id,
                             status="ok",
                             cursor=cursor,
                             seen_keys=seen_keys,
                             sample=sample,
+                            error=error,
                             fired_delta=len(specs),
+                            filtered_delta=filtered_delta,
                         )
                     return results
                 except IntegrityError:  # replayed fire: hand back the committed runs
@@ -553,7 +657,7 @@ class PostgresRunStore:
         await self._audit_fire_skip(
             workspace_id, flow_id, trigger="polling", action="run.concurrency_skip"
         )
-        await self.record_poll_state(workspace_id, trigger_id, status="skipped")
+        await self.record_trigger_state(workspace_id, trigger_id, status="skipped")
         return None
 
     async def _insert_polled_run(
@@ -673,7 +777,7 @@ class PostgresRunStore:
             for row in rows
         ]
 
-    async def record_poll_state(
+    async def record_trigger_state(
         self,
         workspace_id: str,
         trigger_id: str,
@@ -683,6 +787,7 @@ class PostgresRunStore:
         seen_keys: list[str] | None = None,
         sample: dict[str, Any] | None = None,
         error: str | None = None,
+        filtered_delta: int = 0,
     ) -> None:
         """P12.1 health/dedupe write for a fire that created no run. Own
         best-effort transaction — a failed state write must never fail the
@@ -690,7 +795,7 @@ class PostgresRunStore:
         try:
             async with self._engine.begin() as conn:
                 await self._begin(conn, workspace_id)
-                await self._write_poll_state(
+                await write_trigger_state(
                     conn,
                     trigger_id,
                     status=status,
@@ -698,47 +803,10 @@ class PostgresRunStore:
                     seen_keys=seen_keys,
                     sample=sample,
                     error=error,
+                    filtered_delta=filtered_delta,
                 )
         except Exception:
             logger.warning("trigger_state health write failed", exc_info=True)
-
-    async def _write_poll_state(
-        self,
-        conn: AsyncConnection,
-        trigger_id: str,
-        *,
-        status: str,
-        cursor: dict[str, Any] | None = None,
-        seen_keys: list[str] | None = None,
-        sample: dict[str, Any] | None = None,
-        error: str | None = None,
-        fired_delta: int = 0,
-    ) -> None:
-        """UPDATE `trigger_state` in the caller's transaction: always the health
-        fields, and cursor/seen_keys/sample/fired_count only when supplied."""
-        sets = [
-            "last_status = :status",
-            "last_error = :error",
-            "last_fire_at = now()",
-            "updated_at = now()",
-        ]
-        params: dict[str, Any] = {"tid": trigger_id, "status": status, "error": error}
-        if cursor is not None:
-            sets.append("cursor = CAST(:cursor AS jsonb)")
-            params["cursor"] = json.dumps(cursor)
-        if seen_keys is not None:
-            sets.append("seen_keys = :seen_keys")
-            params["seen_keys"] = seen_keys
-        if sample is not None:
-            sets.append("last_sample = CAST(:sample AS jsonb)")
-            params["sample"] = json.dumps(sample)
-        if fired_delta:
-            sets.append("fired_count = fired_count + :fired_delta")
-            params["fired_delta"] = fired_delta
-        await conn.execute(
-            text(f"UPDATE trigger_state SET {', '.join(sets)} WHERE trigger_id = :tid"),
-            params,
-        )
 
 
 class PostgresPluginGate:

@@ -175,6 +175,9 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # off any run's node output — read-only browsing, so the GET default holds
     # (P12.2 TR10e; the plan pencilled in editor)
     ("GET", "/api/flows/{flow_id}/triggers"): _VIEWER,
+    # workspace-wide "needs attention" (triggers in error) — same sanitized
+    # trigger_state health as the per-flow route, so the same viewer default
+    ("GET", "/api/triggers/attention"): _VIEWER,
     ("POST", "/api/flows/{flow_id}/test-run"): _EDITOR,
     ("PUT", "/api/flows/{flow_id}/organization"): _EDITOR,
     # export walks prompts/skills across the closure — an editor concern, not

@@ -334,6 +334,47 @@ async def test_trigger_health_reports_a_recorded_fire(
     assert item["last_sample"] == {"item": {"id": "42", "status": "open"}}
 
 
+async def test_trigger_attention_lists_errored_triggers_by_flow(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """The workspace-level "needs attention" endpoint lists every enabled trigger
+    in error, named by its flow, so the Runs page can warn an owner a workflow
+    stopped triggering — a healthy trigger never appears."""
+    _, bad_flow = await _activate(api, _definition())
+    _, good_flow = await _activate(api, _definition())
+    bad_row = await _poll_trigger_row(admin_engine, bad_flow)
+    good_row = await _poll_trigger_row(admin_engine, good_flow)
+    assert bad_row is not None and good_row is not None
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE trigger_state SET last_status = 'error', last_fire_at = now(),"
+                " last_error = 'the endpoint could not be reached' WHERE trigger_id = :tid"
+            ),
+            {"tid": str(bad_row.id)},
+        )
+        await conn.execute(
+            text(
+                "UPDATE trigger_state SET last_status = 'ok', last_fire_at = now()"
+                " WHERE trigger_id = :tid"
+            ),
+            {"tid": str(good_row.id)},
+        )
+
+    resp = await api.get("/api/triggers/attention")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    ids = {item["trigger_id"] for item in body["items"]}
+    assert str(bad_row.id) in ids  # the errored trigger surfaces
+    assert str(good_row.id) not in ids  # the healthy one does not
+    (bad_item,) = [i for i in body["items"] if i["trigger_id"] == str(bad_row.id)]
+    assert bad_item["flow_id"] == bad_flow
+    assert bad_item["flow_name"] == "poll flow"
+    assert bad_item["last_status"] == "error"
+    assert bad_item["last_error"] == "the endpoint could not be reached"
+
+
 async def test_trigger_health_is_empty_before_activation(api: httpx.AsyncClient) -> None:
     """Drawing a trigger node is not registering one: health exists from
     activation, and the editor needs to tell those states apart."""

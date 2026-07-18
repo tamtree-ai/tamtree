@@ -187,6 +187,26 @@ export const rollbackFlowVersion = (id: string, version: number) =>
 export const listTriggerHealth = (id: string) =>
   api<{ items: TriggerHealth[] }>(`/api/flows/${id}/triggers`);
 
+/** One enabled trigger currently in error, named by its flow (server
+ *  `TriggerAttentionOut`) — for the workspace-level "needs attention" banner.
+ *  A failing trigger creates no run, so this is how the owner learns a workflow
+ *  stopped triggering. `last_error` is server-sanitized. */
+export interface TriggerAttention {
+  trigger_id: string;
+  flow_id: string;
+  flow_name: string;
+  kind: string;
+  node_id: string | null;
+  last_fire_at: string | null;
+  last_status: string | null;
+  last_error: string | null;
+}
+
+/** Every enabled trigger across the workspace whose last fire errored, newest
+ *  first — powers the Runs page "needs attention" strip. */
+export const listTriggerAttention = () =>
+  api<{ items: TriggerAttention[] }>('/api/triggers/attention');
+
 export const listGates = (id: string) =>
   api<{ items: PromotionGate[] }>(`/api/flows/${id}/gates`);
 

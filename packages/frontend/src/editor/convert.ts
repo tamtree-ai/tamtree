@@ -27,6 +27,9 @@ export interface TamtreeNodeData {
   /** P12.2 TR10e: this trigger's registration health, once the flow is active.
    *  Undefined on every non-trigger node and on unregistered triggers. */
   health?: TriggerHealth;
+  /** Task 1.2: a crew lint problem anchored to this node (dead step, second
+   *  lead, trigger-in-crew), shown as a warning chip. Undefined when clean. */
+  lintMessage?: string;
   [key: string]: unknown;
 }
 

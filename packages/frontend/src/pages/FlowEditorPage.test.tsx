@@ -29,6 +29,16 @@ const MANIFESTS: NodeManifest[] = [
     outputs: [{ name: 'main', type: 'main', required: false }],
     params: [],
   },
+  {
+    name: 'tamtree.set',
+    display_name: 'Set fields',
+    description: 'Sets fields.',
+    category: 'Core',
+    kind: 'action',
+    inputs: [{ name: 'main', type: 'main', required: false }],
+    outputs: [{ name: 'main', type: 'main', required: false }],
+    params: [],
+  },
 ];
 
 function node(id: string, type: string): FlowDefinition['nodes'][number] {
@@ -63,6 +73,20 @@ function flow(flowType: 'pipeline' | 'crew'): StudioFlow {
     tags: [],
     created_at: '2026-07-18T00:00:00Z',
     updated_at: '2026-07-18T00:00:00Z',
+  };
+}
+
+function crewMissingLead(): StudioFlow {
+  return {
+    ...flow('crew'),
+    name: 'Crew without a lead',
+    definition: {
+      api_version: 'tamtree.dev/v1',
+      flow_type: 'crew',
+      nodes: [node('step_1', 'tamtree.set')],
+      connections: [],
+      nodes_in_order: ['step_1'],
+    } as unknown as FlowDefinition,
   };
 }
 
@@ -141,5 +165,12 @@ describe('FlowEditorPage run affordance (Task 1.1, DoD-2)', () => {
     expect(input).not.toHaveFocus();
     fireEvent.click(button);
     await waitFor(() => expect(input).toHaveFocus());
+  });
+
+  it('a crew with no Agent lead surfaces the fix in the header and blocks Publish (DoD-1)', async () => {
+    stubApi(crewMissingLead());
+    renderEditor();
+    expect(await screen.findByText(/add an Agent to this crew/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled());
   });
 });

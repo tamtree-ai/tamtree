@@ -16,6 +16,9 @@ export interface PublishControlsProps {
   togglePending: boolean;
   /** P7.5 promotion-gate state of the latest version. */
   publishStatus?: 'idle' | 'pending_gate' | 'blocked';
+  /** Task 1.2: when set, Publish is disabled — the draft has crew lint errors
+   *  (dead step, no lead, second lead). The reason is shown as the button title. */
+  publishBlockedReason?: string | null;
   onPublish: () => void;
   onToggleActive: (next: boolean) => void;
 }
@@ -26,12 +29,14 @@ export function PublishControls({
   publishPending,
   togglePending,
   publishStatus = 'idle',
+  publishBlockedReason,
   onPublish,
   onToggleActive,
 }: PublishControlsProps) {
   const published = publishedVersion > 0;
   const gating = publishStatus === 'pending_gate';
   const blocked = publishStatus === 'blocked';
+  const lintBlocked = Boolean(publishBlockedReason);
 
   let chip: { text: string; className: string; title: string };
   if (gating) {
@@ -80,9 +85,16 @@ export function PublishControls({
           aria-label="Active"
         />
       </label>
-      <Button variant="soft" size="sm" onClick={onPublish} disabled={publishPending || gating}>
-        {publishPending ? 'Publishing…' : gating ? 'Gating…' : 'Publish'}
-      </Button>
+      <span title={publishBlockedReason ?? undefined}>
+        <Button
+          variant="soft"
+          size="sm"
+          onClick={onPublish}
+          disabled={publishPending || gating || lintBlocked}
+        >
+          {publishPending ? 'Publishing…' : gating ? 'Gating…' : 'Publish'}
+        </Button>
+      </span>
     </div>
   );
 }

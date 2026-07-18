@@ -44,6 +44,7 @@ import {
   newNodeInstance,
   type CanvasNode,
 } from './convert';
+import { crewLint, type FlowLintIssue } from './flow-lint';
 import { canRedo, canUndo, historyReducer, initHistory } from './history';
 import { NodePalette, PALETTE_DRAG_TYPE } from './NodePalette';
 import { CrewChatPanel } from './CrewChatPanel';
@@ -166,6 +167,9 @@ export interface FlowCanvasProps {
   chatFocusSignal?: number;
   /** Called with the serialized draft after every graph edit (P2.6 save). */
   onDefinitionChange?: (definition: FlowDefinition) => void;
+  /** Task 1.2: crew lint issues, emitted only when the issue *set* changes (not
+   *  per drag) — the page uses it to block Publish and list flow-level issues. */
+  onLintChange?: (issues: FlowLintIssue[]) => void;
   /** Live test-run progress: drives the node rings + the output drawer. */
   run?: RunProgress | null;
   /** Partial execution (P3.4): start a test run from the given step. */
@@ -180,6 +184,7 @@ function FlowCanvasInner({
   flowId,
   chatFocusSignal,
   onDefinitionChange,
+  onLintChange,
   run,
   onRunFrom,
   runPending,
@@ -346,6 +351,52 @@ function FlowCanvasInner({
       }),
     );
   }, [healthByNode, setNodes]);
+
+  /* Task 1.2: crew lint mirrored from the server rules (§17.10). Derived from
+     the live nodes so a dead step / second lead / trigger flags the moment it
+     lands, before the 422. Positions don't affect it; only the node set does. */
+  const lintIssues = useMemo(
+    () =>
+      crewLint(
+        definition.flow_type,
+        nodes.map((node) => ({
+          id: node.id,
+          type: node.data.instance.type,
+          kind: node.data.manifest?.kind,
+        })),
+      ),
+    [definition.flow_type, nodes],
+  );
+  const lintByNode = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const issue of lintIssues) if (issue.nodeId) map.set(issue.nodeId, issue.message);
+    return map;
+  }, [lintIssues]);
+
+  /* Stamp the per-node chip. Return `current` unchanged when nothing moved so
+     the new-array identity never feeds back into `lintIssues` (no render loop). */
+  useEffect(() => {
+    setNodes((current) => {
+      let changed = false;
+      const next = current.map((node) => {
+        const message = lintByNode.get(node.id);
+        if (node.data.lintMessage === message) return node;
+        changed = true;
+        return { ...node, data: { ...node.data, lintMessage: message } };
+      });
+      return changed ? next : current;
+    });
+  }, [lintByNode, setNodes]);
+
+  /* Bubble the issue set up — but only when it actually changes (content, not
+     the per-drag array identity), so the page doesn't re-render on every drag. */
+  const lastLintSig = useRef<string>('');
+  useEffect(() => {
+    const signature = lintIssues.map((issue) => `${issue.nodeId ?? ''} ${issue.message}`).join('');
+    if (signature === lastLintSig.current) return;
+    lastLintSig.current = signature;
+    onLintChange?.(lintIssues);
+  }, [lintIssues, onLintChange]);
 
   const portType = useCallback(
     (nodeId: string, handle: string | null | undefined, side: 'inputs' | 'outputs') => {

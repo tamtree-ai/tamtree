@@ -96,7 +96,7 @@ export const TamtreeNode = memo(function TamtreeNode({
   data,
   selected,
 }: NodeProps<CanvasNode>) {
-  const { instance, manifest, runStatus, pinned, health } = data;
+  const { instance, manifest, runStatus, pinned, health, lintMessage } = data;
   const tile = KIND_TILE[manifest?.kind ?? 'action'];
   const ring = STATUS_RING[runStatus];
   // P12.2 TR10e: only registered triggers carry health, so the dot's presence
@@ -114,6 +114,7 @@ export const TamtreeNode = memo(function TamtreeNode({
     <div
       className={cn(
         'relative w-[190px] rounded-[12px] border-[1.5px] border-hairline-2 bg-surface text-[12.5px] shadow-card',
+        lintMessage && 'border-warning',
         selected && 'border-brand shadow-card-lg ring-[3px] ring-brand-soft-2',
       )}
     >
@@ -136,6 +137,16 @@ export const TamtreeNode = memo(function TamtreeNode({
           </span>
         </span>
       </div>
+      {lintMessage && (
+        <div
+          role="alert"
+          title={lintMessage}
+          className="flex items-start gap-1.5 border-t border-warning-soft bg-warning-soft px-[11px] py-[6px] text-[11px] leading-[1.35] font-medium text-warning-ink"
+        >
+          <span aria-hidden>⚠</span>
+          <span className="min-w-0">{lintMessage}</span>
+        </div>
+      )}
       <div className="flex items-center gap-1.5 border-t border-hairline px-[11px] py-[7px] font-mono text-[11px] text-ink-3">
         <span className="min-w-0 truncate">{instance.id}</span>
         {pinned && (

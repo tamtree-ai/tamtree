@@ -440,7 +440,7 @@ export function FlowsPage() {
                           : 'rounded-full bg-running-soft px-2 py-0.5 text-[12px] font-semibold text-running-ink'
                       }
                     >
-                      {flow.flow_type === 'crew' ? 'Crew' : 'Pipeline'}
+                      {flow.flow_type === 'crew' ? 'AI crew' : 'Step-by-step'}
                     </span>
                   </td>
                   <td className="px-4.5 py-3">

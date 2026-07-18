@@ -88,7 +88,15 @@ def _ip_blocked(
 
 async def _resolve_host(host: str, port: int) -> list[tuple[socket.AddressFamily, str]]:
     loop = asyncio.get_running_loop()
-    infos = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    try:
+        infos = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as error:
+        # A host that does not resolve raises `gaierror` (an OSError) here rather
+        # than returning an empty list — so this, not the `if not infos` guard
+        # below, is the real "unresolvable host" path. Convert it to the module's
+        # one egress-failure type so every caller sees `EgressPolicyError`
+        # (a ValueError) instead of a raw OSError escaping the fail-soft path.
+        raise EgressPolicyError(f"could not resolve host {host!r}") from error
     if not infos:
         raise EgressPolicyError(f"could not resolve host {host!r}")
     return [(info[0], info[4][0]) for info in infos]

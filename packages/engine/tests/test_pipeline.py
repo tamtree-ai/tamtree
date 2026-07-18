@@ -24,7 +24,7 @@ from tamtree_sdk import ExecutionContext, FlowDefinition, Item, NodeManifest, Pl
 from tamtree_sdk.groups import GROUP_NODES
 from temporalio.client import Client, WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
-from temporalio.exceptions import ActivityError
+from temporalio.exceptions import ActivityError, ApplicationError, ApplicationErrorCategory
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer
 
@@ -318,6 +318,37 @@ async def test_error_path_matrix(
         assert item.json_["error"]["message"] == "boom"
 
 
+def _find_application_error(err: BaseException) -> ApplicationError | None:
+    """Walk a Temporal failure's `.cause` chain to the underlying node error."""
+    seen: set[int] = set()
+    current: BaseException | None = err
+    while current is not None and id(current) not in seen:
+        if isinstance(current, ApplicationError):
+            return current
+        seen.add(id(current))
+        current = getattr(current, "cause", None) or current.__cause__
+    return None
+
+
+async def test_node_failure_surfaces_benign(client: Client) -> None:
+    """A failing node's activity error is tagged BENIGN so Temporal logs it at
+    DEBUG, not WARNING+traceback — one user's flaky node can't flood the worker
+    log — while the run still fails and carries the node's error (type kept)."""
+    ctx, _ = _runtime(_fail_flow("stop", retry_on_fail=False))
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        with pytest.raises(WorkflowFailureError) as exc:
+            await client.execute_workflow(
+                PipelineWorkflow.run,
+                _run_input("run-benign"),
+                id="wf-run-benign",
+                task_queue=TQ_DEFAULT,
+            )
+    app_error = _find_application_error(exc.value)
+    assert app_error is not None
+    assert app_error.type == "RuntimeError"  # class name preserved for EXPR_ERROR mapping
+    assert app_error.category == ApplicationErrorCategory.BENIGN
+
+
 async def test_wait_node_is_durable_timer_and_passes_items_through(client: Client) -> None:
     flow = _flow(
         nodes=[
@@ -428,6 +459,26 @@ async def test_finalize_run_returns_terminal_output() -> None:
         )
     )
     assert output == RunOutput(run_id="run-fin", status="failed", failed_node_id="n1", error="boom")
+
+
+async def test_fetch_poll_failure_is_benign_pollfetcherror() -> None:
+    """A user's unreachable poll endpoint is expected fail-soft, so `_fetch_poll`
+    tags the ApplicationError BENIGN — Temporal then logs the activity failure at
+    DEBUG, not WARNING, so one broken user URL never floods the worker log."""
+    base, store = _runtime(LINEAR_FLOW)
+    # block_private=True makes a loopback URL deterministically fail egress with
+    # no network — the same handler that maps a real DNS/connection failure.
+    ctx = RuntimeContext(
+        registry=base.registry,
+        settings=EngineSettings(egress_block_private=True),
+        object_store=store,
+        flows=base.flows,
+    )
+    activities = PipelineActivities(ctx)
+    with pytest.raises(ApplicationError) as exc:
+        await activities._fetch_poll("ws-1", "http://127.0.0.1/feed", {})
+    assert exc.value.type == "PollFetchError"
+    assert exc.value.category == ApplicationErrorCategory.BENIGN
 
 
 # -- pinned data + partial execution (P3.4) -----------------------------------

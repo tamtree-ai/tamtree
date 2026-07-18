@@ -34,7 +34,7 @@ from tamtree_sdk.http_client import (
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.pricing import step_cost_usd
 from temporalio import activity
-from temporalio.exceptions import ApplicationError
+from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 
 from tamtree_engine.activities.guardrails import StepGuard, build_step_guard
 from tamtree_engine.expressions import ExpressionScope, resolve
@@ -629,7 +629,23 @@ class PipelineActivities:
                     cost_usd=float(usage.cost_usd),
                 )
             )
-            raise
+            # A node raising is a handled domain event, not a worker fault: the
+            # on_error matrix, the bounded retries, the failed StepRecord above,
+            # and the error-flow dispatch all treat it as expected, and the user
+            # sees it as a failed run carrying this error. So surface it BENIGN —
+            # Temporal logs the activity failure at DEBUG instead of WARNING, so
+            # one user's flaky node can't flood the worker log with a traceback on
+            # every attempt. `type` mirrors Temporal's own default wrapping, so the
+            # workflow's EXPR_ERROR mapping and the persisted error code are
+            # unchanged; an already-typed ApplicationError (a structural fault
+            # raised with its own category) keeps it and stays loud.
+            if isinstance(error, ApplicationError):
+                raise
+            raise ApplicationError(
+                str(error),
+                type=type(error).__name__,
+                category=ApplicationErrorCategory.BENIGN,
+            ) from error
         finally:
             await exec_ctx.aclose()
         activity.heartbeat()
@@ -747,7 +763,14 @@ class PipelineActivities:
         except FeedTooLargeError as error:
             # Deterministic for this response — retrying cannot shrink the feed,
             # so skip the bounded retries and record the (sanitized) error now.
-            raise ApplicationError(str(error), type="PollFetchError", non_retryable=True) from error
+            # BENIGN: a user's oversized feed is expected fail-soft, not a worker
+            # fault — Temporal logs it at DEBUG so it never spams the worker log.
+            raise ApplicationError(
+                str(error),
+                type="PollFetchError",
+                non_retryable=True,
+                category=ApplicationErrorCategory.BENIGN,
+            ) from error
         if not diff.new_items:
             # Baseline (no backfill), unchanged feed, or everything filtered
             # out: advance dedupe state, no run. `filtered` is its own status so
@@ -818,23 +841,34 @@ class PipelineActivities:
             block_private=self._ctx.settings.egress_block_private,
             max_response_bytes=self._ctx.settings.max_poll_response_bytes,
         )
+        # BENIGN category: a user's endpoint being unreachable / oversized / 4xx
+        # is an expected fail-soft outcome (I8) recorded on the trigger's health
+        # row — not a worker fault. Temporal then logs the activity failure at
+        # DEBUG instead of WARNING, so one broken user URL can't flood the worker
+        # log with a traceback on every poll (retry behaviour is unchanged).
         try:
             response = await client.get(url, headers=headers)
             response.raise_for_status()
             return response.json()
         except ResponseTooLargeError as error:
             raise ApplicationError(
-                "the endpoint returned too much data", type="PollFetchError"
+                "the endpoint returned too much data",
+                type="PollFetchError",
+                category=ApplicationErrorCategory.BENIGN,
             ) from error
         except httpx.HTTPStatusError as error:
             raise ApplicationError(
-                f"the endpoint returned HTTP {error.response.status_code}", type="PollFetchError"
+                f"the endpoint returned HTTP {error.response.status_code}",
+                type="PollFetchError",
+                category=ApplicationErrorCategory.BENIGN,
             ) from error
         except (httpx.HTTPError, ValueError) as error:
             # ValueError covers EgressPolicyError + JSON decode; the message stays
             # generic so no URL or secret leaks into trigger_state (LL6).
             raise ApplicationError(
-                "the endpoint could not be reached", type="PollFetchError"
+                "the endpoint could not be reached",
+                type="PollFetchError",
+                category=ApplicationErrorCategory.BENIGN,
             ) from error
         finally:
             await client.aclose()

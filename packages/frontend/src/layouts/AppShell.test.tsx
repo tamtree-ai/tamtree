@@ -13,13 +13,19 @@ beforeAll(() => {
   window.HTMLElement.prototype.releasePointerCapture = vi.fn();
 });
 
-const userIn = (workspaceId: string, name: string, role = 'owner'): SessionUser => ({
+const userIn = (
+  workspaceId: string,
+  name: string,
+  role = 'owner',
+  canCreate = false,
+): SessionUser => ({
   id: 'u1',
   email: 'ada@example.com',
   name: 'Ada',
   workspace_id: workspaceId,
   workspace_name: name,
   role,
+  capabilities: { can_create_workspace: canCreate },
 });
 
 const json = (body: unknown, status = 200) =>
@@ -35,7 +41,7 @@ function stubApi(opts: {
   workspaces: WorkspaceMembership[];
   switch?: { status: number; body: unknown };
 }) {
-  const fetchMock = vi.fn((input: RequestInfo | URL, _init?: RequestInit) => {
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes('/api/auth/workspaces/switch')) {
       const r = opts.switch ?? { status: 200, body: opts.me };
@@ -43,6 +49,7 @@ function stubApi(opts: {
     }
     if (url.includes('/api/auth/workspaces')) return json({ items: opts.workspaces });
     if (url.includes('/api/auth/me')) return json(opts.me);
+    if (url.endsWith('/api/workspaces')) return json(opts.me, 201); // create
     return json({ items: [] });
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -91,9 +98,9 @@ describe('WorkspaceSwitcher', () => {
     fireEvent.click(await screen.findByText('Beta'));
 
     await waitFor(() => expect(clearSpy).toHaveBeenCalled());
-    const switchCall = fetchMock.mock.calls.find(([u]) =>
-      String(u).includes('/api/auth/workspaces/switch'),
-    );
+    const switchCall = fetchMock.mock.calls.find((call) =>
+      String(call[0]).includes('/api/auth/workspaces/switch'),
+    ) as unknown[] | undefined;
     expect(switchCall).toBeDefined();
     expect(JSON.parse(String((switchCall?.[1] as RequestInit).body))).toEqual({
       workspace_id: 'wsB',
@@ -137,6 +144,48 @@ describe('WorkspaceSwitcher', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Switch workspace' }));
     await screen.findByText('Viewer'); // the current-workspace role caption
     expect(screen.queryByText('Workspace settings')).not.toBeInTheDocument();
+  });
+
+  it('shows Create workspace only when the instance allows it', async () => {
+    stubApi({ me: userIn('wsA', 'Alpha', 'owner', true), workspaces: [alpha] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    mountSwitcher(client);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch workspace' }));
+    expect(await screen.findByText('Create workspace')).toBeInTheDocument();
+  });
+
+  it('hides Create workspace when the instance disallows it', async () => {
+    stubApi({ me: userIn('wsA', 'Alpha', 'owner', false), workspaces: [alpha] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    mountSwitcher(client);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch workspace' }));
+    await screen.findByText('Workspace settings');
+    expect(screen.queryByText('Create workspace')).not.toBeInTheDocument();
+  });
+
+  it('creating a workspace posts and clears the cache', async () => {
+    const fetchMock = stubApi({ me: userIn('wsA', 'Alpha', 'owner', true), workspaces: [alpha] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const clearSpy = vi.spyOn(client, 'clear');
+    mountSwitcher(client);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch workspace' }));
+    fireEvent.click(await screen.findByText('Create workspace'));
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'New WS' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+
+    await waitFor(() => expect(clearSpy).toHaveBeenCalled());
+    const createCall = fetchMock.mock.calls.find(
+      (call) => String(call[0]).endsWith('/api/workspaces') && !String(call[0]).includes('/auth/'),
+    ) as unknown[] | undefined;
+    expect((createCall?.[1] as RequestInit | undefined)?.method).toBe('POST');
+    expect(JSON.parse(String((createCall?.[1] as RequestInit).body))).toEqual({ name: 'New WS' });
+    // The dialog closes on success (the shell stays mounted across the nav).
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Create workspace' })).not.toBeInTheDocument(),
+    );
   });
 });
 

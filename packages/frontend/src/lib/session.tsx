@@ -16,7 +16,12 @@ export interface SessionUser {
   workspace_id: string;
   workspace_name: string;
   role: string;
+  // Instance capability flags (D-WM2); present on the /me + login/register
+  // responses, absent on the re-mint responses (which trigger a /me refetch).
+  capabilities?: { can_create_workspace: boolean };
 }
+
+type RemintResponse = SessionUser | { workspaces_remaining: number };
 
 export interface WorkspaceMembership {
   id: string; // the workspace id
@@ -127,6 +132,28 @@ export function useSessionActions() {
         body: { workspace_id: workspaceId },
       });
       queryClient.clear();
+    },
+    async createWorkspace(name: string): Promise<void> {
+      // Re-mints into the new workspace as owner (WM4); the caller navigates to
+      // /dashboard and the cleared cache refetches under the new workspace.
+      await api<SessionUser>('/api/workspaces', { method: 'POST', body: { name } });
+      queryClient.clear();
+    },
+    async leaveWorkspace(): Promise<boolean> {
+      // WM5. Returns true when the account still has a workspace (re-minted into
+      // it → /dashboard), false when none remain (cookie cleared → /login).
+      const result = await api<RemintResponse>('/api/workspaces/leave', { method: 'POST' });
+      queryClient.clear();
+      return !('workspaces_remaining' in result);
+    },
+    async deleteWorkspace(confirmName: string): Promise<boolean> {
+      // WM9, same landing contract as leave.
+      const result = await api<RemintResponse>('/api/workspaces', {
+        method: 'DELETE',
+        body: { confirm_name: confirmName },
+      });
+      queryClient.clear();
+      return !('workspaces_remaining' in result);
     },
   };
 }

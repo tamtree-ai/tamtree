@@ -71,6 +71,12 @@ STUDIO_AUTHZ_EXEMPT: frozenset[tuple[str, str]] = frozenset(
         # enforce membership in-handler (WM3/WM8).
         ("GET", "/api/auth/workspaces"),
         ("POST", "/api/auth/workspaces/switch"),
+        # Signed-in invite preview/accept: the invite (bound to the session
+        # user's email), not any current-workspace role, is the gate — a viewer
+        # can accept an invite to another workspace. Session required; the
+        # uniform 410 hides whether an invite exists (WM7).
+        ("POST", "/api/auth/invites/preview"),
+        ("POST", "/api/auth/invites/accept"),
     }
 )
 
@@ -266,6 +272,15 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/audit"): _ADMIN,
     ("GET", "/api/workspaces"): _VIEWER,
     ("PATCH", "/api/workspaces"): _ADMIN,
+    # WM4/WM5: any member may create a workspace (the instance setting is the
+    # gate, not the role) or leave one they belong to (self-service; removing
+    # *others* stays the admin DELETE members route).
+    ("POST", "/api/workspaces"): _VIEWER,
+    ("POST", "/api/workspaces/leave"): _VIEWER,
+    # WM9: delete is admin in the matrix, then owner-only + typed-name confirm
+    # in-handler (the invite-creation precedent for owner rules the matrix can't
+    # express).
+    ("DELETE", "/api/workspaces"): _ADMIN,
     ("GET", "/api/workspaces/invites"): _ADMIN,
     ("POST", "/api/workspaces/invites"): _ADMIN,
     ("DELETE", "/api/workspaces/invites/{invite_id}"): _ADMIN,

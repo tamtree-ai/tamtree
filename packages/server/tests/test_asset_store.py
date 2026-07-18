@@ -11,6 +11,7 @@ because the RLS DB fixtures (`engine_role_engine`, `admin_engine`) do.
 
 import uuid
 
+import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import DbAssetStore, WorkspaceObjectStore
@@ -92,6 +93,64 @@ async def test_save_from_binary_ref_and_dedupe(
     # Identical bytes collapse to the existing asset (content-hash dedupe).
     again = await store.save(data=b"clip", name="intro-copy", mime_type="video/mp4")
     assert again.id == first.id
+
+
+async def test_dedupe_merges_new_tags_and_flags_deduped(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    # R7: a dedupe hit must not silently discard the new call's tags — it
+    # set-unions them into the existing row (engine-role column-scoped UPDATE,
+    # migration 0043) so a re-save that adds a tag is still findable by it.
+    ws = await _seed_workspace(admin_engine)
+    object_store = InMemoryObjectStore()
+    store = _store(engine_role_engine, object_store, ws)
+
+    first = await store.save(
+        data=b"pitch", name="pitch", mime_type="text/plain", metadata={"tags": ["draft"]}
+    )
+    assert first.deduped is False  # a fresh save is never a dedupe hit
+
+    again = await store.save(
+        data=b"pitch", name="ignored", mime_type="text/plain", metadata={"tags": ["approved"]}
+    )
+    assert again.id == first.id
+    assert again.deduped is True
+    assert again.name == "pitch"  # name/kind stay put — the bytes are immutable
+    assert set(again.metadata.get("tags", [])) == {"draft", "approved"}
+
+    # The merged tag is now findable via List-by-tag — the exact miss R7 fixes.
+    assert [a.id for a in await store.list(tags=["approved"])] == [first.id]
+    assert [a.id for a in await store.list(tags=["draft"])] == [first.id]
+
+    # A re-save that adds no new tag stays deduped but skips the needless UPDATE.
+    third = await store.save(data=b"pitch", name="x", mime_type="text/plain")
+    assert third.deduped is True and third.id == first.id
+
+
+class _FailingObjectStore(InMemoryObjectStore):
+    """An object store whose `put_bytes` fails, to exercise the write-path
+    orphan guard (R8): the row INSERT must roll back with the transaction."""
+
+    async def put_bytes(self, key: str, data: bytes) -> None:
+        raise RuntimeError("backend down")
+
+
+async def test_row_not_persisted_when_put_bytes_fails(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    # R8: bytes are stored after the row INSERT, inside one transaction, so a
+    # `put_bytes` failure rolls the row back — never a committed row pointing at
+    # absent bytes.
+    ws = await _seed_workspace(admin_engine)
+    store = _store(engine_role_engine, _FailingObjectStore(), ws)
+
+    with pytest.raises(RuntimeError, match="backend down"):
+        await store.save(data=b"doomed", name="doomed", mime_type="text/plain")
+
+    # A fresh store (working backend) sees no row — the INSERT rolled back.
+    verify = _store(engine_role_engine, InMemoryObjectStore(), ws)
+    assert await verify.list() == []
+    assert await verify.resolve(name="doomed") is None
 
 
 async def test_list_filters(engine_role_engine: AsyncEngine, admin_engine: AsyncEngine) -> None:

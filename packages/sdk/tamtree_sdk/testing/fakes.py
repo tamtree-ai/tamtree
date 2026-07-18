@@ -1,5 +1,6 @@
 """Fakes for contract tests. Full ``NodeTestKit`` is in ``node_test_kit`` (P5.4)."""
 
+import dataclasses
 import hashlib
 import logging
 from collections.abc import Sequence
@@ -8,18 +9,9 @@ from typing import Any
 
 import httpx
 
-from tamtree_sdk.assets import AssetInfo, AssetSource
+from tamtree_sdk.assets import AssetInfo, AssetSource, detect_kind
 from tamtree_sdk.events import RunEvent
 from tamtree_sdk.items import BinaryRef, Item
-
-
-def _detect_kind(mime_type: str) -> str:
-    top, _, sub = mime_type.lower().partition("/")
-    if top in {"image", "video", "audio"}:
-        return top
-    if top == "font" or "font" in sub or sub == "vnd.ms-fontobject":
-        return "font"
-    return "other"
 
 
 class FakeAssetStore:
@@ -49,16 +41,25 @@ class FakeAssetStore:
     ) -> AssetInfo:
         raw = self._binaries[data.storage_key] if isinstance(data, BinaryRef) else data
         content_hash = hashlib.sha256(raw).hexdigest()
-        for existing in self._assets:
+        new_tags = list(metadata.get("tags", [])) if metadata else []
+        for index, existing in enumerate(self._assets):
             if existing.content_hash == content_hash:
-                return existing
+                # Set-union new tags into the existing row (name/kind immutable),
+                # mirroring the real store's dedupe tag-merge.
+                current = list(existing.metadata.get("tags", []))
+                merged = current + [t for t in new_tags if t not in current]
+                if merged != current:
+                    meta = {**existing.metadata, "tags": merged}
+                    existing = dataclasses.replace(existing, metadata=meta)
+                    self._assets[index] = existing
+                return dataclasses.replace(existing, deduped=True)
         asset_id = f"asset_{len(self._assets)}"
         now = datetime.now(UTC)
         info = AssetInfo(
             id=asset_id,
             workspace_id=self._workspace_id,
             name=name,
-            kind=kind or _detect_kind(mime_type),
+            kind=kind or detect_kind(mime_type),
             mime_type=mime_type,
             size_bytes=len(raw),
             storage_key=f"ws/{self._workspace_id}/assets/{asset_id}",

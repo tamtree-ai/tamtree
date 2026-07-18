@@ -26,13 +26,13 @@ import hashlib
 import json
 from collections.abc import Callable, Sequence
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
-from tamtree_sdk.assets import AssetInfo, AssetSource
+from tamtree_sdk.assets import ASSET_KINDS, AssetInfo, AssetSource, content_key, detect_kind
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.items import BinaryRef
 
@@ -43,6 +43,7 @@ __all__ = [
     "AssetRecord",
     "AssetTxFactory",
     "DbAssetStore",
+    "InMemoryAssetStore",
     "content_key",
     "create_asset",
     "detect_kind",
@@ -50,9 +51,6 @@ __all__ = [
     "list_assets",
     "resolve_asset",
 ]
-
-# Mirrors the migration 0042 CHECK constraint.
-ASSET_KINDS = ("image", "video", "audio", "font", "logo", "banner", "other")
 
 _COLUMNS = (
     "id, workspace_id, name, kind, mime_type, size_bytes, storage_key, "
@@ -82,6 +80,9 @@ class AssetRecord:
     content_hash: str | None
     created_at: datetime
     updated_at: datetime
+    # Transient per-call outcome (see `AssetInfo.deduped`): True only when
+    # `create_asset` returned an existing row via content-hash dedupe.
+    deduped: bool = False
 
     @property
     def source(self) -> str:
@@ -96,20 +97,33 @@ class AssetRecord:
         return content_key(self.storage_key)
 
 
-def content_key(storage_key: str) -> str:
-    return f"{storage_key}/content"
+def _tags_of(metadata: dict[str, Any] | None) -> list[str]:
+    """The string tags in a `metadata.tags` list (ignoring non-list/non-string
+    junk), the vocabulary the dedupe tag-merge and List-by-tag both key on."""
+    if not metadata:
+        return []
+    tags = metadata.get("tags")
+    return [t for t in tags if isinstance(t, str)] if isinstance(tags, list) else []
 
 
-def detect_kind(mime_type: str) -> str:
-    """Auto-detect `kind` from a MIME type. `logo`/`banner` are semantic (not
-    MIME-derivable), so auto-detect never yields them — a caller sets those
-    explicitly; everything unrecognized is `other`."""
-    top, _, sub = mime_type.lower().partition("/")
-    if top in {"image", "video", "audio"}:
-        return top
-    if top == "font" or "font" in sub or sub in {"vnd.ms-fontobject"}:
-        return "font"
-    return "other"
+def _merge_tags(existing: dict[str, Any], new_tags: Sequence[str]) -> dict[str, Any] | None:
+    """Set-union `new_tags` into `existing['tags']`, preserving order (existing
+    first, then any genuinely new tag). Returns the updated metadata dict, or
+    None when nothing new was added (so a dedupe hit skips a needless UPDATE)."""
+    if not new_tags:
+        return None
+    current = existing.get("tags")
+    merged = list(current) if isinstance(current, list) else []
+    added = False
+    for tag in new_tags:
+        if tag not in merged:
+            merged.append(tag)
+            added = True
+    if not added:
+        return None
+    updated = dict(existing)
+    updated["tags"] = merged
+    return updated
 
 
 def _row_to_record(row: Any) -> AssetRecord:
@@ -154,7 +168,20 @@ async def create_asset(
 
     The store must already be a `WorkspaceObjectStore` bound to `workspace_id`
     — the key it writes is validated against the tenant before any backend
-    call (Phase 0)."""
+    call (Phase 0).
+
+    Write ordering (R8): the row is INSERTed first, then the bytes are stored,
+    inside the caller's transaction. If `put_bytes` fails the exception
+    propagates and the transaction rolls back, so a failed write leaves no row
+    (never a row pointing at absent bytes). The only residual window — a crash
+    between `put_bytes` and COMMIT — leaves orphaned bytes with no row, which is
+    invisible to users and reclaimed by the T9 GC sweep.
+
+    Dedupe (R7): a prior asset with the same `content_hash` is returned instead
+    of storing a duplicate, and any new `metadata.tags` are set-unioned into
+    that existing row (name/kind stay put — the bytes are immutable) so a
+    re-save that adds a tag is still findable by that tag. The returned record
+    carries `deduped=True`."""
     if kind not in ASSET_KINDS:
         raise ValueError(f"unknown asset kind {kind!r}")
     content_hash = hashlib.sha256(data).hexdigest()
@@ -171,12 +198,24 @@ async def create_asset(
             )
         ).first()
         if existing is not None:
-            return _row_to_record(existing)
+            record = _row_to_record(existing)
+            merged = _merge_tags(record.metadata, _tags_of(metadata))
+            if merged is not None:
+                updated = (
+                    await conn.execute(
+                        text(
+                            "UPDATE assets SET metadata = CAST(:meta AS jsonb), "
+                            "updated_at = now() WHERE id = :id "
+                            f"RETURNING {_COLUMNS}"
+                        ),
+                        {"id": record.id, "meta": json.dumps(merged)},
+                    )
+                ).one()
+                record = _row_to_record(updated)
+            return replace(record, deduped=True)
 
     asset_id = str(uuid7())
     storage_key = f"ws/{workspace_id}/assets/{asset_id}"
-    await store.put_bytes(content_key(storage_key), data)
-
     row = (
         await conn.execute(
             text(
@@ -201,6 +240,9 @@ async def create_asset(
             },
         )
     ).one()
+    # Bytes after the row: a `put_bytes` failure rolls the row back with the
+    # transaction, so we never commit a row whose bytes are missing (R8).
+    await store.put_bytes(content_key(storage_key), data)
     return _row_to_record(row)
 
 
@@ -304,6 +346,7 @@ def _to_info(record: AssetRecord) -> AssetInfo:
         updated_at=record.updated_at,
         metadata=record.metadata,
         collection_id=record.collection_id,
+        deduped=record.deduped,
     )
 
 
@@ -405,3 +448,115 @@ class DbAssetStore:
                 offset=offset,
             )
         return [_to_info(r) for r in records]
+
+
+class InMemoryAssetStore:
+    """DB-less `AssetStore` (§17.3) for the CLI local runner and the golden
+    corpus (`local.py`) — the real worker always binds a `DbAssetStore`. Bytes
+    move through the run's `WorkspaceObjectStore` (so a `Load Asset` `BinaryRef`
+    dereferences the same object store), while rows live in a shared in-memory
+    list so a `save` is visible to a later node in the same run. Mirrors the
+    dedupe (tag-merge, `deduped`), immutability, and filter semantics of
+    `DbAssetStore`.
+
+    A minimal in-engine copy on purpose: production engine code must not import
+    `tamtree_sdk.testing` (the sdk `FakeAssetStore` is the same shape, test-only).
+    """
+
+    def __init__(
+        self,
+        *,
+        object_store: WorkspaceObjectStore,
+        workspace_id: str,
+        run_id: str | None,
+        rows: list[AssetInfo] | None = None,
+    ) -> None:
+        self._object_store = object_store
+        self._workspace_id = workspace_id
+        self._run_id = run_id
+        self._rows: list[AssetInfo] = rows if rows is not None else []
+
+    async def save(
+        self,
+        *,
+        data: bytes | BinaryRef,
+        name: str,
+        mime_type: str,
+        kind: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> AssetInfo:
+        if isinstance(data, BinaryRef):
+            raw = await self._object_store.get_bytes(data.storage_key)
+            if raw is None:
+                raise KeyError(f"no binary at {data.storage_key!r}")
+        else:
+            raw = data
+        content_hash = hashlib.sha256(raw).hexdigest()
+        for index, existing in enumerate(self._rows):
+            if existing.content_hash == content_hash:
+                merged = _merge_tags(existing.metadata, _tags_of(metadata))
+                if merged is not None:
+                    existing = replace(existing, metadata=merged, updated_at=datetime.now(UTC))
+                    self._rows[index] = existing
+                return replace(existing, deduped=True)
+        resolved_kind = kind or detect_kind(mime_type)
+        if resolved_kind not in ASSET_KINDS:
+            raise ValueError(f"unknown asset kind {resolved_kind!r}")
+        asset_id = str(uuid7())
+        storage_key = f"ws/{self._workspace_id}/assets/{asset_id}"
+        await self._object_store.put_bytes(content_key(storage_key), raw)
+        now = datetime.now(UTC)
+        info = AssetInfo(
+            id=asset_id,
+            workspace_id=self._workspace_id,
+            name=name,
+            kind=resolved_kind,
+            mime_type=mime_type,
+            size_bytes=len(raw),
+            storage_key=storage_key,
+            content_hash=content_hash,
+            created_by_run_id=self._run_id,
+            created_at=now,
+            updated_at=now,
+            metadata=dict(metadata or {}),
+        )
+        self._rows.append(info)
+        return info
+
+    async def resolve(
+        self, *, asset_id: str | None = None, name: str | None = None
+    ) -> AssetInfo | None:
+        if asset_id:
+            return next((a for a in self._rows if a.id == asset_id), None)
+        if name:
+            matches = [a for a in self._rows if a.name == name]
+            return matches[-1] if matches else None
+        return None
+
+    async def list(
+        self,
+        *,
+        kind: str | None = None,
+        source: AssetSource | None = None,
+        tags: Sequence[str] | None = None,
+        name_query: str | None = None,
+        created_after: datetime | None = None,
+        created_before: datetime | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[AssetInfo]:
+        results = list(reversed(self._rows))  # newest first
+        if kind:
+            results = [a for a in results if a.kind == kind]
+        if source:
+            results = [a for a in results if a.source == source]
+        if tags:
+            wanted = set(tags)
+            results = [a for a in results if wanted <= set(_tags_of(a.metadata))]
+        if name_query:
+            results = [a for a in results if name_query.lower() in a.name.lower()]
+        if created_after:
+            results = [a for a in results if a.created_at >= created_after]
+        if created_before:
+            results = [a for a in results if a.created_at <= created_before]
+        return results[offset : offset + limit]

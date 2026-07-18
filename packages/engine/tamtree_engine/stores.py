@@ -11,7 +11,7 @@ an S3-compatible store lands with WS8.
 import json
 import re
 import shutil
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -128,6 +128,17 @@ class ObjectStore(Protocol):
     async def put_bytes(self, key: str, data: bytes) -> None: ...
 
     async def get_bytes(self, key: str) -> bytes | None: ...
+
+    def stream_bytes(self, key: str) -> AsyncIterator[bytes]:
+        """Yield the object's bytes in chunks, so a large download never buffers
+        the whole object in RAM (R4). A missing object yields nothing (an empty
+        stream), the streaming analogue of `get_bytes` returning None.
+
+        Additive: the in-repo backends implement it directly, and
+        `WorkspaceObjectStore` falls back to a single `get_bytes` chunk for any
+        composed backend that predates this method — so third-party stores keep
+        working without change."""
+        ...
 
     async def delete_prefix(self, prefix: str) -> None:
         """Delete every object whose key starts with `prefix` (both the JSON
@@ -609,6 +620,11 @@ class InMemoryObjectStore:
     async def get_bytes(self, key: str) -> bytes | None:
         return self._bytes.get(key)
 
+    async def stream_bytes(self, key: str) -> AsyncIterator[bytes]:
+        data = self._bytes.get(key)
+        if data is not None:
+            yield data
+
     async def delete_prefix(self, prefix: str) -> None:
         for store in (self._json, self._bytes):
             for key in [k for k in store if k.startswith(prefix)]:
@@ -616,6 +632,10 @@ class InMemoryObjectStore:
 
 
 _KEY_SEGMENT = re.compile(r"^[A-Za-z0-9._-]+$")
+
+# Download streaming chunk (R4): read/emit large objects a megabyte at a time
+# rather than buffering the whole object in memory.
+_STREAM_CHUNK_BYTES = 1024 * 1024
 
 
 class ObjectStoreTenantError(ValueError):
@@ -683,6 +703,18 @@ class WorkspaceObjectStore:
     async def get_bytes(self, key: str) -> bytes | None:
         return await self._inner.get_bytes(self.guard(key))
 
+    async def stream_bytes(self, key: str) -> AsyncIterator[bytes]:
+        guarded = self.guard(key)  # tenant fence first, before any backend call
+        inner_stream = getattr(self._inner, "stream_bytes", None)
+        if inner_stream is not None:
+            async for chunk in inner_stream(guarded):
+                yield chunk
+            return
+        # Legacy backend without streaming: fall back to one whole-object chunk.
+        data = await self._inner.get_bytes(guarded)
+        if data is not None:
+            yield data
+
     async def delete_prefix(self, prefix: str) -> None:
         await self._inner.delete_prefix(self.guard(prefix))
 
@@ -727,6 +759,14 @@ class FileObjectStore:
         if not path.exists():
             return None
         return path.read_bytes()
+
+    async def stream_bytes(self, key: str) -> AsyncIterator[bytes]:
+        path = self._path(key, ".bin")
+        if not path.exists():
+            return
+        with path.open("rb") as handle:
+            while chunk := handle.read(_STREAM_CHUNK_BYTES):
+                yield chunk
 
     async def delete_prefix(self, prefix: str) -> None:
         """Remove the whole subtree under `prefix` (keys are `/`-separated and

@@ -20,6 +20,33 @@ from tamtree_sdk.items import BinaryRef
 
 AssetSource = Literal["uploaded", "generated"]
 
+# The asset `kind` vocabulary + auto-detector, defined once here (the layer all
+# three consumers may import): the engine `DbAssetStore`, the `Save/List Asset`
+# nodes, and the testing `FakeAssetStore` all key on these instead of keeping
+# their own copies (K1). The migration-0042 CHECK constraint mirrors the tuple
+# in SQL — keep the two in sync when the vocabulary changes.
+ASSET_KINDS = ("image", "video", "audio", "font", "logo", "banner", "other")
+
+
+def detect_kind(mime_type: str) -> str:
+    """Auto-detect `kind` from a MIME type. `logo`/`banner` are semantic (not
+    MIME-derivable), so auto-detect never yields them — a caller sets those
+    explicitly; everything unrecognized is `other`."""
+    top, _, sub = mime_type.lower().partition("/")
+    if top in {"image", "video", "audio"}:
+        return top
+    if top == "font" or "font" in sub or sub == "vnd.ms-fontobject":
+        return "font"
+    return "other"
+
+
+def content_key(storage_key: str) -> str:
+    """The dereferenceable object key for an asset's bytes: one segment deeper
+    than the row's per-asset `storage_key` prefix. The single definition of the
+    `{storage_key}/content` layout (K2) — `AssetInfo.content_storage_key` and
+    the engine both delegate here."""
+    return f"{storage_key}/content"
+
 
 @dataclass(frozen=True)
 class AssetInfo:
@@ -42,6 +69,11 @@ class AssetInfo:
     updated_at: datetime
     metadata: dict[str, Any] = field(default_factory=dict)
     collection_id: str | None = None
+    # Transient per-call outcome, not a stored column: True only when `save`
+    # returned an existing asset via content-hash dedupe instead of storing new
+    # bytes (`resolve`/`list` always leave it False). Excluded from equality so
+    # a `save` result still compares equal to the same row read back.
+    deduped: bool = field(default=False, compare=False)
 
     @property
     def source(self) -> AssetSource:
@@ -49,10 +81,7 @@ class AssetInfo:
 
     @property
     def content_storage_key(self) -> str:
-        # Mirrors the engine's `content_key`: bytes live one segment deeper
-        # than the row's per-asset prefix (kept in lockstep so a node can mint
-        # a `BinaryRef` without importing the engine).
-        return f"{self.storage_key}/content"
+        return content_key(self.storage_key)
 
 
 @runtime_checkable
@@ -73,7 +102,8 @@ class AssetStore(Protocol):
         """Graduate bytes into the library, immutably. `data` is raw bytes or
         a `BinaryRef` the store dereferences itself. `kind` auto-detects from
         `mime_type` when omitted. Identical bytes already in the workspace
-        resolve to the existing asset (content-hash dedupe), so generation
+        resolve to the existing asset (content-hash dedupe, `deduped=True` on
+        the result) with any new `metadata.tags` merged into it, so generation
         retries never duplicate. The created asset is stamped with the run
         that produced it (`source == "generated"`)."""
         ...

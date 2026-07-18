@@ -46,6 +46,22 @@ async def test_bytes_roundtrip(store: FileObjectStore) -> None:
     assert await store.get_bytes(key) == b"\x00\x01payload"
 
 
+async def _collect(stream: Any) -> bytes:
+    return b"".join([chunk async for chunk in stream])
+
+
+async def test_file_stream_bytes_reassembles_and_chunks(store: FileObjectStore) -> None:
+    # R4: a multi-megabyte object streams back in >1 chunk, byte-for-byte.
+    key = "ws/w1/binary/big"
+    payload = b"z" * (3 * 1024 * 1024 + 7)
+    await store.put_bytes(key, payload)
+    chunks = [chunk async for chunk in store.stream_bytes(key)]
+    assert b"".join(chunks) == payload
+    assert len(chunks) > 1  # actually chunked, not one whole-object read
+    # A missing object yields an empty stream (the streaming analogue of None).
+    assert await _collect(store.stream_bytes("ws/w1/binary/gone")) == b""
+
+
 async def test_json_and_bytes_channels_do_not_collide(store: FileObjectStore) -> None:
     await store.put_json("ws/w1/doc", {"kind": "json"})
     await store.put_bytes("ws/w1/doc", b"raw")
@@ -113,6 +129,48 @@ async def test_ws_store_rejects_escape_and_forgery(key: str) -> None:
             await op()
     # Nothing reached the backend on a rejected write.
     assert inner._bytes == {} and inner._json == {}
+
+
+async def test_ws_store_stream_passes_through_and_guards() -> None:
+    # R4: streaming goes through the tenant fence exactly like get_bytes.
+    ws, inner = _ws_store()
+    await inner.put_bytes("ws/w1/assets/a1/content", b"streamed")
+    assert await _collect(ws.stream_bytes("ws/w1/assets/a1/content")) == b"streamed"
+
+
+async def test_ws_store_stream_rejects_foreign_key_before_backend() -> None:
+    # A forged foreign-tenant key raises before the backend is touched — the
+    # streaming path must not be a hole around the guard.
+    inner = InMemoryObjectStore()
+    await inner.put_bytes("ws/w2/assets/secret/content", b"tenant-2 bytes")
+    w1 = WorkspaceObjectStore(inner, "w1")
+    with pytest.raises(ObjectStoreTenantError):
+        await _collect(w1.stream_bytes("ws/w2/assets/secret/content"))
+
+
+async def test_ws_store_stream_falls_back_for_legacy_backend() -> None:
+    # A composed backend without `stream_bytes` still works (additive contract):
+    # WorkspaceObjectStore falls back to one whole-object chunk.
+    class _LegacyStore:
+        """An ObjectStore-shaped backend that predates `stream_bytes`."""
+
+        def __init__(self) -> None:
+            self._data: dict[str, bytes] = {}
+
+        async def put_json(self, key: str, value: Any) -> None: ...
+        async def get_json(self, key: str) -> Any | None: ...
+        async def put_bytes(self, key: str, data: bytes) -> None:
+            self._data[key] = data
+
+        async def get_bytes(self, key: str) -> bytes | None:
+            return self._data.get(key)
+
+        async def delete_prefix(self, prefix: str) -> None: ...
+
+    inner = _LegacyStore()
+    await inner.put_bytes("ws/w1/assets/a1/content", b"legacy")
+    ws = WorkspaceObjectStore(inner, "w1")  # type: ignore[arg-type]  # no stream_bytes on purpose
+    assert await _collect(ws.stream_bytes("ws/w1/assets/a1/content")) == b"legacy"
 
 
 async def test_ws_store_forged_key_cannot_read_another_tenant() -> None:

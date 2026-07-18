@@ -254,16 +254,18 @@ class PipelineActivities:
         """Bind the Asset Library seam to this run: a `DbAssetStore` over the
         worker's DB handle (engine role, INSERT+SELECT) that sets the RLS
         `app.workspace_id` on every transaction and stamps `Save Asset` rows
-        with `created_by_run_id`. None when the worker booted without a DB
-        handle (in-memory/dev), so `ctx.assets` then fails loudly."""
-        if self._ctx.asset_db is None:
-            return None
-        return DbAssetStore(
-            connect=self._ctx.asset_db,
-            object_store=ws_store,
-            workspace_id=run.workspace_id,
-            run_id=run.run_id,
-        )
+        with `created_by_run_id`. When the worker booted without a DB handle
+        (the CLI local runner / goldens), fall back to the pre-bound in-memory
+        store so `Save/Load/List Asset` still run; only when neither is present
+        does `ctx.assets` fail loudly."""
+        if self._ctx.asset_db is not None:
+            return DbAssetStore(
+                connect=self._ctx.asset_db,
+                object_store=ws_store,
+                workspace_id=run.workspace_id,
+                run_id=run.run_id,
+            )
+        return self._ctx.asset_store
 
     async def _definition(self, run: RunInput) -> FlowDefinition:
         if run.flow_version == 0:

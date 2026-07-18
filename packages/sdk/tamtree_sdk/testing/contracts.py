@@ -427,6 +427,21 @@ class AssetStoreContract:
         again = await store.save(data=b"same", name="b", mime_type="text/plain")
         assert again.id == first.id  # content-hash dedupe returns the existing asset
 
+    async def test_dedupe_merges_tags_and_flags_deduped(self) -> None:
+        store = self.make_store()
+        first = await store.save(
+            data=b"same", name="a", mime_type="text/plain", metadata={"tags": ["draft"]}
+        )
+        assert first.deduped is False  # a fresh save is never a dedupe hit
+        again = await store.save(
+            data=b"same", name="b", mime_type="text/plain", metadata={"tags": ["approved"]}
+        )
+        assert again.id == first.id
+        assert again.deduped is True  # dedupe hit is flagged
+        assert set(again.metadata.get("tags", [])) == {"draft", "approved"}  # tags merged in
+        # The merged tag is findable via List-by-tag (the bug R7 fixes).
+        assert [a.id for a in await store.list(tags=["approved"])] == [first.id]
+
     async def test_resolve_missing_returns_none(self) -> None:
         store = self.make_store()
         assert await store.resolve(asset_id="nope") is None

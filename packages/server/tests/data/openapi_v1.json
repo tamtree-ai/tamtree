@@ -6517,6 +6517,20 @@
         "title": "StudioTestRunIn",
         "type": "object"
       },
+      "SwitchWorkspaceBody": {
+        "properties": {
+          "workspace_id": {
+            "format": "uuid",
+            "title": "Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace_id"
+        ],
+        "title": "SwitchWorkspaceBody",
+        "type": "object"
+      },
       "SyncImportBody": {
         "properties": {
           "data_base64": {
@@ -7545,6 +7559,55 @@
           }
         },
         "title": "WidgetUpdate",
+        "type": "object"
+      },
+      "WorkspaceMembershipList": {
+        "properties": {
+          "current_workspace_id": {
+            "title": "Current Workspace Id",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceMembershipOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "current_workspace_id"
+        ],
+        "title": "WorkspaceMembershipList",
+        "type": "object"
+      },
+      "WorkspaceMembershipOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "slug",
+          "role"
+        ],
+        "title": "WorkspaceMembershipOut",
         "type": "object"
       },
       "WorkspaceOut": {

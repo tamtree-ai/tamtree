@@ -65,6 +65,12 @@ STUDIO_AUTHZ_EXEMPT: frozenset[tuple[str, str]] = frozenset(
         # Password change needs a session but no minimum role (any member may
         # rotate their own credential); it hand-audits per SEC-H1 (P9.5).
         ("POST", "/api/auth/password"),
+        # Workspace list/switch: user-scoped auth surface — membership, not
+        # current-workspace role, is the gate (a viewer must still list and
+        # switch), so the role matrix is irrelevant. Both require a session and
+        # enforce membership in-handler (WM3/WM8).
+        ("GET", "/api/auth/workspaces"),
+        ("POST", "/api/auth/workspaces/switch"),
     }
 )
 

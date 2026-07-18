@@ -7620,6 +7620,19 @@
         "title": "WorkspaceCreate",
         "type": "object"
       },
+      "WorkspaceDelete": {
+        "properties": {
+          "confirm_name": {
+            "title": "Confirm Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirm_name"
+        ],
+        "title": "WorkspaceDelete",
+        "type": "object"
+      },
       "WorkspaceMembershipList": {
         "properties": {
           "current_workspace_id": {

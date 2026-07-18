@@ -604,6 +604,18 @@ async def _create_workspace(conn: Any, name: str, owner_user_id: str) -> tuple[s
         text("UPDATE users SET last_workspace_id = :ws WHERE id = :id"),
         {"ws": workspace_id, "id": owner_user_id},
     )
+    # SEC-H1: audit the birth of the workspace once, here — so the signup path
+    # (register) and the signed-in create endpoint record it identically.
+    await record_audit(
+        conn,
+        WorkspaceContext(
+            workspace_id=workspace_id, principal=f"user:{owner_user_id}", role="owner", scopes=[]
+        ),
+        action="workspace.create",
+        target_type="workspace",
+        target_id=workspace_id,
+        metadata={"name": name},
+    )
     return workspace_id, slug
 
 

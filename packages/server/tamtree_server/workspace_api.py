@@ -16,6 +16,8 @@ Invites are single-use expiring tokens (`tti_…`, migration 0033) redeemed at
 register/login (`auth.py`); the plaintext link is returned exactly once.
 """
 
+import json
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -32,6 +34,7 @@ from tamtree_server.audit import record_audit
 from tamtree_server.auth import (
     INVITE_DEFAULT_TTL_HOURS,
     SESSION_COOKIE,
+    AuthDeps,
     MeOut,
     WorkspaceDep,
     _auth_deps,
@@ -47,7 +50,19 @@ from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 __all__ = ["workspace_router"]
 
+_log = logging.getLogger("tamtree.workspace")
+
 workspace_router = APIRouter(prefix="/api", dependencies=[Depends(require_workspace)])
+
+# WM9: the workspace.delete row must outlive the workspace it records, so it is
+# an instance-level event (workspace_id IS NULL — the 0036 instance_events
+# INSERT policy) carrying the identifying detail the cascade is about to erase.
+_INSTANCE_DELETE_AUDIT = text(
+    "INSERT INTO audit_log (workspace_id, actor_user_id, actor_role, action,"
+    " target_type, target_id, outcome, metadata)"
+    " VALUES (NULL, :actor, :role, 'workspace.delete', 'workspace', :target,"
+    " 'success', CAST(:metadata AS jsonb))"
+)
 
 Role = Literal["viewer", "editor", "admin", "owner"]
 _PRIVILEGED = frozenset({"admin", "owner"})
@@ -96,6 +111,37 @@ async def _revoke_sessions(conn: AsyncConnection, user_id: str) -> None:
         text("UPDATE users SET token_version = token_version + 1 WHERE id = :id"),
         {"id": user_id},
     )
+
+
+async def _land_after_removal(conn: AsyncConnection, user_id: str) -> Any | None:
+    """WM5/WM9: pick the acting user's next workspace after they lose a
+    membership (leave or workspace-delete) — last-used-else-oldest of what
+    remains — carrying the MeOut identity columns and the *fresh*
+    `token_version` (read after any session revocation, SEC-A3), and repoint
+    `last_workspace_id` at the choice. Returns None when nothing remains (the
+    caller clears the cookie). Reads memberships under the 0003 `app.user_id`
+    policy, so the caller must have set it or this sets nothing — set it here."""
+    await conn.execute(text("SELECT set_config('app.user_id', :user, true)"), {"user": user_id})
+    row = (
+        await conn.execute(
+            text(
+                "SELECT m.workspace_id, m.role, w.name AS workspace_name,"
+                " u.email, u.display_name, u.token_version"
+                " FROM workspace_memberships m"
+                " JOIN workspaces w ON w.id = m.workspace_id"
+                " JOIN users u ON u.id = m.user_id"
+                " WHERE m.user_id = :user"
+                " ORDER BY (m.workspace_id = u.last_workspace_id) DESC NULLS LAST,"
+                " m.created_at ASC LIMIT 1"
+            ),
+            {"user": user_id},
+        )
+    ).one_or_none()
+    await conn.execute(
+        text("UPDATE users SET last_workspace_id = :ws WHERE id = :id"),
+        {"ws": str(row.workspace_id) if row is not None else None, "id": user_id},
+    )
+    return row
 
 
 # -- schemas ------------------------------------------------------------------
@@ -260,6 +306,33 @@ class LeftWorkspace(BaseModel):
     workspaces_remaining: int
 
 
+def _remint_or_clear(
+    response: Response, auth_deps: AuthDeps, user_id: str, landing: Any | None
+) -> MeOut | LeftWorkspace:
+    """Shared tail of leave/delete: re-mint the one session into the landing
+    workspace (MeOut), or clear the cookie when the account has none left
+    (LeftWorkspace → the FE routes to /login)."""
+    if landing is None:
+        response.delete_cookie(SESSION_COOKIE, path="/")
+        return LeftWorkspace(workspaces_remaining=0)
+    token = _mint_session(
+        auth_deps,
+        user_id=user_id,
+        ws=str(landing.workspace_id),
+        role=str(landing.role),
+        tv=int(landing.token_version),
+    )
+    _set_session_cookie(response, auth_deps, token)
+    return MeOut(
+        id=user_id,
+        email=str(landing.email),
+        name=str(landing.display_name or ""),
+        workspace_id=str(landing.workspace_id),
+        workspace_name=str(landing.workspace_name),
+        role=str(landing.role),
+    )
+
+
 @workspace_router.post("/workspaces", status_code=201)
 async def create_workspace(
     body: WorkspaceCreate,
@@ -278,6 +351,7 @@ async def create_workspace(
     auth_deps = _auth_deps(request)
     user_id = ctx.principal.removeprefix("user:")
     async with deps.db.begin() as conn:
+        # _create_workspace writes the SEC-H1 workspace.create audit itself.
         workspace_id, _ = await _create_workspace(conn, body.name, user_id)
         user = (
             await conn.execute(
@@ -285,16 +359,6 @@ async def create_workspace(
                 {"id": user_id},
             )
         ).one()
-        await record_audit(
-            conn,
-            WorkspaceContext(
-                workspace_id=workspace_id, principal=ctx.principal, role="owner", scopes=[]
-            ),
-            action="workspace.create",
-            target_type="workspace",
-            target_id=workspace_id,
-            metadata={"name": body.name},
-        )
     token = _mint_session(
         auth_deps, user_id=user_id, ws=workspace_id, role="owner", tv=int(user.token_version)
     )
@@ -324,15 +388,6 @@ async def leave_workspace(
     async with _tx(deps, ctx.workspace_id) as conn:
         # IW6: reuse the last-owner guard, never reimplement it.
         await _guard_last_owner(conn, ctx.workspace_id, user_id)
-        last_ws = (
-            (
-                await conn.execute(
-                    text("SELECT last_workspace_id FROM users WHERE id = :id"), {"id": user_id}
-                )
-            )
-            .one()
-            .last_workspace_id
-        )
         await conn.execute(
             text("DELETE FROM workspace_memberships WHERE workspace_id = :ws AND user_id = :user"),
             {"ws": ctx.workspace_id, "user": user_id},
@@ -346,58 +401,145 @@ async def leave_workspace(
             metadata={"role": ctx.role},
         )
         await _revoke_sessions(conn, user_id)
-        # Landing among the remaining memberships (0003 policy, app.user_id):
-        # the left workspace no longer matches a row, so the DESC/ASC ordering
-        # falls through to last-used-else-oldest of what remains.
-        await conn.execute(text("SELECT set_config('app.user_id', :user, true)"), {"user": user_id})
-        landing = (
+        landing = await _land_after_removal(conn, user_id)
+    return _remint_or_clear(response, auth_deps, user_id, landing)
+
+
+class WorkspaceDelete(BaseModel):
+    confirm_name: str  # must equal the workspace name exactly
+
+
+async def _cleanup_deleted_workspace(
+    deps: V1Deps, workspace_id: str, conversation_ids: list[str], schedule_ids: list[str]
+) -> None:
+    """WM9 best-effort, post-commit cleanup of the systems the DB cascade can't
+    reach. Failures are logged, never raised — the workspace is already gone
+    from the DB, so a leaked blob, thread, or Schedule is a retention-sweep
+    problem, not a correctness one (per the CP-W3 inventory §2/§3). A Schedule
+    orphaned in the window before deletion fires against a vanished flow and
+    fails closed (the residual race the inventory flags)."""
+    if deps.temporal is not None:
+        for schedule_id in schedule_ids:
+            try:
+                await deps.temporal.get_schedule_handle(schedule_id).delete()
+            except Exception:
+                _log.warning(
+                    "workspace delete: schedule %s delete failed", schedule_id, exc_info=True
+                )
+    if deps.object_store is not None:
+        try:
+            await deps.object_store.delete_prefix(f"ws/{workspace_id}/")
+        except Exception:
+            _log.warning(
+                "workspace delete: object-store sweep failed for %s", workspace_id, exc_info=True
+            )
+    if deps.temporal_system is not None and conversation_ids:
+        try:
+            from tamtree_engine.models import PrivacyEraseInput
+            from tamtree_engine.runtime import TQ_HEAVY
+            from tamtree_engine.workflows import PrivacyEraseWorkflow
+
+            await deps.temporal_system.execute_workflow(
+                PrivacyEraseWorkflow.run,
+                PrivacyEraseInput(workspace_id=workspace_id, conversation_ids=conversation_ids),
+                id=f"workspace-delete-erase-{workspace_id}-{uuid7()}",
+                task_queue=TQ_HEAVY,
+            )
+        except Exception:
+            _log.warning(
+                "workspace delete: thread-erase dispatch failed for %s",
+                workspace_id,
+                exc_info=True,
+            )
+
+
+@workspace_router.delete("/workspaces")
+async def delete_workspace(
+    body: WorkspaceDelete, request: Request, response: Response, deps: DepsDep, ctx: WorkspaceDep
+) -> MeOut | LeftWorkspace:
+    """WM9: an owner permanently deletes the workspace (matrix _ADMIN + the
+    in-handler owner rule). Irreversible: everything cascades from `workspaces`
+    (CP-W3 inventory §1). Guarded by a typed name confirmation and refused while
+    runs are live; the acting owner then lands in their next workspace. Ordering
+    follows the reviewed inventory."""
+    require_role(ctx, "owner")
+    auth_deps = _auth_deps(request)
+    user_id = ctx.principal.removeprefix("user:")
+    ws = ctx.workspace_id
+    async with _tx(deps, ws) as conn:
+        # P9.7: serialize with run admission on the same runq:{ws} lock, so a
+        # run cannot be admitted between the live-run check and the cascade.
+        await conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"runq:{ws}"})
+        info = (
+            await conn.execute(text("SELECT name, slug FROM workspaces WHERE id = :id"), {"id": ws})
+        ).one()
+        if body.confirm_name != info.name:
+            raise ApiError(422, "validation_error", "Type the workspace name exactly to confirm")
+        live = (
+            (
+                await conn.execute(
+                    text("SELECT count(*) AS n FROM runs WHERE status IN ('queued', 'running')")
+                )
+            )
+            .one()
+            .n
+        )
+        if live:
+            raise ApiError(409, "conflict", "Runs are still in progress — stop them first")
+        # Capture what the cascade will destroy but the cleanup still needs.
+        member_ids = [
+            str(row.user_id)
+            for row in await conn.execute(
+                text("SELECT user_id FROM workspace_memberships WHERE workspace_id = :ws"),
+                {"ws": ws},
+            )
+        ]
+        conversation_ids = [
+            str(row.id) for row in await conn.execute(text("SELECT id FROM conversations"))
+        ]
+        # Capture Temporal Schedule ids before the cascade drops their rows.
+        # The trigger/webhook *rows* cascade with the workspace; only Temporal —
+        # a separate system — needs reaching into, which we do post-commit
+        # best-effort. Reading `triggers` is a SELECT the app role holds;
+        # deleting those rows is engine-only, so we never write them here.
+        schedule_ids = [
+            str(row.temporal_schedule_id)
+            for row in await conn.execute(
+                text(
+                    "SELECT temporal_schedule_id FROM triggers"
+                    " WHERE workspace_id = :ws AND temporal_schedule_id IS NOT NULL"
+                ),
+                {"ws": ws},
+            )
+        ]
+        # Every member's sessions die (SEC-A3).
+        if member_ids:
             await conn.execute(
                 text(
-                    "SELECT m.workspace_id, m.role, w.name AS workspace_name"
-                    " FROM workspace_memberships m JOIN workspaces w ON w.id = m.workspace_id"
-                    " WHERE m.user_id = :user"
-                    " ORDER BY (m.workspace_id = CAST(:last_ws AS uuid)) DESC NULLS LAST,"
-                    " m.created_at ASC LIMIT 1"
+                    "UPDATE users SET token_version = token_version + 1"
+                    " WHERE id = ANY(CAST(:ids AS uuid[]))"
                 ),
-                {"user": user_id, "last_ws": str(last_ws) if last_ws else None},
+                {"ids": member_ids},
             )
-        ).one_or_none()
-        if landing is None:
-            await conn.execute(
-                text("UPDATE users SET last_workspace_id = NULL WHERE id = :id"), {"id": user_id}
-            )
-            user = None
-        else:
-            await conn.execute(
-                text("UPDATE users SET last_workspace_id = :ws WHERE id = :id"),
-                {"ws": str(landing.workspace_id), "id": user_id},
-            )
-            user = (
-                await conn.execute(
-                    text("SELECT email, display_name, token_version FROM users WHERE id = :id"),
-                    {"id": user_id},
-                )
-            ).one()
-    if landing is None:
-        response.delete_cookie(SESSION_COOKIE, path="/")
-        return LeftWorkspace(workspaces_remaining=0)
-    assert user is not None
-    token = _mint_session(
-        auth_deps,
-        user_id=user_id,
-        ws=str(landing.workspace_id),
-        role=str(landing.role),
-        tv=int(user.token_version),
-    )
-    _set_session_cookie(response, auth_deps, token)
-    return MeOut(
-        id=user_id,
-        email=str(user.email),
-        name=str(user.display_name or ""),
-        workspace_id=str(landing.workspace_id),
-        workspace_name=str(landing.workspace_name),
-        role=str(landing.role),
-    )
+        # Instance-level audit written before the cascade removes the actor's
+        # membership (the row itself survives — NULL workspace, no cascade).
+        await conn.execute(
+            _INSTANCE_DELETE_AUDIT,
+            {
+                "actor": user_id,
+                "role": ctx.role,
+                "target": ws,
+                "metadata": json.dumps(
+                    {"name": info.name, "slug": info.slug, "member_count": len(member_ids)}
+                ),
+            },
+        )
+        await conn.execute(text("DELETE FROM workspaces WHERE id = :id"), {"id": ws})
+        # The FK is ON DELETE SET NULL, so the acting owner's last_workspace_id
+        # is already NULL here — the landing picks their oldest remaining.
+        landing = await _land_after_removal(conn, user_id)
+    await _cleanup_deleted_workspace(deps, ws, conversation_ids, schedule_ids)
+    return _remint_or_clear(response, auth_deps, user_id, landing)
 
 
 # -- members --------------------------------------------------------------------

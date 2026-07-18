@@ -277,6 +277,10 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # *others* stays the admin DELETE members route).
     ("POST", "/api/workspaces"): _VIEWER,
     ("POST", "/api/workspaces/leave"): _VIEWER,
+    # WM9: delete is admin in the matrix, then owner-only + typed-name confirm
+    # in-handler (the invite-creation precedent for owner rules the matrix can't
+    # express).
+    ("DELETE", "/api/workspaces"): _ADMIN,
     ("GET", "/api/workspaces/invites"): _ADMIN,
     ("POST", "/api/workspaces/invites"): _ADMIN,
     ("DELETE", "/api/workspaces/invites/{invite_id}"): _ADMIN,

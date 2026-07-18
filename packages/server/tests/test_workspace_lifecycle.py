@@ -7,6 +7,7 @@ setting (not the caller's role) gates creation (D-WM2); and the signed-in
 invite routes return the one uniform 410 for anything non-redeemable (IW3).
 """
 
+import asyncio
 import uuid
 
 import httpx
@@ -325,3 +326,228 @@ async def test_enumeration_unknown_and_expired_are_identical(
         )
         assert r_expired.status_code == r_unknown.status_code == 410
         assert r_expired.json() == r_unknown.json()  # byte-identical (IW3)
+
+
+# -- WM9: delete --------------------------------------------------------------
+
+# Representative spread across the FK graph (direct-to-workspaces + via-flow),
+# proving the cascade actually fires; the inventory's FK introspection is the
+# exhaustive guarantee that every tenant table cascades.
+_CASCADE_TABLES = (
+    "flows",
+    "folders",
+    "credentials",
+    "api_keys",
+    "conversations",
+    "runs",
+    "budgets",
+    "workspace_memberships",
+)
+
+
+async def _create_ws(client: httpx.AsyncClient, name: str) -> str:
+    created = await client.post("/api/workspaces", json={"name": name}, headers=CSRF)
+    assert created.status_code == 201, created.text
+    return str(created.json()["workspace_id"])
+
+
+async def _seed_tenant_rows(admin_engine: AsyncEngine, ws: str, *, run_status: str) -> None:
+    flow_id = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO flows (id, workspace_id, name) VALUES (:id, :w, 'Flow')"),
+            {"id": flow_id, "w": ws},
+        )
+        await conn.execute(
+            text("INSERT INTO folders (workspace_id, name) VALUES (:w, 'Folder')"), {"w": ws}
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO credentials (workspace_id, name, type, data_enc)"
+                " VALUES (:w, 'Cred', 'api_key', :enc)"
+            ),
+            {"w": ws, "enc": b"\x00"},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO api_keys (workspace_id, name, key_hash, prefix)"
+                " VALUES (:w, 'Key', :h, :p)"
+            ),
+            {"w": ws, "h": b"\x00", "p": uuid.uuid4().hex[:8]},
+        )
+        await conn.execute(
+            text("INSERT INTO conversations (workspace_id, flow_id) VALUES (:w, :f)"),
+            {"w": ws, "f": flow_id},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO runs (workspace_id, flow_id, trigger_type, status)"
+                " VALUES (:w, :f, 'schedule', :s)"
+            ),
+            {"w": ws, "f": flow_id, "s": run_status},
+        )
+        await conn.execute(
+            text("INSERT INTO budgets (workspace_id, monthly_limit_usd) VALUES (:w, 100)"),
+            {"w": ws},
+        )
+
+
+async def _make_user(admin_engine: AsyncEngine, ws: str, role: str) -> str:
+    """A real user, member of `ws` with `role`, whose last_workspace_id points
+    at `ws` (so the delete's SET NULL is observable)."""
+    async with admin_engine.begin() as conn:
+        user = (
+            await conn.execute(
+                text(
+                    "INSERT INTO users (email, password_hash, display_name, last_workspace_id)"
+                    " VALUES (:email, 'x', 'Member', :ws) RETURNING id"
+                ),
+                {"email": _email("member"), "ws": ws},
+            )
+        ).one()
+    await _add_member(admin_engine, ws, str(user.id), role)
+    return str(user.id)
+
+
+async def test_delete_cascades_lands_and_audits(ws_app: FastAPI, admin_engine: AsyncEngine) -> None:
+    async with _client(ws_app) as client:
+        me = await _register(client, "deleter")
+        ws_a = me["workspace_id"]
+        ws2 = await _create_ws(client, "Doomed")  # A is now owner of + switched into ws2
+        member_id = await _make_user(admin_engine, ws2, "editor")
+        await _seed_tenant_rows(admin_engine, ws2, run_status="succeeded")
+
+        deleted = await client.request(
+            "DELETE", "/api/workspaces", json={"confirm_name": "Doomed"}, headers=CSRF
+        )
+        assert deleted.status_code == 200, deleted.text
+        assert deleted.json()["workspace_id"] == ws_a  # acting owner landed back in A
+        assert _claims(client)["ws"] == ws_a
+
+        async with admin_engine.connect() as conn:
+            for table in _CASCADE_TABLES:
+                n = (
+                    (
+                        await conn.execute(
+                            text(f"SELECT count(*) AS n FROM {table} WHERE workspace_id = :w"),
+                            {"w": ws2},
+                        )
+                    )
+                    .one()
+                    .n
+                )
+                assert n == 0, f"{table} not cascaded"
+            assert (
+                await conn.execute(
+                    text("SELECT count(*) AS n FROM workspaces WHERE id = :w"), {"w": ws2}
+                )
+            ).one().n == 0
+            # Instance-level audit row survives (NULL workspace, no cascade).
+            audit = (
+                await conn.execute(
+                    text(
+                        "SELECT actor_user_id, metadata FROM audit_log"
+                        " WHERE action = 'workspace.delete' AND workspace_id IS NULL"
+                        " AND target_id = :w"
+                    ),
+                    {"w": ws2},
+                )
+            ).all()
+            assert len(audit) == 1
+            assert str(audit[0].actor_user_id) == me["id"]
+            assert audit[0].metadata["name"] == "Doomed"
+            assert audit[0].metadata["member_count"] == 2  # A + the seeded editor
+            assert audit[0].metadata["slug"].startswith("ws-")
+
+            # Every member's session died (tv bumped) and their landing pointer
+            # was nulled by the ON DELETE SET NULL cascade.
+            member = (
+                await conn.execute(
+                    text("SELECT token_version, last_workspace_id FROM users WHERE id = :id"),
+                    {"id": member_id},
+                )
+            ).one()
+        assert member.token_version >= 1  # revoked
+        assert member.last_workspace_id is None  # cascade SET NULL
+
+
+async def test_delete_wrong_confirm_is_422(ws_app: FastAPI) -> None:
+    async with _client(ws_app) as client:
+        await _register(client, "wrongconfirm")
+        ws2 = await _create_ws(client, "Keep Me")
+        bad = await client.request(
+            "DELETE", "/api/workspaces", json={"confirm_name": "keep me"}, headers=CSRF
+        )
+        assert bad.status_code == 422
+        # Still a member of a live workspace.
+        assert (await client.get("/api/auth/me")).json()["workspace_id"] == ws2
+
+
+async def test_delete_refused_while_runs_live(ws_app: FastAPI, admin_engine: AsyncEngine) -> None:
+    async with _client(ws_app) as client:
+        await _register(client, "busy")
+        ws2 = await _create_ws(client, "Busy")
+        await _seed_tenant_rows(admin_engine, ws2, run_status="running")  # a live run
+        blocked = await client.request(
+            "DELETE", "/api/workspaces", json={"confirm_name": "Busy"}, headers=CSRF
+        )
+        assert blocked.status_code == 409
+        assert blocked.json()["error"]["code"] == "conflict"
+        async with admin_engine.connect() as conn:
+            assert (
+                await conn.execute(
+                    text("SELECT count(*) AS n FROM workspaces WHERE id = :w"), {"w": ws2}
+                )
+            ).one().n == 1  # not deleted
+
+
+async def test_delete_requires_owner_not_admin(ws_app: FastAPI, admin_engine: AsyncEngine) -> None:
+    async with _client(ws_app) as client:
+        me = await _register(client, "adminonly")
+        # A workspace where the caller is only an admin (someone else owns it).
+        ws2 = await _new_workspace(admin_engine, "Owned By Other")
+        await _add_member(admin_engine, ws2, me["id"], "admin")
+        owner_id = await _make_user(admin_engine, ws2, "owner")
+        del owner_id
+        await client.post("/api/auth/workspaces/switch", json={"workspace_id": ws2}, headers=CSRF)
+
+        forbidden = await client.request(
+            "DELETE", "/api/workspaces", json={"confirm_name": "Owned By Other"}, headers=CSRF
+        )
+        assert forbidden.status_code == 403
+        async with admin_engine.connect() as conn:
+            assert (
+                await conn.execute(
+                    text("SELECT count(*) AS n FROM workspaces WHERE id = :w"), {"w": ws2}
+                )
+            ).one().n == 1  # untouched
+
+
+async def test_delete_serializes_with_run_admission_lock(
+    ws_app: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    """The delete takes the same runq:{ws} advisory lock as run admission, so a
+    concurrent admission holding it blocks the delete until it commits (closing
+    the check-then-delete race)."""
+    async with _client(ws_app) as client:
+        await _register(client, "race")
+        ws2 = await _create_ws(client, "Race")
+
+        holder = await admin_engine.connect()
+        trans = await holder.begin()
+        await holder.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"runq:{ws2}"}
+        )
+        try:
+            delete_task = asyncio.ensure_future(
+                client.request(
+                    "DELETE", "/api/workspaces", json={"confirm_name": "Race"}, headers=CSRF
+                )
+            )
+            await asyncio.sleep(0.4)
+            assert not delete_task.done()  # blocked on the admission lock
+            await trans.rollback()  # release the lock (admission finished)
+            result = await asyncio.wait_for(delete_task, timeout=5)
+            assert result.status_code == 200, result.text
+        finally:
+            await holder.close()  # rolls back the tx if still open

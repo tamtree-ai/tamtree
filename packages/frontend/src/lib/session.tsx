@@ -4,7 +4,8 @@
  */
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Navigate, Outlet, useLocation } from 'react-router';
+import { useEffect, useRef } from 'react';
+import { Navigate, Outlet, useLocation, useNavigate } from 'react-router';
 
 import { api, ApiError } from './api';
 
@@ -15,6 +16,18 @@ export interface SessionUser {
   workspace_id: string;
   workspace_name: string;
   role: string;
+}
+
+export interface WorkspaceMembership {
+  id: string; // the workspace id
+  name: string;
+  slug: string;
+  role: string; // the caller's role in that workspace
+}
+
+interface WorkspaceMembershipList {
+  items: WorkspaceMembership[];
+  current_workspace_id: string;
 }
 
 export function useSession() {
@@ -33,6 +46,43 @@ export function useSession() {
       }
     },
   });
+}
+
+/** WM8: the workspaces this account can switch between (sidebar switcher). */
+export function useWorkspaces() {
+  const { data: user } = useSession();
+  return useQuery<WorkspaceMembership[]>({
+    queryKey: ['workspaces'],
+    enabled: !!user,
+    staleTime: 60_000,
+    queryFn: async () =>
+      (await api<WorkspaceMembershipList>('/api/auth/workspaces')).items,
+  });
+}
+
+/**
+ * WM6 multi-tab guard: the session cookie is shared across tabs, so a switch in
+ * one tab silently re-scopes this tab's next requests. When the session's
+ * workspace changes from one value to another (never the initial load or a
+ * logout to null), wipe the workspace-scoped cache and land on /dashboard — the
+ * same reset a deliberate switch performs. The session query's 60s staleTime +
+ * react-query's refetch-on-focus re-checks a backgrounded tab with no polling.
+ */
+export function useWorkspaceGuard(): void {
+  const { data: user } = useSession();
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const previous = useRef<string | null>(null);
+  const workspaceId = user?.workspace_id ?? null;
+
+  useEffect(() => {
+    const prior = previous.current;
+    previous.current = workspaceId;
+    if (prior !== null && workspaceId !== null && prior !== workspaceId) {
+      queryClient.clear();
+      navigate('/dashboard');
+    }
+  }, [workspaceId, queryClient, navigate]);
 }
 
 export function useSessionActions() {
@@ -63,6 +113,20 @@ export function useSessionActions() {
     async logout(): Promise<void> {
       await api('/api/auth/logout', { method: 'POST' });
       queryClient.setQueryData(['session'], null);
+    },
+    async switchWorkspace(workspaceId: string): Promise<void> {
+      // Re-mints the one session cookie into the target workspace. Every cached
+      // query in the studio is workspace-scoped (flows, runs, members,
+      // insights…), so clear the whole cache rather than retrofit a
+      // workspace_id into every query key — the IW7 no-bleed guarantee. The
+      // caller then navigates to /dashboard; a fresh session refetch (cleared)
+      // rescopes everything. A 404 (membership revoked since the menu rendered)
+      // propagates for the caller to surface.
+      await api<SessionUser>('/api/auth/workspaces/switch', {
+        method: 'POST',
+        body: { workspace_id: workspaceId },
+      });
+      queryClient.clear();
     },
   };
 }

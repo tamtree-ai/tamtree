@@ -182,6 +182,10 @@ describe('WorkspaceSwitcher', () => {
     ) as unknown[] | undefined;
     expect((createCall?.[1] as RequestInit | undefined)?.method).toBe('POST');
     expect(JSON.parse(String((createCall?.[1] as RequestInit).body))).toEqual({ name: 'New WS' });
+    // The dialog closes on success (the shell stays mounted across the nav).
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Create workspace' })).not.toBeInTheDocument(),
+    );
   });
 });
 

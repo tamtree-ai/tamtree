@@ -200,6 +200,7 @@ function CreateWorkspaceDialog({ onClose }: { onClose: () => void }) {
     setError(null);
     try {
       await createWorkspace(name.trim());
+      onClose(); // the shell stays mounted across this navigation — close explicitly
       navigate('/dashboard');
     } catch (cause) {
       setError(

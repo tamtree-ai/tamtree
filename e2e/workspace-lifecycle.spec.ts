@@ -41,7 +41,7 @@ test('WM4/WM5/WM9 create, delete, and leave', async ({ page }) => {
   await page.waitForURL('**/settings');
   await page.getByRole('button', { name: 'Delete workspace…' }).click();
   await page.getByLabel('Type the workspace name to confirm').fill(`Zeta ${STAMP}`);
-  await page.getByRole('button', { name: 'Delete workspace' }).click();
+  await page.getByRole('button', { name: 'Delete workspace', exact: true }).click();
   await page.waitForURL('**/dashboard');
   await expect(page.getByRole('button', { name: 'Switch workspace' })).toContainText(home);
 

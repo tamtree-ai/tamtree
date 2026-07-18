@@ -49,21 +49,31 @@ means a missed check loses nothing, the next one picks the items up.
 condition, checked against each incoming item **before** a run exists. An item
 that does not match costs nothing at all: no run, no history, no spend.
 
+**`$json` is a different shape for each.** For a **webhook** it is the whole
+request, so a field lives under `body` (or `headers` / `query`):
+
+```
+{{ $json['body']['status'] == 'open' }}
+{{ $json['body']['type'] == 'invoice.paid' }}
+{{ $json['headers']['x-event'] == 'push' }}
+```
+
+For a **poll** it is one item straight from the feed, so fields are top-level:
+
 ```
 {{ $json['status'] == 'open' }}
-{{ $json['body']['type'] == 'invoice.paid' }}
 {{ $json['count'] > 10 }}
 {{ $json['labels'] and 'urgent' in $json['labels'] }}
 ```
 
 Reach a field with `$json['name']` — **not** `$json.name`. Expression field
 access is subscript-only, and a filter written with dots is a *broken* filter,
-not a filter that matches nothing (see below).
+not a filter that matches nothing (see below). A webhook filter that forgets the
+`['body']` wrapper is the same trap: `$json['status']` is simply absent on a
+webhook item, so the condition is never true and every delivery is turned away.
 
-For a **webhook**, `$json` is the whole request — `{{ $json['body'] }}`,
-`{{ $json['headers'] }}`, `{{ $json['query'] }}`. A filtered request gets
-`200 {"filtered": true}`: we received it and decided it was not interesting, so
-there is no run to poll for. For a **poll**, `$json` is one item from the feed.
+A filtered webhook request gets `200 {"filtered": true}`: we received it and
+decided it was not interesting, so there is no run to poll for.
 
 A filter can only ever talk about the item in front of it. There are no earlier
 steps at ingress, so there is nothing else in scope to reference.

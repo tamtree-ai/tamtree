@@ -39,11 +39,14 @@ export function useSessionActions() {
   const queryClient = useQueryClient();
   return {
     async login(email: string, password: string, inviteToken?: string): Promise<void> {
-      await api('/api/auth/login', {
+      const user = await api<SessionUser>('/api/auth/login', {
         method: 'POST',
         body: { email, password, ...(inviteToken ? { invite_token: inviteToken } : {}) },
       });
-      await queryClient.invalidateQueries({ queryKey: ['session'] });
+      // Seed the cache directly: invalidateQueries only refetches *active*
+      // queries, and the session query isn't mounted on /login — navigating
+      // would race the redirect guard against a stale cached null.
+      queryClient.setQueryData(['session'], user);
     },
     async register(
       name: string,
@@ -51,11 +54,11 @@ export function useSessionActions() {
       password: string,
       inviteToken?: string,
     ): Promise<void> {
-      await api('/api/auth/register', {
+      const user = await api<SessionUser>('/api/auth/register', {
         method: 'POST',
         body: { name, email, password, ...(inviteToken ? { invite_token: inviteToken } : {}) },
       });
-      await queryClient.invalidateQueries({ queryKey: ['session'] });
+      queryClient.setQueryData(['session'], user);
     },
     async logout(): Promise<void> {
       await api('/api/auth/logout', { method: 'POST' });

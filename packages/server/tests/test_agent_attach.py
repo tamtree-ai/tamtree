@@ -27,9 +27,11 @@ CSRF = {"X-Tamtree-Client": "studio"}
 
 
 class AgentRootNode:
+    # Registered under the real `tamtree.agent` type so §17.10 crew validation
+    # recognizes the crew lead (Task 1.2) — a minimal Agent stand-in.
     manifest: ClassVar[NodeManifest] = NodeManifest.model_validate(
         {
-            "name": "test.agent_root",
+            "name": "tamtree.agent",
             "display_name": "Agent",
             "description": "crew root",
             "category": "AI",
@@ -50,7 +52,7 @@ def _crew_definition(agent_id: str) -> dict[str, Any]:
         "nodes": [
             {
                 "id": "lead",
-                "type": "test.agent_root",
+                "type": "tamtree.agent",
                 "position": [0.0, 0.0],
                 "params": {"agent_id": agent_id},
             }

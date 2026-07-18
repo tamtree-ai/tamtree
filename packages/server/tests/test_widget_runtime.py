@@ -44,9 +44,11 @@ ORIGIN = "https://shop.example.com"
 
 
 class AgentRootNode:
+    # Registered under the real `tamtree.agent` type so §17.10 crew validation
+    # recognizes the crew lead (Task 1.2) — a minimal Agent stand-in.
     manifest: ClassVar[NodeManifest] = NodeManifest.model_validate(
         {
-            "name": "test.agent_root",
+            "name": "tamtree.agent",
             "display_name": "Agent",
             "description": "crew root",
             "category": "AI",
@@ -63,7 +65,7 @@ class AgentRootNode:
 
 CREW_DEFINITION: dict[str, Any] = {
     "flow_type": "crew",
-    "nodes": [{"id": "lead", "type": "test.agent_root", "position": [0.0, 0.0], "params": {}}],
+    "nodes": [{"id": "lead", "type": "tamtree.agent", "position": [0.0, 0.0], "params": {}}],
     "connections": [],
     "nodes_in_order": ["lead"],
 }

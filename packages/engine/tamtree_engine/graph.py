@@ -29,6 +29,20 @@ __all__ = [
 _DATA_PORT_TYPES = frozenset({"main", "error"})
 _ON_ERROR_PORT = "error"
 
+# WS5 crew topology (§17.10): a crew runs its single lead Agent through the
+# harness (§6.5); every other step is either a cluster attachment (`ai_sub`) or
+# dead. The lead's node *type* is caller-supplied policy (`crew_lead_types`), so
+# the kernel names no concrete plugin node (§20.2 rule 4) — the server passes
+# the real Agent type, the graph tests pass their synthetic one. Keying on type
+# (not `ai_root` kind) is what stops a single-call `ai_root` step — LLM
+# Chat/Classify/Extract/Embed — from being silently taken as the root by
+# `load_crew`, which matches on kind alone.
+_DEFAULT_CREW_LEAD_TYPES = frozenset({"tamtree.agent"})
+_CREW_NO_LEAD = "add an Agent to this crew — a crew runs its lead agent"
+_CREW_SECOND_LEAD = "a crew has one lead — remove or merge this second Agent"
+_CREW_TRIGGER = "crews start from conversations (chat, API), not triggers — remove this step"
+_CREW_DEAD_STEP = "this step will never run — a crew runs its lead agent, not steps"
+
 
 @dataclass(frozen=True)
 class ValidationIssue:
@@ -226,9 +240,51 @@ def compute_execution_order(
     return order
 
 
-def validate_flow(definition: FlowDefinition, manifests: Mapping[str, NodeManifest]) -> None:
+def _check_crew(
+    definition: FlowDefinition,
+    manifests: Mapping[str, NodeManifest],
+    crew_lead_types: frozenset[str],
+) -> list[ValidationIssue]:
+    """Crew topology rules (§17.10, WS5): exactly one lead Agent, no triggers,
+    no dead steps. A lead is an `ai_root` node whose type the caller names in
+    `crew_lead_types`; `ai_sub` cluster attachments on the lead stay legal.
+    Nodes with an unknown manifest are left to the per-node unknown-type issue
+    so a single defect is not double-reported."""
+    issues: list[ValidationIssue] = []
+    leads: list[str] = []
+    for node in definition.nodes:
+        manifest = manifests.get(node.type)
+        if manifest is None:
+            continue  # unknown node type already reported per-node
+        if manifest.kind == "ai_root" and node.type in crew_lead_types:
+            leads.append(node.id)
+        elif manifest.kind == "trigger":
+            issues.append(ValidationIssue(_CREW_TRIGGER, node_id=node.id))
+        elif manifest.kind == "ai_sub":
+            continue  # a cluster attachment on the lead — legal
+        else:
+            # An action, or a single-call `ai_root` step (LLM Chat/Classify/
+            # Extract/Embed) that is not the crew lead — it never runs.
+            issues.append(ValidationIssue(_CREW_DEAD_STEP, node_id=node.id))
+    if not leads:
+        issues.append(ValidationIssue(_CREW_NO_LEAD))
+    else:
+        for extra in leads[1:]:
+            issues.append(ValidationIssue(_CREW_SECOND_LEAD, node_id=extra))
+    return issues
+
+
+def validate_flow(
+    definition: FlowDefinition,
+    manifests: Mapping[str, NodeManifest],
+    *,
+    crew_lead_types: frozenset[str] = _DEFAULT_CREW_LEAD_TYPES,
+) -> None:
     """The §17.10 validation function. Collects every defect, then raises one
-    FlowValidationError whose issues each carry node id + reason."""
+    FlowValidationError whose issues each carry node id + reason. A `crew` flow
+    additionally gets the WS5 crew topology rules (`_check_crew`); a `pipeline`
+    is validated exactly as before (`tamtree.agent` as a single-call step and
+    `tamtree.crew` as a step both stay legal)."""
     issues: list[ValidationIssue] = []
 
     seen: set[str] = set()
@@ -277,6 +333,9 @@ def validate_flow(definition: FlowDefinition, manifests: Mapping[str, NodeManife
             compute_execution_order(definition, manifests)
         except FlowValidationError as error:
             issues.extend(error.issues)
+
+    if definition.flow_type == "crew":
+        issues.extend(_check_crew(definition, manifests, crew_lead_types))
 
     if issues:
         raise FlowValidationError(issues)

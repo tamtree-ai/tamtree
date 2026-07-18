@@ -216,6 +216,61 @@ async def test_invalid_draft_rejected(api: httpx.AsyncClient) -> None:
     assert response.json()["error"]["code"] == "validation_error"
 
 
+async def test_crew_with_two_leads_rejected_node_anchored(api: httpx.AsyncClient) -> None:
+    """DoD-1: a crew with two Agent leads is rejected at save, and the issue is
+    anchored to the extra lead node so the editor can chip it."""
+    definition = {
+        "flow_type": "crew",
+        "nodes": [
+            {"id": "lead", "type": "tamtree.agent", "position": [0.0, 0.0], "params": {}},
+            {"id": "lead2", "type": "tamtree.agent", "position": [200.0, 0.0], "params": {}},
+        ],
+        "connections": [],
+        "nodes_in_order": ["lead", "lead2"],
+    }
+    response = await api.post(
+        "/api/flows",
+        json={"name": "two-lead crew", "flow_type": "crew", "definition": definition},
+        headers=CSRF,
+    )
+    assert response.status_code == 422, response.text
+    error = response.json()["error"]
+    assert error["code"] == "validation_error"
+    assert any("lead2" in detail and "one lead" in detail for detail in error["detail"])
+
+
+async def test_pre_existing_invalid_crew_draft_still_loads(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """CP-CC1 repair path: a crew draft that is invalid under the Task 1.2 rules
+    (saved before them, or corrupted) must still open in the editor so the user
+    can fix it — loading never validates. Only save/publish/test-run 422."""
+    created = await api.post(
+        "/api/flows",
+        json={"name": "old crew", "flow_type": "crew", "definition": CREW_DEFINITION},
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    flow_id = created.json()["id"]
+    invalid = {
+        "flow_type": "crew",
+        "nodes": [
+            {"id": "lead", "type": "tamtree.agent", "position": [0.0, 0.0], "params": {}},
+            {"id": "lead2", "type": "tamtree.agent", "position": [200.0, 0.0], "params": {}},
+        ],
+        "connections": [],
+        "nodes_in_order": ["lead", "lead2"],
+    }
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE flows SET draft_definition = CAST(:d AS jsonb) WHERE id = :id"),
+            {"d": json.dumps(invalid), "id": flow_id},
+        )
+    got = await api.get(f"/api/flows/{flow_id}")
+    assert got.status_code == 200, got.text
+    assert got.json()["definition"]["nodes_in_order"] == ["lead", "lead2"]
+
+
 async def test_studio_flows_require_session(stack: FastAPI) -> None:
     transport = httpx.ASGITransport(app=stack)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as anon:

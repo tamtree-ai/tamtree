@@ -1,28 +1,34 @@
-/* Tamtree Studio — Tailwind v4 theme over the Design System v2.0 tokens
-   (demo/v2.0/assets/tamtree.css in the planning repo): warm-neutral chrome,
-   deep-green brand, status colors reserved for state. Token values are copied
-   byte-for-byte from the reference stylesheet. Light + dark via
-   prefers-color-scheme, with a data-theme override that wins over the OS. */
+/* Tamtree Studio — Tailwind v4 theme over the TamaTree design system tokens
+   (planning-repo /design-system): warm-brown neutrals, orange brand, status
+   colors reserved for state. The utility vocabulary is unchanged from the
+   demo/v2.0 era (P2.1b value-remap, D1); only the backing values move to the
+   design-system palette. Light + dark via prefers-color-scheme, with a
+   data-theme override that wins over the OS. */
 
 @import 'tailwindcss';
 
 :root {
-  /* Chrome & ink (warm neutrals) */
-  --page: #f4f4f1;
-  --surface: #fcfcfb;
-  --surface-2: #f6f6f3;
-  --ink: #1c1b19;
-  --ink-2: #52514e;
-  --ink-3: #898781;
-  --hairline: #e5e4dd;
-  --hairline-2: #d8d7cf;
-  --grid: #e1e0d9;
+  /* Chrome & ink (warm-brown neutrals) */
+  --page: #f6f4f2;
+  --surface: #ffffff;
+  --surface-2: #f1efed;
+  --nested: #f8f7f6;
+  --popover: #ffffff;
+  --ink: #1a1411;
+  --ink-2: #64594e;
+  --ink-3: #9c9189;
+  --hairline: #f0ece8;
+  --hairline-2: #e5e0db;
+  --grid: #e5e0db;
 
-  /* Brand */
-  --brand: #1e7a52;
-  --brand-ink: #14603f;
-  --brand-soft: #e3f2ea;
-  --brand-soft-2: #cfe9dc;
+  /* Brand (orange) */
+  --brand: #ec5b13;
+  --brand-ink: #d44f0e;
+  --brand-soft: rgba(236, 91, 19, 0.1);
+  --brand-soft-2: rgba(236, 91, 19, 0.16);
+  --brand-rgb: 236, 91, 19;
+  --brand-gradient: linear-gradient(135deg, #ec5b13 0%, #f47a3e 100%);
+  --brand-glow: rgba(236, 91, 19, 0.3);
 
   /* Data-viz series (validated palette; the reference set has no series-4) */
   --series-1: #2a78d6;
@@ -46,31 +52,39 @@
   --running: #2a78d6;
   --running-soft: #e4eefb;
   --running-ink: #1c5cab;
-  --neutral-soft: #efeeea;
+  --neutral-soft: #efece9;
 
-  --shadow: 0 1px 2px rgba(28, 27, 25, 0.05), 0 4px 16px rgba(28, 27, 25, 0.05);
-  --shadow-lg: 0 2px 6px rgba(28, 27, 25, 0.07), 0 12px 40px rgba(28, 27, 25, 0.1);
-  --sidebar-w: 236px;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08);
+  --shadow-lg: 0 8px 30px rgba(0, 0, 0, 0.1);
+  --shadow-glow: 0 0 20px rgba(236, 91, 19, 0.2);
+  --shadow-glow-strong: 0 4px 24px rgba(236, 91, 19, 0.3);
+  --sidebar-w: 260px;
+  --header-h: 70px;
+  --panel-w: 810px;
 }
 
 /* Dark theme — applies when the OS prefers dark (unless the user forced light
    via the theme switcher), or when the user forced dark. The two blocks below
-   must stay identical (mirroring the reference stylesheet). */
+   must stay identical (copy-paste between them, never retype). The accent
+   (--brand, --brand-gradient, --brand-glow, glow shadows) is unchanged in dark
+   (D4); only --brand-ink lightens for text contrast. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --page: #131312;
-    --surface: #1c1c1a;
-    --surface-2: #232321;
-    --ink: #f2f1ec;
-    --ink-2: #c3c2b7;
-    --ink-3: #8f8d86;
-    --hairline: #2d2d2a;
-    --hairline-2: #3a3936;
-    --grid: #2c2c2a;
-    --brand: #2c9c6d;
-    --brand-ink: #4fbf90;
-    --brand-soft: #163527;
-    --brand-soft-2: #1d4634;
+    --page: #110d0a;
+    --surface: #1c1614;
+    --surface-2: #312820;
+    --nested: #241d19;
+    --popover: #2a221d;
+    --ink: #f5f0eb;
+    --ink-2: #a89888;
+    --ink-3: #7a6e62;
+    --hairline: rgba(255, 255, 255, 0.06);
+    --hairline-2: #352c24;
+    --grid: #352c24;
+    --brand-ink: #f47a3e;
+    --brand-soft: rgba(236, 91, 19, 0.14);
+    --brand-soft-2: rgba(236, 91, 19, 0.22);
     --series-1: #3987e5;
     --series-2: #199e70;
     --good-soft: #143014;
@@ -84,24 +98,26 @@
     --running-soft: #152741;
     --running-ink: #77aef0;
     --neutral-soft: #2a2a27;
-    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 16px rgba(0, 0, 0, 0.3);
-    --shadow-lg: 0 2px 6px rgba(0, 0, 0, 0.5), 0 16px 48px rgba(0, 0, 0, 0.45);
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
+    --shadow-lg: 0 8px 30px rgba(0, 0, 0, 0.5);
   }
 }
 :root[data-theme='dark'] {
-  --page: #131312;
-  --surface: #1c1c1a;
-  --surface-2: #232321;
-  --ink: #f2f1ec;
-  --ink-2: #c3c2b7;
-  --ink-3: #8f8d86;
-  --hairline: #2d2d2a;
-  --hairline-2: #3a3936;
-  --grid: #2c2c2a;
-  --brand: #2c9c6d;
-  --brand-ink: #4fbf90;
-  --brand-soft: #163527;
-  --brand-soft-2: #1d4634;
+  --page: #110d0a;
+  --surface: #1c1614;
+  --surface-2: #312820;
+  --nested: #241d19;
+  --popover: #2a221d;
+  --ink: #f5f0eb;
+  --ink-2: #a89888;
+  --ink-3: #7a6e62;
+  --hairline: rgba(255, 255, 255, 0.06);
+  --hairline-2: #352c24;
+  --grid: #352c24;
+  --brand-ink: #f47a3e;
+  --brand-soft: rgba(236, 91, 19, 0.14);
+  --brand-soft-2: rgba(236, 91, 19, 0.22);
   --series-1: #3987e5;
   --series-2: #199e70;
   --good-soft: #143014;
@@ -115,14 +131,18 @@
   --running-soft: #152741;
   --running-ink: #77aef0;
   --neutral-soft: #2a2a27;
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 16px rgba(0, 0, 0, 0.3);
-  --shadow-lg: 0 2px 6px rgba(0, 0, 0, 0.5), 0 16px 48px rgba(0, 0, 0, 0.45);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 8px 30px rgba(0, 0, 0, 0.5);
 }
 
 @theme inline {
   --color-page: var(--page);
   --color-surface: var(--surface);
   --color-surface-2: var(--surface-2);
+  --color-nested: var(--nested);
+  --color-popover: var(--popover);
+  --color-hover: var(--surface-2);
   --color-ink: var(--ink);
   --color-ink-2: var(--ink-2);
   --color-ink-3: var(--ink-3);
@@ -154,33 +174,146 @@
   --color-running-ink: var(--running-ink);
   --color-neutral-soft: var(--neutral-soft);
 
-  --radius-DEFAULT: 10px;
-  --radius-sm: 7px;
+  --radius-DEFAULT: 16px;
+  --radius-sm: 8px;
+
+  /* Design-system px type scale (D7); body base stays 14px == --text-base. */
+  --text-xs: 11px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-lg: 18px;
+  --text-xl: 22px;
+  --text-2xl: 28px;
+  --text-3xl: 32px;
+
   --font-sans:
-    system-ui, -apple-system, 'Segoe UI', sans-serif;
+    'Outfit Variable', 'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI',
+    sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-/* Card shadows ride the demo tokens (warm-tinted in light, deeper in dark) —
-   Tailwind's own shadow scale is cool gray and theme-blind. */
+/* Card shadows ride the design tokens (theme-aware); Tailwind's own shadow
+   scale is cool gray and theme-blind. shadow-card == --shadow (sm),
+   shadow-card-lg == --shadow-lg. */
 @utility shadow-card {
   box-shadow: var(--shadow);
 }
 @utility shadow-card-lg {
   box-shadow: var(--shadow-lg);
 }
+@utility shadow-glow {
+  box-shadow: var(--shadow-glow);
+}
+@utility shadow-glow-strong {
+  box-shadow: var(--shadow-glow-strong);
+}
+@utility bg-brand-gradient {
+  background: var(--brand-gradient);
+}
 
 body {
   @apply bg-page text-ink font-sans antialiased;
-  /* Demo type scale: 14px body base (Tailwind's rem utilities stay rooted at
-     the 16px html base, so text-sm remains 14px, text-xs 12px). */
+  /* 14px body base; the design system's normal leading is 1.4. */
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 1.4;
 }
 
-/* The design set draws icons at stroke 1.6; lucide defaults to 2. */
-.lucide {
-  stroke-width: 1.6;
+/* Page atmosphere — the design-system body backdrop (two faint orange washes
+   in the corners). Sits behind everything and never intercepts pointer input. */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(ellipse at 0% 0%, rgba(236, 91, 19, 0.03) 0%, transparent 50%),
+    radial-gradient(
+      ellipse at 100% 100%,
+      rgba(236, 91, 19, 0.02) 0%,
+      transparent 50%
+    );
+}
+#root {
+  position: relative;
+}
+
+/* Custom scrollbars (design system): thin, rounded, on the neutral border. */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background-color: var(--hairline-2);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--ink-3);
+}
+
+/* Focus ring (design system). */
+:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+/* Animations (design system) — Phase 4 overlays consume these. */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes fadeInDown {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateY(24px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes slideInRight {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+@keyframes toastIn {
+  from {
+    opacity: 0;
+    transform: translateY(-12px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 /* React Flow chrome on the design tokens (canvas dot grid + edge colors are
@@ -191,7 +324,7 @@ body {
 .react-flow__controls {
   overflow: hidden;
   border: 1px solid var(--hairline);
-  border-radius: 9px;
+  border-radius: 12px;
   box-shadow: var(--shadow);
 }
 .react-flow__controls-button {

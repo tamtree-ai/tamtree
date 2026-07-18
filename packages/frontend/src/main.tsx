@@ -5,6 +5,7 @@ import { BrowserRouter } from 'react-router';
 
 import { App } from './App';
 import { initTheme } from './lib/theme';
+import '@fontsource-variable/outfit';
 import './index.css';
 
 initTheme();

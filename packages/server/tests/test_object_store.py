@@ -64,9 +64,19 @@ class _FakeExceptions:
 class _FakeBody:
     def __init__(self, data: bytes) -> None:
         self._data = data
+        self._pos = 0
 
-    def read(self) -> bytes:
-        return self._data
+    def read(self, size: int = -1) -> bytes:
+        # Whole-object read (get_bytes) when size<0; a bounded chunk (stream).
+        if size is None or size < 0:
+            chunk, self._pos = self._data[self._pos :], len(self._data)
+            return chunk
+        chunk = self._data[self._pos : self._pos + size]
+        self._pos += len(chunk)
+        return chunk
+
+    def close(self) -> None:
+        pass
 
 
 class _FakePaginator:
@@ -124,6 +134,17 @@ async def test_bytes_roundtrip_and_missing() -> None:
     await store.put_bytes("ws/w1/binary/b1", b"\x00\x01\x02")
     assert await store.get_bytes("ws/w1/binary/b1") == b"\x00\x01\x02"
     assert "ws/w1/binary/b1.bin" in client.store
+
+
+async def test_stream_bytes_reassembles_and_missing() -> None:
+    # R4: the streaming download path returns the bytes and yields nothing for
+    # a missing object (mirrors get_bytes → None).
+    store, _ = _store()
+    payload = b"stream-me" * 500
+    await store.put_bytes("ws/w1/binary/big", payload)
+    chunks = [chunk async for chunk in store.stream_bytes("ws/w1/binary/big")]
+    assert b"".join(chunks) == payload
+    assert [chunk async for chunk in store.stream_bytes("ws/w1/binary/none")] == []
 
 
 async def test_url_prefix_namespaces_keys() -> None:

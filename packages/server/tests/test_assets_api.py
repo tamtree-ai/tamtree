@@ -4,16 +4,19 @@ content hash, delete (row + object), and RLS cross-tenant isolation."""
 
 import uuid
 from collections.abc import AsyncIterator
+from typing import cast
 
 import httpx
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, UploadFile
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_sdk import PluginRegistry
+from tamtree_server import assets_api
 from tamtree_server.app import create_app
+from tamtree_server.assets_api import _content_disposition, _read_capped
 from tamtree_server.auth import AuthDeps
-from tamtree_server.v1 import V1Deps
+from tamtree_server.v1 import ApiError, V1Deps
 
 CSRF = {"X-Tamtree-Client": "studio"}
 
@@ -182,6 +185,95 @@ async def test_missing_asset_is_404(api: httpx.AsyncClient) -> None:
     missing = await api.get(f"/api/assets/{uuid.uuid4()}")
     assert missing.status_code == 404
     assert (await api.get(f"/api/assets/{uuid.uuid4()}/content")).status_code == 404
+
+
+# -- R2: download Content-Disposition survives arbitrary Unicode names --------
+
+
+def test_content_disposition_ascii_unchanged() -> None:
+    cd = _content_disposition("report.pdf")
+    assert cd == "attachment; filename=\"report.pdf\"; filename*=UTF-8''report.pdf"
+
+
+def test_content_disposition_strips_control_chars_no_injection() -> None:
+    # CR/LF (and the rest of C0) are stripped, so a name can't inject a header.
+    cd = _content_disposition('a\r\nSet-Cookie: x="evil".png')
+    assert "\r" not in cd and "\n" not in cd
+    # The stray quote is dropped from the ASCII fallback (stays a single token).
+    assert cd.count('"') == 2
+
+
+def test_content_disposition_unicode_is_encoded() -> None:
+    # A CJK/emoji name has a percent-encoded RFC 5987 form and a safe ASCII
+    # fallback, and the whole header is latin-1 encodable (never a 500).
+    cd = _content_disposition("年度报告🎉.pdf")
+    assert "filename*=UTF-8''" in cd and "%" in cd
+    cd.encode("latin-1")  # would raise if any raw non-latin-1 leaked through
+
+
+async def test_download_unicode_named_asset(api: httpx.AsyncClient) -> None:
+    created = await _upload(api, filename="x.pdf", content=b"pdf", content_type="application/pdf")
+    asset_id = created.json()["id"]
+    patched = await api.patch(
+        f"/api/assets/{asset_id}", json={"name": "年度报告🎉.pdf"}, headers=CSRF
+    )
+    assert patched.status_code == 200
+    download = await api.get(f"/api/assets/{asset_id}/content")
+    assert download.status_code == 200  # CJK/emoji name no longer 500s
+    assert download.content == b"pdf"
+    assert "filename*=UTF-8''" in download.headers["content-disposition"]
+
+
+# -- R3: upload size cap (declared Content-Length + chunked running cap) -------
+
+
+async def test_upload_rejects_oversize_declared_length(
+    api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(assets_api, "MAX_ASSET_BYTES", 8)
+    resp = await _upload(api, content=b"way past the tiny cap")
+    assert resp.status_code == 413
+
+
+class _ChunkedUpload:
+    """A minimal `UploadFile`-shaped stub whose `read` yields fixed chunks with
+    no declared length, to exercise the chunked running cap directly (R3)."""
+
+    def __init__(self, chunks: list[bytes]) -> None:
+        self._chunks = chunks
+
+    async def read(self, size: int = -1) -> bytes:
+        return self._chunks.pop(0) if self._chunks else b""
+
+
+async def test_read_capped_aborts_over_limit() -> None:
+    file = cast(UploadFile, _ChunkedUpload([b"aaaa", b"bbbb"]))
+    with pytest.raises(ApiError) as excinfo:
+        await _read_capped(file, cap=6)  # 8 bytes total > 6
+    assert excinfo.value.status == 413
+
+
+async def test_read_capped_happy_path() -> None:
+    file = cast(UploadFile, _ChunkedUpload([b"aaaa", b"bbbb"]))
+    assert await _read_capped(file, cap=100) == b"aaaabbbb"
+
+
+# -- R5: the row DELETE commits before (and independently of) the object drop --
+
+
+async def test_delete_row_durable_even_if_object_drop_fails(
+    api: httpx.AsyncClient, object_store: InMemoryObjectStore
+) -> None:
+    asset = (await _upload(api)).json()
+
+    async def boom(prefix: str) -> None:
+        raise RuntimeError("store down")
+
+    object_store.delete_prefix = boom  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError, match="store down"):
+        await api.delete(f"/api/assets/{asset['id']}", headers=CSRF)
+    # The object drop failed, but the row DELETE already committed (R5 ordering).
+    assert (await api.get(f"/api/assets/{asset['id']}")).status_code == 404
 
 
 async def test_cross_workspace_isolation(ws_app: FastAPI) -> None:

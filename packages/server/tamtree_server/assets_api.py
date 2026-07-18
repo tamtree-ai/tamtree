@@ -21,8 +21,10 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Annotated, Any, Literal
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Form, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, Form, Query, Request, Response, UploadFile
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -53,6 +55,20 @@ async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]
 # 500 MB per asset — generous for reusable media (intro/outro clips, music
 # beds) while keeping a single whole-object read bounded.
 MAX_ASSET_BYTES = 500 * 1024 * 1024
+
+
+def _content_disposition(name: str) -> str:
+    """An attachment `Content-Disposition` that survives arbitrary Unicode asset
+    names (R2). All C0 control chars (incl. CR/LF, so no header injection) and
+    DEL are stripped; an ASCII `filename="…"` fallback covers legacy clients,
+    and RFC 5987 `filename*=UTF-8''…` carries the full percent-encoded name for
+    everyone else (RFC 6266)."""
+    cleaned = "".join(ch for ch in name if ch >= " " and ch != "\x7f").strip() or "download"
+    ascii_fallback = (
+        "".join(ch for ch in cleaned if 0x20 <= ord(ch) < 0x7F and ch not in '"\\') or "download"
+    )
+    encoded = quote(cleaned, safe="")
+    return f"attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{encoded}"
 
 
 class AssetOut(BaseModel):
@@ -100,6 +116,25 @@ def _store(deps: V1Deps, workspace_id: str) -> WorkspaceObjectStore:
     return WorkspaceObjectStore(deps.object_store, workspace_id)
 
 
+# Upload read chunk (R3): read the body in bounded pieces so an oversized upload
+# is aborted at the cap instead of being buffered whole in the api process.
+_UPLOAD_CHUNK_BYTES = 1024 * 1024
+
+
+async def _read_capped(file: UploadFile, cap: int) -> bytes:
+    """Read the upload in chunks, aborting with 413 the moment the running total
+    exceeds `cap` — so a Content-Length that lies or is absent (chunked upload)
+    still can't force an unbounded read (R3)."""
+    chunks: list[bytes] = []
+    total = 0
+    while chunk := await file.read(_UPLOAD_CHUNK_BYTES):
+        total += len(chunk)
+        if total > cap:
+            raise ApiError(413, "payload_too_large", "asset exceeds the 500 MB limit")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 def _parse_metadata(raw: str | None) -> dict[str, Any]:
     if not raw:
         return {}
@@ -116,6 +151,7 @@ def _parse_metadata(raw: str | None) -> dict[str, Any]:
 async def upload_asset(
     ctx: WorkspaceDep,
     deps: DepsDep,
+    request: Request,
     file: UploadFile,
     name: Annotated[str | None, Form()] = None,
     kind: Annotated[str | None, Form()] = None,
@@ -125,11 +161,15 @@ async def upload_asset(
     """Multipart upload. `kind` auto-detects from the MIME type when omitted;
     `metadata` is a JSON object; `tags` is a comma-separated convenience that
     merges into `metadata.tags`."""
-    data = await file.read()
+    # Reject an over-limit upload from the declared Content-Length before the
+    # body is read into memory; the chunked cap below is the backstop for a
+    # missing or lying Content-Length (R3).
+    declared = request.headers.get("content-length")
+    if declared is not None and declared.isdigit() and int(declared) > MAX_ASSET_BYTES:
+        raise ApiError(413, "payload_too_large", "asset exceeds the 500 MB limit")
+    data = await _read_capped(file, MAX_ASSET_BYTES)
     if not data:
         raise ApiError(422, "validation_error", "uploaded file is empty")
-    if len(data) > MAX_ASSET_BYTES:
-        raise ApiError(413, "payload_too_large", "asset exceeds the 500 MB limit")
 
     mime_type = file.content_type or "application/octet-stream"
     resolved_kind = kind or assets_service.detect_kind(mime_type)
@@ -213,15 +253,26 @@ async def download_asset(asset_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Res
         record = await assets_service.get_asset(conn, ctx.workspace_id, asset_id)
     if record is None:
         raise ApiError(404, "not_found", f"asset {asset_id} not found")
-    data = await store.get_bytes(record.content_storage_key)
-    if data is None:
-        raise ApiError(404, "not_found", f"asset {asset_id} has no stored content")
+
+    # Stream the object in chunks (R4) rather than buffering the whole (up to
+    # 500 MB) asset in the api process. Peek the first chunk so a missing object
+    # still returns 404 rather than an empty 200.
+    stream = store.stream_bytes(record.content_storage_key).__aiter__()
+    try:
+        first_chunk = await stream.__anext__()
+    except StopAsyncIteration:
+        raise ApiError(404, "not_found", f"asset {asset_id} has no stored content") from None
+
+    async def _body() -> AsyncIterator[bytes]:
+        yield first_chunk
+        async for chunk in stream:
+            yield chunk
+
     # Attachment-only (SEC-E5): never render workspace content inline.
-    safe_name = record.name.replace('"', "").replace("\n", " ")
-    return Response(
-        content=data,
+    return StreamingResponse(
+        _body(),
         media_type=record.mime_type,
-        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+        headers={"Content-Disposition": _content_disposition(record.name)},
     )
 
 
@@ -244,7 +295,10 @@ async def patch_asset(
 async def delete_asset(asset_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
     store = _store(deps, ctx.workspace_id)
     async with _tx(deps, ctx.workspace_id) as conn:
-        deleted = await assets_service.delete_asset(conn, store, ctx.workspace_id, asset_id)
-    if not deleted:
+        storage_key = await assets_service.delete_asset(conn, ctx.workspace_id, asset_id)
+    if storage_key is None:
         raise ApiError(404, "not_found", f"asset {asset_id} not found")
+    # Drop the bytes only after the row DELETE has committed (R5): the worst
+    # residual failure is an orphaned object, never a row pointing at absent bytes.
+    await store.delete_prefix(storage_key)
     return Response(status_code=204)

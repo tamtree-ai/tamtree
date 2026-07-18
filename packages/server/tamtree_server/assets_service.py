@@ -20,7 +20,6 @@ from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
-from tamtree_engine import WorkspaceObjectStore
 from tamtree_engine.assets import (
     _COLUMNS,
     ASSET_KINDS,
@@ -77,17 +76,24 @@ async def update_asset(
 
 async def delete_asset(
     conn: AsyncConnection,
-    store: WorkspaceObjectStore,
     workspace_id: str,
     asset_id: str,
-) -> bool:
-    """Remove the row and the object subtree. Returns False when the id does
-    not resolve in this workspace (RLS-scoped). The object is dropped after the
-    row so a crash between the two leaves an orphan object (swept later), never
-    a dangling row pointing at absent bytes."""
-    record = await get_asset(conn, workspace_id, asset_id)
-    if record is None:
-        return False
-    await conn.execute(text("DELETE FROM assets WHERE id = :id"), {"id": asset_id})
-    await store.delete_prefix(record.storage_key)
-    return True
+) -> str | None:
+    """Delete the row and return its `storage_key` prefix so the caller can drop
+    the object subtree **after** the transaction commits (R5). Returns None when
+    the id does not resolve in this workspace (RLS-scoped).
+
+    Ordering rationale: destroying the bytes inside the row-DELETE transaction
+    risked a committed row pointing at already-deleted bytes if the process
+    crashed in the window. Committing the row first flips the only residual
+    failure to an orphaned *object* (row gone, bytes remain) — invisible to
+    users and reclaimed by the T9 GC sweep. `DELETE … RETURNING` gets the row's
+    key in one statement (app role holds DELETE + SELECT), so the read no longer
+    precedes the delete (K4)."""
+    row = (
+        await conn.execute(
+            text("DELETE FROM assets WHERE id = :id RETURNING storage_key"),
+            {"id": asset_id},
+        )
+    ).first()
+    return row.storage_key if row is not None else None

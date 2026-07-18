@@ -8,6 +8,7 @@ fans a filtered listing out to one item per asset.
 
 from datetime import UTC, datetime
 
+import pytest
 from tamtree_nodes import ListAssetsNode, LoadAssetNode, SaveAssetNode
 from tamtree_nodes.testing import NodeTestContext
 from tamtree_sdk import AssetInfo, BinaryRef, Item
@@ -113,6 +114,27 @@ async def test_save_asset_dedupes_identical_bytes() -> None:
     assert len(ids) == 1  # identical bytes collapse to one asset
 
 
+async def test_save_asset_emits_deduped_flag() -> None:
+    # A fresh save is not deduped; re-saving identical bytes is (R7).
+    ctx, _ = _ctx_with_binaries(("a", b"dup", "text/plain", "a.txt"))
+    first = await SaveAssetNode().execute(ctx)
+    assert first["main"][0].json_["deduped"] is False
+
+    # A second item with identical bytes, same context/store → dedupe hit.
+    ref = BinaryRef(
+        id="bin_b",
+        file_name="b.txt",
+        mime_type="text/plain",
+        size_bytes=3,
+        storage_key="ws/ws_test/binary/bin_b",
+    )
+    ctx._binaries[ref.storage_key] = b"dup"
+    ctx._inputs = {"main": [Item.model_validate({"json": {}, "binary": {"b": ref}})]}
+    second = await SaveAssetNode().execute(ctx)
+    assert second["main"][0].json_["deduped"] is True
+    assert second["main"][0].json_["id"] == first["main"][0].json_["id"]
+
+
 async def test_save_asset_skips_items_without_binaries() -> None:
     ctx = NodeTestContext(inputs={"main": [Item.model_validate({"json": {"a": 1}})]})
     out = await SaveAssetNode().execute(ctx)
@@ -182,6 +204,27 @@ async def test_list_assets_any_type_returns_all_newest_first() -> None:
     _seed_asset(ctx.assets, name="two", kind="other", data=b"2", mime="text/plain")
     out = await ListAssetsNode().execute(ctx)
     assert [i.json_["name"] for i in out["main"]] == ["two", "one"]
+
+
+async def test_list_assets_rejects_zero_limit() -> None:
+    # R6: limit=0 is falsy — it must error, not silently become the 100 default.
+    ctx = FakeExecutionContext(params={"limit": 0})
+    with pytest.raises(ValueError, match="between 1 and 500"):
+        await ListAssetsNode().execute(ctx)
+
+
+async def test_list_assets_rejects_oversize_limit() -> None:
+    # R6: an unbounded limit must not reach the SQL `LIMIT` (API clamps le=500).
+    ctx = FakeExecutionContext(params={"limit": 10_000_000})
+    with pytest.raises(ValueError, match="between 1 and 500"):
+        await ListAssetsNode().execute(ctx)
+
+
+async def test_list_assets_rejects_unknown_kind() -> None:
+    # R6: an unknown kind must error, not silently return empty results.
+    ctx = FakeExecutionContext(params={"kind": "spaceship"})
+    with pytest.raises(ValueError, match="unknown type"):
+        await ListAssetsNode().execute(ctx)
 
 
 # -- Contract conformance (§17.2/§17.3 Node) ----------------------------------

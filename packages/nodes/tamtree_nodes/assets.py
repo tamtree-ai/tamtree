@@ -16,17 +16,41 @@ import the engine or server (lint-imports Rule 1). Registered through the same
 from typing import Any, ClassVar
 
 from tamtree_sdk import AssetInfo, BinaryRef, ExecutionContext, Item, NodeManifest
+from tamtree_sdk.assets import ASSET_KINDS
 
 from tamtree_nodes.utility import _manifest
 
 __all__ = ["ListAssetsNode", "LoadAssetNode", "SaveAssetNode"]
 
-# Mirrors the migration 0042 CHECK / `tamtree_engine.assets.ASSET_KINDS`. Kept
-# here as a manifest-only concern so a node never imports the engine.
-_ASSET_KINDS = ("image", "video", "audio", "font", "logo", "banner", "other")
+# The shared `kind` vocabulary (K1) — the node reaches it through the SDK, never
+# the engine (lint-imports Rule 1).
 _KIND_OPTIONS = [{"value": "auto", "label": "Auto-detect"}] + [
-    {"value": k, "label": k.capitalize()} for k in _ASSET_KINDS
+    {"value": k, "label": k.capitalize()} for k in ASSET_KINDS
 ]
+
+# Matches the `/api/assets` server clamp (`limit` is `ge=1, le=500`), enforced
+# here so the node fails loudly instead of a falsy `limit=0` silently becoming
+# 100 or an unbounded value reaching the SQL `LIMIT`.
+_MAX_LIST_LIMIT = 500
+
+
+def _resolve_limit(raw: Any) -> int:
+    """The `Maximum results` param as a 1..500 int. Empty ⇒ the 100 default; a
+    non-integer or an out-of-range value is a clear node error (not silently
+    coerced)."""
+    if raw is None or raw == "":
+        return 100
+    try:
+        limit = int(raw)
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"List Assets: 'Maximum results' must be a whole number, got {raw!r}"
+        ) from None
+    if limit < 1 or limit > _MAX_LIST_LIMIT:
+        raise ValueError(
+            f"List Assets: 'Maximum results' must be between 1 and {_MAX_LIST_LIMIT}, got {limit}"
+        )
+    return limit
 
 
 def _asset_json(info: AssetInfo) -> dict[str, Any]:
@@ -125,7 +149,11 @@ class SaveAssetNode:
                     kind=None if not kind or kind == "auto" else str(kind),
                     metadata=meta,
                 )
-                saved.append(Item.model_validate({"json": _asset_json(info)}))
+                # `deduped` lets a flow branch on "already in the library"
+                # (identical bytes resolved to an existing asset).
+                saved.append(
+                    Item.model_validate({"json": {**_asset_json(info), "deduped": info.deduped}})
+                )
         return {"main": saved}
 
 
@@ -210,7 +238,7 @@ class ListAssetsNode:
                 "type": "options",
                 "default": "auto",
                 "options": [{"value": "auto", "label": "Any type"}]
-                + [{"value": k, "label": k.capitalize()} for k in _ASSET_KINDS],
+                + [{"value": k, "label": k.capitalize()} for k in ASSET_KINDS],
                 "description": "Only list assets of this type. Any type by default.",
             },
             {
@@ -248,17 +276,21 @@ class ListAssetsNode:
     )
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
-        kind = ctx.param("kind")
+        kind_raw = ctx.param("kind")
         source = ctx.param("source")
         tags_raw = ctx.param("tags")
         name_query = ctx.param("name_query")
-        limit = ctx.param("limit")
+        kind = None if not kind_raw or kind_raw == "auto" else str(kind_raw)
+        if kind is not None and kind not in ASSET_KINDS:
+            raise ValueError(
+                f"List Assets: unknown type {kind!r} (expected one of {', '.join(ASSET_KINDS)})"
+            )
         tags = [t.strip() for t in str(tags_raw).split(",") if t.strip()] if tags_raw else None
         infos = await ctx.assets.list(
-            kind=None if not kind or kind == "auto" else str(kind),
+            kind=kind,
             source=source if source in ("uploaded", "generated") else None,
             tags=tags,
             name_query=str(name_query) if name_query else None,
-            limit=int(limit) if limit else 100,
+            limit=_resolve_limit(ctx.param("limit")),
         )
         return {"main": [Item.model_validate({"json": _asset_json(info)}) for info in infos]}

@@ -536,6 +536,14 @@ class LoginBody(BaseModel):
     invite_token: str | None = None  # add this account to the inviting workspace
 
 
+class MeCapabilities(BaseModel):
+    # WM4/D-WM2: instance-level flags the studio UI reads (e.g. to show/hide the
+    # "Create workspace" menu item). Populated on the session-source endpoints
+    # (/me, /login, /register); None on the re-mint responses, whose callers
+    # refetch /me anyway.
+    can_create_workspace: bool
+
+
 class MeOut(BaseModel):
     id: str
     email: str
@@ -543,6 +551,7 @@ class MeOut(BaseModel):
     workspace_id: str
     workspace_name: str
     role: str
+    capabilities: MeCapabilities | None = None
 
 
 class WorkspaceMembershipOut(BaseModel):
@@ -577,6 +586,13 @@ studio_router = APIRouter(prefix="/api", dependencies=[Depends(require_workspace
 
 def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
+
+
+def _capabilities(request: Request) -> MeCapabilities:
+    """Instance capability flags for the studio UI (D-WM2). Reads the same
+    settings the create endpoint gates on (app.state at boot, else env)."""
+    settings = getattr(request.app.state, "settings", None) or Settings()
+    return MeCapabilities(can_create_workspace=settings.allow_workspace_create)
 
 
 async def _create_workspace(conn: Any, name: str, owner_user_id: str) -> tuple[str, str]:
@@ -702,6 +718,7 @@ async def register(body: RegisterBody, request: Request, response: Response) -> 
         workspace_id=workspace_id,
         workspace_name=workspace_name,
         role=role,
+        capabilities=_capabilities(request),
     )
 
 
@@ -866,6 +883,7 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
         workspace_id=str(membership.workspace_id),
         workspace_name=str(membership.workspace_name),
         role=str(membership.role),
+        capabilities=_capabilities(request),
     )
 
 
@@ -1001,6 +1019,7 @@ async def me(request: Request, context: WorkspaceDep) -> MeOut:
         workspace_id=context.workspace_id,
         workspace_name=str(row.workspace_name),
         role=context.role or "",
+        capabilities=_capabilities(request),
     )
 
 

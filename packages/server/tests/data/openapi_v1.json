@@ -4189,8 +4189,31 @@
         "title": "McpServerPage",
         "type": "object"
       },
+      "MeCapabilities": {
+        "properties": {
+          "can_create_workspace": {
+            "title": "Can Create Workspace",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "can_create_workspace"
+        ],
+        "title": "MeCapabilities",
+        "type": "object"
+      },
       "MeOut": {
         "properties": {
+          "capabilities": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MeCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "email": {
             "title": "Email",
             "type": "string"

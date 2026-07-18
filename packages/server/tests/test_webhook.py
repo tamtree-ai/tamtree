@@ -28,6 +28,8 @@ from tamtree_server.v1 import V1Deps
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 
+from .test_concurrency_quota import _seed_live_run
+
 CSRF = {"X-Tamtree-Client": "studio"}
 
 
@@ -478,6 +480,38 @@ async def test_webhook_fire_records_health(
     assert state["last_status"] == "ok"
     assert state["last_fire_at"] is not None
     assert state["fired_count"] == 2
+
+
+async def test_gated_delivery_records_skipped_health(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """P12.2 TR10e: the 429 (and 402) admission gates answer the *caller*, who
+    is not the flow's author — without a `skipped` health write the panel would
+    keep reading "Working" while every delivery is turned away. Mirrors the
+    schedule/poll paths' behaviour at the same gates."""
+    path = _path()
+    flow = await _activated_flow(api, path)
+    async with admin_engine.begin() as conn:
+        workspace_id = str(
+            (
+                await conn.execute(
+                    text("SELECT workspace_id FROM flows WHERE id = :id"), {"id": flow["id"]}
+                )
+            ).scalar_one()
+        )
+        await conn.execute(
+            text("UPDATE workspaces SET max_concurrent_runs = 1 WHERE id = :id"),
+            {"id": workspace_id},
+        )
+    await _seed_live_run(admin_engine, workspace_id, flow["id"])
+
+    response = await api.post(f"/webhook/{path}", json={"order": 1})
+
+    assert response.status_code == 429, response.text
+    state = await _trigger_state(admin_engine, flow["id"])
+    assert state is not None
+    assert state["last_status"] == "skipped"
+    assert state["fired_count"] == 0
 
 
 async def test_health_write_failure_never_fails_the_ingress(

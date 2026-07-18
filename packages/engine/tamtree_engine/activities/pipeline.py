@@ -789,6 +789,12 @@ class PipelineActivities:
             cursor=diff.next_cursor,
             seen_keys=diff.next_seen,
             sample={"item": diff.new_items[0]},
+            # TR10b: a fire that creates runs can still have filtered items —
+            # and when the filter is *broken* it fails open, so this path (not
+            # the no-new-items one) is where its error must land or a malformed
+            # filter would never surface on the health row.
+            error=diff.filter_error,
+            filtered_delta=diff.filtered_count,
         )
         if created is None:
             # Admission skipped (inactive flow / budget / quota): the cursor did

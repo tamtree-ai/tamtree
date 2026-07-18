@@ -18,6 +18,8 @@ class PollStoreStubs:
         cursor: Any,
         seen_keys: Any,
         sample: Any,
+        error: Any = None,
+        filtered_delta: int = 0,
     ) -> None:
         return None
 

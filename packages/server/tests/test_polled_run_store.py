@@ -74,7 +74,8 @@ async def _state(admin_engine: AsyncEngine, trigger_id: str) -> dict[str, Any]:
             (
                 await conn.execute(
                     text(
-                        "SELECT last_status, fired_count, cursor, seen_keys, last_sample"
+                        "SELECT last_status, last_error, fired_count, filtered_count,"
+                        " cursor, seen_keys, last_sample"
                         " FROM trigger_state WHERE trigger_id = :tid"
                     ),
                     {"tid": trigger_id},
@@ -128,6 +129,35 @@ async def test_creates_run_and_advances_state_atomically(
     assert state["fired_count"] == 1
     assert list(state["seen_keys"]) == ["a", "b"]
     assert state["cursor"] == {"baselined": True}
+
+
+async def test_run_creating_fire_still_records_filter_outcome(
+    store: PostgresRunStore, admin_engine: AsyncEngine
+) -> None:
+    """P12.2 TR10b: a fire that creates runs can also have dropped items — and a
+    *broken* filter fails open, so this is exactly the fire whose `last_error`
+    must say the filter is broken. Both ride the same atomic commit."""
+    ws = await _seed_workspace(admin_engine)
+    flow = await _seed_active_flow(admin_engine, ws)
+    trigger = await _seed_poll_trigger(admin_engine, ws, flow)
+
+    created = await store.create_polled_run(
+        ws,
+        flow,
+        trigger,
+        specs=[_spec("poll:wf-f:0")],
+        cursor={"baselined": True},
+        seen_keys=["a", "b", "c"],
+        sample={"item": {"id": "a"}},
+        error="this trigger's filter couldn't be checked: boom",
+        filtered_delta=2,
+    )
+
+    assert created is not None and len(created) == 1
+    state = await _state(admin_engine, trigger)
+    assert state["last_status"] == "ok"
+    assert state["filtered_count"] == 2
+    assert state["last_error"] == "this trigger's filter couldn't be checked: boom"
 
 
 async def test_per_item_creates_one_run_each(

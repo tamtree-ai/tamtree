@@ -149,6 +149,75 @@ async def _trigger_item(request: Request) -> dict[str, Any]:
     }
 
 
+async def _admit_run(
+    deps: V1Deps,
+    *,
+    workspace_id: str,
+    flow_id: str,
+    flow: Any,
+    path: str,
+    run_id: str,
+    input_ref: str,
+    idempotency_key: str | None,
+) -> tuple[str, str] | None:
+    """Admit and insert the webhook run in one workspace-scoped transaction:
+    budget gate (402), concurrency gate (429), then the run row + SEC-H1 audit.
+    Returns the original run's (id, status) when a concurrent redelivery won the
+    idempotency race, None when this delivery's run was inserted. Raises the
+    gates' `ApiError` — the caller records `skipped` health around it."""
+    async with _tx(deps, workspace_id) as conn:
+        await check_budget(conn, workspace_id)  # P4.9: 402 before the INSERT
+        await check_concurrency(conn, workspace_id)  # P9.7: 429, same transaction as the INSERT
+        try:
+            async with conn.begin_nested():  # keep the outer tx usable on conflict
+                await conn.execute(
+                    text(
+                        "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
+                        " trigger_type, input_ref, idempotency_key)"
+                        " VALUES (:id, :ws, :flow_id, :version, 'queued', 'webhook',"
+                        " :input_ref, :key)"
+                    ),
+                    {
+                        "id": run_id,
+                        "ws": workspace_id,
+                        "flow_id": flow_id,
+                        "version": int(flow.version),
+                        "input_ref": input_ref,
+                        "key": idempotency_key,
+                    },
+                )
+                # SEC-H1 run trigger, atomic with the run row (inside the nested
+                # block so a racing duplicate rolls it back too). The caller is
+                # anonymous by design — the webhook path itself is the principal.
+                await record_audit(
+                    conn,
+                    WorkspaceContext(
+                        workspace_id=workspace_id,
+                        principal=f"webhook:{path}",
+                        role=None,
+                        scopes=[],
+                    ),
+                    action="run.trigger",
+                    target_type="flow",
+                    target_id=flow_id,
+                    metadata={"run_id": run_id, "trigger": "webhook", "path": path},
+                )
+        except IntegrityError:  # concurrent redelivery raced us: hand back the original
+            original = (
+                await conn.execute(
+                    text(
+                        "SELECT id, status FROM runs"
+                        " WHERE workspace_id = :ws AND idempotency_key = :key"
+                    ),
+                    {"ws": workspace_id, "key": idempotency_key},
+                )
+            ).first()
+            if original is None:
+                raise
+            return (str(original.id), str(original.status))
+    return None
+
+
 @webhook_router.post("/webhook/{path}")
 async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Response:
     if deps.object_store is None:
@@ -245,56 +314,26 @@ async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Respons
     input_ref = trigger_input_key(workspace_id, run_id)
     await deps.object_store.put_json(input_ref, {"main": [item]})
     duplicate: tuple[str, str] | None = None
-    async with _tx(deps, workspace_id) as conn:
-        await check_budget(conn, workspace_id)  # P4.9: 402 before the INSERT
-        await check_concurrency(conn, workspace_id)  # P9.7: 429, same transaction as the INSERT
-        try:
-            async with conn.begin_nested():  # keep the outer tx usable on conflict
-                await conn.execute(
-                    text(
-                        "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
-                        " trigger_type, input_ref, idempotency_key)"
-                        " VALUES (:id, :ws, :flow_id, :version, 'queued', 'webhook',"
-                        " :input_ref, :key)"
-                    ),
-                    {
-                        "id": run_id,
-                        "ws": workspace_id,
-                        "flow_id": flow_id,
-                        "version": int(flow.version),
-                        "input_ref": input_ref,
-                        "key": idempotency_key,
-                    },
-                )
-                # SEC-H1 run trigger, atomic with the run row (inside the nested
-                # block so a racing duplicate rolls it back too). The caller is
-                # anonymous by design — the webhook path itself is the principal.
-                await record_audit(
-                    conn,
-                    WorkspaceContext(
-                        workspace_id=workspace_id,
-                        principal=f"webhook:{path}",
-                        role=None,
-                        scopes=[],
-                    ),
-                    action="run.trigger",
-                    target_type="flow",
-                    target_id=flow_id,
-                    metadata={"run_id": run_id, "trigger": "webhook", "path": path},
-                )
-        except IntegrityError:  # concurrent redelivery raced us: hand back the original
-            original = (
-                await conn.execute(
-                    text(
-                        "SELECT id, status FROM runs"
-                        " WHERE workspace_id = :ws AND idempotency_key = :key"
-                    ),
-                    {"ws": workspace_id, "key": idempotency_key},
-                )
-            ).first()
-            if original is None:
-                raise
-            duplicate = (str(original.id), str(original.status))
+    try:
+        duplicate = await _admit_run(
+            deps,
+            workspace_id=workspace_id,
+            flow_id=flow_id,
+            flow=flow,
+            path=path,
+            run_id=run_id,
+            input_ref=input_ref,
+            idempotency_key=idempotency_key,
+        )
+    except ApiError as gate:
+        # P12.2 TR10e: a budget/quota rejection has an HTTP surface (the 402/429
+        # this re-raises) — but the *caller* sees that, not the flow's author.
+        # Mirror the schedule/poll paths' `skipped` so the health panel stops
+        # reading "Working" while every delivery is being turned away. Recorded
+        # after the rolled-back admission tx, never inside it.
+        if gate.status in (402, 429):
+            await _record_fire(deps, workspace_id, trigger_id, status="skipped")
+        raise
     if duplicate is not None:
         return _accepted(*duplicate)
     with contextlib.suppress(WorkflowAlreadyStartedError):  # idempotent retry

@@ -586,6 +586,8 @@ class PostgresRunStore:
         cursor: dict[str, Any],
         seen_keys: list[str],
         sample: dict[str, Any] | None,
+        error: str | None = None,
+        filtered_delta: int = 0,
     ) -> list[TriggeredRun] | None:
         """P12.1 TR1 exactly-once core (CP-T2): the fire's run row(s) and the
         `trigger_state` cursor/dedupe advance commit in one nested transaction,
@@ -632,6 +634,9 @@ class PostgresRunStore:
                         ]
                         # Atomic with the run rows: advancing the cursor and the
                         # run creation are one commit — the exactly-once seam.
+                        # `error`/`filtered_delta` ride along (TR10b): a fire
+                        # that started runs can still have dropped items, or let
+                        # them through because its filter is broken.
                         await write_trigger_state(
                             conn,
                             trigger_id,
@@ -639,7 +644,9 @@ class PostgresRunStore:
                             cursor=cursor,
                             seen_keys=seen_keys,
                             sample=sample,
+                            error=error,
                             fired_delta=len(specs),
+                            filtered_delta=filtered_delta,
                         )
                     return results
                 except IntegrityError:  # replayed fire: hand back the committed runs

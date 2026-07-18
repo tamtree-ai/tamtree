@@ -25,6 +25,7 @@ scopes to the session's workspace: the RLS GUC is set per-transaction and
 each query also filters by `workspace_id` (belt and braces).
 """
 
+import asyncio
 import contextlib
 import json
 import uuid
@@ -781,8 +782,13 @@ async def list_trigger_health(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) ->
                 {"fid": flow_id},
             )
         ).all()
+    # One Temporal round-trip per schedule, in parallel: the editor polls this
+    # every 30 s, and K serial describes would stack K network RTTs onto it.
+    next_fires = await asyncio.gather(
+        *(_next_fire_at(deps, row.temporal_schedule_id) for row in rows)
+    )
     items = []
-    for row in rows:
+    for row, next_fire_at in zip(rows, next_fires, strict=True):
         config = row.config or {}
         node_id = config.get("node_id")
         items.append(
@@ -796,7 +802,7 @@ async def list_trigger_health(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) ->
                 last_error=row.last_error,
                 fired_count=int(row.fired_count or 0),
                 filtered_count=int(row.filtered_count or 0),
-                next_fire_at=await _next_fire_at(deps, row.temporal_schedule_id),
+                next_fire_at=next_fire_at,
                 last_sample=row.last_sample,
             )
         )

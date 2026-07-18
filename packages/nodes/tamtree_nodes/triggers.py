@@ -15,7 +15,7 @@ from typing import ClassVar
 
 from tamtree_sdk import ExecutionContext, Item, NodeManifest
 
-from tamtree_nodes.utility import _FILTER_PARAM, _PAYLOAD_SCHEMA_PARAM, _manifest
+from tamtree_nodes.utility import _filter_param, _manifest, _payload_schema_param
 
 __all__ = ["PollTriggerNode"]
 
@@ -102,8 +102,10 @@ class PollTriggerNode:
                     "due, instead of exactly on the interval."
                 ),
             },
-            _FILTER_PARAM,
-            _PAYLOAD_SCHEMA_PARAM,
+            # A poll item is the feed entry itself, so its fields are top-level
+            # — unlike the webhook's wrapped {'body': …} shape.
+            _filter_param("{{ $json['status'] == 'open' }}"),
+            _payload_schema_param(),
         ],
     )
 

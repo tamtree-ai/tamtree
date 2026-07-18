@@ -59,33 +59,48 @@ def _item(json: dict[str, Any], source: Item | None = None) -> Item:
 # a flow can offer real fields to pick from (P10.19 pills) before the trigger
 # has ever fired. Enforcing it would mean a webhook silently 4xx-ing a tenant's
 # live events over a stale declaration — a much worse trade than a wrong pill.
-_PAYLOAD_SCHEMA_PARAM: dict[str, Any] = {
-    "name": "input_schema",
-    "label": "Fields this trigger sends",
-    "type": "json",
-    "description": (
-        "Optional JSON Schema describing the data this trigger produces, so "
-        "later steps can offer its fields before it has ever run. Nothing is "
-        "rejected for not matching."
-    ),
-}
+#
+# A factory, not a shared dict: the schema describes the item's *json payload*,
+# and that shape differs per kind — a webhook wraps the request in
+# {'body': …, 'headers': …, 'query': …}, a poll's item is the feed entry
+# itself. A shared description would coach webhook authors into declaring
+# fields the pills then reference at the wrong depth.
+def _payload_schema_param(shape_note: str = "") -> dict[str, Any]:
+    return {
+        "name": "input_schema",
+        "label": "Fields this trigger sends",
+        "type": "json",
+        "description": (
+            "Optional JSON Schema describing the data this trigger produces, so "
+            "later steps can offer its fields before it has ever run. Nothing is "
+            "rejected for not matching." + shape_note
+        ),
+    }
+
 
 # P12.2 TR10b: the ingress filter, shared by the kinds that receive items from
 # outside (webhook/poll). Evaluated per item at ingress — an item that does not
 # match starts no run at all, which is the point: it costs nothing.
 #
+# A factory for the same reason as the schema param: the in-product example is
+# what authors copy, so it must match the kind's item shape — a webhook's
+# request body sits under `$json['body']`, a poll's feed entry IS `$json`. A
+# flat example on the webhook kind would make a copied filter compare a key
+# that resolves to None, silently dropping every delivery.
+#
 # Field access is subscript-only (§6.7 has no dot access on dicts), so the
 # example must read `$json['status']`, never `$json.status`.
-_FILTER_PARAM: dict[str, Any] = {
-    "name": "filter",
-    "label": "Only start when",
-    "type": "string",
-    "description": (
-        "Optional condition each item must meet to start a run, e.g. "
-        "{{ $json['status'] == 'open' }}. Items that do not match are ignored. "
-        "Leave empty to accept everything."
-    ),
-}
+def _filter_param(example: str) -> dict[str, Any]:
+    return {
+        "name": "filter",
+        "label": "Only start when",
+        "type": "string",
+        "description": (
+            f"Optional condition each item must meet to start a run, e.g. "
+            f"{example}. Items that do not match are ignored. "
+            f"Leave empty to accept everything."
+        ),
+    }
 
 
 class ManualTriggerNode:
@@ -96,7 +111,7 @@ class ManualTriggerNode:
         description="Starts the flow when you run it from the editor or CLI.",
         kind="trigger",
         inputs=[],
-        params=[_PAYLOAD_SCHEMA_PARAM],
+        params=[_payload_schema_param()],
     )
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
@@ -144,8 +159,16 @@ class WebhookTriggerNode:
                     "the original run instead of starting a new one."
                 ),
             },
-            _FILTER_PARAM,
-            _PAYLOAD_SCHEMA_PARAM,
+            # The webhook item wraps the request: the payload the caller sent is
+            # `$json['body']`, next to `headers` and `query` — both the filter
+            # example and the schema note must say so, or a copied filter/pill
+            # compares a top-level key that is never there.
+            _filter_param("{{ $json['body']['status'] == 'open' }}"),
+            _payload_schema_param(
+                " A webhook's data is {'body': …, 'headers': …, 'query': …} — "
+                "declare those top-level keys (the request payload goes under "
+                "'body'), not the payload's own fields."
+            ),
         ],
     )
 

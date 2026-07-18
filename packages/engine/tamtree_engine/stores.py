@@ -236,6 +236,8 @@ class RunStore(Protocol):
         cursor: dict[str, Any],
         seen_keys: list[str],
         sample: dict[str, Any] | None,
+        error: str | None = None,
+        filtered_delta: int = 0,
     ) -> "list[TriggeredRun] | None":
         """P12.1 TR1: insert the fire's `trigger_type='polling'` run(s) — one in
         `batch` mode, up to N in `per_item` — and advance `trigger_state`
@@ -244,7 +246,13 @@ class RunStore(Protocol):
         duplicated batch. None (skip) when the flow is inactive/unpublished, the
         budget kill-switch is on, or the P9.7 quota is reached; the trigger
         items were already persisted at each spec's `input_ref`. Idempotent per
-        spec `idempotency_key`."""
+        spec `idempotency_key`.
+
+        `error`/`filtered_delta` (P12.2 TR10b) carry the fire's filter outcome
+        when it *also* created runs — a broken filter fails open, so the fire
+        that let everything through is exactly the one whose `last_error` must
+        say the filter is broken, and a partially-filtered batch still counts
+        its dropped items."""
         ...
 
     async def load_poll_trigger(self, workspace_id: str, trigger_id: str) -> "PolledTrigger | None":

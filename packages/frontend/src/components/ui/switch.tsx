@@ -16,7 +16,7 @@ export const Switch = forwardRef<
   <SwitchPrimitive.Root
     ref={ref}
     className={cn(
-      'peer inline-flex h-[22px] w-[38px] shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors',
+      'peer inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors',
       'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-50',
       'data-[state=checked]:bg-brand data-[state=unchecked]:bg-hairline-2',
       className,
@@ -25,8 +25,8 @@ export const Switch = forwardRef<
   >
     <SwitchPrimitive.Thumb
       className={cn(
-        'pointer-events-none block size-[16px] rounded-full bg-white shadow transition-transform',
-        'data-[state=checked]:translate-x-[18px] data-[state=unchecked]:translate-x-[3px]',
+        'pointer-events-none block size-[18px] translate-x-[3px] rounded-full bg-white shadow-card transition-transform',
+        'data-[state=checked]:translate-x-[23px]',
       )}
     />
   </SwitchPrimitive.Root>

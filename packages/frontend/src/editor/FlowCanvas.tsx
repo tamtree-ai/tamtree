@@ -81,6 +81,8 @@ export interface EditorSidePanelProps {
   showCrewChat: boolean;
   /** Persisted flow id — crew chat threads are keyed on this. */
   flowId: string;
+  /** Bumped by the header's "Test chat" control to focus the chat input. */
+  chatFocusSignal?: number;
   /** The selected node, or null when nothing is selected. */
   selected: CanvasNode | null;
   selectedId: string | null;
@@ -110,6 +112,7 @@ export interface EditorSidePanelProps {
 export function EditorSidePanel({
   showCrewChat,
   flowId,
+  chatFocusSignal,
   selected,
   selectedId,
   upstreamNames,
@@ -127,7 +130,7 @@ export function EditorSidePanel({
     <>
       {showCrewChat && (
         <div className={cn('min-h-0', selected && 'hidden')}>
-          <CrewChatPanel flowId={flowId} />
+          <CrewChatPanel flowId={flowId} focusSignal={chatFocusSignal} />
         </div>
       )}
       {(!showCrewChat || selected) && (
@@ -159,6 +162,8 @@ export interface FlowCanvasProps {
   manifests: Map<string, NodeManifest>;
   /** Persisted flow id — crew chat threads are keyed on this. */
   flowId: string;
+  /** Bumped by the header's "Test chat" control to focus the crew chat input. */
+  chatFocusSignal?: number;
   /** Called with the serialized draft after every graph edit (P2.6 save). */
   onDefinitionChange?: (definition: FlowDefinition) => void;
   /** Live test-run progress: drives the node rings + the output drawer. */
@@ -173,6 +178,7 @@ function FlowCanvasInner({
   definition,
   manifests,
   flowId,
+  chatFocusSignal,
   onDefinitionChange,
   run,
   onRunFrom,
@@ -626,6 +632,7 @@ function FlowCanvasInner({
       <EditorSidePanel
         showCrewChat={showCrewChat}
         flowId={flowId}
+        chatFocusSignal={chatFocusSignal}
         selected={selected}
         selectedId={selectedId}
         upstreamNames={upstreamNames}

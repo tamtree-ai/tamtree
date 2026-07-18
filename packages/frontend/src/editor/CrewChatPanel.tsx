@@ -25,13 +25,15 @@ import { applyRunEvent, idleChatProgress, newRunProgress, type ChatItem, type Ru
 
 export interface CrewChatPanelProps {
   flowId: string;
+  /** Bumped by the header's "Test chat" control to focus the input (Task 1.1). */
+  focusSignal?: number;
 }
 
 function optimisticUserMessage(content: string): ChatItem {
   return { id: `optimistic-${Date.now()}`, type: 'user', content };
 }
 
-export function CrewChatPanel({ flowId }: CrewChatPanelProps) {
+export function CrewChatPanel({ flowId, focusSignal }: CrewChatPanelProps) {
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [progress, setProgress] = useState<RunProgress | null>(null);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
@@ -140,6 +142,9 @@ export function CrewChatPanel({ flowId }: CrewChatPanelProps) {
     <aside className="flex min-h-0 flex-col border-l border-hairline bg-surface">
       <div className="flex items-center gap-2 border-b border-hairline px-3.5 py-2.5">
         <h2 className="text-[13.5px] font-semibold text-ink">Test your crew</h2>
+        <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[11px] font-medium text-ink-3">
+          Draft
+        </span>
         <label
           className="ml-auto flex items-center gap-1.5 text-[12px] text-ink-3"
           title="Run as an untrusted customer channel — side-effecting tools ask for your approval (§6.8)"
@@ -193,6 +198,7 @@ export function CrewChatPanel({ flowId }: CrewChatPanelProps) {
         <ChatInputBar
           enabled={inputEnabled}
           pending={pending}
+          focusSignal={focusSignal}
           placeholder={
             progress?.chatStatus === 'awaiting_human'
               ? 'Reply as the customer, or answer the agent…'

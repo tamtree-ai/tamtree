@@ -16,6 +16,7 @@ import { GateStatusBanner } from '../editor/GateStatusBanner';
 import { PublishControls } from '../editor/PublishControls';
 import { VersionHistoryDialog } from '../editor/VersionHistoryDialog';
 import { applyRunEvent, newRunProgress, type RunProgress } from '../editor/run';
+import { runAffordance } from '../editor/run-affordance';
 import type { FlowDefinition, FlowSettings, NodeManifest } from '../editor/types';
 import { useRunStream } from '../hooks/useRunStream';
 import { api, runTriggerErrorMessage } from '../lib/api';
@@ -67,6 +68,9 @@ export function FlowEditorPage() {
   const [progress, setProgress] = useState<RunProgress | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /* "Test chat" (crew) focuses the always-mounted chat panel input; a bump on
+     this counter is the signal the panel focuses on (Task 1.1). */
+  const [chatFocusSignal, setChatFocusSignal] = useState(0);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const activeRunIdRef = useRef<string | null>(null);
   activeRunIdRef.current = activeRunId;
@@ -165,6 +169,11 @@ export function FlowEditorPage() {
   }
 
   const running = progress?.status === 'running';
+  /* The header run control, decided by flow type: pipelines get "Test run"
+     (fires the draft), crews get "Test chat" (opens the chat panel — a crew
+     has no test run, the backend 409s). Keeping the mutation behind this helper
+     is what guarantees a crew editor can never reach `startTestRun` (DoD-2). */
+  const affordance = runAffordance(flow!.flow_type, { running, pending: run.isPending });
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center gap-3 border-b border-hairline bg-surface px-4 py-2">
@@ -225,10 +234,14 @@ export function FlowEditorPage() {
         </Button>
         <Button
           size="sm"
-          onClick={() => run.mutate(undefined)}
-          disabled={run.isPending || running}
+          onClick={() =>
+            affordance.kind === 'test_chat'
+              ? setChatFocusSignal((signal) => signal + 1)
+              : run.mutate(undefined)
+          }
+          disabled={!affordance.enabled}
         >
-          ▶ Test run
+          {affordance.label}
         </Button>
       </div>
       <GateStatusBanner
@@ -241,9 +254,15 @@ export function FlowEditorPage() {
           flowId={id}
           definition={editorDefinition}
           manifests={manifests}
+          chatFocusSignal={chatFocusSignal}
           onDefinitionChange={onDefinitionChange}
           run={progress}
-          onRunFrom={(nodeId) => run.mutate(nodeId)}
+          // Partial "Run from here" is a pipeline test-run path; keeping it
+          // behind the same helper as the header button means a crew editor has
+          // no route to `startTestRun` at all (Task 1.1 step 4, DoD-2).
+          onRunFrom={
+            affordance.kind === 'test_run' ? (nodeId) => run.mutate(nodeId) : undefined
+          }
           runPending={run.isPending || running}
         />
       </div>

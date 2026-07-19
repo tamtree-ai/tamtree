@@ -29,7 +29,29 @@ from tamtree_sdk import (
 
 from tamtree_nodes.utility import _manifest
 
-__all__ = ["CodeNode", "SubprocessToolRuntime"]
+__all__ = ["CodeNode", "SubprocessToolRuntime", "build_inputs"]
+
+
+def build_inputs(rows: Any) -> dict[str, Any]:
+    """Turn resolved Input Data rows (`[{key, value}, …]`, `{{ }}` already
+    resolved by the caller's expression scope) into the `inputs` dict the code
+    sees. Shared by `CodeNode.execute` and the studio Run Code endpoint so both
+    apply the same validation and duplicate-name rule (CN2)."""
+    if rows in (None, ""):
+        return {}
+    if not isinstance(rows, list):
+        raise ValueError("Input Data must be a list of key/value rows")
+    inputs: dict[str, Any] = {}
+    for row in rows:
+        if not isinstance(row, dict) or "key" not in row:
+            raise ValueError("each Input Data row needs a name and a value")
+        key = row["key"]
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError("each Input Data row needs a non-empty name")
+        if key in inputs:
+            raise ValueError(f"two Input Data rows can't share the name {key!r}")
+        inputs[key] = row.get("value")
+    return inputs
 
 _PY_LAUNCHER = r"""
 import json, sys
@@ -42,7 +64,7 @@ if not payload.get("allow_network"):
             raise PermissionError("network access is disabled in the Code node")
     sys.addaudithook(_deny)
 
-scope = {"items": payload["items"]}
+scope = {"items": payload["items"], "inputs": payload.get("inputs", {})}
 stdout = sys.stdout
 sys.stdout = sys.stderr  # user prints must not corrupt the result channel
 try:
@@ -111,6 +133,7 @@ class SubprocessToolRuntime:
             {
                 "code": code,
                 "items": input.get("items", []),
+                "inputs": input.get("inputs", {}),
                 "allow_network": limits.allow_network,
             }
         )
@@ -168,8 +191,9 @@ class CodeNode:
         name="tamtree.code",
         display_name="Code",
         description=(
-            "Runs your Python code in a sandbox. The code sees `items` (a list "
-            "of {json: ...} objects) and its final `items` value becomes the output."
+            "Runs your Python code in a sandbox. Your code sees `items` (the "
+            "incoming items) and `inputs` (your Input Data values). Set `items` "
+            "to what the next step should receive."
         ),
         params=[
             {
@@ -178,6 +202,16 @@ class CodeNode:
                 "type": "options",
                 "default": "python",
                 "options": [{"value": "python", "label": "Python"}],
+            },
+            {
+                "name": "input_data",
+                "label": "Input Data",
+                "type": "collection",
+                "default": [],
+                "description": (
+                    "Named values your code reads as `inputs`. Each value can be a "
+                    "literal or a {{ }} expression pulling from an earlier step."
+                ),
             },
             {"name": "code", "label": "Code", "type": "code", "required": True},
             {"name": "timeout_s", "label": "Timeout (seconds)", "type": "number", "default": 30},
@@ -199,12 +233,19 @@ class CodeNode:
             timeout_s=int(ctx.param("timeout_s") or 30),
             allow_network=bool(ctx.param("allow_network")),
         )
+        # `input_data` is a collection param: `ctx.param` resolves its `{{ }}`
+        # values recursively (§6.7); `build_inputs` validates and flattens.
+        try:
+            inputs = build_inputs(ctx.param("input_data"))
+        except ValueError as error:
+            raise RuntimeError(f"Code node failed: {error}") from error
         result = await self._runtime.execute(
             ToolSpec(id=f"code:{ctx.node_id}", kind="code"),
             {
                 "language": ctx.param("language") or "python",
                 "code": ctx.param("code") or "",
                 "items": items,
+                "inputs": inputs,
             },
             workspace_id=ctx.workspace_id,
             idempotency_key=None,

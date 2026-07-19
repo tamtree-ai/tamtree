@@ -25,6 +25,8 @@ interface PanelOptions {
   credentialTypes?: CredentialTypeSpec[];
   /** P12.2 TR10e: registered-trigger health for the "Trigger activity" section. */
   health?: TriggerHealth;
+  /** Override the manifest `name` (e.g. `tamtree.code` for the CN2 rows editor). */
+  name?: string;
 }
 
 function panel(
@@ -34,7 +36,7 @@ function panel(
   options: PanelOptions = {},
 ) {
   const manifest: NodeManifest = {
-    name: 'tamtree.demo',
+    name: options.name ?? 'tamtree.demo',
     display_name: 'Demo Step',
     description: '',
     category: 'Core',
@@ -158,6 +160,41 @@ describe('ParamPanel field rendering', () => {
     panel([FIELDS.code], {}, ['Tidy order data', 'Fetch orders']);
     const host = screen.getByTestId('code-editor');
     expect(host.querySelector('.cm-editor')).not.toBeNull();
+  });
+
+  const inputDataField: ParamField = {
+    name: 'input_data',
+    label: 'Input Data',
+    type: 'collection',
+  };
+
+  it('adds an Input Data row and round-trips it into the param value (CN2)', () => {
+    const { onChange } = panel([inputDataField], {}, ['Tidy order data'], {
+      name: 'tamtree.code',
+    });
+    fireEvent.click(screen.getByRole('button', { name: /add input/i }));
+    fireEvent.change(screen.getByLabelText('Input name 1'), { target: { value: 'who' } });
+    const valueBox = screen.getByLabelText('Input value 1');
+    fireEvent.change(valueBox, { target: { value: '{{ steps.a }}' } });
+    fireEvent.blur(valueBox);
+    expect(onChange).toHaveBeenLastCalledWith('input_data', [
+      { key: 'who', value: '{{ steps.a }}' },
+    ]);
+  });
+
+  it('flags duplicate Input Data names (CN2)', () => {
+    panel(
+      [inputDataField],
+      {
+        input_data: [
+          { key: 'x', value: '1' },
+          { key: 'x', value: '2' },
+        ],
+      },
+      [],
+      { name: 'tamtree.code' },
+    );
+    expect(screen.getAllByText(/share a name/i).length).toBeGreaterThan(0);
   });
 
   it('ƒx toggle flips a string field between pill view and a raw textarea (P10.20)', () => {

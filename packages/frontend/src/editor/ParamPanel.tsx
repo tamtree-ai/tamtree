@@ -388,6 +388,115 @@ function JsonControl({ field, value, onChange }: Omit<FieldControlProps, 'upstre
   );
 }
 
+interface InputRow {
+  key: string;
+  value: string;
+}
+
+/** Read a stored `input_data` param (a collection of `{key, value}` rows) into
+ *  editable string pairs, tolerating older/partial shapes. */
+function normalizeInputRows(value: unknown): InputRow[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((row) => {
+    const record = (row ?? {}) as Record<string, unknown>;
+    return { key: toText(record.key ?? ''), value: toText(record.value ?? '') };
+  });
+}
+
+/** CN2 Input Data editor for the Code node: named key→value rows whose value is
+ *  a literal or a `{{ }}` expression over upstream steps. Text edits stay local
+ *  and commit on blur (one history entry per burst, like JsonControl); add and
+ *  remove commit immediately. Duplicate names are flagged in plain language. */
+function InputDataControl({
+  value,
+  onChange,
+  upstreamNames,
+}: {
+  value: unknown;
+  onChange: (value: unknown) => void;
+  upstreamNames: string[];
+}) {
+  const [rows, setRows] = useState<InputRow[]>(() => normalizeInputRows(value));
+  const seen = new Set<string>();
+  const duplicate = new Set<string>();
+  for (const row of rows) {
+    const key = row.key.trim();
+    if (!key) continue;
+    if (seen.has(key)) duplicate.add(key);
+    seen.add(key);
+  }
+  const commit = (next: InputRow[]) => {
+    setRows(next);
+    onChange(next);
+  };
+  const patchLocal = (index: number, patch: Partial<InputRow>) =>
+    setRows((current) => current.map((row, i) => (i === index ? { ...row, ...patch } : row)));
+
+  return (
+    <div className="flex flex-col gap-2">
+      {rows.length === 0 && (
+        <p className="text-[12px] text-ink-3">
+          No inputs yet — add one to pass a named value into your code as{' '}
+          <code className="font-mono text-ink-2">inputs</code>.
+        </p>
+      )}
+      {rows.map((row, index) => {
+        const isDuplicate = row.key.trim() !== '' && duplicate.has(row.key.trim());
+        return (
+          <div key={index} className="flex flex-col gap-1">
+            <div className="flex items-start gap-1.5">
+              <input
+                aria-label={`Input name ${index + 1}`}
+                placeholder="name"
+                className={cn(CONTROL_CLASS, 'font-mono text-[12px]', 'w-2/5')}
+                value={row.key}
+                spellCheck={false}
+                onChange={(event) => patchLocal(index, { key: event.target.value })}
+                onBlur={() => onChange(rows)}
+              />
+              <input
+                aria-label={`Input value ${index + 1}`}
+                placeholder="value or {{ expression }}"
+                className={cn(CONTROL_CLASS, 'font-mono text-[12px]', 'flex-1')}
+                value={row.value}
+                spellCheck={false}
+                onChange={(event) => patchLocal(index, { value: event.target.value })}
+                onBlur={() => onChange(rows)}
+              />
+              <button
+                type="button"
+                aria-label={`Remove input ${index + 1}`}
+                className="shrink-0 rounded-[6px] border border-hairline-2 px-2 py-[7px] text-[12px] text-ink-3 hover:bg-surface-2"
+                onClick={() => commit(rows.filter((_, i) => i !== index))}
+              >
+                ✕
+              </button>
+            </div>
+            {isDuplicate && (
+              <p className="text-[12px] text-critical-ink">Two inputs can’t share a name.</p>
+            )}
+          </div>
+        );
+      })}
+      <div className="flex items-center justify-between">
+        <button
+          type="button"
+          className="self-start rounded-[8px] border border-hairline-2 px-2.5 py-1 text-[12px] font-semibold text-ink-2 hover:bg-surface-2"
+          onClick={() => commit([...rows, { key: '', value: '' }])}
+        >
+          + Add input
+        </button>
+        {upstreamNames.length > 0 && (
+          <p className="text-[12px] text-ink-3">
+            Pull with <code className="font-mono text-ink-2">{'{{ }}'}</code> from{' '}
+            {upstreamNames.join(' · ')}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** Options / multi-options / load-options selects share Radix Select. Rendered
  *  separately so the exhaustive switch stays readable; `options`, `credential`
  *  and `notice` are the special cases handled above. */
@@ -687,6 +796,8 @@ export function ParamPanel({
     hasModelPicker && manifest.params.some((field) => field.name === 'model_tier');
   // P14: the Load Asset node's `asset_id` param renders as a library picker.
   const isLoadAsset = manifest.name === 'tamtree.load_asset';
+  // CN2: the Code node's `input_data` collection renders as key/value rows.
+  const isCodeNode = manifest.name === 'tamtree.code';
   const visible = manifest.params
     .filter((field) => isFieldVisible(field, values))
     .filter((field) => !(hasModelTier && field.name === 'model_tier'));
@@ -751,6 +862,18 @@ export function ParamPanel({
                 value={values.asset_id ?? ''}
                 onChange={onChange}
               />
+            ) : isCodeNode && field.name === 'input_data' ? (
+              <div key={`${instance.id}:${field.name}`} className="flex flex-col gap-1.5">
+                <Label>{field.label}</Label>
+                <InputDataControl
+                  value={values.input_data ?? []}
+                  onChange={(next) => onChange('input_data', next)}
+                  upstreamNames={upstreamNames}
+                />
+                {field.description && (
+                  <p className="text-[12px] text-ink-3">{field.description}</p>
+                )}
+              </div>
             ) : (
               <FieldRow
                 key={`${instance.id}:${field.name}`} /* reset field-local state per node */

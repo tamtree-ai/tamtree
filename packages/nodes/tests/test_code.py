@@ -69,6 +69,35 @@ async def test_code_must_leave_items_a_list() -> None:
         await CodeNode().execute(_ctx("items = 42"))
 
 
+async def test_code_sees_resolved_input_data_as_inputs() -> None:
+    # Rows arrive already `{{ }}`-resolved by the engine scope; the code reads
+    # them under `inputs` (CN2).
+    code = "items = [{'json': {'greeting': inputs['who']}}]"
+    ctx = _ctx(code, input_data=[{"key": "who", "value": "world"}])
+    outputs = await CodeNode().execute(ctx)
+    assert [item.json_ for item in outputs["main"]] == [{"greeting": "world"}]
+
+
+async def test_code_empty_input_data_is_fine() -> None:
+    outputs = await CodeNode().execute(_ctx("items = [{'n': len(inputs)}]", input_data=[]))
+    assert [item.json_ for item in outputs["main"]] == [{"n": 0}]
+
+
+async def test_code_rejects_non_dict_input_rows() -> None:
+    with pytest.raises(RuntimeError, match="row needs a name and a value"):
+        await CodeNode().execute(_ctx("items = []", input_data=[123]))
+
+
+async def test_code_rejects_duplicate_input_names() -> None:
+    with pytest.raises(RuntimeError, match="can't share the name"):
+        await CodeNode().execute(
+            _ctx(
+                "items = []",
+                input_data=[{"key": "x", "value": 1}, {"key": "x", "value": 2}],
+            )
+        )
+
+
 async def test_javascript_is_refused_until_sec_d1() -> None:
     runtime = SubprocessToolRuntime()
     result = await runtime.execute(

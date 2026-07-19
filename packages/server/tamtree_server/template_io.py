@@ -325,6 +325,8 @@ async def export_flow_package(
         for node in definition.nodes:
             if node.type == "tamtree.subworkflow" and node.params.get("flow_id"):
                 queue.append(str(node.params["flow_id"]))
+            if node.type == "tamtree.crew" and node.params.get("crew_flow_id"):
+                queue.append(str(node.params["crew_flow_id"]))
 
     definitions = {
         fid: FlowDefinition.model_validate(row.draft_definition) for fid, row in flow_rows.items()
@@ -499,6 +501,8 @@ async def export_flow_package(
                             member["model_profile"] = _model_slot(profile, capability="chat")
             if node["type"] == "tamtree.subworkflow" and node["params"].get("flow_id"):
                 node["params"]["flow_id"] = flow_slugs[str(node["params"]["flow_id"])]
+            if node["type"] == "tamtree.crew" and node["params"].get("crew_flow_id"):
+                node["params"]["crew_flow_id"] = flow_slugs[str(node["params"]["crew_flow_id"])]
             profile_param = node["params"].get("model_profile")
             if isinstance(profile_param, str) and profile_param in known_profile_names:
                 node["params"]["model_profile"] = _model_slot(profile_param, capability="chat")
@@ -955,6 +959,10 @@ async def _install_template_package(
             if node["type"] == "tamtree.subworkflow" and node["params"].get("flow_id"):
                 node["params"]["flow_id"] = _resolve_flow_ref(
                     flow.metadata.name, str(node["params"]["flow_id"]), result.flows
+                )
+            if node["type"] == "tamtree.crew" and node["params"].get("crew_flow_id"):
+                node["params"]["crew_flow_id"] = _resolve_flow_ref(
+                    flow.metadata.name, str(node["params"]["crew_flow_id"]), result.flows
                 )
             profile_param = node["params"].get("model_profile")
             if isinstance(profile_param, str) and profile_param in profile_names:

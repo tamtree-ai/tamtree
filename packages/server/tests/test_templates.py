@@ -315,6 +315,79 @@ async def test_export_import_round_trip_is_resource_identical(
     assert created["flows"]["support-crew"] not in [f["id"] for f in exporter_flows]
 
 
+async def test_crew_step_is_in_the_export_closure_and_re_points_on_import(
+    exporter: httpx.AsyncClient, importer: httpx.AsyncClient
+) -> None:
+    """A pipeline that runs a crew as a `tamtree.crew` step pulls the crew flow
+    (and its agent) into the export closure, and the installed pipeline's
+    `crew_flow_id` re-points to the newly installed crew flow id (4.1(1))."""
+    seeded = await _seed_closure(exporter)
+    pipeline = await exporter.post(
+        "/api/flows",
+        json={
+            "name": "Daily triage",
+            "definition": {
+                "flow_type": "pipeline",
+                "nodes": [
+                    {
+                        "id": "start",
+                        "type": "tamtree.manual_trigger",
+                        "position": [0.0, 0.0],
+                        "params": {},
+                    },
+                    {
+                        "id": "run_crew",
+                        "type": "tamtree.crew",
+                        "position": [260.0, 0.0],
+                        "params": {"crew_flow_id": seeded["flow_id"]},
+                    },
+                ],
+                "connections": [{"from_node": "start", "from_port": "main", "to_node": "run_crew"}],
+                "nodes_in_order": ["start", "run_crew"],
+            },
+        },
+        headers=CSRF,
+    )
+    assert pipeline.status_code == 201, pipeline.text
+
+    export = await exporter.get(f"/api/flows/{pipeline.json()['id']}/export")
+    assert export.status_code == 200, export.text
+
+    their_profile = await importer.post(
+        "/api/models",
+        json={"name": "their chat", "provider": "openai", "model": "gpt-their"},
+        headers=CSRF,
+    )
+    assert their_profile.status_code == 201
+    inspect = await importer.post(
+        "/api/templates/inspect", json={"data_base64": _b64(export.content)}, headers=CSRF
+    )
+    assert inspect.status_code == 200, inspect.text
+    slot = inspect.json()["models"][0]["slot"]
+
+    imported = await importer.post(
+        "/api/templates/import",
+        json={
+            "data_base64": _b64(export.content),
+            "models": {slot: their_profile.json()["id"]},
+        },
+        headers=CSRF,
+    )
+    assert imported.status_code == 201, imported.text
+    created = imported.json()
+
+    # both flows + the agent travelled (crew flow was reachable only via the step)
+    assert set(created["flows"]) == {"daily-triage", "support-crew"}
+    assert "support-agent" in created["agents"]
+
+    # the installed pipeline's crew step points at the installed crew flow id
+    triage = await importer.get(f"/api/flows/{created['flows']['daily-triage']}")
+    assert triage.status_code == 200, triage.text
+    crew_step = next(n for n in triage.json()["definition"]["nodes"] if n["type"] == "tamtree.crew")
+    assert crew_step["params"]["crew_flow_id"] == created["flows"]["support-crew"]
+    assert crew_step["params"]["crew_flow_id"] != seeded["flow_id"]
+
+
 # -- secret scan (accept: blocks at export AND import) ---------------------------
 
 

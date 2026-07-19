@@ -1,6 +1,8 @@
 """SSRF and egress-allowlist fixtures for SafeHttpClient (SEC-C1/C2)."""
 
+import asyncio
 import ipaddress
+import socket
 
 import httpx
 import pytest
@@ -55,6 +57,41 @@ async def test_rejects_private_resolved_host(monkeypatch: pytest.MonkeyPatch) ->
         await client.request("GET", "http://public.example/")
 
 
+def _patch_getaddrinfo_gaierror(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the running loop's DNS resolution fail the way a genuinely
+    unresolvable host does — raising `gaierror`, not returning an empty list."""
+    loop = asyncio.get_running_loop()
+
+    async def boom(*args: object, **kwargs: object) -> object:
+        raise socket.gaierror(socket.EAI_NONAME, "nodename nor servname provided")
+
+    monkeypatch.setattr(loop, "getaddrinfo", boom)
+
+
+@pytest.mark.asyncio
+async def test_request_dns_failure_becomes_egress_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A host that does not resolve must surface as `EgressPolicyError`, not a
+    raw `socket.gaierror` — otherwise the poll fail-soft handler (which catches
+    ValueError, not OSError) lets the activity crash instead of sanitizing it."""
+    _patch_getaddrinfo_gaierror(monkeypatch)
+    client = SafeHttpClient(block_private=True)
+    with pytest.raises(EgressPolicyError, match="resolve"):
+        await client.request("GET", "https://does-not-exist.invalid/")
+
+
+@pytest.mark.asyncio
+async def test_check_egress_host_dns_failure_becomes_egress_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Same conversion on the connector path (S3/Postgres go through
+    `check_egress_host`, never `ctx.http()`)."""
+    _patch_getaddrinfo_gaierror(monkeypatch)
+    with pytest.raises(EgressPolicyError, match="resolve"):
+        await check_egress_host("does-not-exist.invalid", 443, block_private=False)
+
+
 @pytest.mark.asyncio
 async def test_egress_allowlist_suffix_match() -> None:
     client = SafeHttpClient(block_private=False, egress_allowlist=["api.example.com"])
@@ -63,14 +100,22 @@ async def test_egress_allowlist_suffix_match() -> None:
 
 
 @pytest.mark.asyncio
-async def test_egress_allowlist_allows_subdomain() -> None:
+async def test_egress_allowlist_allows_subdomain(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A subdomain of an allowlisted host passes the egress allowlist and
+    proceeds to connect — which then fails on the closed port, not on policy."""
+
     async def fake_resolve(host: str, port: int) -> list[tuple[int, str]]:
         assert host == "v1.api.example.com"
         return [(2, "93.184.216.34")]
 
-    client = SafeHttpClient(block_private=False, egress_allowlist=["api.example.com"])
-    with pytest.raises(OSError):
+    monkeypatch.setattr("tamtree_sdk.http_client._resolve_host", fake_resolve)
+    client = SafeHttpClient(block_private=False, egress_allowlist=["api.example.com"], timeout=0.5)
+    try:
         await client.request("GET", "http://v1.api.example.com:1/")
+    except EgressPolicyError:
+        pytest.fail("allowlisted subdomain should pass egress policy")
+    except (OSError, httpx.HTTPError):
+        pass
 
 
 @pytest.mark.asyncio

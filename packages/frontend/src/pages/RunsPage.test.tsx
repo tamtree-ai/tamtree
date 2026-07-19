@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { StudioRun } from '../lib/flows';
+import type { StudioRun, TriggerAttention } from '../lib/flows';
 import { RunsPage } from './RunsPage';
 
 const run = (overrides: Partial<StudioRun>): StudioRun => ({
@@ -21,15 +21,35 @@ const run = (overrides: Partial<StudioRun>): StudioRun => ({
   ...overrides,
 });
 
-function stubRuns(items: StudioRun[]) {
+const attentionItem = (overrides: Partial<TriggerAttention> = {}): TriggerAttention => ({
+  trigger_id: 'trigger-1',
+  flow_id: 'flow-9',
+  flow_name: 'Order feed',
+  kind: 'polling',
+  node_id: 'poll',
+  last_fire_at: '2026-07-06T10:00:00',
+  last_status: 'error',
+  last_error: 'the endpoint could not be reached',
+  ...overrides,
+});
+
+/** Route the stubbed fetch by URL: the page loads runs *and* the workspace
+ *  "needs attention" strip, so the two endpoints must answer independently. */
+function stubApi(opts: { runs?: StudioRun[]; attention?: TriggerAttention[] } = {}) {
   vi.stubGlobal(
     'fetch',
-    vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ items, next_cursor: null }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    ),
+    vi.fn((input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const body = url.includes('/api/triggers/attention')
+        ? { items: opts.attention ?? [] }
+        : { items: opts.runs ?? [], next_cursor: null };
+      return Promise.resolve(
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    }),
   );
 }
 
@@ -48,16 +68,18 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('RunsPage', () => {
   it('lists runs with workflow name, status, trigger, steps, and duration', async () => {
-    stubRuns([
-      run({}),
-      run({
-        id: '01980000-0000-7000-8000-000000000002',
-        status: 'failed',
-        flow_name: 'Invoice sync',
-        step_count: 1,
-        completed_at: '2026-07-06T10:00:13',
-      }),
-    ]);
+    stubApi({
+      runs: [
+        run({}),
+        run({
+          id: '01980000-0000-7000-8000-000000000002',
+          status: 'failed',
+          flow_name: 'Invoice sync',
+          step_count: 1,
+          completed_at: '2026-07-06T10:00:13',
+        }),
+      ],
+    });
     mount();
 
     expect(await screen.findByText('Support Assistant')).toBeTruthy();
@@ -70,9 +92,31 @@ describe('RunsPage', () => {
   });
 
   it('shows the empty state before any run exists', async () => {
-    stubRuns([]);
+    stubApi({});
     mount();
     expect(await screen.findByText('No runs yet.')).toBeTruthy();
     expect(screen.getByText('Go to workflows')).toBeTruthy();
+  });
+
+  it('warns above the list when a workflow has stopped triggering', async () => {
+    stubApi({
+      runs: [run({})],
+      attention: [attentionItem()],
+    });
+    mount();
+
+    expect(await screen.findByText('1 workflow isn’t triggering')).toBeTruthy();
+    // The failing trigger's flow + sanitized reason are shown, linking to its editor.
+    expect(screen.getByText('Order feed')).toBeTruthy();
+    expect(screen.getByText('the endpoint could not be reached')).toBeTruthy();
+    const link = screen.getByText('Order feed').closest('a');
+    expect(link?.getAttribute('href')).toBe('/flows/flow-9/edit');
+  });
+
+  it('does not render the attention strip when every trigger is healthy', async () => {
+    stubApi({ runs: [run({})], attention: [] });
+    mount();
+    expect(await screen.findByText('Support Assistant')).toBeTruthy();
+    expect(screen.queryByText(/isn’t triggering|aren’t triggering/)).toBeNull();
   });
 });

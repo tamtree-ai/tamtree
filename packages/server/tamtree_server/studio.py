@@ -25,6 +25,7 @@ scopes to the session's workspace: the RLS GUC is set per-transaction and
 each query also filters by `workspace_id` (belt and braces).
 """
 
+import asyncio
 import contextlib
 import json
 import uuid
@@ -167,6 +168,52 @@ class PublishStatusOut(BaseModel):
     status: Literal["none", "pending_gate", "published", "blocked", "archived"]
     eval_score: float | None = None
     gates: list[GateResultOut] = []
+
+
+class TriggerHealthOut(BaseModel):
+    """One registered trigger's health (P12.2 TR10e): how its last fire went,
+    how many it has had, and — for the time-based kinds — when the next one is
+    due. `last_sample` is the first item of the last successful fire; it also
+    feeds the P10.19 data pills, so node-1 can offer real fields.
+
+    `next_fire_at` is None whenever Temporal cannot be asked: the health
+    surface degrades to "not known", never to an error (I8)."""
+
+    trigger_id: str
+    kind: str
+    node_id: str | None = None
+    enabled: bool
+    last_fire_at: datetime | None = None
+    last_status: str | None = None
+    last_error: str | None = None
+    fired_count: int = 0
+    filtered_count: int = 0
+    next_fire_at: datetime | None = None
+    last_sample: Any | None = None
+
+
+class TriggerHealthPage(BaseModel):
+    items: list[TriggerHealthOut] = []
+
+
+class TriggerAttentionOut(BaseModel):
+    """One enabled trigger currently in error, named by its flow — the payload
+    for the workspace-level "needs attention" surface (Runs page). Carries the
+    flow name and the already-sanitized `last_error` (LL6) so an owner learns a
+    workflow stopped triggering without opening each flow's editor."""
+
+    trigger_id: str
+    flow_id: str
+    flow_name: str
+    kind: str
+    node_id: str | None = None
+    last_fire_at: datetime | None = None
+    last_status: str | None = None
+    last_error: str | None = None
+
+
+class TriggerAttentionPage(BaseModel):
+    items: list[TriggerAttentionOut] = []
 
 
 class PromotionGateIn(BaseModel):
@@ -726,6 +773,115 @@ async def get_publish_status(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> 
         eval_score=float(version.eval_score) if version.eval_score is not None else None,
         gates=gates,
     )
+
+
+@studio_flows_router.get("/flows/{flow_id}/triggers")
+async def list_trigger_health(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> TriggerHealthPage:
+    """P12.2 TR10e: this flow's registered triggers and their health — the
+    editor's status dots and "Trigger activity" panel poll it.
+
+    Only *registered* triggers appear: a trigger node exists in the definition
+    from the moment it is drawn, but has no health until activation registers
+    it, and that difference is exactly what the editor needs to show.
+
+    Workspace-scoped by RLS like every studio read (I1). `next_fire_at` is
+    asked of Temporal per schedule and suppressed on failure — a Temporal
+    outage degrades the answer to nulls, it never 500s the editor (I8).
+    """
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT t.id, t.type, t.enabled, t.config, t.temporal_schedule_id,"
+                    " ts.last_fire_at, ts.last_status, ts.last_error, ts.fired_count,"
+                    " ts.filtered_count, ts.last_sample"
+                    " FROM triggers t LEFT JOIN trigger_state ts ON ts.trigger_id = t.id"
+                    " WHERE t.flow_id = :fid ORDER BY t.type, t.id"
+                ),
+                {"fid": flow_id},
+            )
+        ).all()
+    # One Temporal round-trip per schedule, in parallel: the editor polls this
+    # every 30 s, and K serial describes would stack K network RTTs onto it.
+    next_fires = await asyncio.gather(
+        *(_next_fire_at(deps, row.temporal_schedule_id) for row in rows)
+    )
+    items = []
+    for row, next_fire_at in zip(rows, next_fires, strict=True):
+        config = row.config or {}
+        node_id = config.get("node_id")
+        items.append(
+            TriggerHealthOut(
+                trigger_id=str(row.id),
+                kind=str(row.type),
+                node_id=str(node_id) if node_id else None,
+                enabled=bool(row.enabled),
+                last_fire_at=row.last_fire_at,
+                last_status=row.last_status,
+                last_error=row.last_error,
+                fired_count=int(row.fired_count or 0),
+                filtered_count=int(row.filtered_count or 0),
+                next_fire_at=next_fire_at,
+                last_sample=row.last_sample,
+            )
+        )
+    return TriggerHealthPage(items=items)
+
+
+@studio_flows_router.get("/triggers/attention")
+async def list_trigger_attention(ctx: WorkspaceDep, deps: DepsDep) -> TriggerAttentionPage:
+    """Workspace-wide "needs attention": every *enabled* trigger whose last fire
+    errored, across all flows (RLS-scoped, I1) — powers the Runs page banner so
+    an owner discovers a workflow has stopped triggering without opening each
+    editor. A failing trigger creates no run, so it is invisible in the run list
+    itself; this is the same sanitized `trigger_state` health, lifted to the
+    workspace. `last_error` is already scrubbed of URLs/secrets (LL6) and is
+    shown verbatim. Newest failure first; no Temporal round-trip (unlike the
+    per-flow health) — a banner never needs `next_fire_at`."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT t.id, t.type, t.flow_id, f.name AS flow_name, t.config,"
+                    " ts.last_fire_at, ts.last_status, ts.last_error"
+                    " FROM triggers t JOIN flows f ON f.id = t.flow_id"
+                    " JOIN trigger_state ts ON ts.trigger_id = t.id"
+                    " WHERE t.enabled AND ts.last_status = 'error'"
+                    " ORDER BY ts.last_fire_at DESC NULLS LAST"
+                )
+            )
+        ).all()
+    items = []
+    for row in rows:
+        node_id = (row.config or {}).get("node_id")
+        items.append(
+            TriggerAttentionOut(
+                trigger_id=str(row.id),
+                flow_id=str(row.flow_id),
+                flow_name=str(row.flow_name),
+                kind=str(row.type),
+                node_id=str(node_id) if node_id else None,
+                last_fire_at=row.last_fire_at,
+                last_status=row.last_status,
+                last_error=row.last_error,
+            )
+        )
+    return TriggerAttentionPage(items=items)
+
+
+async def _next_fire_at(deps: DepsDep, schedule_id: Any) -> datetime | None:
+    """When the Schedule behind a time-based trigger fires next, or None for
+    the kinds that have no Schedule (webhook) and whenever Temporal cannot
+    answer."""
+    if not schedule_id or deps.temporal is None:
+        return None
+    with contextlib.suppress(Exception):
+        description = await deps.temporal.get_schedule_handle(str(schedule_id)).describe()
+        upcoming = description.info.next_action_times
+        if upcoming:
+            return upcoming[0]
+    return None
 
 
 @studio_flows_router.get("/flows/{flow_id}/gates")

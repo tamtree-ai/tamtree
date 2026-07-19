@@ -33,6 +33,10 @@ import {
   type DragEvent,
 } from 'react';
 
+import { useQuery } from '@tanstack/react-query';
+
+import { listTriggerHealth, type TriggerHealth } from '../lib/flows';
+import type { UpstreamRef } from './InsertDataMenu';
 import {
   edgeId,
   flowToGraph,
@@ -81,7 +85,7 @@ export interface EditorSidePanelProps {
   selected: CanvasNode | null;
   selectedId: string | null;
   upstreamNames: string[];
-  upstreamSteps: { id: string; name: string }[];
+  upstreamSteps: UpstreamRef[];
   runId?: string;
   pinnedData: PinnedData;
   onParamChange: (name: string, value: unknown) => void;
@@ -130,6 +134,8 @@ export function EditorSidePanel({
         <ParamPanel
           instance={selected?.data.instance ?? null}
           manifest={selected?.data.manifest ?? null}
+          health={selected?.data.health}
+          flowId={flowId}
           upstreamNames={upstreamNames}
           upstreamSteps={upstreamSteps}
           runId={runId}
@@ -307,6 +313,34 @@ function FlowCanvasInner({
     );
   }, [run, setNodes]);
 
+  /* P12.2 TR10e: registered-trigger health → the dot on trigger nodes. Polled
+     on a 30 s interval and on window focus — fires are minutes apart at best
+     (the poll-interval floor), so this needs no SSE. Empty until the flow is
+     activated; a failed fetch simply leaves the dots off. */
+  const triggerHealth = useQuery({
+    queryKey: ['trigger-health', flowId],
+    queryFn: () => listTriggerHealth(flowId),
+    enabled: Boolean(flowId),
+    refetchInterval: 30_000,
+    refetchOnWindowFocus: true,
+  });
+  const healthByNode = useMemo(() => {
+    const byNode = new Map<string, TriggerHealth>();
+    for (const item of triggerHealth.data?.items ?? []) {
+      if (item.node_id) byNode.set(item.node_id, item);
+    }
+    return byNode;
+  }, [triggerHealth.data]);
+  useEffect(() => {
+    setNodes((current) =>
+      current.map((node) => {
+        const health = healthByNode.get(node.id);
+        if (node.data.health === health) return node;
+        return { ...node, data: { ...node.data, health } };
+      }),
+    );
+  }, [healthByNode, setNodes]);
+
   const portType = useCallback(
     (nodeId: string, handle: string | null | undefined, side: 'inputs' | 'outputs') => {
       const node = nodes.find((candidate) => candidate.id === nodeId);
@@ -421,7 +455,14 @@ function FlowCanvasInner({
     );
     return nodes
       .filter((node) => sources.has(node.id))
-      .map((node) => ({ id: node.id, name: node.data.manifest?.display_name ?? node.id }));
+      .map((node) => ({
+        id: node.id,
+        name: node.data.manifest?.display_name ?? node.id,
+        // P12.2 TR10e (c): a trigger upstream can offer fields from its own
+        // declaration/last fire when there is no run data to read.
+        isTrigger: node.data.manifest?.kind === 'trigger',
+        triggerSchema: node.data.instance.params.input_schema,
+      }));
   }, [selected, edges, nodes]);
   const upstreamNames = useMemo(() => upstreamSteps.map((step) => step.name), [upstreamSteps]);
 

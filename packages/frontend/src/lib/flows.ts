@@ -50,6 +50,27 @@ export interface PromotionGate {
   threshold: number;
 }
 
+/** One registered trigger's health (server `TriggerHealthOut`, P12.2 TR10e).
+ *  Only *registered* triggers have one — a trigger node exists from the moment
+ *  it is drawn, but gets health when activation registers it. */
+export interface TriggerHealth {
+  trigger_id: string;
+  kind: string;
+  /** The node this registration came from — how the canvas matches it up. */
+  node_id: string | null;
+  enabled: boolean;
+  last_fire_at: string | null;
+  /** `ok` | `skipped` | `filtered` | `error`, or null before the first fire. */
+  last_status: string | null;
+  last_error: string | null;
+  fired_count: number;
+  filtered_count: number;
+  /** Null for kinds with no schedule (webhook) and when Temporal can't answer. */
+  next_fire_at: string | null;
+  /** First item of the last successful fire; also feeds the P10.19 pills. */
+  last_sample: unknown;
+}
+
 export interface RunOut {
   id: string;
   flow_id: string;
@@ -160,6 +181,31 @@ export const getFlowVersion = (id: string, version: number) =>
  *  so the caller refetches the flow and resumes `publish-status` polling. */
 export const rollbackFlowVersion = (id: string, version: number) =>
   api<StudioFlow>(`/api/flows/${id}/versions/${version}/rollback`, { method: 'POST' });
+
+/** P12.2 TR10e: this flow's registered triggers and their health. Empty until
+ *  the flow is activated — drawing a trigger node does not register one. */
+export const listTriggerHealth = (id: string) =>
+  api<{ items: TriggerHealth[] }>(`/api/flows/${id}/triggers`);
+
+/** One enabled trigger currently in error, named by its flow (server
+ *  `TriggerAttentionOut`) — for the workspace-level "needs attention" banner.
+ *  A failing trigger creates no run, so this is how the owner learns a workflow
+ *  stopped triggering. `last_error` is server-sanitized. */
+export interface TriggerAttention {
+  trigger_id: string;
+  flow_id: string;
+  flow_name: string;
+  kind: string;
+  node_id: string | null;
+  last_fire_at: string | null;
+  last_status: string | null;
+  last_error: string | null;
+}
+
+/** Every enabled trigger across the workspace whose last fire errored, newest
+ *  first — powers the Runs page "needs attention" strip. */
+export const listTriggerAttention = () =>
+  api<{ items: TriggerAttention[] }>('/api/triggers/attention');
 
 export const listGates = (id: string) =>
   api<{ items: PromotionGate[] }>(`/api/flows/${id}/gates`);

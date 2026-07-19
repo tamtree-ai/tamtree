@@ -8,11 +8,12 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router';
 
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
-import { FIELD_CLASS } from '../components/ui/dialog-shell';
+import { DialogShell, FIELD_CLASS } from '../components/ui/dialog-shell';
 import { ApiError } from '../lib/api';
 import { formatTimestamp, relativeTime } from '../lib/format';
 import {
@@ -26,7 +27,7 @@ import {
   type ApiKeyCreated,
   type KeyScope,
 } from '../lib/keys';
-import { useSession } from '../lib/session';
+import { useSession, useSessionActions } from '../lib/session';
 import {
   addMember,
   changeMemberRole,
@@ -162,6 +163,7 @@ function RoleBadge({ role }: { role: Role }) {
 
 function WorkspaceTab() {
   const queryClient = useQueryClient();
+  const { data: me } = useSession();
   const workspace = useQuery({ queryKey: ['workspace'], queryFn: getWorkspace });
   const [name, setName] = useState('');
   const [dirty, setDirty] = useState(false);
@@ -217,7 +219,78 @@ function WorkspaceTab() {
           </Button>
         </div>
       </form>
+      {me?.role === 'owner' && <DeleteWorkspaceZone name={workspace.data.name} />}
     </Section>
+  );
+}
+
+/** WM9 danger zone — owner-only, type-the-name confirm, irreversible. */
+function DeleteWorkspaceZone({ name }: { name: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mt-8 max-w-md rounded border border-critical-ink/30 bg-critical-soft/40 p-4">
+      <div className="text-[13.5px] font-semibold text-ink">Delete this workspace</div>
+      <p className="mt-1 text-[12.5px] text-ink-3">
+        Permanently deletes all flows, runs, credentials and history. There is no export and no
+        undo.
+      </p>
+      <div className="mt-3">
+        <Button variant="danger" size="sm" onClick={() => setOpen(true)}>
+          Delete workspace…
+        </Button>
+      </div>
+      {open && <DeleteWorkspaceDialog name={name} onClose={() => setOpen(false)} />}
+    </div>
+  );
+}
+
+function DeleteWorkspaceDialog({ name, onClose }: { name: string; onClose: () => void }) {
+  const { deleteWorkspace } = useSessionActions();
+  const navigate = useNavigate();
+  const [confirm, setConfirm] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (confirm !== name) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const hasRemaining = await deleteWorkspace(confirm);
+      navigate(hasRemaining ? '/dashboard' : '/login');
+    } catch (cause) {
+      setError(cause instanceof ApiError ? cause.message : 'Could not delete the workspace.');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <DialogShell title="Delete workspace" subtitle="This permanently removes everything." onClose={onClose}>
+      <form className="space-y-4 px-5 py-4" onSubmit={submit}>
+        <p className="text-[13px] text-ink-2">
+          This deletes all flows, runs, credentials and history — no export, no undo. Type{' '}
+          <b className="text-ink">{name}</b> to confirm.
+        </p>
+        <input
+          className={FIELD_CLASS}
+          value={confirm}
+          autoFocus
+          placeholder={name}
+          aria-label="Type the workspace name to confirm"
+          onChange={(event) => setConfirm(event.target.value)}
+        />
+        {error && <p className="text-[13px] text-critical-ink">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="danger" disabled={confirm !== name || busy}>
+            {busy ? 'Deleting…' : 'Delete workspace'}
+          </Button>
+        </div>
+      </form>
+    </DialogShell>
   );
 }
 
@@ -255,6 +328,9 @@ function RoleSelect({
 
 function MembersList({ members, isOwner }: { members: Member[]; isOwner: boolean }) {
   const queryClient = useQueryClient();
+  const { data: me } = useSession();
+  const { leaveWorkspace } = useSessionActions();
+  const navigate = useNavigate();
   const roles = assignableRoles(isOwner);
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['members'] });
 
@@ -266,6 +342,10 @@ function MembersList({ members, isOwner }: { members: Member[]; isOwner: boolean
   const remove = useMutation({
     mutationFn: (userId: string) => removeMember(userId),
     onSuccess: invalidate,
+  });
+  const leave = useMutation({
+    mutationFn: () => leaveWorkspace(),
+    onSuccess: (hasRemaining) => navigate(hasRemaining ? '/dashboard' : '/login'),
   });
 
   return (
@@ -308,15 +388,26 @@ function MembersList({ members, isOwner }: { members: Member[]; isOwner: boolean
                 </td>
                 <td className="px-4 py-3 text-ink-3">{relativeTime(member.created_at)}</td>
                 <td className="px-4 py-3 text-right">
-                  {canManage && (
+                  {member.user_id === me?.id ? (
                     <Button
                       variant="ghost"
                       size="sm"
-                      disabled={remove.isPending}
-                      onClick={() => remove.mutate(member.user_id)}
+                      disabled={leave.isPending}
+                      onClick={() => leave.mutate()}
                     >
-                      Remove
+                      {leave.isPending ? 'Leaving…' : 'Leave workspace'}
                     </Button>
+                  ) : (
+                    canManage && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={remove.isPending}
+                        onClick={() => remove.mutate(member.user_id)}
+                      >
+                        Remove
+                      </Button>
+                    )
                   )}
                 </td>
               </tr>
@@ -324,9 +415,12 @@ function MembersList({ members, isOwner }: { members: Member[]; isOwner: boolean
           })}
         </tbody>
       </table>
-      {(changeRole.isError || remove.isError) && (
+      {(changeRole.isError || remove.isError || leave.isError) && (
         <p className="border-t border-hairline px-4 py-2 text-[12.5px] text-critical-ink">
-          {errorMessage(changeRole.error ?? remove.error, 'That change wasn’t allowed.')}
+          {errorMessage(
+            changeRole.error ?? remove.error ?? leave.error,
+            'That change wasn’t allowed.',
+          )}
         </p>
       )}
     </div>

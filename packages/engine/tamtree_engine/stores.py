@@ -209,13 +209,22 @@ class RunStore(Protocol):
         ...
 
     async def create_triggered_run(
-        self, workspace_id: str, flow_id: str, trigger_type: str, *, idempotency_key: str
+        self,
+        workspace_id: str,
+        flow_id: str,
+        trigger_type: str,
+        *,
+        idempotency_key: str,
+        trigger_id: str | None = None,
     ) -> "TriggeredRun | None":
         """§6.2 "created by the schedule": insert a queued run pinned to the
         flow's *published* version, or return None when the flow is inactive
         or unpublished (a Schedule may fire during deactivation). Idempotent
         per `idempotency_key` (at-least-once activity retries must not start
-        two runs for one fire)."""
+        two runs for one fire).
+
+        `trigger_id` (P12.2 TR10e) records the fire — including a skip — on the
+        trigger's health row; None records nothing."""
         ...
 
     async def create_error_run(
@@ -240,6 +249,8 @@ class RunStore(Protocol):
         cursor: dict[str, Any],
         seen_keys: list[str],
         sample: dict[str, Any] | None,
+        error: str | None = None,
+        filtered_delta: int = 0,
     ) -> "list[TriggeredRun] | None":
         """P12.1 TR1: insert the fire's `trigger_type='polling'` run(s) — one in
         `batch` mode, up to N in `per_item` — and advance `trigger_state`
@@ -248,7 +259,13 @@ class RunStore(Protocol):
         duplicated batch. None (skip) when the flow is inactive/unpublished, the
         budget kill-switch is on, or the P9.7 quota is reached; the trigger
         items were already persisted at each spec's `input_ref`. Idempotent per
-        spec `idempotency_key`."""
+        spec `idempotency_key`.
+
+        `error`/`filtered_delta` (P12.2 TR10b) carry the fire's filter outcome
+        when it *also* created runs — a broken filter fails open, so the fire
+        that let everything through is exactly the one whose `last_error` must
+        say the filter is broken, and a partially-filtered batch still counts
+        its dropped items."""
         ...
 
     async def load_poll_trigger(self, workspace_id: str, trigger_id: str) -> "PolledTrigger | None":
@@ -266,7 +283,7 @@ class RunStore(Protocol):
         these back rather than re-fetching against the now-advanced cursor."""
         ...
 
-    async def record_poll_state(
+    async def record_trigger_state(
         self,
         workspace_id: str,
         trigger_id: str,
@@ -276,6 +293,7 @@ class RunStore(Protocol):
         seen_keys: list[str] | None = None,
         sample: dict[str, Any] | None = None,
         error: str | None = None,
+        filtered_delta: int = 0,
     ) -> None:
         """P12.1 TR1 health/dedupe write for a fire that created no run — a
         baseline, an unchanged feed (`ok`), a gated skip (`skipped`), or a

@@ -174,29 +174,42 @@ async def role_clients(
             await client.aclose()
 
 
+# Routes that deliberately revoke the caller's *own* session on success (like
+# logout): a single successful call invalidates the shared per-role client for
+# every route tested afterwards, so they cannot ride this sweep. They stay in
+# the matrix (default-deny + the bijection test still cover them); only their
+# authenticated execution is skipped here — the unauthenticated 401, which
+# precedes any side effect, is still asserted. Authorization and behavior are
+# covered by the dedicated lifecycle suite (test_workspace_lifecycle.py).
+_SESSION_REVOKING: frozenset[tuple[str, str]] = frozenset({("POST", "/api/workspaces/leave")})
+
+
 async def test_matrix_enforced_for_every_route_and_role(
     role_clients: dict[str | None, httpx.AsyncClient],
 ) -> None:
     failures: list[str] = []
     for (method, path_format), minimum in sorted(STUDIO_AUTHZ_MATRIX.items()):
         path = _fill_path(path_format)
-        for role in ROLES:
-            client = role_clients[role]
-            body: dict[str, object] | None = {} if method in {"POST", "PUT", "PATCH"} else None
-            response = await client.request(method, path, json=body, headers=CSRF)
-            if role_at_least(role, minimum):
-                if response.status_code in (401, 403):
+        if (method, path_format) not in _SESSION_REVOKING:
+            for role in ROLES:
+                client = role_clients[role]
+                body: dict[str, object] | None = {} if method in {"POST", "PUT", "PATCH"} else None
+                response = await client.request(method, path, json=body, headers=CSRF)
+                if role_at_least(role, minimum):
+                    if response.status_code in (401, 403):
+                        failures.append(
+                            f"{method} {path_format}: {role} (>= {minimum}) got"
+                            f" {response.status_code} {response.text[:120]}"
+                        )
+                elif response.status_code != 403:
                     failures.append(
-                        f"{method} {path_format}: {role} (>= {minimum}) got"
-                        f" {response.status_code} {response.text[:120]}"
+                        f"{method} {path_format}: {role} (< {minimum}) got"
+                        f" {response.status_code}, expected 403"
                     )
-            elif response.status_code != 403:
-                failures.append(
-                    f"{method} {path_format}: {role} (< {minimum}) got"
-                    f" {response.status_code}, expected 403"
-                )
-            elif response.json()["error"]["code"] != "forbidden":
-                failures.append(f"{method} {path_format}: {role} 403 without forbidden envelope")
+                elif response.json()["error"]["code"] != "forbidden":
+                    failures.append(
+                        f"{method} {path_format}: {role} 403 without forbidden envelope"
+                    )
         anonymous = await role_clients[None].request(method, path, json=None, headers=CSRF)
         if anonymous.status_code != 401:
             failures.append(

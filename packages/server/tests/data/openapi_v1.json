@@ -3307,6 +3307,37 @@
         "title": "InviteOut",
         "type": "object"
       },
+      "InvitePreview": {
+        "properties": {
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "workspace_name": {
+            "title": "Workspace Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace_name",
+          "role"
+        ],
+        "title": "InvitePreview",
+        "type": "object"
+      },
+      "InviteTokenBody": {
+        "properties": {
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "InviteTokenBody",
+        "type": "object"
+      },
       "Item": {
         "description": "One unit of data on a port; `json` carries structured data, `binary` named attachments.",
         "properties": {
@@ -3963,6 +3994,19 @@
         "title": "KeyOut",
         "type": "object"
       },
+      "LeftWorkspace": {
+        "properties": {
+          "workspaces_remaining": {
+            "title": "Workspaces Remaining",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "workspaces_remaining"
+        ],
+        "title": "LeftWorkspace",
+        "type": "object"
+      },
       "LoginBody": {
         "properties": {
           "email": {
@@ -4145,8 +4189,31 @@
         "title": "McpServerPage",
         "type": "object"
       },
+      "MeCapabilities": {
+        "properties": {
+          "can_create_workspace": {
+            "title": "Can Create Workspace",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "can_create_workspace"
+        ],
+        "title": "MeCapabilities",
+        "type": "object"
+      },
       "MeOut": {
         "properties": {
+          "capabilities": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MeCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "email": {
             "title": "Email",
             "type": "string"
@@ -6517,6 +6584,20 @@
         "title": "StudioTestRunIn",
         "type": "object"
       },
+      "SwitchWorkspaceBody": {
+        "properties": {
+          "workspace_id": {
+            "format": "uuid",
+            "title": "Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace_id"
+        ],
+        "title": "SwitchWorkspaceBody",
+        "type": "object"
+      },
       "SyncImportBody": {
         "properties": {
           "data_base64": {
@@ -7027,6 +7108,120 @@
         "title": "Totals",
         "type": "object"
       },
+      "TriggerHealthOut": {
+        "description": "One registered trigger's health (P12.2 TR10e): how its last fire went,\nhow many it has had, and \u2014 for the time-based kinds \u2014 when the next one is\ndue. `last_sample` is the first item of the last successful fire; it also\nfeeds the P10.19 data pills, so node-1 can offer real fields.\n\n`next_fire_at` is None whenever Temporal cannot be asked: the health\nsurface degrades to \"not known\", never to an error (I8).",
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "filtered_count": {
+            "default": 0,
+            "title": "Filtered Count",
+            "type": "integer"
+          },
+          "fired_count": {
+            "default": 0,
+            "title": "Fired Count",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_fire_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Fire At"
+          },
+          "last_sample": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sample"
+          },
+          "last_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Status"
+          },
+          "next_fire_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Fire At"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id"
+          },
+          "trigger_id": {
+            "title": "Trigger Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trigger_id",
+          "kind",
+          "enabled"
+        ],
+        "title": "TriggerHealthOut",
+        "type": "object"
+      },
+      "TriggerHealthPage": {
+        "properties": {
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TriggerHealthOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "title": "TriggerHealthPage",
+        "type": "object"
+      },
       "UsageSummaryOut": {
         "properties": {
           "budget": {
@@ -7431,6 +7626,83 @@
           }
         },
         "title": "WidgetUpdate",
+        "type": "object"
+      },
+      "WorkspaceCreate": {
+        "properties": {
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "WorkspaceCreate",
+        "type": "object"
+      },
+      "WorkspaceDelete": {
+        "properties": {
+          "confirm_name": {
+            "title": "Confirm Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirm_name"
+        ],
+        "title": "WorkspaceDelete",
+        "type": "object"
+      },
+      "WorkspaceMembershipList": {
+        "properties": {
+          "current_workspace_id": {
+            "title": "Current Workspace Id",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceMembershipOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "current_workspace_id"
+        ],
+        "title": "WorkspaceMembershipList",
+        "type": "object"
+      },
+      "WorkspaceMembershipOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "slug",
+          "role"
+        ],
+        "title": "WorkspaceMembershipOut",
         "type": "object"
       },
       "WorkspaceOut": {
@@ -8397,7 +8669,7 @@
     },
     "/v1/widgets/{widget_id}/stream": {
       "get": {
-        "description": "\u00a76.10 run lifecycle SSE for the widget. The token arrives via `?token=`\n(`EventSource` cannot set headers); the browser still sends `Origin`, which\nis re-validated against the token claim. `?run_id=` selects the run;\n`Last-Event-ID`/`?after=` replays; `?tokens=false` drops live deltas.",
+        "description": "\u00a76.10 run lifecycle SSE for the widget. The token arrives via `?token=`\n(`EventSource` cannot set headers). When the browser sends `Origin` it is\nre-validated against the token claim; same-origin EventSource often omits\nit, in which case the signed claim is checked against the allowlist\ninstead (SEC-E4). `?run_id=` selects the run; `Last-Event-ID`/`?after=`\nreplays; `?tokens=false` drops live deltas.",
         "operationId": "stream_widget_run_v1_widgets__widget_id__stream_get",
         "parameters": [
           {

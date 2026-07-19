@@ -81,7 +81,13 @@ class DispatchingRunStore(PollStoreStubs):
         self.cleared.append((conversation_id, workflow_id))
 
     async def create_triggered_run(
-        self, workspace_id: str, flow_id: str, trigger_type: str, *, idempotency_key: str
+        self,
+        workspace_id: str,
+        flow_id: str,
+        trigger_type: str,
+        *,
+        idempotency_key: str,
+        trigger_id: str | None = None,
     ) -> None:
         return None
 

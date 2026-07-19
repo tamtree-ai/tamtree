@@ -11,6 +11,8 @@ import {
   Bot,
   Boxes,
   Brain,
+  Check,
+  ChevronsUpDown,
   CircleHelp,
   Cpu,
   Gauge,
@@ -21,10 +23,12 @@ import {
   LayoutTemplate,
   Lightbulb,
   ListChecks,
+  Loader2,
   LogOut,
   MessageCircle,
   MessageSquareHeart,
   Moon,
+  Plus,
   Search,
   Settings,
   Shield,
@@ -35,11 +39,33 @@ import {
   Waypoints,
   Wrench,
 } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 
+import { ApiError } from '../lib/api';
 import { cn } from '../lib/utils';
-import { useSession, useSessionActions } from '../lib/session';
+import {
+  useSession,
+  useSessionActions,
+  useWorkspaceGuard,
+  useWorkspaces,
+} from '../lib/session';
 import { useTheme } from '../lib/theme';
+import { Button } from '../components/ui/button';
+import { DialogShell, FIELD_CLASS } from '../components/ui/dialog-shell';
+import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover';
+
+const ROLE_LABEL: Record<string, string> = {
+  owner: 'Owner',
+  admin: 'Admin',
+  editor: 'Editor',
+  viewer: 'Viewer',
+};
+
+function roleLabel(role: string | undefined): string {
+  return (role && ROLE_LABEL[role]) || role || '';
+}
 
 interface NavItem {
   to: string;
@@ -158,9 +184,218 @@ function SidebarLink({ item }: { item: NavItem }) {
   );
 }
 
+/**
+ * A small modal to name and create a new workspace (WM4). On success the
+ * session is re-minted into the new workspace and we land on /dashboard.
+ */
+function CreateWorkspaceDialog({ onClose }: { onClose: () => void }) {
+  const { createWorkspace } = useSessionActions();
+  const navigate = useNavigate();
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!name.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await createWorkspace(name.trim());
+      onClose(); // the shell stays mounted across this navigation — close explicitly
+      navigate('/dashboard');
+    } catch (cause) {
+      setError(
+        cause instanceof ApiError ? cause.message : 'Could not create the workspace. Try again.',
+      );
+      setBusy(false);
+    }
+  }
+
+  return (
+    <DialogShell
+      title="Create workspace"
+      subtitle="A fresh, separate space that you'll own."
+      onClose={onClose}
+    >
+      <form className="space-y-4 px-5 py-4" onSubmit={submit}>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="new-workspace-name" className="text-[13px] font-medium text-ink">
+            Name
+          </label>
+          <input
+            id="new-workspace-name"
+            className={FIELD_CLASS}
+            value={name}
+            autoFocus
+            placeholder="e.g. Acme Marketing"
+            onChange={(event) => setName(event.target.value)}
+          />
+        </div>
+        {error && <p className="text-[13px] text-critical-ink">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={!name.trim() || busy}>
+            {busy ? 'Creating…' : 'Create'}
+          </Button>
+        </div>
+      </form>
+    </DialogShell>
+  );
+}
+
+/**
+ * WM3 sidebar switcher: the brand block becomes a menu of the caller's
+ * workspaces. Membership (not current-workspace role) is the gate, so a
+ * single-membership user still gets the menu — consistency over cleverness.
+ * "Create workspace" shows only when the instance allows it (D-WM2 capability).
+ */
+export function WorkspaceSwitcher() {
+  const { data: user } = useSession();
+  const workspaces = useWorkspaces();
+  const { switchWorkspace, leaveWorkspace } = useSessionActions();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+
+  const others = (workspaces.data ?? []).filter((w) => w.id !== user?.workspace_id);
+  const canManage = user?.role === 'admin' || user?.role === 'owner';
+  const canCreate = user?.capabilities?.can_create_workspace ?? false;
+
+  async function onSwitch(id: string) {
+    setError(null);
+    setPendingId(id);
+    try {
+      await switchWorkspace(id);
+      setOpen(false);
+      navigate('/dashboard');
+    } catch (cause) {
+      // The membership vanished since the menu rendered (another session
+      // removed it): drop the stale row and say so in plain language.
+      if (cause instanceof ApiError && cause.status === 404) {
+        setError('You no longer have access to that workspace.');
+        void queryClient.invalidateQueries({ queryKey: ['workspaces'] });
+      } else {
+        setError('Could not switch workspace. Please try again.');
+      }
+    } finally {
+      setPendingId(null);
+    }
+  }
+
+  async function onLeave() {
+    setError(null);
+    setLeaving(true);
+    try {
+      const hasRemaining = await leaveWorkspace();
+      navigate(hasRemaining ? '/dashboard' : '/login');
+    } catch (cause) {
+      // Sole owner (409) surfaces its copy verbatim; anything else is generic.
+      setError(cause instanceof ApiError ? cause.message : 'Could not leave the workspace.');
+      setLeaving(false);
+    }
+  }
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label="Switch workspace"
+          className="flex w-full items-center gap-2.5 rounded-sm px-2.5 pt-1.5 pb-4 text-left hover:bg-surface-2"
+        >
+          <TreeLogo />
+          <span className="min-w-0 flex-1">
+            <span className="block text-[16px] font-bold tracking-[-.01em] text-ink">
+              Tamtree
+            </span>
+            <span className="-mt-0.5 block truncate text-[11.5px] text-ink-3">
+              {user?.workspace_name}
+            </span>
+          </span>
+          <ChevronsUpDown className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-[248px] p-1.5">
+        <div className="flex items-center gap-2 rounded-sm px-2.5 py-2">
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[13px] font-semibold text-ink">
+              {user?.workspace_name}
+            </span>
+            <span className="block text-[11.5px] text-ink-3">{roleLabel(user?.role)}</span>
+          </span>
+          <Check className="h-4 w-4 shrink-0 text-brand-ink" aria-hidden />
+        </div>
+        {others.map((w) => (
+          <button
+            key={w.id}
+            type="button"
+            disabled={pendingId !== null}
+            onClick={() => void onSwitch(w.id)}
+            className="flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left hover:bg-surface-2 disabled:opacity-60"
+          >
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[13px] font-medium text-ink">{w.name}</span>
+              <span className="block text-[11.5px] text-ink-3">{roleLabel(w.role)}</span>
+            </span>
+            {pendingId === w.id && (
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-ink-3" aria-hidden />
+            )}
+          </button>
+        ))}
+        {error && <p className="px-2.5 py-1.5 text-[12px] text-critical-ink">{error}</p>}
+        <div className="my-1 border-t border-hairline" />
+        <button
+          type="button"
+          disabled={leaving}
+          onClick={() => void onLeave()}
+          className="flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-[13px] text-ink-2 hover:bg-surface-2 disabled:opacity-60"
+        >
+          <LogOut className="h-4 w-4 shrink-0" aria-hidden />
+          {leaving ? 'Leaving…' : 'Leave workspace'}
+        </button>
+        {canCreate && (
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              setCreateOpen(true);
+            }}
+            className="flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-[13px] text-ink-2 hover:bg-surface-2"
+          >
+            <Plus className="h-4 w-4 shrink-0" aria-hidden />
+            Create workspace
+          </button>
+        )}
+        {canManage && (
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              navigate('/settings');
+            }}
+            className="flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-[13px] text-ink-2 hover:bg-surface-2"
+          >
+            <Settings className="h-4 w-4 shrink-0" aria-hidden />
+            Workspace settings
+          </button>
+        )}
+      </PopoverContent>
+      {createOpen && <CreateWorkspaceDialog onClose={() => setCreateOpen(false)} />}
+    </Popover>
+  );
+}
+
 export function AppShell() {
   const { data: user } = useSession();
   const { logout } = useSessionActions();
+  useWorkspaceGuard();
   const { theme, toggle } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
@@ -169,17 +404,7 @@ export function AppShell() {
   return (
     <div className="flex h-screen">
       <aside className="flex w-(--sidebar-w) shrink-0 flex-col overflow-y-auto border-r border-hairline bg-surface px-3 pt-[18px] pb-6">
-        <div className="flex items-center gap-2.5 px-2.5 pt-1.5 pb-4">
-          <TreeLogo />
-          <span className="min-w-0">
-            <span className="block text-[16px] font-bold tracking-[-.01em] text-ink">
-              Tamtree
-            </span>
-            <span className="-mt-0.5 block truncate text-[11.5px] text-ink-3">
-              {user?.workspace_name}
-            </span>
-          </span>
-        </div>
+        <WorkspaceSwitcher />
         <nav className="flex-1" aria-label="Primary">
           {NAV_GROUPS.map((group) => (
             <div key={group.label} className="mt-3.5">

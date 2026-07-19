@@ -5,9 +5,11 @@ them.
 
 The seam is the node-type → `trigger_kind` map. Webhook triggers also get a
 `webhooks` path-registry row (the public `POST /webhook/{path}` routes on
-it, P3.2); schedule triggers get a Temporal Schedule (overlap policy: skip)
-whose id lands on `triggers.temporal_schedule_id` (P3.3). Manual triggers
-are never registered — they fire from the editor/API, not from activation.
+it, P3.2); schedule and polling triggers get a Temporal Schedule whose id
+lands on `triggers.temporal_schedule_id` (P3.3/P12.1) and whose overlap /
+catch-up / jitter policy comes from the node's params (P12.2 TR10a — the
+defaults are what the registration used to hard-code). Manual triggers are
+never registered — they fire from the editor/API, not from activation.
 
 Ordering: validation errors (missing path/cron, taken path) surface from
 the DB pass *before* any Temporal Schedule is created, so a rolled-back
@@ -60,6 +62,29 @@ TRIGGER_NODE_KINDS: dict[str, str] = {
     "tamtree.poll_trigger": "polling",
 }
 
+# P12.2 TR10a: the `overlap` param -> Temporal's policy. Plain-language labels
+# live on the node manifest (I9); these are the stored values.
+OVERLAP_POLICIES: dict[str, ScheduleOverlapPolicy] = {
+    "skip": ScheduleOverlapPolicy.SKIP,
+    "buffer_one": ScheduleOverlapPolicy.BUFFER_ONE,
+    "allow": ScheduleOverlapPolicy.ALLOW_ALL,
+}
+
+# Caps on the TR10a policy params. Catch-up beyond a day would replay a backlog
+# so stale nobody asked for it (the missed work is usually better skipped than
+# run against day-old state); jitter beyond 5 minutes stops meaning "the same
+# schedule, spread politely" and starts meaning "a different schedule".
+MAX_CATCHUP_MINUTES = 1440
+MAX_JITTER_SECONDS = 300
+
+# `catchup_minutes = 0` ("skip anything missed") maps to the shortest window
+# that still tolerates ordinary clock/dispatch slop, NOT to leaving the policy
+# unset: the Python SDK's `SchedulePolicy.catchup_window` default is **365
+# days**, so an unset window means a year of backlog replay after an outage —
+# the opposite of the default this param promises. One minute is Temporal's own
+# documented server default.
+NO_CATCHUP = timedelta(minutes=1)
+
 
 async def register_flow_triggers(
     conn: AsyncConnection,
@@ -107,21 +132,23 @@ async def register_flow_triggers(
                 "config": json.dumps(config_payload),
             },
         )
+        # Seed the durable cursor/dedupe/health row in the same transaction as
+        # the trigger row (defaults fill the rest); it dies with the trigger via
+        # ON DELETE CASCADE. Every kind gets one (P12.2 TR10e — phase 1 seeded
+        # polling only): the row is what makes a trigger's health reportable
+        # before it has ever fired ("never fired" is itself a health answer).
+        await conn.execute(
+            text("INSERT INTO trigger_state (trigger_id, workspace_id) VALUES (:tid, :ws)"),
+            {"tid": trigger_id, "ws": workspace_id},
+        )
         if kind == "webhook":
             await _register_webhook_path(
                 conn, workspace_id=workspace_id, flow_id=flow_id, node=node
             )
         elif kind == "schedule":
-            _require_cron(node)
+            _require_schedule(node)
             schedules.append((trigger_id, node))
         elif kind == "polling":
-            # Seed the durable cursor/dedupe/health row in the same transaction
-            # as the trigger row (defaults fill the rest); it dies with the
-            # trigger via ON DELETE CASCADE.
-            await conn.execute(
-                text("INSERT INTO trigger_state (trigger_id, workspace_id) VALUES (:tid, :ws)"),
-                {"tid": trigger_id, "ws": workspace_id},
-            )
             polls.append((trigger_id, node))
 
     # Temporal Schedules last: every DB-level validation has already passed.
@@ -145,10 +172,12 @@ async def register_flow_triggers(
                 spec=ScheduleSpec(
                     intervals=[
                         ScheduleIntervalSpec(every=_poll_interval(node)),
-                    ]
+                    ],
+                    jitter=_schedule_jitter(node, kind="poll"),
                 ),
-                # A slow poll never stampedes: skip a fire while the prior one runs.
-                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+                # A slow poll never stampedes: skip a fire while the prior one
+                # runs (polling declares no `overlap` param — see the helper).
+                policy=_schedule_policy(node, kind="poll"),
             ),
         )
         await conn.execute(
@@ -164,15 +193,18 @@ async def register_flow_triggers(
             Schedule(
                 action=ScheduleActionStartWorkflow(
                     ScheduleFireWorkflow.run,
-                    ScheduleFireInput(flow_id=flow_id, workspace_id=workspace_id),
+                    ScheduleFireInput(
+                        flow_id=flow_id, workspace_id=workspace_id, trigger_id=trigger_id
+                    ),
                     id=f"fire-{trigger_id}",
                     task_queue=TQ_DEFAULT,
                 ),
                 spec=ScheduleSpec(
                     cron_expressions=[str(node.params["cron"]).strip()],
                     time_zone_name=str(node.params.get("timezone") or "UTC"),
+                    jitter=_schedule_jitter(node, kind="schedule"),
                 ),
-                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+                policy=_schedule_policy(node, kind="schedule"),
             ),
         )
         await conn.execute(
@@ -191,12 +223,11 @@ def _require_cron(node: NodeInstance) -> None:
         )
 
 
-def _poll_interval_minutes(node: NodeInstance) -> float:
-    """The validated `interval_minutes` param as a number (default 5).
-    Rejects NaN/inf too — NaN slips past any `<` floor comparison and both
-    blow up `timedelta` after the trigger rows are already written (a 500
-    mid-activation instead of a 422)."""
-    raw = node.params.get("interval_minutes", 5)
+def _number_param(node: NodeInstance, name: str, *, kind: str, default: float) -> float:
+    """A numeric param as a finite float. Rejects NaN/inf too — NaN slips past
+    any `<` floor comparison and both blow up `timedelta` after the trigger rows
+    are already written (a 500 mid-activation instead of a 422)."""
+    raw = node.params.get(name, default)
     try:
         value = float(raw)
     except (TypeError, ValueError):
@@ -205,13 +236,76 @@ def _poll_interval_minutes(node: NodeInstance) -> float:
         raise ApiError(
             422,
             "validation_error",
-            f"poll trigger {node.id!r} 'interval_minutes' must be a finite number",
+            f"{kind} trigger {node.id!r} {name!r} must be a finite number",
         )
     return value
 
 
+def _bounded_param(node: NodeInstance, name: str, *, kind: str, maximum: int, unit: str) -> float:
+    """A TR10a policy param: finite, and within 0..maximum."""
+    value = _number_param(node, name, kind=kind, default=0)
+    if not 0 <= value <= maximum:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"{kind} trigger {node.id!r} {name!r} must be between 0 and {maximum} {unit}",
+        )
+    return value
+
+
+def _poll_interval_minutes(node: NodeInstance) -> float:
+    return _number_param(node, "interval_minutes", kind="poll", default=5)
+
+
 def _poll_interval(node: NodeInstance) -> timedelta:
     return timedelta(minutes=_poll_interval_minutes(node))
+
+
+def _schedule_policy(node: NodeInstance, *, kind: str) -> SchedulePolicy:
+    """TR10a: the node's schedule policy params → Temporal's `SchedulePolicy`.
+
+    Shared by the cron and polling kinds — polling declares neither `overlap`
+    nor `catchup_minutes`, so it reads the same defaults the registration used
+    to hard-code (SKIP, no catch-up).
+
+    `allow` runs fires in parallel *within* the P9.7 concurrent-run quota, never
+    around it: an over-cap fire is still skipped by `create_triggered_run`.
+    """
+    raw = node.params.get("overlap") or "skip"
+    overlap = OVERLAP_POLICIES.get(raw) if isinstance(raw, str) else None
+    if overlap is None:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"{kind} trigger {node.id!r} 'overlap' must be one of "
+            f"{', '.join(sorted(OVERLAP_POLICIES))}",
+        )
+    catchup = _bounded_param(
+        node, "catchup_minutes", kind=kind, maximum=MAX_CATCHUP_MINUTES, unit="minutes"
+    )
+    return SchedulePolicy(
+        overlap=overlap,
+        catchup_window=timedelta(minutes=catchup) if catchup else NO_CATCHUP,
+    )
+
+
+def _schedule_jitter(node: NodeInstance, *, kind: str) -> timedelta | None:
+    """TR10a: `jitter_seconds` → `ScheduleSpec.jitter` (None = fire exactly on
+    time). Shared by the cron and polling kinds."""
+    seconds = _bounded_param(
+        node, "jitter_seconds", kind=kind, maximum=MAX_JITTER_SECONDS, unit="seconds"
+    )
+    return timedelta(seconds=seconds) if seconds else None
+
+
+def _require_schedule(node: NodeInstance) -> None:
+    """P3.3/TR10a activation validation for the cron kind: a cron expression
+    plus well-formed policy params. The policy is built and discarded — the
+    helpers raise — so a bad param surfaces in the DB pass, where the rollback
+    leaves no orphan Temporal Schedule behind."""
+    _require_cron(node)
+    _schedule_policy(node, kind="schedule")
+    _schedule_jitter(node, kind="schedule")
 
 
 async def _require_poll(
@@ -234,6 +328,7 @@ async def _require_poll(
             f"poll trigger {node.id!r} checks too often — the minimum is every "
             f"{settings.min_poll_interval_minutes} minute(s)",
         )
+    _schedule_jitter(node, kind="poll")  # TR10a, validated before the INSERT
     # Serialize concurrent activations of the same workspace for the rest of
     # this transaction, closing the count→INSERT race that could overshoot the
     # cap (an advisory xact lock needs no table grants and releases on commit).

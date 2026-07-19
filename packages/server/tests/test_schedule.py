@@ -40,8 +40,8 @@ from temporalio.testing import WorkflowEnvironment
 CSRF = {"X-Tamtree-Client": "studio"}
 
 
-def _definition(cron: str | None) -> dict[str, Any]:
-    params: dict[str, Any] = {}
+def _definition(cron: str | None, policy: dict[str, Any] | None = None) -> dict[str, Any]:
+    params: dict[str, Any] = dict(policy or {})
     if cron is not None:
         params["cron"] = cron
     return {
@@ -223,6 +223,112 @@ async def test_deleting_the_flow_removes_the_schedule(
         await temporal_env.client.get_schedule_handle(schedule_id).describe()
 
 
+async def _activate_with_policy(
+    api: httpx.AsyncClient, policy: dict[str, Any]
+) -> tuple[httpx.Response, str]:
+    """Create → publish → activate a cron flow carrying TR10a policy params;
+    returns the activate response (which may be a 422) and the flow id."""
+    created = await api.post(
+        "/api/flows",
+        json={"name": "policy flow", "definition": _definition("* * * * *", policy)},
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    flow_id = str(created.json()["id"])
+    assert (await api.post(f"/api/flows/{flow_id}/publish", headers=CSRF)).status_code == 200
+    return await api.post(f"/api/flows/{flow_id}/activate", headers=CSRF), flow_id
+
+
+@pytest.mark.parametrize(
+    ("overlap", "expected"),
+    [
+        ("skip", ScheduleOverlapPolicy.SKIP),
+        ("buffer_one", ScheduleOverlapPolicy.BUFFER_ONE),
+        ("allow", ScheduleOverlapPolicy.ALLOW_ALL),
+    ],
+)
+async def test_overlap_param_maps_onto_the_schedule(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    temporal_env: WorkflowEnvironment,
+    overlap: str,
+    expected: ScheduleOverlapPolicy,
+) -> None:
+    """P12.2 TR10a: each `overlap` option lands on the created Schedule.
+
+    Deviation from the plan's "time-skipping" tests of the *behaviour*
+    (buffer_one queues exactly one, allow runs two children concurrently):
+    the time-skipping test server does not implement the Schedule service at
+    all (see the module docstring), and on the real dev server those semantics
+    are Temporal's own, exercised by Temporal's suite. What is ours — and what
+    could actually break — is the param → policy mapping, asserted here from
+    the server's own view of the Schedule.
+    """
+    response, flow_id = await _activate_with_policy(api, {"overlap": overlap})
+    assert response.status_code == 200, response.text
+    schedule_id = await _schedule_id(admin_engine, flow_id)
+    assert schedule_id is not None
+
+    description = await temporal_env.client.get_schedule_handle(schedule_id).describe()
+    assert description.schedule.policy.overlap == expected
+
+
+async def test_catchup_and_jitter_land_on_the_schedule(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    temporal_env: WorkflowEnvironment,
+) -> None:
+    response, flow_id = await _activate_with_policy(
+        api, {"catchup_minutes": 30, "jitter_seconds": 45}
+    )
+    assert response.status_code == 200, response.text
+    schedule_id = await _schedule_id(admin_engine, flow_id)
+    assert schedule_id is not None
+
+    description = await temporal_env.client.get_schedule_handle(schedule_id).describe()
+    assert description.schedule.policy.catchup_window == timedelta(minutes=30)
+    assert description.schedule.spec.jitter == timedelta(seconds=45)
+
+
+async def test_default_policy_is_skip_no_catchup_no_jitter(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    temporal_env: WorkflowEnvironment,
+) -> None:
+    """The defaults are what the registration hard-coded before TR10a — and
+    `catchup_minutes=0` means *no* catch-up: the SDK's own default window is
+    365 days, so leaving it unset would replay a year of missed fires."""
+    flow = await _activated_flow(api)
+    schedule_id = await _schedule_id(admin_engine, flow["id"])
+    assert schedule_id is not None
+
+    description = await temporal_env.client.get_schedule_handle(schedule_id).describe()
+    assert description.schedule.policy.overlap == ScheduleOverlapPolicy.SKIP
+    assert description.schedule.policy.catchup_window == timedelta(minutes=1)
+    assert description.schedule.spec.jitter in (None, timedelta(0))
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [
+        {"overlap": "run_them_all"},  # not an option
+        {"catchup_minutes": -1},  # below zero
+        {"catchup_minutes": 1441},  # above the 1-day cap
+        {"jitter_seconds": 301},  # above the 5-minute cap
+        {"jitter_seconds": "nan"},  # NaN slips past every bound comparison
+    ],
+)
+async def test_bad_policy_params_block_activation(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, policy: dict[str, Any]
+) -> None:
+    """A bad policy param is a 422 from the DB pass — and because that rolls
+    the transaction back before the Temporal pass, no Schedule is left behind."""
+    response, flow_id = await _activate_with_policy(api, policy)
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "validation_error"
+    assert await _schedule_id(admin_engine, flow_id) is None
+
+
 async def test_missing_cron_blocks_activation(api: httpx.AsyncClient) -> None:
     created = await api.post(
         "/api/flows",
@@ -234,3 +340,43 @@ async def test_missing_cron_blocks_activation(api: httpx.AsyncClient) -> None:
     response = await api.post(f"/api/flows/{flow_id}/activate", headers=CSRF)
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "validation_error"
+
+
+async def test_a_fire_records_trigger_health(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    temporal_env: WorkflowEnvironment,
+) -> None:
+    """P12.2 TR10e end to end: activation seeds the health row, and a fire
+    records itself on it through `create_scheduled_run` → the store."""
+    flow = await _activated_flow(api)
+    schedule_id = await _schedule_id(admin_engine, flow["id"])
+    assert schedule_id is not None
+
+    async def _state() -> dict[str, Any] | None:
+        async with admin_engine.connect() as conn:
+            row = (
+                (
+                    await conn.execute(
+                        text(
+                            "SELECT ts.last_status, ts.fired_count FROM trigger_state ts"
+                            " JOIN triggers t ON t.id = ts.trigger_id WHERE t.flow_id = :id"
+                        ),
+                        {"id": flow["id"]},
+                    )
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row is not None else None
+
+    seeded = await _state()
+    assert seeded is not None and seeded["last_status"] is None
+
+    await temporal_env.client.get_schedule_handle(schedule_id).trigger()
+    await _wait_for_scheduled_run(api, flow["id"])
+
+    fired = await _state()
+    assert fired is not None
+    assert fired["last_status"] == "ok"
+    assert fired["fired_count"] == 1

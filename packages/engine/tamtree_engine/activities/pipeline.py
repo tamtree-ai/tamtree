@@ -42,7 +42,7 @@ from tamtree_sdk.http_client import (
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.pricing import step_cost_usd
 from temporalio import activity
-from temporalio.exceptions import ApplicationError
+from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 
 from tamtree_engine.activities.guardrails import StepGuard, build_step_guard
 from tamtree_engine.assets import DbAssetStore
@@ -667,7 +667,23 @@ class PipelineActivities:
                     cost_usd=float(usage.cost_usd),
                 )
             )
-            raise
+            # A node raising is a handled domain event, not a worker fault: the
+            # on_error matrix, the bounded retries, the failed StepRecord above,
+            # and the error-flow dispatch all treat it as expected, and the user
+            # sees it as a failed run carrying this error. So surface it BENIGN —
+            # Temporal logs the activity failure at DEBUG instead of WARNING, so
+            # one user's flaky node can't flood the worker log with a traceback on
+            # every attempt. `type` mirrors Temporal's own default wrapping, so the
+            # workflow's EXPR_ERROR mapping and the persisted error code are
+            # unchanged; an already-typed ApplicationError (a structural fault
+            # raised with its own category) keeps it and stays loud.
+            if isinstance(error, ApplicationError):
+                raise
+            raise ApplicationError(
+                str(error),
+                type=type(error).__name__,
+                category=ApplicationErrorCategory.BENIGN,
+            ) from error
         finally:
             await exec_ctx.aclose()
         activity.heartbeat()
@@ -725,8 +741,9 @@ class PipelineActivities:
     async def create_scheduled_run(self, inp: ScheduleFireInput) -> TriggeredRun | None:
         """One Schedule fire → one queued run (P3.3, §6.2). None when the
         flow is inactive/unpublished (the fire is skipped, not failed). The
-        fire's workflow id keys idempotency, so activity retries never
-        create a second run."""
+        fire's workflow id keys idempotency, so activity retries never create a
+        second run. The store records the fire on the trigger's health row in
+        the same transaction (P12.2 TR10e)."""
         if self._ctx.runs is None:
             raise ApplicationError("worker booted without a run store", non_retryable=True)
         return await self._ctx.runs.create_triggered_run(
@@ -734,6 +751,7 @@ class PipelineActivities:
             inp.flow_id,
             "schedule",
             idempotency_key=f"sched:{activity.info().workflow_id}",
+            trigger_id=inp.trigger_id,
         )
 
     @activity.defn
@@ -762,7 +780,7 @@ class PipelineActivities:
         config = trigger.config
         url = config.get("url")
         if not isinstance(url, str) or not url.strip():
-            await runs.record_poll_state(
+            await runs.record_trigger_state(
                 inp.workspace_id,
                 inp.trigger_id,
                 status="error",
@@ -778,19 +796,32 @@ class PipelineActivities:
                 dedupe_key=str(config.get("dedupe_key") or "id"),
                 seen_keys=trigger.seen_keys,
                 baselined=bool(trigger.cursor.get("baselined")),
+                filter_expr=str(config.get("filter") or ""),
             )
         except FeedTooLargeError as error:
             # Deterministic for this response — retrying cannot shrink the feed,
             # so skip the bounded retries and record the (sanitized) error now.
-            raise ApplicationError(str(error), type="PollFetchError", non_retryable=True) from error
+            # BENIGN: a user's oversized feed is expected fail-soft, not a worker
+            # fault — Temporal logs it at DEBUG so it never spams the worker log.
+            raise ApplicationError(
+                str(error),
+                type="PollFetchError",
+                non_retryable=True,
+                category=ApplicationErrorCategory.BENIGN,
+            ) from error
         if not diff.new_items:
-            # Baseline (no backfill) or unchanged feed: advance dedupe state, no run.
-            await runs.record_poll_state(
+            # Baseline (no backfill), unchanged feed, or everything filtered
+            # out: advance dedupe state, no run. `filtered` is its own status so
+            # "my trigger never fires" is answerable without guessing — the
+            # filter said no, the endpoint is fine.
+            await runs.record_trigger_state(
                 inp.workspace_id,
                 inp.trigger_id,
-                status="ok",
+                status="filtered" if diff.filtered_count else "ok",
                 cursor=diff.next_cursor,
                 seen_keys=diff.next_seen,
+                error=diff.filter_error,
+                filtered_delta=diff.filtered_count,
             )
             return []
 
@@ -819,6 +850,12 @@ class PipelineActivities:
             cursor=diff.next_cursor,
             seen_keys=diff.next_seen,
             sample={"item": diff.new_items[0]},
+            # TR10b: a fire that creates runs can still have filtered items —
+            # and when the filter is *broken* it fails open, so this path (not
+            # the no-new-items one) is where its error must land or a malformed
+            # filter would never surface on the health row.
+            error=diff.filter_error,
+            filtered_delta=diff.filtered_count,
         )
         if created is None:
             # Admission skipped (inactive flow / budget / quota): the cursor did
@@ -842,23 +879,34 @@ class PipelineActivities:
             block_private=self._ctx.settings.egress_block_private,
             max_response_bytes=self._ctx.settings.max_poll_response_bytes,
         )
+        # BENIGN category: a user's endpoint being unreachable / oversized / 4xx
+        # is an expected fail-soft outcome (I8) recorded on the trigger's health
+        # row — not a worker fault. Temporal then logs the activity failure at
+        # DEBUG instead of WARNING, so one broken user URL can't flood the worker
+        # log with a traceback on every poll (retry behaviour is unchanged).
         try:
             response = await client.get(url, headers=headers)
             response.raise_for_status()
             return response.json()
         except ResponseTooLargeError as error:
             raise ApplicationError(
-                "the endpoint returned too much data", type="PollFetchError"
+                "the endpoint returned too much data",
+                type="PollFetchError",
+                category=ApplicationErrorCategory.BENIGN,
             ) from error
         except httpx.HTTPStatusError as error:
             raise ApplicationError(
-                f"the endpoint returned HTTP {error.response.status_code}", type="PollFetchError"
+                f"the endpoint returned HTTP {error.response.status_code}",
+                type="PollFetchError",
+                category=ApplicationErrorCategory.BENIGN,
             ) from error
         except (httpx.HTTPError, ValueError) as error:
             # ValueError covers EgressPolicyError + JSON decode; the message stays
             # generic so no URL or secret leaks into trigger_state (LL6).
             raise ApplicationError(
-                "the endpoint could not be reached", type="PollFetchError"
+                "the endpoint could not be reached",
+                type="PollFetchError",
+                category=ApplicationErrorCategory.BENIGN,
             ) from error
         finally:
             await client.aclose()
@@ -887,7 +935,7 @@ class PipelineActivities:
         `trigger_state` after the fetch retries are exhausted."""
         if self._ctx.runs is None:
             return
-        await self._ctx.runs.record_poll_state(
+        await self._ctx.runs.record_trigger_state(
             inp.fire.workspace_id, inp.fire.trigger_id, status="error", error=inp.message
         )
 

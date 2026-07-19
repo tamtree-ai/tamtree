@@ -108,3 +108,95 @@ def test_empty_items_path_single_object_is_one_item() -> None:
 def test_non_object_elements_are_wrapped() -> None:
     diff = diff_poll_items(["x", "y"], items_path="", dedupe_key="id", seen_keys=[], baselined=True)
     assert diff.new_items == [{"value": "x"}, {"value": "y"}]
+
+
+# -- P12.2 TR10b: the ingress filter, and the ordering it depends on ------------
+
+
+def test_filter_drops_non_matching_new_items() -> None:
+    diff = diff_poll_items(
+        [{"id": "1", "status": "open"}, {"id": "2", "status": "closed"}],
+        items_path="",
+        dedupe_key="id",
+        seen_keys=[],
+        baselined=True,
+        filter_expr="{{ $json['status'] == 'open' }}",
+    )
+    assert diff.new_items == [{"id": "1", "status": "open"}]
+    assert diff.filtered_count == 1
+    assert diff.filter_error is None
+
+
+def test_filtered_items_are_still_recorded_as_seen() -> None:
+    """The subtle one. A filtered item has been *judged*, so its key must be
+    remembered — otherwise it returns as new on the very next poll, is
+    re-evaluated, dropped again, and repeats for as long as it stays in the
+    feed. Seen means judged, not fired."""
+    feed = [{"id": "1", "status": "open"}, {"id": "2", "status": "closed"}]
+    first = diff_poll_items(
+        feed,
+        items_path="",
+        dedupe_key="id",
+        seen_keys=[],
+        baselined=True,
+        filter_expr="{{ $json['status'] == 'open' }}",
+    )
+    assert sorted(first.next_seen) == ["1", "2"]  # the dropped item too
+
+    # The same feed on the next poll: nothing is new, so nothing is re-judged.
+    second = diff_poll_items(
+        feed,
+        items_path="",
+        dedupe_key="id",
+        seen_keys=first.next_seen,
+        baselined=True,
+        filter_expr="{{ $json['status'] == 'open' }}",
+    )
+    assert second.new_items == []
+    assert second.filtered_count == 0  # not re-evaluated, so not re-counted
+
+
+def test_all_new_items_filtered_out_fires_nothing_but_advances() -> None:
+    diff = diff_poll_items(
+        [{"id": "1", "status": "closed"}, {"id": "2", "status": "closed"}],
+        items_path="",
+        dedupe_key="id",
+        seen_keys=[],
+        baselined=True,
+        filter_expr="{{ $json['status'] == 'open' }}",
+    )
+    assert diff.new_items == []
+    assert diff.filtered_count == 2
+    assert sorted(diff.next_seen) == ["1", "2"]
+
+
+def test_a_broken_filter_fires_everything_and_records_the_error() -> None:
+    """Fail open (I8): a typo must not silently discard a feed. The error rides
+    the health row so the mistake is findable."""
+    diff = diff_poll_items(
+        [{"id": "1", "status": "open"}],
+        items_path="",
+        dedupe_key="id",
+        seen_keys=[],
+        baselined=True,
+        filter_expr="{{ $json.status == 'open' }}",  # dot access: not §6.7
+    )
+    assert diff.new_items == [{"id": "1", "status": "open"}]
+    assert diff.filtered_count == 0
+    assert diff.filter_error
+
+
+def test_baseline_ignores_the_filter() -> None:
+    """The first poll fires nothing regardless, so there is nothing to filter —
+    and every current item is baselined as seen, filter or no filter."""
+    diff = diff_poll_items(
+        [{"id": "1", "status": "closed"}],
+        items_path="",
+        dedupe_key="id",
+        seen_keys=[],
+        baselined=False,
+        filter_expr="{{ $json['status'] == 'open' }}",
+    )
+    assert diff.new_items == []
+    assert diff.filtered_count == 0
+    assert diff.next_seen == ["1"]

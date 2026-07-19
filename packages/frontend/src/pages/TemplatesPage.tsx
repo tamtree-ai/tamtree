@@ -11,8 +11,8 @@ import { useRef, useState } from 'react';
 import { Link } from 'react-router';
 
 import { Button } from '../components/ui/button';
-import { DialogShell, FIELD_CLASS } from '../components/ui/dialog-shell';
-import { Input } from '../components/ui/input';
+import { fieldClass, Input } from '../components/ui/input';
+import { Modal } from '../components/ui/modal';
 import { ApiError } from '../lib/api';
 import { listCredentials } from '../lib/credentials';
 import { listModelProfiles } from '../lib/models';
@@ -108,12 +108,18 @@ function ImportWizard({ source, onClose }: { source: TemplateSource; onClose: ()
       .map(([count, label]) => `${count} ${label}${(count as number) === 1 ? '' : 's'}`)
       .join(', ');
     return (
-      <DialogShell
-        title="Template installed"
-        subtitle="Everything arrived as drafts — nothing runs until you publish it."
+      <Modal
+        isOpen
         onClose={onClose}
+        title="Template installed"
+        description="Everything arrived as drafts — nothing runs until you publish it."
+        footer={
+          <Button size="sm" onClick={onClose}>
+            Done
+          </Button>
+        }
       >
-        <div className="space-y-4 px-5 py-4">
+        <div className="space-y-4">
           <p className="text-[13px] text-ink-2">Installed {counts}.</p>
           <ul className="space-y-1.5">
             {flows.map(([slug, id]) => (
@@ -128,22 +134,37 @@ function ImportWizard({ source, onClose }: { source: TemplateSource; onClose: ()
             ))}
           </ul>
         </div>
-        <div className="flex justify-end border-t border-hairline px-5 py-3.5">
-          <Button size="sm" onClick={onClose}>
-            Done
-          </Button>
-        </div>
-      </DialogShell>
+      </Modal>
     );
   }
 
   return (
-    <DialogShell
-      title="Import template"
-      subtitle="Review what's inside, connect it to your own credentials and models, then install."
+    <Modal
+      isOpen
       onClose={onClose}
+      title="Import template"
+      description="Review what's inside, connect it to your own credentials and models, then install."
+      footer={
+        <>
+          {install.isError && (
+            <p className="mr-auto self-center text-[12.5px] text-critical-ink">
+              {errorMessage(install.error, 'Could not install the template.')}
+            </p>
+          )}
+          <Button variant="ghost" size="sm" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            disabled={!report || !allBound || install.isPending}
+            onClick={() => install.mutate()}
+          >
+            {install.isPending ? 'Installing…' : 'Install as drafts'}
+          </Button>
+        </>
+      }
     >
-      <div className="max-h-[60vh] space-y-4 overflow-y-auto px-5 py-4">
+      <div className="max-h-[60vh] space-y-4 overflow-y-auto">
         {inspection.isLoading && <p className="text-sm text-ink-3">Checking the package…</p>}
         {inspection.isError && (
           <p className="text-sm text-critical-ink">
@@ -191,7 +212,7 @@ function ImportWizard({ source, onClose }: { source: TemplateSource; onClose: ()
                       </label>
                       <select
                         id={`cred-${slot.slot}`}
-                        className={`${FIELD_CLASS} mt-1`}
+                        className={`${fieldClass} mt-1`}
                         value={credentialMap[slot.slot] ?? ''}
                         onChange={(event) =>
                           setCredentialMap((current) => ({
@@ -228,7 +249,7 @@ function ImportWizard({ source, onClose }: { source: TemplateSource; onClose: ()
                     </label>
                     <select
                       id={`model-${slot.slot}`}
-                      className={`${FIELD_CLASS} mt-1`}
+                      className={`${fieldClass} mt-1`}
                       value={modelMap[slot.slot] ?? ''}
                       onChange={(event) =>
                         setModelMap((current) => ({
@@ -251,24 +272,7 @@ function ImportWizard({ source, onClose }: { source: TemplateSource; onClose: ()
           </>
         )}
       </div>
-      <div className="flex items-center justify-end gap-2 border-t border-hairline px-5 py-3.5">
-        {install.isError && (
-          <p className="mr-auto text-[12.5px] text-critical-ink">
-            {errorMessage(install.error, 'Could not install the template.')}
-          </p>
-        )}
-        <Button variant="ghost" size="sm" onClick={onClose}>
-          Cancel
-        </Button>
-        <Button
-          size="sm"
-          disabled={!report || !allBound || install.isPending}
-          onClick={() => install.mutate()}
-        >
-          {install.isPending ? 'Installing…' : 'Install as drafts'}
-        </Button>
-      </div>
-    </DialogShell>
+    </Modal>
   );
 }
 
@@ -293,12 +297,13 @@ function ImportSourceDialog({
   };
 
   return (
-    <DialogShell
-      title="Import a template"
-      subtitle="From a package file someone shared, or a link to one."
+    <Modal
+      isOpen
       onClose={onClose}
+      title="Import a template"
+      description="From a package file someone shared, or a link to one."
     >
-      <div className="space-y-4 px-5 py-4">
+      <div className="space-y-4">
         <div>
           <Button
             type="button"
@@ -347,7 +352,7 @@ function ImportSourceDialog({
           </Button>
         </form>
       </div>
-    </DialogShell>
+    </Modal>
   );
 }
 

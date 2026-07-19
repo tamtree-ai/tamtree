@@ -52,7 +52,8 @@ import {
 } from '../lib/session';
 import { useTheme } from '../lib/theme';
 import { Button } from '../components/ui/button';
-import { DialogShell, FIELD_CLASS } from '../components/ui/dialog-shell';
+import { fieldClass } from '../components/ui/input';
+import { Modal } from '../components/ui/modal';
 import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover';
 
 const ROLE_LABEL: Record<string, string> = {
@@ -217,19 +218,21 @@ function CreateWorkspaceDialog({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <DialogShell
-      title="Create workspace"
-      subtitle="A fresh, separate space that you'll own."
+    <Modal
+      isOpen
       onClose={onClose}
+      title="Create workspace"
+      description="A fresh, separate space that you'll own."
+      maxWidth={480}
     >
-      <form className="space-y-4 px-5 py-4" onSubmit={submit}>
+      <form className="space-y-4" onSubmit={submit}>
         <div className="flex flex-col gap-1.5">
           <label htmlFor="new-workspace-name" className="text-[13px] font-medium text-ink">
             Name
           </label>
           <input
             id="new-workspace-name"
-            className={FIELD_CLASS}
+            className={fieldClass}
             value={name}
             autoFocus
             placeholder="e.g. Acme Marketing"
@@ -246,7 +249,7 @@ function CreateWorkspaceDialog({ onClose }: { onClose: () => void }) {
           </Button>
         </div>
       </form>
-    </DialogShell>
+    </Modal>
   );
 }
 

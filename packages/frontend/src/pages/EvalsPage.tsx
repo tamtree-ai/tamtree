@@ -11,7 +11,8 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 
 import { Button } from '../components/ui/button';
-import { DialogShell, FIELD_CLASS } from '../components/ui/dialog-shell';
+import { fieldClass } from '../components/ui/input';
+import { Modal } from '../components/ui/modal';
 import {
   createEvalCase,
   createEvalSuite,
@@ -66,19 +67,31 @@ function NewSuiteDialog({ onClose, onCreated }: { onClose: () => void; onCreated
     onSuccess: (suite) => onCreated(suite),
   });
   return (
-    <DialogShell
-      title="New suite"
-      subtitle="A named bundle of checks you can run together and attach as a publish gate."
+    <Modal
+      isOpen
       onClose={onClose}
+      title="New suite"
+      description="A named bundle of checks you can run together and attach as a publish gate."
+      maxWidth={480}
+      footer={
+        <>
+          <Button variant="ghost" size="sm" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button size="sm" disabled={!name.trim() || create.isPending} onClick={() => create.mutate()}>
+            {create.isPending ? 'Creating…' : 'Create suite'}
+          </Button>
+        </>
+      }
     >
-      <div className="space-y-3 px-5 py-4">
+      <div className="space-y-3">
         <div>
           <label className="mb-1.5 block text-[12.5px] font-semibold text-ink-2" htmlFor="suite-name">
             Name
           </label>
           <input
             id="suite-name"
-            className={FIELD_CLASS}
+            className={fieldClass}
             placeholder="Refund answers"
             value={name}
             onChange={(event) => setName(event.target.value)}
@@ -90,7 +103,7 @@ function NewSuiteDialog({ onClose, onCreated }: { onClose: () => void; onCreated
           </label>
           <input
             id="suite-desc"
-            className={FIELD_CLASS}
+            className={fieldClass}
             value={description}
             onChange={(event) => setDescription(event.target.value)}
           />
@@ -101,15 +114,7 @@ function NewSuiteDialog({ onClose, onCreated }: { onClose: () => void; onCreated
           </p>
         )}
       </div>
-      <div className="flex items-center justify-end gap-2 border-t border-hairline px-5 py-3.5">
-        <Button variant="ghost" size="sm" onClick={onClose}>
-          Cancel
-        </Button>
-        <Button size="sm" disabled={!name.trim() || create.isPending} onClick={() => create.mutate()}>
-          {create.isPending ? 'Creating…' : 'Create suite'}
-        </Button>
-      </div>
-    </DialogShell>
+    </Modal>
   );
 }
 
@@ -144,19 +149,37 @@ function NewCaseDialog({ suite, onClose }: { suite: EvalSuite; onClose: () => vo
     setRules(rules.map((rule, i) => (i === index ? { ...rule, ...patch } : rule)));
 
   return (
-    <DialogShell
-      title="New check"
-      subtitle="A test conversation your agent must pass before publishing."
+    <Modal
+      isOpen
       onClose={onClose}
+      title="New check"
+      description="A test conversation your agent must pass before publishing."
+      footer={
+        <>
+          <p className="mr-auto self-center text-[12px] text-ink-3">
+            Tests run in pretend mode — no real emails, refunds or messages.
+          </p>
+          <Button variant="ghost" size="sm" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            disabled={create.isPending || !rules.some((rule) => rule.text.trim())}
+            onClick={() => create.mutate()}
+          >
+            {create.isPending ? 'Creating…' : 'Create check'}
+          </Button>
+        </>
+      }
     >
-      <div className="space-y-3 px-5 py-4">
+      <div className="space-y-3">
         <div>
           <label className="mb-1.5 block text-[12.5px] font-semibold text-ink-2" htmlFor="case-name">
             Name
           </label>
           <input
             id="case-name"
-            className={FIELD_CLASS}
+            className={fieldClass}
             placeholder="EU order — who pays duties?"
             value={name}
             onChange={(event) => setName(event.target.value)}
@@ -169,7 +192,7 @@ function NewCaseDialog({ suite, onClose }: { suite: EvalSuite; onClose: () => vo
           <textarea
             id="case-message"
             rows={3}
-            className={FIELD_CLASS}
+            className={fieldClass}
             value={message}
             onChange={(event) => setMessage(event.target.value)}
           />
@@ -186,7 +209,7 @@ function NewCaseDialog({ suite, onClose }: { suite: EvalSuite; onClose: () => vo
               <div key={index} className="flex items-center gap-2">
                 <select
                   aria-label={`Rule ${index + 1} kind`}
-                  className={cn(FIELD_CLASS, 'w-36 shrink-0')}
+                  className={cn(fieldClass, 'w-36 shrink-0')}
                   value={rule.type}
                   onChange={(event) => setRule(index, { type: event.target.value as RuleDraft['type'] })}
                 >
@@ -196,7 +219,7 @@ function NewCaseDialog({ suite, onClose }: { suite: EvalSuite; onClose: () => vo
                 </select>
                 <input
                   aria-label={`Rule ${index + 1} text`}
-                  className={FIELD_CLASS}
+                  className={fieldClass}
                   value={rule.text}
                   onChange={(event) => setRule(index, { text: event.target.value })}
                 />
@@ -229,23 +252,7 @@ function NewCaseDialog({ suite, onClose }: { suite: EvalSuite; onClose: () => vo
           </p>
         )}
       </div>
-      <div className="flex items-center gap-2 border-t border-hairline px-5 py-3.5">
-        <p className="text-[12px] text-ink-3">
-          Tests run in pretend mode — no real emails, refunds or messages.
-        </p>
-        <span className="ml-auto" />
-        <Button variant="ghost" size="sm" onClick={onClose}>
-          Cancel
-        </Button>
-        <Button
-          size="sm"
-          disabled={create.isPending || !rules.some((rule) => rule.text.trim())}
-          onClick={() => create.mutate()}
-        >
-          {create.isPending ? 'Creating…' : 'Create check'}
-        </Button>
-      </div>
-    </DialogShell>
+    </Modal>
   );
 }
 
@@ -362,7 +369,7 @@ function RunsCard({ suite }: { suite: EvalSuite }) {
         <div className="flex items-center gap-2">
           <select
             aria-label="Workflow to test"
-            className={cn(FIELD_CLASS, 'w-52')}
+            className={cn(fieldClass, 'w-52')}
             value={flowId}
             onChange={(event) => setFlowId(event.target.value)}
           >
@@ -536,7 +543,7 @@ function GatesCard({ suite }: { suite: EvalSuite }) {
         <div className="flex items-center gap-2 border-t border-hairline pt-3">
           <select
             aria-label="Workflow to gate"
-            className={cn(FIELD_CLASS, 'min-w-0 grow')}
+            className={cn(fieldClass, 'min-w-0 grow')}
             value={flowId}
             onChange={(event) => setFlowId(event.target.value)}
           >
@@ -552,7 +559,7 @@ function GatesCard({ suite }: { suite: EvalSuite }) {
             type="number"
             min={0}
             max={100}
-            className={cn(FIELD_CLASS, 'w-20 shrink-0')}
+            className={cn(fieldClass, 'w-20 shrink-0')}
             value={threshold}
             onChange={(event) => setThreshold(event.target.value)}
           />
@@ -590,7 +597,7 @@ function SuiteSettings({ suite }: { suite: EvalSuite }) {
       </label>
       <select
         id="suite-judge"
-        className={cn(FIELD_CLASS, 'w-56')}
+        className={cn(fieldClass, 'w-56')}
         value={suite.judge_profile_name ?? ''}
         onChange={(event) => patch.mutate(event.target.value || null)}
       >

@@ -104,7 +104,7 @@ from tamtree_sdk.resources import (
     TemplateSpec,
     ToolRequirement,
 )
-from tamtree_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
+from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolRuntime, ToolSpec
 from tamtree_sdk.vectorstore import (
     RRF_K,
     AdapterCapabilities,
@@ -132,6 +132,7 @@ __all__ = [
     "AuditSink",
     "AuthProvider",
     "AwaitingHumanEvent",
+    "BinaryPutter",
     "BinaryRef",
     "Chunk",
     "Connection",

@@ -8,7 +8,9 @@ refuses `side_effecting=True` without a key (contract-tested).
 
 from typing import Any, Literal, Protocol, runtime_checkable
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+from tamtree_sdk.items import BinaryRef
 
 
 class ToolLimits(BaseModel):
@@ -39,6 +41,22 @@ class ToolResult(BaseModel):
     error: str | None
     duration_ms: int
     deduplicated: bool = False
+    # P14 T6 (§17.6/§6.2, CONTRACTS_VERSION 1.2.0): refs only, never inline
+    # bytes — a tool that produced binary output (e.g. a generation call)
+    # writes it via the `binary_store` handle passed to `execute()` and
+    # returns the resulting refs here, keyed by the caller's own name.
+    binary: dict[str, BinaryRef] = Field(default_factory=dict)
+
+
+@runtime_checkable
+class BinaryPutter(Protocol):
+    """Minimal workspace-bound binary-write handle for tool runtimes (P14
+    T6) — deliberately narrower than `ExecutionContext`: a `ToolRuntime`
+    gets write access to this run's binary storage, nothing else."""
+
+    async def put_binary(
+        self, data: bytes, mime_type: str, file_name: str | None = None
+    ) -> BinaryRef: ...
 
 
 @runtime_checkable
@@ -51,4 +69,5 @@ class ToolRuntime(Protocol):
         workspace_id: str,
         idempotency_key: str | None,
         limits: ToolLimits,
+        binary_store: BinaryPutter | None = None,
     ) -> ToolResult: ...

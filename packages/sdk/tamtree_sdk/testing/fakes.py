@@ -107,6 +107,32 @@ class FakeAssetStore:
         return results[offset : offset + limit]
 
 
+class FakeBinaryPutter:
+    """In-memory `BinaryPutter` (§17.6 P14 T6) for exercising `ToolRuntime`s
+    in tests — mints refs the same way `FakeExecutionContext.put_binary`
+    does, against a shared `binaries` dict so a tool's binary output is
+    later reachable via a `FakeExecutionContext.get_binary` on the same
+    dict (mirrors `FakeAssetStore`'s shared-dict pattern)."""
+
+    def __init__(self, *, workspace_id: str, binaries: dict[str, bytes]) -> None:
+        self._workspace_id = workspace_id
+        self._binaries = binaries
+
+    async def put_binary(
+        self, data: bytes, mime_type: str, file_name: str | None = None
+    ) -> BinaryRef:
+        binary_id = f"bin_{len(self._binaries)}"
+        ref = BinaryRef(
+            id=binary_id,
+            file_name=file_name,
+            mime_type=mime_type,
+            size_bytes=len(data),
+            storage_key=f"ws/{self._workspace_id}/binary/{binary_id}",
+        )
+        self._binaries[ref.storage_key] = data
+        return ref
+
+
 class FakeExecutionContext:
     """In-memory `ExecutionContext` (§17.3) for exercising nodes in tests."""
 
@@ -139,6 +165,7 @@ class FakeExecutionContext:
         self.assets = FakeAssetStore(
             workspace_id=workspace_id, run_id=run_id, binaries=self._binaries
         )
+        self._binary_putter = FakeBinaryPutter(workspace_id=workspace_id, binaries=self._binaries)
         self._http: httpx.AsyncClient | None = None
         self._egress_block_private = egress_block_private
         self._egress_allowlist = list(egress_allowlist or [])
@@ -170,16 +197,7 @@ class FakeExecutionContext:
     async def put_binary(
         self, data: bytes, mime_type: str, file_name: str | None = None
     ) -> BinaryRef:
-        binary_id = f"bin_{len(self._binaries)}"
-        ref = BinaryRef(
-            id=binary_id,
-            file_name=file_name,
-            mime_type=mime_type,
-            size_bytes=len(data),
-            storage_key=f"ws/{self.workspace_id}/binary/{binary_id}",
-        )
-        self._binaries[ref.storage_key] = data
-        return ref
+        return await self._binary_putter.put_binary(data, mime_type, file_name)
 
     async def get_binary(self, ref: BinaryRef) -> bytes:
         return self._binaries[ref.storage_key]

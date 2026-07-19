@@ -34,9 +34,9 @@ from tamtree_sdk.hooks import (
     WorkspaceContext,
     WorkspaceResolver,
 )
-from tamtree_sdk.items import Item
+from tamtree_sdk.items import BinaryRef, Item
 from tamtree_sdk.manifest import NodeManifest
-from tamtree_sdk.testing.fakes import FakeExecutionContext, FakeIngestContext
+from tamtree_sdk.testing.fakes import FakeBinaryPutter, FakeExecutionContext, FakeIngestContext
 from tamtree_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
 from tamtree_sdk.vectorstore import Chunk, ScoredChunk, VectorStoreAdapter
 
@@ -262,6 +262,33 @@ class ToolRuntimeContract:
         assert first.deduplicated is False
         assert replay.deduplicated is True
         assert replay.output == first.output
+
+    async def test_execute_accepts_binary_store(self) -> None:
+        """P14 T6 (§17.6, CONTRACTS_VERSION 1.2.0): every conforming runtime
+        must accept the `binary_store` handle — additive, so tools that
+        never emit binary keep working unchanged."""
+        runtime = self.make_runtime()
+        putter = FakeBinaryPutter(workspace_id="ws_a", binaries={})
+        result = await runtime.execute(
+            self.make_tool(),
+            {"message": "hi"},
+            workspace_id="ws_a",
+            idempotency_key=None,
+            limits=ToolLimits(),
+            binary_store=putter,
+        )
+        assert isinstance(result, ToolResult)
+        assert isinstance(result.binary, dict)
+
+    async def test_tool_result_binary_round_trips_json(self) -> None:
+        """The idempotency cache stores `ToolResult.model_dump(mode="json")`
+        (§17.8) — a `binary` ref must survive that round trip unchanged."""
+        ref = BinaryRef(
+            id="b1", mime_type="image/png", size_bytes=10, storage_key="ws/ws_a/binary/b1"
+        )
+        result = ToolResult(ok=True, output={}, error=None, duration_ms=1, binary={"image": ref})
+        restored = ToolResult.model_validate(result.model_dump(mode="json"))
+        assert restored == result
 
 
 class VectorStoreAdapterContract:

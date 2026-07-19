@@ -45,7 +45,7 @@ export function RegisterPage() {
 
   return (
     <AuthLayout>
-      <h1 className="text-[22px] font-bold tracking-[-.01em] text-ink">
+      <h1 className="text-[28px] font-bold tracking-[-.01em] text-ink">
         {inviteToken ? 'Accept your invite' : 'Create your workspace'}
       </h1>
       <p className="mt-[5px] mb-6 text-[12.5px] text-ink-3">

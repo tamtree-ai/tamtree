@@ -37,7 +37,7 @@ exports[`ParamPanel field rendering > renders the boolean field 1`] = `
       >
         <div>
           <label
-            class="text-[13px] font-semibold text-ink"
+            class="text-[13px] font-medium text-ink-2"
           >
             Enabled
           </label>
@@ -48,14 +48,14 @@ exports[`ParamPanel field rendering > renders the boolean field 1`] = `
           <button
             aria-checked="true"
             aria-label="Enabled"
-            class="peer inline-flex h-[22px] w-[38px] shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-brand data-[state=unchecked]:bg-hairline-2"
+            class="peer inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-brand data-[state=unchecked]:bg-hairline-2"
             data-state="checked"
             role="switch"
             type="button"
             value="on"
           >
             <span
-              class="pointer-events-none block size-[16px] rounded-full bg-white shadow transition-transform data-[state=checked]:translate-x-[18px] data-[state=unchecked]:translate-x-[3px]"
+              class="pointer-events-none block size-[18px] translate-x-[3px] rounded-full bg-white shadow-card transition-transform data-[state=checked]:translate-x-[23px]"
               data-state="checked"
             />
           </button>
@@ -102,7 +102,7 @@ exports[`ParamPanel field rendering > renders the code field 1`] = `
         class="flex flex-col gap-1.5"
       >
         <label
-          class="text-[13px] font-semibold text-ink"
+          class="text-[13px] font-medium text-ink-2"
         >
           Code
         </label>
@@ -155,7 +155,7 @@ exports[`ParamPanel field rendering > renders the collection field 1`] = `
         class="flex flex-col gap-1.5"
       >
         <label
-          class="text-[13px] font-semibold text-ink"
+          class="text-[13px] font-medium text-ink-2"
         >
           Items
         </label>
@@ -208,7 +208,7 @@ exports[`ParamPanel field rendering > renders the credential field 1`] = `
         class="flex flex-col gap-1.5"
       >
         <label
-          class="text-[13px] font-semibold text-ink"
+          class="text-[13px] font-medium text-ink-2"
         >
           Credential
         </label>
@@ -219,7 +219,7 @@ exports[`ParamPanel field rendering > renders the credential field 1`] = `
             aria-autocomplete="none"
             aria-expanded="false"
             aria-label="Credential"
-            class="flex w-full items-center justify-between gap-2 rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-50 data-[placeholder]:text-ink-3"
+            class="flex w-full items-center justify-between gap-2 rounded-[10px] border border-hairline-2 bg-nested px-4 py-2.5 text-[14px] text-ink transition-all focus:border-brand focus:bg-surface focus:shadow-[0_0_0_3px_var(--brand-glow)] focus:outline-none disabled:opacity-55 disabled:cursor-not-allowed data-[placeholder]:text-ink-3"
             data-placeholder=""
             data-state="closed"
             dir="ltr"
@@ -304,7 +304,7 @@ exports[`ParamPanel field rendering > renders the json field 1`] = `
         class="flex flex-col gap-1.5"
       >
         <label
-          class="text-[13px] font-semibold text-ink"
+          class="text-[13px] font-medium text-ink-2"
         >
           Body
         </label>
@@ -357,7 +357,7 @@ exports[`ParamPanel field rendering > renders the load_options field 1`] = `
         class="flex flex-col gap-1.5"
       >
         <label
-          class="text-[13px] font-semibold text-ink"
+          class="text-[13px] font-medium text-ink-2"
         >
           Channel
         </label>
@@ -365,7 +365,7 @@ exports[`ParamPanel field rendering > renders the load_options field 1`] = `
           aria-autocomplete="none"
           aria-expanded="false"
           aria-label="Channel"
-          class="flex w-full items-center justify-between gap-2 rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-50 data-[placeholder]:text-ink-3"
+          class="flex w-full items-center justify-between gap-2 rounded-[10px] border border-hairline-2 bg-nested px-4 py-2.5 text-[14px] text-ink transition-all focus:border-brand focus:bg-surface focus:shadow-[0_0_0_3px_var(--brand-glow)] focus:outline-none disabled:opacity-55 disabled:cursor-not-allowed data-[placeholder]:text-ink-3"
           data-placeholder=""
           data-state="closed"
           dir="ltr"
@@ -437,7 +437,7 @@ exports[`ParamPanel field rendering > renders the multi_options field 1`] = `
         class="flex flex-col gap-1.5"
       >
         <label
-          class="text-[13px] font-semibold text-ink"
+          class="text-[13px] font-medium text-ink-2"
         >
           Tags
         </label>
@@ -554,7 +554,7 @@ exports[`ParamPanel field rendering > renders the number field 1`] = `
         class="flex flex-col gap-1.5"
       >
         <label
-          class="text-[13px] font-semibold text-ink"
+          class="text-[13px] font-medium text-ink-2"
         >
           Count
         </label>
@@ -605,7 +605,7 @@ exports[`ParamPanel field rendering > renders the options field 1`] = `
         class="flex flex-col gap-1.5"
       >
         <label
-          class="text-[13px] font-semibold text-ink"
+          class="text-[13px] font-medium text-ink-2"
         >
           Method
         </label>
@@ -613,7 +613,7 @@ exports[`ParamPanel field rendering > renders the options field 1`] = `
           aria-autocomplete="none"
           aria-expanded="false"
           aria-label="Method"
-          class="flex w-full items-center justify-between gap-2 rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-50 data-[placeholder]:text-ink-3"
+          class="flex w-full items-center justify-between gap-2 rounded-[10px] border border-hairline-2 bg-nested px-4 py-2.5 text-[14px] text-ink transition-all focus:border-brand focus:bg-surface focus:shadow-[0_0_0_3px_var(--brand-glow)] focus:outline-none disabled:opacity-55 disabled:cursor-not-allowed data-[placeholder]:text-ink-3"
           data-placeholder=""
           data-state="closed"
           dir="ltr"
@@ -688,7 +688,7 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
           class="flex items-center justify-between gap-2"
         >
           <label
-            class="text-[13px] font-semibold text-ink"
+            class="text-[13px] font-medium text-ink-2"
           >
             Name
           </label>
@@ -772,7 +772,7 @@ exports[`manifest credential slots > matches the snapshot for a credential slot 
         class="flex flex-col gap-1.5"
       >
         <label
-          class="text-[13px] font-semibold text-ink"
+          class="text-[13px] font-medium text-ink-2"
         >
           slack_api
           <span
@@ -788,7 +788,7 @@ exports[`manifest credential slots > matches the snapshot for a credential slot 
             aria-autocomplete="none"
             aria-expanded="false"
             aria-label="slack_api"
-            class="flex w-full items-center justify-between gap-2 rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-50 data-[placeholder]:text-ink-3"
+            class="flex w-full items-center justify-between gap-2 rounded-[10px] border border-hairline-2 bg-nested px-4 py-2.5 text-[14px] text-ink transition-all focus:border-brand focus:bg-surface focus:shadow-[0_0_0_3px_var(--brand-glow)] focus:outline-none disabled:opacity-55 disabled:cursor-not-allowed data-[placeholder]:text-ink-3"
             data-placeholder=""
             data-state="closed"
             dir="ltr"

@@ -11,9 +11,9 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
+import { fieldClass, Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
-import { DialogShell, FIELD_CLASS } from '../components/ui/dialog-shell';
+import { Modal } from '../components/ui/modal';
 import { ApiError } from '../lib/api';
 import { formatTimestamp, relativeTime } from '../lib/format';
 import {
@@ -266,14 +266,20 @@ function DeleteWorkspaceDialog({ name, onClose }: { name: string; onClose: () =>
   }
 
   return (
-    <DialogShell title="Delete workspace" subtitle="This permanently removes everything." onClose={onClose}>
-      <form className="space-y-4 px-5 py-4" onSubmit={submit}>
+    <Modal
+      isOpen
+      onClose={onClose}
+      title="Delete workspace"
+      description="This permanently removes everything."
+      maxWidth={480}
+    >
+      <form className="space-y-4" onSubmit={submit}>
         <p className="text-[13px] text-ink-2">
           This deletes all flows, runs, credentials and history — no export, no undo. Type{' '}
           <b className="text-ink">{name}</b> to confirm.
         </p>
         <input
-          className={FIELD_CLASS}
+          className={fieldClass}
           value={confirm}
           autoFocus
           placeholder={name}
@@ -290,7 +296,7 @@ function DeleteWorkspaceDialog({ name, onClose }: { name: string; onClose: () =>
           </Button>
         </div>
       </form>
-    </DialogShell>
+    </Modal>
   );
 }
 
@@ -311,7 +317,7 @@ function RoleSelect({
 }) {
   return (
     <select
-      className={FIELD_CLASS}
+      className={fieldClass}
       aria-label={label}
       value={value}
       disabled={disabled}

@@ -6,7 +6,7 @@ export const Label = forwardRef<HTMLLabelElement, LabelHTMLAttributes<HTMLLabelE
   ({ className, ...props }, ref) => (
     <label
       ref={ref}
-      className={cn('text-[13px] font-semibold text-ink', className)}
+      className={cn('text-[13px] font-medium text-ink-2', className)}
       {...props}
     />
   ),

@@ -53,7 +53,8 @@ import {
 } from '../lib/session';
 import { useTheme } from '../lib/theme';
 import { Button } from '../components/ui/button';
-import { DialogShell, FIELD_CLASS } from '../components/ui/dialog-shell';
+import { fieldClass } from '../components/ui/input';
+import { Modal } from '../components/ui/modal';
 import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover';
 
 const ROLE_LABEL: Record<string, string> = {
@@ -117,11 +118,17 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
   },
 ];
 
-/* The demo shell's tree logo (shell.js LOGO), verbatim. */
+/* The demo shell's tree logo, re-branded to the burnt-orange gradient (D8). */
 function TreeLogo() {
   return (
     <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden>
-      <rect width="30" height="30" rx="8" fill="#1e7a52" />
+      <defs>
+        <linearGradient id="tt-logo" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#db5210" />
+          <stop offset="1" stopColor="#f47a3e" />
+        </linearGradient>
+      </defs>
+      <rect width="30" height="30" rx="8" fill="url(#tt-logo)" />
       <path
         d="M15 5.5c-3.6 0-6.2 2.7-6.2 5.8 0 2.2 1.3 3.9 3.1 4.9-.4 1.5-1.2 2.7-2.5 3.8 2-.2 3.6-.9 4.8-2 .3 0 .5.1.8.1 3.6 0 6.2-2.7 6.2-5.9S18.6 5.5 15 5.5z"
         fill="#fff"
@@ -165,7 +172,7 @@ function SidebarLink({ item }: { item: NavItem }) {
       to={item.to}
       className={({ isActive }) =>
         cn(
-          'flex items-center gap-2.5 rounded-sm px-2.5 py-[7px] text-[13.5px] font-medium text-ink-2',
+          'flex items-center gap-2.5 rounded-sm px-2.5 py-2 text-[14px] font-medium text-ink-2',
           'hover:bg-surface-2 hover:text-ink',
           isActive && 'bg-brand-soft font-semibold text-brand-ink hover:bg-brand-soft',
         )
@@ -213,19 +220,21 @@ function CreateWorkspaceDialog({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <DialogShell
-      title="Create workspace"
-      subtitle="A fresh, separate space that you'll own."
+    <Modal
+      isOpen
       onClose={onClose}
+      title="Create workspace"
+      description="A fresh, separate space that you'll own."
+      maxWidth={480}
     >
-      <form className="space-y-4 px-5 py-4" onSubmit={submit}>
+      <form className="space-y-4" onSubmit={submit}>
         <div className="flex flex-col gap-1.5">
           <label htmlFor="new-workspace-name" className="text-[13px] font-medium text-ink">
             Name
           </label>
           <input
             id="new-workspace-name"
-            className={FIELD_CLASS}
+            className={fieldClass}
             value={name}
             autoFocus
             placeholder="e.g. Acme Marketing"
@@ -242,7 +251,7 @@ function CreateWorkspaceDialog({ onClose }: { onClose: () => void }) {
           </Button>
         </div>
       </form>
-    </DialogShell>
+    </Modal>
   );
 }
 
@@ -408,7 +417,7 @@ export function AppShell() {
         <nav className="flex-1" aria-label="Primary">
           {NAV_GROUPS.map((group) => (
             <div key={group.label} className="mt-3.5">
-              <div className="px-2.5 pb-1.5 text-[10.5px] font-semibold tracking-[.08em] text-ink-3 uppercase">
+              <div className="px-2.5 pb-1.5 text-[11px] font-semibold tracking-[.08em] text-ink-3 uppercase">
                 {group.label}
               </div>
               <div className="space-y-0.5">
@@ -425,7 +434,7 @@ export function AppShell() {
             <SidebarLink item={{ to: '/settings', label: 'Settings', icon: Settings }} />
           )}
           <div className="flex items-center gap-2.5 px-2.5 pt-2.5">
-            <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-brand text-[12.5px] font-bold text-white">
+            <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-brand-gradient text-[12.5px] font-bold text-white">
               {user ? initialsOf(user.name, user.email) : ''}
             </span>
             <span className="min-w-0 flex-1">
@@ -450,12 +459,12 @@ export function AppShell() {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex shrink-0 items-center gap-3.5 border-b border-hairline bg-surface px-9 py-3">
+        <header className="flex h-(--header-h) shrink-0 items-center gap-3.5 border-b border-hairline bg-surface px-8">
           <span className="text-[13px] text-ink-3">
             <b className="font-semibold text-ink">{crumbFor(location.pathname)}</b>
           </span>
           <span className="flex-1" />
-          <span className="flex w-[300px] items-center gap-2 rounded-[8px] border border-hairline bg-surface-2 px-3 py-1.5 text-[13px] text-ink-3">
+          <span className="flex w-[300px] items-center gap-2 rounded-[10px] border border-hairline-2 bg-nested px-3 py-1.5 text-[13px] text-ink-3">
             <Search className="h-4 w-4" aria-hidden />
             Search flows, agents, runs…
             <kbd className="ml-auto rounded-[4px] border border-hairline-2 bg-surface px-[5px] font-sans text-[11px]">
@@ -465,7 +474,7 @@ export function AppShell() {
           <button
             type="button"
             title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            className="rounded-[7px] border border-hairline-2 bg-surface p-[6px] text-ink-2 hover:bg-surface-2"
+            className="rounded-[8px] border border-hairline-2 bg-surface p-[6px] text-ink-2 hover:bg-surface-2"
             onClick={toggle}
           >
             <ThemeIcon className="h-4 w-4" aria-hidden />
@@ -475,7 +484,7 @@ export function AppShell() {
             href="https://tamtree.dev/docs"
             target="_blank"
             rel="noreferrer"
-            className="flex items-center gap-[7px] rounded-[7px] border border-hairline-2 bg-surface px-2.5 py-[5px] text-[12.5px] font-semibold text-ink hover:bg-surface-2"
+            className="flex items-center gap-[7px] rounded-[8px] border border-hairline-2 bg-surface px-2.5 py-[5px] text-[12.5px] font-semibold text-ink hover:bg-surface-2"
           >
             <CircleHelp className="h-4 w-4" aria-hidden />
             Help

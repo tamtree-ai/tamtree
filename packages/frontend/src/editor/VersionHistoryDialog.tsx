@@ -13,7 +13,8 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 
 import { Button } from '../components/ui/button';
-import { DialogShell, FIELD_CLASS } from '../components/ui/dialog-shell';
+import { fieldClass } from '../components/ui/input';
+import { Modal } from '../components/ui/modal';
 import { ApiError } from '../lib/api';
 import {
   getFlowVersion,
@@ -167,12 +168,15 @@ export function VersionHistoryDialog({
         : null;
 
   return (
-    <DialogShell
-      title="Version history"
-      subtitle="Every published version, and what changed between them. Roll back to republish an older one through its gate."
+    <Modal
+      isOpen
       onClose={onClose}
+      title="Version history"
+      description="Every published version, and what changed between them. Roll back to republish an older one through its gate."
+      maxWidth={640}
+      bodyClassName="p-0"
     >
-      <div className="grid max-h-[70vh] grid-cols-[0.42fr_0.58fr]">
+      <div className="grid max-h-[70vh] grid-cols-[0.42fr_0.58fr] border-t border-hairline">
         {/* Version list */}
         <div className="max-h-[70vh] overflow-y-auto border-r border-hairline">
           {versionsQuery.isLoading && (
@@ -286,7 +290,7 @@ export function VersionHistoryDialog({
                 </label>
                 <select
                   id="compare-base"
-                  className={cn(FIELD_CLASS, 'w-40')}
+                  className={cn(fieldClass, 'w-40')}
                   value={String(compareBase)}
                   onChange={(event) => {
                     const value = event.target.value;
@@ -314,6 +318,6 @@ export function VersionHistoryDialog({
           )}
         </div>
       </div>
-    </DialogShell>
+    </Modal>
   );
 }

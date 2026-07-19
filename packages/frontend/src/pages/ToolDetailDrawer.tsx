@@ -9,8 +9,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 
 import { Button } from '../components/ui/button';
-import { Drawer } from '../components/ui/drawer';
 import { Input } from '../components/ui/input';
+import { SlidePanel } from '../components/ui/slide-panel';
 import { Switch } from '../components/ui/switch';
 import { comesFrom } from '../lib/tool-display';
 import { setToolRisk, testTool, type Tool, type ToolTestResult } from '../lib/tools';
@@ -94,7 +94,12 @@ export function ToolDetailDrawer({
     onSuccess: setResult,
   });
 
-  if (!tool) return <Drawer open={open} onClose={onClose} title="" children={null} />;
+  if (!tool)
+    return (
+      <SlidePanel isOpen={open} onClose={onClose} title="" width={810}>
+        {null}
+      </SlidePanel>
+    );
 
   const approved = tool.review_status === 'approved';
 
@@ -134,7 +139,7 @@ export function ToolDetailDrawer({
     !approved || run.isPending || parseError || (tool.side_effecting && !confirmed);
 
   return (
-    <Drawer open={open} onClose={onClose} title={tool.name}>
+    <SlidePanel isOpen={open} onClose={onClose} title={tool.name} width={810}>
       {/* Overview */}
       <div className="flex flex-wrap items-center gap-2">
         <Pill tone="neutral">{comesFrom(tool)}</Pill>
@@ -348,6 +353,6 @@ export function ToolDetailDrawer({
           </>
         )}
       </section>
-    </Drawer>
+    </SlidePanel>
   );
 }

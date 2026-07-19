@@ -11,8 +11,8 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { Button } from '../components/ui/button';
-import { DialogShell, FIELD_CLASS } from '../components/ui/dialog-shell';
-import { Input } from '../components/ui/input';
+import { fieldClass, Input } from '../components/ui/input';
+import { Modal } from '../components/ui/modal';
 import { newNodeInstance } from '../editor/convert';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { api, ApiError } from '../lib/api';
@@ -136,19 +136,35 @@ function OrganizeDialog({
     );
 
   return (
-    <DialogShell
-      title="Organize workflow"
-      subtitle={`File “${flow.name}” into a folder and manage its tags.`}
+    <Modal
+      isOpen
       onClose={onClose}
+      title="Organize workflow"
+      description={`File “${flow.name}” into a folder and manage its tags.`}
+      footer={
+        <>
+          {save.isError && (
+            <p className="mr-auto self-center text-[12.5px] text-critical-ink">
+              {save.error instanceof Error ? save.error.message : 'Could not save.'}
+            </p>
+          )}
+          <Button variant="ghost" size="sm" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button size="sm" disabled={save.isPending} onClick={() => save.mutate()}>
+            {save.isPending ? 'Saving…' : 'Save'}
+          </Button>
+        </>
+      }
     >
-      <div className="space-y-5 px-5 py-4">
+      <div className="space-y-5">
         <div>
           <label htmlFor="organize-folder" className="text-[13px] font-semibold text-ink">
             Folder
           </label>
           <select
             id="organize-folder"
-            className={`${FIELD_CLASS} mt-1.5`}
+            className={`${fieldClass} mt-1.5`}
             value={folderId}
             onChange={(event) => setFolderId(event.target.value)}
           >
@@ -239,20 +255,7 @@ function OrganizeDialog({
           )}
         </div>
       </div>
-      <div className="flex items-center justify-end gap-2 border-t border-hairline px-5 py-3.5">
-        {save.isError && (
-          <p className="mr-auto text-[12.5px] text-critical-ink">
-            {save.error instanceof Error ? save.error.message : 'Could not save.'}
-          </p>
-        )}
-        <Button variant="ghost" size="sm" onClick={onClose}>
-          Cancel
-        </Button>
-        <Button size="sm" disabled={save.isPending} onClick={() => save.mutate()}>
-          {save.isPending ? 'Saving…' : 'Save'}
-        </Button>
-      </div>
-    </DialogShell>
+    </Modal>
   );
 }
 
@@ -336,7 +339,7 @@ export function FlowsPage() {
         <div className="w-[180px]">
           <select
             aria-label="Filter by folder"
-            className={FIELD_CLASS}
+            className={fieldClass}
             value={folderFilter}
             onChange={(event) => setFolderFilter(event.target.value)}
           >
@@ -351,7 +354,7 @@ export function FlowsPage() {
         <div className="w-[180px]">
           <select
             aria-label="Filter by tag"
-            className={FIELD_CLASS}
+            className={fieldClass}
             value={tagFilter}
             onChange={(event) => setTagFilter(event.target.value)}
           >

@@ -113,4 +113,27 @@ describe('PoliciesPage', () => {
       enforcement: 'advisory',
     });
   });
+
+  it('edits an advisory policy through the drawer as a PATCH', async () => {
+    const fetchMock = stubApi([policy({ enforcement: 'advisory', name: 'Brand voice' })]);
+    mount();
+    fireEvent.click(await screen.findByText('Edit'));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Brand voice v2' } });
+    fireEvent.click(screen.getByText('Save policy'));
+
+    const patch = await vi.waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([, init]) => (init as RequestInit)?.method === 'PATCH',
+      );
+      if (!call) throw new Error('no PATCH yet');
+      return call;
+    });
+    expect(String(patch[0])).toContain('/api/policies/01980000-0000-7000-8000-000000000001');
+    const body = JSON.parse(String((patch[1] as RequestInit).body));
+    expect(body).toEqual({
+      name: 'Brand voice v2',
+      content_md: 'Never invent discounts.',
+      enforcement: 'advisory',
+    });
+  });
 });

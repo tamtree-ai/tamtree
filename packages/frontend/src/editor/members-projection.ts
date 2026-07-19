@@ -169,6 +169,15 @@ function withMembers(agentNode: NodeInstance, members: MemberRecord[]): NodeInst
   return { ...agentNode, params: { ...agentNode.params, [MEMBERS_PARAM]: members } };
 }
 
+/** Only a plain object can be spread safely — spreading a string or array
+ *  copies its INDICES as keys (`{...'ab'}` → `{"0":"a","1":"b"}`), which would
+ *  corrupt a malformed member on edit. Projection keeps such entries opaque
+ *  (law totality); an edit REPLACES them with just the patch — a repair, since
+ *  the runtime rejects non-object members anyway. */
+function asEditableBase(entry: MemberRecord): MemberRecord {
+  return entry !== null && typeof entry === 'object' && !Array.isArray(entry) ? entry : {};
+}
+
 /**
  * Edit one member: spread the existing entry and overlay `patch`, so untouched
  * keys keep their value AND position, an existing key updates in place, and a
@@ -187,7 +196,7 @@ export function applyMemberEdit(
     throw new Error(`member index ${index} out of range (${members.length} members)`);
   }
   const next = members.slice();
-  next[index] = { ...members[index], ...patch };
+  next[index] = { ...asEditableBase(members[index]), ...patch };
   return withMembers(agentNode, next);
 }
 

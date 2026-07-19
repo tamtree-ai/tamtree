@@ -123,8 +123,9 @@ describe('IC4 round-trip law: membersFromNodes(projectMembers(agent)) is identit
     [{ zeta: 1, alpha: 2, name: 'order', middle: 3 }],
     // nested structures + non-string values
     [{ name: 'nested', config: { a: [1, 2, { b: true }], c: null }, count: 7 }],
-    // an entry that is not even an object (opaque)
+    // entries that are not even objects (opaque)
     [{ name: 'ok' }, 'stray string' as unknown as MemberRecord, 99 as unknown as MemberRecord],
+    [null as unknown as MemberRecord, { name: 'after-null' }, [1, 2] as unknown as MemberRecord],
     // whitespace / special chars in keys and values
     [{ name: 'weird', 'key with spaces': 'v', 'quote"key': "with '}}' inside" }],
   ];
@@ -221,6 +222,28 @@ describe('applyMemberEdit', () => {
     applyMemberEdit(agent, memberNodeId('agent_1', 0), { name: 'changed' });
     expect(JSON.stringify(agent)).toBe(snapshot);
     expect(agent.params.members).toBe(members);
+  });
+
+  it('REPLACES a non-object entry with the patch alone (no index-key corruption)', () => {
+    // {...'stray'} would spread string indices into keys — the guard repairs
+    // the malformed entry instead of corrupting params.members.
+    const agent = agentNode([
+      'stray' as unknown as MemberRecord,
+      [1, 2] as unknown as MemberRecord,
+      null as unknown as MemberRecord,
+      { name: 'fine' },
+    ]);
+    for (const [index, expected] of [
+      [0, { name: 'fixed' }],
+      [1, { name: 'fixed' }],
+      [2, { name: 'fixed' }],
+      [3, { name: 'fixed' }], // plain object still merges
+    ] as const) {
+      const next = applyMemberEdit(agent, memberNodeId('agent_1', index), { name: 'fixed' });
+      const edited = (next.params.members as MemberRecord[])[index];
+      expect(edited).toEqual(expected);
+      expect(Object.keys(edited)).toEqual(['name']);
+    }
   });
 
   it('throws on a foreign or malformed member id', () => {

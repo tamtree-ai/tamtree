@@ -78,6 +78,8 @@ from tamtree_sdk.guardrails import (
     GuardrailRule,
     GuardrailRunner,
 )
+from tamtree_sdk.ids import uuid7
+from tamtree_sdk.items import BinaryRef
 from tamtree_sdk.tools import ToolLimits, ToolRuntime, ToolSpec
 
 from tamtree_ai.embeddings import embed_texts
@@ -188,6 +190,10 @@ class ObjectStore(Protocol):
 
     # P8.7: chat attachment bytes (uploads) the harness fetches at segment build.
     async def get_bytes(self, key: str) -> bytes | None: ...
+
+    # P14 T6: a tool that produced binary output writes it here (refs, never
+    # bytes, ride back through the segment result — §6.2).
+    async def put_bytes(self, key: str, data: bytes) -> None: ...
 
 
 @runtime_checkable
@@ -441,6 +447,33 @@ class _TurnClock:
         self.turn = start
 
 
+class _CrewBinaryPutter:
+    """P14 T6 `BinaryPutter`: the workspace-bound binary-write handle a
+    `ToolRuntime` gets during a crew segment. Mints keys under this run's
+    `ws/{workspace_id}/binary/…` prefix (so writes are inherently
+    tenant-scoped) — the same body as the engine's
+    `_NodeExecutionContext.put_binary`. Cross-tenant *reads* of a forged
+    ref are still rejected at dereference by the T1 `WorkspaceObjectStore`."""
+
+    def __init__(self, store: "ObjectStore", workspace_id: str) -> None:
+        self._store = store
+        self._workspace_id = workspace_id
+
+    async def put_binary(
+        self, data: bytes, mime_type: str, file_name: str | None = None
+    ) -> BinaryRef:
+        binary_id = str(uuid7())
+        key = f"ws/{self._workspace_id}/binary/{binary_id}"
+        await self._store.put_bytes(key, data)
+        return BinaryRef(
+            id=binary_id,
+            file_name=file_name,
+            mime_type=mime_type,
+            size_bytes=len(data),
+            storage_key=key,
+        )
+
+
 def runtime_tool(
     spec: ToolSpec,
     runtime: ToolRuntime,
@@ -450,24 +483,37 @@ def runtime_tool(
     clock: _TurnClock,
     description: str = "",
     limits: ToolLimits | None = None,
+    object_store: "ObjectStore | None" = None,
+    binary_sink: dict[str, BinaryRef] | None = None,
 ) -> BaseTool:
     """A langchain tool that executes through the `ToolRuntime` (§17.6) —
     never directly. The idempotency key `"{run_id}:{turn}:{tool_call_id}"`
-    makes replays after activity retries collapse to one execution (C5)."""
+    makes replays after activity retries collapse to one execution (C5).
+    When `object_store`/`binary_sink` are wired (P14 T6), a tool may write
+    binary output through the passed handle; the resulting refs are
+    collected into `binary_sink` (namespaced by tool-call) so the segment
+    can attach them to the crew's output item — refs only, never bytes."""
 
     async def _execute(
         input: dict[str, Any],
         tool_call_id: Annotated[str, InjectedToolCallId],
     ) -> str:
+        binary_store = (
+            _CrewBinaryPutter(object_store, workspace_id) if object_store is not None else None
+        )
         result = await runtime.execute(
             spec,
             input,
             workspace_id=workspace_id,
             idempotency_key=f"{run_id}:{clock.turn}:{tool_call_id}",
             limits=limits or ToolLimits(),
+            binary_store=binary_store,
         )
         if not result.ok:
             return json.dumps({"error": result.error})
+        if binary_sink is not None and result.binary:
+            for name, ref in result.binary.items():
+                binary_sink[f"{tool_call_id}:{name}"] = ref
         return json.dumps({"output": result.output, "deduplicated": result.deduplicated})
 
     return StructuredTool.from_function(
@@ -825,10 +871,13 @@ class CrewSegmentRunner:
         run: _SegmentRun,
         clock: _TurnClock,
         runtime: ToolRuntime | None,
+        binary_sink: dict[str, BinaryRef] | None = None,
     ) -> list[BaseTool]:
         """Materialize a list of `ToolSpec`s into langchain tools through the
         `ToolRuntime` seam (§17.6) — shared by the lead and every member (CW3),
-        so a member's tool executes and idempotency-dedups identically."""
+        so a member's tool executes and idempotency-dedups identically. The
+        `binary_sink` (P14 T6) collects any binary refs the tools emit, shared
+        across the whole segment like `clock`."""
         tools: list[BaseTool] = []
         for spec in specs:
             if runtime is None:
@@ -840,6 +889,8 @@ class CrewSegmentRunner:
                     run_id=run.run_id,
                     workspace_id=run.workspace_id,
                     clock=clock,
+                    object_store=self._store,
+                    binary_sink=binary_sink,
                 )
             )
         return tools
@@ -850,6 +901,7 @@ class CrewSegmentRunner:
         run: _SegmentRun,
         clock: _TurnClock,
         runtime: ToolRuntime | None,
+        binary_sink: dict[str, BinaryRef] | None = None,
     ) -> list[BaseTool]:
         # Every crew can ask a human (§6.8) and delegate a deterministic
         # sub-procedure to a pipeline (P4.10c); both park the segment via an
@@ -858,7 +910,7 @@ class CrewSegmentRunner:
         return [
             _human_input_tool(),
             _run_pipeline_tool(),
-            *self._runtime_tools(config.tools, run, clock, runtime),
+            *self._runtime_tools(config.tools, run, clock, runtime, binary_sink),
         ]
 
     @staticmethod
@@ -919,6 +971,7 @@ class CrewSegmentRunner:
         recall_query: str,
         emitter: CrewEventEmitter,
         tool_runtime: ToolRuntime | None,
+        binary_sink: dict[str, BinaryRef] | None = None,
     ) -> Any:
         lead_model = await self._model_for(
             run.workspace_id, config.model_profile, config.model_tier
@@ -947,7 +1000,7 @@ class CrewSegmentRunner:
             # in its system prompt). The approval gate wraps a member's
             # side-effecting tools on an untrusted channel too (§6.8), so a
             # member tool never fires unapproved.
-            member_tools = self._runtime_tools(member.tools, run, clock, tool_runtime)
+            member_tools = self._runtime_tools(member.tools, run, clock, tool_runtime, binary_sink)
             member_middleware = list(base_member_middleware)
             if run.untrusted_channel:
                 member_gate = self._approval_gate(member.tools)
@@ -1012,7 +1065,7 @@ class CrewSegmentRunner:
         )
         return create_agent(
             model=lead_model,
-            tools=self._tools(config, run, clock, tool_runtime),
+            tools=self._tools(config, run, clock, tool_runtime, binary_sink),
             system_prompt=system_prompt,
             middleware=middleware,
             checkpointer=self._threads.saver,
@@ -1131,6 +1184,10 @@ class CrewSegmentRunner:
         fs_key = crew_fs_key(run.workspace_id, run.run_id)
         backend = ObjectStoreBackend(await self._store.get_json(fs_key) or {})
         clock = _TurnClock(run.start_turns)
+        # P14 T6: refs for any binary a tool wrote this segment, shared across
+        # the lead and every member (like `clock`); attached to the crew's
+        # final-answer output so a downstream Save Asset can persist them.
+        binary_sink: dict[str, BinaryRef] = {}
         recall_query = await self._current_user_message(seg, run)
         # P4.9: everything in the segment prices at the lead profile's rate —
         # the primary (first) candidate of the lead's route (P6.6). A cascade
@@ -1157,7 +1214,7 @@ class CrewSegmentRunner:
             recorder = SimulatedToolRuntime(inner=tool_runtime)
             tool_runtime = recorder
         graph = await self._build_graph(
-            config, run, backend, clock, recall_query, emitter, tool_runtime
+            config, run, backend, clock, recall_query, emitter, tool_runtime, binary_sink
         )
         thread_cfg = self._threads.config_for(run.workspace_id, seg.thread_id)
 
@@ -1290,6 +1347,12 @@ class CrewSegmentRunner:
                 "",
             )
             result |= {"kind": "final_answer", "answer": answer}
+            if binary_sink:
+                # P14 T6: refs only (§6.2) — the crew node's output item
+                # carries them so a downstream Save Asset persists the bytes.
+                result["binary"] = {
+                    name: ref.model_dump(mode="json") for name, ref in binary_sink.items()
+                }
         result["steps"] = [
             {
                 "run_id": run.run_id,

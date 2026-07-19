@@ -5,7 +5,7 @@ from collections.abc import Callable
 from typing import Any
 
 from pydantic import BaseModel, Field
-from tamtree_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
+from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolRuntime, ToolSpec
 
 from tamtree_ai.mcp_client import AuthResolver, McpHttpToolRuntime
 
@@ -48,6 +48,7 @@ class CompositeToolRuntime:
         workspace_id: str,
         idempotency_key: str | None,
         limits: ToolLimits,
+        binary_store: BinaryPutter | None = None,
     ) -> ToolResult:
         if tool.side_effecting and idempotency_key is None:
             raise ValueError(f"tool {tool.id!r} is side-effecting: idempotency_key is required")
@@ -72,6 +73,7 @@ class CompositeToolRuntime:
                     workspace_id=workspace_id,
                     idempotency_key=None,
                     limits=limits,
+                    binary_store=binary_store,
                 )
         elif tool.kind == "mcp_external":
             result = await self._mcp.execute(
@@ -80,6 +82,7 @@ class CompositeToolRuntime:
                 workspace_id=workspace_id,
                 idempotency_key=None,
                 limits=limits,
+                binary_store=binary_store,
             )
         elif tool.kind == "native" and tool.entrypoint in self._native:
             result = await self._native[tool.entrypoint].execute(
@@ -88,6 +91,7 @@ class CompositeToolRuntime:
                 workspace_id=workspace_id,
                 idempotency_key=None,
                 limits=limits,
+                binary_store=binary_store,
             )
         else:
             result = ToolResult(
@@ -140,6 +144,7 @@ class SimulatedToolRuntime:
         workspace_id: str,
         idempotency_key: str | None,
         limits: ToolLimits,
+        binary_store: BinaryPutter | None = None,
     ) -> ToolResult:
         record = RecordedToolCall(
             name=tool.id, args=dict(input), key=idempotency_key, mocked=tool.side_effecting
@@ -165,4 +170,5 @@ class SimulatedToolRuntime:
             workspace_id=workspace_id,
             idempotency_key=idempotency_key,
             limits=limits,
+            binary_store=binary_store,
         )

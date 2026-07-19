@@ -20,6 +20,8 @@ __all__ = [
     "GoogleSheetsAppendNode",
     "NotionCreatePageNode",
     "PostgresQueryNode",
+    "S3GetObjectNode",
+    "S3ListObjectsNode",
     "S3PutObjectNode",
     "SlackPostMessageNode",
     "TelegramSendMessageNode",
@@ -244,6 +246,31 @@ class GmailSendNode(ProgrammaticNode):
         return {"main": outputs}
 
 
+async def _s3_endpoint(ctx: ExecutionContext, cred: Any) -> str | None:
+    """A custom endpoint (MinIO, a proxy, an SSRF pivot) bypasses `ctx.http()`,
+    so validate it under the same egress policy before connecting. AWS's own
+    regional endpoints (no `endpoint_url`) are trusted and skipped. Returns the
+    endpoint to pass to `boto3.client` (`None` for AWS-native)."""
+    endpoint_url = cred.get("endpoint_url") or None
+    if endpoint_url:
+        parsed = urlparse(endpoint_url)
+        await ctx.validate_egress(parsed.hostname or "", parsed.port or 443)
+    return endpoint_url
+
+
+def _s3_client(cred: Any, endpoint_url: str | None) -> Any:
+    """Build a boto3 S3 client from an `aws_s3` credential. Constructed inside
+    the worker thread by every S3 node (boto3 is sync) so the three nodes share
+    one credential-handling path (Gap D)."""
+    return boto3.client(
+        "s3",
+        aws_access_key_id=cred.get("access_key_id"),
+        aws_secret_access_key=cred.get("secret_access_key"),
+        region_name=cred.get("region") or "us-east-1",
+        endpoint_url=endpoint_url,
+    )
+
+
 class S3PutObjectNode(ProgrammaticNode):
     name: ClassVar[str] = "tamtree.s3_put_object"
     manifest: ClassVar = connector_manifest(
@@ -254,46 +281,160 @@ class S3PutObjectNode(ProgrammaticNode):
         params=[
             {"name": "bucket", "label": "Bucket", "type": "string", "required": True},
             {"name": "key", "label": "Object key", "type": "string", "required": True},
-            {"name": "body", "label": "Body", "type": "string", "required": True},
+            {"name": "body", "label": "Body", "type": "string"},
+            {
+                "name": "binary_property",
+                "label": "Upload file from attachment",
+                "type": "string",
+                "description": (
+                    "Upload an input item's binary attachment as the object body "
+                    "(for generated media / BYO-bucket). Overrides the text body when set."
+                ),
+            },
         ],
     )
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         cred = await ctx.credential("aws_s3")
-        # A custom endpoint (MinIO, a proxy, an SSRF pivot) bypasses ctx.http(),
-        # so validate it under the same egress policy before connecting. AWS's
-        # own regional endpoints (no endpoint_url) are trusted and skipped.
-        endpoint_url = cred.get("endpoint_url") or None
-        if endpoint_url:
-            parsed = urlparse(endpoint_url)
-            await ctx.validate_egress(parsed.hostname or "", parsed.port or 443)
+        endpoint_url = await _s3_endpoint(ctx, cred)
         outputs: list[Item] = []
         for item in ctx.input_items() or [Item()]:
             bucket = ctx.param("bucket", item=item)
             key = ctx.param("key", item=item)
-            body = str(ctx.param("body", item=item))
+            # Egress: a binary attachment becomes the object body (Gap D upload
+            # path); its MIME rides ContentType. Otherwise the text `body` param.
+            binary_prop = ctx.param("binary_property", item=item)
+            content_type: str | None = None
+            if binary_prop:
+                ref = (item.binary or {}).get(str(binary_prop))
+                if ref is None:
+                    raise ValueError(f"no binary attachment {binary_prop!r} on the input item")
+                payload = await ctx.get_binary(ref)
+                content_type = ref.mime_type
+            else:
+                body = ctx.param("body", item=item)
+                if body is None:
+                    raise ValueError("provide 'body' or 'binary_property'")
+                payload = str(body).encode()
 
             def _upload(
                 bucket_name: str = bucket,
                 object_key: str = key,
-                payload: str = body,
+                data: bytes = payload,
+                ctype: str | None = content_type,
             ) -> dict[str, Any]:
-                client = boto3.client(
-                    "s3",
-                    aws_access_key_id=cred.get("access_key_id"),
-                    aws_secret_access_key=cred.get("secret_access_key"),
-                    region_name=cred.get("region") or "us-east-1",
-                    endpoint_url=endpoint_url,
-                )
-                client.put_object(
-                    Bucket=bucket_name,
-                    Key=object_key,
-                    Body=payload.encode(),
-                )
+                client = _s3_client(cred, endpoint_url)
+                extra = {"ContentType": ctype} if ctype else {}
+                client.put_object(Bucket=bucket_name, Key=object_key, Body=data, **extra)
                 return {"bucket": bucket_name, "key": object_key, "ok": True}
 
             result = await asyncio.to_thread(_upload)
             outputs.append(Item.model_validate({"json": result}))
+        return {"main": outputs}
+
+
+class S3GetObjectNode(ProgrammaticNode):
+    name: ClassVar[str] = "tamtree.s3_get_object"
+    manifest: ClassVar = connector_manifest(
+        name="tamtree.s3_get_object",
+        display_name="S3 — Get object",
+        description="Download an object from an AWS S3 bucket as a binary attachment.",
+        credentials=[{"type": "aws_s3", "required": True}],
+        params=[
+            {"name": "bucket", "label": "Bucket", "type": "string", "required": True},
+            {"name": "key", "label": "Object key", "type": "string", "required": True},
+            {
+                "name": "output_binary_property",
+                "label": "Save file as",
+                "type": "string",
+                "default": "data",
+                "description": "Attachment name to store the downloaded object under.",
+            },
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        cred = await ctx.credential("aws_s3")
+        endpoint_url = await _s3_endpoint(ctx, cred)
+        outputs: list[Item] = []
+        for item in ctx.input_items() or [Item()]:
+            bucket = ctx.param("bucket", item=item)
+            key = ctx.param("key", item=item)
+            out_prop = str(ctx.param("output_binary_property", item=item) or "data")
+
+            def _download(bucket_name: str = bucket, object_key: str = key) -> tuple[bytes, str]:
+                client = _s3_client(cred, endpoint_url)
+                response = client.get_object(Bucket=bucket_name, Key=object_key)
+                data: bytes = response["Body"].read()
+                ctype = response.get("ContentType") or "application/octet-stream"
+                return data, ctype
+
+            data, ctype = await asyncio.to_thread(_download)
+            # Bytes graduate into the workspace binary store as a ref (§6.2) so a
+            # downstream Save Asset persists them; no bytes ride in the item JSON.
+            ref = await ctx.put_binary(data, ctype)
+            outputs.append(
+                Item.model_validate(
+                    {
+                        "json": {"bucket": bucket, "key": key, "size_bytes": len(data)},
+                        "binary": {out_prop: ref},
+                    }
+                )
+            )
+        return {"main": outputs}
+
+
+class S3ListObjectsNode(ProgrammaticNode):
+    name: ClassVar[str] = "tamtree.s3_list_objects"
+    manifest: ClassVar = connector_manifest(
+        name="tamtree.s3_list_objects",
+        display_name="S3 — List objects",
+        description="List objects in an AWS S3 bucket, optionally under a key prefix.",
+        credentials=[{"type": "aws_s3", "required": True}],
+        params=[
+            {"name": "bucket", "label": "Bucket", "type": "string", "required": True},
+            {"name": "prefix", "label": "Key prefix", "type": "string", "default": ""},
+            {"name": "max_keys", "label": "Max objects", "type": "number", "default": 1000},
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        cred = await ctx.credential("aws_s3")
+        endpoint_url = await _s3_endpoint(ctx, cred)
+        outputs: list[Item] = []
+        for item in ctx.input_items() or [Item()]:
+            bucket = ctx.param("bucket", item=item)
+            prefix = str(ctx.param("prefix", item=item) or "")
+            # `list_objects_v2` returns at most one page (AWS caps MaxKeys at
+            # 1000); clamp so a huge value can't imply pagination we don't do.
+            max_keys = max(1, min(int(ctx.param("max_keys", item=item) or 1000), 1000))
+
+            def _list(
+                bucket_name: str = bucket, key_prefix: str = prefix, limit: int = max_keys
+            ) -> list[dict[str, Any]]:
+                client = _s3_client(cred, endpoint_url)
+                response = client.list_objects_v2(
+                    Bucket=bucket_name, Prefix=key_prefix, MaxKeys=limit
+                )
+                return list(response.get("Contents", []))
+
+            for obj in await asyncio.to_thread(_list):
+                last_modified = obj.get("LastModified")
+                outputs.append(
+                    Item.model_validate(
+                        {
+                            "json": {
+                                "bucket": bucket,
+                                "key": obj.get("Key"),
+                                "size_bytes": obj.get("Size"),
+                                "etag": obj.get("ETag"),
+                                "last_modified": (
+                                    last_modified.isoformat() if last_modified is not None else None
+                                ),
+                            }
+                        }
+                    )
+                )
         return {"main": outputs}
 
 

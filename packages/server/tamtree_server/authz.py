@@ -65,6 +65,18 @@ STUDIO_AUTHZ_EXEMPT: frozenset[tuple[str, str]] = frozenset(
         # Password change needs a session but no minimum role (any member may
         # rotate their own credential); it hand-audits per SEC-H1 (P9.5).
         ("POST", "/api/auth/password"),
+        # Workspace list/switch: user-scoped auth surface — membership, not
+        # current-workspace role, is the gate (a viewer must still list and
+        # switch), so the role matrix is irrelevant. Both require a session and
+        # enforce membership in-handler (WM3/WM8).
+        ("GET", "/api/auth/workspaces"),
+        ("POST", "/api/auth/workspaces/switch"),
+        # Signed-in invite preview/accept: the invite (bound to the session
+        # user's email), not any current-workspace role, is the gate — a viewer
+        # can accept an invite to another workspace. Session required; the
+        # uniform 410 hides whether an invite exists (WM7).
+        ("POST", "/api/auth/invites/preview"),
+        ("POST", "/api/auth/invites/accept"),
     }
 )
 
@@ -163,6 +175,9 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # off any run's node output — read-only browsing, so the GET default holds
     # (P12.2 TR10e; the plan pencilled in editor)
     ("GET", "/api/flows/{flow_id}/triggers"): _VIEWER,
+    # workspace-wide "needs attention" (triggers in error) — same sanitized
+    # trigger_state health as the per-flow route, so the same viewer default
+    ("GET", "/api/triggers/attention"): _VIEWER,
     ("POST", "/api/flows/{flow_id}/test-run"): _EDITOR,
     ("PUT", "/api/flows/{flow_id}/organization"): _EDITOR,
     # export walks prompts/skills across the closure — an editor concern, not
@@ -194,6 +209,13 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("DELETE", "/api/knowledge-bases/{kb_id}/documents/{document_id}"): _EDITOR,
     ("POST", "/api/knowledge-bases/{kb_id}/documents/{document_id}/reingest"): _EDITOR,
     ("POST", "/api/knowledge-bases/{kb_id}/reindex"): _EDITOR,
+    # -- asset library (P14) — workspace binary content, an editor surface -----
+    ("GET", "/api/assets"): _VIEWER,
+    ("POST", "/api/assets"): _EDITOR,
+    ("GET", "/api/assets/{asset_id}"): _VIEWER,
+    ("GET", "/api/assets/{asset_id}/content"): _VIEWER,
+    ("PATCH", "/api/assets/{asset_id}"): _EDITOR,
+    ("DELETE", "/api/assets/{asset_id}"): _EDITOR,
     # -- MCP servers (P5.5) — supply-chain controls are admin (SEC-F4) --------
     ("GET", "/api/mcp-servers"): _VIEWER,
     ("POST", "/api/mcp-servers"): _ADMIN,
@@ -260,6 +282,15 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/audit"): _ADMIN,
     ("GET", "/api/workspaces"): _VIEWER,
     ("PATCH", "/api/workspaces"): _ADMIN,
+    # WM4/WM5: any member may create a workspace (the instance setting is the
+    # gate, not the role) or leave one they belong to (self-service; removing
+    # *others* stays the admin DELETE members route).
+    ("POST", "/api/workspaces"): _VIEWER,
+    ("POST", "/api/workspaces/leave"): _VIEWER,
+    # WM9: delete is admin in the matrix, then owner-only + typed-name confirm
+    # in-handler (the invite-creation precedent for owner rules the matrix can't
+    # express).
+    ("DELETE", "/api/workspaces"): _ADMIN,
     ("GET", "/api/workspaces/invites"): _ADMIN,
     ("POST", "/api/workspaces/invites"): _ADMIN,
     ("DELETE", "/api/workspaces/invites/{invite_id}"): _ADMIN,

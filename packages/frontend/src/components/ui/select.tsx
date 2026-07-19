@@ -50,9 +50,10 @@ export const SelectTrigger = forwardRef<
   <SelectPrimitive.Trigger
     ref={ref}
     className={cn(
-      'flex w-full items-center justify-between gap-2 rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink',
-      'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
-      'disabled:cursor-not-allowed disabled:opacity-50 data-[placeholder]:text-ink-3',
+      // DS field recipe (matches the Input primitive) + trigger layout.
+      'flex w-full items-center justify-between gap-2 rounded-[10px] border border-hairline-2 bg-nested px-4 py-2.5 text-[14px] text-ink',
+      'transition-all focus:border-brand focus:bg-surface focus:shadow-[0_0_0_3px_var(--brand-glow)] focus:outline-none',
+      'disabled:opacity-55 disabled:cursor-not-allowed data-[placeholder]:text-ink-3',
       className,
     )}
     {...props}
@@ -74,7 +75,7 @@ export const SelectContent = forwardRef<
       ref={ref}
       position={position}
       className={cn(
-        'z-50 max-h-72 min-w-[8rem] overflow-hidden rounded-[8px] border border-hairline bg-surface shadow-card-lg',
+        'z-50 max-h-72 min-w-[8rem] overflow-hidden rounded-[8px] border border-hairline-2 bg-popover shadow-card-lg',
         position === 'popper' && 'w-[var(--radix-select-trigger-width)]',
         className,
       )}
@@ -98,7 +99,7 @@ export const SelectItem = forwardRef<
     ref={ref}
     className={cn(
       'relative flex cursor-pointer select-none items-center rounded-[6px] py-[6px] pl-2.5 pr-8 text-[13px] text-ink',
-      'data-[highlighted]:bg-surface-2 data-[highlighted]:outline-none data-[state=checked]:text-brand-ink',
+      'data-[highlighted]:bg-hover data-[highlighted]:outline-none data-[state=checked]:text-brand-ink',
       'data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
       className,
     )}
@@ -110,7 +111,7 @@ export const SelectItem = forwardRef<
     )}
     <span className="absolute right-2.5 flex items-center">
       <SelectPrimitive.ItemIndicator>
-        <Check className="size-4 text-brand-ink" aria-hidden />
+        <Check className="size-4 text-brand" aria-hidden />
       </SelectPrimitive.ItemIndicator>
     </span>
   </SelectPrimitive.Item>

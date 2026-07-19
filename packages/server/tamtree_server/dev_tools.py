@@ -13,7 +13,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from tamtree_sdk.tools import ToolLimits, ToolResult, ToolSpec
+from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
 
 __all__ = ["DEV_ACTION_ENTRYPOINT", "DevActionRuntime"]
 
@@ -34,6 +34,7 @@ class DevActionRuntime:
         workspace_id: str,
         idempotency_key: str | None,
         limits: ToolLimits,
+        binary_store: BinaryPutter | None = None,
     ) -> ToolResult:
         start = time.monotonic()
         message = str(input.get("message") or "")

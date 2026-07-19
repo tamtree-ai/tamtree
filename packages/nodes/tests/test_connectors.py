@@ -1,6 +1,8 @@
 """P5.6 launch connector contract tests."""
 
 import base64
+import datetime
+import io
 import json
 
 import httpx
@@ -11,10 +13,13 @@ from tamtree_nodes.connectors.launch import (
     GoogleSheetsAppendNode,
     NotionCreatePageNode,
     PostgresQueryNode,
+    S3GetObjectNode,
+    S3ListObjectsNode,
     S3PutObjectNode,
     SlackPostMessageNode,
     TelegramSendMessageNode,
 )
+from tamtree_sdk import BinaryRef, Item
 from tamtree_sdk.http_client import EgressPolicyError
 from tamtree_sdk.testing import NodeTestKit
 
@@ -184,6 +189,177 @@ async def test_s3_put_object_propagates_error(monkeypatch: pytest.MonkeyPatch) -
         .credentials({"aws_s3": {"access_key_id": "AK", "secret_access_key": "SK"}})
     )
     with pytest.raises(RuntimeError, match="AccessDenied"):
+        await kit.run()
+
+
+# -- S3 Gap D: binary put / get / list (boto3, stubbed) -------------------
+
+
+async def test_s3_put_object_uploads_binary_attachment(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _FakeS3Client()
+    monkeypatch.setattr(
+        "tamtree_nodes.connectors.launch.boto3.client", lambda service, **kwargs: fake
+    )
+    ref = BinaryRef(
+        id="b1",
+        file_name="clip.png",
+        mime_type="image/png",
+        size_bytes=6,
+        storage_key="ws/w1/binary/b1",
+    )
+    item = Item.model_validate({"json": {}, "binary": {"file": ref}})
+    kit = (
+        NodeTestKit(S3PutObjectNode())
+        .inputs("main", [item])
+        .params(bucket="b", key="k.png", binary_property="file")
+        .credentials({"aws_s3": {"access_key_id": "AK", "secret_access_key": "SK"}})
+    )
+    ctx = kit.context()
+    ctx._binaries[ref.storage_key] = b"PNGpix"  # seed the attachment the node uploads
+    await S3PutObjectNode().execute(ctx)
+
+    # Binary path sends the raw bytes and the ref's MIME as ContentType.
+    assert fake.put_calls == [
+        {"Bucket": "b", "Key": "k.png", "Body": b"PNGpix", "ContentType": "image/png"}
+    ]
+
+
+async def test_s3_put_object_requires_body_or_binary(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "tamtree_nodes.connectors.launch.boto3.client",
+        lambda service, **kwargs: _FakeS3Client(),
+    )
+    kit = (
+        NodeTestKit(S3PutObjectNode())
+        .params(bucket="b", key="k")
+        .credentials({"aws_s3": {"access_key_id": "AK", "secret_access_key": "SK"}})
+    )
+    with pytest.raises(ValueError, match="provide 'body' or 'binary_property'"):
+        await kit.run()
+
+
+class _FakeS3Downloader:
+    def __init__(self, data: bytes, content_type: str | None) -> None:
+        self.data = data
+        self.content_type = content_type
+        self.get_calls: list[dict[str, object]] = []
+
+    def get_object(self, **kwargs: object) -> dict[str, object]:
+        self.get_calls.append(kwargs)
+        body: dict[str, object] = {"Body": io.BytesIO(self.data)}
+        if self.content_type is not None:
+            body["ContentType"] = self.content_type
+        return body
+
+
+async def test_s3_get_object_downloads_as_binary_ref(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _FakeS3Downloader(b"JPEGbytes", "image/jpeg")
+    monkeypatch.setattr(
+        "tamtree_nodes.connectors.launch.boto3.client", lambda service, **kwargs: fake
+    )
+    kit = (
+        NodeTestKit(S3GetObjectNode())
+        .params(bucket="b", key="photos/x.jpg", output_binary_property="photo")
+        .credentials({"aws_s3": {"access_key_id": "AK", "secret_access_key": "SK"}})
+    )
+    ctx = kit.context()
+    outputs = await S3GetObjectNode().execute(ctx)
+
+    assert fake.get_calls == [{"Bucket": "b", "Key": "photos/x.jpg"}]
+    item = outputs["main"][0]
+    assert item.json_ == {"bucket": "b", "key": "photos/x.jpg", "size_bytes": 9}
+    ref = (item.binary or {})["photo"]
+    assert isinstance(ref, BinaryRef)
+    assert ref.mime_type == "image/jpeg"
+    assert ref.storage_key.startswith("ws/")
+    assert await ctx.get_binary(ref) == b"JPEGbytes"
+
+
+async def test_s3_get_object_defaults_octet_stream(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _FakeS3Downloader(b"raw", None)  # no ContentType from S3
+    monkeypatch.setattr(
+        "tamtree_nodes.connectors.launch.boto3.client", lambda service, **kwargs: fake
+    )
+    kit = (
+        NodeTestKit(S3GetObjectNode())
+        .params(bucket="b", key="k")
+        .credentials({"aws_s3": {"access_key_id": "AK", "secret_access_key": "SK"}})
+    )
+    outputs = await kit.run()
+    ref = (outputs["main"][0].binary or {})["data"]
+    assert ref.mime_type == "application/octet-stream"
+
+
+class _FakeS3Lister:
+    def __init__(self, contents: list[dict[str, object]]) -> None:
+        self.contents = contents
+        self.list_calls: list[dict[str, object]] = []
+
+    def list_objects_v2(self, **kwargs: object) -> dict[str, object]:
+        self.list_calls.append(kwargs)
+        return {"Contents": self.contents}
+
+
+async def test_s3_list_objects_emits_one_item_per_object(monkeypatch: pytest.MonkeyPatch) -> None:
+    modified = datetime.datetime(2026, 7, 19, 12, 0, tzinfo=datetime.UTC)
+    fake = _FakeS3Lister(
+        [
+            {"Key": "p/a.txt", "Size": 3, "ETag": '"e1"', "LastModified": modified},
+            {"Key": "p/b.txt", "Size": 5, "ETag": '"e2"', "LastModified": modified},
+        ]
+    )
+    monkeypatch.setattr(
+        "tamtree_nodes.connectors.launch.boto3.client", lambda service, **kwargs: fake
+    )
+    kit = (
+        NodeTestKit(S3ListObjectsNode())
+        .params(bucket="b", prefix="p/", max_keys=10)
+        .credentials({"aws_s3": {"access_key_id": "AK", "secret_access_key": "SK"}})
+    )
+    outputs = await kit.run()
+
+    assert fake.list_calls == [{"Bucket": "b", "Prefix": "p/", "MaxKeys": 10}]
+    items = outputs["main"]
+    assert [i.json_["key"] for i in items] == ["p/a.txt", "p/b.txt"]
+    assert items[0].json_ == {
+        "bucket": "b",
+        "key": "p/a.txt",
+        "size_bytes": 3,
+        "etag": '"e1"',
+        "last_modified": modified.isoformat(),
+    }
+
+
+async def test_s3_list_objects_clamps_max_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _FakeS3Lister([])
+    monkeypatch.setattr(
+        "tamtree_nodes.connectors.launch.boto3.client", lambda service, **kwargs: fake
+    )
+    kit = (
+        NodeTestKit(S3ListObjectsNode())
+        .params(bucket="b", max_keys=10_000_000)
+        .credentials({"aws_s3": {"access_key_id": "AK", "secret_access_key": "SK"}})
+    )
+    await kit.run()
+    assert fake.list_calls[0]["MaxKeys"] == 1000  # AWS single-page ceiling
+
+
+async def test_s3_get_object_rejects_internal_endpoint() -> None:
+    kit = (
+        NodeTestKit(S3GetObjectNode())
+        .params(bucket="b", key="k")
+        .credentials(
+            {
+                "aws_s3": {
+                    "access_key_id": "AK",
+                    "secret_access_key": "SK",
+                    "endpoint_url": "http://169.254.169.254:9000",
+                }
+            }
+        )
+        .egress(block_private=True)
+    )
+    with pytest.raises(EgressPolicyError, match="blocked"):
         await kit.run()
 
 

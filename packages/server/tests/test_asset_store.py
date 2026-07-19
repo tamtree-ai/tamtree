@@ -1,0 +1,187 @@
+"""P14 Phase 1 — `DbAssetStore` (the `ctx.assets` seam) against real Postgres,
+under the worker role (`tamtree_engine`, INSERT + SELECT only, migration 0044).
+
+Exercises the node-facing surface end to end: `save` writes the row + object
+under the RLS tenant fence and stamps `created_by_run_id`; `resolve`/`list`
+read it back; content-hash dedupe collapses identical bytes; a `BinaryRef`
+input is dereferenced through the workspace object store; and the tenant fence
+holds (one workspace never sees another's library). Lives in the server tests
+because the RLS DB fixtures (`engine_role_engine`, `admin_engine`) do.
+"""
+
+import uuid
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine import DbAssetStore, WorkspaceObjectStore
+from tamtree_engine.stores import InMemoryObjectStore
+from tamtree_sdk import BinaryRef
+
+
+async def _seed_workspace(admin_engine: AsyncEngine) -> str:
+    workspace_id = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :slug, :slug)"),
+            {"id": workspace_id, "slug": f"assets-{workspace_id[:8]}"},
+        )
+    return workspace_id
+
+
+_RUN_ID = "019f71bb-0000-7000-8000-000000000001"
+
+
+def _store(
+    engine_role_engine: AsyncEngine,
+    object_store: InMemoryObjectStore,
+    workspace_id: str,
+    *,
+    run_id: str | None = _RUN_ID,
+) -> DbAssetStore:
+    return DbAssetStore(
+        connect=engine_role_engine.begin,
+        object_store=WorkspaceObjectStore(object_store, workspace_id),
+        workspace_id=workspace_id,
+        run_id=run_id,
+    )
+
+
+async def test_save_resolve_and_content_bytes(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    ws = await _seed_workspace(admin_engine)
+    object_store = InMemoryObjectStore()
+    store = _store(engine_role_engine, object_store, ws)
+
+    info = await store.save(
+        data=b"logo-bytes",
+        name="logo",
+        mime_type="image/png",
+        metadata={"tags": ["brand"]},
+    )
+    assert info.kind == "image"  # auto-detected from the MIME type
+    assert info.source == "generated"  # stamped with the run id
+    assert info.created_by_run_id == _RUN_ID
+
+    # Bytes live at the content key (one segment past the row prefix).
+    ws_store = WorkspaceObjectStore(object_store, ws)
+    assert await ws_store.get_bytes(info.content_storage_key) == b"logo-bytes"
+
+    by_id = await store.resolve(asset_id=info.id)
+    by_name = await store.resolve(name="logo")
+    assert by_id is not None and by_id.id == info.id
+    assert by_name is not None and by_name.id == info.id
+    assert await store.resolve(asset_id=str(uuid.uuid4())) is None
+
+
+async def test_save_from_binary_ref_and_dedupe(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    ws = await _seed_workspace(admin_engine)
+    object_store = InMemoryObjectStore()
+    ws_store = WorkspaceObjectStore(object_store, ws)
+    store = _store(engine_role_engine, object_store, ws)
+
+    # A `BinaryRef` pointing at already-stored run bytes is dereferenced.
+    key = f"ws/{ws}/binary/bin-1"
+    await ws_store.put_bytes(key, b"clip")
+    ref = BinaryRef(id="bin-1", mime_type="video/mp4", size_bytes=4, storage_key=key)
+    first = await store.save(data=ref, name="intro", mime_type="video/mp4")
+    assert first.kind == "video"
+
+    # Identical bytes collapse to the existing asset (content-hash dedupe).
+    again = await store.save(data=b"clip", name="intro-copy", mime_type="video/mp4")
+    assert again.id == first.id
+
+
+async def test_dedupe_merges_new_tags_and_flags_deduped(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    # R7: a dedupe hit must not silently discard the new call's tags — it
+    # set-unions them into the existing row (engine-role column-scoped UPDATE,
+    # migration 0045) so a re-save that adds a tag is still findable by it.
+    ws = await _seed_workspace(admin_engine)
+    object_store = InMemoryObjectStore()
+    store = _store(engine_role_engine, object_store, ws)
+
+    first = await store.save(
+        data=b"pitch", name="pitch", mime_type="text/plain", metadata={"tags": ["draft"]}
+    )
+    assert first.deduped is False  # a fresh save is never a dedupe hit
+
+    again = await store.save(
+        data=b"pitch", name="ignored", mime_type="text/plain", metadata={"tags": ["approved"]}
+    )
+    assert again.id == first.id
+    assert again.deduped is True
+    assert again.name == "pitch"  # name/kind stay put — the bytes are immutable
+    assert set(again.metadata.get("tags", [])) == {"draft", "approved"}
+
+    # The merged tag is now findable via List-by-tag — the exact miss R7 fixes.
+    assert [a.id for a in await store.list(tags=["approved"])] == [first.id]
+    assert [a.id for a in await store.list(tags=["draft"])] == [first.id]
+
+    # A re-save that adds no new tag stays deduped but skips the needless UPDATE.
+    third = await store.save(data=b"pitch", name="x", mime_type="text/plain")
+    assert third.deduped is True and third.id == first.id
+
+
+class _FailingObjectStore(InMemoryObjectStore):
+    """An object store whose `put_bytes` fails, to exercise the write-path
+    orphan guard (R8): the row INSERT must roll back with the transaction."""
+
+    async def put_bytes(self, key: str, data: bytes) -> None:
+        raise RuntimeError("backend down")
+
+
+async def test_row_not_persisted_when_put_bytes_fails(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    # R8: bytes are stored after the row INSERT, inside one transaction, so a
+    # `put_bytes` failure rolls the row back — never a committed row pointing at
+    # absent bytes.
+    ws = await _seed_workspace(admin_engine)
+    store = _store(engine_role_engine, _FailingObjectStore(), ws)
+
+    with pytest.raises(RuntimeError, match="backend down"):
+        await store.save(data=b"doomed", name="doomed", mime_type="text/plain")
+
+    # A fresh store (working backend) sees no row — the INSERT rolled back.
+    verify = _store(engine_role_engine, InMemoryObjectStore(), ws)
+    assert await verify.list() == []
+    assert await verify.resolve(name="doomed") is None
+
+
+async def test_list_filters(engine_role_engine: AsyncEngine, admin_engine: AsyncEngine) -> None:
+    ws = await _seed_workspace(admin_engine)
+    object_store = InMemoryObjectStore()
+    store = _store(engine_role_engine, object_store, ws)
+    await store.save(data=b"img", name="pic", mime_type="image/png", metadata={"tags": ["promo"]})
+    await store.save(data=b"doc", name="notes", mime_type="text/plain")
+    # An uploaded asset (no run) to exercise the source filter.
+    uploaded = _store(engine_role_engine, object_store, ws, run_id=None)
+    await uploaded.save(data=b"brand", name="brandbook", mime_type="application/pdf")
+
+    assert [a.name for a in await store.list(kind="image")] == ["pic"]
+    assert [a.name for a in await store.list(tags=["promo"])] == ["pic"]
+    assert [a.name for a in await store.list(name_query="not")] == ["notes"]
+    assert [a.name for a in await store.list(source="uploaded")] == ["brandbook"]
+    generated = {a.name for a in await store.list(source="generated")}
+    assert generated == {"pic", "notes"}
+
+
+async def test_tenant_isolation(engine_role_engine: AsyncEngine, admin_engine: AsyncEngine) -> None:
+    ws_a = await _seed_workspace(admin_engine)
+    ws_b = await _seed_workspace(admin_engine)
+    object_store = InMemoryObjectStore()
+    store_a = _store(engine_role_engine, object_store, ws_a)
+    store_b = _store(engine_role_engine, object_store, ws_b)
+
+    info = await store_a.save(data=b"a-only", name="secret", mime_type="text/plain")
+    # RLS fences B out entirely — it cannot resolve or list A's asset.
+    assert await store_b.resolve(asset_id=info.id) is None
+    assert await store_b.resolve(name="secret") is None
+    assert await store_b.list() == []
+    # A still sees it.
+    assert (await store_a.resolve(asset_id=info.id)) is not None

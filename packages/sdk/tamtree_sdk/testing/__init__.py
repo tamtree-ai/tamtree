@@ -6,6 +6,7 @@ Requires the `testing` extra (`pip install tamtree-sdk[testing]`).
 """
 
 from tamtree_sdk.testing.contracts import (
+    AssetStoreContract,
     AuditSinkContract,
     AuthProviderContract,
     CredentialProviderContract,
@@ -25,6 +26,7 @@ from tamtree_sdk.testing.fakes import FakeExecutionContext, FakeIngestContext
 from tamtree_sdk.testing.node_test_kit import Cassette, FakeContext, NodeTestKit, RecordingTransport
 
 __all__ = [
+    "AssetStoreContract",
     "AuditSinkContract",
     "AuthProviderContract",
     "Cassette",

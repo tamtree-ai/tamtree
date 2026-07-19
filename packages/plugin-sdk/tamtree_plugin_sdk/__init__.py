@@ -14,6 +14,9 @@ checks at boot.
 
 from tamtree_sdk import CONTRACTS_VERSION as CONTRACTS_VERSION
 from tamtree_sdk import AdapterCapabilities as AdapterCapabilities
+from tamtree_sdk import AssetInfo as AssetInfo
+from tamtree_sdk import AssetSource as AssetSource
+from tamtree_sdk import AssetStore as AssetStore
 from tamtree_sdk import AuditEntry as AuditEntry
 from tamtree_sdk import AuditSink as AuditSink
 from tamtree_sdk import AuthProvider as AuthProvider
@@ -59,6 +62,9 @@ from tamtree_sdk import WorkspaceResolver as WorkspaceResolver
 __all__ = [
     "CONTRACTS_VERSION",
     "AdapterCapabilities",
+    "AssetInfo",
+    "AssetSource",
+    "AssetStore",
     "AuditEntry",
     "AuditSink",
     "AuthProvider",

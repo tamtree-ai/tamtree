@@ -17,7 +17,15 @@ import sys
 import time
 from typing import Any, ClassVar
 
-from tamtree_sdk import ExecutionContext, Item, NodeManifest, ToolLimits, ToolResult, ToolSpec
+from tamtree_sdk import (
+    BinaryPutter,
+    ExecutionContext,
+    Item,
+    NodeManifest,
+    ToolLimits,
+    ToolResult,
+    ToolSpec,
+)
 
 from tamtree_nodes.utility import _manifest
 
@@ -63,7 +71,11 @@ class SubprocessToolRuntime:
         workspace_id: str,
         idempotency_key: str | None,
         limits: ToolLimits,
+        binary_store: BinaryPutter | None = None,
     ) -> ToolResult:
+        # T7 (SEC-D3-gated) will consume `binary_store` for code-node binary
+        # materialization; T6 only threads it through the runtime seam.
+        del binary_store
         if tool.side_effecting and idempotency_key is None:
             raise ValueError(f"tool {tool.id!r} is side-effecting: idempotency_key is required")
         if idempotency_key is not None and idempotency_key in self._ledger:

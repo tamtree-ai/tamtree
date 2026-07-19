@@ -22,10 +22,14 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from collections.abc import AsyncIterator
 from typing import Any
 from urllib.parse import urlparse
 
 __all__ = ["S3ObjectStore"]
+
+# Download streaming chunk (R4): mirrors the engine store's chunk size.
+_STREAM_CHUNK_BYTES = 1024 * 1024
 
 # One S3 key segment. Mirrors FileObjectStore._KEY_SEGMENT so the two backends
 # accept exactly the same keys (a `file://` dev run and an `s3://` prod run map
@@ -118,6 +122,32 @@ class S3ObjectStore:
             return resp["Body"].read()  # type: ignore[no-any-return]
 
         return await asyncio.to_thread(_read)
+
+    async def stream_bytes(self, key: str) -> AsyncIterator[bytes]:
+        """Stream the object body a chunk at a time off the event loop (each
+        blocking read runs in a worker thread), so a large download never
+        buffers the whole object in the api process (R4). A missing object
+        yields nothing."""
+        full_key = self._key(key, ".bin")
+
+        def _open() -> Any | None:
+            try:
+                resp = self._client.get_object(Bucket=self._bucket, Key=full_key)
+            except self._client.exceptions.NoSuchKey:
+                return None
+            return resp["Body"]
+
+        body = await asyncio.to_thread(_open)
+        if body is None:
+            return
+        try:
+            while True:
+                chunk = await asyncio.to_thread(body.read, _STREAM_CHUNK_BYTES)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            await asyncio.to_thread(body.close)
 
     async def delete_prefix(self, prefix: str) -> None:
         """Delete every object under `prefix` (both `.json` and `.bin` channels

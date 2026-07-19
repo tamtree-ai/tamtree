@@ -26,6 +26,8 @@ from temporalio.exceptions import (
 )
 
 with workflow.unsafe.imports_passed_through():
+    from tamtree_sdk.items import BinaryRef
+
     from tamtree_engine.activities.crew import CrewActivities
     from tamtree_engine.activities.evals import EvalActivities
     from tamtree_engine.activities.guardrails import GuardrailActivities
@@ -360,7 +362,12 @@ class PipelineWorkflow:
                     continue
                 results[node.id] = await workflow.execute_activity_method(
                     PipelineActivities.persist_crew_node_output,
-                    PersistCrewNodeOutputInput(run=inp, node_id=node.id, answer=child.answer or ""),
+                    PersistCrewNodeOutputInput(
+                        run=inp,
+                        node_id=node.id,
+                        answer=child.answer or "",
+                        binary=child.binary,
+                    ),
                     start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
                     retry_policy=_HOUSEKEEPING_RETRY,
                 )
@@ -633,13 +640,21 @@ class CrewWorkflow:
         *,
         error: str | None = None,
         answer: str | None = None,
+        binary: dict[str, BinaryRef] | None = None,
     ) -> RunOutput:
         """Terminal path (§6.4). A nested crew-as-node (P4.10b) shares the
         parent run row and has a synthetic thread, so it records no terminal
         status or conversation pointer — it returns the outcome (with the
-        final answer) for the parent pipeline to persist as the node output."""
+        final answer and any P14 T6 binary refs) for the parent pipeline to
+        persist as the node output."""
         if inp.nested:
-            return RunOutput(run_id=inp.run_id, status=status, error=error, answer=answer)
+            return RunOutput(
+                run_id=inp.run_id,
+                status=status,
+                error=error,
+                answer=answer,
+                binary=binary or {},
+            )
         output = await self._finalize(
             FinalizeRunInput(run=run, status=status, error=error), inp.conversation_id
         )
@@ -711,6 +726,7 @@ class CrewWorkflow:
         )
         turns, resume = inp.start_turns, inp.resume_value  # set on Continue-As-New
         answer: str | None = None
+        binary: dict[str, BinaryRef] = {}  # P14 T6: refs from the final segment's tools
         while turns < crew.max_iterations:
             try:
                 seg: SegmentResult = await workflow.execute_activity_method(
@@ -750,6 +766,7 @@ class CrewWorkflow:
                 return await self._finish(inp, run, "cancelled", error="budget_exceeded")
             if seg.kind == "final_answer":
                 answer = seg.answer
+                binary = seg.binary
                 break
             if seg.kind == "pipeline_call":
                 # P4.10c: the lead agent called `run_pipeline`. Run the child
@@ -790,7 +807,7 @@ class CrewWorkflow:
             # wired. Inline-tier checks ran per model call in the harness
             # middleware.
             await _run_async_guardrails(AsyncGuardrailInput(run=run, text=answer))
-        return await self._finish(inp, run, "succeeded", answer=answer)
+        return await self._finish(inp, run, "succeeded", answer=answer, binary=binary)
 
     async def _pipeline_call_resume(
         self, inp: CrewRunInput, run: RunInput, seg: SegmentResult, ordinal: int

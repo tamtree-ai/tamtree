@@ -1,7 +1,9 @@
 /**
- * Split auth chrome from the demo's login.html: a deep-green brand side panel
+ * Split auth chrome from the demo's login.html: a burnt-orange brand side panel
  * (logo + positioning copy, pinned quote) beside a form panel that centers a
- * 380px column. The side panel drops out below 900px, like the demo.
+ * 380px column. The side panel drops out below 900px, like the demo. The inline
+ * logo is a translucent-white tile — brand-color-agnostic, so it reads on the
+ * orange panel unchanged (D8).
  */
 
 import type { ReactNode } from 'react';
@@ -27,7 +29,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
     <div className="grid min-h-screen min-[900px]:grid-cols-2">
       <div
         className="hidden flex-col p-14 text-white min-[900px]:flex"
-        style={{ background: 'linear-gradient(160deg, #0f3d29, #1e7a52 90%)' }}
+        style={{ background: 'linear-gradient(160deg, #3f1a06, #db5210 90%)' }}
       >
         <div className="flex items-center gap-3">
           <SideLogo />

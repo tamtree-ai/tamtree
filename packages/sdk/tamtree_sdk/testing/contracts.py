@@ -8,6 +8,7 @@ against your implementation. Bases are deliberately not collected directly
 
 import pytest
 
+from tamtree_sdk.assets import AssetInfo, AssetStore
 from tamtree_sdk.context import ExecutionContext, Node
 from tamtree_sdk.extensions import (
     CredentialProvider,
@@ -33,9 +34,9 @@ from tamtree_sdk.hooks import (
     WorkspaceContext,
     WorkspaceResolver,
 )
-from tamtree_sdk.items import Item
+from tamtree_sdk.items import BinaryRef, Item
 from tamtree_sdk.manifest import NodeManifest
-from tamtree_sdk.testing.fakes import FakeExecutionContext, FakeIngestContext
+from tamtree_sdk.testing.fakes import FakeBinaryPutter, FakeExecutionContext, FakeIngestContext
 from tamtree_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
 from tamtree_sdk.vectorstore import Chunk, ScoredChunk, VectorStoreAdapter
 
@@ -262,6 +263,33 @@ class ToolRuntimeContract:
         assert replay.deduplicated is True
         assert replay.output == first.output
 
+    async def test_execute_accepts_binary_store(self) -> None:
+        """P14 T6 (§17.6, CONTRACTS_VERSION 1.2.0): every conforming runtime
+        must accept the `binary_store` handle — additive, so tools that
+        never emit binary keep working unchanged."""
+        runtime = self.make_runtime()
+        putter = FakeBinaryPutter(workspace_id="ws_a", binaries={})
+        result = await runtime.execute(
+            self.make_tool(),
+            {"message": "hi"},
+            workspace_id="ws_a",
+            idempotency_key=None,
+            limits=ToolLimits(),
+            binary_store=putter,
+        )
+        assert isinstance(result, ToolResult)
+        assert isinstance(result.binary, dict)
+
+    async def test_tool_result_binary_round_trips_json(self) -> None:
+        """The idempotency cache stores `ToolResult.model_dump(mode="json")`
+        (§17.8) — a `binary` ref must survive that round trip unchanged."""
+        ref = BinaryRef(
+            id="b1", mime_type="image/png", size_bytes=10, storage_key="ws/ws_a/binary/b1"
+        )
+        result = ToolResult(ok=True, output={}, error=None, duration_ms=1, binary={"image": ref})
+        restored = ToolResult.model_validate(result.model_dump(mode="json"))
+        assert restored == result
+
 
 class VectorStoreAdapterContract:
     def make_adapter(self) -> VectorStoreAdapter:
@@ -398,6 +426,68 @@ class AuditSinkContract:
         sink = self.make_sink()
         assert isinstance(sink, AuditSink)
         await sink.record(AuditEntry(action="flow.publish", workspace_id="ws_a"))
+
+
+class AssetStoreContract:
+    """§17.3 `AssetStore` conformance: immutable save with content-hash dedupe,
+    resolve by id/name, and filtered listing (all tenant-scoped)."""
+
+    def make_store(self) -> AssetStore:
+        raise NotImplementedError("override make_store()")
+
+    async def test_save_then_resolve_by_id_and_name(self) -> None:
+        store = self.make_store()
+        assert isinstance(store, AssetStore)
+        info = await store.save(
+            data=b"logo-bytes", name="logo", mime_type="image/png", metadata={"tags": ["brand"]}
+        )
+        assert isinstance(info, AssetInfo)
+        assert info.kind == "image"  # auto-detected from the MIME type
+        assert info.source == "generated"  # a save from a run is generated
+        assert info.content_storage_key == f"{info.storage_key}/content"
+        assert (await store.resolve(asset_id=info.id)) == info
+        assert (await store.resolve(name="logo")) == info
+
+    async def test_save_dedupes_identical_bytes(self) -> None:
+        store = self.make_store()
+        first = await store.save(data=b"same", name="a", mime_type="text/plain")
+        again = await store.save(data=b"same", name="b", mime_type="text/plain")
+        assert again.id == first.id  # content-hash dedupe returns the existing asset
+
+    async def test_dedupe_merges_tags_and_flags_deduped(self) -> None:
+        store = self.make_store()
+        first = await store.save(
+            data=b"same", name="a", mime_type="text/plain", metadata={"tags": ["draft"]}
+        )
+        assert first.deduped is False  # a fresh save is never a dedupe hit
+        again = await store.save(
+            data=b"same", name="b", mime_type="text/plain", metadata={"tags": ["approved"]}
+        )
+        assert again.id == first.id
+        assert again.deduped is True  # dedupe hit is flagged
+        assert set(again.metadata.get("tags", [])) == {"draft", "approved"}  # tags merged in
+        # The merged tag is findable via List-by-tag (the bug R7 fixes).
+        assert [a.id for a in await store.list(tags=["approved"])] == [first.id]
+
+    async def test_resolve_missing_returns_none(self) -> None:
+        store = self.make_store()
+        assert await store.resolve(asset_id="nope") is None
+        assert await store.resolve(name="nope") is None
+        assert await store.resolve() is None
+
+    async def test_list_filters_by_kind_and_tags(self) -> None:
+        store = self.make_store()
+        await store.save(
+            data=b"img", name="pic", mime_type="image/png", metadata={"tags": ["promo"]}
+        )
+        await store.save(data=b"doc", name="notes", mime_type="text/plain")
+        images = await store.list(kind="image")
+        assert [a.name for a in images] == ["pic"]
+        promo = await store.list(tags=["promo"])
+        assert [a.name for a in promo] == ["pic"]
+        by_name = await store.list(name_query="not")
+        assert [a.name for a in by_name] == ["notes"]
+        assert await store.list(kind="video") == []
 
 
 class NodeContract:

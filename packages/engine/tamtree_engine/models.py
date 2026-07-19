@@ -9,6 +9,7 @@ from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+from tamtree_sdk.items import BinaryRef
 
 __all__ = [
     "MAX_NESTING_DEPTH",
@@ -311,6 +312,9 @@ class SegmentResult(BaseModel):
     # P4.9 kill-switch: set by `run_crew_segment` after the segment's ledger
     # write; the workflow finalizes `cancelled` instead of looping on.
     budget_exceeded: bool = False
+    # P14 T6: refs (never bytes, §6.2) for binary a tool produced this
+    # segment, keyed by tool-call — carried to the crew node's output item.
+    binary: dict[str, BinaryRef] = Field(default_factory=dict)
 
 
 class StepResult(BaseModel):
@@ -339,6 +343,9 @@ class RunOutput(BaseModel):
     # P4.10b: a nested crew's final answer — the parent pipeline persists it
     # as the crew node's "main" output so downstream nodes can read it.
     answer: str | None = None
+    # P14 T6: refs (never bytes, §6.2) for binary a tool produced — persisted
+    # onto the crew node's output item alongside `answer`.
+    binary: dict[str, BinaryRef] = Field(default_factory=dict)
 
 
 class NodeStepInput(BaseModel):
@@ -380,6 +387,10 @@ class PersistCrewNodeOutputInput(BaseModel):
     run: RunInput
     node_id: str
     answer: str
+    # P14 T6: refs (never bytes, §6.2) for binary the crew's tools produced —
+    # written onto the node's "main" output item so a downstream Save Asset
+    # persists them.
+    binary: dict[str, BinaryRef] = Field(default_factory=dict)
 
 
 class StageSubflowInput(BaseModel):

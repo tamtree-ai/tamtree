@@ -10,7 +10,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 
 import { Button } from '../components/ui/button';
-import { FIELD_CLASS } from '../components/ui/dialog-shell';
+import { fieldClass } from '../components/ui/input';
 import { getOnlineConfig, putOnlineConfig } from '../lib/evals';
 import { listFeedback, type FeedbackItem } from '../lib/feedback';
 import { listFlows } from '../lib/flows';
@@ -71,7 +71,7 @@ function OnlineQualityCard() {
             type="number"
             min={0}
             max={100}
-            className={cn(FIELD_CLASS, 'w-20')}
+            className={cn(fieldClass, 'w-20')}
             value={sampleValue}
             onChange={(event) => setSamplePct(event.target.value)}
           />
@@ -86,7 +86,7 @@ function OnlineQualityCard() {
             type="number"
             min={1}
             max={100}
-            className={cn(FIELD_CLASS, 'w-20')}
+            className={cn(fieldClass, 'w-20')}
             value={driftValue}
             onChange={(event) => setDriftPct(event.target.value)}
           />

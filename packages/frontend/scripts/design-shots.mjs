@@ -1,12 +1,10 @@
 /**
- * Design-fidelity screenshot harness (P2.1a acceptance): drives the real app
- * through register → studio shell with headless Chrome and captures light +
- * dark screenshots, plus the matching demo/v2.0 reference pages when
- * TAMTREE_DESIGN_REF points at the planning repo's demo/v2.0 directory.
- * Also asserts the forced-theme override (data-theme) wins over the OS.
+ * Design-fidelity screenshot harness (P2.1b design-system adoption): drives the
+ * real app through register → studio shell with headless Chrome and captures
+ * light + dark screenshots. Also asserts the forced-theme override (data-theme)
+ * wins over the OS.
  *
  * Usage: node scripts/design-shots.mjs [output-dir]
- *   TAMTREE_DESIGN_REF=~/sites/multiagent/demo/v2.0  (optional, for refs)
  *   Requires `make infra` + the API (:8000) and Vite (:5173) running.
  */
 
@@ -16,7 +14,6 @@ import { chromium } from 'playwright-core';
 
 const OUT = resolve(process.argv[2] ?? 'design-shots');
 const APP = process.env.TAMTREE_APP_URL ?? 'http://localhost:5173';
-const REF = process.env.TAMTREE_DESIGN_REF;
 
 mkdirSync(OUT, { recursive: true });
 
@@ -24,6 +21,7 @@ const browser = await chromium.launch({ channel: 'chrome' });
 let failures = 0;
 
 async function shoot(page, name) {
+  await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: `${OUT}/${name}.png`, fullPage: false });
   console.log(`  shot ${name}.png`);
 }
@@ -40,14 +38,6 @@ async function inBothThemes(url, name, prepare) {
     await shoot(page, `${name}-${colorScheme}`);
     await context.close();
   }
-}
-
-// -- demo references (optional) ----------------------------------------------
-if (REF) {
-  await inBothThemes(`file://${resolve(REF)}/login.html`, 'ref-login');
-  await inBothThemes(`file://${resolve(REF)}/dashboard.html`, 'ref-dashboard');
-} else {
-  console.log('TAMTREE_DESIGN_REF not set — skipping demo reference shots');
 }
 
 // -- app: login --------------------------------------------------------------
@@ -75,7 +65,7 @@ for (const colorScheme of ['light', 'dark']) {
     await page.click('button[title="Switch to light theme"]');
     const forced = await page.getAttribute('html', 'data-theme');
     const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-    const pass = forced === 'light' && bg === 'rgb(244, 244, 241)';
+    const pass = forced === 'light' && bg === 'rgb(246, 244, 242)';
     console.log(
       `  forced-theme override: data-theme=${forced} body=${bg} ${pass ? 'PASS' : 'FAIL'}`,
     );

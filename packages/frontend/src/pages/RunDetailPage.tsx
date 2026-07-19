@@ -11,7 +11,8 @@ import { Link, useParams } from 'react-router';
 
 import { RunStatusBadge, startedByLabel } from '../components/RunStatusBadge';
 import { Button } from '../components/ui/button';
-import { DialogShell, FIELD_CLASS } from '../components/ui/dialog-shell';
+import { fieldClass } from '../components/ui/input';
+import { Modal } from '../components/ui/modal';
 import { KIND_TILE } from '../editor/tiles';
 import type { NodeManifest } from '../editor/types';
 import { api } from '../lib/api';
@@ -77,12 +78,26 @@ function AddToSuiteDialog({
   const savedTo = items.find((suite) => suite.id === suiteId)?.name ?? 'the suite';
 
   return (
-    <DialogShell
-      title="Add to eval suite"
-      subtitle="Turns what this step saw into a repeatable test case."
+    <Modal
+      isOpen
       onClose={onClose}
+      title="Add to eval suite"
+      description="Turns what this step saw into a repeatable test case."
+      maxWidth={480}
+      footer={
+        <>
+          <Button variant="ghost" size="sm" onClick={onClose}>
+            {add.isSuccess ? 'Done' : 'Cancel'}
+          </Button>
+          {!add.isSuccess && (
+            <Button size="sm" disabled={!suiteId || add.isPending} onClick={() => add.mutate()}>
+              {add.isPending ? 'Saving…' : 'Save as test case'}
+            </Button>
+          )}
+        </>
+      }
     >
-      <div className="space-y-3 px-5 py-4">
+      <div className="space-y-3">
         {add.isSuccess ? (
           <p className="text-[13px] text-ink-2">
             Saved — this run is now a test case in <span className="font-semibold">{savedTo}</span>
@@ -95,7 +110,7 @@ function AddToSuiteDialog({
             </label>
             <select
               id="case-suite"
-              className={FIELD_CLASS}
+              className={fieldClass}
               value={suiteId}
               onChange={(event) => setSuiteId(event.target.value)}
             >
@@ -119,17 +134,7 @@ function AddToSuiteDialog({
           </>
         )}
       </div>
-      <div className="flex items-center justify-end gap-2 border-t border-hairline px-5 py-3.5">
-        <Button variant="ghost" size="sm" onClick={onClose}>
-          {add.isSuccess ? 'Done' : 'Cancel'}
-        </Button>
-        {!add.isSuccess && (
-          <Button size="sm" disabled={!suiteId || add.isPending} onClick={() => add.mutate()}>
-            {add.isPending ? 'Saving…' : 'Save as test case'}
-          </Button>
-        )}
-      </div>
-    </DialogShell>
+    </Modal>
   );
 }
 
@@ -150,12 +155,29 @@ function SuggestFixDialog({
   });
 
   return (
-    <DialogShell
-      title="Suggest a fix"
-      subtitle={`Propose new wording for ${target.label}.`}
+    <Modal
+      isOpen
       onClose={onClose}
+      title="Suggest a fix"
+      description={`Propose new wording for ${target.label}.`}
+      footer={
+        <>
+          <Button variant="ghost" size="sm" onClick={onClose}>
+            {suggest.isSuccess ? 'Done' : 'Cancel'}
+          </Button>
+          {!suggest.isSuccess && (
+            <Button
+              size="sm"
+              disabled={!proposed.trim() || suggest.isPending}
+              onClick={() => suggest.mutate()}
+            >
+              {suggest.isPending ? 'Saving…' : 'Save suggestion'}
+            </Button>
+          )}
+        </>
+      }
     >
-      <div className="space-y-3 px-5 py-4">
+      <div className="space-y-3">
         {suggest.isSuccess ? (
           <p className="text-[13px] text-ink-2">
             Suggestion saved. Review and apply it under{' '}
@@ -176,7 +198,7 @@ function SuggestFixDialog({
               <textarea
                 id="fix-proposed"
                 rows={6}
-                className={FIELD_CLASS}
+                className={fieldClass}
                 value={proposed}
                 onChange={(event) => setProposed(event.target.value)}
               />
@@ -191,7 +213,7 @@ function SuggestFixDialog({
               <textarea
                 id="fix-why"
                 rows={2}
-                className={FIELD_CLASS}
+                className={fieldClass}
                 placeholder="What went wrong in this run?"
                 value={why}
                 onChange={(event) => setWhy(event.target.value)}
@@ -207,21 +229,7 @@ function SuggestFixDialog({
           </>
         )}
       </div>
-      <div className="flex items-center justify-end gap-2 border-t border-hairline px-5 py-3.5">
-        <Button variant="ghost" size="sm" onClick={onClose}>
-          {suggest.isSuccess ? 'Done' : 'Cancel'}
-        </Button>
-        {!suggest.isSuccess && (
-          <Button
-            size="sm"
-            disabled={!proposed.trim() || suggest.isPending}
-            onClick={() => suggest.mutate()}
-          >
-            {suggest.isPending ? 'Saving…' : 'Save suggestion'}
-          </Button>
-        )}
-      </div>
-    </DialogShell>
+    </Modal>
   );
 }
 

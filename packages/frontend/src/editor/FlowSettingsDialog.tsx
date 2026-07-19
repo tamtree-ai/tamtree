@@ -8,7 +8,8 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { Button } from '../components/ui/button';
-import { DialogShell, FIELD_CLASS } from '../components/ui/dialog-shell';
+import { fieldClass } from '../components/ui/input';
+import { Modal } from '../components/ui/modal';
 import { listFlows } from '../lib/flows';
 import type { FlowSettings } from './types';
 
@@ -30,46 +31,48 @@ export function FlowSettingsDialog({
   );
 
   return (
-    <DialogShell
-      title="Flow settings"
-      subtitle="What should happen around a run of this flow."
+    <Modal
+      isOpen
       onClose={onClose}
+      title="Flow settings"
+      description="What should happen around a run of this flow."
+      maxWidth={480}
+      footer={
+        <>
+          <Button variant="ghost" size="sm" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button size="sm" onClick={() => onSave({ error_flow_id: errorFlowId || null })}>
+            Save
+          </Button>
+        </>
+      }
     >
-      <div className="space-y-3 px-5 py-4">
-        <div>
-          <label
-            className="mb-1.5 block text-[12.5px] font-semibold text-ink-2"
-            htmlFor="error-flow"
-          >
-            If this flow fails
-          </label>
-          <select
-            id="error-flow"
-            className={FIELD_CLASS}
-            value={errorFlowId}
-            onChange={(event) => setErrorFlowId(event.target.value)}
-          >
-            <option value="">Do nothing</option>
-            {handlers.map((flow) => (
-              <option key={flow.id} value={flow.id}>
-                {flow.name}
-              </option>
-            ))}
-          </select>
-          <p className="mt-1 text-[12px] text-ink-3">
-            The chosen flow runs with the error details whenever a run of this flow fails. Add an
-            Error Trigger node to it so it can read them.
-          </p>
-        </div>
+      <div>
+        <label
+          className="mb-1.5 block text-[12.5px] font-semibold text-ink-2"
+          htmlFor="error-flow"
+        >
+          If this flow fails
+        </label>
+        <select
+          id="error-flow"
+          className={fieldClass}
+          value={errorFlowId}
+          onChange={(event) => setErrorFlowId(event.target.value)}
+        >
+          <option value="">Do nothing</option>
+          {handlers.map((flow) => (
+            <option key={flow.id} value={flow.id}>
+              {flow.name}
+            </option>
+          ))}
+        </select>
+        <p className="mt-1 text-[12px] text-ink-3">
+          The chosen flow runs with the error details whenever a run of this flow fails. Add an
+          Error Trigger node to it so it can read them.
+        </p>
       </div>
-      <div className="flex items-center justify-end gap-2 border-t border-hairline px-5 py-3.5">
-        <Button variant="ghost" size="sm" onClick={onClose}>
-          Cancel
-        </Button>
-        <Button size="sm" onClick={() => onSave({ error_flow_id: errorFlowId || null })}>
-          Save
-        </Button>
-      </div>
-    </DialogShell>
+    </Modal>
   );
 }

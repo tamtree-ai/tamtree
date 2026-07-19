@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -40,6 +40,75 @@ describe('App', () => {
     );
     renderAt('/dashboard');
     expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+  });
+
+  it('reaches the dashboard on the first login attempt after a 401 bounce', async () => {
+    const user = {
+      id: 'u1',
+      email: 'ada@example.com',
+      name: 'Ada',
+      workspace_id: 'ws1',
+      workspace_name: "Ada's workspace",
+      role: 'owner',
+    };
+    let signedIn = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/auth/login')) {
+          signedIn = true;
+          return new Response(JSON.stringify(user), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url.includes('/api/insights/summary')) {
+          return new Response(
+            JSON.stringify({
+              range_days: 30,
+              totals: {
+                runs: 0,
+                succeeded: 0,
+                failed: 0,
+                cancelled: 0,
+                active_flows: 0,
+                cost_usd: 0,
+                tokens_in: 0,
+                tokens_out: 0,
+              },
+              daily: [],
+              top_flows: [],
+              quality: [],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (!signedIn) {
+          return new Response(
+            JSON.stringify({ error: { code: 'unauthorized', message: 'Sign in required' } }),
+            { status: 401, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(JSON.stringify(user), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+
+    // Land on a protected route so the session query caches null before login.
+    renderAt('/dashboard');
+    const signIn = await screen.findByRole('button', { name: 'Sign in' });
+    fireEvent.change(screen.getByLabelText('Email'), {
+      target: { value: 'ada@example.com' },
+    });
+    fireEvent.change(screen.getByLabelText('Password'), {
+      target: { value: 'hunter22' },
+    });
+    fireEvent.click(signIn);
+
+    expect(await screen.findByRole('link', { name: 'Workflows' })).toBeInTheDocument();
   });
 
   it('shows the studio shell with the WS5 nav when signed in', async () => {

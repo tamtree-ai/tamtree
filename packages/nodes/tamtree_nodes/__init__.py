@@ -4,6 +4,7 @@ any third-party plugin would use (D10)."""
 
 from typing import Any
 
+from tamtree_nodes.assets import ListAssetsNode, LoadAssetNode, SaveAssetNode
 from tamtree_nodes.code import CodeNode, SubprocessToolRuntime
 from tamtree_nodes.connectors import CONNECTOR_NODES
 from tamtree_nodes.connectors.launch import (
@@ -12,6 +13,8 @@ from tamtree_nodes.connectors.launch import (
     GoogleSheetsAppendNode,
     NotionCreatePageNode,
     PostgresQueryNode,
+    S3GetObjectNode,
+    S3ListObjectsNode,
     S3PutObjectNode,
     SlackPostMessageNode,
     TelegramSendMessageNode,
@@ -62,7 +65,12 @@ UtilityNode = (
     | GoogleSheetsAppendNode
     | GmailSendNode
     | S3PutObjectNode
+    | S3GetObjectNode
+    | S3ListObjectsNode
     | PostgresQueryNode
+    | SaveAssetNode
+    | LoadAssetNode
+    | ListAssetsNode
 )
 
 # `tamtree.nodes` entry-point target: the registry registers each instance
@@ -85,6 +93,9 @@ UTILITY_NODES: list[Any] = [
     CodeNode(),
     HttpRequestNode(),
     PollTriggerNode(),
+    SaveAssetNode(),
+    LoadAssetNode(),
+    ListAssetsNode(),
     *CONNECTOR_NODES,
 ]
 
@@ -97,10 +108,13 @@ __all__ = [
     "FilterNode",
     "HttpRequestNode",
     "IfNode",
+    "ListAssetsNode",
+    "LoadAssetNode",
     "ManualTriggerNode",
     "MergeNode",
     "NoOpNode",
     "PollTriggerNode",
+    "SaveAssetNode",
     "ScheduleTriggerNode",
     "SetNode",
     "SubprocessToolRuntime",

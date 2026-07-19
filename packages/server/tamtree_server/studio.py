@@ -196,6 +196,26 @@ class TriggerHealthPage(BaseModel):
     items: list[TriggerHealthOut] = []
 
 
+class TriggerAttentionOut(BaseModel):
+    """One enabled trigger currently in error, named by its flow — the payload
+    for the workspace-level "needs attention" surface (Runs page). Carries the
+    flow name and the already-sanitized `last_error` (LL6) so an owner learns a
+    workflow stopped triggering without opening each flow's editor."""
+
+    trigger_id: str
+    flow_id: str
+    flow_name: str
+    kind: str
+    node_id: str | None = None
+    last_fire_at: datetime | None = None
+    last_status: str | None = None
+    last_error: str | None = None
+
+
+class TriggerAttentionPage(BaseModel):
+    items: list[TriggerAttentionOut] = []
+
+
 class PromotionGateIn(BaseModel):
     threshold: float = 0.9
 
@@ -807,6 +827,47 @@ async def list_trigger_health(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) ->
             )
         )
     return TriggerHealthPage(items=items)
+
+
+@studio_flows_router.get("/triggers/attention")
+async def list_trigger_attention(ctx: WorkspaceDep, deps: DepsDep) -> TriggerAttentionPage:
+    """Workspace-wide "needs attention": every *enabled* trigger whose last fire
+    errored, across all flows (RLS-scoped, I1) — powers the Runs page banner so
+    an owner discovers a workflow has stopped triggering without opening each
+    editor. A failing trigger creates no run, so it is invisible in the run list
+    itself; this is the same sanitized `trigger_state` health, lifted to the
+    workspace. `last_error` is already scrubbed of URLs/secrets (LL6) and is
+    shown verbatim. Newest failure first; no Temporal round-trip (unlike the
+    per-flow health) — a banner never needs `next_fire_at`."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT t.id, t.type, t.flow_id, f.name AS flow_name, t.config,"
+                    " ts.last_fire_at, ts.last_status, ts.last_error"
+                    " FROM triggers t JOIN flows f ON f.id = t.flow_id"
+                    " JOIN trigger_state ts ON ts.trigger_id = t.id"
+                    " WHERE t.enabled AND ts.last_status = 'error'"
+                    " ORDER BY ts.last_fire_at DESC NULLS LAST"
+                )
+            )
+        ).all()
+    items = []
+    for row in rows:
+        node_id = (row.config or {}).get("node_id")
+        items.append(
+            TriggerAttentionOut(
+                trigger_id=str(row.id),
+                flow_id=str(row.flow_id),
+                flow_name=str(row.flow_name),
+                kind=str(row.type),
+                node_id=str(node_id) if node_id else None,
+                last_fire_at=row.last_fire_at,
+                last_status=row.last_status,
+                last_error=row.last_error,
+            )
+        )
+    return TriggerAttentionPage(items=items)
 
 
 async def _next_fire_at(deps: DepsDep, schedule_id: Any) -> datetime | None:

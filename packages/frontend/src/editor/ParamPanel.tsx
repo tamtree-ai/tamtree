@@ -26,6 +26,7 @@ import {
 import { Switch } from '../components/ui/switch';
 import { cn } from '../lib/utils';
 import { listAgents } from '../lib/agents';
+import { assetKindLabel, listAssets } from '../lib/assets';
 import { listCredentials, listCredentialTypes, oauthAuthorizeUrl } from '../lib/credentials';
 import type { TriggerHealth } from '../lib/flows';
 import { CONTROL_CLASS, toText } from './controls';
@@ -321,6 +322,48 @@ function AgentReferenceControl({
           Edit this agent →
         </a>
       )}
+    </div>
+  );
+}
+
+/** Load Asset picker (P14): the node's `asset_id` param renders as a dropdown
+ *  of the workspace library — "use our logo in this flow" is a click, not an id
+ *  paste. Same shape as the credential picker; the `name` field below stays for
+ *  loading by name or an expression. */
+function AssetPickerRow({
+  field,
+  value,
+  onChange,
+}: {
+  field: ParamField;
+  value: unknown;
+  onChange: (name: string, value: unknown) => void;
+}) {
+  const assets = useQuery({ queryKey: ['assets', { limit: 500 }], queryFn: () => listAssets({ limit: 500 }) });
+  const items = assets.data?.items ?? [];
+  const selectedId = value == null ? '' : String(value);
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label>{field.label}</Label>
+      <Select value={selectedId || undefined} onValueChange={(next) => onChange('asset_id', next)}>
+        <SelectTrigger aria-label={field.label}>
+          <SelectValue placeholder="Choose an asset" />
+        </SelectTrigger>
+        <SelectContent>
+          {items.map((asset) => (
+            <SelectItem key={asset.id} value={asset.id}>
+              {asset.name} ({assetKindLabel(asset.kind)})
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <p className="text-[12px] text-ink-3">
+        {items.length === 0 && 'Nothing in your library yet. '}
+        <Link to="/assets" className="font-semibold text-brand hover:underline">
+          Open the Asset Library →
+        </Link>
+      </p>
     </div>
   );
 }
@@ -640,6 +683,8 @@ export function ParamPanel({
   const hasModelPicker = manifest.params.some((field) => field.name === 'model_profile');
   const hasModelTier =
     hasModelPicker && manifest.params.some((field) => field.name === 'model_tier');
+  // P14: the Load Asset node's `asset_id` param renders as a library picker.
+  const isLoadAsset = manifest.name === 'tamtree.load_asset';
   const visible = manifest.params
     .filter((field) => isFieldVisible(field, values))
     .filter((field) => !(hasModelTier && field.name === 'model_tier'));
@@ -695,6 +740,13 @@ export function ParamPanel({
                 profileValue={values.model_profile ?? ''}
                 tierValue={values.model_tier ?? ''}
                 hasTier={hasModelTier}
+                onChange={onChange}
+              />
+            ) : isLoadAsset && field.name === 'asset_id' ? (
+              <AssetPickerRow
+                key={`${instance.id}:${field.name}`}
+                field={field}
+                value={values.asset_id ?? ''}
                 onChange={onChange}
               />
             ) : (

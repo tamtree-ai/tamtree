@@ -129,6 +129,11 @@ class Settings(BaseSettings):
     max_poll_response_bytes: int = Field(
         default=10 * 1024 * 1024, validation_alias="TAMTREE_MAX_POLL_RESPONSE_BYTES"
     )
+    # WM4 (D-WM2): self-hosted OSS lets any member create workspaces; a SaaS
+    # deployment flips this off (and meters/gates via EntitlementGate, §17.7).
+    allow_workspace_create: bool = Field(
+        default=True, validation_alias="TAMTREE_ALLOW_WORKSPACE_CREATE"
+    )
 
     def egress_block_private_effective(self) -> bool:
         """SEC-C1 default: block private ranges in prod, allow in dev/Compose."""

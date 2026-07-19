@@ -10,9 +10,15 @@ from tamtree_sdk import FlowDefinition, PluginRegistry
 from tamtree_sdk.ids import uuid7
 from temporalio.client import Client
 
+from tamtree_engine.assets import InMemoryAssetStore
 from tamtree_engine.models import RunInput, RunOutput
 from tamtree_engine.runtime import EngineSettings, RuntimeContext
-from tamtree_engine.stores import InMemoryFlowProvider, InMemoryObjectStore, step_output_key
+from tamtree_engine.stores import (
+    InMemoryFlowProvider,
+    InMemoryObjectStore,
+    WorkspaceObjectStore,
+    step_output_key,
+)
 from tamtree_engine.temporal import create_worker
 from tamtree_engine.workflows import PipelineWorkflow
 
@@ -42,11 +48,20 @@ async def run_flow_locally(
         registry.discover()
     run_id = run_id or str(uuid7())
     store = InMemoryObjectStore()
+    # DB-less runner: back `ctx.assets` with an in-memory store over the same
+    # object store, so a flow using Save/Load/List Asset runs end-to-end
+    # (bytes a `Save Asset` writes are read back through a `Load Asset` ref).
+    asset_store = InMemoryAssetStore(
+        object_store=WorkspaceObjectStore(store, LOCAL_WORKSPACE_ID),
+        workspace_id=LOCAL_WORKSPACE_ID,
+        run_id=run_id,
+    )
     ctx = RuntimeContext(
         registry=registry,
         settings=EngineSettings(),
         object_store=store,
         flows=InMemoryFlowProvider({(LOCAL_FLOW_ID, 1): definition}),
+        asset_store=asset_store,
     )
     task_queue = f"tq-local-{run_id}"
     async with create_worker(client, ctx, task_queue):

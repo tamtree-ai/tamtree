@@ -1,0 +1,304 @@
+"""P14 Phase 1 — the workspace Asset Library API (`/api/assets`, WS-scoped).
+
+The single home for a workspace's binary content: uploaded brand assets (logos,
+banners, fonts, intro/outro clips) and workflow-generated assets (everything
+`Save Asset` persists). Provenance is derived — `created_by_run_id IS NULL` ⇒
+uploaded, else generated — so uploaded and generated assets are one table, one
+API, one page.
+
+This is a studio `/api` surface: it authenticates with the session gate
+(`require_workspace` + the P9.3 authz matrix), like every other `/api/*`
+resource module (knowledge, credentials, widgets), not the `/v1` API-key
+scopes. Bytes move through a Phase-0 `WorkspaceObjectStore`, so a key can never
+resolve outside the request's workspace; downloads are served attachment-only
+(SEC-E5), never inline.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import datetime
+from typing import Annotated, Any, Literal
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, Form, Query, Request, Response, UploadFile
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection
+from tamtree_engine import WorkspaceObjectStore
+
+from tamtree_server import assets_service
+from tamtree_server.assets_service import AssetRecord
+from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+
+__all__ = ["assets_router"]
+
+assets_router = APIRouter(prefix="/api/assets", dependencies=[Depends(require_workspace)])
+
+
+@asynccontextmanager
+async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
+    """A transaction with the RLS tenant context set (§10.3), so every asset
+    read/write is scoped to the caller's workspace."""
+    async with deps.db.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
+            {"workspace_id": workspace_id},
+        )
+        yield conn
+
+
+# 500 MB per asset — generous for reusable media (intro/outro clips, music
+# beds) while keeping a single whole-object read bounded.
+MAX_ASSET_BYTES = 500 * 1024 * 1024
+
+
+def _content_disposition(name: str) -> str:
+    """An attachment `Content-Disposition` that survives arbitrary Unicode asset
+    names (R2). All C0 control chars (incl. CR/LF, so no header injection) and
+    DEL are stripped; an ASCII `filename="…"` fallback covers legacy clients,
+    and RFC 5987 `filename*=UTF-8''…` carries the full percent-encoded name for
+    everyone else (RFC 6266)."""
+    cleaned = "".join(ch for ch in name if ch >= " " and ch != "\x7f").strip() or "download"
+    ascii_fallback = (
+        "".join(ch for ch in cleaned if 0x20 <= ord(ch) < 0x7F and ch not in '"\\') or "download"
+    )
+    encoded = quote(cleaned, safe="")
+    return f"attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{encoded}"
+
+
+class AssetOut(BaseModel):
+    id: str
+    name: str
+    kind: str
+    mime_type: str
+    size_bytes: int
+    metadata: dict[str, Any]
+    source: Literal["uploaded", "generated"]
+    created_by_run_id: str | None
+    content_hash: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class AssetPage(BaseModel):
+    items: list[AssetOut]
+
+
+class AssetPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=300)
+    metadata: dict[str, Any] | None = None
+
+
+def _out(record: AssetRecord) -> AssetOut:
+    return AssetOut(
+        id=record.id,
+        name=record.name,
+        kind=record.kind,
+        mime_type=record.mime_type,
+        size_bytes=record.size_bytes,
+        metadata=record.metadata,
+        source=record.source,  # type: ignore[arg-type]
+        created_by_run_id=record.created_by_run_id,
+        content_hash=record.content_hash,
+        created_at=record.created_at,
+        updated_at=record.updated_at,
+    )
+
+
+def _store(deps: V1Deps, workspace_id: str) -> WorkspaceObjectStore:
+    if deps.object_store is None:
+        raise ApiError(500, "internal", "object store unavailable")
+    return WorkspaceObjectStore(deps.object_store, workspace_id)
+
+
+# Upload read chunk (R3): read the body in bounded pieces so an oversized upload
+# is aborted at the cap instead of being buffered whole in the api process.
+_UPLOAD_CHUNK_BYTES = 1024 * 1024
+
+
+async def _read_capped(file: UploadFile, cap: int) -> bytes:
+    """Read the upload in chunks, aborting with 413 the moment the running total
+    exceeds `cap` — so a Content-Length that lies or is absent (chunked upload)
+    still can't force an unbounded read (R3)."""
+    chunks: list[bytes] = []
+    total = 0
+    while chunk := await file.read(_UPLOAD_CHUNK_BYTES):
+        total += len(chunk)
+        if total > cap:
+            raise ApiError(413, "payload_too_large", "asset exceeds the 500 MB limit")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _parse_metadata(raw: str | None) -> dict[str, Any]:
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise ApiError(422, "validation_error", f"metadata is not valid JSON: {error}") from error
+    if not isinstance(parsed, dict):
+        raise ApiError(422, "validation_error", "metadata must be a JSON object")
+    return parsed
+
+
+@assets_router.post("", status_code=201)
+async def upload_asset(
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    request: Request,
+    file: UploadFile,
+    name: Annotated[str | None, Form()] = None,
+    kind: Annotated[str | None, Form()] = None,
+    metadata: Annotated[str | None, Form()] = None,
+    tags: Annotated[str | None, Form()] = None,
+) -> AssetOut:
+    """Multipart upload. `kind` auto-detects from the MIME type when omitted;
+    `metadata` is a JSON object; `tags` is a comma-separated convenience that
+    merges into `metadata.tags`."""
+    # Reject an over-limit upload from the declared Content-Length before the
+    # body is read into memory; the chunked cap below is the backstop for a
+    # missing or lying Content-Length (R3).
+    declared = request.headers.get("content-length")
+    if declared is not None and declared.isdigit() and int(declared) > MAX_ASSET_BYTES:
+        raise ApiError(413, "payload_too_large", "asset exceeds the 500 MB limit")
+    data = await _read_capped(file, MAX_ASSET_BYTES)
+    if not data:
+        raise ApiError(422, "validation_error", "uploaded file is empty")
+
+    mime_type = file.content_type or "application/octet-stream"
+    resolved_kind = kind or assets_service.detect_kind(mime_type)
+    if resolved_kind not in assets_service.ASSET_KINDS:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"kind must be one of {', '.join(assets_service.ASSET_KINDS)}",
+        )
+    meta = _parse_metadata(metadata)
+    if tags:
+        tag_list = [t.strip() for t in tags.split(",") if t.strip()]
+        if tag_list:
+            existing = meta.get("tags")
+            merged = list(existing) if isinstance(existing, list) else []
+            for tag in tag_list:
+                if tag not in merged:
+                    merged.append(tag)
+            meta["tags"] = merged
+
+    display_name = (name or file.filename or "upload").strip() or "upload"
+    async with _tx(deps, ctx.workspace_id) as conn:
+        record = await assets_service.create_asset(
+            conn,
+            _store(deps, ctx.workspace_id),
+            ctx.workspace_id,
+            data=data,
+            name=display_name,
+            kind=resolved_kind,
+            mime_type=mime_type,
+            metadata=meta,
+            created_by_run_id=None,  # an API upload is always an "uploaded" asset
+        )
+    return _out(record)
+
+
+@assets_router.get("")
+async def list_assets(
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    kind: str | None = None,
+    source: Literal["uploaded", "generated"] | None = None,
+    tag: Annotated[list[str] | None, Query()] = None,
+    q: str | None = None,
+    created_after: datetime | None = None,
+    created_before: datetime | None = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> AssetPage:
+    if kind is not None and kind not in assets_service.ASSET_KINDS:
+        raise ApiError(422, "validation_error", f"unknown kind {kind!r}")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        records = await assets_service.list_assets(
+            conn,
+            ctx.workspace_id,
+            kind=kind,
+            source=source,
+            tags=tag,
+            name_query=q,
+            created_after=created_after,
+            created_before=created_before,
+            limit=limit,
+            offset=offset,
+        )
+    return AssetPage(items=[_out(r) for r in records])
+
+
+@assets_router.get("/{asset_id}")
+async def get_asset(asset_id: str, ctx: WorkspaceDep, deps: DepsDep) -> AssetOut:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        record = await assets_service.get_asset(conn, ctx.workspace_id, asset_id)
+    if record is None:
+        raise ApiError(404, "not_found", f"asset {asset_id} not found")
+    return _out(record)
+
+
+@assets_router.get("/{asset_id}/content")
+async def download_asset(asset_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
+    store = _store(deps, ctx.workspace_id)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        record = await assets_service.get_asset(conn, ctx.workspace_id, asset_id)
+    if record is None:
+        raise ApiError(404, "not_found", f"asset {asset_id} not found")
+
+    # Stream the object in chunks (R4) rather than buffering the whole (up to
+    # 500 MB) asset in the api process. Peek the first chunk so a missing object
+    # still returns 404 rather than an empty 200.
+    stream = store.stream_bytes(record.content_storage_key).__aiter__()
+    try:
+        first_chunk = await stream.__anext__()
+    except StopAsyncIteration:
+        raise ApiError(404, "not_found", f"asset {asset_id} has no stored content") from None
+
+    async def _body() -> AsyncIterator[bytes]:
+        yield first_chunk
+        async for chunk in stream:
+            yield chunk
+
+    # Attachment-only (SEC-E5): never render workspace content inline.
+    return StreamingResponse(
+        _body(),
+        media_type=record.mime_type,
+        headers={"Content-Disposition": _content_disposition(record.name)},
+    )
+
+
+@assets_router.patch("/{asset_id}")
+async def patch_asset(
+    asset_id: str, body: AssetPatch, ctx: WorkspaceDep, deps: DepsDep
+) -> AssetOut:
+    if body.name is None and body.metadata is None:
+        raise ApiError(422, "validation_error", "nothing to update")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        record = await assets_service.update_asset(
+            conn, ctx.workspace_id, asset_id, name=body.name, metadata=body.metadata
+        )
+    if record is None:
+        raise ApiError(404, "not_found", f"asset {asset_id} not found")
+    return _out(record)
+
+
+@assets_router.delete("/{asset_id}", status_code=204)
+async def delete_asset(asset_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
+    store = _store(deps, ctx.workspace_id)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        storage_key = await assets_service.delete_asset(conn, ctx.workspace_id, asset_id)
+    if storage_key is None:
+        raise ApiError(404, "not_found", f"asset {asset_id} not found")
+    # Drop the bytes only after the row DELETE has committed (R5): the worst
+    # residual failure is an orphaned object, never a row pointing at absent bytes.
+    await store.delete_prefix(storage_key)
+    return Response(status_code=204)

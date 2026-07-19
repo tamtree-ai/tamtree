@@ -27,6 +27,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.cors import CORSMiddleware
 
 from tamtree_server.agents_api import agents_router
+from tamtree_server.assets_api import assets_router
 from tamtree_server.audit_sink import PgAuditSink, record_plugin_inventory
 from tamtree_server.audit_sweep import audit_sweep_middleware
 from tamtree_server.auth import (
@@ -354,6 +355,7 @@ def create_app(
         oauth_router,  # OAuth2 authorize/callback (P5.3)
         plugins_router,  # community node plugins (P5.7)
         knowledge_router,  # knowledge bases CRUD (P6.1)
+        assets_router,  # workspace asset library CRUD + bytes (P14)
         endusers_router,  # end-user identity + merge (P6.4)
         memories_router,  # long-term memory inspect/edit/delete (P6.5)
         privacy_router,  # GDPR subject erase (P6.8)

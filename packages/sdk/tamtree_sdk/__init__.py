@@ -5,6 +5,7 @@ in `tamtree-plugin.toml`, §17.8); append-only within a major (§20.3).
 """
 
 from tamtree_sdk._version import CONTRACTS_VERSION
+from tamtree_sdk.assets import AssetInfo, AssetSource, AssetStore
 from tamtree_sdk.context import ExecutionContext, Node
 from tamtree_sdk.events import (
     ActEvent,
@@ -103,7 +104,7 @@ from tamtree_sdk.resources import (
     TemplateSpec,
     ToolRequirement,
 )
-from tamtree_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
+from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolRuntime, ToolSpec
 from tamtree_sdk.vectorstore import (
     RRF_K,
     AdapterCapabilities,
@@ -124,10 +125,14 @@ __all__ = [
     "RRF_K",
     "ActEvent",
     "AdapterCapabilities",
+    "AssetInfo",
+    "AssetSource",
+    "AssetStore",
     "AuditEntry",
     "AuditSink",
     "AuthProvider",
     "AwaitingHumanEvent",
+    "BinaryPutter",
     "BinaryRef",
     "Chunk",
     "Connection",

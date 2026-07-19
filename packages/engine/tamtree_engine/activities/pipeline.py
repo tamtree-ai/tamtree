@@ -16,7 +16,15 @@ from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 import jsonschema
-from tamtree_sdk import AuditEntry, BinaryRef, FlowDefinition, Item, NodeInstance, NodeManifest
+from tamtree_sdk import (
+    AssetStore,
+    AuditEntry,
+    BinaryRef,
+    FlowDefinition,
+    Item,
+    NodeInstance,
+    NodeManifest,
+)
 from tamtree_sdk.events import (
     RunCompleteEvent,
     RunFailedEvent,
@@ -37,6 +45,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 
 from tamtree_engine.activities.guardrails import StepGuard, build_step_guard
+from tamtree_engine.assets import DbAssetStore
 from tamtree_engine.expressions import ExpressionScope, resolve
 from tamtree_engine.graph import ExecutionPlan, data_edges, partial_run_nodes
 from tamtree_engine.models import (
@@ -69,6 +78,7 @@ from tamtree_engine.stores import (
     FlowProvider,
     ModelResolver,
     ObjectStore,
+    WorkspaceObjectStore,
     draft_definition_key,
     nested_trigger_input_key,
     run_options_key,
@@ -239,6 +249,23 @@ class PipelineActivities:
     def _credential_provider(self) -> CredentialProvider | None:
         providers = self._ctx.registry.credential_providers()
         return providers.get("envelope")
+
+    def _asset_store(self, ws_store: WorkspaceObjectStore, run: RunInput) -> AssetStore | None:
+        """Bind the Asset Library seam to this run: a `DbAssetStore` over the
+        worker's DB handle (engine role, INSERT+SELECT) that sets the RLS
+        `app.workspace_id` on every transaction and stamps `Save Asset` rows
+        with `created_by_run_id`. When the worker booted without a DB handle
+        (the CLI local runner / goldens), fall back to the pre-bound in-memory
+        store so `Save/Load/List Asset` still run; only when neither is present
+        does `ctx.assets` fail loudly."""
+        if self._ctx.asset_db is not None:
+            return DbAssetStore(
+                connect=self._ctx.asset_db,
+                object_store=ws_store,
+                workspace_id=run.workspace_id,
+                run_id=run.run_id,
+            )
+        return self._ctx.asset_store
 
     async def _definition(self, run: RunInput) -> FlowDefinition:
         if run.flow_version == 0:
@@ -550,15 +577,26 @@ class PipelineActivities:
                         Item.model_validate(raw) for raw in raw_items
                     )
         node_items = await self._load_node_items(inp.run, definition, inp.node_id)
+        # Phase 0 (assets): the node sees a workspace-bound store handle, so
+        # `put_binary` writes under `ws/{ws}/…` and `get_binary` rejects a
+        # forged cross-tenant `storage_key` before dereference (§10.3-style
+        # wrapper; 01-current-state.md §6).
+        ws_store = WorkspaceObjectStore(self._store(), inp.run.workspace_id)
         exec_ctx = _NodeExecutionContext(
             run=inp.run,
             node=node,
             inputs=inputs,
             node_items=node_items,
-            store=self._store(),
+            store=ws_store,
             models=self._ctx.models,
             publish=self._publish,
             credential_provider=self._credential_provider(),
+            # P14 Phase 1: the workspace Asset Library seam (`ctx.assets`).
+            # `Save Asset` graduates run bytes into a durable library object;
+            # `Load/List Asset` read them back. Bound to this run/workspace so
+            # the node can never reach another tenant's library; None when the
+            # worker has no DB handle (in-memory/dev boots).
+            assets=self._asset_store(ws_store, inp.run),
             egress_block_private=self._ctx.settings.egress_block_private,
         )
         step_index = definition.nodes_in_order.index(inp.node_id)
@@ -938,7 +976,15 @@ class PipelineActivities:
         child's own delegation/usage steps already ledgered under the shared
         run (prefixed), so no usage is re-recorded here."""
         ref = self._output_key(inp.run, inp.node_id)
-        item = {"json": {"answer": inp.answer}, "binary": None}
+        # P14 T6: attach any binary the crew's tools produced (refs only, §6.2)
+        # so a downstream Save Asset can persist it; None when the crew emitted
+        # no binary, preserving the prior text-only item shape.
+        binary = (
+            {name: b.model_dump(mode="json") for name, b in inp.binary.items()}
+            if inp.binary
+            else None
+        )
+        item = {"json": {"answer": inp.answer}, "binary": binary}
         await self._store().put_json(ref, {"main": [item]})
         definition = await self._definition(inp.run)
         await self._record_step(
@@ -1214,6 +1260,7 @@ class _NodeExecutionContext:
         models: ModelResolver | None = None,
         publish: Callable[["RunEvent"], Awaitable[None]] | None = None,
         credential_provider: CredentialProvider | None = None,
+        assets: AssetStore | None = None,
         egress_block_private: bool = False,
         egress_allowlist: list[str] | None = None,
     ) -> None:
@@ -1231,6 +1278,7 @@ class _NodeExecutionContext:
         self._models = models
         self._publish = publish
         self._credential_provider = credential_provider
+        self._assets = assets
         self._egress_block_private = egress_block_private
         self._egress_allowlist = list(egress_allowlist or [])
         self._http: SafeHttpClient | None = None
@@ -1313,6 +1361,15 @@ class _NodeExecutionContext:
         if data is None:
             raise KeyError(f"no binary at {ref.storage_key!r}")
         return data
+
+    @property
+    def assets(self) -> AssetStore:
+        """§17.3 Asset Library seam. Unavailable on workers booted without a DB
+        handle (in-memory/dev) — the `Save/Load/List Asset` nodes need it, so
+        fail loudly rather than silently drop writes."""
+        if self._assets is None:
+            raise RuntimeError("asset store is not configured on this worker")
+        return self._assets
 
     async def emit_event(self, event: "RunEvent") -> None:
         """Live fan-out (P4.2): token deltas and node events reach the §6.10

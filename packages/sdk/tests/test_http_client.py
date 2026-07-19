@@ -6,7 +6,12 @@ import socket
 
 import httpx
 import pytest
-from tamtree_sdk.http_client import EgressPolicyError, SafeHttpClient, check_egress_host
+from tamtree_sdk.http_client import (
+    EgressPolicyError,
+    ResponseTooLargeError,
+    SafeHttpClient,
+    check_egress_host,
+)
 
 
 @pytest.mark.asyncio
@@ -182,6 +187,25 @@ async def test_pinned_request_preserves_caller_extensions(
 
     assert request.extensions.get("sni_hostname") == "example.com"
     assert request.extensions.get("timeout") == {"connect": 1.0}
+
+
+@pytest.mark.asyncio
+async def test_rejects_oversized_response(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The streamed response-size cap that governs binary downloads (P14 HTTP
+    node `response_format=binary`): the body is aborted the moment it exceeds
+    `max_response_bytes`, so an oversized fetch never buffers whole."""
+
+    async def fake_resolve(host: str, port: int) -> list[tuple[int, str]]:
+        return [(2, "93.184.216.34")]
+
+    monkeypatch.setattr("tamtree_sdk.http_client._resolve_host", fake_resolve)
+    client = SafeHttpClient(block_private=False, max_response_bytes=8)
+    client._client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, content=b"x" * 64)),
+        follow_redirects=False,
+    )
+    with pytest.raises(ResponseTooLargeError):
+        await client.request("GET", "http://public.example/big")
 
 
 def test_ip_blocked_covers_cgnat_and_ula() -> None:

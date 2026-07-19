@@ -1,12 +1,136 @@
 """Fakes for contract tests. Full ``NodeTestKit`` is in ``node_test_kit`` (P5.4)."""
 
+import dataclasses
+import hashlib
 import logging
+from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
 
+from tamtree_sdk.assets import AssetInfo, AssetSource, detect_kind
 from tamtree_sdk.events import RunEvent
 from tamtree_sdk.items import BinaryRef, Item
+
+
+class FakeAssetStore:
+    """In-memory `AssetStore` (§17.3) for exercising the asset nodes. Shares
+    the owning context's binary dict so a `save` then a later `get_binary`
+    (via a `Load Asset` `BinaryRef`) resolves the same bytes; content-hash
+    dedupe and name/kind/tag filters mirror the real store."""
+
+    def __init__(self, *, workspace_id: str, run_id: str, binaries: dict[str, bytes]) -> None:
+        self._workspace_id = workspace_id
+        self._run_id = run_id
+        self._binaries = binaries
+        self._assets: list[AssetInfo] = []
+
+    def _seed(self, info: AssetInfo, data: bytes) -> None:
+        self._binaries[info.content_storage_key] = data
+        self._assets.append(info)
+
+    async def save(
+        self,
+        *,
+        data: bytes | BinaryRef,
+        name: str,
+        mime_type: str,
+        kind: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> AssetInfo:
+        raw = self._binaries[data.storage_key] if isinstance(data, BinaryRef) else data
+        content_hash = hashlib.sha256(raw).hexdigest()
+        new_tags = list(metadata.get("tags", [])) if metadata else []
+        for index, existing in enumerate(self._assets):
+            if existing.content_hash == content_hash:
+                # Set-union new tags into the existing row (name/kind immutable),
+                # mirroring the real store's dedupe tag-merge.
+                current = list(existing.metadata.get("tags", []))
+                merged = current + [t for t in new_tags if t not in current]
+                if merged != current:
+                    meta = {**existing.metadata, "tags": merged}
+                    existing = dataclasses.replace(existing, metadata=meta)
+                    self._assets[index] = existing
+                return dataclasses.replace(existing, deduped=True)
+        asset_id = f"asset_{len(self._assets)}"
+        now = datetime.now(UTC)
+        info = AssetInfo(
+            id=asset_id,
+            workspace_id=self._workspace_id,
+            name=name,
+            kind=kind or detect_kind(mime_type),
+            mime_type=mime_type,
+            size_bytes=len(raw),
+            storage_key=f"ws/{self._workspace_id}/assets/{asset_id}",
+            content_hash=content_hash,
+            created_by_run_id=self._run_id,
+            created_at=now,
+            updated_at=now,
+            metadata=dict(metadata or {}),
+        )
+        self._seed(info, raw)
+        return info
+
+    async def resolve(
+        self, *, asset_id: str | None = None, name: str | None = None
+    ) -> AssetInfo | None:
+        if asset_id:
+            return next((a for a in self._assets if a.id == asset_id), None)
+        if name:
+            matches = [a for a in self._assets if a.name == name]
+            return matches[-1] if matches else None
+        return None
+
+    async def list(
+        self,
+        *,
+        kind: str | None = None,
+        source: AssetSource | None = None,
+        tags: Sequence[str] | None = None,
+        name_query: str | None = None,
+        created_after: datetime | None = None,
+        created_before: datetime | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[AssetInfo]:
+        results = list(reversed(self._assets))  # newest first
+        if kind:
+            results = [a for a in results if a.kind == kind]
+        if source:
+            results = [a for a in results if a.source == source]
+        if tags:
+            wanted = set(tags)
+            results = [a for a in results if wanted <= set(a.metadata.get("tags", []))]
+        if name_query:
+            results = [a for a in results if name_query.lower() in a.name.lower()]
+        return results[offset : offset + limit]
+
+
+class FakeBinaryPutter:
+    """In-memory `BinaryPutter` (§17.6 P14 T6) for exercising `ToolRuntime`s
+    in tests — mints refs the same way `FakeExecutionContext.put_binary`
+    does, against a shared `binaries` dict so a tool's binary output is
+    later reachable via a `FakeExecutionContext.get_binary` on the same
+    dict (mirrors `FakeAssetStore`'s shared-dict pattern)."""
+
+    def __init__(self, *, workspace_id: str, binaries: dict[str, bytes]) -> None:
+        self._workspace_id = workspace_id
+        self._binaries = binaries
+
+    async def put_binary(
+        self, data: bytes, mime_type: str, file_name: str | None = None
+    ) -> BinaryRef:
+        binary_id = f"bin_{len(self._binaries)}"
+        ref = BinaryRef(
+            id=binary_id,
+            file_name=file_name,
+            mime_type=mime_type,
+            size_bytes=len(data),
+            storage_key=f"ws/{self._workspace_id}/binary/{binary_id}",
+        )
+        self._binaries[ref.storage_key] = data
+        return ref
 
 
 class FakeExecutionContext:
@@ -38,6 +162,10 @@ class FakeExecutionContext:
         self._model_profiles = model_profiles or {}
         self._routing_rules = routing_rules or {}  # P6.6: tier -> ordered profile names
         self._binaries: dict[str, bytes] = {}
+        self.assets = FakeAssetStore(
+            workspace_id=workspace_id, run_id=run_id, binaries=self._binaries
+        )
+        self._binary_putter = FakeBinaryPutter(workspace_id=workspace_id, binaries=self._binaries)
         self._http: httpx.AsyncClient | None = None
         self._egress_block_private = egress_block_private
         self._egress_allowlist = list(egress_allowlist or [])
@@ -69,16 +197,7 @@ class FakeExecutionContext:
     async def put_binary(
         self, data: bytes, mime_type: str, file_name: str | None = None
     ) -> BinaryRef:
-        binary_id = f"bin_{len(self._binaries)}"
-        ref = BinaryRef(
-            id=binary_id,
-            file_name=file_name,
-            mime_type=mime_type,
-            size_bytes=len(data),
-            storage_key=f"ws/{self.workspace_id}/binary/{binary_id}",
-        )
-        self._binaries[ref.storage_key] = data
-        return ref
+        return await self._binary_putter.put_binary(data, mime_type, file_name)
 
     async def get_binary(self, ref: BinaryRef) -> bytes:
         return self._binaries[ref.storage_key]

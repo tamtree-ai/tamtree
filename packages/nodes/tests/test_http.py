@@ -1,10 +1,11 @@
 """P1.7: HTTP Request node — once per input item, per-item resolution,
-JSON/text response handling, only via ctx.http() (§17.3)."""
+JSON/text response handling, only via ctx.http() (§17.3). P14 Phase 2 adds
+binary in/out over that same seam."""
 
 import httpx
 import pytest
 from tamtree_nodes import HttpRequestNode
-from tamtree_sdk import Item
+from tamtree_sdk import BinaryRef, Item
 from tamtree_sdk.testing import NodeTestKit
 
 
@@ -60,3 +61,77 @@ async def test_rejects_bad_url_and_method() -> None:
         await kit.params(url=None).run()
     with pytest.raises(ValueError, match="unsupported HTTP method"):
         await kit.params(url="https://api.test", method="TRACE").run()
+
+
+async def test_binary_response_is_stored_and_emitted_as_ref() -> None:
+    png = b"\x89PNG\r\n\x1a\n" + b"pixels"
+    kit = (
+        NodeTestKit(HttpRequestNode())
+        .params(method="GET", url="https://api.test/logo.png", response_format="binary")
+        .responses([httpx.Response(200, content=png, headers={"content-type": "image/png"})])
+    )
+    # Build the context directly so the stored bytes stay inspectable.
+    ctx = kit.context()
+    outputs = await HttpRequestNode().execute(ctx)
+
+    item = outputs["main"][0]
+    assert item.json_["status"] == 200
+    assert item.json_["headers"]["content-type"] == "image/png"
+    assert "body" not in item.json_
+    ref = (item.binary or {})["data"]
+    assert isinstance(ref, BinaryRef)
+    assert ref.mime_type == "image/png"
+    assert ref.size_bytes == len(png)
+    assert await ctx.get_binary(ref) == png
+
+
+async def test_output_binary_property_names_the_attachment() -> None:
+    kit = (
+        NodeTestKit(HttpRequestNode())
+        .params(
+            url="https://api.test/clip.mp3",
+            response_format="binary",
+            output_binary_property="audio",
+        )
+        .responses(
+            [httpx.Response(200, content=b"ID3song", headers={"content-type": "audio/mpeg"})]
+        )
+    )
+    outputs = await HttpRequestNode().execute(kit.context())
+    assert set(outputs["main"][0].binary or {}) == {"audio"}
+
+
+async def test_sends_input_binary_as_request_body() -> None:
+    ref = BinaryRef(
+        id="b1",
+        file_name="upload.bin",
+        mime_type="application/octet-stream",
+        size_bytes=5,
+        storage_key="ws/w1/binary/b1",
+    )
+    item = Item.model_validate({"json": {}, "binary": {"file": ref}})
+    kit = (
+        NodeTestKit(HttpRequestNode())
+        .inputs("main", [item])
+        .params(method="POST", url="https://api.test/upload", binary_property="file")
+        .responses([httpx.Response(201, json={"ok": True})])
+    )
+    ctx = kit.context()
+    ctx._binaries[ref.storage_key] = b"bytes"  # seed the attachment the node will send
+    await HttpRequestNode().execute(ctx)
+
+    request = kit.requests[0]
+    assert request.method == "POST"
+    assert request.content == b"bytes"
+    assert request.headers["content-type"] == "application/octet-stream"
+
+
+async def test_missing_input_attachment_is_a_clear_error() -> None:
+    kit = (
+        NodeTestKit(HttpRequestNode())
+        .inputs("main", [Item.model_validate({"json": {}})])
+        .params(url="https://api.test/upload", binary_property="file")
+        .responses([])
+    )
+    with pytest.raises(ValueError, match="no binary attachment 'file'"):
+        await kit.run()

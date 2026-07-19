@@ -24,7 +24,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import ModelResolver
 from tamtree_sdk import PluginRegistry
-from tamtree_sdk.tools import ToolLimits, ToolResult, ToolSpec
+from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
 from tamtree_sdk.vectorstore import ScoredChunk, VectorStoreAdapter
 
 from tamtree_server.vectorstores import UnknownVectorStoreError, resolve_adapter
@@ -61,6 +61,7 @@ class KnowledgeSearchRuntime:
         workspace_id: str,
         idempotency_key: str | None,
         limits: ToolLimits,
+        binary_store: BinaryPutter | None = None,
     ) -> ToolResult:
         start = time.monotonic()
         kb_id = str(input.get("kb_id") or input.get("kb") or "")

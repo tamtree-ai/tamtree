@@ -179,6 +179,10 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         evals=evals,
         promotions=promotions,
         skill_scans=skill_scans,
+        # P14 Asset Library seam: the worker's engine-role DB handle backs
+        # `ctx.assets` (`DbAssetStore` sets RLS `app.workspace_id` per txn;
+        # migration 0044 grants the engine role INSERT + SELECT on `assets`).
+        asset_db=db_engine.begin,
     )
 
 

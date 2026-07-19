@@ -209,6 +209,13 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("DELETE", "/api/knowledge-bases/{kb_id}/documents/{document_id}"): _EDITOR,
     ("POST", "/api/knowledge-bases/{kb_id}/documents/{document_id}/reingest"): _EDITOR,
     ("POST", "/api/knowledge-bases/{kb_id}/reindex"): _EDITOR,
+    # -- asset library (P14) — workspace binary content, an editor surface -----
+    ("GET", "/api/assets"): _VIEWER,
+    ("POST", "/api/assets"): _EDITOR,
+    ("GET", "/api/assets/{asset_id}"): _VIEWER,
+    ("GET", "/api/assets/{asset_id}/content"): _VIEWER,
+    ("PATCH", "/api/assets/{asset_id}"): _EDITOR,
+    ("DELETE", "/api/assets/{asset_id}"): _EDITOR,
     # -- MCP servers (P5.5) — supply-chain controls are admin (SEC-F4) --------
     ("GET", "/api/mcp-servers"): _VIEWER,
     ("POST", "/api/mcp-servers"): _ADMIN,

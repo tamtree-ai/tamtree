@@ -461,6 +461,63 @@ async def test_finalize_run_returns_terminal_output() -> None:
     assert output == RunOutput(run_id="run-fin", status="failed", failed_node_id="n1", error="boom")
 
 
+CREW_NODE_FLOW = _flow(
+    nodes=[{"id": "crew", "type": "tamtree.crew"}],
+    connections=[],
+    order=["crew"],
+)
+
+
+async def test_persist_crew_node_output_attaches_binary_refs() -> None:
+    """P14 T6: binary a crew's tools produced (refs only, §6.2) lands on the
+    crew node's `main` output item so a downstream Save Asset can persist it."""
+    from tamtree_engine.models import PersistCrewNodeOutputInput
+    from tamtree_sdk.items import BinaryRef
+
+    ctx, store = _runtime(CREW_NODE_FLOW)
+    activities = PipelineActivities(ctx)
+    ref = BinaryRef(
+        id="b1",
+        file_name="poster.png",
+        mime_type="image/png",
+        size_bytes=12,
+        storage_key="ws/ws-1/binary/b1",
+    )
+    result = await activities.persist_crew_node_output(
+        PersistCrewNodeOutputInput(
+            run=_run_input("run-crew-bin"),
+            node_id="crew",
+            answer="here is your poster",
+            binary={"tc1:poster": ref},
+        )
+    )
+    assert result.status == "succeeded"
+    doc = await store.get_json(step_output_key("ws-1", "run-crew-bin", "crew"))
+    assert doc == {
+        "main": [
+            {
+                "json": {"answer": "here is your poster"},
+                "binary": {"tc1:poster": ref.model_dump(mode="json")},
+            }
+        ]
+    }
+
+
+async def test_persist_crew_node_output_without_binary_stays_text_only() -> None:
+    """No binary emitted → the item's `binary` slot stays None (prior shape)."""
+    from tamtree_engine.models import PersistCrewNodeOutputInput
+
+    ctx, store = _runtime(CREW_NODE_FLOW)
+    activities = PipelineActivities(ctx)
+    await activities.persist_crew_node_output(
+        PersistCrewNodeOutputInput(
+            run=_run_input("run-crew-text"), node_id="crew", answer="plain reply"
+        )
+    )
+    doc = await store.get_json(step_output_key("ws-1", "run-crew-text", "crew"))
+    assert doc == {"main": [{"json": {"answer": "plain reply"}, "binary": None}]}
+
+
 async def test_fetch_poll_failure_is_benign_pollfetcherror() -> None:
     """A user's unreachable poll endpoint is expected fail-soft, so `_fetch_poll`
     tags the ApplicationError BENIGN — Temporal then logs the activity failure at

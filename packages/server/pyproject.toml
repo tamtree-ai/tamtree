@@ -16,6 +16,8 @@ dependencies = [
     "prometheus-client>=0.21",
     "pydantic-settings>=2.14.2",
     "pyjwt>=2.10",
+    # FastAPI multipart form parsing (asset uploads, /api/assets)
+    "python-multipart>=0.0.18",
     "pyyaml>=6.0",
     "redis>=5.2",
     "sqlalchemy[asyncio]>=2.0.51",

@@ -893,6 +893,7 @@ async def test_runtime_tool_shim_uses_the_idempotency_key_contract() -> None:
             workspace_id: str,
             idempotency_key: str | None,
             limits: Any,
+            binary_store: Any = None,
         ) -> ToolResult:
             self.executions.append((tool.id, input, idempotency_key))
             return ToolResult(ok=True, output={"echo": input}, error=None, duration_ms=1)
@@ -913,6 +914,54 @@ async def test_runtime_tool_shim_uses_the_idempotency_key_contract() -> None:
     assert "echo" in str(reply.content)
 
 
+async def test_runtime_tool_collects_binary_refs_from_tool(tmp_path: Any) -> None:
+    """P14 T6: a tool that writes binary through the passed `binary_store`
+    lands its bytes under `ws/{ws}/binary/…` and the resulting ref is
+    collected into the segment's shared `binary_sink` (refs only, §6.2)."""
+    from tamtree_ai.harness import _TurnClock, runtime_tool
+    from tamtree_sdk.items import BinaryRef
+    from tamtree_sdk.tools import BinaryPutter, ToolResult, ToolSpec
+
+    store = MemoryObjectStore()
+
+    class BinaryRuntime:
+        async def execute(
+            self,
+            tool: ToolSpec,
+            input: dict[str, Any],
+            *,
+            workspace_id: str,
+            idempotency_key: str | None,
+            limits: Any,
+            binary_store: BinaryPutter | None = None,
+        ) -> ToolResult:
+            assert binary_store is not None
+            ref = await binary_store.put_binary(b"PNGDATA", "image/png", "poster.png")
+            return ToolResult(
+                ok=True, output={"saved": True}, error=None, duration_ms=1, binary={"poster": ref}
+            )
+
+    sink: dict[str, BinaryRef] = {}
+    tool = runtime_tool(
+        ToolSpec(id="gen.image", kind="native"),
+        BinaryRuntime(),
+        run_id="run-9",
+        workspace_id="ws-1",
+        clock=_TurnClock(start=0),
+        object_store=store,
+        binary_sink=sink,
+    )
+    await tool.ainvoke(
+        {"args": {"input": {"prompt": "a poster"}}, "id": "tc-1", "type": "tool_call"}
+    )
+
+    assert list(sink) == ["tc-1:poster"]
+    ref = sink["tc-1:poster"]
+    assert ref.storage_key.startswith("ws/ws-1/binary/")
+    assert ref.mime_type == "image/png"
+    assert store.blobs[ref.storage_key] == b"PNGDATA"
+
+
 # -- P4.5: the §6.8 approval gate (SEC-F3) ------------------------------------
 
 
@@ -931,6 +980,7 @@ class RecordingToolRuntime:
         workspace_id: str,
         idempotency_key: str | None,
         limits: Any,
+        binary_store: Any = None,
     ) -> Any:
         from tamtree_sdk.tools import ToolResult
 

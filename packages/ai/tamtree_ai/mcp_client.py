@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
-from tamtree_sdk.tools import ToolLimits, ToolResult, ToolSpec
+from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
 
 __all__ = [
     "McpHttpToolRuntime",
@@ -106,8 +106,9 @@ class McpHttpToolRuntime:
         workspace_id: str,
         idempotency_key: str | None,
         limits: ToolLimits,
+        binary_store: BinaryPutter | None = None,
     ) -> ToolResult:
-        del idempotency_key, limits
+        del idempotency_key, limits, binary_store
         started = time.monotonic()
         endpoint = tool.endpoint
         if not endpoint:

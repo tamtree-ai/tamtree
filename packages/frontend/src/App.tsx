@@ -11,6 +11,7 @@ import { AppShell } from './layouts/AppShell';
 import { RequireSession } from './lib/session';
 import { AgentDetailPage } from './pages/AgentDetailPage';
 import { AgentsPage } from './pages/AgentsPage';
+import { AssetsPage } from './pages/AssetsPage';
 import { BudgetsPage } from './pages/BudgetsPage';
 import { CredentialsPage } from './pages/CredentialsPage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -66,6 +67,7 @@ export function App() {
             element={<Placeholder title="Guardrails" lands="the trust layer (P7)" />}
           />
           <Route path="/knowledge" element={<KnowledgePage />} />
+          <Route path="/assets" element={<AssetsPage />} />
           <Route path="/memories" element={<MemoriesPage />} />
           <Route path="/evals" element={<EvalsPage />} />
           <Route path="/feedback" element={<FeedbackPage />} />

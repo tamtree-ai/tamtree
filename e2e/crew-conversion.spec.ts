@@ -69,3 +69,40 @@ test('a wrong empty choice is fixed in ≤2 clicks: switch a pipeline to a crew'
   await expect(page.locator('.react-flow__node', { hasText: 'Manual Trigger' })).toBeVisible();
   await expect(page.getByRole('button', { name: /Test run/i })).toBeVisible();
 });
+
+test('a published pipeline composes into a crew, editor→editor, with a toast', async ({
+  page,
+}) => {
+  await login(page);
+  await page.goto('/flows');
+  await page.getByRole('button', { name: 'New workflow' }).click();
+  await page.getByRole('button', { name: 'Create & open canvas' }).click();
+  await page.waitForURL('**/flows/*/edit');
+  const sourceUrl = page.url();
+
+  // Give the pipeline real work so it is compose_only (an empty pipeline is
+  // trivial → the type-switch path, not composition).
+  await page.getByLabel('Search steps').fill('set fields');
+  await page.getByRole('button', { name: 'Set Fields' }).click();
+  await expect(page.locator('.react-flow__node', { hasText: 'Set Fields' })).toBeVisible();
+
+  // Publish (no gates → immediate) so composition is allowed.
+  const publish = page.getByRole('button', { name: 'Publish' });
+  await expect(publish).toBeEnabled();
+  await publish.click();
+  await expect(page.getByRole('button', { name: 'Publishing…' })).toHaveCount(0);
+
+  // Settings → Use this pipeline from a crew → Create crew.
+  await page.getByRole('button', { name: 'Settings' }).click();
+  const create = page.getByRole('button', { name: 'Create crew' });
+  await expect(create).toBeEnabled();
+  await create.click();
+
+  // Navigated editor→editor to a NEW crew flow (waitForURL on a glob the source
+  // already matches would resolve instantly, so wait for the url to actually
+  // change), and the toast fired — the mount-only-effect bug would have
+  // swallowed it on this same-route navigation, so this pins the fix.
+  await page.waitForURL((url) => url.href !== sourceUrl && /\/flows\/.*\/edit/.test(url.pathname));
+  await expect(page.getByRole('status').filter({ hasText: /Created crew/ })).toBeVisible();
+  await expect(page.getByText('AI crew').first()).toBeVisible();
+});

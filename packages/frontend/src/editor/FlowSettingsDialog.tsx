@@ -18,7 +18,7 @@ import { Button } from '../components/ui/button';
 import { fieldClass } from '../components/ui/input';
 import { Modal } from '../components/ui/modal';
 import { listFlows } from '../lib/flows';
-import type { ConversionEligibility } from './conversion';
+import { oppositeKind, type ConversionEligibility } from './conversion';
 import type { FlowSettings } from './types';
 
 type FlowKind = 'pipeline' | 'crew';
@@ -114,7 +114,7 @@ const article = (noun: string) => (/^[aeiou]/i.test(noun) ? 'an' : 'a');
 
 function ConversionSection({ conversion }: { conversion: FlowConversion }) {
   const { flowType, eligibility, published, pending, onChangeType, onCompose } = conversion;
-  const otherType: FlowKind = flowType === 'crew' ? 'pipeline' : 'crew';
+  const otherType = oppositeKind(flowType);
 
   return (
     <div className="border-t border-hairline pt-4">

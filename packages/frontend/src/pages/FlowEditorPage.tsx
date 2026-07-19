@@ -28,8 +28,8 @@ import { applyRunEvent, newRunProgress, type RunProgress } from '../editor/run';
 import { runAffordance } from '../editor/run-affordance';
 import type { FlowDefinition, FlowSettings, NodeManifest } from '../editor/types';
 import { useRunStream } from '../hooks/useRunStream';
-import { createAgent } from '../lib/agents';
-import { api, runTriggerErrorMessage } from '../lib/api';
+import { createAgent, deleteAgent } from '../lib/agents';
+import { api, ApiError, runTriggerErrorMessage } from '../lib/api';
 import {
   activateFlow,
   createFlow,
@@ -62,15 +62,18 @@ export function FlowEditorPage() {
   const { toast } = useToast();
 
   // A composition landed us here with a note about what was created — surface
-  // it once, then clear the history state so a refresh/back doesn't re-toast.
+  // it once per navigation, then clear it through the router so a refresh/back
+  // doesn't re-toast. Keyed on `location.key` (not mount) because composing from
+  // an editor navigates editor→editor on the same route, which does NOT remount
+  // this page. The state:null replace mints a new key with no toast, so the
+  // effect settles after one extra render rather than looping.
   useEffect(() => {
     const arrival = (location.state as { toast?: string } | null)?.toast;
     if (arrival) {
       toast(arrival, 'success');
-      window.history.replaceState({}, '');
+      void navigate(location.pathname, { replace: true, state: null });
     }
-    // Run once on mount for this navigation; deps intentionally omitted.
-  }, []);
+  }, [location.key, location.state, location.pathname, navigate, toast]);
 
   const manifestsQuery = useQuery({
     queryKey: ['node-types'],
@@ -227,11 +230,33 @@ export function FlowEditorPage() {
   // name this pipeline for the run_pipeline tool, then a crew that references it.
   const composeCrewFromPipeline = useMutation({
     mutationFn: async () => {
-      const lead = await createAgent(pipelineRunnerAgent(flow!.name, id));
-      const definition = crewFromPipelineDefinition(lead.id, manifests);
-      if (!definition) throw new Error('Node types are still loading — try again.');
-      const crew = await createFlow(`${flow!.name} crew`, definition, 'crew');
-      return { crew, lead };
+      // Agent names are unique per workspace (409 on collision), and the runner
+      // name is derived from the pipeline — composing the same pipeline twice, or
+      // a pre-existing same-named agent, would collide. Disambiguate on conflict.
+      const base = pipelineRunnerAgent(flow!.name, id);
+      const createLead = async () => {
+        for (let attempt = 1; attempt <= 25; attempt++) {
+          const name = attempt === 1 ? base.name : `${base.name} ${attempt}`;
+          try {
+            return await createAgent({ ...base, name });
+          } catch (error) {
+            if (error instanceof ApiError && error.status === 409) continue;
+            throw error;
+          }
+        }
+        throw new Error(`Couldn’t name a lead agent — “${base.name}” and its variants are taken.`);
+      };
+      const lead = await createLead();
+      try {
+        const definition = crewFromPipelineDefinition(lead.id, manifests);
+        if (!definition) throw new Error('Node types are still loading — try again.');
+        const crew = await createFlow(`${flow!.name} crew`, definition, 'crew');
+        return { crew, lead };
+      } catch (error) {
+        // Don't strand the just-created lead agent if the crew never lands.
+        await deleteAgent(lead.id).catch(() => {});
+        throw error;
+      }
     },
     onSuccess: ({ crew, lead }) => {
       setSettingsOpen(false);

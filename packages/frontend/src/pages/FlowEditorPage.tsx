@@ -6,23 +6,33 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router';
 
 import { Button } from '../components/ui/button';
+import { useToast } from '../components/ui/toast';
 import { FlowCanvas } from '../editor/FlowCanvas';
 import { FlowSettingsDialog } from '../editor/FlowSettingsDialog';
 import { GateStatusBanner } from '../editor/GateStatusBanner';
 import { PublishControls } from '../editor/PublishControls';
 import { VersionHistoryDialog } from '../editor/VersionHistoryDialog';
+import {
+  conversionEligibility,
+  crewFromPipelineDefinition,
+  oppositeKind,
+  pipelineFromCrewDefinition,
+  pipelineRunnerAgent,
+} from '../editor/conversion';
 import type { FlowLintIssue } from '../editor/flow-lint';
 import { applyRunEvent, newRunProgress, type RunProgress } from '../editor/run';
 import { runAffordance } from '../editor/run-affordance';
 import type { FlowDefinition, FlowSettings, NodeManifest } from '../editor/types';
 import { useRunStream } from '../hooks/useRunStream';
+import { createAgent } from '../lib/agents';
 import { api, runTriggerErrorMessage } from '../lib/api';
 import {
   activateFlow,
+  createFlow,
   deactivateFlow,
   getFlow,
   publishFlow,
@@ -30,6 +40,7 @@ import {
   updateFlow,
   type StudioFlow,
 } from '../lib/flows';
+import { starterDefinitionFor } from './FlowsPage';
 
 const RUN_LABEL: Record<RunProgress['status'], string> = {
   running: 'Running…',
@@ -46,6 +57,20 @@ const RUN_CHIP: Record<RunProgress['status'], string> = {
 export function FlowEditorPage() {
   const { id = '' } = useParams();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { toast } = useToast();
+
+  // A composition landed us here with a note about what was created — surface
+  // it once, then clear the history state so a refresh/back doesn't re-toast.
+  useEffect(() => {
+    const arrival = (location.state as { toast?: string } | null)?.toast;
+    if (arrival) {
+      toast(arrival, 'success');
+      window.history.replaceState({}, '');
+    }
+    // Run once on mount for this navigation; deps intentionally omitted.
+  }, []);
 
   const manifestsQuery = useQuery({
     queryKey: ['node-types'],
@@ -161,6 +186,63 @@ export function FlowEditorPage() {
     return { ...flow.definition, flow_type: flow.flow_type };
   }, [flow]);
 
+  // Type conversion (Task 3.2). A still-empty flow switches type by swapping in
+  // the opposite starter; the server re-derives flow_type + task_queue from the
+  // posted definition, so the canvas must re-mount to pick up the new starter
+  // (keyed by flow_type below). Any error-handler choice carries over.
+  const changeType = useMutation({
+    mutationFn: () => {
+      const base = draft.current ?? editorDefinition;
+      const next = oppositeKind(flow!.flow_type);
+      const definition: FlowDefinition = {
+        ...starterDefinitionFor(next, manifests),
+        ...(base?.settings ? { settings: base.settings } : {}),
+      };
+      return updateFlow(id, { definition });
+    },
+    onSuccess: (updated) => {
+      draft.current = null;
+      setSettingsOpen(false);
+      onFlowChanged(updated);
+    },
+  });
+
+  // Guided composition — crew → pipeline: a new pipeline that runs this crew as
+  // one step. Non-destructive; the original crew is untouched.
+  const composePipelineFromCrew = useMutation({
+    mutationFn: async () => {
+      const definition = pipelineFromCrewDefinition(id, manifests);
+      if (!definition) throw new Error('Node types are still loading — try again.');
+      return createFlow(`Run “${flow!.name}” as a step`, definition, 'pipeline');
+    },
+    onSuccess: (created) => {
+      setSettingsOpen(false);
+      void navigate(`/flows/${created.id}/edit`, {
+        state: { toast: `Created “${created.name}” — it runs this crew as one step.` },
+      });
+    },
+  });
+
+  // Guided composition — pipeline → crew: create a lead agent whose instructions
+  // name this pipeline for the run_pipeline tool, then a crew that references it.
+  const composeCrewFromPipeline = useMutation({
+    mutationFn: async () => {
+      const lead = await createAgent(pipelineRunnerAgent(flow!.name, id));
+      const definition = crewFromPipelineDefinition(lead.id, manifests);
+      if (!definition) throw new Error('Node types are still loading — try again.');
+      const crew = await createFlow(`${flow!.name} crew`, definition, 'crew');
+      return { crew, lead };
+    },
+    onSuccess: ({ crew, lead }) => {
+      setSettingsOpen(false);
+      void navigate(`/flows/${crew.id}/edit`, {
+        state: {
+          toast: `Created crew “${crew.name}” with lead “${lead.name}” — it can run this pipeline.`,
+        },
+      });
+    },
+  });
+
   if (flowQuery.isLoading || manifestsQuery.isLoading) {
     return <div className="flex h-full items-center justify-center text-ink-3">Loading…</div>;
   }
@@ -271,6 +353,7 @@ export function FlowEditorPage() {
       />
       <div className="min-h-0 flex-1">
         <FlowCanvas
+          key={flow!.flow_type}
           flowId={id}
           definition={editorDefinition}
           manifests={manifests}
@@ -301,6 +384,20 @@ export function FlowEditorPage() {
           settings={(draft.current ?? editorDefinition)?.settings}
           onClose={() => setSettingsOpen(false)}
           onSave={onSaveSettings}
+          conversion={{
+            flowType: flow!.flow_type,
+            eligibility: conversionEligibility(draft.current ?? editorDefinition),
+            published: flow!.published_version > 0,
+            pending:
+              changeType.isPending ||
+              composePipelineFromCrew.isPending ||
+              composeCrewFromPipeline.isPending,
+            onChangeType: () => changeType.mutate(),
+            onCompose: () =>
+              flow!.flow_type === 'crew'
+                ? composePipelineFromCrew.mutate()
+                : composeCrewFromPipeline.mutate(),
+          }}
         />
       )}
     </div>

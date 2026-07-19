@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ToastProvider } from '../components/ui/toast';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { DEFAULT_NODE_SETTINGS } from '../editor/types';
 import type { StudioFlow } from '../lib/flows';
@@ -129,11 +130,13 @@ function renderEditor() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/flows/flow-1/edit']}>
-        <Routes>
-          <Route path="/flows/:id/edit" element={<FlowEditorPage />} />
-        </Routes>
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={['/flows/flow-1/edit']}>
+          <Routes>
+            <Route path="/flows/:id/edit" element={<FlowEditorPage />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }

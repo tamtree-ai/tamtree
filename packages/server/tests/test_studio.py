@@ -202,6 +202,67 @@ async def test_crew_flow_cannot_be_test_run(api: httpx.AsyncClient) -> None:
     assert "conversation" in error["message"]
 
 
+async def test_type_switch_reroutes_and_flips_run_guard(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """crew-canvas Task 3.2 trivial switch: posting a definition whose flow_type
+    differs from the stored row re-derives BOTH `flow_type` and `task_queue` in
+    the one update (`_flow_routing`), and the run guard flips with it — a
+    pipeline switched to a crew now 409s on a test run. No dedicated server
+    endpoint: the ordinary draft PUT carries the switch."""
+    flow = await _create_flow(api, name="switch me")
+    assert flow["flow_type"] == "pipeline"
+    # A pipeline test-run is accepted (202) before the switch.
+
+    async with admin_engine.begin() as conn:
+        before = (
+            await conn.execute(
+                text("SELECT flow_type, task_queue FROM flows WHERE id = :id"),
+                {"id": flow["id"]},
+            )
+        ).one()
+    assert (before.flow_type, before.task_queue) == ("pipeline", "tq-default")
+
+    # Switch to a crew by posting the crew starter definition.
+    switched = await api.put(
+        f"/api/flows/{flow['id']}",
+        json={"definition": CREW_DEFINITION},
+        headers=CSRF,
+    )
+    assert switched.status_code == 200, switched.text
+    assert switched.json()["flow_type"] == "crew"
+
+    async with admin_engine.begin() as conn:
+        after = (
+            await conn.execute(
+                text("SELECT flow_type, task_queue FROM flows WHERE id = :id"),
+                {"id": flow["id"]},
+            )
+        ).one()
+    assert (after.flow_type, after.task_queue) == ("crew", "tq-crew")
+
+    # The run guard flipped: the switched-to-crew flow now refuses a test run.
+    resp = await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)
+    assert resp.status_code == 409, resp.text
+
+    # Switching back to a pipeline reroutes to tq-default again.
+    back = await api.put(
+        f"/api/flows/{flow['id']}",
+        json={"definition": DRAFT_DEFINITION},
+        headers=CSRF,
+    )
+    assert back.status_code == 200, back.text
+    assert back.json()["flow_type"] == "pipeline"
+    async with admin_engine.begin() as conn:
+        restored = (
+            await conn.execute(
+                text("SELECT flow_type, task_queue FROM flows WHERE id = :id"),
+                {"id": flow["id"]},
+            )
+        ).one()
+    assert (restored.flow_type, restored.task_queue) == ("pipeline", "tq-default")
+
+
 async def test_invalid_draft_rejected(api: httpx.AsyncClient) -> None:
     definition = {
         "flow_type": "pipeline",

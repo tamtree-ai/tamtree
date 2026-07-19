@@ -78,4 +78,61 @@ describe('FlowSettingsDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(props.onSave).toHaveBeenCalledWith({ error_flow_id: null }));
   });
+
+  it('has no Type section without the conversion prop', () => {
+    setup();
+    expect(screen.queryByText('Type')).not.toBeInTheDocument();
+  });
+
+  it('offers a trivial type switch and fires it', () => {
+    const onChangeType = vi.fn();
+    setup({
+      conversion: {
+        flowType: 'pipeline',
+        eligibility: 'trivial',
+        published: false,
+        pending: false,
+        onChangeType,
+        onCompose: vi.fn(),
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Change to AI crew/ }));
+    expect(onChangeType).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers crew → pipeline composition when the crew is published', () => {
+    const onCompose = vi.fn();
+    setup({
+      conversion: {
+        flowType: 'crew',
+        eligibility: 'compose_only',
+        published: true,
+        pending: false,
+        onChangeType: vi.fn(),
+        onCompose,
+      },
+    });
+    expect(screen.getByText('Use this crew from a pipeline')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Create pipeline' }));
+    expect(onCompose).toHaveBeenCalledTimes(1);
+  });
+
+  it('blocks composition until the flow is published, with a reason', () => {
+    const onCompose = vi.fn();
+    setup({
+      conversion: {
+        flowType: 'pipeline',
+        eligibility: 'compose_only',
+        published: false,
+        pending: false,
+        onChangeType: vi.fn(),
+        onCompose,
+      },
+    });
+    expect(screen.getByText(/Publish this pipeline first/)).toBeInTheDocument();
+    const button = screen.getByRole('button', { name: 'Create crew' });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(onCompose).not.toHaveBeenCalled();
+  });
 });

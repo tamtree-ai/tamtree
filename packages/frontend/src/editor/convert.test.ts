@@ -8,6 +8,8 @@ import {
   flowToGraph,
   graphToConnections,
   graphToFlow,
+  MEMBER_NODE_INITIAL_HEIGHT,
+  MEMBER_NODE_INITIAL_WIDTH,
   MEMBER_NODE_TYPE,
   newNodeInstance,
   type CanvasNode,
@@ -287,6 +289,15 @@ describe('crewMemberGraph (Task 2.2 projection)', () => {
       data: { instance: node('step_1', 'tamtree.noop'), manifest: MANIFESTS.get('tamtree.noop'), runStatus: 'idle' },
     };
     expect(crewMemberGraph('crew', [step]).nodes).toEqual([]);
+  });
+
+  it('seeds first-paint dimensions so the node is not hidden before measurement', () => {
+    // React Flow v12 hides a node until it has dimensions, and it can't retain
+    // measured dims for our re-projected (fresh-reference) synthetic nodes — so
+    // without these seeds the member nodes stay visibility:hidden forever.
+    const graph = crewMemberGraph('crew', [agentCanvas([{ name: 'A' }])]);
+    expect(graph.nodes[0].initialWidth).toBe(MEMBER_NODE_INITIAL_WIDTH);
+    expect(graph.nodes[0].initialHeight).toBe(MEMBER_NODE_INITIAL_HEIGHT);
   });
 
   it('carries the opaque member object by reference for the inspector', () => {

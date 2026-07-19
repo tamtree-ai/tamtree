@@ -48,6 +48,7 @@ import {
 } from './convert';
 import { crewLint, CREW_LEAD_TYPES, type FlowLintIssue } from './flow-lint';
 import { canRedo, canUndo, historyReducer, initHistory } from './history';
+import { mergeMemberDims, partitionMemberChanges, type MemberDims } from './member-dims';
 import {
   addMember,
   applyMemberEdit,
@@ -236,6 +237,12 @@ function FlowCanvasInner({
   const wrapper = useRef<HTMLDivElement>(null);
   const clickDrops = useRef(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  /* Measured dimensions of the synthetic member nodes, captured from React Flow's
+     ResizeObserver and fed back as `measured` (member-dims.ts). Without this the
+     member nodes — merged into the display graph but never into `nodes` state —
+     stay `visibility:hidden` forever (v12 can't retain measured dims for our
+     re-projected, unmeasured node objects). Real-node changes never land here. */
+  const [memberDims, setMemberDims] = useState<MemberDims>({});
 
   /* P10.22 undo/redo: a bounded, FE-only stack of draft snapshots, initialized
      from the mount definition (so it resets whenever the canvas is re-mounted
@@ -529,6 +536,23 @@ function FlowCanvasInner({
     [addNode, manifests, screenToFlowPosition],
   );
 
+  /* Divert React Flow node changes: real-node changes flow to `useNodesState`,
+     while a synthetic member node's measured dimensions are captured into the
+     side map (member-dims.ts) and every other synthetic change is dropped (the
+     member node isn't in `nodes` state, so applying it there would be a no-op;
+     position/selection are owned elsewhere). This is what keeps member nodes
+     visible — see the memberDims comment above. */
+  const handleNodesChange = useCallback(
+    (changes: Parameters<typeof onNodesChange>[0]) => {
+      const { realChanges, memberDims: measured } = partitionMemberChanges(changes);
+      if (Object.keys(measured).length > 0) {
+        setMemberDims((prev) => mergeMemberDims(prev, measured));
+      }
+      if (realChanges.length > 0) onNodesChange(realChanges);
+    },
+    [onNodesChange],
+  );
+
   /* Track selection for the inspector; React Flow reports the full selection,
      we edit one node at a time so take the first. */
   const onSelectionChange = useCallback(
@@ -553,13 +577,19 @@ function FlowCanvasInner({
     if (memberGraph.nodes.length === 0) return nodes;
     return [
       ...nodes,
-      // Stamp selection from `selectedId` (React Flow reconciles selection from
-      // the node prop; synthetic nodes aren't in state, so we own their flag).
-      ...memberGraph.nodes.map((node) =>
-        node.id === selectedId ? { ...node, selected: true } : node,
-      ),
+      // Own the flags React Flow can't reconcile for out-of-state synthetic
+      // nodes: `selected` from `selectedId`, and `measured` fed back from the
+      // ResizeObserver (member-dims) so the node has dimensions and paints.
+      ...memberGraph.nodes.map((node) => {
+        const dims = memberDims[node.id];
+        return {
+          ...node,
+          selected: node.id === selectedId,
+          ...(dims ? { measured: dims } : {}),
+        };
+      }),
     ];
-  }, [nodes, memberGraph, selectedId]);
+  }, [nodes, memberGraph, selectedId, memberDims]);
   const displayEdges = useMemo(
     () => (memberGraph.edges.length === 0 ? edges : [...edges, ...memberGraph.edges]),
     [edges, memberGraph],
@@ -794,7 +824,7 @@ function FlowCanvasInner({
           nodes={displayNodes as CanvasNode[]}
           edges={displayEdges}
           nodeTypes={NODE_TYPES}
-          onNodesChange={onNodesChange}
+          onNodesChange={handleNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}
           onNodeDragStop={onNodeDragStop}

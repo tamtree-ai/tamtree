@@ -178,6 +178,17 @@ export const MEMBER_NODE_TYPE = 'member';
  *  lands (shared between the node component and the edge builder). */
 export const MEMBER_TARGET_HANDLE = 'member-in';
 
+/** First-paint dimensions for a synthetic member node. React Flow v12 hides a
+ *  node until it has dimensions, and it can't retain the *measured* size of our
+ *  re-projected (fresh-reference, unmeasured) nodes across renders — so without
+ *  these they'd stay `visibility:hidden` forever (the CP-CC2 defect). The width
+ *  matches the fixed `MemberNode` tile (`w-[180px]`); the height is a header-only
+ *  estimate used only for the very first frame — once the ResizeObserver reports
+ *  a real size it's fed back as `measured` (see `member-dims.ts`) and the tile
+ *  sizes to its content. */
+export const MEMBER_NODE_INITIAL_WIDTH = 180;
+export const MEMBER_NODE_INITIAL_HEIGHT = 48;
+
 /** Data on a synthetic crew-member node. Carries the whole `SyntheticMemberNode`
  *  (name/description/counts + the opaque source-of-truth `member` object and its
  *  `agentNodeId`), so the member inspector can commit an edit back to the right
@@ -226,6 +237,10 @@ export function crewMemberGraph(
       // (its confirm is destructive); positions are deterministic auto-layout.
       deletable: false,
       draggable: false,
+      // Seed dimensions so the node paints on the first frame; the measured size
+      // (fed back via member-dims) takes over once the ResizeObserver reports it.
+      initialWidth: MEMBER_NODE_INITIAL_WIDTH,
+      initialHeight: MEMBER_NODE_INITIAL_HEIGHT,
     })),
     edges: delegateEdges.map((edge) => ({
       id: edge.id,

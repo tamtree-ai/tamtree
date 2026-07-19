@@ -246,6 +246,16 @@ class AgentSource(Protocol):
 
     async def resolve_agent(self, workspace_id: str, agent_id: str) -> dict[str, Any] | None: ...
 
+    async def resolve_tools(self, workspace_id: str, tool_ids: list[str]) -> list[dict[str, Any]]:
+        """CW-MC 1.2: resolve catalog tool ids to `ToolSpec`-shaped dicts in
+        the given order, so a crew member's `tool_ids` are materialized from
+        the catalog at build time (not from stale copies frozen in flow JSON).
+        This is what keeps the §6.8 approval gate honest: `side_effecting` is
+        read from the live `tools` row on every build. Ids with no catalog row
+        in this workspace are skipped, never raised — the editor lint is the
+        authoring-time guard."""
+        ...
+
 
 @runtime_checkable
 class ThreadStore(Protocol):
@@ -295,6 +305,14 @@ class MemberConfig(BaseModel):
     # member's side-effecting tool parks on approval on an untrusted channel
     # exactly like the lead's (§6.8). Members stay depth-1 (no subagent
     # middleware) so they cannot re-delegate.
+    #
+    # CW-MC 1.2: `tool_ids` is the catalog-authoritative path (what the UI
+    # authors). When present it WINS — the ids are resolved to `ToolSpec`s from
+    # the live catalog at build (`crew_config_from_flow`), and any legacy
+    # `tools` dicts on the same member are ignored. Members with only `tools`
+    # dicts (pre-CW-MC flows) keep working unchanged. `skills` already matches
+    # the agent shape (skill_version_id list) — no id/spec split needed.
+    tool_ids: list[str] = Field(default_factory=list)
     tools: list[ToolSpec] = Field(default_factory=list)
     skills: list[str] = Field(default_factory=list)
 
@@ -351,9 +369,42 @@ async def crew_config_from_flow(
                 raise ValueError(f"agent {agent_id!r} not found (or has no published version)")
             data = dict(resolved)
             data["members"] = node.params.get("members", [])  # per-flow (decision 1)
-            return _crew_config(data)
-        return _crew_config(node.params)
+            config = _crew_config(data)
+        else:
+            config = _crew_config(node.params)
+        await _resolve_member_tool_ids(config, agents=agents, workspace_id=workspace_id)
+        return config
     raise ValueError("crew flow has no Agent root node")
+
+
+async def _resolve_member_tool_ids(
+    config: CrewConfig, *, agents: "AgentSource | None", workspace_id: str | None
+) -> None:
+    """CW-MC 1.2 §6.8-drift fix: for each member carrying `tool_ids`, resolve
+    them to `ToolSpec`s from the live catalog and REPLACE the member's `tools`.
+    A member with only legacy `tools` dicts is left untouched. Ids with no
+    catalog row are dropped with a recorded warning — a deleted tool must not
+    crash a run (the editor lint is the authoring-time guard). Mutates in place.
+
+    If any member needs id-resolution but no source is wired, fail with the
+    same clear error the lead's `agent_id` path uses (a member with `tool_ids`
+    can only reach here from the worker, where the resolver is wired)."""
+    for member in config.members:
+        if not member.tool_ids:
+            continue
+        if agents is None or workspace_id is None:
+            raise ValueError("crew member references tools by id but no AgentSource is wired")
+        resolved = await agents.resolve_tools(workspace_id, member.tool_ids)
+        specs = [ToolSpec.model_validate(spec) for spec in resolved]
+        found = {spec.id for spec in specs}
+        missing = [tid for tid in member.tool_ids if tid not in found]
+        if missing:
+            _log.warning(
+                "crew member %r references tools not in the catalog (skipped): %s",
+                member.name,
+                ", ".join(missing),
+            )
+        member.tools = specs
 
 
 def _crew_config(source: dict[str, Any]) -> CrewConfig:

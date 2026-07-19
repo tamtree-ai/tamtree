@@ -43,6 +43,25 @@ _TOOLS_SQL = text(
     " WHERE at.agent_version_id = :vid ORDER BY at.attach_order"
 )
 
+# CW-MC 1.2: the same projection as `_TOOLS_SQL`, but keyed by a caller-supplied
+# id list instead of an agent version — this is how a crew member's `tool_ids`
+# become specs. `attach_order` is replaced by the given id order (WITH
+# ORDINALITY), matching the `_POLICIES_SQL` pattern. Ids with no `tools` row
+# simply produce no output row, which is the documented "skip unknown" contract.
+#
+# The explicit workspace filter is NOT redundant with RLS here: unlike every
+# other query in this module, the id list arrives from user-editable flow JSON,
+# so a crafted `tool_ids` could name a tool in another workspace. RLS already
+# blocks it; this makes the guarantee local and testable.
+_TOOLS_BY_ID_SQL = text(
+    "SELECT t.id, t.kind::text AS kind, t.side_effecting, t.endpoint, t.entrypoint,"
+    " t.mcp_tool_name, t.mcp_server_id"
+    " FROM unnest(CAST(:tool_ids AS uuid[])) WITH ORDINALITY AS tid(id, ord)"
+    " JOIN tools t ON t.id = tid.id"
+    " WHERE t.workspace_id = :ws"
+    " ORDER BY tid.ord"
+)
+
 # Policies resolve to their active version's markdown, array order preserved.
 _POLICIES_SQL = text(
     "SELECT pvv.content_md"
@@ -64,9 +83,42 @@ _MANDATORY_POLICIES_SQL = text(
 )
 
 
+def _tool_spec(row: Any) -> dict[str, Any]:
+    """One `tools` row -> a `ToolSpec`-shaped dict (shared by the agent-version
+    and the by-id member paths, so both stay identical field-for-field)."""
+    return {
+        "id": str(row.id),
+        "kind": row.kind,
+        "side_effecting": bool(row.side_effecting),
+        "endpoint": row.endpoint,
+        "entrypoint": row.entrypoint or row.mcp_tool_name,
+        "mcp_server_id": str(row.mcp_server_id) if row.mcp_server_id else None,
+    }
+
+
 class PostgresAgentResolver:
     def __init__(self, db: AsyncEngine) -> None:
         self._db = db
+
+    async def resolve_tools(self, workspace_id: str, tool_ids: list[str]) -> list[dict[str, Any]]:
+        """CW-MC 1.2: catalog-authoritative tool resolution for crew members.
+        Returns `ToolSpec`-shaped dicts in the given id order; ids with no row
+        in this workspace's catalog are skipped (the caller records the
+        warning). Because `side_effecting` is read fresh here on every graph
+        build, flipping a tool to side-effecting in the catalog re-arms the
+        §6.8 approval gate for every member that references it — no flow edit."""
+        if not tool_ids:
+            return []
+        async with self._db.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            rows = (
+                await conn.execute(
+                    _TOOLS_BY_ID_SQL, {"tool_ids": list(tool_ids), "ws": workspace_id}
+                )
+            ).all()
+        return [_tool_spec(row) for row in rows]
 
     async def resolve_agent(self, workspace_id: str, agent_id: str) -> dict[str, Any] | None:
         async with self._db.begin() as conn:
@@ -82,14 +134,7 @@ class PostgresAgentResolver:
                 for row in (await conn.execute(_SKILLS_SQL, {"vid": version_id})).all()
             ]
             tools = [
-                {
-                    "id": str(row.id),
-                    "kind": row.kind,
-                    "side_effecting": bool(row.side_effecting),
-                    "endpoint": row.endpoint,
-                    "entrypoint": row.entrypoint or row.mcp_tool_name,
-                    "mcp_server_id": str(row.mcp_server_id) if row.mcp_server_id else None,
-                }
+                _tool_spec(row)
                 for row in (await conn.execute(_TOOLS_SQL, {"vid": version_id})).all()
             ]
             policy_ids = [str(pid) for pid in (head.policy_ids or [])]

@@ -7,6 +7,7 @@ The call-count tests are the §6.4.1 regression net: a retried/rolled-over
 segment resumes from the last checkpoint and never re-invokes completed
 LLM calls."""
 
+import logging
 from typing import Any, ClassVar
 
 import pytest
@@ -163,13 +164,23 @@ class StaticSkills:
 
 
 class StaticAgents:
-    """AgentSource double: fixed `CrewConfig`-shaped dicts keyed by agent id."""
+    """AgentSource double: fixed `CrewConfig`-shaped dicts keyed by agent id,
+    plus a stand-in tool catalog keyed by tool id (CW-MC 1.2 `resolve_tools`)."""
 
-    def __init__(self, agents: dict[str, dict[str, Any]]) -> None:
-        self.agents = agents
+    def __init__(
+        self,
+        agents: dict[str, dict[str, Any]] | None = None,
+        catalog: dict[str, dict[str, Any]] | None = None,
+    ) -> None:
+        self.agents = agents or {}
+        self.catalog = catalog or {}
 
     async def resolve_agent(self, workspace_id: str, agent_id: str) -> dict[str, Any] | None:
         return self.agents.get(agent_id)
+
+    async def resolve_tools(self, workspace_id: str, tool_ids: list[str]) -> list[dict[str, Any]]:
+        # Mirrors the SQL contract: given order, unknown ids simply absent.
+        return [self.catalog[tid] for tid in tool_ids if tid in self.catalog]
 
 
 def _runner(
@@ -1208,6 +1219,158 @@ async def test_unknown_agent_id_fails() -> None:
         await crew_config_from_flow(
             crew_flow(agent_id="ghost"), _registry(), agents=StaticAgents({}), workspace_id="ws-1"
         )
+
+
+# -- CW-MC 1.2: catalog-authoritative member tools (`tool_ids`) ---------------
+
+_LOOKUP = {"id": "tool-lookup", "kind": "native", "side_effecting": False}
+_REFUND = {"id": "tool-refund", "kind": "native", "side_effecting": True}
+
+
+def _catalog(*tools: dict[str, Any]) -> StaticAgents:
+    return StaticAgents(catalog={tool["id"]: dict(tool) for tool in tools})
+
+
+async def test_member_tool_ids_resolve_from_the_catalog() -> None:
+    """A member attached to tools by id gets full specs from the catalog at
+    build — the flow JSON only ever stores the ids."""
+    config = await crew_config_from_flow(
+        crew_flow(members=[{"name": "specialist", "tool_ids": ["tool-lookup"]}]),
+        _registry(),
+        agents=_catalog(_LOOKUP),
+        workspace_id="ws-1",
+    )
+    (member,) = config.members
+    assert [tool.id for tool in member.tools] == ["tool-lookup"]
+    assert member.tools[0].side_effecting is False
+
+
+async def test_member_tool_ids_resolve_in_the_given_order() -> None:
+    config = await crew_config_from_flow(
+        crew_flow(members=[{"name": "specialist", "tool_ids": ["tool-refund", "tool-lookup"]}]),
+        _registry(),
+        agents=_catalog(_LOOKUP, _REFUND),
+        workspace_id="ws-1",
+    )
+    assert [tool.id for tool in config.members[0].tools] == ["tool-refund", "tool-lookup"]
+
+
+async def test_catalog_flip_to_side_effecting_re_arms_the_gate_without_a_flow_edit() -> None:
+    """DoD-2, the §6.8 drift fix: the SAME flow JSON, built twice, tracks the
+    catalog. Flipping a tool to side-effecting in the catalog makes the
+    member's next build carry a gated spec — no flow edit, no stale copy."""
+    flow = crew_flow(members=[{"name": "specialist", "tool_ids": ["tool-lookup"]}])
+    catalog = _catalog(_LOOKUP)
+
+    before = await crew_config_from_flow(flow, _registry(), agents=catalog, workspace_id="ws-1")
+    assert before.members[0].tools[0].side_effecting is False
+
+    catalog.catalog["tool-lookup"]["side_effecting"] = True  # catalog edit only
+
+    after = await crew_config_from_flow(flow, _registry(), agents=catalog, workspace_id="ws-1")
+    assert after.members[0].tools[0].side_effecting is True
+
+
+async def test_tool_ids_win_over_legacy_tool_dicts() -> None:
+    """Precedence: when both keys are present `tool_ids` is authoritative and
+    the legacy dicts are ignored — including their (possibly stale) flags."""
+    config = await crew_config_from_flow(
+        crew_flow(
+            members=[
+                {
+                    "name": "specialist",
+                    "tool_ids": ["tool-refund"],
+                    "tools": [{"id": "tool-stale", "kind": "native", "side_effecting": False}],
+                }
+            ]
+        ),
+        _registry(),
+        agents=_catalog(_LOOKUP, _REFUND),
+        workspace_id="ws-1",
+    )
+    (member,) = config.members
+    assert [tool.id for tool in member.tools] == ["tool-refund"]
+    assert member.tools[0].side_effecting is True
+
+
+async def test_legacy_tools_only_member_is_untouched() -> None:
+    """Pre-CW-MC flows keep working: no `tool_ids` means no resolution, and the
+    inline specs pass through exactly as written."""
+    config = await crew_config_from_flow(
+        crew_flow(
+            members=[
+                {
+                    "name": "specialist",
+                    "tools": [{"id": "legacy", "kind": "native", "side_effecting": True}],
+                }
+            ]
+        ),
+        _registry(),
+        agents=_catalog(_LOOKUP),
+        workspace_id="ws-1",
+    )
+    (member,) = config.members
+    assert [tool.id for tool in member.tools] == ["legacy"]
+    assert member.tools[0].side_effecting is True
+
+
+async def test_unknown_member_tool_id_is_skipped_with_a_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A deleted tool must never crash a run — it drops out with a recorded
+    warning (the editor lint is the authoring-time guard)."""
+    with caplog.at_level(logging.WARNING):
+        config = await crew_config_from_flow(
+            crew_flow(members=[{"name": "specialist", "tool_ids": ["tool-lookup", "ghost"]}]),
+            _registry(),
+            agents=_catalog(_LOOKUP),
+            workspace_id="ws-1",
+        )
+    assert [tool.id for tool in config.members[0].tools] == ["tool-lookup"]
+    assert "ghost" in caplog.text and "specialist" in caplog.text
+
+
+async def test_member_tool_ids_without_a_source_fail_loud() -> None:
+    """Same failure style as the lead's `agent_id` path — a member that needs
+    id-resolution can only run where the resolver is wired."""
+    with pytest.raises(ValueError, match="no AgentSource is wired"):
+        await crew_config_from_flow(
+            crew_flow(members=[{"name": "specialist", "tool_ids": ["tool-lookup"]}]), _registry()
+        )
+
+
+async def test_member_tool_attached_by_id_executes_in_a_delegation() -> None:
+    """End to end: a picker-attached (id-only) member tool materializes through
+    the same `ToolRuntime` seam as a CW3 inline-spec one."""
+    model = _member_tool_model("tool-lookup")
+    runtime = RecordingToolRuntime()
+    flow = crew_flow(
+        members=[
+            {
+                "name": "specialist",
+                "description": "Looks things up.",
+                "tool_ids": ["tool-lookup"],
+            }
+        ]
+    )
+    runner, _ = _runner(model, flow, tool_runtime=runtime, agents=_catalog(_LOOKUP))
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    assert runtime.executions == [("tool-lookup", {"q": "launch"})]
+
+
+async def test_id_attached_side_effecting_member_tool_still_parks() -> None:
+    """IM3: routing tools through ids must not weaken §6.8 — an id-attached
+    side-effecting member tool parks on approval on an untrusted channel."""
+    model = _member_tool_model("tool-refund")
+    runtime = RecordingToolRuntime()
+    flow = crew_flow(members=[{"name": "specialist", "tool_ids": ["tool-refund"]}])
+    runner, _ = _runner(model, flow, tool_runtime=runtime, agents=_catalog(_REFUND))
+
+    parked = await runner.run_segment(_segment(untrusted=True), heartbeat=_noop_heartbeat)
+    assert parked["kind"] == "awaiting_human"
+    assert parked["pending_tool"]["name"] == "tool-refund"
+    assert runtime.executions == []
 
 
 async def test_agent_reference_runs_end_to_end() -> None:

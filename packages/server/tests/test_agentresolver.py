@@ -83,15 +83,15 @@ async def _seed_skill(engine: AsyncEngine, ws: str) -> str:
     return version_id
 
 
-async def _seed_tool(engine: AsyncEngine, ws: str) -> str:
+async def _seed_tool(engine: AsyncEngine, ws: str, *, side_effecting: bool = False) -> str:
     tool_id = str(uuid.uuid4())
     async with engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO tools (id, workspace_id, name, kind, side_effecting, entrypoint)"
-                " VALUES (:id, :ws, :n, CAST('native' AS tool_kind), false, 'do.thing')"
+                " VALUES (:id, :ws, :n, CAST('native' AS tool_kind), :se, 'do.thing')"
             ),
-            {"id": tool_id, "ws": ws, "n": f"tool-{tool_id[:8]}"},
+            {"id": tool_id, "ws": ws, "n": f"tool-{tool_id[:8]}", "se": side_effecting},
         )
     return tool_id
 
@@ -245,3 +245,69 @@ async def test_resolve_agent_without_active_version_is_none(admin_engine: AsyncE
         )
     # active_version_id is NULL => the head join finds nothing.
     assert await PostgresAgentResolver(admin_engine).resolve_agent(ws, agent_id) is None
+
+
+# -- CW-MC 1.2: resolve_tools (catalog-authoritative member tools) ------------
+
+
+async def test_resolve_tools_returns_specs_in_the_given_id_order(
+    admin_engine: AsyncEngine,
+) -> None:
+    ws = await _seed_workspace(admin_engine)
+    first, second = await _seed_tool(admin_engine, ws), await _seed_tool(admin_engine, ws)
+
+    resolved = await PostgresAgentResolver(admin_engine).resolve_tools(ws, [second, first])
+
+    assert [spec["id"] for spec in resolved] == [second, first]  # given order, not insert order
+    assert resolved[0] == {
+        "id": second,
+        "kind": "native",
+        "side_effecting": False,
+        "endpoint": None,
+        "entrypoint": "do.thing",
+        "mcp_server_id": None,
+    }
+
+
+async def test_resolve_tools_reads_side_effecting_live(admin_engine: AsyncEngine) -> None:
+    """DoD-2 at the SQL layer: the risk flag comes from the catalog row on every
+    call, so flipping it re-arms the §6.8 gate with no flow edit."""
+    ws = await _seed_workspace(admin_engine)
+    tool = await _seed_tool(admin_engine, ws, side_effecting=False)
+    resolver = PostgresAgentResolver(admin_engine)
+
+    assert (await resolver.resolve_tools(ws, [tool]))[0]["side_effecting"] is False
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE tools SET side_effecting = true WHERE id = :id"), {"id": tool}
+        )
+
+    assert (await resolver.resolve_tools(ws, [tool]))[0]["side_effecting"] is True
+
+
+async def test_resolve_tools_skips_unknown_ids(admin_engine: AsyncEngine) -> None:
+    """A deleted tool drops out rather than raising — the caller warns."""
+    ws = await _seed_workspace(admin_engine)
+    tool = await _seed_tool(admin_engine, ws)
+
+    resolved = await PostgresAgentResolver(admin_engine).resolve_tools(
+        ws, [tool, str(uuid.uuid4())]
+    )
+
+    assert [spec["id"] for spec in resolved] == [tool]
+
+
+async def test_resolve_tools_will_not_cross_workspaces(admin_engine: AsyncEngine) -> None:
+    """Member `tool_ids` arrive from user-editable flow JSON, so a crafted id
+    naming another workspace's tool must resolve to nothing."""
+    ours = await _seed_workspace(admin_engine)
+    theirs = await _seed_workspace(admin_engine)
+    foreign_tool = await _seed_tool(admin_engine, theirs)
+
+    assert await PostgresAgentResolver(admin_engine).resolve_tools(ours, [foreign_tool]) == []
+
+
+async def test_resolve_tools_empty_list_is_empty(admin_engine: AsyncEngine) -> None:
+    ws = await _seed_workspace(admin_engine)
+    assert await PostgresAgentResolver(admin_engine).resolve_tools(ws, []) == []

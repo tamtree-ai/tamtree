@@ -311,3 +311,30 @@ async def test_resolve_tools_will_not_cross_workspaces(admin_engine: AsyncEngine
 async def test_resolve_tools_empty_list_is_empty(admin_engine: AsyncEngine) -> None:
     ws = await _seed_workspace(admin_engine)
     assert await PostgresAgentResolver(admin_engine).resolve_tools(ws, []) == []
+
+
+async def test_resolve_tools_skips_malformed_ids(admin_engine: AsyncEngine) -> None:
+    """Member tool_ids come from hand-editable flow JSON: an id that is not
+    even a uuid must skip like any unknown id, not blow up the graph build on
+    the uuid[] cast."""
+    ws = await _seed_workspace(admin_engine)
+    tool = await _seed_tool(admin_engine, ws)
+
+    resolved = await PostgresAgentResolver(admin_engine).resolve_tools(ws, ["not-a-uuid", tool])
+
+    assert [spec["id"] for spec in resolved] == [tool]
+
+
+async def test_resolve_tools_all_malformed_is_empty(admin_engine: AsyncEngine) -> None:
+    ws = await _seed_workspace(admin_engine)
+    assert await PostgresAgentResolver(admin_engine).resolve_tools(ws, ["", "x", "123"]) == []
+
+
+async def test_resolve_tools_dedupes_and_canonicalizes(admin_engine: AsyncEngine) -> None:
+    """A repeated id binds the tool once; an upper-cased id still resolves."""
+    ws = await _seed_workspace(admin_engine)
+    tool = await _seed_tool(admin_engine, ws)
+
+    resolved = await PostgresAgentResolver(admin_engine).resolve_tools(ws, [tool, tool.upper()])
+
+    assert [spec["id"] for spec in resolved] == [tool]

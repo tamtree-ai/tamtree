@@ -8,6 +8,7 @@ segment resumes from the last checkpoint and never re-invokes completed
 LLM calls."""
 
 import logging
+import uuid
 from typing import Any, ClassVar
 
 import pytest
@@ -165,7 +166,13 @@ class StaticSkills:
 
 class StaticAgents:
     """AgentSource double: fixed `CrewConfig`-shaped dicts keyed by agent id,
-    plus a stand-in tool catalog keyed by tool id (CW-MC 1.2 `resolve_tools`)."""
+    plus a stand-in tool catalog keyed by tool id (CW-MC 1.2 `resolve_tools`).
+
+    `resolve_tools` mirrors `PostgresAgentResolver`'s contract deliberately —
+    ids are canonicalized as UUIDs, malformed ones are dropped rather than
+    raised, and duplicates collapse. Member tool ids ARE uuids in production
+    (the `tools` PK); a double that accepted opaque strings would have let the
+    malformed-id crash through, so it pins the same rules the SQL enforces."""
 
     def __init__(
         self,
@@ -173,14 +180,23 @@ class StaticAgents:
         catalog: dict[str, dict[str, Any]] | None = None,
     ) -> None:
         self.agents = agents or {}
-        self.catalog = catalog or {}
+        self.catalog = {str(uuid.UUID(tid)): spec for tid, spec in (catalog or {}).items()}
+        self.tool_calls: list[list[str]] = []  # one entry per resolve_tools call
 
     async def resolve_agent(self, workspace_id: str, agent_id: str) -> dict[str, Any] | None:
         return self.agents.get(agent_id)
 
     async def resolve_tools(self, workspace_id: str, tool_ids: list[str]) -> list[dict[str, Any]]:
-        # Mirrors the SQL contract: given order, unknown ids simply absent.
-        return [self.catalog[tid] for tid in tool_ids if tid in self.catalog]
+        self.tool_calls.append(list(tool_ids))
+        wanted: list[str] = []
+        for raw in tool_ids:
+            try:
+                canonical = str(uuid.UUID(str(raw)))
+            except (AttributeError, TypeError, ValueError):
+                continue
+            if canonical not in wanted:
+                wanted.append(canonical)
+        return [self.catalog[tid] for tid in wanted if tid in self.catalog]
 
 
 def _runner(
@@ -1223,8 +1239,13 @@ async def test_unknown_agent_id_fails() -> None:
 
 # -- CW-MC 1.2: catalog-authoritative member tools (`tool_ids`) ---------------
 
-_LOOKUP = {"id": "tool-lookup", "kind": "native", "side_effecting": False}
-_REFUND = {"id": "tool-refund", "kind": "native", "side_effecting": True}
+# Real uuids: member tool ids are `tools` primary keys in production, and the
+# resolver casts them to `uuid[]`. Opaque-string ids in these fixtures would
+# not exercise the contract the SQL actually enforces.
+_LOOKUP_ID = "11111111-1111-4111-8111-111111111111"
+_REFUND_ID = "22222222-2222-4222-8222-222222222222"
+_LOOKUP = {"id": _LOOKUP_ID, "kind": "native", "side_effecting": False}
+_REFUND = {"id": _REFUND_ID, "kind": "native", "side_effecting": True}
 
 
 def _catalog(*tools: dict[str, Any]) -> StaticAgents:
@@ -1235,37 +1256,37 @@ async def test_member_tool_ids_resolve_from_the_catalog() -> None:
     """A member attached to tools by id gets full specs from the catalog at
     build — the flow JSON only ever stores the ids."""
     config = await crew_config_from_flow(
-        crew_flow(members=[{"name": "specialist", "tool_ids": ["tool-lookup"]}]),
+        crew_flow(members=[{"name": "specialist", "tool_ids": [_LOOKUP_ID]}]),
         _registry(),
         agents=_catalog(_LOOKUP),
         workspace_id="ws-1",
     )
     (member,) = config.members
-    assert [tool.id for tool in member.tools] == ["tool-lookup"]
+    assert [tool.id for tool in member.tools] == [_LOOKUP_ID]
     assert member.tools[0].side_effecting is False
 
 
 async def test_member_tool_ids_resolve_in_the_given_order() -> None:
     config = await crew_config_from_flow(
-        crew_flow(members=[{"name": "specialist", "tool_ids": ["tool-refund", "tool-lookup"]}]),
+        crew_flow(members=[{"name": "specialist", "tool_ids": [_REFUND_ID, _LOOKUP_ID]}]),
         _registry(),
         agents=_catalog(_LOOKUP, _REFUND),
         workspace_id="ws-1",
     )
-    assert [tool.id for tool in config.members[0].tools] == ["tool-refund", "tool-lookup"]
+    assert [tool.id for tool in config.members[0].tools] == [_REFUND_ID, _LOOKUP_ID]
 
 
 async def test_catalog_flip_to_side_effecting_re_arms_the_gate_without_a_flow_edit() -> None:
     """DoD-2, the §6.8 drift fix: the SAME flow JSON, built twice, tracks the
     catalog. Flipping a tool to side-effecting in the catalog makes the
     member's next build carry a gated spec — no flow edit, no stale copy."""
-    flow = crew_flow(members=[{"name": "specialist", "tool_ids": ["tool-lookup"]}])
+    flow = crew_flow(members=[{"name": "specialist", "tool_ids": [_LOOKUP_ID]}])
     catalog = _catalog(_LOOKUP)
 
     before = await crew_config_from_flow(flow, _registry(), agents=catalog, workspace_id="ws-1")
     assert before.members[0].tools[0].side_effecting is False
 
-    catalog.catalog["tool-lookup"]["side_effecting"] = True  # catalog edit only
+    catalog.catalog[_LOOKUP_ID]["side_effecting"] = True  # catalog edit only
 
     after = await crew_config_from_flow(flow, _registry(), agents=catalog, workspace_id="ws-1")
     assert after.members[0].tools[0].side_effecting is True
@@ -1279,7 +1300,7 @@ async def test_tool_ids_win_over_legacy_tool_dicts() -> None:
             members=[
                 {
                     "name": "specialist",
-                    "tool_ids": ["tool-refund"],
+                    "tool_ids": [_REFUND_ID],
                     "tools": [{"id": "tool-stale", "kind": "native", "side_effecting": False}],
                 }
             ]
@@ -1289,7 +1310,7 @@ async def test_tool_ids_win_over_legacy_tool_dicts() -> None:
         workspace_id="ws-1",
     )
     (member,) = config.members
-    assert [tool.id for tool in member.tools] == ["tool-refund"]
+    assert [tool.id for tool in member.tools] == [_REFUND_ID]
     assert member.tools[0].side_effecting is True
 
 
@@ -1321,13 +1342,80 @@ async def test_unknown_member_tool_id_is_skipped_with_a_warning(
     warning (the editor lint is the authoring-time guard)."""
     with caplog.at_level(logging.WARNING):
         config = await crew_config_from_flow(
-            crew_flow(members=[{"name": "specialist", "tool_ids": ["tool-lookup", "ghost"]}]),
+            crew_flow(members=[{"name": "specialist", "tool_ids": [_LOOKUP_ID, "ghost"]}]),
             _registry(),
             agents=_catalog(_LOOKUP),
             workspace_id="ws-1",
         )
-    assert [tool.id for tool in config.members[0].tools] == ["tool-lookup"]
+    assert [tool.id for tool in config.members[0].tools] == [_LOOKUP_ID]
     assert "ghost" in caplog.text and "specialist" in caplog.text
+
+
+async def test_malformed_member_tool_id_is_skipped_not_fatal(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """`members` is hand-editable JSON, so a typo'd id that isn't even a uuid
+    must skip like any unknown id — never fail the graph build."""
+    with caplog.at_level(logging.WARNING):
+        config = await crew_config_from_flow(
+            crew_flow(members=[{"name": "specialist", "tool_ids": [_LOOKUP_ID, "not-a-uuid"]}]),
+            _registry(),
+            agents=_catalog(_LOOKUP),
+            workspace_id="ws-1",
+        )
+    assert [tool.id for tool in config.members[0].tools] == [_LOOKUP_ID]
+    assert "not-a-uuid" in caplog.text
+
+
+async def test_member_tool_id_matches_regardless_of_uuid_case(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The resolver canonicalizes ids, so an upper-cased id in flow JSON still
+    binds its tool — and must not be reported missing."""
+    with caplog.at_level(logging.WARNING):
+        config = await crew_config_from_flow(
+            crew_flow(members=[{"name": "specialist", "tool_ids": [_LOOKUP_ID.upper()]}]),
+            _registry(),
+            agents=_catalog(_LOOKUP),
+            workspace_id="ws-1",
+        )
+    assert [tool.id for tool in config.members[0].tools] == [_LOOKUP_ID]
+    assert "not in the catalog" not in caplog.text
+
+
+async def test_duplicate_member_tool_ids_bind_the_tool_once() -> None:
+    """A repeated id must not bind the same tool twice — duplicate tool names
+    make tool-call routing ambiguous."""
+    config = await crew_config_from_flow(
+        crew_flow(members=[{"name": "specialist", "tool_ids": [_LOOKUP_ID, _LOOKUP_ID]}]),
+        _registry(),
+        agents=_catalog(_LOOKUP),
+        workspace_id="ws-1",
+    )
+    assert [tool.id for tool in config.members[0].tools] == [_LOOKUP_ID]
+
+
+async def test_all_members_tool_ids_resolve_in_one_seam_call() -> None:
+    """This runs on every segment's graph build, so resolution batches across
+    members rather than issuing an N+1 against the catalog."""
+    catalog = _catalog(_LOOKUP, _REFUND)
+    config = await crew_config_from_flow(
+        crew_flow(
+            members=[
+                {"name": "a", "tool_ids": [_LOOKUP_ID]},
+                {"name": "b", "tool_ids": [_REFUND_ID, _LOOKUP_ID]},
+                {"name": "c", "tools": [{"id": "legacy", "kind": "native"}]},
+            ]
+        ),
+        _registry(),
+        agents=catalog,
+        workspace_id="ws-1",
+    )
+    assert len(catalog.tool_calls) == 1  # one call for the whole crew
+    assert sorted(catalog.tool_calls[0]) == sorted([_LOOKUP_ID, _REFUND_ID])  # de-duped
+    assert [tool.id for tool in config.members[0].tools] == [_LOOKUP_ID]
+    assert [tool.id for tool in config.members[1].tools] == [_REFUND_ID, _LOOKUP_ID]
+    assert [tool.id for tool in config.members[2].tools] == ["legacy"]  # legacy untouched
 
 
 async def test_member_tool_ids_without_a_source_fail_loud() -> None:
@@ -1335,41 +1423,41 @@ async def test_member_tool_ids_without_a_source_fail_loud() -> None:
     id-resolution can only run where the resolver is wired."""
     with pytest.raises(ValueError, match="no AgentSource is wired"):
         await crew_config_from_flow(
-            crew_flow(members=[{"name": "specialist", "tool_ids": ["tool-lookup"]}]), _registry()
+            crew_flow(members=[{"name": "specialist", "tool_ids": [_LOOKUP_ID]}]), _registry()
         )
 
 
 async def test_member_tool_attached_by_id_executes_in_a_delegation() -> None:
     """End to end: a picker-attached (id-only) member tool materializes through
     the same `ToolRuntime` seam as a CW3 inline-spec one."""
-    model = _member_tool_model("tool-lookup")
+    model = _member_tool_model(_LOOKUP_ID)
     runtime = RecordingToolRuntime()
     flow = crew_flow(
         members=[
             {
                 "name": "specialist",
                 "description": "Looks things up.",
-                "tool_ids": ["tool-lookup"],
+                "tool_ids": [_LOOKUP_ID],
             }
         ]
     )
     runner, _ = _runner(model, flow, tool_runtime=runtime, agents=_catalog(_LOOKUP))
     result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
-    assert runtime.executions == [("tool-lookup", {"q": "launch"})]
+    assert runtime.executions == [(_LOOKUP_ID, {"q": "launch"})]
 
 
 async def test_id_attached_side_effecting_member_tool_still_parks() -> None:
     """IM3: routing tools through ids must not weaken §6.8 — an id-attached
     side-effecting member tool parks on approval on an untrusted channel."""
-    model = _member_tool_model("tool-refund")
+    model = _member_tool_model(_REFUND_ID)
     runtime = RecordingToolRuntime()
-    flow = crew_flow(members=[{"name": "specialist", "tool_ids": ["tool-refund"]}])
+    flow = crew_flow(members=[{"name": "specialist", "tool_ids": [_REFUND_ID]}])
     runner, _ = _runner(model, flow, tool_runtime=runtime, agents=_catalog(_REFUND))
 
     parked = await runner.run_segment(_segment(untrusted=True), heartbeat=_noop_heartbeat)
     assert parked["kind"] == "awaiting_human"
-    assert parked["pending_tool"]["name"] == "tool-refund"
+    assert parked["pending_tool"]["name"] == _REFUND_ID
     assert runtime.executions == []
 
 

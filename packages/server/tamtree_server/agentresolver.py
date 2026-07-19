@@ -10,6 +10,7 @@ part of this — crew composition stays per-flow (decision 1). Lives in
 `PostgresSkillResolver`.
 """
 
+import uuid
 from typing import Any
 
 from sqlalchemy import text
@@ -106,17 +107,34 @@ class PostgresAgentResolver:
         in this workspace's catalog are skipped (the caller records the
         warning). Because `side_effecting` is read fresh here on every graph
         build, flipping a tool to side-effecting in the catalog re-arms the
-        §6.8 approval gate for every member that references it — no flow edit."""
-        if not tool_ids:
+        §6.8 approval gate for every member that references it — no flow edit.
+
+        Ids are canonicalized and anything that is not a well-formed UUID is
+        dropped *before* the query. That is what makes "skip unknown" total:
+        these ids come from hand-editable flow JSON, so a typo'd id would
+        otherwise reach `CAST(... AS uuid[])` and fail the whole graph build
+        with a DataError instead of skipping. Duplicates collapse to their
+        first occurrence — the agent path can't produce them (unique attach
+        rows), but a hand-written list can, and binding one tool twice makes
+        tool-call routing ambiguous."""
+        wanted: list[str] = []
+        seen: set[str] = set()
+        for raw in tool_ids:
+            try:
+                canonical = str(uuid.UUID(str(raw)))
+            except (AttributeError, TypeError, ValueError):
+                continue  # not an id at all -> unknown, per the skip contract
+            if canonical not in seen:
+                seen.add(canonical)
+                wanted.append(canonical)
+        if not wanted:
             return []
         async with self._db.begin() as conn:
             await conn.execute(
                 text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
             )
             rows = (
-                await conn.execute(
-                    _TOOLS_BY_ID_SQL, {"tool_ids": list(tool_ids), "ws": workspace_id}
-                )
+                await conn.execute(_TOOLS_BY_ID_SQL, {"tool_ids": wanted, "ws": workspace_id})
             ).all()
         return [_tool_spec(row) for row in rows]
 

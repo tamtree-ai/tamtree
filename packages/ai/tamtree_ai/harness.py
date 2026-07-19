@@ -388,16 +388,31 @@ async def _resolve_member_tool_ids(
 
     If any member needs id-resolution but no source is wired, fail with the
     same clear error the lead's `agent_id` path uses (a member with `tool_ids`
-    can only reach here from the worker, where the resolver is wired)."""
-    for member in config.members:
-        if not member.tool_ids:
-            continue
-        if agents is None or workspace_id is None:
-            raise ValueError("crew member references tools by id but no AgentSource is wired")
-        resolved = await agents.resolve_tools(workspace_id, member.tool_ids)
-        specs = [ToolSpec.model_validate(spec) for spec in resolved]
-        found = {spec.id for spec in specs}
-        missing = [tid for tid in member.tool_ids if tid not in found]
+    can only reach here from the worker, where the resolver is wired).
+
+    Every member's ids resolve in ONE seam call: this runs on every segment's
+    graph build, so a per-member call would be an N+1 against the catalog."""
+    needs = [member for member in config.members if member.tool_ids]
+    if not needs:
+        return
+    if agents is None or workspace_id is None:
+        raise ValueError("crew member references tools by id but no AgentSource is wired")
+
+    wanted = list(dict.fromkeys(tid for member in needs for tid in member.tool_ids))
+    resolved = await agents.resolve_tools(workspace_id, wanted)
+    # Keyed case-insensitively: the resolver canonicalizes ids, so a member
+    # whose JSON stores the same id upper-cased must still match its spec (and
+    # must not be reported missing below).
+    by_id = {spec["id"].casefold(): ToolSpec.model_validate(spec) for spec in resolved}
+
+    for member in needs:
+        specs, missing = [], []
+        for tid in member.tool_ids:
+            spec = by_id.get(str(tid).casefold())
+            if spec is None:
+                missing.append(tid)
+            elif spec not in specs:  # a duplicated id binds the tool once
+                specs.append(spec)
         if missing:
             _log.warning(
                 "crew member %r references tools not in the catalog (skipped): %s",

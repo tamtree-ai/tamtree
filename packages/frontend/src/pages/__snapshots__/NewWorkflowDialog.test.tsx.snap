@@ -1,0 +1,587 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`NewWorkflowDialog > renders the crew selection 1`] = `
+<div
+  class="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4"
+  role="presentation"
+>
+  <div
+    aria-labelledby="new-workflow-title"
+    class="w-full max-w-lg rounded border border-hairline bg-surface shadow-card"
+    role="dialog"
+  >
+    <div
+      class="flex items-start justify-between border-b border-hairline px-5 py-4"
+    >
+      <div>
+        <h2
+          class="text-[15px] font-semibold text-ink"
+          id="new-workflow-title"
+        >
+          New workflow
+        </h2>
+        <p
+          class="mt-0.5 text-[13px] text-ink-3"
+        >
+          You can change all of this later.
+        </p>
+      </div>
+      <button
+        aria-label="Close"
+        class="text-ink-3 hover:text-ink"
+        type="button"
+      >
+        ✕
+      </button>
+    </div>
+    <div
+      class="space-y-4 px-5 py-4"
+    >
+      <div>
+        <p
+          class="mb-2 text-[12.5px] font-semibold text-ink-2"
+        >
+          How should it work?
+        </p>
+        <div
+          class="grid gap-2"
+        >
+          <button
+            aria-pressed="false"
+            class="flex items-center gap-3.5 rounded border px-3.5 py-3 text-left transition-colors border-hairline hover:bg-surface-2"
+            type="button"
+          >
+            <span
+              aria-hidden="true"
+              class="w-[92px] shrink-0"
+            >
+              <svg
+                aria-hidden="true"
+                class="h-12 w-full text-ink-3"
+                fill="none"
+                role="presentation"
+                viewBox="0 0 132 48"
+              >
+                <line
+                  stroke="currentColor"
+                  stroke-opacity="0.4"
+                  stroke-width="1.25"
+                  x1="40"
+                  x2="52"
+                  y1="24"
+                  y2="24"
+                />
+                <line
+                  stroke="currentColor"
+                  stroke-opacity="0.4"
+                  stroke-width="1.25"
+                  x1="80"
+                  x2="92"
+                  y1="24"
+                  y2="24"
+                />
+                <rect
+                  fill="currentColor"
+                  fill-opacity="0.08"
+                  height="18"
+                  rx="3"
+                  stroke="currentColor"
+                  stroke-opacity="0.55"
+                  stroke-width="1.25"
+                  width="28"
+                  x="8"
+                  y="15"
+                />
+                <rect
+                  fill="currentColor"
+                  fill-opacity="0.08"
+                  height="18"
+                  rx="3"
+                  stroke="currentColor"
+                  stroke-opacity="0.55"
+                  stroke-width="1.25"
+                  width="28"
+                  x="52"
+                  y="15"
+                />
+                <rect
+                  fill="currentColor"
+                  fill-opacity="0.08"
+                  height="18"
+                  rx="3"
+                  stroke="currentColor"
+                  stroke-opacity="0.55"
+                  stroke-width="1.25"
+                  width="28"
+                  x="96"
+                  y="15"
+                />
+              </svg>
+            </span>
+            <span
+              class="min-w-0"
+            >
+              <span
+                class="block text-[13.5px] font-semibold text-ink"
+              >
+                Step by step
+              </span>
+              <span
+                class="mt-1 block text-[12.5px] leading-snug text-ink-3"
+              >
+                Runs fixed steps in order — best for moving data, notifications, and syncs.
+              </span>
+            </span>
+          </button>
+          <button
+            aria-pressed="true"
+            class="flex items-center gap-3.5 rounded border px-3.5 py-3 text-left transition-colors border-brand bg-brand-soft/40"
+            type="button"
+          >
+            <span
+              aria-hidden="true"
+              class="w-[92px] shrink-0"
+            >
+              <svg
+                aria-hidden="true"
+                class="h-12 w-full text-ink-3"
+                fill="none"
+                role="presentation"
+                viewBox="0 0 132 48"
+              >
+                <line
+                  stroke="currentColor"
+                  stroke-opacity="0.4"
+                  stroke-width="1.25"
+                  x1="40"
+                  x2="24"
+                  y1="16"
+                  y2="30"
+                />
+                <line
+                  stroke="currentColor"
+                  stroke-opacity="0.4"
+                  stroke-width="1.25"
+                  x1="46"
+                  x2="62"
+                  y1="16"
+                  y2="30"
+                />
+                <rect
+                  fill="currentColor"
+                  fill-opacity="0.08"
+                  height="16"
+                  rx="3"
+                  stroke="currentColor"
+                  stroke-opacity="0.55"
+                  stroke-width="1.25"
+                  width="26"
+                  x="30"
+                  y="6"
+                />
+                <rect
+                  fill="currentColor"
+                  fill-opacity="0.08"
+                  height="14"
+                  rx="3"
+                  stroke="currentColor"
+                  stroke-opacity="0.55"
+                  stroke-width="1.25"
+                  width="24"
+                  x="8"
+                  y="28"
+                />
+                <rect
+                  fill="currentColor"
+                  fill-opacity="0.08"
+                  height="14"
+                  rx="3"
+                  stroke="currentColor"
+                  stroke-opacity="0.55"
+                  stroke-width="1.25"
+                  width="24"
+                  x="52"
+                  y="28"
+                />
+                <rect
+                  fill="currentColor"
+                  fill-opacity="0.08"
+                  height="20"
+                  rx="5"
+                  stroke="currentColor"
+                  stroke-opacity="0.55"
+                  stroke-width="1.25"
+                  width="32"
+                  x="92"
+                  y="10"
+                />
+                <path
+                  d="M100 30 l0 6 l7 -6 z"
+                  fill="currentColor"
+                  fill-opacity="0.08"
+                  stroke="currentColor"
+                  stroke-linejoin="round"
+                  stroke-opacity="0.55"
+                  stroke-width="1.25"
+                />
+                <line
+                  stroke="currentColor"
+                  stroke-opacity="0.4"
+                  stroke-width="1.25"
+                  x1="98"
+                  x2="118"
+                  y1="17"
+                  y2="17"
+                />
+                <line
+                  stroke="currentColor"
+                  stroke-opacity="0.4"
+                  stroke-width="1.25"
+                  x1="98"
+                  x2="112"
+                  y1="23"
+                  y2="23"
+                />
+              </svg>
+            </span>
+            <span
+              class="min-w-0"
+            >
+              <span
+                class="block text-[13.5px] font-semibold text-ink"
+              >
+                AI crew
+              </span>
+              <span
+                class="mt-1 block text-[12.5px] leading-snug text-ink-3"
+              >
+                An agent figures out the steps as it goes — best for chat, research, and judgement calls.
+              </span>
+            </span>
+          </button>
+        </div>
+        <p
+          class="mt-2 text-[12px] leading-snug text-ink-3"
+        >
+          You can combine them later — run a crew as a pipeline step, or hand a pipeline to a crew as a tool.
+        </p>
+      </div>
+    </div>
+    <div
+      class="flex items-center gap-2 border-t border-hairline px-5 py-3.5"
+    >
+      <p
+        class="text-[12px] text-ink-3"
+      >
+        Starts as a draft — nothing runs until you publish.
+      </p>
+      <span
+        class="ml-auto"
+      />
+      <button
+        class="inline-flex items-center justify-center gap-2 whitespace-nowrap font-bold transition-all duration-[250ms] disabled:pointer-events-none disabled:opacity-65 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-glow)] min-h-8 px-3 py-1 text-[13px] rounded-[8px] border border-hairline-2 bg-surface text-ink-2 hover:bg-hover hover:text-ink"
+      >
+        Cancel
+      </button>
+      <button
+        class="inline-flex items-center justify-center gap-2 whitespace-nowrap font-bold transition-all duration-[250ms] disabled:pointer-events-none disabled:opacity-65 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-glow)] min-h-8 px-3 py-1 text-[13px] rounded-[8px] bg-brand text-white shadow-card hover:bg-brand-hover"
+      >
+        Create & open canvas
+      </button>
+    </div>
+  </div>
+</div>
+`;
+
+exports[`NewWorkflowDialog > renders the pipeline selection 1`] = `
+<div
+  class="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4"
+  role="presentation"
+>
+  <div
+    aria-labelledby="new-workflow-title"
+    class="w-full max-w-lg rounded border border-hairline bg-surface shadow-card"
+    role="dialog"
+  >
+    <div
+      class="flex items-start justify-between border-b border-hairline px-5 py-4"
+    >
+      <div>
+        <h2
+          class="text-[15px] font-semibold text-ink"
+          id="new-workflow-title"
+        >
+          New workflow
+        </h2>
+        <p
+          class="mt-0.5 text-[13px] text-ink-3"
+        >
+          You can change all of this later.
+        </p>
+      </div>
+      <button
+        aria-label="Close"
+        class="text-ink-3 hover:text-ink"
+        type="button"
+      >
+        ✕
+      </button>
+    </div>
+    <div
+      class="space-y-4 px-5 py-4"
+    >
+      <div>
+        <p
+          class="mb-2 text-[12.5px] font-semibold text-ink-2"
+        >
+          How should it work?
+        </p>
+        <div
+          class="grid gap-2"
+        >
+          <button
+            aria-pressed="true"
+            class="flex items-center gap-3.5 rounded border px-3.5 py-3 text-left transition-colors border-brand bg-brand-soft/40"
+            type="button"
+          >
+            <span
+              aria-hidden="true"
+              class="w-[92px] shrink-0"
+            >
+              <svg
+                aria-hidden="true"
+                class="h-12 w-full text-ink-3"
+                fill="none"
+                role="presentation"
+                viewBox="0 0 132 48"
+              >
+                <line
+                  stroke="currentColor"
+                  stroke-opacity="0.4"
+                  stroke-width="1.25"
+                  x1="40"
+                  x2="52"
+                  y1="24"
+                  y2="24"
+                />
+                <line
+                  stroke="currentColor"
+                  stroke-opacity="0.4"
+                  stroke-width="1.25"
+                  x1="80"
+                  x2="92"
+                  y1="24"
+                  y2="24"
+                />
+                <rect
+                  fill="currentColor"
+                  fill-opacity="0.08"
+                  height="18"
+                  rx="3"
+                  stroke="currentColor"
+                  stroke-opacity="0.55"
+                  stroke-width="1.25"
+                  width="28"
+                  x="8"
+                  y="15"
+                />
+                <rect
+                  fill="currentColor"
+                  fill-opacity="0.08"
+                  height="18"
+                  rx="3"
+                  stroke="currentColor"
+                  stroke-opacity="0.55"
+                  stroke-width="1.25"
+                  width="28"
+                  x="52"
+                  y="15"
+                />
+                <rect
+                  fill="currentColor"
+                  fill-opacity="0.08"
+                  height="18"
+                  rx="3"
+                  stroke="currentColor"
+                  stroke-opacity="0.55"
+                  stroke-width="1.25"
+                  width="28"
+                  x="96"
+                  y="15"
+                />
+              </svg>
+            </span>
+            <span
+              class="min-w-0"
+            >
+              <span
+                class="block text-[13.5px] font-semibold text-ink"
+              >
+                Step by step
+              </span>
+              <span
+                class="mt-1 block text-[12.5px] leading-snug text-ink-3"
+              >
+                Runs fixed steps in order — best for moving data, notifications, and syncs.
+              </span>
+            </span>
+          </button>
+          <button
+            aria-pressed="false"
+            class="flex items-center gap-3.5 rounded border px-3.5 py-3 text-left transition-colors border-hairline hover:bg-surface-2"
+            type="button"
+          >
+            <span
+              aria-hidden="true"
+              class="w-[92px] shrink-0"
+            >
+              <svg
+                aria-hidden="true"
+                class="h-12 w-full text-ink-3"
+                fill="none"
+                role="presentation"
+                viewBox="0 0 132 48"
+              >
+                <line
+                  stroke="currentColor"
+                  stroke-opacity="0.4"
+                  stroke-width="1.25"
+                  x1="40"
+                  x2="24"
+                  y1="16"
+                  y2="30"
+                />
+                <line
+                  stroke="currentColor"
+                  stroke-opacity="0.4"
+                  stroke-width="1.25"
+                  x1="46"
+                  x2="62"
+                  y1="16"
+                  y2="30"
+                />
+                <rect
+                  fill="currentColor"
+                  fill-opacity="0.08"
+                  height="16"
+                  rx="3"
+                  stroke="currentColor"
+                  stroke-opacity="0.55"
+                  stroke-width="1.25"
+                  width="26"
+                  x="30"
+                  y="6"
+                />
+                <rect
+                  fill="currentColor"
+                  fill-opacity="0.08"
+                  height="14"
+                  rx="3"
+                  stroke="currentColor"
+                  stroke-opacity="0.55"
+                  stroke-width="1.25"
+                  width="24"
+                  x="8"
+                  y="28"
+                />
+                <rect
+                  fill="currentColor"
+                  fill-opacity="0.08"
+                  height="14"
+                  rx="3"
+                  stroke="currentColor"
+                  stroke-opacity="0.55"
+                  stroke-width="1.25"
+                  width="24"
+                  x="52"
+                  y="28"
+                />
+                <rect
+                  fill="currentColor"
+                  fill-opacity="0.08"
+                  height="20"
+                  rx="5"
+                  stroke="currentColor"
+                  stroke-opacity="0.55"
+                  stroke-width="1.25"
+                  width="32"
+                  x="92"
+                  y="10"
+                />
+                <path
+                  d="M100 30 l0 6 l7 -6 z"
+                  fill="currentColor"
+                  fill-opacity="0.08"
+                  stroke="currentColor"
+                  stroke-linejoin="round"
+                  stroke-opacity="0.55"
+                  stroke-width="1.25"
+                />
+                <line
+                  stroke="currentColor"
+                  stroke-opacity="0.4"
+                  stroke-width="1.25"
+                  x1="98"
+                  x2="118"
+                  y1="17"
+                  y2="17"
+                />
+                <line
+                  stroke="currentColor"
+                  stroke-opacity="0.4"
+                  stroke-width="1.25"
+                  x1="98"
+                  x2="112"
+                  y1="23"
+                  y2="23"
+                />
+              </svg>
+            </span>
+            <span
+              class="min-w-0"
+            >
+              <span
+                class="block text-[13.5px] font-semibold text-ink"
+              >
+                AI crew
+              </span>
+              <span
+                class="mt-1 block text-[12.5px] leading-snug text-ink-3"
+              >
+                An agent figures out the steps as it goes — best for chat, research, and judgement calls.
+              </span>
+            </span>
+          </button>
+        </div>
+        <p
+          class="mt-2 text-[12px] leading-snug text-ink-3"
+        >
+          You can combine them later — run a crew as a pipeline step, or hand a pipeline to a crew as a tool.
+        </p>
+      </div>
+    </div>
+    <div
+      class="flex items-center gap-2 border-t border-hairline px-5 py-3.5"
+    >
+      <p
+        class="text-[12px] text-ink-3"
+      >
+        Starts as a draft — nothing runs until you publish.
+      </p>
+      <span
+        class="ml-auto"
+      />
+      <button
+        class="inline-flex items-center justify-center gap-2 whitespace-nowrap font-bold transition-all duration-[250ms] disabled:pointer-events-none disabled:opacity-65 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-glow)] min-h-8 px-3 py-1 text-[13px] rounded-[8px] border border-hairline-2 bg-surface text-ink-2 hover:bg-hover hover:text-ink"
+      >
+        Cancel
+      </button>
+      <button
+        class="inline-flex items-center justify-center gap-2 whitespace-nowrap font-bold transition-all duration-[250ms] disabled:pointer-events-none disabled:opacity-65 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-glow)] min-h-8 px-3 py-1 text-[13px] rounded-[8px] bg-brand text-white shadow-card hover:bg-brand-hover"
+      >
+        Create & open canvas
+      </button>
+    </div>
+  </div>
+</div>
+`;

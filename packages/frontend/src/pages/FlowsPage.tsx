@@ -28,6 +28,7 @@ import {
   type Tag,
 } from '../lib/organization';
 import { downloadFlowExport } from '../lib/templates';
+import { NewWorkflowDialog } from './NewWorkflowDialog';
 
 const TRIGGER_TYPE = 'tamtree.manual_trigger';
 const AGENT_TYPE = 'tamtree.agent';
@@ -533,83 +534,13 @@ export function FlowsPage() {
       )}
 
       {dialogOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4"
-          role="presentation"
-          onClick={() => setDialogOpen(false)}
-        >
-          <div
-            role="dialog"
-            aria-labelledby="new-workflow-title"
-            className="w-full max-w-lg rounded border border-hairline bg-surface shadow-card"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="flex items-start justify-between border-b border-hairline px-5 py-4">
-              <div>
-                <h2 id="new-workflow-title" className="text-[15px] font-semibold text-ink">
-                  New workflow
-                </h2>
-                <p className="mt-0.5 text-[13px] text-ink-3">You can change all of this later.</p>
-              </div>
-              <button
-                type="button"
-                className="text-ink-3 hover:text-ink"
-                aria-label="Close"
-                onClick={() => setDialogOpen(false)}
-              >
-                ✕
-              </button>
-            </div>
-            <div className="space-y-4 px-5 py-4">
-              <div>
-                <p className="mb-2 text-[12.5px] font-semibold text-ink-2">How should it work?</p>
-                <div className="grid gap-2">
-                  <button
-                    type="button"
-                    className={`rounded border px-3.5 py-3 text-left transition-colors ${
-                      kind === 'pipeline'
-                        ? 'border-brand bg-brand-soft/40'
-                        : 'border-hairline hover:bg-surface-2'
-                    }`}
-                    onClick={() => setKind('pipeline')}
-                  >
-                    <span className="block text-[13.5px] font-semibold text-ink">
-                      Step by step
-                    </span>
-                    <span className="mt-1 block text-[12.5px] leading-snug text-ink-3">
-                      Runs fixed steps in order — best for moving data, notifications, and syncs.
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`rounded border px-3.5 py-3 text-left transition-colors ${
-                      kind === 'crew'
-                        ? 'border-brand bg-brand-soft/40'
-                        : 'border-hairline hover:bg-surface-2'
-                    }`}
-                    onClick={() => setKind('crew')}
-                  >
-                    <span className="block text-[13.5px] font-semibold text-ink">AI crew</span>
-                    <span className="mt-1 block text-[12.5px] leading-snug text-ink-3">
-                      An agent figures out the steps as it goes — best for chat, research, and
-                      judgement calls.
-                    </span>
-                  </button>
-                </div>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 border-t border-hairline px-5 py-3.5">
-              <p className="text-[12px] text-ink-3">Starts as a draft — nothing runs until you publish.</p>
-              <span className="ml-auto" />
-              <Button variant="ghost" size="sm" onClick={() => setDialogOpen(false)}>
-                Cancel
-              </Button>
-              <Button size="sm" disabled={create.isPending} onClick={() => create.mutate(kind)}>
-                {create.isPending ? 'Creating…' : 'Create & open canvas'}
-              </Button>
-            </div>
-          </div>
-        </div>
+        <NewWorkflowDialog
+          kind={kind}
+          onKindChange={setKind}
+          onCreate={() => create.mutate(kind)}
+          onClose={() => setDialogOpen(false)}
+          creating={create.isPending}
+        />
       )}
     </div>
   );

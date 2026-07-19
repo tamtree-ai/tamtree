@@ -8,6 +8,13 @@
 import type { Edge, Node } from '@xyflow/react';
 
 import type { TriggerHealth } from '../lib/flows';
+import { CREW_LEAD_TYPES } from './flow-lint';
+import {
+  DELEGATE_EDGE_LABEL,
+  isSyntheticMemberId,
+  projectMembers,
+  type SyntheticMemberNode,
+} from './members-projection';
 import type {
   Connection,
   FlowDefinition,
@@ -137,6 +144,15 @@ export function graphToFlow(
   previous: FlowDefinition,
   pinnedData?: PinnedData,
 ): FlowDefinition {
+  // IC1 guard: synthetic crew-member nodes/edges are an editor-side projection
+  // and must never reach `definition.nodes`. The canvas merges them only into
+  // the React Flow display graph, so in practice they don't arrive here — but
+  // stripping them unconditionally makes the invariant hold no matter how a
+  // caller wires the merge, and pins it with a test.
+  nodes = nodes.filter((node) => !isSyntheticMemberId(node.id));
+  edges = edges.filter(
+    (edge) => !isSyntheticMemberId(edge.id) && !isSyntheticMemberId(edge.target),
+  );
   const nodeIds = new Set(nodes.map((node) => node.id));
   // Pins survive graph edits but never outlive their node (P3.4).
   const pins = Object.entries(pinnedData ?? previous.pinned_data ?? {}).filter(
@@ -153,6 +169,79 @@ export function graphToFlow(
     nodes_in_order: computeNodesInOrder(nodes, edges, previous.nodes_in_order),
     ...(pins.length > 0 ? { pinned_data: Object.fromEntries(pins) } : {}),
     ...(previous.settings ? { settings: previous.settings } : {}),
+  };
+}
+
+export const MEMBER_NODE_TYPE = 'member';
+
+/** The MemberNode's target handle id — where the lead's "delegates to" edge
+ *  lands (shared between the node component and the edge builder). */
+export const MEMBER_TARGET_HANDLE = 'member-in';
+
+/** Data on a synthetic crew-member node. Carries the whole `SyntheticMemberNode`
+ *  (name/description/counts + the opaque source-of-truth `member` object and its
+ *  `agentNodeId`), so the member inspector can commit an edit back to the right
+ *  Agent node. */
+export interface MemberNodeData {
+  member: SyntheticMemberNode;
+  [key: string]: unknown;
+}
+
+export type MemberCanvasNode = Node<MemberNodeData, typeof MEMBER_NODE_TYPE>;
+
+/** The lead Agent node of a crew graph (the first real node whose type is a
+ *  crew lead), or null when the crew has none yet. */
+export function crewLeadCanvasNode(
+  nodes: CanvasNode[],
+  leadTypes: ReadonlySet<string> = CREW_LEAD_TYPES,
+): CanvasNode | null {
+  return nodes.find((node) => leadTypes.has(node.data.instance.type)) ?? null;
+}
+
+/**
+ * The crew-member projection as React Flow nodes + "delegates to" edges, ready
+ * to merge into the display graph. Empty for pipelines and for a crew with no
+ * lead — so pipeline canvases get **zero** synthetic nodes (IC3). Derived from
+ * the live canvas nodes (not the mount definition) so member edits reflect
+ * immediately. These are display-only: they never enter the persisted `nodes`
+ * state, and `graphToFlow` strips them anyway (IC1).
+ */
+export function crewMemberGraph(
+  flowType: FlowDefinition['flow_type'],
+  nodes: CanvasNode[],
+  leadTypes: ReadonlySet<string> = CREW_LEAD_TYPES,
+): { nodes: MemberCanvasNode[]; edges: Edge[] } {
+  if (flowType !== 'crew') return { nodes: [], edges: [] };
+  const lead = crewLeadCanvasNode(nodes, leadTypes);
+  if (!lead) return { nodes: [], edges: [] };
+
+  const { memberNodes, delegateEdges } = projectMembers(lead.data.instance);
+  return {
+    nodes: memberNodes.map((member) => ({
+      id: member.id,
+      type: MEMBER_NODE_TYPE,
+      position: member.position,
+      data: { member },
+      // Removed only through the inspector's confirm flow, never the Delete key
+      // (its confirm is destructive); positions are deterministic auto-layout.
+      deletable: false,
+      draggable: false,
+    })),
+    edges: delegateEdges.map((edge) => ({
+      id: edge.id,
+      source: edge.source,
+      target: edge.target,
+      // Anchor from the lead's right-side data output to the member's own
+      // handle — members fan out to the right, so the edge reads left-to-right.
+      sourceHandle: 'out-main',
+      targetHandle: MEMBER_TARGET_HANDLE,
+      label: DELEGATE_EDGE_LABEL,
+      selectable: false,
+      deletable: false,
+      style: { stroke: 'var(--hairline-2)', strokeWidth: 2 },
+      labelStyle: { fill: 'var(--ink-3)', fontSize: 10, fontWeight: 600 },
+      labelBgStyle: { fill: 'var(--surface)' },
+    })),
   };
 }
 

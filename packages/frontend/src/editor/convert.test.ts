@@ -3,13 +3,16 @@ import { describe, expect, it } from 'vitest';
 
 import {
   computeNodesInOrder,
+  crewMemberGraph,
   edgeId,
   flowToGraph,
   graphToConnections,
   graphToFlow,
+  MEMBER_NODE_TYPE,
   newNodeInstance,
   type CanvasNode,
 } from './convert';
+import { DELEGATE_EDGE_LABEL, memberNodeId } from './members-projection';
 import type { FlowDefinition, NodeManifest, PortSpec } from './types';
 import { DEFAULT_NODE_SETTINGS } from './types';
 
@@ -230,6 +233,90 @@ describe('computeNodesInOrder', () => {
     expect(order.indexOf('trigger_1')).toBeLessThan(order.indexOf('agent_1'));
     // The ai edge adds no data dependency: model_1 sorts by id, not last.
     expect(order[0]).toBe('model_1');
+  });
+});
+
+describe('crewMemberGraph (Task 2.2 projection)', () => {
+  const agentCanvas = (members: unknown, position: [number, number] = [100, 200]): CanvasNode => ({
+    id: 'agent_1',
+    type: 'tamtree',
+    position: { x: position[0], y: position[1] },
+    data: {
+      instance: { ...node('agent_1', 'tamtree.agent', position), params: { members } },
+      manifest: MANIFESTS.get('tamtree.agent'),
+      runStatus: 'idle',
+    },
+  });
+
+  it('projects a crew lead with 2 members into 2 member nodes + 2 delegate edges', () => {
+    const graph = crewMemberGraph('crew', [agentCanvas([{ name: 'A' }, { name: 'B' }])]);
+    expect(graph.nodes).toHaveLength(2);
+    expect(graph.edges).toHaveLength(2);
+    expect(graph.nodes.map((n) => n.id)).toEqual([
+      memberNodeId('agent_1', 0),
+      memberNodeId('agent_1', 1),
+    ]);
+    expect(graph.nodes.every((n) => n.type === MEMBER_NODE_TYPE)).toBe(true);
+    expect(graph.nodes[0].data.member.name).toBe('A');
+    for (const edge of graph.edges) {
+      expect(edge.source).toBe('agent_1');
+      expect(edge.label).toBe(DELEGATE_EDGE_LABEL);
+      expect(edge.deletable).toBe(false);
+    }
+    expect(graph.edges.map((e) => e.target)).toEqual(graph.nodes.map((n) => n.id));
+  });
+
+  it('IC3: a pipeline flow produces zero synthetic nodes', () => {
+    const step: CanvasNode = {
+      id: 'step_1',
+      type: 'tamtree',
+      position: { x: 0, y: 0 },
+      data: { instance: node('step_1', 'tamtree.noop'), manifest: MANIFESTS.get('tamtree.noop'), runStatus: 'idle' },
+    };
+    expect(crewMemberGraph('pipeline', [step, agentCanvas([{ name: 'A' }])])).toEqual({
+      nodes: [],
+      edges: [],
+    });
+  });
+
+  it('is empty for a crew with no lead agent yet', () => {
+    const step: CanvasNode = {
+      id: 'step_1',
+      type: 'tamtree',
+      position: { x: 0, y: 0 },
+      data: { instance: node('step_1', 'tamtree.noop'), manifest: MANIFESTS.get('tamtree.noop'), runStatus: 'idle' },
+    };
+    expect(crewMemberGraph('crew', [step]).nodes).toEqual([]);
+  });
+
+  it('carries the opaque member object by reference for the inspector', () => {
+    const member = { name: 'ref', instructions: 'be nice', extra: 1 };
+    const graph = crewMemberGraph('crew', [agentCanvas([member])]);
+    expect(graph.nodes[0].data.member.member).toBe(member);
+    expect(graph.nodes[0].data.member.agentNodeId).toBe('agent_1');
+  });
+});
+
+describe('graphToFlow IC1 guard: synthetic nodes never serialize', () => {
+  it('strips merged member nodes and delegate edges from the definition', () => {
+    const base = definition({
+      flow_type: 'crew',
+      nodes: [node('agent_1', 'tamtree.agent')],
+      nodes_in_order: ['agent_1'],
+    });
+    const { nodes, edges } = flowToGraph(base, MANIFESTS);
+    // Simulate a caller that (wrongly) let the display merge leak into the
+    // serializer: member nodes/edges are present in the arrays.
+    const member = crewMemberGraph('crew', [
+      { ...nodes[0], data: { ...nodes[0].data, instance: { ...nodes[0].data.instance, params: { members: [{ name: 'A' }] } } } },
+    ]);
+    const polluted = [...nodes, ...(member.nodes as unknown as CanvasNode[])];
+    const pollutedEdges = [...edges, ...member.edges];
+
+    const out = graphToFlow(polluted, pollutedEdges, base);
+    expect(out.nodes.map((n) => n.id)).toEqual(['agent_1']);
+    expect(out.connections).toEqual([]);
+    expect(out.nodes_in_order).toEqual(['agent_1']);
   });
 });
 

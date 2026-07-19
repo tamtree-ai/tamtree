@@ -91,6 +91,16 @@ export function delegateEdgeId(agentNodeId: string, index: number): string {
   return `delegate:${agentNodeId}:${index}`;
 }
 
+/** True for a synthetic member node / delegate edge id. Real node ids are
+ *  generated as `{base}_{n}` (`convert.ts::newNodeInstance`) and never carry
+ *  these prefixes, so this cleanly separates the editor-side projection from
+ *  the flow schema — `graphToFlow` uses it to guarantee no synthetic node ever
+ *  serializes into `definition.nodes` (IC1), independent of how the canvas
+ *  merges them for display. */
+export function isSyntheticMemberId(id: string): boolean {
+  return id.startsWith('member:') || id.startsWith('delegate:');
+}
+
 /** The members array from an Agent node's params, or `[]` when the param is
  *  absent or not an array (a mid-edit raw-JSON string, say — the JSON editor
  *  owns that state; the canvas simply shows no member nodes until it parses). */

@@ -110,6 +110,8 @@ export function FlowSettingsDialog({
   );
 }
 
+const article = (noun: string) => (/^[aeiou]/i.test(noun) ? 'an' : 'a');
+
 function ConversionSection({ conversion }: { conversion: FlowConversion }) {
   const { flowType, eligibility, published, pending, onChangeType, onCompose } = conversion;
   const otherType: FlowKind = flowType === 'crew' ? 'pipeline' : 'crew';
@@ -121,8 +123,8 @@ function ConversionSection({ conversion }: { conversion: FlowConversion }) {
       {eligibility === 'trivial' ? (
         <div className="rounded border border-hairline bg-surface-2 p-3">
           <p className="text-[12.5px] leading-snug text-ink-2">
-            This {KIND_LABEL[flowType]} is still empty. You can switch it to a{' '}
-            {KIND_LABEL[otherType]} and start fresh on the canvas.
+            This {KIND_LABEL[flowType]} is still empty. You can switch it to{' '}
+            {article(KIND_LABEL[otherType])} {KIND_LABEL[otherType]} and start fresh on the canvas.
           </p>
           <Button
             variant="secondary"

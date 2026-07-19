@@ -21,14 +21,15 @@
   --hairline-2: #e5e0db;
   --grid: #e5e0db;
 
-  /* Brand (orange) */
-  --brand: #ec5b13;
-  --brand-ink: #d44f0e;
-  --brand-soft: rgba(236, 91, 19, 0.1);
-  --brand-soft-2: rgba(236, 91, 19, 0.16);
-  --brand-rgb: 236, 91, 19;
-  --brand-gradient: linear-gradient(135deg, #ec5b13 0%, #f47a3e 100%);
-  --brand-glow: rgba(236, 91, 19, 0.3);
+  /* Brand (burnt orange — #db5210 family, 07-VERDICT-RESOLUTION §3.1) */
+  --brand: #db5210;
+  --brand-hover: #c2410c;
+  --brand-ink: #c2410c;
+  --brand-soft: rgba(219, 82, 16, 0.1);
+  --brand-soft-2: rgba(219, 82, 16, 0.16);
+  --brand-rgb: 219, 82, 16;
+  --brand-gradient: linear-gradient(135deg, #db5210 0%, #f47a3e 100%);
+  --brand-glow: rgba(219, 82, 16, 0.3);
 
   /* Data-viz series (validated palette; the reference set has no series-4) */
   --series-1: #2a78d6;
@@ -57,11 +58,11 @@
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
   --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08);
   --shadow-lg: 0 8px 30px rgba(0, 0, 0, 0.1);
-  --shadow-glow: 0 0 20px rgba(236, 91, 19, 0.2);
-  --shadow-glow-strong: 0 4px 24px rgba(236, 91, 19, 0.3);
-  --sidebar-w: 260px;
-  --header-h: 70px;
-  --panel-w: 810px;
+  --shadow-glow: 0 0 20px rgba(219, 82, 16, 0.2);
+  --shadow-glow-strong: 0 4px 24px rgba(219, 82, 16, 0.3);
+  --sidebar-w: 240px;
+  --header-h: 60px;
+  --panel-w: 600px;
 }
 
 /* Dark theme — applies when the OS prefers dark (unless the user forced light
@@ -83,8 +84,8 @@
     --hairline-2: #352c24;
     --grid: #352c24;
     --brand-ink: #f47a3e;
-    --brand-soft: rgba(236, 91, 19, 0.14);
-    --brand-soft-2: rgba(236, 91, 19, 0.22);
+    --brand-soft: rgba(219, 82, 16, 0.14);
+    --brand-soft-2: rgba(219, 82, 16, 0.22);
     --series-1: #3987e5;
     --series-2: #199e70;
     --good-soft: #143014;
@@ -116,8 +117,8 @@
   --hairline-2: #352c24;
   --grid: #352c24;
   --brand-ink: #f47a3e;
-  --brand-soft: rgba(236, 91, 19, 0.14);
-  --brand-soft-2: rgba(236, 91, 19, 0.22);
+  --brand-soft: rgba(219, 82, 16, 0.14);
+  --brand-soft-2: rgba(219, 82, 16, 0.22);
   --series-1: #3987e5;
   --series-2: #199e70;
   --good-soft: #143014;
@@ -150,6 +151,7 @@
   --color-hairline-2: var(--hairline-2);
   --color-grid: var(--grid);
   --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
   --color-brand-ink: var(--brand-ink);
   --color-brand-soft: var(--brand-soft);
   --color-brand-soft-2: var(--brand-soft-2);
@@ -227,10 +229,10 @@ body::before {
   pointer-events: none;
   z-index: 0;
   background:
-    radial-gradient(ellipse at 0% 0%, rgba(236, 91, 19, 0.03) 0%, transparent 50%),
+    radial-gradient(ellipse at 0% 0%, rgba(219, 82, 16, 0.03) 0%, transparent 50%),
     radial-gradient(
       ellipse at 100% 100%,
-      rgba(236, 91, 19, 0.02) 0%,
+      rgba(219, 82, 16, 0.02) 0%,
       transparent 50%
     );
 }

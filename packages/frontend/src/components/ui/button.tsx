@@ -3,22 +3,23 @@ import { type ButtonHTMLAttributes, forwardRef, type ReactNode } from 'react';
 
 import { cn } from '../../lib/utils';
 
-/* Design-system button vocabulary (P2.1b): gradient primary, bordered
-   ghost/secondary, brand-soft, outline danger, plus icon + pill. 14px/bold,
-   12px radius (8px at sm), 44px default height. `size` is listed before
-   `variant` so the self-sizing icon/pill variants win over the md padding
-   through tailwind-merge. */
+/* Design-system button vocabulary (P2.1b, amended by 07-VERDICT-RESOLUTION §3.2):
+   flat primary, bordered ghost/secondary, brand-soft, outline danger, plus icon
+   + pill. 14px/bold, 12px radius (8px at sm), 38px default height with opt-in
+   44px `lg` for hero CTAs. `size` is listed before `variant` so the self-sizing
+   icon/pill variants win over the md padding through tailwind-merge. */
 const buttonVariants = cva(
   'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[12px] text-[14px] font-bold transition-all duration-[250ms] disabled:pointer-events-none disabled:opacity-65 focus-visible:outline-none',
   {
     variants: {
       size: {
-        md: 'min-h-11 px-6 py-2',
+        md: 'min-h-[38px] px-5 py-2',
         sm: 'min-h-8 px-3 py-1 text-[13px] rounded-[8px]',
+        lg: 'min-h-11 px-6 py-2.5',
       },
       variant: {
         primary:
-          'bg-brand-gradient text-white shadow-card hover:-translate-y-px hover:shadow-glow focus-visible:shadow-[0_0_0_3px_var(--brand-glow)]',
+          'bg-brand text-white shadow-card hover:bg-brand-hover focus-visible:shadow-[0_0_0_3px_var(--brand-glow)]',
         ghost:
           'border border-hairline-2 bg-surface text-ink-2 hover:bg-hover hover:text-ink focus-visible:shadow-[0_0_0_3px_var(--brand-glow)]',
         // `secondary` is the design-system name for `ghost` — same classes, so

@@ -98,6 +98,35 @@ async def test_code_rejects_duplicate_input_names() -> None:
         )
 
 
+async def _run_code(code: str, **kw: object) -> object:
+    runtime = SubprocessToolRuntime()
+    return await runtime.execute(
+        ToolSpec(id="code:x", kind="code"),
+        {"language": "python", "code": code, "items": [], **kw},
+        workspace_id="ws",
+        idempotency_key=None,
+        limits=ToolLimits(),
+    )
+
+
+async def test_code_captures_prints_as_logs() -> None:
+    result = await _run_code("print('hello')\nprint('world')\nitems = [{'ok': 1}]")
+    assert result.ok is True
+    assert result.output is not None
+    # Prints land in logs; the result channel (items) stays uncorrupted (T1.3).
+    assert result.output["logs"] == ["hello", "world"]
+    assert result.output["items"] == [{"ok": 1}]
+
+
+async def test_code_logs_keep_only_the_capped_tail() -> None:
+    result = await _run_code("for i in range(500):\n    print(i)\nitems = []")
+    assert result.output is not None
+    logs = result.output["logs"]
+    assert logs[0].startswith("…")  # truncation notice prepended
+    assert len(logs) == 201  # notice + last 200 lines
+    assert logs[-1] == "499"
+
+
 async def test_javascript_is_refused_until_sec_d1() -> None:
     runtime = SubprocessToolRuntime()
     result = await runtime.execute(

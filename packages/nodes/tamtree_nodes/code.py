@@ -54,7 +54,7 @@ def build_inputs(rows: Any) -> dict[str, Any]:
     return inputs
 
 _PY_LAUNCHER = r"""
-import json, sys
+import io, json, sys, traceback
 
 payload = json.loads(sys.stdin.read())
 
@@ -65,14 +65,47 @@ if not payload.get("allow_network"):
     sys.addaudithook(_deny)
 
 scope = {"items": payload["items"], "inputs": payload.get("inputs", {})}
-stdout = sys.stdout
-sys.stdout = sys.stderr  # user prints must not corrupt the result channel
+result_channel = sys.stdout
+captured = io.StringIO()
+# User print()/write goes to a buffer we return as logs — never the result
+# channel (which stays a clean JSON stream) and never discarded on success.
+sys.stdout = captured
+sys.stderr = captured
 try:
     exec(compile(payload["code"], "<code-node>", "exec"), scope)
-finally:
-    sys.stdout = stdout
-json.dump({"items": scope.get("items", [])}, sys.stdout)
+except BaseException:
+    sys.stdout = result_channel
+    # Keep any logs emitted before the failure, then the traceback, on the real
+    # stderr so the runtime builds its error message from the last line.
+    sys.__stderr__.write(captured.getvalue())
+    traceback.print_exc(file=sys.__stderr__)
+    raise SystemExit(1)
+sys.stdout = result_channel
+json.dump({"items": scope.get("items", []), "logs": captured.getvalue()}, result_channel)
 """
+
+_LOG_MAX_LINES = 200
+_LOG_MAX_BYTES = 64 * 1024
+
+
+def _cap_logs(text: str) -> list[str]:
+    """Split captured stdout/stderr into lines, keeping only the tail within the
+    line and byte caps (T1.3). Over-cap prepends a plain-language truncation
+    notice so the UI never silently drops output."""
+    if not text:
+        return []
+    truncated = False
+    encoded = text.encode("utf-8", "replace")
+    if len(encoded) > _LOG_MAX_BYTES:
+        text = encoded[-_LOG_MAX_BYTES:].decode("utf-8", "replace")
+        truncated = True
+    lines = text.splitlines()
+    if len(lines) > _LOG_MAX_LINES:
+        lines = lines[-_LOG_MAX_LINES:]
+        truncated = True
+    if truncated:
+        return ["… earlier log output was truncated …", *lines]
+    return lines
 
 
 class SubprocessToolRuntime:
@@ -179,7 +212,10 @@ class SubprocessToolRuntime:
             return fail("code produced invalid JSON output")
         return ToolResult(
             ok=True,
-            output={"items": output.get("items", [])},
+            output={
+                "items": output.get("items", []),
+                "logs": _cap_logs(output.get("logs", "")),
+            },
             error=None,
             duration_ms=int((time.monotonic() - started) * 1000),
         )
@@ -253,6 +289,12 @@ class CodeNode:
         )
         if not result.ok:
             raise RuntimeError(f"Code node failed: {result.error}")
+        # Captured print/console output rides the node's existing logger — the
+        # same diagnostic path errors use, not a new SSE channel (T1.3). The
+        # in-editor Run Code endpoint returns these logs directly (T1.5).
+        logs = (result.output or {}).get("logs", [])
+        if logs:
+            ctx.logger.info("Code node output:\n%s", "\n".join(logs))
         raw_items = (result.output or {}).get("items", [])
         if not isinstance(raw_items, list):
             raise RuntimeError("code must leave `items` as a list of objects")

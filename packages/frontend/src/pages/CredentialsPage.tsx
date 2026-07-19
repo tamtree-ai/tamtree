@@ -16,6 +16,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../components/ui/select';
+import { SlidePanel } from '../components/ui/slide-panel';
 import {
   createCredential,
   deleteCredential,
@@ -26,6 +27,7 @@ import {
   type CredentialTypeSpec,
   type TestConnectionResult,
 } from '../lib/credentials';
+import { guardedClose } from '../lib/guarded-close';
 
 const EMPTY_DATA: Record<string, string> = {};
 
@@ -84,6 +86,17 @@ export function CredentialsPage() {
       .filter((field) => field.required)
       .every((field) => (data[field.name] ?? '').trim() !== '');
 
+  const resetForm = () => {
+    setName('');
+    setData(EMPTY_DATA);
+  };
+  const dirty =
+    name.trim() !== '' || Object.values(data).some((value) => (value ?? '').trim() !== '');
+  const closeDrawer = guardedClose(dirty, () => {
+    setAdding(false);
+    resetForm();
+  });
+
   return (
     <div className="p-8">
       <div className="flex items-center justify-between">
@@ -93,74 +106,91 @@ export function CredentialsPage() {
             Connected accounts and API keys. Stored encrypted — never shown again after saving.
           </p>
         </div>
-        <Button onClick={() => setAdding((open) => !open)}>
-          {adding ? 'Cancel' : 'Add credential'}
-        </Button>
+        <Button onClick={() => setAdding(true)}>Add credential</Button>
       </div>
 
-      {adding && selectedType && (
-        <form
-          className="mt-6 rounded border border-hairline bg-surface p-5 shadow-card"
-          onSubmit={(event) => {
-            event.preventDefault();
-            create.mutate();
-          }}
-        >
-          <div className="grid grid-cols-2 gap-4">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="cred-name">Name</Label>
-              <Input
-                id="cred-name"
-                placeholder="e.g. Acme Slack"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="cred-type">Type</Label>
-              <Select value={type} onValueChange={setType}>
-                <SelectTrigger id="cred-type">
-                  <SelectValue placeholder="Choose a type" />
-                </SelectTrigger>
-                <SelectContent>
-                  {(types.data?.items ?? []).map((entry) => (
-                    <SelectItem key={entry.type} value={entry.type}>
-                      {entry.display_name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {selectedType.description && (
-                <p className="text-[12px] text-ink-3">{selectedType.description}</p>
-              )}
-            </div>
-            {selectedType.fields.map((field) => (
-              <div key={field.name} className="flex flex-col gap-1.5">
-                <Label htmlFor={`cred-${field.name}`}>{field.label}</Label>
+      <SlidePanel
+        isOpen={adding}
+        onClose={closeDrawer}
+        title="Add credential"
+        subtitle="Stored encrypted — never shown again after saving."
+        footer={
+          <>
+            <Button variant="ghost" onClick={closeDrawer}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="credential-form"
+              disabled={!canSave || create.isPending}
+            >
+              {selectedType?.auth_kind === 'oauth2' ? 'Save & connect' : 'Save credential'}
+            </Button>
+          </>
+        }
+      >
+        {selectedType ? (
+          <form
+            id="credential-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              create.mutate();
+            }}
+          >
+            <div className="grid gap-4">
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="cred-name">Name</Label>
                 <Input
-                  id={`cred-${field.name}`}
-                  type={field.secret ? 'password' : 'text'}
-                  placeholder={field.placeholder ?? undefined}
-                  value={data[field.name] ?? ''}
-                  onChange={(event) =>
-                    setData((prev) => ({ ...prev, [field.name]: event.target.value }))
-                  }
+                  id="cred-name"
+                  autoFocus
+                  placeholder="e.g. Acme Slack"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
                 />
               </div>
-            ))}
-          </div>
-          {create.isError && (
-            <p className="mt-3 text-sm text-critical-ink">
-              {create.error instanceof Error ? create.error.message : 'Something went wrong.'}
-            </p>
-          )}
-          <div className="mt-4 flex justify-end gap-2">
-            <Button type="submit" disabled={!canSave || create.isPending}>
-              {selectedType.auth_kind === 'oauth2' ? 'Save & connect' : 'Save credential'}
-            </Button>
-          </div>
-        </form>
-      )}
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="cred-type">Type</Label>
+                <Select value={type} onValueChange={setType}>
+                  <SelectTrigger id="cred-type">
+                    <SelectValue placeholder="Choose a type" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(types.data?.items ?? []).map((entry) => (
+                      <SelectItem key={entry.type} value={entry.type}>
+                        {entry.display_name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {selectedType.description && (
+                  <p className="text-[12px] text-ink-3">{selectedType.description}</p>
+                )}
+              </div>
+              {selectedType.fields.map((field) => (
+                <div key={field.name} className="flex flex-col gap-1.5">
+                  <Label htmlFor={`cred-${field.name}`}>{field.label}</Label>
+                  <Input
+                    id={`cred-${field.name}`}
+                    type={field.secret ? 'password' : 'text'}
+                    placeholder={field.placeholder ?? undefined}
+                    value={data[field.name] ?? ''}
+                    onChange={(event) =>
+                      setData((prev) => ({ ...prev, [field.name]: event.target.value }))
+                    }
+                  />
+                </div>
+              ))}
+            </div>
+            {create.isError && (
+              <p className="mt-3 text-sm text-critical-ink">
+                {create.error instanceof Error ? create.error.message : 'Something went wrong.'}
+              </p>
+            )}
+          </form>
+        ) : (
+          <p className="text-sm text-ink-3">Loading…</p>
+        )}
+      </SlidePanel>
 
       {(credentials.isLoading || types.isLoading) && (
         <p className="mt-6 text-sm text-ink-3">Loading…</p>

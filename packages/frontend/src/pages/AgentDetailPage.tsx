@@ -19,26 +19,23 @@ import {
   SelectValue,
 } from '../components/ui/select';
 import { Switch } from '../components/ui/switch';
+import { AttachmentPicker } from '../components/attachments/AttachmentPicker';
+import { Section } from '../components/attachments/Section';
+import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
 import { AGENT_SECTION_ANCHORS } from '../editor/palette-mode';
 import { type Agent, type AgentUpdate, getAgent, updateAgent } from '../lib/agents';
-import { listKnowledgeBases } from '../lib/knowledge';
 import {
   MEMORY_MODES,
   MEMORY_MODE_HINT,
   MEMORY_MODE_LABEL,
   type MemoryMode,
 } from '../lib/memories';
-import { listModelProfiles } from '../lib/models';
-import { listPersonas } from '../lib/personas';
 import {
   MODEL_TIERS,
   MODEL_TIER_HINT,
   MODEL_TIER_LABEL,
   type ModelTier,
 } from '../lib/routing';
-import { listPolicies } from '../lib/policies';
-import { listSkills } from '../lib/skills';
-import { listTools } from '../lib/tools';
 import { cn } from '../lib/utils';
 
 const NONE = '__none__'; // Radix Select has no empty-string value
@@ -91,89 +88,12 @@ function toUpdate(form: FormState): AgentUpdate {
   };
 }
 
-interface Choice {
-  value: string;
-  label: string;
-  disabled?: boolean;
-  note?: string;
-}
-
-function CheckboxList({
-  choices,
-  selected,
-  onToggle,
-  empty,
-}: {
-  choices: Choice[];
-  selected: string[];
-  onToggle: (value: string) => void;
-  empty: string;
-}) {
-  if (choices.length === 0) {
-    return <p className="text-[13px] text-ink-3">{empty}</p>;
-  }
-  return (
-    <div className="flex flex-col gap-1.5">
-      {choices.map((choice) => (
-        <label
-          key={choice.value}
-          className={cn(
-            'flex items-center gap-2 text-[13px] text-ink',
-            choice.disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
-          )}
-        >
-          <input
-            type="checkbox"
-            className="accent-brand"
-            checked={selected.includes(choice.value)}
-            disabled={choice.disabled}
-            onChange={() => onToggle(choice.value)}
-          />
-          <span>{choice.label}</span>
-          {choice.note && <span className="text-[12px] text-ink-3">· {choice.note}</span>}
-        </label>
-      ))}
-    </div>
-  );
-}
-
-function Section({
-  title,
-  hint,
-  anchorId,
-  children,
-}: {
-  title: string;
-  hint?: string;
-  /** Anchor the crew palette's "Attach to the lead" links target (scroll-mt
-   *  clears the sticky page header). */
-  anchorId?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div
-      id={anchorId}
-      className="scroll-mt-20 rounded border border-hairline bg-surface p-5 shadow-card"
-    >
-      <div className="mb-3 flex items-baseline justify-between">
-        <h2 className="text-[14px] font-semibold text-ink">{title}</h2>
-        {hint && <span className="text-[12px] text-ink-3">{hint}</span>}
-      </div>
-      {children}
-    </div>
-  );
-}
-
 export function AgentDetailPage() {
   const { id = '' } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
   const agentQuery = useQuery({ queryKey: ['agent', id], queryFn: () => getAgent(id) });
-  const models = useQuery({ queryKey: ['models'], queryFn: listModelProfiles });
-  const personas = useQuery({ queryKey: ['personas'], queryFn: listPersonas });
-  const policies = useQuery({ queryKey: ['policies'], queryFn: listPolicies });
-  const skills = useQuery({ queryKey: ['skills'], queryFn: listSkills });
-  const tools = useQuery({ queryKey: ['tools'], queryFn: () => listTools() });
-  const kbs = useQuery({ queryKey: ['knowledge-bases'], queryFn: listKnowledgeBases });
+  const { models, personas, policies, skills, tools, knowledgeBases: kbs } =
+    useAttachmentCatalogs();
 
   const [form, setForm] = useState<FormState | null>(null);
   useEffect(() => {
@@ -274,7 +194,7 @@ export function AgentDetailPage() {
           </Section>
 
           <Section title="Tools" hint="what it's allowed to do" anchorId={AGENT_SECTION_ANCHORS.tools}>
-            <CheckboxList
+            <AttachmentPicker
               choices={(tools.data?.items ?? []).map((tool) => ({
                 value: tool.id,
                 label: tool.name,
@@ -287,7 +207,7 @@ export function AgentDetailPage() {
           </Section>
 
           <Section title="Skills" hint="prompt modules" anchorId={AGENT_SECTION_ANCHORS.skills}>
-            <CheckboxList
+            <AttachmentPicker
               choices={(skills.data?.items ?? []).map((skill) => ({
                 value: skill.skill_version_id,
                 label: `${skill.name} · v${skill.version}`,
@@ -310,7 +230,7 @@ export function AgentDetailPage() {
             hint="consulted once knowledge search is wired to crews"
             anchorId={AGENT_SECTION_ANCHORS.knowledge}
           >
-            <CheckboxList
+            <AttachmentPicker
               choices={(kbs.data?.items ?? []).map((kb) => ({ value: kb.id, label: kb.name }))}
               selected={form.knowledge_base_ids}
               onToggle={toggle('knowledge_base_ids')}
@@ -377,7 +297,7 @@ export function AgentDetailPage() {
                 </ul>
               </div>
             )}
-            <CheckboxList
+            <AttachmentPicker
               choices={advisoryPolicies.map((policy) => ({
                 value: policy.id,
                 label: policy.name,

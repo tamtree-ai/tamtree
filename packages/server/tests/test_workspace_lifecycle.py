@@ -140,7 +140,8 @@ async def test_create_makes_caller_owner_and_switches(
             rows = (
                 await conn.execute(
                     text(
-                        "SELECT target_id, metadata FROM audit_log WHERE action = 'workspace.create'"
+                        "SELECT target_id, metadata FROM audit_log"
+                        " WHERE action = 'workspace.create'"
                     )
                 )
             ).all()

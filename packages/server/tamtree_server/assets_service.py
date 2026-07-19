@@ -8,7 +8,7 @@ share one implementation. It is re-exported here so `assets_api` and its tests
 keep importing from `tamtree_server.assets_service` unchanged.
 
 Only `update_asset`/`delete_asset` stay server-side: the engine DB role has no
-UPDATE/DELETE grant (migration 0042) and asset immutability means a node never
+UPDATE/DELETE grant (migration 0044) and asset immutability means a node never
 edits or removes a library row — mutation is the `/api/assets` control plane's
 job alone.
 """

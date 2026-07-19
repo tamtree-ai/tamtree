@@ -1,5 +1,5 @@
 """P14 Phase 1 — `DbAssetStore` (the `ctx.assets` seam) against real Postgres,
-under the worker role (`tamtree_engine`, INSERT + SELECT only, migration 0042).
+under the worker role (`tamtree_engine`, INSERT + SELECT only, migration 0044).
 
 Exercises the node-facing surface end to end: `save` writes the row + object
 under the RLS tenant fence and stamps `created_by_run_id`; `resolve`/`list`
@@ -100,7 +100,7 @@ async def test_dedupe_merges_new_tags_and_flags_deduped(
 ) -> None:
     # R7: a dedupe hit must not silently discard the new call's tags — it
     # set-unions them into the existing row (engine-role column-scoped UPDATE,
-    # migration 0043) so a re-save that adds a tag is still findable by it.
+    # migration 0045) so a re-save that adds a tag is still findable by it.
     ws = await _seed_workspace(admin_engine)
     object_store = InMemoryObjectStore()
     store = _store(engine_role_engine, object_store, ws)

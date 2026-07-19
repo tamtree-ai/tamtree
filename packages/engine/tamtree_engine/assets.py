@@ -9,7 +9,7 @@ immutability, and key discipline. Server → engine imports are allowed, so
 through the SDK `AssetStore` Protocol (nodes never import the engine).
 
 `update_asset`/`delete_asset` stay server-side: the engine DB role is granted
-INSERT + SELECT only (migration 0042), and asset immutability means a node
+INSERT + SELECT only (migration 0044), and asset immutability means a node
 never edits or removes a library row.
 
 Storage layout: `assets.storage_key` holds the per-asset object *prefix*

@@ -134,6 +134,24 @@ class Settings(BaseSettings):
     allow_workspace_create: bool = Field(
         default=True, validation_alias="TAMTREE_ALLOW_WORKSPACE_CREATE"
     )
+    # SEC-D3 (TI-4/TI-5): `self_host` runs Code nodes in the shared-worker
+    # subprocess sandbox; `hosted` multi-tenant refuses subprocess code
+    # execution (it requires the per-tool pod runtime). The Run Code endpoint
+    # gates on this now (Phase 1); Phase 2 (T2.3) extends the refusal to
+    # `SubprocessToolRuntime` itself. Anything other than `hosted` is self-host.
+    deployment_profile: str = Field(
+        default="self_host", validation_alias="TAMTREE_DEPLOYMENT_PROFILE"
+    )
+
+    def is_hosted_profile(self) -> bool:
+        """True only for the hosted multi-tenant profile (SEC-D3 refusal)."""
+        return self.deployment_profile.strip().lower() == "hosted"
+
+    # Per-workspace Run Code rate limit (TI-6 noisy-neighbour): requests/minute
+    # for the in-editor test-code endpoint. Env-overridable (P9.7 pattern).
+    code_run_rate_per_min: int = Field(
+        default=20, validation_alias="TAMTREE_CODE_RUN_RATE_PER_MIN"
+    )
 
     def egress_block_private_effective(self) -> bool:
         """SEC-C1 default: block private ranges in prod, allow in dev/Compose."""

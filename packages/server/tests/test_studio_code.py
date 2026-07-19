@@ -1,0 +1,162 @@
+"""CN3 in-editor Run Code endpoint (T1.4): the gates + execution behind
+`POST /api/flows/{flow_id}/nodes/{node_id}/test-code`.
+
+Per-role authorization (viewer 403, editor+ allowed) is covered generically by
+the authz-matrix suite via this route's `STUDIO_AUTHZ_MATRIX` entry. Here we
+cover: the happy path (output + captured logs through the *shared* runtime),
+sanitized errors, the timeout kill, the hosted-profile refusal (ST-12), and the
+per-workspace rate limit (429). No live worker: the endpoint runs the subprocess
+sandbox synchronously in-process."""
+
+import uuid
+from collections.abc import AsyncIterator
+from typing import Any
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_sdk import PluginRegistry
+from tamtree_server.app import create_app
+from tamtree_server.auth import AuthDeps
+from tamtree_server.crypto import EnvelopeCrypto
+from tamtree_server.ratelimit import RateLimited
+from tamtree_server.v1 import V1Deps
+
+CSRF = {"X-Tamtree-Client": "studio"}
+ROOT_KEY = b"\x02" * 32
+
+CODE_FLOW: dict[str, Any] = {
+    "flow_type": "pipeline",
+    "nodes": [
+        {"id": "start", "type": "tamtree.manual_trigger", "position": [0.0, 0.0]},
+        {
+            "id": "run",
+            "type": "tamtree.code",
+            "position": [1.0, 0.0],
+            "params": {"language": "python", "code": "items = items"},
+        },
+    ],
+    "connections": [{"from_node": "start", "to_node": "run"}],
+    "nodes_in_order": ["start", "run"],
+}
+
+
+@pytest.fixture(scope="module")
+def registry() -> PluginRegistry:
+    reg = PluginRegistry()
+    reg.discover()
+    return reg
+
+
+@pytest.fixture
+def app(
+    engine_role_engine: AsyncEngine, app_engine: AsyncEngine, registry: PluginRegistry
+) -> FastAPI:
+    return create_app(
+        V1Deps(
+            db=engine_role_engine,
+            registry=registry,
+            workspace_id=str(uuid.uuid4()),
+            crypto=EnvelopeCrypto(ROOT_KEY),
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="code-test-secret-0123456789abcdef"),
+    )
+
+
+@pytest.fixture
+async def api(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        register = await client.post(
+            "/api/auth/register",
+            json={
+                "name": "Code Tester",
+                "email": f"code-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert register.status_code == 201, register.text
+        yield client
+
+
+async def _code_flow(api: httpx.AsyncClient) -> str:
+    resp = await api.post(
+        "/api/flows", json={"name": "code flow", "definition": CODE_FLOW}, headers=CSRF
+    )
+    assert resp.status_code == 201, resp.text
+    return str(resp.json()["id"])
+
+
+async def _run(api: httpx.AsyncClient, flow_id: str, **body: Any) -> httpx.Response:
+    return await api.post(f"/api/flows/{flow_id}/nodes/run/test-code", json=body, headers=CSRF)
+
+
+async def test_run_code_returns_output_and_captured_logs(api: httpx.AsyncClient) -> None:
+    flow_id = await _code_flow(api)
+    resp = await _run(
+        api,
+        flow_id,
+        language="python",
+        code="print('hi')\nitems = [{'json': {'n': inputs['x'] + 1}}]",
+        input_data=[{"key": "x", "value": 5}],
+        sample_items=[{"json": {}}],
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is True
+    assert body["items"] == [{"json": {"n": 6}}]
+    assert body["logs"] == ["hi"]
+
+
+async def test_run_code_reports_sanitized_error(api: httpx.AsyncClient) -> None:
+    flow_id = await _code_flow(api)
+    resp = await _run(api, flow_id, language="python", code="raise ValueError('boom')")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is False
+    assert "boom" in body["error"]
+    assert "\x1b" not in body["error"]  # inert (MC-8)
+
+
+async def test_run_code_kills_on_timeout(api: httpx.AsyncClient) -> None:
+    flow_id = await _code_flow(api)
+    resp = await _run(api, flow_id, language="python", code="while True:\n    pass", timeout_s=1)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is False
+    assert "timed out" in body["error"]
+
+
+async def test_run_code_refused_on_hosted_profile(
+    api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # ST-12 / TI-5: hosted multi-tenant must not execute web-tier-local code.
+    monkeypatch.setenv("TAMTREE_DEPLOYMENT_PROFILE", "hosted")
+    flow_id = await _code_flow(api)
+    resp = await _run(api, flow_id, language="python", code="items = items")
+    assert resp.status_code == 409, resp.text
+    assert "available on this deployment" in resp.json()["error"]["message"]
+
+
+async def test_run_code_rate_limited(app: FastAPI, api: httpx.AsyncClient) -> None:
+    flow_id = await _code_flow(api)
+
+    class _AlwaysLimited:
+        async def acquire(self, limits: Any) -> bool:
+            raise RateLimited("rate_limited", "too many runs — slow down", retry_after_s=5)
+
+        async def release(self, limits: Any) -> None:  # pragma: no cover - never taken
+            return None
+
+    app.state.rate_limiter = _AlwaysLimited()
+    resp = await _run(api, flow_id, language="python", code="items = items")
+    assert resp.status_code == 429, resp.text
+    assert resp.json()["error"]["code"] == "rate_limited"
+
+
+async def test_run_code_rejects_unknown_language(api: httpx.AsyncClient) -> None:
+    flow_id = await _code_flow(api)
+    resp = await _run(api, flow_id, language="ruby", code="items = items")
+    assert resp.status_code == 422, resp.text

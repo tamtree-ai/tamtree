@@ -50,14 +50,23 @@ from tamtree_engine import (
     partial_run_nodes,
     run_options_key,
 )
-from tamtree_sdk import FlowDefinition, PluginRegistry, WorkspaceContext
+from tamtree_sdk import FlowDefinition, Item, PluginRegistry, ToolLimits, ToolSpec, WorkspaceContext
 from tamtree_sdk.ids import uuid7
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.code_run import (
+    CodeTestIn,
+    CodeTestOut,
+    resolve_inputs,
+    sanitize_error,
+    strip_control,
+)
 from tamtree_server.events import run_sse_frames
 from tamtree_server.publishing import dispatch_promotion, stage_publish
+from tamtree_server.ratelimit import KeyLimits, RateLimited
+from tamtree_server.settings import Settings
 from tamtree_server.triggers import deregister_flow_triggers, register_flow_triggers
 from tamtree_server.v1 import (
     DEFAULT_PAGE_LIMIT,
@@ -1182,6 +1191,155 @@ async def test_run(
     async with _tx(deps, ctx.workspace_id) as conn:
         row = await _fetch_run(conn, ctx.workspace_id, run_id)
     return _studio_run_out(row)
+
+
+# -- in-editor Run Code (CN3 / T1.4) -------------------------------------------
+
+
+async def _studio_tool_runtime(request: Request, deps: V1Deps) -> Any:
+    """The composite ToolRuntime — the *same* wiring the worker and the tools
+    Inspector use (I3: one execution path). Built once per process, cached on
+    app state alongside the tools-API cache so a Run Code test can never drift
+    onto a weaker sandbox than a real run."""
+    runtime = getattr(request.app.state, "tool_runtime", None)
+    if runtime is not None:
+        return runtime
+    if deps.crypto is None:
+        raise ApiError(503, "unavailable", "Running code is not available here")
+    from tamtree_server.tool_runtime_wiring import build_tool_runtime
+
+    runtime = build_tool_runtime(db_engine=deps.db, registry=deps.registry, crypto=deps.crypto)
+    request.app.state.tool_runtime = runtime
+    return runtime
+
+
+async def _check_code_run_rate(request: Request, workspace_id: str) -> None:
+    """TI-6 noisy-neighbour: a per-workspace requests/minute cap on Run Code,
+    reusing the P9.7 limiter. Fails open (the limiter itself fails open on a
+    Redis outage — availability over strictness)."""
+    limiter = getattr(request.app.state, "rate_limiter", None)
+    rpm = Settings().code_run_rate_per_min
+    if limiter is None or rpm <= 0:
+        return
+    limits = KeyLimits(key_ref=f"coderun:{workspace_id}", rate_limit_rpm=rpm)
+    try:
+        await limiter.acquire(limits)  # no concurrency permit → nothing to release
+    except RateLimited as error:
+        detail = {"retry_after_s": error.retry_after_s} if error.retry_after_s is not None else None
+        raise ApiError(429, error.code, error.message, detail=detail) from error
+
+
+async def _code_run_scope(
+    deps: V1Deps,
+    workspace_id: str,
+    flow_id: str,
+    node_id: str,
+    override: list[dict[str, Any]] | None,
+) -> tuple[dict[str, list[Item]], list[dict[str, Any]]]:
+    """Assemble the editor's sample scope from the draft's pinned data (P3.4):
+    `node_items` (id → items, for `{{ }}` upstream refs) and the sample fed to
+    the code — the caller's `sample_items`, else the node's pinned upstream
+    output, else a single empty item."""
+    async with _tx(deps, workspace_id) as conn:
+        flow = await _fetch_flow(conn, workspace_id, flow_id)
+    node_items: dict[str, list[Item]] = {}
+    upstream_sample: list[dict[str, Any]] = []
+    definition: FlowDefinition | None = None
+    if flow.draft_definition:
+        with contextlib.suppress(Exception):
+            definition = FlowDefinition.model_validate(flow.draft_definition)
+    pinned = (definition.pinned_data if definition else None) or {}
+    for nid, items in pinned.items():
+        node_items[nid] = list(items)
+    if definition is not None:
+        upstream = [c.from_node for c in definition.connections if c.to_node == node_id]
+        for up in upstream:
+            if pinned.get(up):
+                upstream_sample = [it.model_dump(mode="json", by_alias=True) for it in pinned[up]]
+                break
+    sample = override if override is not None else (upstream_sample or [{"json": {}}])
+    return node_items, sample
+
+
+@studio_flows_router.post("/flows/{flow_id}/nodes/{node_id}/test-code")
+async def test_code(
+    flow_id: str,
+    node_id: str,
+    body: CodeTestIn,
+    request: Request,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+) -> CodeTestOut:
+    """CN3 Run Code: execute one Code node's code against sample input through
+    the shared runtime (I3), behind the same authz + budget + rate gates as
+    `test-run`. Editor tooling only — no run row, no Temporal, no idempotency
+    ledger (code tools are not side-effecting) — but SEC-H1 audited (`code.test`).
+
+    Execution-dispatch seam: local subprocess now; hosted multi-tenant (TI-4/
+    TI-5) dispatches to a worker/pod instead — refused outright in v1 rather
+    than executing untrusted code inside the API host.
+
+    Editor role is enforced centrally by `enforce_studio_authz` via the route's
+    `STUDIO_AUTHZ_MATRIX` entry (viewers get a 403 before the handler runs)."""
+    # TI-5 / ST-12: hosted multi-tenant refuses web-tier-local code execution.
+    if Settings().is_hosted_profile():
+        raise ApiError(
+            409, "unavailable", "Running code from the editor isn't available on this deployment."
+        )
+    if body.language not in ("python", "javascript"):
+        raise ApiError(422, "validation_error", f"unknown language {body.language!r}")
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await check_budget(conn, ctx.workspace_id)  # P4.9: 402 before executing
+    await _check_code_run_rate(request, ctx.workspace_id)  # TI-6: 429 at the cap
+
+    node_items, sample_items = await _code_run_scope(
+        deps, ctx.workspace_id, flow_id, node_id, body.sample_items
+    )
+    try:
+        inputs = resolve_inputs(body.input_data, sample_items=sample_items, node_items=node_items)
+    except ValueError as error:  # bad expression / row — plain-language, no leak
+        message = sanitize_error(str(error))
+        return CodeTestOut(ok=False, error=message, detail=message)
+
+    runtime = await _studio_tool_runtime(request, deps)
+    limits = ToolLimits(
+        timeout_s=min(int(body.timeout_s or 30), 30),
+        allow_network=bool(body.allow_network),
+    )
+    result = await runtime.execute(
+        ToolSpec(id=f"code:{node_id}", kind="code"),
+        {
+            "language": body.language,
+            "code": body.code,
+            "items": sample_items,
+            "inputs": inputs,
+        },
+        workspace_id=ctx.workspace_id,
+        idempotency_key=None,
+        limits=limits,
+    )
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await record_audit(
+            conn,
+            ctx,
+            action="code.test",
+            target_type="flow_node",
+            target_id=f"{flow_id}:{node_id}",
+        )
+
+    if not result.ok:
+        message = sanitize_error(result.error or "code failed")
+        return CodeTestOut(ok=False, error=message, detail=message, duration_ms=result.duration_ms)
+    output = result.output or {}
+    raw_logs = output.get("logs", []) or []
+    return CodeTestOut(
+        ok=True,
+        items=output.get("items", []),
+        logs=[strip_control(str(line)) for line in raw_logs],  # MC-8 before render
+        duration_ms=result.duration_ms,
+    )
 
 
 # -- run progress ---------------------------------------------------------------

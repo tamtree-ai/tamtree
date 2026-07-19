@@ -179,6 +179,8 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # trigger_state health as the per-flow route, so the same viewer default
     ("GET", "/api/triggers/attention"): _VIEWER,
     ("POST", "/api/flows/{flow_id}/test-run"): _EDITOR,
+    # CN3 in-editor Run Code: executes tenant code, an editor action (TI-5).
+    ("POST", "/api/flows/{flow_id}/nodes/{node_id}/test-code"): _EDITOR,
     ("PUT", "/api/flows/{flow_id}/organization"): _EDITOR,
     # export walks prompts/skills across the closure — an editor concern, not
     # read-only browsing (P9.4)

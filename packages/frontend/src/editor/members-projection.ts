@@ -1,0 +1,214 @@
+/**
+ * members-projection — crew members ⇄ canvas nodes, as an editor-side
+ * projection only (IC1/IC7: `params.members` on the Agent root node stays the
+ * single source of truth; nothing here becomes a real flow node).
+ *
+ * This is the Phase-2 keystone, modeled on `expression-pills.ts`: a pure,
+ * React-free correctness core with a round-trip LAW that everything else
+ * renders around.
+ *
+ *   projectMembers(agent)     — "parse":   members JSON → synthetic nodes/edges
+ *   membersFromNodes(nodes)   — "serialize": synthetic nodes → members JSON
+ *
+ * ⛔ IC4 round-trip law: `membersFromNodes(projectMembers(agent).memberNodes)`
+ * with zero edits is byte-identical to `agent.params.members`. It holds by
+ * construction — each member object is carried **by reference**, never cloned
+ * or normalized — so key order and unknown keys (a future `MemberConfig` may
+ * gain fields like CW3's `tools`/`skills` without this editor knowing) survive
+ * untouched. The mutation helpers (`applyMemberEdit`/`addMember`/`removeMember`)
+ * each return a new Agent node with **only** the touched member replaced; every
+ * other member keeps its reference, so an edit changes exactly one entry.
+ *
+ * Members carry no canvas layout: positions are a deterministic auto-layout
+ * derived from the Agent node's position (a `ui` key inside member JSON would
+ * leak into the runtime `MemberConfig`, so it is forbidden — see 02-phase2 §4).
+ */
+
+import type { NodeInstance } from './types';
+
+/** A single crew member, treated as OPAQUE: this module only reads a few known
+ *  keys to render the node chip and never rewrites the object, so unknown keys
+ *  round-trip untouched. Mirrors the harness `MemberConfig`, but intentionally
+ *  permissive (`[key: string]: unknown`) for forward-compatibility. */
+export interface MemberRecord {
+  name?: unknown;
+  description?: unknown;
+  instructions?: unknown;
+  model_profile?: unknown;
+  model_tier?: unknown;
+  tools?: unknown;
+  skills?: unknown;
+  [key: string]: unknown;
+}
+
+/** One member as the canvas sees it. `member` is the ORIGINAL member object,
+ *  carried by reference — the source of truth. The other fields are derived,
+ *  read-only views for the node chip; editing goes back through the mutation
+ *  helpers, never by writing these. */
+export interface SyntheticMemberNode {
+  /** Deterministic synthetic id: `member:{agentNodeId}:{index}`. */
+  id: string;
+  agentNodeId: string;
+  index: number;
+  position: { x: number; y: number };
+  // -- derived display (never a source of truth) --
+  name: string;
+  description: string;
+  toolCount: number;
+  skillCount: number;
+  /** The opaque, reference-preserved member object from `params.members`. */
+  member: MemberRecord;
+}
+
+/** The lead → member "delegates to" edge (demo style). Not hand-connectable —
+ *  that constraint is applied when these are adapted to React Flow edges. */
+export interface SyntheticDelegateEdge {
+  /** `delegate:{agentNodeId}:{index}`. */
+  id: string;
+  source: string; // the Agent (lead) node id
+  target: string; // the member node id
+  label: 'delegates to';
+}
+
+export interface MembersProjection {
+  memberNodes: SyntheticMemberNode[];
+  delegateEdges: SyntheticDelegateEdge[];
+}
+
+export const MEMBERS_PARAM = 'members';
+export const DELEGATE_EDGE_LABEL = 'delegates to' as const;
+
+/** Auto-layout spacing: members fan out to the right of the lead, vertically
+ *  centered on it (demo-style column). */
+const MEMBER_OFFSET_X = 320;
+const MEMBER_SPACING_Y = 140;
+
+export function memberNodeId(agentNodeId: string, index: number): string {
+  return `member:${agentNodeId}:${index}`;
+}
+
+export function delegateEdgeId(agentNodeId: string, index: number): string {
+  return `delegate:${agentNodeId}:${index}`;
+}
+
+/** The members array from an Agent node's params, or `[]` when the param is
+ *  absent or not an array (a mid-edit raw-JSON string, say — the JSON editor
+ *  owns that state; the canvas simply shows no member nodes until it parses). */
+function readMembers(agentNode: NodeInstance): MemberRecord[] {
+  const raw = agentNode.params[MEMBERS_PARAM];
+  return Array.isArray(raw) ? (raw as MemberRecord[]) : [];
+}
+
+function asString(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function countOf(value: unknown): number {
+  return Array.isArray(value) ? value.length : 0;
+}
+
+/**
+ * Project the Agent node's members into synthetic canvas nodes + "delegates to"
+ * edges. Deterministic in the Agent node alone: same input → same ids and
+ * positions. Non-object entries are still projected (opaque) so the round-trip
+ * law is total — display fields just fall back to empty.
+ */
+export function projectMembers(agentNode: NodeInstance): MembersProjection {
+  const members = readMembers(agentNode);
+  const [ax, ay] = agentNode.position;
+  const memberNodes: SyntheticMemberNode[] = members.map((member, index) => ({
+    id: memberNodeId(agentNode.id, index),
+    agentNodeId: agentNode.id,
+    index,
+    position: {
+      x: ax + MEMBER_OFFSET_X,
+      y: ay + (index - (members.length - 1) / 2) * MEMBER_SPACING_Y,
+    },
+    name: asString(member?.name),
+    description: asString(member?.description),
+    toolCount: countOf(member?.tools),
+    skillCount: countOf(member?.skills),
+    member,
+  }));
+  const delegateEdges: SyntheticDelegateEdge[] = memberNodes.map((node) => ({
+    id: delegateEdgeId(agentNode.id, node.index),
+    source: agentNode.id,
+    target: node.id,
+    label: DELEGATE_EDGE_LABEL,
+  }));
+  return { memberNodes, delegateEdges };
+}
+
+/** The inverse of `projectMembers`: collect the opaque member objects back out
+ *  of the synthetic nodes, in node order. The `project → serialize` composition
+ *  is identity for untouched members (IC4). */
+export function membersFromNodes(nodes: readonly SyntheticMemberNode[]): MemberRecord[] {
+  return nodes.map((node) => node.member);
+}
+
+/** Index encoded in a member id that belongs to `agentNodeId`. Throws on a
+ *  foreign or malformed id — passing one is a programming error, not a state
+ *  the UI can reach, so we surface it rather than silently no-op. */
+function indexFromMemberId(memberId: string, agentNodeId: string): number {
+  const prefix = `member:${agentNodeId}:`;
+  if (!memberId.startsWith(prefix)) {
+    throw new Error(`member id ${JSON.stringify(memberId)} does not belong to ${agentNodeId}`);
+  }
+  const rest = memberId.slice(prefix.length);
+  const index = Number(rest);
+  if (!Number.isInteger(index) || index < 0 || String(index) !== rest) {
+    throw new Error(`member id ${JSON.stringify(memberId)} has no valid index`);
+  }
+  return index;
+}
+
+/** Return `agentNode` with its `members` param replaced. New params object and
+ *  new members array; callers commit this like any other param change so it
+ *  flows through the existing undo/redo history as one entry. */
+function withMembers(agentNode: NodeInstance, members: MemberRecord[]): NodeInstance {
+  return { ...agentNode, params: { ...agentNode.params, [MEMBERS_PARAM]: members } };
+}
+
+/**
+ * Edit one member: spread the existing entry and overlay `patch`, so untouched
+ * keys keep their value AND position, an existing key updates in place, and a
+ * new key appends (standard object-spread order — the same rule the raw-JSON
+ * editor would follow by hand). Every OTHER member keeps its reference, so only
+ * this entry's JSON changes. Throws on an out-of-range or foreign id.
+ */
+export function applyMemberEdit(
+  agentNode: NodeInstance,
+  memberId: string,
+  patch: Partial<MemberRecord>,
+): NodeInstance {
+  const index = indexFromMemberId(memberId, agentNode.id);
+  const members = readMembers(agentNode);
+  if (index >= members.length) {
+    throw new Error(`member index ${index} out of range (${members.length} members)`);
+  }
+  const next = members.slice();
+  next[index] = { ...members[index], ...patch };
+  return withMembers(agentNode, next);
+}
+
+/** Append a blank member with the given name. The other members keep their
+ *  references. A blank member carries only the keys the inspector edits; the
+ *  harness fills every other `MemberConfig` field from its defaults. */
+export function addMember(agentNode: NodeInstance, name: string): NodeInstance {
+  const blank: MemberRecord = { name, description: '', instructions: '' };
+  return withMembers(agentNode, [...readMembers(agentNode), blank]);
+}
+
+/** Drop one member. Remaining members keep their references (their synthetic
+ *  ids shift on re-projection, which is expected). Throws on a bad id. */
+export function removeMember(agentNode: NodeInstance, memberId: string): NodeInstance {
+  const index = indexFromMemberId(memberId, agentNode.id);
+  const members = readMembers(agentNode);
+  if (index >= members.length) {
+    throw new Error(`member index ${index} out of range (${members.length} members)`);
+  }
+  return withMembers(
+    agentNode,
+    members.filter((_, i) => i !== index),
+  );
+}

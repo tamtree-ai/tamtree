@@ -624,6 +624,44 @@ async def test_every_packaged_example_imports_cleanly(importer: httpx.AsyncClien
         assert resp.json()["flows"], name
 
 
+async def test_support_escalation_crew_installs_with_members_and_crew_step(
+    importer: httpx.AsyncClient,
+) -> None:
+    """The flagship gallery template installs cleanly (zero warnings — a 201 is
+    fail-closed): all eight resources as drafts, the crew's members carry their
+    inline native tools, and the daily-triage crew step re-points at the
+    installed crew flow (4.1(1) + 4.2)."""
+    resp = await importer.post(
+        "/api/templates/import", json={"gallery": "support-escalation-crew"}, headers=CSRF
+    )
+    assert resp.status_code == 201, resp.text
+    created = resp.json()
+
+    assert set(created["flows"]) == {"order-lookup", "escalation-crew", "daily-triage"}
+    assert "escalation-lead" in created["agents"]
+    assert "escalation-playbook" in created["skills"]
+    assert "calm-support" in created["personas"]
+    assert "support-policy" in created["policies"]
+    assert "product-help-center" in created["knowledge_bases"]
+
+    # the crew's members travelled with their inline native tools
+    crew = await importer.get(f"/api/flows/{created['flows']['escalation-crew']}")
+    assert crew.status_code == 200, crew.text
+    assert crew.json()["published_version"] == 0  # draft only (§17.9)
+    lead = crew.json()["definition"]["nodes"][0]
+    members = lead["params"]["members"]
+    assert [m["name"] for m in members] == ["Billing analyst", "Tech investigator"]
+    billing_tools = {t["entrypoint"] for t in members[0]["tools"]}
+    assert billing_tools == {"memory.write", "memory.read"}
+    write_tool = next(t for t in members[0]["tools"] if t["entrypoint"] == "memory.write")
+    assert write_tool["side_effecting"] is True  # the HiL-approval demo
+
+    # the daily-triage crew step re-points at the installed crew flow id
+    triage = await importer.get(f"/api/flows/{created['flows']['daily-triage']}")
+    crew_step = next(n for n in triage.json()["definition"]["nodes"] if n["type"] == "tamtree.crew")
+    assert crew_step["params"]["crew_flow_id"] == created["flows"]["escalation-crew"]
+
+
 async def test_reinstall_conflicts_cleanly(importer: httpx.AsyncClient) -> None:
     """Installing the same template twice hits the per-workspace name uniques —
     a clean 409 naming the situation, never a raw 500 (found live in P9.4

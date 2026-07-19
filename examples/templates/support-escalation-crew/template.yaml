@@ -1,0 +1,34 @@
+apiVersion: tamtree.dev/v1
+kind: Template
+metadata:
+  name: support-escalation-crew
+  version: 1.0.0
+  description: >-
+    A complete support crew you can install and explore: an escalation lead
+    with a calm persona, a support policy, and an escalation playbook,
+    delegating to a billing analyst and a tech investigator. The billing
+    analyst records refund decisions with the memory tool — which pauses for
+    human approval on customer-facing channels. Ships with a deterministic
+    order-lookup pipeline the crew can call as a tool, and a daily-triage
+    pipeline that runs the whole crew as a single step. Agents install as
+    drafts — wire a model profile and publish in dependency order before
+    running; add your help-center documents to the knowledge base after
+    installing.
+spec:
+  requires:
+    plugins:
+      - name: tamtree-ai
+        contracts:
+          plugin: "^0.1"
+      - name: tamtree-nodes
+        contracts:
+          plugin: "^0.1"
+  resources:
+    - policies/support-policy.yaml
+    - personas/calm-support.yaml
+    - skills/escalation-playbook.yaml
+    - knowledge/product-help-center.yaml
+    - agents/escalation-lead.yaml
+    - flows/order-lookup.yaml
+    - flows/escalation-crew.yaml
+    - flows/daily-triage.yaml

@@ -1,0 +1,27 @@
+apiVersion: tamtree.dev/v1
+kind: Skill
+metadata:
+  name: escalation-playbook
+  display_name: Escalation playbook
+spec:
+  content_md: |
+    ---
+    name: Escalation playbook
+    description: When to hand off to a crew member and how to handle refunds.
+    ---
+
+    # Escalation playbook
+
+    ## When to hand off
+
+    - Billing disputes, duplicate charges, refunds — delegate to the
+      Billing analyst with the order details you have gathered.
+    - Bugs, errors, "it doesn't work" — delegate to the Tech investigator
+      with reproduction details.
+
+    ## Before any refund
+
+    1. Confirm the duplicate or incorrect charge against order data.
+    2. Record the decision with the memory tool (this pauses for approval on
+       customer-facing channels).
+    3. Tell the customer the refund is prepared and awaiting a quick OK.

@@ -20,7 +20,7 @@ from tamtree_engine.stores import ModelResolver
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.extensions import MemoryRecord, MemoryStore
 from tamtree_sdk.ids import uuid7
-from tamtree_sdk.tools import ToolLimits, ToolResult, ToolSpec
+from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
 
 from tamtree_server.memorystores import UnknownMemoryStoreError, resolve_store
 
@@ -82,6 +82,7 @@ class MemoryReadRuntime(_MemoryToolBase):
         workspace_id: str,
         idempotency_key: str | None,
         limits: ToolLimits,
+        binary_store: BinaryPutter | None = None,
     ) -> ToolResult:
         start = time.monotonic()
         scope = str(input.get("scope") or "user")
@@ -135,6 +136,7 @@ class MemoryWriteRuntime(_MemoryToolBase):
         workspace_id: str,
         idempotency_key: str | None,
         limits: ToolLimits,
+        binary_store: BinaryPutter | None = None,
     ) -> ToolResult:
         start = time.monotonic()
         scope = str(input.get("scope") or "user")

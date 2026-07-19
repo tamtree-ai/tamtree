@@ -928,7 +928,15 @@ class PipelineActivities:
         child's own delegation/usage steps already ledgered under the shared
         run (prefixed), so no usage is re-recorded here."""
         ref = self._output_key(inp.run, inp.node_id)
-        item = {"json": {"answer": inp.answer}, "binary": None}
+        # P14 T6: attach any binary the crew's tools produced (refs only, §6.2)
+        # so a downstream Save Asset can persist it; None when the crew emitted
+        # no binary, preserving the prior text-only item shape.
+        binary = (
+            {name: b.model_dump(mode="json") for name, b in inp.binary.items()}
+            if inp.binary
+            else None
+        )
+        item = {"json": {"answer": inp.answer}, "binary": binary}
         await self._store().put_json(ref, {"main": [item]})
         definition = await self._definition(inp.run)
         await self._record_step(

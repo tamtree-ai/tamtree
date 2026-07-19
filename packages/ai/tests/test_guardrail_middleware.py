@@ -75,6 +75,9 @@ class MemoryObjectStore:
     async def get_json(self, key: str) -> Any | None:
         return self.docs.get(key)
 
+    async def put_bytes(self, key: str, data: bytes) -> None:
+        self.blobs[key] = data
+
     async def get_bytes(self, key: str) -> bytes | None:
         return self.blobs.get(key)
 

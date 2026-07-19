@@ -147,6 +147,8 @@ def test_every_utility_node_declares_a_valid_manifest() -> None:
         "tamtree.google_sheets_append",
         "tamtree.gmail_send",
         "tamtree.s3_put_object",
+        "tamtree.s3_get_object",
+        "tamtree.s3_list_objects",
         "tamtree.postgres_query",
         "tamtree.save_asset",
         "tamtree.load_asset",

@@ -13,6 +13,8 @@ from tamtree_nodes.connectors.launch import (
     GoogleSheetsAppendNode,
     NotionCreatePageNode,
     PostgresQueryNode,
+    S3GetObjectNode,
+    S3ListObjectsNode,
     S3PutObjectNode,
     SlackPostMessageNode,
     TelegramSendMessageNode,
@@ -63,6 +65,8 @@ UtilityNode = (
     | GoogleSheetsAppendNode
     | GmailSendNode
     | S3PutObjectNode
+    | S3GetObjectNode
+    | S3ListObjectsNode
     | PostgresQueryNode
     | SaveAssetNode
     | LoadAssetNode

@@ -1,0 +1,36 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: daily-triage
+  display_name: Daily triage
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: pipeline
+  nodes:
+    - id: start
+      type: tamtree.manual_trigger
+      position: [80.0, 160.0]
+      params: {}
+    - id: run_crew
+      type: tamtree.crew
+      position: [340.0, 160.0]
+      params:
+        crew_flow_id: escalation-crew    # slug -> installed crew flow id (4.1(1))
+    - id: summary
+      type: tamtree.set
+      position: [600.0, 160.0]
+      params:
+        # The crew step emits one item {json: {answer: <final answer>}}.
+        fields:
+          triage_summary: "{{ $json['answer'] }}"
+  connections:
+    - from_node: start
+      from_port: main
+      to_node: run_crew
+    - from_node: run_crew
+      from_port: main
+      to_node: summary
+  nodes_in_order:
+    - start
+    - run_crew
+    - summary

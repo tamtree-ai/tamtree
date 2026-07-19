@@ -66,6 +66,17 @@ def _capped_sample(sample: dict[str, Any]) -> dict[str, Any]:
     return {"truncated": True, "bytes": len(encoded)}
 
 
+# WS5 crew topology (§17.10, CV5): a crew has no triggers. `validate_flow`
+# refuses to publish a crew holding a trigger node, so no live registration
+# should point a fire path at a crew — but if a trigger/webhook row was injected
+# out of band, the fire is refused (never started as a PipelineWorkflow) and
+# recorded with this author-facing reason on the health row (`last_status`
+# 'refused'; the editor maps it to plain language).
+CREW_TRIGGER_REFUSED = (
+    "this flow is an AI crew — crews run through conversations, not triggers, so nothing ran"
+)
+
+
 async def write_trigger_state(
     conn: AsyncConnection,
     trigger_id: str,
@@ -374,7 +385,7 @@ class PostgresRunStore:
             flow = (
                 await conn.execute(
                     text(
-                        "SELECT f.task_queue, f.is_active, v.version"
+                        "SELECT f.task_queue, f.is_active, f.flow_type, v.version"
                         " FROM flows f JOIN flow_versions v ON v.id = f.active_version_id"
                         " WHERE f.id = :id"
                     ),
@@ -387,6 +398,15 @@ class PostgresRunStore:
                     # usually matches nothing — harmless, and it does record the
                     # window where the flow is unpublished but still registered.
                     await write_trigger_state(conn, trigger_id, status="skipped")
+                return None
+            if str(flow.flow_type) == "crew":
+                # CV5 belt-and-braces: a crew never registers a schedule, so this
+                # only fires for an out-of-band row — refuse rather than start a
+                # PipelineWorkflow, recording the reason on the health row.
+                if trigger_id is not None:
+                    await write_trigger_state(
+                        conn, trigger_id, status="refused", error=CREW_TRIGGER_REFUSED
+                    )
                 return None
             # P9.7 concurrent-run quota, in the INSERT's own transaction
             # (advisory-lock exact). A replayed fire whose original run is
@@ -608,7 +628,7 @@ class PostgresRunStore:
             flow = (
                 await conn.execute(
                     text(
-                        "SELECT f.task_queue, f.is_active, v.version"
+                        "SELECT f.task_queue, f.is_active, f.flow_type, v.version"
                         " FROM flows f JOIN flow_versions v ON v.id = f.active_version_id"
                         " WHERE f.id = :id"
                     ),
@@ -619,6 +639,13 @@ class PostgresRunStore:
                 # Deactivated between the fire and the fetch — skip (the orphan
                 # run is never created; the cursor does not advance).
                 await write_trigger_state(conn, trigger_id, status="skipped")
+                return None
+            if str(flow.flow_type) == "crew":
+                # CV5 belt-and-braces: a crew never registers a poll — refuse an
+                # out-of-band fire rather than start a PipelineWorkflow.
+                await write_trigger_state(
+                    conn, trigger_id, status="refused", error=CREW_TRIGGER_REFUSED
+                )
                 return None
             if await concurrency_exceeded(conn, workspace_id):
                 replay = await self._poll_fire_runs_in_tx(conn, specs, flow)

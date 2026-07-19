@@ -19,6 +19,7 @@ import {
   SelectValue,
 } from '../components/ui/select';
 import { Switch } from '../components/ui/switch';
+import { AGENT_SECTION_ANCHORS } from '../editor/palette-mode';
 import { type Agent, type AgentUpdate, getAgent, updateAgent } from '../lib/agents';
 import { listKnowledgeBases } from '../lib/knowledge';
 import {
@@ -136,9 +137,24 @@ function CheckboxList({
   );
 }
 
-function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+function Section({
+  title,
+  hint,
+  anchorId,
+  children,
+}: {
+  title: string;
+  hint?: string;
+  /** Anchor the crew palette's "Attach to the lead" links target (scroll-mt
+   *  clears the sticky page header). */
+  anchorId?: string;
+  children: React.ReactNode;
+}) {
   return (
-    <div className="rounded border border-hairline bg-surface p-5 shadow-card">
+    <div
+      id={anchorId}
+      className="scroll-mt-20 rounded border border-hairline bg-surface p-5 shadow-card"
+    >
       <div className="mb-3 flex items-baseline justify-between">
         <h2 className="text-[14px] font-semibold text-ink">{title}</h2>
         {hint && <span className="text-[12px] text-ink-3">{hint}</span>}
@@ -257,7 +273,7 @@ export function AgentDetailPage() {
             </div>
           </Section>
 
-          <Section title="Tools" hint="what it's allowed to do">
+          <Section title="Tools" hint="what it's allowed to do" anchorId={AGENT_SECTION_ANCHORS.tools}>
             <CheckboxList
               choices={(tools.data?.items ?? []).map((tool) => ({
                 value: tool.id,
@@ -270,7 +286,7 @@ export function AgentDetailPage() {
             />
           </Section>
 
-          <Section title="Skills" hint="prompt modules">
+          <Section title="Skills" hint="prompt modules" anchorId={AGENT_SECTION_ANCHORS.skills}>
             <CheckboxList
               choices={(skills.data?.items ?? []).map((skill) => ({
                 value: skill.skill_version_id,
@@ -292,6 +308,7 @@ export function AgentDetailPage() {
           <Section
             title="Knowledge"
             hint="consulted once knowledge search is wired to crews"
+            anchorId={AGENT_SECTION_ANCHORS.knowledge}
           >
             <CheckboxList
               choices={(kbs.data?.items ?? []).map((kb) => ({ value: kb.id, label: kb.name }))}
@@ -303,7 +320,7 @@ export function AgentDetailPage() {
         </div>
 
         <div className="flex flex-col gap-5">
-          <Section title="Model">
+          <Section title="Model" anchorId={AGENT_SECTION_ANCHORS.model}>
             <Select value={form.model_profile_id} onValueChange={(v) => set('model_profile_id', v)}>
               <SelectTrigger aria-label="Model">
                 <SelectValue placeholder="Workspace default" />
@@ -319,7 +336,7 @@ export function AgentDetailPage() {
             </Select>
           </Section>
 
-          <Section title="Persona">
+          <Section title="Persona" anchorId={AGENT_SECTION_ANCHORS.persona}>
             <Select value={form.persona_id} onValueChange={(v) => set('persona_id', v)}>
               <SelectTrigger aria-label="Persona">
                 <SelectValue placeholder="None" />
@@ -338,6 +355,7 @@ export function AgentDetailPage() {
           <Section
             title="Policies"
             hint="Mandatory policies always apply — you can't opt out."
+            anchorId={AGENT_SECTION_ANCHORS.guardrails}
           >
             {mandatoryPolicies.length > 0 && (
               <div className="mb-3 rounded-[8px] border border-hairline-2 bg-neutral-soft/40 p-3">
@@ -372,7 +390,7 @@ export function AgentDetailPage() {
             />
           </Section>
 
-          <Section title="Memory">
+          <Section title="Memory" anchorId={AGENT_SECTION_ANCHORS.memory}>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="memory-mode">How much this agent remembers</Label>
               <Select

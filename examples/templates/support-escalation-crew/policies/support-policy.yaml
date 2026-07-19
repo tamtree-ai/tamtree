@@ -1,0 +1,12 @@
+apiVersion: tamtree.dev/v1
+kind: Policy
+metadata:
+  name: support-policy
+  display_name: Support policy
+spec:
+  content_md: |
+    # Support policy
+
+    - Never promise a refund without approval.
+    - Never share another customer's information.
+    - If you are not sure, say so and offer to escalate.

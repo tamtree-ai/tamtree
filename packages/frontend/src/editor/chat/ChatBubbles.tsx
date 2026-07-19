@@ -3,7 +3,7 @@
  * styled to match demo/v2.0 crew-editor.html.
  */
 
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -302,10 +302,21 @@ export interface ChatInputBarProps {
   placeholder: string;
   onSend: (content: string) => void;
   pending?: boolean;
+  /** Incremented by the "Test chat" header control to focus this input
+   *  (Task 1.1) — a crew has no test run, so its run affordance opens the chat. */
+  focusSignal?: number;
 }
 
-export function ChatInputBar({ enabled, placeholder, onSend, pending }: ChatInputBarProps) {
+export function ChatInputBar({ enabled, placeholder, onSend, pending, focusSignal }: ChatInputBarProps) {
   const [draft, setDraft] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  // Focus on each new signal (0 is the initial no-op). Skipped while disabled —
+  // a mid-run input is not focusable, matching the `disabled` attribute below.
+  useEffect(() => {
+    if (!focusSignal || !enabled) return;
+    inputRef.current?.focus();
+  }, [focusSignal, enabled]);
 
   const submit = () => {
     const text = draft.trim();
@@ -322,6 +333,7 @@ export function ChatInputBar({ enabled, placeholder, onSend, pending }: ChatInpu
       )}
     >
       <input
+        ref={inputRef}
         className="min-w-0 flex-1 border-0 bg-transparent text-[13.5px] text-ink outline-none placeholder:text-ink-3 disabled:cursor-not-allowed"
         placeholder={placeholder}
         value={draft}

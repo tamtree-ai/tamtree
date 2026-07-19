@@ -34,9 +34,12 @@ CLEAN_SKILL_MD = "---\nname: refunds\ndescription: Refund rules.\n---\nRefunds w
 
 
 class AgentRootNode:
+    # Registered under the real crew-lead type name so §17.10 crew validation
+    # recognizes the lead (Task 1.2 keys the lead rule on `tamtree.agent`); this
+    # is a minimal Agent stand-in carrying only the `skills` param under test.
     manifest: ClassVar[NodeManifest] = NodeManifest.model_validate(
         {
-            "name": "test.agent_root",
+            "name": "tamtree.agent",
             "display_name": "Agent",
             "description": "crew root",
             "category": "AI",
@@ -57,7 +60,7 @@ def _crew_definition(skill_version_ids: list[str]) -> dict[str, Any]:
         "nodes": [
             {
                 "id": "lead",
-                "type": "test.agent_root",
+                "type": "tamtree.agent",
                 "position": [0.0, 0.0],
                 "params": {"skills": skill_version_ids},
             }

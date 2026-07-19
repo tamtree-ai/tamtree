@@ -38,15 +38,28 @@ import { useQuery } from '@tanstack/react-query';
 import { listTriggerHealth, type TriggerHealth } from '../lib/flows';
 import type { UpstreamRef } from './InsertDataMenu';
 import {
+  crewMemberGraph,
   edgeId,
   flowToGraph,
   graphToFlow,
   newNodeInstance,
   type CanvasNode,
+  type MemberCanvasNode,
 } from './convert';
+import { crewLint, CREW_LEAD_TYPES, type FlowLintIssue } from './flow-lint';
 import { canRedo, canUndo, historyReducer, initHistory } from './history';
+import { mergeMemberDims, partitionMemberChanges, type MemberDims } from './member-dims';
+import {
+  addMember,
+  applyMemberEdit,
+  removeMember,
+  type MemberRecord,
+} from './members-projection';
 import { NodePalette, PALETTE_DRAG_TYPE } from './NodePalette';
+import { AgentReadthrough } from './AgentReadthrough';
 import { CrewChatPanel } from './CrewChatPanel';
+import { MemberInspector } from './MemberInspector';
+import { MemberNode } from './MemberNode';
 import { OutputDrawer } from './OutputDrawer';
 import { ParamPanel } from './ParamPanel';
 import { arePortsCompatible } from './ports';
@@ -55,7 +68,11 @@ import { TamtreeNode } from './TamtreeNode';
 import type { FlowDefinition, NodeManifest, PinnedData, PinnedItem, PortType } from './types';
 import { cn } from '../lib/utils';
 
-const NODE_TYPES = { tamtree: TamtreeNode };
+/** The crew canvas renders two node variants: real flow nodes and the synthetic
+ *  member projection (IC1 — the latter never enters the serialized graph). */
+type DisplayNode = CanvasNode | MemberCanvasNode;
+
+const NODE_TYPES = { tamtree: TamtreeNode, member: MemberNode };
 
 /* Land the pointer on the node's header rather than its corner. */
 const DROP_OFFSET = { x: 95, y: 24 };
@@ -81,9 +98,14 @@ export interface EditorSidePanelProps {
   showCrewChat: boolean;
   /** Persisted flow id — crew chat threads are keyed on this. */
   flowId: string;
+  /** Bumped by the header's "Test chat" control to focus the chat input. */
+  chatFocusSignal?: number;
   /** The selected node, or null when nothing is selected. */
   selected: CanvasNode | null;
   selectedId: string | null;
+  /** A selected synthetic crew-member node (Task 2.2) — takes the panel cell,
+   *  ahead of chat/inspector, and renders the member editor. */
+  selectedMember?: MemberCanvasNode | null;
   upstreamNames: string[];
   upstreamSteps: UpstreamRef[];
   runId?: string;
@@ -92,9 +114,14 @@ export interface EditorSidePanelProps {
   /** Live (per-keystroke) update for text/expression params — no history entry.
    *  Defaults to `onParamChange` when omitted (tests / non-canvas callers). */
   onParamInput?: (name: string, value: unknown) => void;
-  /** Blur-time history commit for text/expression params (one entry per edit). */
+  /** Blur-time history commit for text/expression params (one entry per edit).
+   *  Reused for member text edits (same batching boundary). */
   onParamCommit?: () => void;
   onCredentialChange: (type: string, credentialId: string) => void;
+  /** Live member text edit / discrete member model pick / member removal. */
+  onMemberInput?: (patch: Partial<MemberRecord>) => void;
+  onMemberModelChange?: (name: 'model_profile' | 'model_tier', value: string) => void;
+  onMemberRemove?: () => void;
   onRunFrom?: (nodeId: string) => void;
   runPending?: boolean;
 }
@@ -110,8 +137,10 @@ export interface EditorSidePanelProps {
 export function EditorSidePanel({
   showCrewChat,
   flowId,
+  chatFocusSignal,
   selected,
   selectedId,
+  selectedMember,
   upstreamNames,
   upstreamSteps,
   runId,
@@ -120,17 +149,33 @@ export function EditorSidePanel({
   onParamInput,
   onParamCommit,
   onCredentialChange,
+  onMemberInput,
+  onMemberModelChange,
+  onMemberRemove,
   onRunFrom,
   runPending,
 }: EditorSidePanelProps) {
+  // A selected member owns the panel cell: its inspector edits the lead's
+  // `params.members`, pre-empting the node inspector. The crew chat stays
+  // mounted (CSS-hidden) either way, so selecting a member never resets its
+  // conversation/SSE state.
   return (
     <>
       {showCrewChat && (
-        <div className={cn('min-h-0', selected && 'hidden')}>
-          <CrewChatPanel flowId={flowId} />
+        <div className={cn('min-h-0', (selected || selectedMember) && 'hidden')}>
+          <CrewChatPanel flowId={flowId} focusSignal={chatFocusSignal} />
         </div>
       )}
-      {(!showCrewChat || selected) && (
+      {selectedMember && (
+        <MemberInspector
+          member={selectedMember.data.member}
+          onInput={onMemberInput ?? (() => {})}
+          onChange={onMemberModelChange ?? (() => {})}
+          onCommit={onParamCommit ?? (() => {})}
+          onRemove={onMemberRemove ?? (() => {})}
+        />
+      )}
+      {!selectedMember && (!showCrewChat || selected) && (
         <ParamPanel
           instance={selected?.data.instance ?? null}
           manifest={selected?.data.manifest ?? null}
@@ -159,8 +204,13 @@ export interface FlowCanvasProps {
   manifests: Map<string, NodeManifest>;
   /** Persisted flow id — crew chat threads are keyed on this. */
   flowId: string;
+  /** Bumped by the header's "Test chat" control to focus the crew chat input. */
+  chatFocusSignal?: number;
   /** Called with the serialized draft after every graph edit (P2.6 save). */
   onDefinitionChange?: (definition: FlowDefinition) => void;
+  /** Task 1.2: crew lint issues, emitted only when the issue *set* changes (not
+   *  per drag) — the page uses it to block Publish and list flow-level issues. */
+  onLintChange?: (issues: FlowLintIssue[]) => void;
   /** Live test-run progress: drives the node rings + the output drawer. */
   run?: RunProgress | null;
   /** Partial execution (P3.4): start a test run from the given step. */
@@ -173,7 +223,9 @@ function FlowCanvasInner({
   definition,
   manifests,
   flowId,
+  chatFocusSignal,
   onDefinitionChange,
+  onLintChange,
   run,
   onRunFrom,
   runPending,
@@ -186,6 +238,12 @@ function FlowCanvasInner({
   const wrapper = useRef<HTMLDivElement>(null);
   const clickDrops = useRef(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  /* Measured dimensions of the synthetic member nodes, captured from React Flow's
+     ResizeObserver and fed back as `measured` (member-dims.ts). Without this the
+     member nodes — merged into the display graph but never into `nodes` state —
+     stay `visibility:hidden` forever (v12 can't retain measured dims for our
+     re-projected, unmeasured node objects). Real-node changes never land here. */
+  const [memberDims, setMemberDims] = useState<MemberDims>({});
 
   /* P10.22 undo/redo: a bounded, FE-only stack of draft snapshots, initialized
      from the mount definition (so it resets whenever the canvas is re-mounted
@@ -237,10 +295,11 @@ function FlowCanvasInner({
       setPinnedData(snapshot.pinned_data ?? {});
       /* Reconcile the inspector: if the restored graph no longer contains the
          selected node (undo of an add, redo of a delete), drop the selection so
-         the panel never points at a node that isn't on the canvas. */
-      setSelectedId((current) =>
-        current && graph.nodes.some((node) => node.id === current) ? current : null,
-      );
+         the panel never points at a node that isn't on the canvas. Synthetic
+         member ids count too — a member survives undo of its own rename. */
+      const memberIds = crewMemberGraph(snapshot.flow_type, graph.nodes).nodes;
+      const validIds = new Set([...graph.nodes, ...memberIds].map((node) => node.id));
+      setSelectedId((current) => (current && validIds.has(current) ? current : null));
     },
     [manifests, setNodes, setEdges, setPinnedData],
   );
@@ -341,6 +400,52 @@ function FlowCanvasInner({
     );
   }, [healthByNode, setNodes]);
 
+  /* Task 1.2: crew lint mirrored from the server rules (§17.10). Derived from
+     the live nodes so a dead step / second lead / trigger flags the moment it
+     lands, before the 422. Positions don't affect it; only the node set does. */
+  const lintIssues = useMemo(
+    () =>
+      crewLint(
+        definition.flow_type,
+        nodes.map((node) => ({
+          id: node.id,
+          type: node.data.instance.type,
+          kind: node.data.manifest?.kind,
+        })),
+      ),
+    [definition.flow_type, nodes],
+  );
+  const lintByNode = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const issue of lintIssues) if (issue.nodeId) map.set(issue.nodeId, issue.message);
+    return map;
+  }, [lintIssues]);
+
+  /* Stamp the per-node chip. Return `current` unchanged when nothing moved so
+     the new-array identity never feeds back into `lintIssues` (no render loop). */
+  useEffect(() => {
+    setNodes((current) => {
+      let changed = false;
+      const next = current.map((node) => {
+        const message = lintByNode.get(node.id);
+        if (node.data.lintMessage === message) return node;
+        changed = true;
+        return { ...node, data: { ...node.data, lintMessage: message } };
+      });
+      return changed ? next : current;
+    });
+  }, [lintByNode, setNodes]);
+
+  /* Bubble the issue set up — but only when it actually changes (content, not
+     the per-drag array identity), so the page doesn't re-render on every drag. */
+  const lastLintSig = useRef<string>('');
+  useEffect(() => {
+    const signature = lintIssues.map((issue) => `${issue.nodeId ?? ''} ${issue.message}`).join('');
+    if (signature === lastLintSig.current) return;
+    lastLintSig.current = signature;
+    onLintChange?.(lintIssues);
+  }, [lintIssues, onLintChange]);
+
   const portType = useCallback(
     (nodeId: string, handle: string | null | undefined, side: 'inputs' | 'outputs') => {
       const node = nodes.find((candidate) => candidate.id === nodeId);
@@ -432,6 +537,23 @@ function FlowCanvasInner({
     [addNode, manifests, screenToFlowPosition],
   );
 
+  /* Divert React Flow node changes: real-node changes flow to `useNodesState`,
+     while a synthetic member node's measured dimensions are captured into the
+     side map (member-dims.ts) and every other synthetic change is dropped (the
+     member node isn't in `nodes` state, so applying it there would be a no-op;
+     position/selection are owned elsewhere). This is what keeps member nodes
+     visible — see the memberDims comment above. */
+  const handleNodesChange = useCallback(
+    (changes: Parameters<typeof onNodesChange>[0]) => {
+      const { realChanges, memberDims: measured } = partitionMemberChanges(changes);
+      if (Object.keys(measured).length > 0) {
+        setMemberDims((prev) => mergeMemberDims(prev, measured));
+      }
+      if (realChanges.length > 0) onNodesChange(realChanges);
+    },
+    [onNodesChange],
+  );
+
   /* Track selection for the inspector; React Flow reports the full selection,
      we edit one node at a time so take the first. */
   const onSelectionChange = useCallback(
@@ -444,7 +566,125 @@ function FlowCanvasInner({
     [nodes, selectedId],
   );
 
+  /* Task 2.2: the crew-member projection, derived from the live crew-lead node
+     (empty for pipelines / lead-less crews). These synthetic nodes are merged
+     ONLY into the React Flow display graph below — never into `nodes` state —
+     so `graphToFlow` never sees them and IC1 holds by construction. */
+  const memberGraph = useMemo(
+    () => crewMemberGraph(definition.flow_type, nodes),
+    [definition.flow_type, nodes],
+  );
+  const displayNodes = useMemo<DisplayNode[]>(() => {
+    if (memberGraph.nodes.length === 0) return nodes;
+    return [
+      ...nodes,
+      // Own the flags React Flow can't reconcile for out-of-state synthetic
+      // nodes: `selected` from `selectedId`, and `measured` fed back from the
+      // ResizeObserver (member-dims) so the node has dimensions and paints.
+      ...memberGraph.nodes.map((node) => {
+        const dims = memberDims[node.id];
+        return {
+          ...node,
+          selected: node.id === selectedId,
+          ...(dims ? { measured: dims } : {}),
+        };
+      }),
+    ];
+  }, [nodes, memberGraph, selectedId, memberDims]);
+  const displayEdges = useMemo(
+    () => (memberGraph.edges.length === 0 ? edges : [...edges, ...memberGraph.edges]),
+    [edges, memberGraph],
+  );
+  const selectedMember = useMemo(
+    () => memberGraph.nodes.find((node) => node.id === selectedId) ?? null,
+    [memberGraph, selectedId],
+  );
+
+  /* Task 2.3: the read-through capability strip targets the crew lead. `undefined`
+     means "don't show it" (pipeline, or the selected node isn't the lead); `null`
+     means the lead is selected but has no agent yet (empty-state tile); a string
+     is the referenced agent id. */
+  const readthroughAgentId = useMemo<string | null | undefined>(() => {
+    if (definition.flow_type !== 'crew') return undefined;
+    if (!selected || !CREW_LEAD_TYPES.has(selected.data.instance.type)) return undefined;
+    const id = selected.data.instance.params.agent_id;
+    return typeof id === 'string' && id.trim() ? id : null;
+  }, [definition.flow_type, selected]);
+
   const showCrewChat = definition.flow_type === 'crew';
+
+  /* Commit an edit to the selected member back onto its lead Agent node's
+     `params.members` (the single source of truth). Text edits pass
+     `commit:false` and record one history entry on blur; discrete edits (model
+     pick, called twice by ModelPickerControl) pass `commit:true` and coalesce
+     into one entry after the batched render. */
+  const editSelectedMember = useCallback(
+    (patch: Partial<MemberRecord>, commit: boolean) => {
+      if (!selectedMember) return;
+      const { agentNodeId, id: memberId } = selectedMember.data.member;
+      setNodes((current) =>
+        current.map((node) =>
+          node.id === agentNodeId
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  instance: applyMemberEdit(node.data.instance, memberId, patch),
+                },
+              }
+            : node,
+        ),
+      );
+      if (commit) pendingCommit.current = true;
+    },
+    [selectedMember, setNodes],
+  );
+
+  const onMemberInput = useCallback(
+    (patch: Partial<MemberRecord>) => editSelectedMember(patch, false),
+    [editSelectedMember],
+  );
+  const onMemberModelChange = useCallback(
+    (name: 'model_profile' | 'model_tier', value: string) =>
+      editSelectedMember({ [name]: value }, true),
+    [editSelectedMember],
+  );
+  const onMemberRemove = useCallback(() => {
+    if (!selectedMember) return;
+    const { agentNodeId, id: memberId } = selectedMember.data.member;
+    setNodes((current) =>
+      current.map((node) =>
+        node.id === agentNodeId
+          ? { ...node, data: { ...node.data, instance: removeMember(node.data.instance, memberId) } }
+          : node,
+      ),
+    );
+    pendingCommit.current = true;
+    setSelectedId(null); // the member node is gone
+  }, [selectedMember, setNodes]);
+
+  /* Palette "Add member": append a blank member to the crew lead. */
+  const onAddMember = useCallback(() => {
+    setNodes((current) => {
+      const lead = current.find((node) => CREW_LEAD_TYPES.has(node.data.instance.type));
+      if (!lead) return current;
+      const existing = Array.isArray(lead.data.instance.params.members)
+        ? (lead.data.instance.params.members as unknown[]).length
+        : 0;
+      return current.map((node) =>
+        node.id === lead.id
+          ? {
+              ...node,
+              data: {
+                ...node.data,
+                instance: addMember(node.data.instance, `Member ${existing + 1}`),
+              },
+            }
+          : node,
+      );
+    });
+    pendingCommit.current = true;
+  }, [setNodes]);
 
   /* Steps whose edges feed the selected node — the "Insert data" source and the
      expression hints. `upstreamNames` stays derived from it for the code hint. */
@@ -559,7 +799,13 @@ function FlowCanvasInner({
           : 'grid h-full grid-cols-[240px_1fr_320px]'
       }
     >
-      <NodePalette manifests={manifests} onAdd={onPaletteAdd} />
+      <NodePalette
+        flowType={definition.flow_type}
+        definition={definition}
+        manifests={manifests}
+        onAdd={onPaletteAdd}
+        onAddMember={onAddMember}
+      />
       <div ref={wrapper} className="relative min-w-0">
         <div className="absolute left-3 top-3 z-10 flex items-center gap-1 rounded-md border border-hairline bg-surface/95 p-1 shadow-card backdrop-blur">
           <button
@@ -584,10 +830,13 @@ function FlowCanvasInner({
           </button>
         </div>
         <ReactFlow
-          nodes={nodes}
-          edges={edges}
+          // Member nodes are dispatched to `MemberNode` by their `type` string
+          // at runtime; the cast keeps React Flow's node generic as `CanvasNode`
+          // so `onNodesChange` (which only ever touches real state) stays typed.
+          nodes={displayNodes as CanvasNode[]}
+          edges={displayEdges}
           nodeTypes={NODE_TYPES}
-          onNodesChange={onNodesChange}
+          onNodesChange={handleNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}
           onNodeDragStop={onNodeDragStop}
@@ -622,12 +871,15 @@ function FlowCanvasInner({
             onUnpin={() => unpinNode(selectedId)}
           />
         )}
+        {readthroughAgentId !== undefined && <AgentReadthrough agentId={readthroughAgentId} />}
       </div>
       <EditorSidePanel
         showCrewChat={showCrewChat}
         flowId={flowId}
+        chatFocusSignal={chatFocusSignal}
         selected={selected}
         selectedId={selectedId}
+        selectedMember={selectedMember}
         upstreamNames={upstreamNames}
         upstreamSteps={upstreamSteps}
         runId={run?.runId}
@@ -636,6 +888,9 @@ function FlowCanvasInner({
         onParamInput={onParamInput}
         onParamCommit={onParamCommit}
         onCredentialChange={onCredentialChange}
+        onMemberInput={onMemberInput}
+        onMemberModelChange={onMemberModelChange}
+        onMemberRemove={onMemberRemove}
         onRunFrom={onRunFrom}
         runPending={runPending}
       />

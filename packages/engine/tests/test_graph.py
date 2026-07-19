@@ -10,6 +10,7 @@ from tamtree_engine import (
     ExecutionPlan,
     FlowValidationError,
     StepOutcome,
+    ValidationIssue,
     compute_execution_order,
     partial_run_nodes,
     validate_flow,
@@ -123,7 +124,15 @@ MANIFESTS = {
         inputs=[],
         outputs=[{"name": "ai_model", "type": "ai_model"}],
     ),
+    # A single-call AI step: `ai_root` kind (like LLM Chat/Classify/Extract/
+    # Embed) but NOT a crew lead — the state the crew rules must reject as a root.
+    "test.llm": _manifest(name="test.llm", kind="ai_root"),
 }
+
+# Which `ai_root` types count as a crew lead here (injected policy, CP-CC1):
+# the two synthetic agent roots. `test.llm` is deliberately excluded so the
+# "LLM Chat as the only AI node" case is rejected.
+CREW_LEAD_TYPES = frozenset({"test.agent", "test.agent_root"})
 
 FIXTURES = sorted(GRAPHS_DIR.glob("*.json"))
 
@@ -137,10 +146,10 @@ def _load(path: Path) -> tuple[dict[str, Any], FlowDefinition]:
 def test_fixture(path: Path) -> None:
     fixture, definition = _load(path)
     if fixture.get("expect") == "valid":
-        validate_flow(definition, MANIFESTS)
+        validate_flow(definition, MANIFESTS, crew_lead_types=CREW_LEAD_TYPES)
         return
     with pytest.raises(FlowValidationError) as excinfo:
-        validate_flow(definition, MANIFESTS)
+        validate_flow(definition, MANIFESTS, crew_lead_types=CREW_LEAD_TYPES)
     issues = excinfo.value.issues
     for expected in fixture["expect_errors"]:
         matches = [
@@ -234,3 +243,84 @@ def test_pinned_data_must_reference_flow_nodes() -> None:
     )
     with pytest.raises(FlowValidationError, match=r"node 'ghost'.*not in the flow"):
         validate_flow(pinned, MANIFESTS)
+
+
+# -- WS5 crew topology rules (§17.10, Task 1.2 / DoD-1) -------------------------
+
+
+def _crew_node(node_id: str, node_type: str) -> dict[str, Any]:
+    return {"id": node_id, "type": node_type, "position": [0.0, 0.0]}
+
+
+def _crew(*nodes: dict[str, Any], flow_type: str = "crew") -> FlowDefinition:
+    return FlowDefinition.model_validate(
+        {
+            "flow_type": flow_type,
+            "nodes": list(nodes),
+            "connections": [],
+            "nodes_in_order": [node["id"] for node in nodes],
+        }
+    )
+
+
+def _crew_issues(definition: FlowDefinition) -> list[ValidationIssue]:
+    with pytest.raises(FlowValidationError) as excinfo:
+        validate_flow(definition, MANIFESTS, crew_lead_types=CREW_LEAD_TYPES)
+    return excinfo.value.issues
+
+
+def test_crew_with_one_agent_lead_is_valid() -> None:
+    validate_flow(
+        _crew(_crew_node("lead", "test.agent")), MANIFESTS, crew_lead_types=CREW_LEAD_TYPES
+    )
+
+
+def test_crew_with_no_agent_is_rejected() -> None:
+    issues = _crew_issues(_crew(_crew_node("m", "test.model")))
+    assert any("runs its lead agent" in i.message and i.node_id is None for i in issues)
+
+
+def test_crew_with_llm_chat_as_only_ai_node_is_rejected() -> None:
+    # The regression the whole rule exists for: `test.llm` is `ai_root` but not a
+    # lead, so `load_crew` (which matches on kind alone) would silently pick it.
+    # Validation must forbid the state.
+    issues = _crew_issues(_crew(_crew_node("chat", "test.llm")))
+    assert any(i.node_id is None and "lead agent" in i.message for i in issues)  # no lead
+    assert any(i.node_id == "chat" and "never run" in i.message for i in issues)  # dead step
+
+
+def test_crew_with_two_agents_flags_only_the_extra() -> None:
+    issues = _crew_issues(_crew(_crew_node("a", "test.agent"), _crew_node("b", "test.agent")))
+    extras = [i for i in issues if "one lead" in i.message]
+    assert [i.node_id for i in extras] == ["b"]
+
+
+def test_crew_rejects_a_trigger() -> None:
+    issues = _crew_issues(_crew(_crew_node("lead", "test.agent"), _crew_node("t", "test.trigger")))
+    assert any(i.node_id == "t" and "triggers" in i.message for i in issues)
+
+
+def test_crew_rejects_a_dead_action_step() -> None:
+    issues = _crew_issues(_crew(_crew_node("lead", "test.agent"), _crew_node("s", "test.set")))
+    assert any(i.node_id == "s" and "never run" in i.message for i in issues)
+
+
+def test_crew_allows_ai_sub_cluster_attachments() -> None:
+    # A lead plus an `ai_sub` attachment (the port-cluster shape the golden
+    # fixtures exercise) stays valid — attachments are not dead steps.
+    validate_flow(
+        _crew(_crew_node("lead", "test.agent"), _crew_node("model", "test.model")),
+        MANIFESTS,
+        crew_lead_types=CREW_LEAD_TYPES,
+    )
+
+
+def test_pipeline_gets_no_crew_rules() -> None:
+    # `test.agent` (ai_root) and `test.set` as plain pipeline steps: a pipeline
+    # is validated exactly as before — no lead requirement, no dead-step flag
+    # (IC3). This is what keeps `tamtree.agent`-as-a-step legal in pipelines.
+    validate_flow(
+        _crew(_crew_node("a", "test.agent"), _crew_node("s", "test.set"), flow_type="pipeline"),
+        MANIFESTS,
+        crew_lead_types=CREW_LEAD_TYPES,
+    )

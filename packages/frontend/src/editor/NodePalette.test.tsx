@@ -1,8 +1,9 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
 import { groupByCategory, NodePalette } from './NodePalette';
-import type { NodeManifest } from './types';
+import type { FlowDefinition, NodeInstance, NodeManifest } from './types';
 
 function manifest(overrides: Partial<NodeManifest> & { name: string }): NodeManifest {
   return {
@@ -31,6 +32,14 @@ const CATALOG = [
 ];
 const MANIFESTS = new Map(CATALOG.map((entry) => [entry.name, entry]));
 
+const PIPELINE_DEF: FlowDefinition = {
+  api_version: 'tamtree.dev/v1',
+  flow_type: 'pipeline',
+  nodes: [],
+  connections: [],
+  nodes_in_order: [],
+};
+
 describe('groupByCategory', () => {
   it('groups sorted categories with sorted items', () => {
     const groups = groupByCategory(CATALOG);
@@ -48,7 +57,14 @@ describe('groupByCategory', () => {
 
 describe('NodePalette', () => {
   it('renders every category group and step', () => {
-    render(<NodePalette manifests={MANIFESTS} onAdd={() => {}} />);
+    render(
+      <NodePalette
+        flowType="pipeline"
+        definition={PIPELINE_DEF}
+        manifests={MANIFESTS}
+        onAdd={() => {}}
+      />,
+    );
     for (const label of ['Apps', 'Core', 'Logic']) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
@@ -58,7 +74,14 @@ describe('NodePalette', () => {
   });
 
   it('narrows the list from the search box and shows an empty state', () => {
-    render(<NodePalette manifests={MANIFESTS} onAdd={() => {}} />);
+    render(
+      <NodePalette
+        flowType="pipeline"
+        definition={PIPELINE_DEF}
+        manifests={MANIFESTS}
+        onAdd={() => {}}
+      />,
+    );
     const search = screen.getByLabelText('Search steps');
 
     fireEvent.change(search, { target: { value: 'if' } });
@@ -72,17 +95,94 @@ describe('NodePalette', () => {
 
   it('adds on click', () => {
     const onAdd = vi.fn();
-    render(<NodePalette manifests={MANIFESTS} onAdd={onAdd} />);
+    render(<NodePalette flowType="pipeline" definition={PIPELINE_DEF} manifests={MANIFESTS} onAdd={onAdd} />);
     fireEvent.click(screen.getByRole('button', { name: 'If' }));
     expect(onAdd).toHaveBeenCalledWith(MANIFESTS.get('tamtree.if'));
   });
 
   it('marks drags with the palette payload', () => {
-    render(<NodePalette manifests={MANIFESTS} onAdd={() => {}} />);
+    render(
+      <NodePalette
+        flowType="pipeline"
+        definition={PIPELINE_DEF}
+        manifests={MANIFESTS}
+        onAdd={() => {}}
+      />,
+    );
     const setData = vi.fn();
     fireEvent.dragStart(screen.getByRole('button', { name: 'If' }), {
       dataTransfer: { setData, effectAllowed: '' },
     });
     expect(setData).toHaveBeenCalledWith('application/tamtree-node', 'tamtree.if');
+  });
+});
+
+const AGENT = manifest({
+  name: 'tamtree.agent',
+  display_name: 'Agent',
+  category: 'AI',
+  kind: 'ai_root',
+});
+const CREW_MANIFESTS = new Map([...MANIFESTS, [AGENT.name, AGENT]]);
+
+function agentNode(agentId?: string): NodeInstance {
+  return {
+    id: 'lead',
+    type: 'tamtree.agent',
+    type_version: 1,
+    params: agentId ? { agent_id: agentId } : {},
+    position: [0, 0],
+    settings: { retry_on_fail: false, max_retries: 3, on_error: 'stop', timeout_s: null },
+    credentials: {},
+  };
+}
+
+function crewDef(nodes: NodeInstance[] = []): FlowDefinition {
+  return {
+    api_version: 'tamtree.dev/v1',
+    flow_type: 'crew',
+    nodes,
+    connections: [],
+    nodes_in_order: nodes.map((n) => n.id),
+  };
+}
+
+describe('NodePalette — crew mode', () => {
+  it('shows the "Build your crew" header, the lead, and disabled attach links', () => {
+    render(
+      <MemoryRouter>
+        <NodePalette
+          flowType="crew"
+          definition={crewDef()}
+          manifests={CREW_MANIFESTS}
+          onAdd={() => {}}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('Build your crew')).toBeInTheDocument();
+    expect(screen.getByText('Lead agent')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Agent' })).toBeEnabled();
+    // no agent picked yet: attach links are disabled (not real links)
+    expect(screen.queryByRole('link', { name: /Tools/ })).not.toBeInTheDocument();
+    expect(screen.getByText('Tools')).toBeInTheDocument();
+    // no pipeline steps leak into crew mode
+    expect(screen.queryByRole('button', { name: 'HTTP Request' })).not.toBeInTheDocument();
+  });
+
+  it('links attach items to the agent once one is referenced', () => {
+    render(
+      <MemoryRouter>
+        <NodePalette
+          flowType="crew"
+          definition={crewDef([agentNode('ag-1')])}
+          manifests={CREW_MANIFESTS}
+          onAdd={() => {}}
+        />
+      </MemoryRouter>,
+    );
+    // lead is taken → disabled; attach links become real links
+    expect(screen.getByRole('button', { name: 'Agent' })).toBeDisabled();
+    const tools = screen.getByRole('link', { name: /Tools/ });
+    expect(tools).toHaveAttribute('href', '/agents/ag-1#agent-tools');
   });
 });

@@ -1,0 +1,39 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: order-lookup
+  display_name: Order lookup
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: pipeline
+  nodes:
+    - id: input
+      type: tamtree.subworkflow_trigger
+      position: [80.0, 160.0]
+      params:
+        input_schema:
+          type: object
+          properties:
+            order_id:
+              type: string
+          required:
+            - order_id
+    - id: lookup
+      type: tamtree.set
+      position: [340.0, 160.0]
+      params:
+        # Demo data — deterministic, no credentials needed. Replace `lookup`
+        # with an HTTP Request step against your order system when you adopt
+        # this. `fields` is an object of name -> value (tamtree.set).
+        fields:
+          order_id: "{{ $json['order_id'] }}"
+          status: paid
+          charges: "2 x $29 on the same day"
+          duplicate_suspected: true
+  connections:
+    - from_node: input
+      from_port: main
+      to_node: lookup
+  nodes_in_order:
+    - input
+    - lookup

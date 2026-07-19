@@ -62,6 +62,15 @@ TRIGGER_NODE_KINDS: dict[str, str] = {
     "tamtree.poll_trigger": "polling",
 }
 
+# WS5 crew topology (§17.10): a crew has no triggers — it runs its lead agent
+# through a conversation, never from activation. `validate_flow` already refuses
+# to save/publish a crew holding a trigger node (CV5), so this guard is only
+# reachable via out-of-band data; it keeps a crew flow from ever registering a
+# trigger regardless.
+_CREW_HAS_TRIGGER = (
+    "crew flows run through conversations, not triggers; remove the trigger before activating"
+)
+
 # P12.2 TR10a: the `overlap` param -> Temporal's policy. Plain-language labels
 # live on the node manifest (I9); these are the stored values.
 OVERLAP_POLICIES: dict[str, ScheduleOverlapPolicy] = {
@@ -96,6 +105,10 @@ async def register_flow_triggers(
 ) -> None:
     """Converge registrations to the published definition (delete + recreate,
     idempotent — safe on re-activate and on republish while active)."""
+    if definition.flow_type == "crew" and any(
+        node.type in TRIGGER_NODE_KINDS for node in definition.nodes
+    ):
+        raise ApiError(409, "conflict", _CREW_HAS_TRIGGER)
     await deregister_flow_triggers(
         conn, workspace_id=workspace_id, flow_id=flow_id, temporal=temporal
     )

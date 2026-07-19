@@ -8,7 +8,8 @@ import {
   initHistory,
   type HistoryState,
 } from './history';
-import type { FlowDefinition } from './types';
+import { applyMemberEdit, memberNodeId } from './members-projection';
+import { DEFAULT_NODE_SETTINGS, type FlowDefinition, type NodeInstance } from './types';
 
 /** A minimal but distinct draft, tagged by a marker on the first node's params
  *  so snapshots compare unequal. */
@@ -105,5 +106,55 @@ describe('history reducer', () => {
     expect(canUndo(state)).toBe(false);
     expect(canRedo(state)).toBe(false);
     expect(state.present).toEqual(draft('loaded'));
+  });
+});
+
+/** Task 2.2: a crew member edit reaches history as one Agent-node param change
+ *  (the canvas commits the reserialized draft once per edit). This exercises
+ *  the same composition the FlowCanvas commit path uses — `applyMemberEdit`
+ *  produces the new Agent node, the draft carries its `params.members`, and the
+ *  reducer treats it as a single undoable entry. */
+describe('member edit through the history commit cycle', () => {
+  const agentInstance = (members: unknown): NodeInstance => ({
+    id: 'agent_1',
+    type: 'tamtree.agent',
+    type_version: 1,
+    params: { agent_id: 'ag_1', members },
+    position: [0, 0],
+    settings: { ...DEFAULT_NODE_SETTINGS },
+    credentials: {},
+  });
+  const crewDraft = (agent: NodeInstance): FlowDefinition => ({
+    api_version: 'tamtree.dev/v1',
+    flow_type: 'crew',
+    nodes: [agent],
+    connections: [],
+    nodes_in_order: ['agent_1'],
+  });
+
+  it('is one history entry, and undo restores the previous members JSON', () => {
+    const original = [{ name: 'Researcher' }, { name: 'Writer' }];
+    const before = agentInstance(original);
+    let state = initHistory(crewDraft(before));
+
+    // Rename the second member (what the inspector commits on blur).
+    const after = applyMemberEdit(before, memberNodeId('agent_1', 1), { name: 'Editor' });
+    state = historyReducer(state, { type: 'commit', definition: crewDraft(after) });
+
+    // Exactly one undoable entry — not one per keystroke.
+    expect(state.past).toHaveLength(1);
+    expect((state.present.nodes[0].params.members as { name: string }[])[1].name).toBe('Editor');
+
+    state = historyReducer(state, { type: 'undo' });
+    expect(state.present.nodes[0].params.members).toEqual(original);
+    // Byte-identical restore (untouched member preserved).
+    expect(JSON.stringify(state.present.nodes[0].params.members)).toBe(JSON.stringify(original));
+  });
+
+  it('only the edited member changes; the sibling entry is untouched', () => {
+    const sibling = { name: 'Researcher', description: 'keep me', extra: 1 };
+    const before = agentInstance([sibling, { name: 'Writer' }]);
+    const after = applyMemberEdit(before, memberNodeId('agent_1', 1), { name: 'Editor' });
+    expect((after.params.members as unknown[])[0]).toBe(sibling);
   });
 });

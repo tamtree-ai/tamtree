@@ -18,13 +18,14 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import TQ_DEFAULT, EngineSettings, InMemoryObjectStore, RuntimeContext
 from tamtree_engine.temporal import create_worker
-from tamtree_sdk import PluginRegistry
+from tamtree_sdk import FlowDefinition, PluginRegistry
 from tamtree_server.app import create_app, create_webhook_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.events import RedisRunEventStream
 from tamtree_server.flowprovider import PostgresFlowProvider
 from tamtree_server.runstore import PostgresRunStore
-from tamtree_server.v1 import V1Deps
+from tamtree_server.triggers import register_flow_triggers
+from tamtree_server.v1 import ApiError, V1Deps
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 
@@ -721,3 +722,117 @@ async def test_filter_cannot_reach_beyond_the_item(
     (item,) = (await api.get(f"/api/flows/{flow['id']}/triggers")).json()["items"]
     assert item["fired_count"] == 1
     assert item["last_error"]  # "unknown node 'other'" — it resolved nothing
+
+
+# -- CV5: a crew flow never fires a trigger --------------------------------------
+
+
+async def test_registering_a_trigger_on_a_crew_flow_is_refused(admin_engine: AsyncEngine) -> None:
+    """The activation guard (§17.10): `validate_flow` already blocks saving a
+    crew that holds a trigger node, but `register_flow_triggers` refuses one
+    outright (409) so no code path can register a trigger against a crew."""
+    definition = FlowDefinition.model_validate(
+        {
+            "flow_type": "crew",
+            "nodes": [
+                {"id": "lead", "type": "tamtree.agent", "position": [0.0, 0.0], "params": {}},
+                {
+                    "id": "hook",
+                    "type": "tamtree.webhook_trigger",
+                    "position": [1.0, 0.0],
+                    "params": {"path": "would-be-path"},
+                },
+            ],
+            "connections": [],
+            "nodes_in_order": ["lead", "hook"],
+        }
+    )
+    async with admin_engine.begin() as conn:
+        with pytest.raises(ApiError) as raised:
+            await register_flow_triggers(
+                conn,
+                workspace_id=str(uuid.uuid4()),
+                flow_id=str(uuid.uuid4()),
+                definition=definition,
+                temporal=None,
+            )
+    assert raised.value.status == 409
+    assert raised.value.code == "conflict"
+
+
+async def _seed_crew_webhook(admin_engine: AsyncEngine, path: str) -> tuple[str, str]:
+    """Inject an out-of-band webhook registration on an active crew flow —
+    exactly what `validate_flow`/`register_flow_triggers` prevent, but what a
+    legacy row or a direct write could leave behind. Returns (flow_id, ws_id)."""
+    ws_id, flow_id, version_id, trigger_id = (str(uuid.uuid4()) for _ in range(4))
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :name, :slug)"),
+            {"id": ws_id, "name": "crew hook ws", "slug": f"crewhook-{ws_id[:8]}"},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO flows (id, workspace_id, name, flow_type, is_active, task_queue)"
+                " VALUES (:id, :ws, :name, 'crew', true, 'tq-crew')"
+            ),
+            {"id": flow_id, "ws": ws_id, "name": "crew hook"},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO flow_versions (id, workspace_id, flow_id, version, definition)"
+                " VALUES (:id, :ws, :flow, 1, CAST(:def AS jsonb))"
+            ),
+            {
+                "id": version_id,
+                "ws": ws_id,
+                "flow": flow_id,
+                "def": json.dumps({"flow_type": "crew", "nodes": [], "connections": []}),
+            },
+        )
+        await conn.execute(
+            text("UPDATE flows SET active_version_id = :v WHERE id = :id"),
+            {"v": version_id, "id": flow_id},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO triggers (id, workspace_id, flow_id, type, config)"
+                " VALUES (:id, :ws, :flow, 'webhook', CAST(:cfg AS jsonb))"
+            ),
+            {
+                "id": trigger_id,
+                "ws": ws_id,
+                "flow": flow_id,
+                "cfg": json.dumps({"node_id": "hook", "path": path}),
+            },
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO webhooks (id, workspace_id, flow_id, path) VALUES (:id, :ws, :f, :p)"
+            ),
+            {"id": str(uuid.uuid4()), "ws": ws_id, "f": flow_id, "p": path},
+        )
+        await conn.execute(
+            text("INSERT INTO trigger_state (trigger_id, workspace_id) VALUES (:tid, :ws)"),
+            {"tid": trigger_id, "ws": ws_id},
+        )
+    return flow_id, ws_id
+
+
+async def test_a_crew_behind_a_webhook_row_refuses_the_fire(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """CV5 belt-and-braces: an out-of-band webhook row on a crew flow must never
+    start a PipelineWorkflow the crew has no shape to run. The fire is refused
+    (404, no run row) and the health row records it as `refused`, not `ok`."""
+    path = _path()
+    flow_id, _ws = await _seed_crew_webhook(admin_engine, path)
+
+    response = await api.post(f"/webhook/{path}", json={"order": 1})
+    assert response.status_code == 404, response.text
+    assert response.json()["error"]["code"] == "not_found"
+
+    assert await _run_count(admin_engine, flow_id) == 0
+    state = await _trigger_state(admin_engine, flow_id)
+    assert state is not None
+    assert state["last_status"] == "refused"
+    assert state["fired_count"] == 0

@@ -134,6 +134,46 @@ describe('EditorSidePanel', () => {
     });
     expect(screen.queryByText(/run from here/i)).not.toBeInTheDocument();
   });
+
+  it('a selected member shows the member inspector and keeps the chat mounted (Task 2.2)', () => {
+    stubChatApi();
+    const onMemberInput = vi.fn();
+    renderPanel({
+      showCrewChat: true,
+      selected: null,
+      selectedId: 'member:agent_1:0',
+      selectedMember: {
+        id: 'member:agent_1:0',
+        type: 'member',
+        position: { x: 0, y: 0 },
+        data: {
+          member: {
+            id: 'member:agent_1:0',
+            agentNodeId: 'agent_1',
+            index: 0,
+            position: { x: 0, y: 0 },
+            name: 'Researcher',
+            description: 'finds sources',
+            toolCount: 2,
+            skillCount: 0,
+            member: { name: 'Researcher', description: 'finds sources' },
+          },
+        },
+      },
+      onMemberInput,
+    });
+
+    expect(screen.getByText('Crew member')).toBeInTheDocument();
+    const nameField = screen.getByLabelText('Member name') as HTMLInputElement;
+    expect(nameField.value).toBe('Researcher');
+    fireEvent.change(nameField, { target: { value: 'Analyst' } });
+    expect(onMemberInput).toHaveBeenCalledWith({ name: 'Analyst' });
+
+    // Chat is still mounted, just hidden — its conversation isn't reset.
+    expect(screen.getByText('Test your crew').closest('div.hidden')).not.toBeNull();
+    // The node inspector is pre-empted by the member inspector.
+    expect(screen.queryByText(/select a step to configure/i)).not.toBeInTheDocument();
+  });
 });
 
 describe('isEditableTarget (undo/redo key scoping)', () => {
@@ -286,6 +326,57 @@ describe('FlowCanvas undo/redo', () => {
     // Still two nodes — canvas undo did not fire.
     expect(drafts.at(-1)!.nodes).toHaveLength(2);
     expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled();
+  });
+});
+
+describe('crew members on the canvas (Task 2.2)', () => {
+  function crewWithLead(): FlowDefinition {
+    return {
+      api_version: 'tamtree.dev/v1',
+      flow_type: 'crew',
+      nodes: [
+        {
+          id: 'agent_1',
+          type: 'tamtree.agent',
+          type_version: 1,
+          params: { agent_id: 'ag_1', members: [] },
+          position: [0, 0],
+          settings: DEFAULT_NODE_SETTINGS,
+          credentials: {},
+        },
+      ],
+      connections: [],
+      nodes_in_order: ['agent_1'],
+    } as unknown as FlowDefinition;
+  }
+
+  it('palette "Add member" appends a member to the lead and emits the draft', async () => {
+    stubResizeObserver();
+    stubChatApi();
+    const drafts: FlowDefinition[] = [];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <FlowCanvas
+            flowId="flow-1"
+            definition={crewWithLead()}
+            manifests={new Map([[AGENT_MANIFEST.name, AGENT_MANIFEST]])}
+            onDefinitionChange={(definition) => drafts.push(definition)}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Add member/i }));
+
+    await waitFor(() => {
+      const members = drafts.at(-1)!.nodes[0].params.members as { name: string }[];
+      expect(members).toHaveLength(1);
+      expect(members[0].name).toBe('Member 1');
+    });
+    // The synthetic member node never leaks into the serialized graph (IC1).
+    expect(drafts.at(-1)!.nodes).toHaveLength(1);
   });
 });
 

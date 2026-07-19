@@ -51,6 +51,21 @@ describe('healthBadge', () => {
     expect(badge.tooltip).toContain('budget');
   });
 
+  it('reads a refused crew fire as "Not run", warning tone, plain language', () => {
+    const badge = healthBadge(
+      health({
+        last_status: 'refused',
+        last_error:
+          'this flow is an AI crew — crews run through conversations, not triggers, so nothing ran',
+      }),
+      NOW,
+    );
+    expect(badge.tone).toBe('warning');
+    expect(badge.label).toBe('Not run');
+    expect(badge.tooltip).toContain('AI crew');
+    expect(badge.tooltip).toContain('conversations');
+  });
+
   it('reads a disabled trigger as off, whatever it last did', () => {
     const badge = healthBadge(health({ enabled: false, last_status: 'error' }), NOW);
     expect(badge.tone).toBe('idle');

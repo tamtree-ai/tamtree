@@ -15,7 +15,9 @@ import { FlowSettingsDialog } from '../editor/FlowSettingsDialog';
 import { GateStatusBanner } from '../editor/GateStatusBanner';
 import { PublishControls } from '../editor/PublishControls';
 import { VersionHistoryDialog } from '../editor/VersionHistoryDialog';
+import type { FlowLintIssue } from '../editor/flow-lint';
 import { applyRunEvent, newRunProgress, type RunProgress } from '../editor/run';
+import { runAffordance } from '../editor/run-affordance';
 import type { FlowDefinition, FlowSettings, NodeManifest } from '../editor/types';
 import { useRunStream } from '../hooks/useRunStream';
 import { api, runTriggerErrorMessage } from '../lib/api';
@@ -67,6 +69,12 @@ export function FlowEditorPage() {
   const [progress, setProgress] = useState<RunProgress | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /* "Test chat" (crew) focuses the always-mounted chat panel input; a bump on
+     this counter is the signal the panel focuses on (Task 1.1). */
+  const [chatFocusSignal, setChatFocusSignal] = useState(0);
+  /* Crew lint issues from the canvas (Task 1.2) — block Publish, and surface
+     flow-level ones (e.g. "add an Agent") that have no node to chip. */
+  const [lintIssues, setLintIssues] = useState<FlowLintIssue[]>([]);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const activeRunIdRef = useRef<string | null>(null);
   activeRunIdRef.current = activeRunId;
@@ -165,6 +173,16 @@ export function FlowEditorPage() {
   }
 
   const running = progress?.status === 'running';
+  /* The header run control, decided by flow type: pipelines get "Test run"
+     (fires the draft), crews get "Test chat" (opens the chat panel — a crew
+     has no test run, the backend 409s). Keeping the mutation behind this helper
+     is what guarantees a crew editor can never reach `startTestRun` (DoD-2). */
+  const affordance = runAffordance(flow!.flow_type, { running, pending: run.isPending });
+  /* Flow-level lint (no node to chip, e.g. "add an Agent") surfaces in the
+     header; any lint issue blocks Publish until it is fixed (DoD-1). */
+  const flowLevelLint = lintIssues.filter((issue) => issue.nodeId === null);
+  const publishBlockedReason =
+    lintIssues.length > 0 ? 'Fix the crew issues on the canvas before publishing' : null;
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center gap-3 border-b border-hairline bg-surface px-4 py-2">
@@ -179,8 +197,18 @@ export function FlowEditorPage() {
               : 'rounded-full bg-running-soft px-2 py-0.5 text-[12px] font-semibold text-running-ink'
           }
         >
-          {flow!.flow_type === 'crew' ? 'Crew' : 'Pipeline'}
+          {flow!.flow_type === 'crew' ? 'AI crew' : 'Step-by-step'}
         </span>
+        {flow!.flow_type === 'crew' && (
+          <span className="hidden text-[12px] text-ink-3 sm:inline">
+            Runs through conversations — test it in the chat panel.
+          </span>
+        )}
+        {flowLevelLint.map((issue) => (
+          <span key={issue.message} className="truncate text-[12.5px] font-medium text-warning-ink">
+            ⚠ {issue.message}
+          </span>
+        ))}
         {progress && (
           <span
             className={`rounded-full px-2 py-0.5 text-[12px] font-semibold ${RUN_CHIP[progress.status]}`}
@@ -217,6 +245,7 @@ export function FlowEditorPage() {
           publishPending={publish.isPending}
           togglePending={toggleActive.isPending}
           publishStatus={flow!.publish_status}
+          publishBlockedReason={publishBlockedReason}
           onPublish={() => publish.mutate()}
           onToggleActive={(next) => toggleActive.mutate(next)}
         />
@@ -225,10 +254,14 @@ export function FlowEditorPage() {
         </Button>
         <Button
           size="sm"
-          onClick={() => run.mutate(undefined)}
-          disabled={run.isPending || running}
+          onClick={() =>
+            affordance.kind === 'test_chat'
+              ? setChatFocusSignal((signal) => signal + 1)
+              : run.mutate(undefined)
+          }
+          disabled={!affordance.enabled}
         >
-          ▶ Test run
+          {affordance.label}
         </Button>
       </div>
       <GateStatusBanner
@@ -241,9 +274,16 @@ export function FlowEditorPage() {
           flowId={id}
           definition={editorDefinition}
           manifests={manifests}
+          chatFocusSignal={chatFocusSignal}
           onDefinitionChange={onDefinitionChange}
+          onLintChange={setLintIssues}
           run={progress}
-          onRunFrom={(nodeId) => run.mutate(nodeId)}
+          // Partial "Run from here" is a pipeline test-run path; keeping it
+          // behind the same helper as the header button means a crew editor has
+          // no route to `startTestRun` at all (Task 1.1 step 4, DoD-2).
+          onRunFrom={
+            affordance.kind === 'test_run' ? (nodeId) => run.mutate(nodeId) : undefined
+          }
           runPending={run.isPending || running}
         />
       </div>

@@ -26,20 +26,6 @@ const kb = (overrides: Partial<KnowledgeBase>): KnowledgeBase => ({
   ...overrides,
 });
 
-const doc = (overrides: Partial<KbDocument>): KbDocument => ({
-  id: '01980000-0000-7000-8000-0000000000aa',
-  kb_id: '01980000-0000-7000-8000-000000000001',
-  source_kind: 'url',
-  uri: 'https://example.com/policy.txt',
-  mime_type: 'text/plain',
-  status: 'ready',
-  error: '',
-  chunk_count: 4,
-  created_at: '2026-07-08T10:00:00',
-  updated_at: '2026-07-08T10:00:00',
-  ...overrides,
-});
-
 const VECTOR_STORES: VectorStoreOption[] = [
   { name: 'pgvector', native_hybrid: true, native_keyword: true },
   { name: 'qdrant', native_hybrid: false, native_keyword: false },
@@ -94,59 +80,13 @@ describe('KnowledgePage', () => {
     expect(screen.getByText('Create your first knowledge base')).toBeTruthy();
   });
 
-  it('shows documents with a plain-language status when a KB is selected', async () => {
-    stubApi([kb({})], [doc({ status: 'ingesting' })]);
+  it('links each knowledge base to its detail page', async () => {
+    stubApi([kb({})], []);
     mount();
-    fireEvent.click(await screen.findByText('Handbook'));
-    expect(await screen.findByText('Processing')).toBeTruthy();
-    expect(screen.getByText('https://example.com/policy.txt')).toBeTruthy();
-  });
-
-  it('adds a url document through the form', async () => {
-    const fetchMock = stubApi([kb({ document_count: 0, chunk_count: 0 })], []);
-    mount();
-    fireEvent.click(await screen.findByText('Handbook'));
-    fireEvent.change(await screen.findByLabelText('Add from a link'), {
-      target: { value: 'https://example.com/new.md' },
-    });
-    fireEvent.click(screen.getByText('Add document'));
-
-    const post = await vi.waitFor(() => {
-      const call = fetchMock.mock.calls.find(
-        ([u, init]) =>
-          String(u).endsWith('/documents') && (init as RequestInit)?.method === 'POST',
-      );
-      if (!call) throw new Error('no POST yet');
-      return call;
-    });
-    const body = JSON.parse(String((post[1] as RequestInit).body));
-    expect(body).toEqual({ source_kind: 'url', url: 'https://example.com/new.md' });
-  });
-
-  it('saves retrieval settings as a PATCH', async () => {
-    const fetchMock = stubApi([kb({})], []);
-    mount();
-    fireEvent.click(await screen.findByText('Handbook'));
-    fireEvent.change(await screen.findByLabelText('Results per search'), {
-      target: { value: '9' },
-    });
-    fireEvent.change(screen.getByLabelText('Relevance floor'), { target: { value: '0.3' } });
-    fireEvent.click(screen.getByText('Save settings'));
-
-    const patch = await vi.waitFor(() => {
-      const call = fetchMock.mock.calls.find(
-        ([u, init]) =>
-          String(u).includes('/knowledge-bases/') && (init as RequestInit)?.method === 'PATCH',
-      );
-      if (!call) throw new Error('no PATCH yet');
-      return call;
-    });
-    const body = JSON.parse(String((patch[1] as RequestInit).body));
-    expect(body).toEqual({
-      retriever_mode: 'hybrid',
-      retriever_top_k: 9,
-      retriever_min_score: 0.3,
-    });
+    const link = await screen.findByText('Handbook');
+    expect(link.closest('a')?.getAttribute('href')).toBe(
+      '/knowledge/01980000-0000-7000-8000-000000000001',
+    );
   });
 
   it('offers the available storage options with plain-language names', async () => {
@@ -190,12 +130,5 @@ describe('KnowledgePage', () => {
       embed_profile: '',
       vector_store: 'qdrant',
     });
-  });
-
-  it('shows a knowledge base’s storage with a friendly label', async () => {
-    stubApi([kb({ vector_store: 'qdrant' })], []);
-    mount();
-    fireEvent.click(await screen.findByText('Handbook'));
-    expect(await screen.findByText(/Storage: Qdrant/)).toBeTruthy();
   });
 });

@@ -28,6 +28,7 @@ const TONES: Record<string, HealthTone> = {
   ok: 'good',
   skipped: 'warning',
   filtered: 'warning',
+  refused: 'warning',
   error: 'critical',
 };
 
@@ -35,6 +36,7 @@ const LABELS: Record<string, string> = {
   ok: 'Working',
   skipped: 'Skipped',
   filtered: 'Filtered out',
+  refused: 'Not run',
   error: 'Not working',
 };
 
@@ -43,6 +45,9 @@ const EXPLANATIONS: Record<string, string> = {
   skipped:
     'The last one was skipped — your workspace was at its run limit or over its budget.',
   filtered: 'The last one arrived but nothing matched your filter, so no run started.',
+  // A crew flow can't run from a trigger (crews run through conversations); the
+  // server refuses the fire rather than starting a pipeline run it can't shape.
+  refused: 'The last one did not run — this flow is an AI crew, which runs through conversations.',
   error: 'The last one failed.',
 };
 

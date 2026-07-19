@@ -30,7 +30,7 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tamtree_server.audit import record_audit
 from tamtree_server.events import TERMINAL_EVENTS
-from tamtree_server.runstore import write_trigger_state
+from tamtree_server.runstore import CREW_TRIGGER_REFUSED, write_trigger_state
 from tamtree_server.studio import _tx
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps, check_budget, check_concurrency
 
@@ -244,7 +244,7 @@ async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Respons
         flow = (
             await conn.execute(
                 text(
-                    "SELECT f.task_queue, f.sync_timeout_ms, f.is_active, v.version"
+                    "SELECT f.task_queue, f.sync_timeout_ms, f.is_active, f.flow_type, v.version"
                     " FROM flows f JOIN flow_versions v ON v.id = f.active_version_id"
                     " WHERE f.id = :id"
                 ),
@@ -271,6 +271,16 @@ async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Respons
             header = config.get("idempotency_header")
             idempotency_header = header if isinstance(header, str) and header.strip() else None
             filter_expr = str(config.get("filter") or "")
+
+    if str(flow.flow_type) == "crew":
+        # CV5 belt-and-braces: a published crew cannot register a webhook
+        # (validate_flow forbids it), so this only fires for an out-of-band row.
+        # Refuse before any run/object write and record it on the health row —
+        # never start a PipelineWorkflow the crew has no shape to run.
+        await _record_fire(
+            deps, workspace_id, trigger_id, status="refused", error=CREW_TRIGGER_REFUSED
+        )
+        raise not_found
 
     # TR10c: Stripe-style redelivery. When the trigger names an idempotency
     # header and the caller sends it, key the run on the (trigger, value) pair —

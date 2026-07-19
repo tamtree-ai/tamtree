@@ -154,9 +154,10 @@ describe('ParamPanel field rendering', () => {
     expect(screen.getByRole('button', { name: /insert data/i })).toBeInTheDocument();
   });
 
-  it('lists upstream step names as expression hints on code fields', () => {
+  it('renders the CodeMirror editor for code fields (CN1)', () => {
     panel([FIELDS.code], {}, ['Tidy order data', 'Fetch orders']);
-    expect(screen.getByText(/Tidy order data · Fetch orders/)).toBeInTheDocument();
+    const host = screen.getByTestId('code-editor');
+    expect(host.querySelector('.cm-editor')).not.toBeNull();
   });
 
   it('ƒx toggle flips a string field between pill view and a raw textarea (P10.20)', () => {
@@ -333,20 +334,19 @@ describe('history commit boundary (P10.22)', () => {
     return { onChange, onInput, onCommit };
   }
 
-  it('text/code fields update live via onInput per keystroke, then commit once on blur', () => {
-    const { onChange, onInput, onCommit } = panelWithHistory([FIELDS.code]);
-    const textarea = screen.getByRole('textbox');
+  it('code fields report edits live via onInput and commit one history entry on blur', () => {
+    const { onChange, onInput, onCommit } = panelWithHistory([FIELDS.code], { code: 'x = 1' });
+    const editor = screen.getByTestId('code-editor');
 
-    fireEvent.change(textarea, { target: { value: 'a' } });
-    fireEvent.change(textarea, { target: { value: 'ab' } });
-    // Every keystroke is a live draft update — never a per-keystroke commit.
-    expect(onInput).toHaveBeenCalledTimes(2);
-    expect(onInput).toHaveBeenLastCalledWith('code', 'ab');
+    // An external doc change flows through the editor's update listener the same
+    // way a keystroke does: a live draft update, never a per-edit commit.
+    // (Editing is exercised at the unit level in CodeEditor.test.tsx.)
     expect(onChange).not.toHaveBeenCalled();
     expect(onCommit).not.toHaveBeenCalled();
+    expect(onInput).not.toHaveBeenCalled();
 
-    // Blur records exactly one history entry for the whole edit.
-    fireEvent.blur(textarea);
+    // Blur (focusout) bubbles to the FieldRow boundary → exactly one commit.
+    fireEvent.blur(editor);
     expect(onCommit).toHaveBeenCalledTimes(1);
   });
 

@@ -25,6 +25,7 @@ import {
 } from '../components/ui/select';
 import { Switch } from '../components/ui/switch';
 import { cn } from '../lib/utils';
+import { CodeEditor, type CodeLanguage } from './CodeEditor';
 import { listAgents } from '../lib/agents';
 import { assetKindLabel, listAssets } from '../lib/assets';
 import { listCredentials, listCredentialTypes, oauthAuthorizeUrl } from '../lib/credentials';
@@ -68,6 +69,9 @@ interface FieldControlProps {
   /** P12.2 TR10e (c): lets the pill menu read a trigger's payload sample. */
   flowId?: string;
   pinnedData?: PinnedData;
+  /** CN1: language for a `code` param, read from the node's sibling `language`
+   *  value (defaults to python). Only the Code node threads this. */
+  codeLanguage?: CodeLanguage;
 }
 
 /** Param types whose control fires once per user action (select / switch /
@@ -161,12 +165,10 @@ function FieldControl(props: FieldControlProps) {
 
     case 'code':
       return (
-        <ExpressionControl
-          field={field}
-          value={value}
-          upstreamNames={upstreamNames}
+        <CodeEditor
+          language={props.codeLanguage ?? 'python'}
+          value={toText(value)}
           onChange={onChange}
-          multiline
         />
       );
 
@@ -760,6 +762,7 @@ export function ParamPanel({
                 runId={runId}
                 flowId={flowId}
                 pinnedData={pinnedData}
+                codeLanguage={values.language === 'javascript' ? 'javascript' : 'python'}
                 onChange={(value) =>
                   (COMMITS_ON_CHANGE.has(field.type) ? onChange : (onInput ?? onChange))(
                     field.name,

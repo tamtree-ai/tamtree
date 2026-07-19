@@ -5,7 +5,7 @@
  */
 
 import { X } from 'lucide-react';
-import { useEffect, useId, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 
 import { useBodyScrollLock } from '../../lib/scroll-lock';
 
@@ -30,6 +30,7 @@ export function SlidePanel({
   width,
 }: SlidePanelProps) {
   const titleId = useId();
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
   useBodyScrollLock(isOpen);
   useEffect(() => {
     if (!isOpen) return;
@@ -39,6 +40,12 @@ export function SlidePanel({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [isOpen, onClose]);
+  // Return focus to whatever opened the panel when it closes.
+  useEffect(() => {
+    if (!isOpen) return;
+    restoreFocusRef.current = document.activeElement as HTMLElement | null;
+    return () => restoreFocusRef.current?.focus?.();
+  }, [isOpen]);
 
   if (!isOpen) return null;
 

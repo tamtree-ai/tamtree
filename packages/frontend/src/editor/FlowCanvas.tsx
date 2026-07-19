@@ -616,7 +616,12 @@ function FlowCanvasInner({
           : 'grid h-full grid-cols-[240px_1fr_320px]'
       }
     >
-      <NodePalette manifests={manifests} onAdd={onPaletteAdd} />
+      <NodePalette
+        flowType={definition.flow_type}
+        definition={definition}
+        manifests={manifests}
+        onAdd={onPaletteAdd}
+      />
       <div ref={wrapper} className="relative min-w-0">
         <div className="absolute left-3 top-3 z-10 flex items-center gap-1 rounded-md border border-hairline bg-surface/95 p-1 shadow-card backdrop-blur">
           <button

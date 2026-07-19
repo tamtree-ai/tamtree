@@ -3,16 +3,13 @@ import { forwardRef, type HTMLAttributes } from 'react';
 import { cn } from '../../lib/utils';
 
 /* Design-system `.card` metrics (P2.1b): 16px radius (via the Phase 1 rounded
-   token), hairline border, token shadow that lifts on hover; header 20x16
-   padding with a hairline divider, titles 15px/semibold. */
+   token), hairline border, flat token shadow (no hover lift — the verdict went
+   flat); header 20x16 padding with a hairline divider, titles 15px/semibold. */
 export const Card = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>>(
   ({ className, ...props }, ref) => (
     <div
       ref={ref}
-      className={cn(
-        'rounded border border-hairline bg-surface shadow-card transition-shadow',
-        className,
-      )}
+      className={cn('rounded border border-hairline bg-surface shadow-card', className)}
       {...props}
     />
   ),

@@ -5,7 +5,9 @@
  */
 
 import { X } from 'lucide-react';
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useId, type ReactNode } from 'react';
+
+import { useBodyScrollLock } from '../../lib/scroll-lock';
 
 export interface SlidePanelProps {
   isOpen: boolean;
@@ -27,18 +29,15 @@ export function SlidePanel({
   footer,
   width,
 }: SlidePanelProps) {
+  const titleId = useId();
+  useBodyScrollLock(isOpen);
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      document.body.style.overflow = prevOverflow;
-    };
+    return () => window.removeEventListener('keydown', onKey);
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
@@ -52,13 +51,16 @@ export function SlidePanel({
       <div
         role="dialog"
         aria-modal
+        aria-labelledby={titleId}
         style={{ width: `min(${width ?? 'var(--panel-w)'}${width ? 'px' : ''}, 100vw)` }}
         className="absolute inset-y-0 right-0 flex flex-col bg-surface shadow-card-lg animate-[slideInRight_250ms_ease_forwards]"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-start justify-between border-b border-hairline px-8 py-6">
           <div className="min-w-0">
-            <h2 className="text-[22px] font-bold text-ink">{title}</h2>
+            <h2 id={titleId} className="text-[22px] font-bold text-ink">
+              {title}
+            </h2>
             {subtitle && (
               <div className="mt-1 flex gap-2 text-[13px] text-ink-3">{subtitle}</div>
             )}

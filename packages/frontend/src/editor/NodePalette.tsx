@@ -34,9 +34,17 @@ export interface NodePaletteProps {
   definition: FlowDefinition;
   manifests: Map<string, NodeManifest>;
   onAdd: (manifest: NodeManifest) => void;
+  /** Crew "Add member" action — appends a blank member to the lead (Task 2.2). */
+  onAddMember?: () => void;
 }
 
-export function NodePalette({ flowType, definition, manifests, onAdd }: NodePaletteProps) {
+export function NodePalette({
+  flowType,
+  definition,
+  manifests,
+  onAdd,
+  onAddMember,
+}: NodePaletteProps) {
   const [query, setQuery] = useState('');
   const sections = useMemo(
     () => paletteEntries(flowType, manifests, definition, query),
@@ -54,6 +62,29 @@ export function NodePalette({ flowType, definition, manifests, onAdd }: NodePale
   }
 
   function renderItem(item: PaletteItem) {
+    if (item.itemKind === 'action') {
+      return (
+        <button
+          key={item.key}
+          type="button"
+          disabled={item.disabled}
+          title={item.disabled ? item.disabledReason : item.label}
+          className={cn(
+            'mb-1.5 flex w-full items-center gap-2.5 rounded-[8px] border border-dashed border-hairline-2 bg-surface px-2.5 py-2 text-left text-[13px] font-[550] text-ink',
+            item.disabled
+              ? 'cursor-not-allowed opacity-45'
+              : 'cursor-pointer hover:border-brand hover:shadow-card',
+          )}
+          onClick={() => !item.disabled && item.action === 'add-member' && onAddMember?.()}
+        >
+          <span aria-hidden className={cn(TILE_CLASS, KIND_TILE.ai_sub.className)}>
+            {item.glyph}
+          </span>
+          {item.label}
+        </button>
+      );
+    }
+
     if (item.itemKind === 'link') {
       const className = cn(
         'mb-1.5 flex w-full items-center gap-2.5 rounded-[8px] border border-hairline bg-surface px-2.5 py-2 text-left text-[13px] font-[550] text-ink',

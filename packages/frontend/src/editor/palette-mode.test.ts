@@ -6,6 +6,8 @@ import {
   crewLeadNode,
   groupByCategory,
   paletteEntries,
+  type PaletteActionItem,
+  type PaletteItem,
   type PaletteLinkItem,
   type PaletteNodeItem,
 } from './palette-mode';
@@ -66,10 +68,12 @@ function def(overrides: Partial<FlowDefinition> = {}): FlowDefinition {
   };
 }
 
-const nodeItems = (items: (PaletteNodeItem | PaletteLinkItem)[]) =>
+const nodeItems = (items: PaletteItem[]) =>
   items.filter((i): i is PaletteNodeItem => i.itemKind === 'node');
-const linkItems = (items: (PaletteNodeItem | PaletteLinkItem)[]) =>
+const linkItems = (items: PaletteItem[]) =>
   items.filter((i): i is PaletteLinkItem => i.itemKind === 'link');
+const actionItems = (items: PaletteItem[]) =>
+  items.filter((i): i is PaletteActionItem => i.itemKind === 'action');
 
 describe('paletteEntries — pipeline parity (IC3)', () => {
   it('reproduces groupByCategory exactly, item for item', () => {
@@ -98,7 +102,7 @@ describe('paletteEntries — pipeline parity (IC3)', () => {
 describe('paletteEntries — crew mode', () => {
   it('offers only the lead Agent and attach links — no trigger/action manifests', () => {
     const sections = paletteEntries('crew', MANIFESTS, def());
-    expect(sections.map((s) => s.key)).toEqual(['lead', 'attach']);
+    expect(sections.map((s) => s.key)).toEqual(['lead', 'attach', 'members']);
 
     const lead = sections[0];
     const leadNodes = nodeItems(lead.items);
@@ -157,6 +161,19 @@ describe('paletteEntries — crew mode', () => {
     const attach = sections.find((s) => s.key === 'attach');
     expect(attach).toBeDefined();
     expect(linkItems(attach!.items).map((l) => l.key)).toEqual(['tools']);
+  });
+
+  it('offers an Add member action, disabled until a lead exists (Task 2.2)', () => {
+    const members = paletteEntries('crew', MANIFESTS, def()).find((s) => s.key === 'members');
+    const addNoLead = actionItems(members!.items)[0];
+    expect(addNoLead).toMatchObject({ action: 'add-member', disabled: true });
+    expect(addNoLead.disabledReason).toBe('add the lead agent first');
+
+    const withLead = def({ nodes: [node({ id: 'lead', type: 'tamtree.agent' })] });
+    const addWithLead = actionItems(
+      paletteEntries('crew', MANIFESTS, withLead).find((s) => s.key === 'members')!.items,
+    )[0];
+    expect(addWithLead.disabled).toBe(false);
   });
 });
 

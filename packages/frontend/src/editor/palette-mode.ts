@@ -70,7 +70,19 @@ export interface PaletteLinkItem {
   disabledReason?: string;
 }
 
-export type PaletteItem = PaletteNodeItem | PaletteLinkItem;
+/** A crew action item — clicking it runs a canvas action (e.g. "Add member"
+ *  appends a member to the lead), rather than dropping a node or navigating. */
+export interface PaletteActionItem {
+  itemKind: 'action';
+  key: string;
+  label: string;
+  glyph: string;
+  action: 'add-member';
+  disabled: boolean;
+  disabledReason?: string;
+}
+
+export type PaletteItem = PaletteNodeItem | PaletteLinkItem | PaletteActionItem;
 
 export interface PaletteSection {
   key: string;
@@ -109,12 +121,9 @@ const ATTACH_ITEMS: readonly { key: AttachKey; label: string; glyph: string }[] 
   { key: 'guardrails', label: 'Guardrails', glyph: '🛡️' },
 ];
 
-/** 2.1 ships the lead + attach links; the Members section is wired in 2.2, so
- *  it stays behind this flag until then — no half-built state ships. */
-export const CREW_CANVAS_MEMBERS = false;
-
 const CREW_ALREADY_HAS_LEAD = 'this crew already has a lead';
 const CREW_PICK_AGENT_FIRST = 'pick an agent first';
+const CREW_ADD_LEAD_FIRST = 'add the lead agent first';
 
 /** The lead Agent node of a crew definition (the first node whose type is a
  *  crew lead), or null when the crew has none yet. */
@@ -191,6 +200,28 @@ function crewSections(
   }));
   if (attach.length > 0) {
     sections.push({ key: 'attach', title: 'Attach to the lead', items: attach });
+  }
+
+  // Members — the defining feature of a crew (Task 2.2). "Add member" appends a
+  // blank member to the lead's `params.members`; disabled until a lead exists.
+  const hasLead = crewLeadNode(definition, leadTypes) !== null;
+  const addMemberLabel = 'Add member';
+  if (!query.trim() || addMemberLabel.toLowerCase().includes(query.trim().toLowerCase())) {
+    sections.push({
+      key: 'members',
+      title: 'Members',
+      items: [
+        {
+          itemKind: 'action',
+          key: 'add-member',
+          label: addMemberLabel,
+          glyph: '➕',
+          action: 'add-member',
+          disabled: !hasLead,
+          ...(!hasLead ? { disabledReason: CREW_ADD_LEAD_FIRST } : {}),
+        },
+      ],
+    });
   }
 
   return sections;

@@ -156,6 +156,24 @@ describe('memberReadthrough — a member based on a published agent', () => {
     expect(found.badge).toBeUndefined();
   });
 
+  it('falls back to the agent’s tools when the member unchecks its last one', () => {
+    // `tool_ids: []` does NOT block inheritance: `_resolve_member_tool_ids`
+    // skips members with an empty list, so the agent's specs stand. Verified
+    // against the runtime — the tile must not claim "No tools yet" while the
+    // run binds two. (Contrast `skills: []`, which IS the inherited field name
+    // and so does block it — the test below.)
+    const found = tile({ agent_id: 'agent_1', tool_ids: [] }, 'tools', AGENT);
+    expect(found).toMatchObject({
+      detail: '2 tools · 1 needs approval',
+      source: 'inherited',
+    });
+  });
+
+  it('lets an explicit tools key block inheritance, since that IS the agent’s field', () => {
+    const found = tile({ agent_id: 'agent_1', tools: [] }, 'tools', AGENT);
+    expect(found).toMatchObject({ detail: 'No tools yet', source: 'inline', empty: true });
+  });
+
   it('treats a deliberately blanked field as the member’s own, not as absent', () => {
     // The runtime decides inheritance on `model_fields_set`, not truthiness: a
     // member that blanked its model must not silently re-inherit the agent's.

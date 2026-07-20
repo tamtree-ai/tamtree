@@ -217,6 +217,36 @@ test('a member based on an agent reads through to that agent (2.2 + 3.3)', async
   expect(page.url()).toBe(url);
 });
 
+test('a member based on an unpublished agent blocks Publish (3.4 review)', async ({ page }) => {
+  // The one dangling member reference the runtime cannot degrade past:
+  // `_resolve_member_agents` raises, so the flow cannot run at all. Unlike the
+  // dangling tool/skill/persona/policy warnings, this one gates — the lint's
+  // severity mirrors the runtime's. Before this rule the author's first sign of
+  // trouble was a failed run.
+  await login(page);
+  await crewWithLead(page);
+
+  const publish = page.getByRole('button', { name: /Publish/ });
+  const blockedReason = () => publish.locator('xpath=..').getAttribute('title');
+  expect(await blockedReason()).toBeNull(); // clean baseline
+
+  const lead = page.locator('.react-flow__node-tamtree').first();
+  await lead.click();
+  const members = page.locator(
+    "xpath=//label[normalize-space()='Members']/following::textarea[1]",
+  );
+  await members.fill(
+    JSON.stringify([{ name: 'Ghost', agent_id: '00000000-0000-0000-0000-000000000000' }]),
+  );
+  await members.blur();
+
+  await expect(
+    lead.getByText(/Ghost is based on an agent that is no longer published/),
+  ).toBeVisible();
+  // Error severity: the specific message chips the canvas, and the gate closes.
+  expect(await blockedReason()).not.toBeNull();
+});
+
 test('every member tile is reachable on a standard viewport', async ({ page }) => {
   // The member strip shares the lead's bottom-anchored, wrapping surface — the
   // one that hid three facets below the fold in batch 4.

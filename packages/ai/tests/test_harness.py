@@ -2082,6 +2082,25 @@ async def test_ui_shaped_member_inherits_the_agents_instructions() -> None:
     assert member.model_profile == "prod sonnet"
 
 
+async def test_empty_member_tool_ids_do_not_block_the_agents_tools() -> None:
+    """An EMPTY `tool_ids` is not an override — `_resolve_member_tool_ids` skips
+    members with an empty list, so the agent's inherited specs stand.
+
+    Pinned because the editor's read-through strip mirrors this precedence, and
+    getting it backwards there made the tiles claim "No tools yet" for a member
+    the run was arming with two (CW-MC 3.4 review). What blocks inheritance is
+    the `tools` key — the field the agent actually supplies — never `tool_ids`."""
+    agents = StaticAgents({"billing": {"instructions": "x", "tools": [_LOOKUP]}})
+    config = await crew_config_from_flow(
+        crew_flow(members=[{"name": "M", "agent_id": "billing", "tool_ids": []}]),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+    (member,) = config.members
+    assert [tool.id for tool in member.tools] == [_LOOKUP_ID]
+
+
 async def test_member_that_blanked_instructions_by_hand_does_not_re_inherit() -> None:
     """The other half of the rule: an EXPLICIT blank is still a decision, and
     must not be silently re-filled from the agent (the CW-MC 2.2 contract)."""

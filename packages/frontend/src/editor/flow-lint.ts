@@ -9,6 +9,7 @@
  */
 
 import {
+  memberAgentId,
   memberPersonaId,
   memberPolicyIds,
   memberSkillIds,
@@ -97,6 +98,8 @@ export const MEMBER_LINT_COPY = {
   skill: (member: string) => `${member} points at a skill that no longer exists`,
   persona: (member: string) => `${member} points at a persona that no longer exists`,
   policy: (member: string) => `${member} points at a policy that no longer exists`,
+  /* Not a warning like its siblings — see `memberCapabilityLint`. */
+  agent: (member: string) => `${member} is based on an agent that is no longer published`,
 } as const;
 
 /** The workspace catalogs the member lint checks against. `null` means "not
@@ -108,6 +111,10 @@ export interface MemberLintCatalogs {
   skillIds: readonly string[] | null;
   personaIds?: readonly string[] | null;
   policyIds?: readonly string[] | null;
+  /** Ids of the workspace's PUBLISHED agents — a member may only be based on
+   *  one, and `resolve_agent` returns nothing for an agent with no active
+   *  version (P9.1), which is a hard error at build. */
+  agentIds?: readonly string[] | null;
 }
 
 function lowered(ids: readonly string[]): Set<string> {
@@ -119,6 +126,14 @@ function lowered(ids: readonly string[]): Set<string> {
  * workspace catalog no longer has. **Warning severity, never fatal**: the run
  * skips an unknown id rather than crashing (`harness.py::_resolve_member_tool_ids`),
  * so this is an authoring-time heads-up, not a gate.
+ *
+ * ⛔ A dangling member `agent_id` is the ONE exception, and it is an **error**
+ * that blocks Publish (CW-MC 3.4 review). Every other dangling id degrades:
+ * the resolver skips it and the run proceeds with less. `_resolve_member_agents`
+ * instead RAISES — "there is no partial behavior to fall back to" — so the flow
+ * cannot run at all. The lint's severity mirrors the runtime's: a reference the
+ * engine treats as fatal must not be a heads-up here. Without this rule the
+ * author's first sign of trouble was a failed run.
  *
  * Anchored to the lead Agent node — members are an editor-side projection of the
  * lead's `params.members` (IC1), so the lead is the only real node to chip.
@@ -147,6 +162,7 @@ export function memberCapabilityLint(
   const skills = known(catalogs.skillIds);
   const personas = known(catalogs.personaIds);
   const policies = known(catalogs.policyIds);
+  const agents = known(catalogs.agentIds);
 
   members.forEach((member, index) => {
     if (member === null || typeof member !== 'object') return;
@@ -157,6 +173,11 @@ export function memberCapabilityLint(
     const dangling = (catalog: Set<string> | null, ids: string[]) =>
       catalog !== null && ids.some((id) => !catalog.has(id.toLowerCase()));
 
+    const basedOn = memberAgentId(member);
+    if (basedOn && dangling(agents, [basedOn])) {
+      // Error severity, no `severity` key — absent means error (CW-MC 1.4).
+      issues.push({ nodeId: leadNodeId, message: MEMBER_LINT_COPY.agent(label) });
+    }
     if (dangling(tools, memberToolIds(member))) warn(MEMBER_LINT_COPY.tool(label));
     if (dangling(skills, memberSkillIds(member))) warn(MEMBER_LINT_COPY.skill(label));
     const persona = memberPersonaId(member);

@@ -30,14 +30,14 @@ export const FACET_FLASH_MS = 1200;
 export const FACET_FLASH_CLASS = 'ring-[3px]';
 const FACET_FLASH_CLASSES = [FACET_FLASH_CLASS, 'ring-brand-soft-2', 'rounded-[10px]'];
 
+/** Per-element flash timers, so re-activating a facet restarts its flash rather
+ *  than letting the first activation's timeout strip the class mid-flash. */
+const flashTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
+
 /**
  * Scroll the member inspector to `facet` and flash it. Returns the element it
  * acted on, or `null` when the control is not mounted — a caller that hasn't
  * rendered the inspector yet is a no-op, never a throw.
- *
- * The returned cleanup-safe timer id is cleared by re-entering: a second
- * activation while the first flash is still running restarts it rather than
- * leaving a stale `setTimeout` to strip the class mid-flash.
  */
 export function focusMemberFacet(
   facet: MemberFacet,
@@ -58,6 +58,3 @@ export function focusMemberFacet(
   );
   return element;
 }
-
-/** Per-element flash timers, so re-activating a facet restarts its flash. */
-const flashTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();

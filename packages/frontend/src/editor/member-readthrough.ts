@@ -167,14 +167,22 @@ function facet(
       if (agent && !authored(member, 'model_profile', 'model_tier')) return inherit(agentModel(agent));
       return own(ownModel(member));
     case 'tools': {
-      /* `tool_ids` wins outright at runtime — `_resolve_member_tool_ids` runs
-         after the agent baseline and replaces whatever it inherited. Legacy
-         `tools` dicts count but get no approval enrichment: their stored
+      /* A NON-EMPTY `tool_ids` wins outright — `_resolve_member_tool_ids` runs
+         after the agent baseline and replaces whatever it inherited. An EMPTY
+         one does not: it leaves `needs` and the inherited specs stand, so what
+         blocks inheritance here is the `tools` key (the field the agent
+         actually supplies), never `tool_ids`. Unchecking a based-on member's
+         last tool therefore falls back to the agent's tools — verified against
+         the runtime, and the reason this facet cannot simply test
+         `authored(member, 'tools', 'tool_ids')` the way `skills` tests its own
+         key.
+
+         Legacy `tools` dicts count but get no approval enrichment: their stored
          `side_effecting` flag is the stale copy CW-MC 1.2 exists to retire, so
          reporting from it is exactly the drift we removed. */
       const ids = memberToolIds(member);
       if (ids.length > 0) return own(toolsDetail(ids, catalogs));
-      if (authored(member, 'tools', 'tool_ids'))
+      if (authored(member, 'tools'))
         return own(countDetail(memberToolCount(member), 'tool', 'No tools yet'));
       if (agent) return inherit(toolsDetail(agent.tool_ids, catalogs));
       return own(countDetail(0, 'tool', 'No tools yet'));

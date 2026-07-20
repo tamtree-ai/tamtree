@@ -80,6 +80,7 @@ describe('memberCapabilityLint (dangling member references)', () => {
     skillIds: ['sv-1'],
     personaIds: ['pe-1'],
     policyIds: ['po-1'],
+    agentIds: ['ag-1'],
   };
 
   it('is clean when every reference resolves', () => {
@@ -94,6 +95,27 @@ describe('memberCapabilityLint (dangling member references)', () => {
       { nodeId: 'lead', message: MEMBER_LINT_COPY.tool('Researcher'), severity: 'warning' },
     ]);
     expect(blockingLint(issues)).toEqual([]);
+  });
+
+  it('ERRORS on a member based on an agent that is no longer published', () => {
+    // The one dangling reference the runtime cannot degrade past:
+    // `_resolve_member_agents` raises rather than running with less, so the
+    // flow cannot run at all and this must gate Publish, unlike its siblings.
+    const members = [{ name: 'Billing', agent_id: 'ag-gone' }];
+    const issues = memberCapabilityLint('lead', members, CATALOGS);
+    expect(issues).toEqual([{ nodeId: 'lead', message: MEMBER_LINT_COPY.agent('Billing') }]);
+    expect(blockingLint(issues)).toEqual(issues);
+  });
+
+  it('is clean when the based-on agent is published', () => {
+    expect(memberCapabilityLint('lead', [{ name: 'B', agent_id: 'ag-1' }], CATALOGS)).toEqual([]);
+  });
+
+  it('does not check the based-on agent until the catalog has loaded', () => {
+    const members = [{ name: 'B', agent_id: 'ag-gone' }];
+    expect(memberCapabilityLint('lead', members, { ...CATALOGS, agentIds: null })).toEqual([]);
+    // ...and an omitted catalog means the same as an unloaded one.
+    expect(memberCapabilityLint('lead', members, { ...CATALOGS, agentIds: undefined })).toEqual([]);
   });
 
   it('warns on a dangling skill id', () => {

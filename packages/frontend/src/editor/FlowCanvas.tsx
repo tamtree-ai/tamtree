@@ -76,6 +76,7 @@ import type { RunProgress } from './run';
 import { TamtreeNode } from './TamtreeNode';
 import type { FlowDefinition, NodeManifest, PinnedData, PinnedItem, PortType } from './types';
 import type { AgentFacet } from '../components/attachments/agent-anchors';
+import { listAgents } from '../lib/agents';
 import { cn } from '../lib/utils';
 
 /** The crew canvas renders two node variants: real flow nodes and the synthetic
@@ -459,6 +460,9 @@ function FlowCanvasInner({
     skills: skillCatalog,
     tools: toolCatalog,
   } = useAttachmentCatalogs();
+  /* The published-agent list, on the same `['agents']` key `AgentReferenceControl`
+     already uses — so the lint below adds no fetch either. */
+  const agentCatalog = useQuery({ queryKey: ['agents'], queryFn: listAgents });
 
   const topologyIssues = useMemo(
     () =>
@@ -489,6 +493,7 @@ function FlowCanvasInner({
       skillIds: skillCatalog.data?.items.map((skill) => skill.skill_version_id) ?? null,
       personaIds: personaCatalog.data?.items.map((persona) => persona.id) ?? null,
       policyIds: policyCatalog.data?.items.map((policy) => policy.id) ?? null,
+      agentIds: agentCatalog.data?.items.map((agent) => agent.id) ?? null,
     });
   }, [
     definition.flow_type,
@@ -497,6 +502,7 @@ function FlowCanvasInner({
     skillCatalog.data,
     personaCatalog.data,
     policyCatalog.data,
+    agentCatalog.data,
   ]);
 
   const lintIssues = useMemo(

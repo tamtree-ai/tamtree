@@ -28,15 +28,64 @@ if TYPE_CHECKING:
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
 
 
+def _repair_assets_renumber_stamp(database_url: str) -> None:
+    """Rewind alembic_version when a pre-renumber `0042_assets` stamp collides.
+
+    `feat/assets-w1` shipped assets as revisions 0042/0043; main then landed
+    unrelated 0042/0043 (trigger_state UPDATE + last_workspace_id) and assets
+    was renumbered to 0044/0045. A DB that applied the old assets migration is
+    left at version_num='0042' with an `assets` table but without main's 0042/
+    0043 SQL — so `upgrade` skips those and dies on CREATE TABLE assets.
+
+    Detect that fingerprint and stamp back to 0041 so the real chain can run
+    (0044 is idempotent for the already-created table).
+    """
+    import asyncio
+
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    async def _run() -> None:
+        engine = create_async_engine(database_url)
+        try:
+            async with engine.begin() as conn:
+                version = (
+                    await conn.execute(text("SELECT version_num FROM alembic_version"))
+                ).scalar_one_or_none()
+                if version != "0042":
+                    return
+                has_assets = (
+                    await conn.execute(text("SELECT to_regclass('public.assets')"))
+                ).scalar()
+                has_last_ws = (
+                    await conn.execute(
+                        text(
+                            "SELECT 1 FROM information_schema.columns "
+                            "WHERE table_schema = 'public' AND table_name = 'users' "
+                            "AND column_name = 'last_workspace_id'"
+                        )
+                    )
+                ).scalar()
+                if has_assets and has_last_ws is None:
+                    await conn.execute(text("UPDATE alembic_version SET version_num = '0041'"))
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_run())
+
+
 def _db_upgrade() -> None:
     from alembic import command
     from alembic.config import Config
 
     from tamtree_server.settings import Settings
 
+    database_url = Settings().database_url
+    _repair_assets_renumber_stamp(database_url)
+
     config = Config()
     config.set_main_option("script_location", str(MIGRATIONS_DIR))
-    config.set_main_option("sqlalchemy.url", Settings().database_url)
+    config.set_main_option("sqlalchemy.url", database_url)
     command.upgrade(config, "head")
 
 

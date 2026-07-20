@@ -26,6 +26,7 @@ import {
 import { Switch } from '../components/ui/switch';
 import { cn } from '../lib/utils';
 import { CodeEditor, type CodeLanguage } from './CodeEditor';
+import { CodeRunSection, useCodeRun } from './CodeRunSection';
 import { listAgents } from '../lib/agents';
 import { assetKindLabel, listAssets } from '../lib/assets';
 import { listCredentials, listCredentialTypes, oauthAuthorizeUrl } from '../lib/credentials';
@@ -72,6 +73,8 @@ interface FieldControlProps {
   /** CN1: language for a `code` param, read from the node's sibling `language`
    *  value (defaults to python). Only the Code node threads this. */
   codeLanguage?: CodeLanguage;
+  /** CN3: `Cmd/Ctrl-Enter` inside the editor runs the code (T1.5). */
+  codeOnRun?: () => void;
 }
 
 /** Param types whose control fires once per user action (select / switch /
@@ -169,6 +172,7 @@ function FieldControl(props: FieldControlProps) {
           language={props.codeLanguage ?? 'python'}
           value={toText(value)}
           onChange={onChange}
+          onRun={props.codeOnRun}
         />
       );
 
@@ -780,6 +784,10 @@ export function ParamPanel({
     () => Object.fromEntries(upstreamSteps.map((step) => [step.id, step.name])),
     [upstreamSteps],
   );
+  // CN3 Run Code: declared before the early return so hook order stays
+  // unconditional. Inert for every node but the Code node — it only calls the
+  // endpoint when `run` fires.
+  const codeRun = useCodeRun(flowId, instance?.id ?? '', instance?.params ?? {});
   if (!instance || !manifest) {
     return (
       <aside className="flex h-full w-full items-center justify-center border-l border-hairline bg-surface p-6 text-center text-[13px] text-ink-3">
@@ -886,6 +894,7 @@ export function ParamPanel({
                 flowId={flowId}
                 pinnedData={pinnedData}
                 codeLanguage={values.language === 'javascript' ? 'javascript' : 'python'}
+                codeOnRun={isCodeNode ? codeRun.run : undefined}
                 onChange={(value) =>
                   (COMMITS_ON_CHANGE.has(field.type) ? onChange : (onInput ?? onChange))(
                     field.name,
@@ -897,6 +906,7 @@ export function ParamPanel({
             ),
           )
         )}
+        {isCodeNode && <CodeRunSection {...codeRun} />}
         {health && <TriggerActivity health={health} />}
       </div>
     </aside>

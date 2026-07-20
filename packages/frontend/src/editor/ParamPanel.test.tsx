@@ -182,6 +182,12 @@ describe('ParamPanel field rendering', () => {
     ]);
   });
 
+  it('offers Run code on the Code node (CN3)', () => {
+    panel([FIELDS.code], {}, [], { name: 'tamtree.code' });
+    expect(screen.getByRole('button', { name: /run code/i })).toBeInTheDocument();
+    expect(screen.getByText(/run your code to see its output here/i)).toBeInTheDocument();
+  });
+
   it('flags duplicate Input Data names (CN2)', () => {
     panel(
       [inputDataField],

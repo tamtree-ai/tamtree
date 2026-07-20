@@ -461,6 +461,21 @@ async def _check_skill_attachments(
     await check_skill_versions(conn, _pinned_skill_versions(definition, registry))
     await _check_agent_attachment(conn, definition, registry)
     await _check_code_egress(conn, definition)
+    await _check_code_packages(conn, definition)
+
+
+async def _check_code_packages(conn: AsyncConnection, definition: FlowDefinition) -> None:
+    """CN6: validate each Code node's declared packages (T3.1).
+
+    Validation only — ensuring the `code_package_sets` rows and dispatching
+    resolution happens after the definition is written, in `sync_code_packages`,
+    so a save that is going to fail validation never creates a set."""
+    from tamtree_server.code_packages import node_package_sets
+
+    try:
+        node_package_sets(definition)
+    except ValueError as error:
+        raise ApiError(422, "validation_error", str(error)) from error
 
 
 async def _check_code_egress(conn: AsyncConnection, definition: FlowDefinition) -> None:

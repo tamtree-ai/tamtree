@@ -56,6 +56,7 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.code_packages import sync_code_packages
 from tamtree_server.code_run import (
     CodeTestIn,
     CodeTestOut,
@@ -405,6 +406,9 @@ async def create_flow(body: StudioFlowCreate, ctx: WorkspaceDep, deps: DepsDep) 
                 "definition": json.dumps(body.definition.model_dump(mode="json", by_alias=True)),
             },
         )
+        # CN6/T3.1: package sets are ensured after the definition is written, so
+        # a save that fails validation never leaves a set behind.
+        await sync_code_packages(conn, ctx, body.definition, deps=deps)
         row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
     return _flow_out(row)
 
@@ -528,6 +532,7 @@ async def update_flow(
                     "id": flow_id,
                 },
             )
+            await sync_code_packages(conn, ctx, body.definition, deps=deps)
         row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
     return _flow_out(row)
 

@@ -257,3 +257,110 @@ async def test_saving_a_flow_refuses_egress_beyond_the_policy(
     )
     assert resp.status_code == 422, resp.text
     assert "run" in resp.json()["error"]["message"]  # names the offending node
+
+
+# --- CN6/T3.1 package sets --------------------------------------------------
+
+
+def _flow_with_packages(packages: Any, *, language: str = "python") -> dict[str, Any]:
+    node = {**CODE_FLOW["nodes"][1]}
+    node["params"] = {**node["params"], "language": language, "packages": packages}
+    return {**CODE_FLOW, "nodes": [CODE_FLOW["nodes"][0], node]}
+
+
+async def _sets(api: httpx.AsyncClient, engine: AsyncEngine) -> list[Any]:
+    from sqlalchemy import text
+
+    me = await api.get("/api/auth/me", headers=CSRF)
+    workspace_id = str(me.json()["workspace_id"])
+    async with engine.begin() as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT set_hash, language, spec, status FROM code_package_sets"
+                    " WHERE workspace_id = :ws ORDER BY created_at"
+                ),
+                {"ws": workspace_id},
+            )
+        ).all()
+    return list(rows)
+
+
+async def test_saving_a_flow_creates_a_resolving_package_set(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    resp = await api.post(
+        "/api/flows",
+        json={"name": "with packages", "definition": _flow_with_packages([{"name": "requests"}])},
+        headers=CSRF,
+    )
+    assert resp.status_code == 201, resp.text
+    rows = await _sets(api, admin_engine)
+    assert len(rows) == 1
+    assert rows[0].status == "resolving"  # nothing is ready until the job runs
+    assert rows[0].spec == [{"name": "requests", "version": None}]
+
+
+async def test_resaving_the_same_packages_does_not_create_a_second_set(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    # The property that makes the shared cache worth having: one closure, one
+    # resolution, however many flows declare it.
+    definition = _flow_with_packages([{"name": "requests", "version": "2.31.0"}])
+    first = await api.post("/api/flows", json={"name": "a", "definition": definition}, headers=CSRF)
+    assert first.status_code == 201, first.text
+    second = await api.post(
+        "/api/flows", json={"name": "b", "definition": definition}, headers=CSRF
+    )
+    assert second.status_code == 201, second.text
+    assert len(await _sets(api, admin_engine)) == 1
+
+
+async def test_changing_a_version_creates_a_new_set(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    flow = await api.post(
+        "/api/flows",
+        json={
+            "name": "pinned",
+            "definition": _flow_with_packages([{"name": "requests", "version": "2.31.0"}]),
+        },
+        headers=CSRF,
+    )
+    flow_id = flow.json()["id"]
+    bumped = await api.put(
+        f"/api/flows/{flow_id}",
+        json={"definition": _flow_with_packages([{"name": "requests", "version": "2.32.0"}])},
+        headers=CSRF,
+    )
+    assert bumped.status_code == 200, bumped.text
+    # The old set survives: a flow version published against it must keep
+    # resolving to the closure it was tested with.
+    assert len(await _sets(api, admin_engine)) == 2
+
+
+async def test_an_invalid_package_declaration_fails_the_save(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    resp = await api.post(
+        "/api/flows",
+        json={
+            "name": "bad",
+            "definition": _flow_with_packages([{"name": "requests", "version": "^2.0"}]),
+        },
+        headers=CSRF,
+    )
+    assert resp.status_code == 422, resp.text
+    assert "exact version" in resp.json()["error"]["message"]
+    # And nothing was written: validation runs before the set is ensured.
+    assert await _sets(api, admin_engine) == []
+
+
+async def test_a_flow_without_packages_creates_no_sets(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    resp = await api.post(
+        "/api/flows", json={"name": "plain", "definition": CODE_FLOW}, headers=CSRF
+    )
+    assert resp.status_code == 201, resp.text
+    assert await _sets(api, admin_engine) == []

@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from tamtree_sdk.guardrails import GuardrailEventRecord, GuardrailRule
 
     from tamtree_engine.models import (
+        CodePackageResolveResult,
         EvalCaseOutcome,
         EvalPlan,
         IngestPlan,
@@ -44,6 +45,7 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
+    "CodePackageGateway",
     "EvalGateway",
     "EventPublisher",
     "FileObjectStore",
@@ -577,6 +579,28 @@ class SkillScanGateway(Protocol):
     async def mark_failed(self, workspace_id: str, skill_version_id: str, *, error: str) -> None:
         """Fail-closed write: set the version `pending` (still non-attachable)
         so a scan that could not complete never leaves it `clean`."""
+        ...
+
+
+class CodePackageGateway(Protocol):
+    """CN6/T3.2 seam for `CodePackageResolveWorkflow`. Implemented in the server:
+    query the public registry for each declared package, fill in a blank version
+    with the newest available *once*, record the exact version and the registry
+    hash, and write the lockfile back to `code_package_sets`. §20.2 rule 4 keeps
+    the registry client and the pip/npm rules out of the engine, exactly like
+    `SkillScanGateway`.
+
+    Fail-closed: `mark_failed` marks the set `failed`, never `ready`. Execution
+    against a set that is not `ready` is a plain node error, so a set that could
+    not be resolved can never turn into a registry fetch at run time."""
+
+    async def resolve(self, workspace_id: str, package_set_id: str) -> "CodePackageResolveResult":
+        """Resolve and lock the set. Returns a `skipped` result when the set was
+        deleted before the job ran."""
+        ...
+
+    async def mark_failed(self, workspace_id: str, package_set_id: str, *, error: str) -> None:
+        """Fail-closed write: mark the set `failed` with a sanitized reason."""
         ...
 
 

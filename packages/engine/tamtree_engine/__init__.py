@@ -41,6 +41,7 @@ from tamtree_engine.local import LocalRunResult, run_flow_locally
 from tamtree_engine.models import (
     MAX_NESTING_DEPTH,
     AttachmentRef,
+    CodePackageResolveInput,
     CollectPipelineCallInput,
     CrewRunInput,
     CrewSegmentInput,
@@ -157,6 +158,7 @@ __all__ = [
     "AssetRecord",
     "AssetTxFactory",
     "AttachmentRef",
+    "CodePackageResolveInput",
     "CollectPipelineCallInput",
     "CrewActivities",
     "CrewRunInput",

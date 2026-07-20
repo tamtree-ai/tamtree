@@ -569,6 +569,17 @@ class CodeNode:
                     "literal or a {{ }} expression pulling from an earlier step."
                 ),
             },
+            {
+                "name": "packages",
+                "label": "Packages",
+                "type": "collection",
+                "default": [],
+                "description": (
+                    "Public PyPI or npm packages this step can import. Leave the "
+                    "version blank to use the newest at the time you add it — it "
+                    "is then locked, so later runs get the same code."
+                ),
+            },
             {"name": "code", "label": "Code", "type": "code", "required": True},
             {"name": "timeout_s", "label": "Timeout (seconds)", "type": "number", "default": 30},
             {

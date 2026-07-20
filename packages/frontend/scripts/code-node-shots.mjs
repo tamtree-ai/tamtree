@@ -32,7 +32,11 @@ console.log('incoming items:', items.length);
 const times = Number(inputs.repeat);
 items = [{ json: { greeting: 'hello '.repeat(times) } }];`;
 
-const definition = (code, language = 'python') => ({
+const PKG_CODE = `# Uses a package declared on this step
+from slugify import slugify
+items = [{'json': {'slug': slugify('Hello There World')}}]`;
+
+const definition = (code, language = 'python', packages = []) => ({
   flow_type: 'pipeline',
   nodes: [
     { id: 'start', type: 'tamtree.manual_trigger', position: [-120, 0] },
@@ -43,6 +47,7 @@ const definition = (code, language = 'python') => ({
       params: {
         language,
         input_data: [{ key: 'repeat', value: '2' }],
+        packages,
         code,
       },
     },
@@ -53,7 +58,7 @@ const definition = (code, language = 'python') => ({
 
 const browser = await chromium.launch({ channel: 'chrome' });
 
-async function makeFlow(page, name, code, language) {
+async function makeFlow(page, name, code, language, packages) {
   return page.evaluate(
     async ([name, def]) => {
       const res = await fetch('/api/flows', {
@@ -65,7 +70,7 @@ async function makeFlow(page, name, code, language) {
       if (!res.ok) throw new Error(`create flow failed: ${res.status} ${await res.text()}`);
       return (await res.json()).id;
     },
-    [name, definition(code, language)],
+    [name, definition(code, language, packages)],
   );
 }
 
@@ -142,6 +147,18 @@ for (const colorScheme of ['light', 'dark']) {
   await page.click('button:has-text("+ Add website")');
   await page.fill('input[aria-label="Allowed website 1"]', 'api.example.com');
   await shoot(page, `code-node-network-allowlist-${colorScheme}`);
+
+  // 7. T3.3: the Packages panel, once the workspace has resolved the set.
+  const pkgId = await makeFlow(page, `Code node packages (${colorScheme})`, PKG_CODE, 'python', [
+    { name: 'python-slugify', version: null },
+  ]);
+  await openCodeNode(page, pkgId);
+  // Resolution is a save-time job on the worker; wait for the chip to settle
+  // rather than screenshotting whatever state we happened to catch.
+  await page
+    .waitForSelector('text=/Ready|Couldn/', { timeout: 60000 })
+    .catch(() => console.log('  [warn] package set did not settle in 60s'));
+  await shoot(page, `code-node-packages-${colorScheme}`);
 
   await context.close();
 }

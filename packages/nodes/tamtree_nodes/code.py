@@ -1,8 +1,13 @@
 """Code node + `SubprocessToolRuntime` (§6.6, §17.6).
 
-The sandbox is a clean `python -I` subprocess: JSON on stdin/stdout, and a
-`sys.addaudithook` that refuses `socket.*` — network is blocked by default and
+Two languages, one contract. Python runs as a clean `python -I` subprocess with
+a `sys.addaudithook` that refuses `socket.*` — network is blocked by default and
 cannot be re-enabled from inside the process (audit hooks are irremovable).
+JavaScript runs as a `deno run` subprocess whose permission flags are built up
+from nothing, so network, filesystem, subprocess, and FFI are all denied unless
+explicitly granted (D-CN2, signed off at CP-C2). Both speak the same JSON
+stdin/stdout protocol and see the same `items`/`inputs` bindings.
+
 Everything else — UID drop, cleared environment, per-invocation temp CWD, the
 five rlimits, process-group kill, 10 MB payload caps, network-namespace
 isolation — is the normative SEC-D1 spec, implemented once in `sandbox.py` so
@@ -11,9 +16,12 @@ hosted multi-tenant trust boundary is SEC-D3 (§7.1).
 """
 
 import json
+import os
+import shutil
 import sys
 import time
-from typing import Any, ClassVar
+from collections.abc import Callable
+from typing import Any, ClassVar, NamedTuple
 
 from tamtree_sdk import (
     BinaryPutter,
@@ -84,6 +92,50 @@ sys.stdout = result_channel
 json.dump({"items": scope.get("items", []), "logs": captured.getvalue()}, result_channel)
 """
 
+_JS_LAUNCHER = r"""
+const raw = await new Response(Deno.stdin.readable).text();
+const payload = JSON.parse(raw);
+
+// User console output goes to a buffer we return as logs — never the result
+// channel (which stays a clean JSON stream) and never discarded on success.
+const logs = [];
+const capture = (...parts) =>
+  logs.push(
+    parts.map((p) => (typeof p === "string" ? p : Deno.inspect(p))).join(" "),
+  );
+for (const level of ["log", "error", "warn", "info", "debug"]) {
+  globalThis.console[level] = capture;
+}
+
+const write = (stream, text) =>
+  stream.write(new TextEncoder().encode(text));
+
+// AsyncFunction rather than eval: it gives `items`/`inputs` as real bindings,
+// supports top-level await, and lets the code reassign `items` the same way the
+// Python launcher's exec scope does.
+const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+try {
+  const run = new AsyncFunction("items", "inputs", payload.code + "\n;return items;");
+  const items = await run(payload.items, payload.inputs ?? {});
+  await write(Deno.stdout, JSON.stringify({ items: items ?? [], logs: logs.join("\n") }));
+} catch (error) {
+  // Keep any logs emitted before the failure, then one clean final line the
+  // runtime turns into the node error (I5) — not Deno's stack trace, which
+  // names our launcher file and means nothing to the person who wrote the code.
+  if (logs.length) await write(Deno.stderr, logs.join("\n") + "\n");
+  const name = error?.name ?? "Error";
+  const raw = error?.message ?? String(error);
+  let message = `${name}: ${raw}`;
+  if (name === "NotCapable") {
+    message = /net access/.test(raw)
+      ? "network access is disabled in the Code node"
+      : "the Code node sandbox blocked that operation";
+  }
+  await write(Deno.stderr, message + "\n");
+  Deno.exit(1);
+}
+"""
+
 _LOG_MAX_LINES = 200
 _LOG_MAX_BYTES = 64 * 1024
 
@@ -124,6 +176,78 @@ def _cap_logs(text: str) -> list[str]:
     if truncated:
         return ["… earlier log output was truncated …", *lines]
     return lines
+
+
+_LANGUAGES = ("python", "javascript")
+
+#: Override to point at a specific Deno binary; otherwise it is found on `PATH`.
+_DENO_BIN_ENV = "TAMTREE_DENO_BIN"
+
+_LAUNCHER_FILENAME = "_tamtree_launcher.js"
+
+
+class MissingRuntime(Exception):
+    """The interpreter for the requested language isn't on this worker."""
+
+
+class _SpawnPlan(NamedTuple):
+    argv: Callable[[str], list[str]]
+    files: dict[str, str]
+    limit_address_space: bool
+
+
+def _deno_binary() -> str:
+    binary = os.environ.get(_DENO_BIN_ENV) or shutil.which("deno")
+    if not binary:
+        raise MissingRuntime(
+            "JavaScript needs the Deno runtime installed on the worker — "
+            "install it, or switch this step to Python"
+        )
+    return binary
+
+
+def _spawn_plan(language: str, limits: ToolLimits) -> _SpawnPlan:
+    if language == "python":
+        return _SpawnPlan(
+            argv=lambda _workdir: [sys.executable, "-I", "-c", _PY_LAUNCHER],
+            files={},
+            limit_address_space=True,
+        )
+
+    deno = _deno_binary()
+
+    def argv(workdir: str) -> list[str]:
+        # Deny-by-default, built up from nothing: a dropped flag fails closed.
+        # `--allow-read/write` are scoped to the per-invocation temp dir, which
+        # is both the scratch area and where the launcher module lives.
+        # `--allow-ffi`, `--allow-run`, and `--allow-env` are never granted —
+        # each is a way straight back out through the permission layer (CP-C2).
+        command = [
+            deno,
+            "run",
+            "--quiet",
+            "--no-prompt",
+            "--no-remote",
+            f"--allow-read={workdir}",
+            f"--allow-write={workdir}",
+            # V8's own heap cap: the RLIMIT_AS the Python path uses would stop
+            # Deno from starting at all (see `limit_address_space` below).
+            f"--v8-flags=--max-old-space-size={limits.memory_mb}",
+        ]
+        if limits.allow_network:
+            command.append("--allow-net")
+        command.append(os.path.join(workdir, _LAUNCHER_FILENAME))
+        return command
+
+    return _SpawnPlan(
+        argv=argv,
+        files={_LAUNCHER_FILENAME: _JS_LAUNCHER},
+        # SEC-D1 divergence, flagged not silent: V8 reserves a multi-terabyte
+        # virtual-memory cage at startup, so `RLIMIT_AS = memory_mb` makes Deno
+        # fail to boot rather than cap it. Memory is capped at the V8 heap
+        # instead; every other SEC-D1 control applies unchanged.
+        limit_address_space=False,
+    )
 
 
 class SubprocessToolRuntime:
@@ -170,12 +294,11 @@ class SubprocessToolRuntime:
             )
 
         if tool.kind != "code":
-            return fail(f"SubprocessToolRuntime v0 only executes code tools, got {tool.kind!r}")
+            return fail(f"SubprocessToolRuntime only executes code tools, got {tool.kind!r}")
         language = input.get("language", "python")
-        if language != "python":
-            return fail(
-                f"language {language!r} is not available until the container sandbox (SEC-D1)"
-            )
+        if language not in _LANGUAGES:
+            supported = ", ".join(sorted(_LANGUAGES))
+            return fail(f"language {language!r} is not supported — choose one of: {supported}")
         code = input.get("code")
         if not isinstance(code, str) or not code.strip():
             return fail("input['code'] must be a non-empty string")
@@ -190,12 +313,18 @@ class SubprocessToolRuntime:
         ).encode()
 
         try:
+            spawn = _spawn_plan(language, limits)
+        except MissingRuntime as error:
+            return fail(str(error))
+        try:
             run = await run_sandboxed(
-                [sys.executable, "-I", "-c", _PY_LAUNCHER],
+                spawn.argv,
                 payload,
                 memory_mb=limits.memory_mb,
                 timeout_s=limits.timeout_s,
                 network_off=not limits.allow_network,
+                files=spawn.files,
+                limit_address_space=spawn.limit_address_space,
             )
         except PayloadTooLarge as error:
             return fail(_PAYLOAD_TOO_LARGE[error.channel])
@@ -240,7 +369,10 @@ class CodeNode:
                 "label": "Language",
                 "type": "options",
                 "default": "python",
-                "options": [{"value": "python", "label": "Python"}],
+                "options": [
+                    {"value": "python", "label": "Python"},
+                    {"value": "javascript", "label": "JavaScript"},
+                ],
             },
             {
                 "name": "input_data",

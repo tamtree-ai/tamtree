@@ -127,17 +127,8 @@ async def test_code_logs_keep_only_the_capped_tail() -> None:
     assert logs[-1] == "499"
 
 
-async def test_javascript_is_refused_until_sec_d1() -> None:
-    runtime = SubprocessToolRuntime()
-    result = await runtime.execute(
-        ToolSpec(id="code:x", kind="code"),
-        {"language": "javascript", "code": "return items", "items": []},
-        workspace_id="ws",
-        idempotency_key=None,
-        limits=ToolLimits(),
-    )
-    assert result.ok is False
-    assert result.error is not None and "SEC-D1" in result.error
+# JavaScript is no longer refused — it landed in T2.2 on the Deno runtime, and
+# its contract lives in `test_code_javascript.py`.
 
 
 async def test_non_code_kind_is_refused_in_v0() -> None:

@@ -156,7 +156,7 @@ def _warn_missing_controls(*, network_off: bool) -> None:
     _sandbox_uid()
 
 
-def _child_setup(*, memory_mb: int, timeout_s: int, network_off: bool) -> Callable[[], None]:
+def _child_setup(*, memory_mb: int | None, timeout_s: int, network_off: bool) -> Callable[[], None]:
     """Build the `preexec_fn` that applies SEC-D1 inside the forked child, after
     fork and before exec.
 
@@ -178,13 +178,14 @@ def _child_setup(*, memory_mb: int, timeout_s: int, network_off: bool) -> Callab
             with contextlib.suppress(OSError):
                 _unshare_netns()
 
-        limits = (
+        limits = [
             (resource.RLIMIT_CPU, (timeout_s, timeout_s)),
-            (resource.RLIMIT_AS, (memory_mb * 1024 * 1024,) * 2),
             (resource.RLIMIT_NPROC, (_RLIMIT_NPROC,) * 2),
             (resource.RLIMIT_FSIZE, (_RLIMIT_FSIZE,) * 2),
             (resource.RLIMIT_NOFILE, (_RLIMIT_NOFILE,) * 2),
-        )
+        ]
+        if memory_mb is not None:
+            limits.append((resource.RLIMIT_AS, (memory_mb * 1024 * 1024,) * 2))
         for name, value in limits:
             # Platforms differ on which rlimits they honour (macOS refuses
             # RLIMIT_AS); a refused limit must not abort the whole run.
@@ -248,14 +249,26 @@ async def _write_stdin(process: asyncio.subprocess.Process, payload: bytes) -> N
 
 
 async def run_sandboxed(
-    argv: Sequence[str],
+    argv: Sequence[str] | Callable[[str], Sequence[str]],
     payload: bytes,
     *,
     memory_mb: int,
     timeout_s: int,
     network_off: bool,
+    files: dict[str, str] | None = None,
+    limit_address_space: bool = True,
 ) -> SandboxResult:
     """Run `argv` under SEC-D1, feeding `payload` on stdin.
+
+    `argv` may be a callable taking the per-invocation working directory, for
+    runtimes whose permission flags have to name it. `files` are written into
+    that directory (mode `0600`) before the process starts — the way a runtime
+    that needs its launcher on disk gets one without a shared location.
+
+    `limit_address_space=False` skips `RLIMIT_AS` for runtimes that reserve a
+    large virtual-memory region at startup and would simply fail to boot under
+    it; those must cap memory through their own runtime flag instead. Every
+    other SEC-D1 control still applies.
 
     Raises `PayloadTooLarge` if either direction exceeds `MAX_PAYLOAD_BYTES`.
     """
@@ -265,17 +278,27 @@ async def run_sandboxed(
 
     # Fresh per-invocation CWD: a writable scratch area for user code that no
     # other run — or tenant (TI-2) — can see, removed however we exit.
-    workdir = tempfile.mkdtemp(prefix="tamtree-code-")
+    # Resolved, not as returned: on macOS `mkdtemp` hands back a path under the
+    # `/var` symlink, and a runtime that checks permissions against the real
+    # path (Deno) would refuse to touch its own scratch directory.
+    workdir = os.path.realpath(tempfile.mkdtemp(prefix="tamtree-code-"))
     os.chmod(workdir, 0o700)
     process: asyncio.subprocess.Process | None = None
     try:
+        for name, content in (files or {}).items():
+            path = os.path.join(workdir, name)
+            with open(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600), "w") as handle:
+                handle.write(content)
+        command = argv(workdir) if callable(argv) else argv
         process = await asyncio.create_subprocess_exec(
-            *argv,
+            *command,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             preexec_fn=_child_setup(
-                memory_mb=memory_mb, timeout_s=timeout_s, network_off=network_off
+                memory_mb=memory_mb if limit_address_space else None,
+                timeout_s=timeout_s,
+                network_off=network_off,
             ),
             env=sandbox_env(),
             cwd=workdir,

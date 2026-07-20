@@ -2,111 +2,23 @@
  * /agents/:id — configure a reusable agent (P-AGENTS): instructions, model,
  * persona, policies, and skill/tool/knowledge attachments. Every save publishes
  * a new agent version; crews referencing this agent pick up the change.
+ *
+ * Since Task 3.1 this page is a header over the shared `AgentConfigSections` +
+ * `useAgentEditor`; the canvas config drawer renders the same pair, so the two
+ * surfaces cannot drift.
  */
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 
 import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../components/ui/select';
-import { Switch } from '../components/ui/switch';
-import { AttachmentPicker } from '../components/attachments/AttachmentPicker';
-import { Section } from '../components/attachments/Section';
+import { AgentConfigSections } from '../components/attachments/AgentConfigSections';
+import { useAgentEditor } from '../components/attachments/useAgentEditor';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
-import { AGENT_SECTION_ANCHORS } from '../editor/palette-mode';
-import { type Agent, type AgentUpdate, getAgent, updateAgent } from '../lib/agents';
-import {
-  MEMORY_MODES,
-  MEMORY_MODE_HINT,
-  MEMORY_MODE_LABEL,
-  type MemoryMode,
-} from '../lib/memories';
-import {
-  MODEL_TIERS,
-  MODEL_TIER_HINT,
-  MODEL_TIER_LABEL,
-  type ModelTier,
-} from '../lib/routing';
-import { cn } from '../lib/utils';
-
-const NONE = '__none__'; // Radix Select has no empty-string value
-
-interface FormState {
-  name: string;
-  instructions: string;
-  model_profile_id: string;
-  persona_id: string;
-  policy_ids: string[];
-  skill_version_ids: string[];
-  tool_ids: string[];
-  knowledge_base_ids: string[];
-  allow_general_subagents: boolean;
-  memory_mode: MemoryMode;
-  model_tier: ModelTier | typeof NONE;
-}
-
-function toForm(agent: Agent): FormState {
-  return {
-    name: agent.name,
-    instructions: agent.instructions,
-    model_profile_id: agent.model_profile_id ?? NONE,
-    persona_id: agent.persona_id ?? NONE,
-    policy_ids: agent.policy_ids,
-    skill_version_ids: agent.skill_version_ids,
-    tool_ids: agent.tool_ids,
-    knowledge_base_ids: agent.knowledge_base_ids,
-    allow_general_subagents: agent.allow_general_subagents,
-    memory_mode: agent.memory_mode,
-    model_tier: agent.model_tier ?? NONE,
-  };
-}
-
-function toUpdate(form: FormState): AgentUpdate {
-  return {
-    name: form.name.trim(),
-    instructions: form.instructions,
-    // '' detaches on the server; NONE is the UI's empty sentinel.
-    model_profile_id: form.model_profile_id === NONE ? '' : form.model_profile_id,
-    persona_id: form.persona_id === NONE ? '' : form.persona_id,
-    policy_ids: form.policy_ids,
-    skill_version_ids: form.skill_version_ids,
-    tool_ids: form.tool_ids,
-    knowledge_base_ids: form.knowledge_base_ids,
-    allow_general_subagents: form.allow_general_subagents,
-    memory_mode: form.memory_mode,
-    // null turns routing off on the server; NONE is the UI's empty sentinel.
-    model_tier: form.model_tier === NONE ? null : form.model_tier,
-  };
-}
 
 export function AgentDetailPage() {
   const { id = '' } = useParams<{ id: string }>();
-  const queryClient = useQueryClient();
-  const agentQuery = useQuery({ queryKey: ['agent', id], queryFn: () => getAgent(id) });
-  const { models, personas, policies, skills, tools, knowledgeBases: kbs } =
-    useAttachmentCatalogs();
-
-  const [form, setForm] = useState<FormState | null>(null);
-  useEffect(() => {
-    if (agentQuery.data) setForm(toForm(agentQuery.data));
-  }, [agentQuery.data]);
-
-  const save = useMutation({
-    mutationFn: () => updateAgent(id, form ? toUpdate(form) : {}),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['agent', id] });
-      void queryClient.invalidateQueries({ queryKey: ['agents'] });
-    },
-  });
+  const { form, set, toggle, save, agentQuery } = useAgentEditor(id);
+  const catalogs = useAttachmentCatalogs();
 
   if (agentQuery.isLoading || !form || !agentQuery.data) {
     return <p className="p-8 text-sm text-ink-3">Loading…</p>;
@@ -122,25 +34,6 @@ export function AgentDetailPage() {
       </div>
     );
   }
-
-  const allPolicies = policies.data?.items ?? [];
-  const mandatoryPolicies = allPolicies.filter((p) => p.enforcement === 'mandatory');
-  const advisoryPolicies = allPolicies.filter((p) => p.enforcement !== 'mandatory');
-
-  const set = <K extends keyof FormState>(key: K, value: FormState[K]) =>
-    setForm((prev) => (prev ? { ...prev, [key]: value } : prev));
-  const toggle = (key: 'policy_ids' | 'skill_version_ids' | 'tool_ids' | 'knowledge_base_ids') =>
-    (value: string) =>
-      setForm((prev) =>
-        prev
-          ? {
-              ...prev,
-              [key]: prev[key].includes(value)
-                ? prev[key].filter((v) => v !== value)
-                : [...prev[key], value],
-            }
-          : prev,
-      );
 
   return (
     <div className="p-8">
@@ -169,207 +62,14 @@ export function AgentDetailPage() {
         </div>
       </div>
 
-      <div className="mt-6 grid gap-5" style={{ gridTemplateColumns: '1.2fr 0.8fr' }}>
-        <div className="flex flex-col gap-5">
-          <Section title="Job description">
-            <div className="flex flex-col gap-4">
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="name">Name</Label>
-                <Input id="name" value={form.name} onChange={(e) => set('name', e.target.value)} />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="instructions">Instructions</Label>
-                <textarea
-                  id="instructions"
-                  rows={8}
-                  value={form.instructions}
-                  onChange={(e) => set('instructions', e.target.value)}
-                  className={cn(
-                    'w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink',
-                    'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
-                  )}
-                />
-              </div>
-            </div>
-          </Section>
-
-          <Section title="Tools" hint="what it's allowed to do" anchorId={AGENT_SECTION_ANCHORS.tools}>
-            <AttachmentPicker
-              choices={(tools.data?.items ?? []).map((tool) => ({
-                value: tool.id,
-                label: tool.name,
-                note: tool.side_effecting ? 'side-effecting' : undefined,
-              }))}
-              selected={form.tool_ids}
-              onToggle={toggle('tool_ids')}
-              empty="No approved tools yet."
-            />
-          </Section>
-
-          <Section title="Skills" hint="prompt modules" anchorId={AGENT_SECTION_ANCHORS.skills}>
-            <AttachmentPicker
-              choices={(skills.data?.items ?? []).map((skill) => ({
-                value: skill.skill_version_id,
-                label: `${skill.name} · v${skill.version}`,
-                disabled: skill.scan_status !== 'clean',
-                note:
-                  skill.scan_status === 'clean'
-                    ? undefined
-                    : skill.scan_status === 'pending'
-                      ? 'still checking'
-                      : 'quarantined',
-              }))}
-              selected={form.skill_version_ids}
-              onToggle={toggle('skill_version_ids')}
-              empty="No skills yet."
-            />
-          </Section>
-
-          <Section
-            title="Knowledge"
-            hint="consulted once knowledge search is wired to crews"
-            anchorId={AGENT_SECTION_ANCHORS.knowledge}
-          >
-            <AttachmentPicker
-              choices={(kbs.data?.items ?? []).map((kb) => ({ value: kb.id, label: kb.name }))}
-              selected={form.knowledge_base_ids}
-              onToggle={toggle('knowledge_base_ids')}
-              empty="No knowledge bases yet."
-            />
-          </Section>
-        </div>
-
-        <div className="flex flex-col gap-5">
-          <Section title="Model" anchorId={AGENT_SECTION_ANCHORS.model}>
-            <Select value={form.model_profile_id} onValueChange={(v) => set('model_profile_id', v)}>
-              <SelectTrigger aria-label="Model">
-                <SelectValue placeholder="Workspace default" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={NONE}>Workspace default</SelectItem>
-                {(models.data?.items ?? []).map((profile) => (
-                  <SelectItem key={profile.id} value={profile.id}>
-                    {profile.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Section>
-
-          <Section title="Persona" anchorId={AGENT_SECTION_ANCHORS.persona}>
-            <Select value={form.persona_id} onValueChange={(v) => set('persona_id', v)}>
-              <SelectTrigger aria-label="Persona">
-                <SelectValue placeholder="None" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={NONE}>None</SelectItem>
-                {(personas.data?.items ?? []).map((persona) => (
-                  <SelectItem key={persona.id} value={persona.id}>
-                    {persona.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Section>
-
-          <Section
-            title="Policies"
-            hint="Mandatory policies always apply — you can't opt out."
-            anchorId={AGENT_SECTION_ANCHORS.guardrails}
-          >
-            {mandatoryPolicies.length > 0 && (
-              <div className="mb-3 rounded-[8px] border border-hairline-2 bg-neutral-soft/40 p-3">
-                <p className="mb-1.5 text-[12px] font-semibold uppercase tracking-wide text-ink-3">
-                  Always applied
-                </p>
-                <ul className="flex flex-col gap-1">
-                  {mandatoryPolicies.map((policy) => (
-                    <li
-                      key={policy.id}
-                      className="flex items-center gap-2 text-[13px] text-ink-2"
-                    >
-                      <span className="rounded-full bg-critical-soft px-2 py-0.5 text-[11px] font-semibold text-critical-ink">
-                        Mandatory
-                      </span>
-                      <span>{policy.name}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            <AttachmentPicker
-              choices={advisoryPolicies.map((policy) => ({
-                value: policy.id,
-                label: policy.name,
-              }))}
-              selected={form.policy_ids.filter((pid) =>
-                advisoryPolicies.some((policy) => policy.id === pid),
-              )}
-              onToggle={toggle('policy_ids')}
-              empty="No optional policies to attach."
-            />
-          </Section>
-
-          <Section title="Memory" anchorId={AGENT_SECTION_ANCHORS.memory}>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="memory-mode">How much this agent remembers</Label>
-              <Select
-                value={form.memory_mode}
-                onValueChange={(v) => set('memory_mode', v as MemoryMode)}
-              >
-                <SelectTrigger id="memory-mode" aria-label="Memory mode">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {MEMORY_MODES.map((mode) => (
-                    <SelectItem key={mode} value={mode}>
-                      {MEMORY_MODE_LABEL[mode]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-ink-3">{MEMORY_MODE_HINT[form.memory_mode]}</p>
-            </div>
-          </Section>
-
-          <Section title="Routing">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="model-tier">Which model tier this agent uses</Label>
-              <Select
-                value={form.model_tier}
-                onValueChange={(v) => set('model_tier', v as FormState['model_tier'])}
-              >
-                <SelectTrigger id="model-tier" aria-label="Model tier">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NONE}>Use the model above</SelectItem>
-                  {MODEL_TIERS.map((tier) => (
-                    <SelectItem key={tier} value={tier}>
-                      {MODEL_TIER_LABEL[tier]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-ink-3">
-                {form.model_tier === NONE
-                  ? 'Routing off — uses the pinned model, or the workspace default.'
-                  : MODEL_TIER_HINT[form.model_tier]}
-              </p>
-            </div>
-          </Section>
-
-          <Section title="Delegation">
-            <label className="flex items-center justify-between gap-3 text-[13px] text-ink">
-              <span>Allow ad-hoc general sub-agents</span>
-              <Switch
-                checked={form.allow_general_subagents}
-                onCheckedChange={(v) => set('allow_general_subagents', v)}
-                aria-label="Allow general subagents"
-              />
-            </label>
-          </Section>
-        </div>
+      <div className="mt-6">
+        <AgentConfigSections
+          form={form}
+          set={set}
+          toggle={toggle}
+          catalogs={catalogs}
+          variant="page"
+        />
       </div>
     </div>
   );

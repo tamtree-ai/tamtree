@@ -17,10 +17,10 @@ import type { Agent } from '../lib/agents';
 import { MEMORY_MODE_LABEL } from '../lib/memories';
 import { MODEL_TIER_LABEL } from '../lib/routing';
 import type { Tool } from '../lib/tools';
-import { AGENT_SECTION_ANCHORS } from './palette-mode';
+import { AGENT_SECTION_ANCHORS } from '../components/attachments/agent-anchors';
 
-/** The seven read-through facets — same keys (and anchors) the palette's
- *  "attach to the lead" links target, so a tile and its palette link agree. */
+/** The seven read-through facets — the keys of the agent-config anchor table, so
+ *  a tile and the section it opens can never disagree. */
 export type ReadthroughKind = keyof typeof AGENT_SECTION_ANCHORS;
 
 export interface ReadthroughTile {

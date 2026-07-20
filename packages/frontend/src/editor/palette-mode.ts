@@ -13,6 +13,7 @@
  *   validation is the backstop).
  */
 
+import { AGENT_SECTION_ANCHORS } from '../components/attachments/agent-anchors';
 import { CREW_LEAD_TYPES } from './flow-lint';
 import type { FlowDefinition, NodeInstance, NodeManifest } from './types';
 
@@ -96,18 +97,10 @@ export const PALETTE_HEADER: Record<FlowDefinition['flow_type'], string> = {
   crew: 'Build your crew',
 };
 
-/** Anchor ids the crew "attach" links target on `AgentDetailPage` — one source
- *  of truth shared with that page so a link can never point at a missing
- *  section. */
-export const AGENT_SECTION_ANCHORS = {
-  model: 'agent-model',
-  tools: 'agent-tools',
-  skills: 'agent-skills',
-  knowledge: 'agent-knowledge',
-  persona: 'agent-persona',
-  memory: 'agent-memory',
-  guardrails: 'agent-guardrails',
-} as const;
+/** Anchor ids the crew "attach" links target on `AgentDetailPage`. The table
+ *  itself moved to `components/attachments/agent-anchors` in Task 3.1, next to
+ *  the sections that render it; re-exported here for the remaining importers. */
+export { AGENT_SECTION_ANCHORS };
 
 type AttachKey = keyof typeof AGENT_SECTION_ANCHORS;
 

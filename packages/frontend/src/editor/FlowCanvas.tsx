@@ -892,10 +892,16 @@ function FlowCanvasInner({
 
   return (
     <div
+      /* `grid-rows-[minmax(0,1fr)]` pins the single row to the container's own
+         height. Without it the row is `auto`, so the tallest column's content
+         stretched it ~40px past the editor — pushing the bottom of the canvas,
+         and with it the read-through strip's second row, below the viewport.
+         Invisible until the strip wrapped to two rows; load-bearing since 3.2b
+         made those tiles the only route to persona/memory/guardrails. */
       className={
         showCrewChat
-          ? 'grid h-full grid-cols-[240px_1fr_380px]'
-          : 'grid h-full grid-cols-[240px_1fr_320px]'
+          ? 'grid h-full grid-rows-[minmax(0,1fr)] grid-cols-[240px_1fr_380px]'
+          : 'grid h-full grid-rows-[minmax(0,1fr)] grid-cols-[240px_1fr_320px]'
       }
     >
       <NodePalette
@@ -905,7 +911,13 @@ function FlowCanvasInner({
         onAdd={onPaletteAdd}
         onAddMember={onAddMember}
       />
-      <div ref={wrapper} className="relative min-w-0">
+      {/* `min-h-0` alongside `min-w-0`: a grid item defaults to `min-height:auto`
+          and so refuses to shrink below its content, which let this column
+          overflow the editor's grid row by ~40px. Nothing showed until the
+          read-through strip wrapped to two rows — its bottom row then sat below
+          the viewport, and after 3.2b those tiles are the only way to reach
+          persona/memory/guardrails config. */}
+      <div ref={wrapper} className="relative min-h-0 min-w-0">
         <div className="absolute left-3 top-3 z-10 flex items-center gap-1 rounded-md border border-hairline bg-surface/95 p-1 shadow-card backdrop-blur">
           <button
             type="button"

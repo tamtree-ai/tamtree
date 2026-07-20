@@ -726,7 +726,11 @@ class CrewWorkflow:
         )
         turns, resume = inp.start_turns, inp.resume_value  # set on Continue-As-New
         answer: str | None = None
-        binary: dict[str, BinaryRef] = {}  # P14 T6: refs from the final segment's tools
+        # P14 T6/F1: refs accumulate across every segment (a tool may emit
+        # binary in a segment that then parks or rolls the turn budget) and
+        # across Continue-As-New (via `carried_binary`), so the crew node's
+        # output item carries the full set — not just the last generation's.
+        binary: dict[str, BinaryRef] = dict(inp.carried_binary)
         while turns < crew.max_iterations:
             try:
                 seg: SegmentResult = await workflow.execute_activity_method(
@@ -759,6 +763,7 @@ class CrewWorkflow:
                     )
                 raise
             turns += seg.turns_used
+            binary.update(seg.binary)  # F1: keep refs from non-final segments too
             resume = None
             if seg.budget_exceeded:
                 # P4.9 kill-switch: cancel at the segment boundary — never
@@ -766,7 +771,6 @@ class CrewWorkflow:
                 return await self._finish(inp, run, "cancelled", error="budget_exceeded")
             if seg.kind == "final_answer":
                 answer = seg.answer
-                binary = seg.binary
                 break
             if seg.kind == "pipeline_call":
                 # P4.10c: the lead agent called `run_pipeline`. Run the child
@@ -777,7 +781,7 @@ class CrewWorkflow:
                     return outcome
                 resume = outcome
                 if turns >= _CONTINUE_AS_NEW_TURNS:
-                    workflow.continue_as_new(inp.next_segment(turns, resume))
+                    workflow.continue_as_new(inp.next_segment(turns, resume, binary))
                 continue
             if seg.kind == "awaiting_human":
                 try:
@@ -799,7 +803,7 @@ class CrewWorkflow:
                     resume = crew.timeout_default
             # seg.kind == "turn_budget": loop continues with a fresh segment
             if turns >= _CONTINUE_AS_NEW_TURNS:
-                workflow.continue_as_new(inp.next_segment(turns, resume))
+                workflow.continue_as_new(inp.next_segment(turns, resume, binary))
         if answer:
             # P7.1 async guardrail tier (WS4): judge the final answer off the
             # hot path — it already streamed to the user during the segment.

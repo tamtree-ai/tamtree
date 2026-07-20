@@ -281,6 +281,51 @@ async def test_continue_as_new_at_forty_turns(client: Client) -> None:
     assert runner.calls[4]["turn_budget"] == 10
 
 
+def _binary_ref(id_: str) -> dict[str, Any]:
+    return {
+        "id": id_,
+        "file_name": f"{id_}.png",
+        "mime_type": "image/png",
+        "size_bytes": 8,
+        "storage_key": f"ws/ws-1/binary/{id_}",
+    }
+
+
+async def test_binary_refs_accumulate_across_segments_and_can(client: Client) -> None:
+    """P14 F1: a tool may emit binary in a segment that then rolls the turn
+    budget (and Continues-As-New), not just the final one. The workflow must
+    accumulate every segment's refs — across the CAN boundary — so the crew
+    node's output item carries the full set. Regression: only the final
+    segment's refs used to survive."""
+    runner = ScriptedRunner(
+        [
+            {
+                "kind": "turn_budget",
+                "turns_used": 10,
+                "binary": {"call-1:poster": _binary_ref("a")},
+            },
+            {"kind": "turn_budget", "turns_used": 10},
+            {"kind": "turn_budget", "turns_used": 10},
+            {"kind": "turn_budget", "turns_used": 10},  # turns == 40 -> CAN
+            {
+                "kind": "final_answer",
+                "turns_used": 1,
+                "answer": "done",
+                "binary": {"call-9:chart": _binary_ref("b")},
+            },
+        ]
+    )
+    ctx, _ = _runtime(runner, crew_flow(max_iterations=100))
+    # Nested crew-as-node (`nested` derives from a non-empty step_prefix):
+    # `_finish` returns the accumulated refs on the RunOutput the parent
+    # pipeline persists onto the node's output item.
+    run = RUN.model_copy(update={"run_id": "run-crew-bin", "step_prefix": "crew1."})
+    output = await _execute(client, ctx, run)
+    assert output.status == "succeeded"
+    assert set(output.binary) == {"call-1:poster", "call-9:chart"}
+    assert output.binary["call-1:poster"].storage_key == "ws/ws-1/binary/a"
+
+
 async def test_delegation_trace_lands_in_run_steps(client: Client) -> None:
     runner = ScriptedRunner(
         [

@@ -47,6 +47,8 @@ stream -> §17.4 `RunEvent` adapter lands at P4.6.
 """
 
 import base64
+import functools
+import inspect
 import json
 import logging
 import re
@@ -722,6 +724,24 @@ class _CrewBinaryPutter:
         )
 
 
+@functools.cache
+def _accepts_binary_store(runtime_type: type) -> bool:
+    """Whether a ToolRuntime type's `execute` takes the P14 `binary_store`
+    kwarg (contracts 1.2.0). A `**kwargs` catch-all counts. Falls back to
+    True when the signature can't be read (C-level/builtin), matching the
+    current contract. Cached per type — the shape never changes at runtime."""
+    execute = getattr(runtime_type, "execute", None)
+    if execute is None:
+        return True
+    try:
+        params = inspect.signature(execute).parameters
+    except (ValueError, TypeError):
+        return True
+    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return True
+    return "binary_store" in params
+
+
 def runtime_tool(
     spec: ToolSpec,
     runtime: ToolRuntime,
@@ -749,13 +769,18 @@ def runtime_tool(
         binary_store = (
             _CrewBinaryPutter(object_store, workspace_id) if object_store is not None else None
         )
+        # P14 F2: the `binary_store` kwarg (contracts 1.2.0) is additive at
+        # load time but not at call time — a third-party ToolRuntime still on
+        # the 1.0 signature would TypeError on it. Pass it only when the
+        # implementer actually accepts it (its bytes just go uncollected).
+        extra = {"binary_store": binary_store} if _accepts_binary_store(type(runtime)) else {}
         result = await runtime.execute(
             spec,
             input,
             workspace_id=workspace_id,
             idempotency_key=f"{run_id}:{clock.turn}:{tool_call_id}",
             limits=limits or ToolLimits(),
-            binary_store=binary_store,
+            **extra,
         )
         if not result.ok:
             return json.dumps({"error": result.error})
@@ -1603,12 +1628,16 @@ class CrewSegmentRunner:
                 "",
             )
             result |= {"kind": "final_answer", "answer": answer}
-            if binary_sink:
-                # P14 T6: refs only (§6.2) — the crew node's output item
-                # carries them so a downstream Save Asset persists the bytes.
-                result["binary"] = {
-                    name: ref.model_dump(mode="json") for name, ref in binary_sink.items()
-                }
+        if binary_sink:
+            # P14 T6/F1: refs only (§6.2). Attach on EVERY segment kind — a
+            # segment that produced binary then parked (awaiting_human,
+            # pipeline_call) or hit the turn budget must still surface its
+            # refs. The workflow accumulates them across segments so the crew
+            # node's output item carries the full set (a downstream Save Asset
+            # then persists the bytes).
+            result["binary"] = {
+                name: ref.model_dump(mode="json") for name, ref in binary_sink.items()
+            }
         result["steps"] = [
             {
                 "run_id": run.run_id,

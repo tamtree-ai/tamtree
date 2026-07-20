@@ -207,11 +207,24 @@ class CrewRunInput(RunInput):
     end_user_id: str | None = None
     start_turns: int = 0
     resume_value: ResumeValue = None
+    # P14 F1: binary refs (never bytes, §6.2) a tool emitted in earlier
+    # segments, carried across Continue-As-New so the run's final crew-node
+    # output item keeps every ref, not just the last generation's.
+    carried_binary: dict[str, BinaryRef] = Field(default_factory=dict)
 
-    def next_segment(self, turns: int, resume: ResumeValue) -> "CrewRunInput":
+    def next_segment(
+        self, turns: int, resume: ResumeValue, binary: dict[str, BinaryRef] | None = None
+    ) -> "CrewRunInput":
         """The Continue-As-New payload (§6.4): same run coordinates, the
-        turn count so far, and any human reply not yet consumed."""
-        return self.model_copy(update={"start_turns": turns, "resume_value": resume})
+        turn count so far, any human reply not yet consumed, and the binary
+        refs accumulated so far (P14 F1)."""
+        return self.model_copy(
+            update={
+                "start_turns": turns,
+                "resume_value": resume,
+                "carried_binary": dict(binary or {}),
+            }
+        )
 
 
 class AttachmentRef(BaseModel):

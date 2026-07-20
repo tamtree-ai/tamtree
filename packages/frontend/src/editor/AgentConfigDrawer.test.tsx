@@ -1,0 +1,203 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import type { Agent } from '../lib/agents';
+import { AgentConfigDrawer } from './AgentConfigDrawer';
+import { AgentReadthrough } from './AgentReadthrough';
+
+const AGENT: Agent = {
+  id: 'agent_1',
+  name: 'Support Lead',
+  version: 3,
+  instructions: 'Be helpful.',
+  model_profile_id: null,
+  model_profile_name: null,
+  persona_id: null,
+  persona_name: null,
+  policy_ids: [],
+  allow_general_subagents: false,
+  memory_mode: 'long_term',
+  model_tier: null,
+  skill_version_ids: [],
+  tool_ids: ['t1'],
+  knowledge_base_ids: [],
+  created_at: '',
+  updated_at: '',
+};
+
+function json(payload: unknown) {
+  return Promise.resolve(
+    new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  );
+}
+
+/** The agent GET/PATCH plus the six catalogs; `agent` lets a test change what a
+ *  refetch returns, which is how the strip-refresh case proves itself. */
+function stubApi(agent: () => Agent = () => AGENT) {
+  const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (init?.method === 'PATCH') return json(agent());
+    if (url.endsWith('/api/agents/agent_1')) return json(agent());
+    if (url.endsWith('/api/tools')) {
+      return json({
+        items: [
+          { id: 't1', name: 'orders', side_effecting: false },
+          { id: 't2', name: 'refunds', side_effecting: true },
+        ],
+      });
+    }
+    return json({ items: [] });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+function mount(ui: React.ReactNode) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>{ui}</MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('AgentConfigDrawer', () => {
+  it('renders the agent form with an escape hatch to the full editor', async () => {
+    stubApi();
+    mount(<AgentConfigDrawer agentId="agent_1" facet="tools" onClose={vi.fn()} />);
+
+    expect(await screen.findByText('Support Lead')).toBeInTheDocument();
+    expect((await screen.findByLabelText('Instructions')) as HTMLTextAreaElement).toHaveValue(
+      'Be helpful.',
+    );
+    expect(screen.getByRole('link', { name: 'Open full editor' })).toHaveAttribute(
+      'href',
+      '/agents/agent_1',
+    );
+  });
+
+  it('scrolls to the section the clicked tile named', async () => {
+    stubApi();
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    const { container } = mount(
+      <AgentConfigDrawer agentId="agent_1" facet="guardrails" onClose={vi.fn()} />,
+    );
+
+    await screen.findByLabelText('Instructions');
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    // The scrolled element is the Policies section, not some other card.
+    expect(scrollIntoView.mock.instances[0]).toBe(container.ownerDocument.getElementById(
+      'agent-guardrails',
+    ));
+  });
+
+  it('saves the edited form as a PATCH', async () => {
+    const fetchMock = stubApi();
+    mount(<AgentConfigDrawer agentId="agent_1" facet="tools" onClose={vi.fn()} />);
+
+    fireEvent.change(await screen.findByLabelText('Instructions'), {
+      target: { value: 'Be brief.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    const patch = await vi.waitFor(() => {
+      const call = fetchMock.mock.calls.find(([, init]) => (init as RequestInit)?.method === 'PATCH');
+      expect(call).toBeTruthy();
+      return call!;
+    });
+    expect(String(patch[0])).toBe('/api/agents/agent_1');
+    expect(JSON.parse(String((patch[1] as RequestInit).body)).instructions).toBe('Be brief.');
+  });
+
+  it('closes without a prompt when nothing was edited', async () => {
+    stubApi();
+    const onClose = vi.fn();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    mount(<AgentConfigDrawer agentId="agent_1" facet="tools" onClose={onClose} />);
+
+    await screen.findByLabelText('Instructions');
+    fireEvent.click(screen.getByRole('button', { name: 'Close' })); // the panel's ✕
+    expect(confirm).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('guards a dirty close, and stays open if the user cancels', async () => {
+    stubApi();
+    const onClose = vi.fn();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    mount(<AgentConfigDrawer agentId="agent_1" facet="tools" onClose={onClose} />);
+
+    fireEvent.change(await screen.findByLabelText('Instructions'), {
+      target: { value: 'Be brief.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Close' })); // the panel's ✕
+    expect(confirm).toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Close' })); // the panel's ✕
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('refreshes the read-through tiles after a save, via the shared query key', async () => {
+    // IM4: the drawer's save invalidates ['agent', id] and the strip fetches on
+    // that key, so the tiles re-render with the new count without any wiring
+    // between the two components. Asserted rather than assumed.
+    let current = AGENT;
+    stubApi(() => current);
+    mount(
+      <>
+        <AgentReadthrough agentId="agent_1" />
+        <AgentConfigDrawer agentId="agent_1" facet="tools" onClose={vi.fn()} />
+      </>,
+    );
+
+    expect(await screen.findByRole('link', { name: /Tools: 1 tool/ })).toBeInTheDocument();
+
+    // Attach the second tool in the drawer; the refetch reflects it.
+    current = { ...AGENT, tool_ids: ['t1', 't2'] };
+    fireEvent.click(await screen.findByRole('checkbox', { name: /refunds/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    expect(
+      await screen.findByRole('link', { name: /Tools: 2 tools · 1 needs approval/ }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe('read-through tile activation', () => {
+  it('opens the drawer in place on a plain click, without navigating', async () => {
+    stubApi();
+    const onOpenFacet = vi.fn();
+    mount(<AgentReadthrough agentId="agent_1" onOpenFacet={onOpenFacet} />);
+
+    const tools = await screen.findByRole('link', { name: /Tools: 1 tool/ });
+    const event = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
+    fireEvent(tools, event);
+
+    expect(onOpenFacet).toHaveBeenCalledWith('tools');
+    expect(event.defaultPrevented).toBe(true); // no route change
+  });
+
+  it('leaves a ⌘-click to the browser, so the tile is still a real link', async () => {
+    stubApi();
+    const onOpenFacet = vi.fn();
+    mount(<AgentReadthrough agentId="agent_1" onOpenFacet={onOpenFacet} />);
+
+    const tools = await screen.findByRole('link', { name: /Tools: 1 tool/ });
+    expect(tools).toHaveAttribute('href', '/agents/agent_1#agent-tools');
+    fireEvent.click(tools, { metaKey: true });
+    expect(onOpenFacet).not.toHaveBeenCalled();
+  });
+});

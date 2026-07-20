@@ -13,6 +13,7 @@ import { Link } from 'react-router';
 import { getAgent } from '../lib/agents';
 import { listTools } from '../lib/tools';
 import { cn } from '../lib/utils';
+import { opensInCanvas } from './agent-config-drawer';
 import {
   agentReadthrough,
   READTHROUGH_EMPTY_MESSAGE,
@@ -22,10 +23,23 @@ import { KIND_TILE } from './tiles';
 
 const subTile = KIND_TILE.ai_sub;
 
-function TileCard({ tile }: { tile: ReadthroughTile }) {
+function TileCard({
+  tile,
+  onOpen,
+}: {
+  tile: ReadthroughTile;
+  onOpen?: (kind: ReadthroughTile['kind']) => void;
+}) {
   return (
     <Link
       to={tile.href}
+      onClick={(event) => {
+        // Default click configures in place (Task 3.2); ⌘/middle/shift-click
+        // still open the agent page, so the tiles stay real links.
+        if (!onOpen || !opensInCanvas(event)) return;
+        event.preventDefault();
+        onOpen(tile.kind);
+      }}
       title={`${tile.label}: ${tile.detail}`}
       aria-label={`${tile.label}: ${tile.detail}`}
       className={cn(
@@ -57,7 +71,15 @@ function TileCard({ tile }: { tile: ReadthroughTile }) {
  * loads (or if the fetch fails) the strip renders nothing — the inspector owns
  * error/loading surfacing for the lead node.
  */
-export function AgentReadthrough({ agentId }: { agentId: string | null }) {
+export function AgentReadthrough({
+  agentId,
+  onOpenFacet,
+}: {
+  agentId: string | null;
+  /** Configure this facet in place — the canvas opens `AgentConfigDrawer` at the
+   *  matching section. Omitted (or a modified click) leaves the tile a link. */
+  onOpenFacet?: (kind: ReadthroughTile['kind']) => void;
+}) {
   const agentQuery = useQuery({
     queryKey: ['agent', agentId],
     queryFn: () => getAgent(agentId!),
@@ -87,7 +109,7 @@ export function AgentReadthrough({ agentId }: { agentId: string | null }) {
     <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center px-4 pb-4">
       <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-[12px] border border-hairline bg-surface/90 p-1.5 shadow-card backdrop-blur">
         {tiles.map((tile) => (
-          <TileCard key={tile.kind} tile={tile} />
+          <TileCard key={tile.kind} tile={tile} onOpen={onOpenFacet} />
         ))}
       </div>
     </div>

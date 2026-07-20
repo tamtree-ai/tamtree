@@ -62,6 +62,7 @@ import {
   type MemberRecord,
 } from './members-projection';
 import { NodePalette, PALETTE_DRAG_TYPE } from './NodePalette';
+import { AgentConfigDrawer } from './AgentConfigDrawer';
 import { AgentReadthrough } from './AgentReadthrough';
 import { CrewChatPanel } from './CrewChatPanel';
 import { MemberInspector } from './MemberInspector';
@@ -72,6 +73,7 @@ import { arePortsCompatible } from './ports';
 import type { RunProgress } from './run';
 import { TamtreeNode } from './TamtreeNode';
 import type { FlowDefinition, NodeManifest, PinnedData, PinnedItem, PortType } from './types';
+import type { AgentFacet } from '../components/attachments/agent-anchors';
 import { cn } from '../lib/utils';
 
 /** The crew canvas renders two node variants: real flow nodes and the synthetic
@@ -271,6 +273,12 @@ function FlowCanvasInner({
      stay `visibility:hidden` forever (v12 can't retain measured dims for our
      re-projected, unmeasured node objects). Real-node changes never land here. */
   const [memberDims, setMemberDims] = useState<MemberDims>({});
+  /* Task 3.2: the agent-config drawer, opened by a read-through tile. Holds the
+     agent to configure and the facet whose section to scroll to — null when the
+     drawer is closed, so the editor route (and the crew chat) never unmounts. */
+  const [configFacet, setConfigFacet] = useState<{ agentId: string; facet: AgentFacet } | null>(
+    null,
+  );
 
   /* P10.22 undo/redo: a bounded, FE-only stack of draft snapshots, initialized
      from the mount definition (so it resets whenever the canvas is re-mounted
@@ -962,8 +970,24 @@ function FlowCanvasInner({
             onUnpin={() => unpinNode(selectedId)}
           />
         )}
-        {readthroughAgentId !== undefined && <AgentReadthrough agentId={readthroughAgentId} />}
+        {readthroughAgentId !== undefined && (
+          <AgentReadthrough
+            agentId={readthroughAgentId}
+            onOpenFacet={
+              readthroughAgentId
+                ? (facet) => setConfigFacet({ agentId: readthroughAgentId, facet })
+                : undefined
+            }
+          />
+        )}
       </div>
+      {configFacet && (
+        <AgentConfigDrawer
+          agentId={configFacet.agentId}
+          facet={configFacet.facet}
+          onClose={() => setConfigFacet(null)}
+        />
+      )}
       <EditorSidePanel
         showCrewChat={showCrewChat}
         flowId={flowId}

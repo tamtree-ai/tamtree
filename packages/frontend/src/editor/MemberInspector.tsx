@@ -23,17 +23,31 @@ import { AttachmentPicker } from '../components/attachments/AttachmentPicker';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
 import { Button } from '../components/ui/button';
 import { Label } from '../components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../components/ui/select';
 import { cn } from '../lib/utils';
+import { AgentReferenceControl, useAgentName } from './AgentReferenceControl';
 import { CONTROL_CLASS } from './controls';
 import {
   hasLegacyTools,
   hasUnreadableSkills,
   legacyToolIdsInCatalog,
   legacyToolsLostOnSwitch,
+  memberAgentId,
+  memberPersonaId,
+  memberPolicyIds,
   memberSkillIds,
   memberToolIds,
+  setAgentPatch,
+  setPersonaPatch,
   switchToPickerTools,
   toggleSkillPatch,
+  togglePolicyPatch,
   toggleToolPatch,
 } from './member-capabilities';
 import type { MemberRecord, SyntheticMemberNode } from './members-projection';
@@ -52,6 +66,9 @@ export interface MemberInspectorProps {
   /** Remove this member (already confirmed by the caller's dialog). */
   onRemove: () => void;
 }
+
+/** Radix Select has no empty-string value, so "none" needs a sentinel. */
+const NO_PERSONA = '__none__';
 
 function str(value: unknown): string {
   return typeof value === 'string' ? value : '';
@@ -81,11 +98,15 @@ export function MemberInspector({
   const record = member.member;
   const [confirming, setConfirming] = useState(false);
   const [switching, setSwitching] = useState(false);
-  const { skills, tools } = useAttachmentCatalogs();
+  const { personas, policies, skills, tools } = useAttachmentCatalogs();
 
   const toolItems = tools.data?.items ?? [];
   const skillItems = skills.data?.items ?? [];
+  const personaItems = personas.data?.items ?? [];
+  const policyItems = policies.data?.items ?? [];
   const catalogToolIds = toolItems.map((tool) => tool.id);
+  const basedOnId = memberAgentId(record);
+  const basedOnName = useAgentName(basedOnId);
 
   const legacyTools = hasLegacyTools(record);
   const unreadableSkills = hasUnreadableSkills(record);
@@ -106,6 +127,22 @@ export function MemberInspector({
           A delegate subagent the lead can hand work to.
         </p>
       </div>
+
+      <Field label="Based on">
+        <AgentReferenceControl
+          value={basedOnId ?? ''}
+          label="Based on agent"
+          onChange={(next) => commit(setAgentPatch(next ? String(next) : null))}
+        />
+        {basedOnId ? (
+          <Note>
+            Based on <span className="font-medium text-ink-2">{basedOnName ?? 'an agent'}</span> —
+            changes here apply only in this crew.
+          </Note>
+        ) : (
+          <Note>Optional. Reuse a published agent, or configure this member below.</Note>
+        )}
+      </Field>
 
       <Field label="Name">
         <input
@@ -224,6 +261,45 @@ export function MemberInspector({
           onToggle={(value) => commit(toggleSkillPatch(record, value))}
           empty="No skills yet."
         />
+      </div>
+
+      <Field label="Persona">
+        <Select
+          value={memberPersonaId(record) ?? NO_PERSONA}
+          onValueChange={(next) =>
+            commit(setPersonaPatch(next === NO_PERSONA ? null : next))
+          }
+        >
+          <SelectTrigger aria-label="Member persona">
+            <SelectValue placeholder="No persona" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={NO_PERSONA}>No persona</SelectItem>
+            {personaItems.map((persona) => (
+              <SelectItem key={persona.id} value={persona.id}>
+                {persona.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Field>
+
+      <div className="flex flex-col gap-2">
+        <Label>Policies</Label>
+        <AttachmentPicker
+          choices={policyItems.map((policy) => ({
+            value: policy.id,
+            label: policy.name,
+            note: policy.enforcement === 'mandatory' ? 'always applies' : undefined,
+            // A mandatory policy binds every member with no opt-out (P7.2), so
+            // offering a checkbox for it would be a lie.
+            disabled: policy.enforcement === 'mandatory',
+          }))}
+          selected={memberPolicyIds(record)}
+          onToggle={(value) => commit(togglePolicyPatch(record, value))}
+          empty="No policies yet."
+        />
+        <Note>This member also follows the crew's policies.</Note>
       </div>
 
       <div className="mt-auto border-t border-hairline pt-4">

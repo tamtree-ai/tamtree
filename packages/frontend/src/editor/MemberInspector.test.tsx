@@ -14,6 +14,12 @@ const SKILLS = [
   { skill_version_id: 'sv-1', name: 'Tone', version: 2, scan_status: 'clean' },
   { skill_version_id: 'sv-2', name: 'Risky', version: 1, scan_status: 'quarantined' },
 ];
+const PERSONAS = [{ id: 'pe-1', name: 'Friendly' }];
+const POLICIES = [
+  { id: 'po-1', name: 'Refund limits', enforcement: 'advisory' },
+  { id: 'po-2', name: 'PII handling', enforcement: 'mandatory' },
+];
+const AGENTS = [{ id: 'ag-1', name: 'Billing Specialist' }];
 
 function memberNode(member: MemberRecord): SyntheticMemberNode {
   return {
@@ -44,6 +50,9 @@ function setup(member: MemberRecord) {
       const url = String(input);
       if (url.includes('/api/tools')) return json({ items: TOOLS });
       if (url.includes('/api/skills')) return json({ items: SKILLS });
+      if (url.includes('/api/personas')) return json({ items: PERSONAS });
+      if (url.includes('/api/policies')) return json({ items: POLICIES });
+      if (url.includes('/api/agents')) return json({ items: AGENTS });
       return json({ items: [] });
     }),
   );
@@ -155,5 +164,58 @@ describe('MemberInspector legacy tools', () => {
 
     await waitFor(() => expect(screen.getByRole('checkbox', { name: /Order lookup/ })).toBeEnabled());
     expect(screen.queryByText("This member's tools are managed as JSON.")).not.toBeInTheDocument();
+  });
+});
+
+describe('MemberInspector agent reference (CW-MC 2.2)', () => {
+  it('offers the reference as optional, with no agent chosen by default', async () => {
+    setup({ name: 'Researcher' });
+    expect(await screen.findByRole('combobox', { name: 'Based on agent' })).toBeInTheDocument();
+    expect(
+      screen.getByText('Optional. Reuse a published agent, or configure this member below.'),
+    ).toBeInTheDocument();
+  });
+
+  /* IM6: the member is a crew-local instance of a shared definition, and the
+     copy has to make the blast radius of an edit obvious. */
+  it('names the agent it is based on and scopes edits to this crew', async () => {
+    setup({ name: 'Billing', agent_id: 'ag-1' });
+    // The name appears twice by design — in the select trigger and the note.
+    await waitFor(() => expect(screen.getAllByText('Billing Specialist').length).toBe(2));
+    expect(screen.getByText(/changes here apply only in this crew/)).toBeInTheDocument();
+  });
+});
+
+describe('MemberInspector persona and policies (CW-MC 2.3)', () => {
+  it('renders the policy catalog with the member checked in', async () => {
+    setup({ name: 'Researcher', policy_ids: ['po-1'] });
+    expect(await screen.findByRole('checkbox', { name: /Refund limits/ })).toBeChecked();
+  });
+
+  it('commits a policy toggle as one patch', async () => {
+    const { onCommitPatch } = setup({ name: 'Researcher' });
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Refund limits/ }));
+    expect(onCommitPatch).toHaveBeenCalledWith({ policy_ids: ['po-1'] });
+  });
+
+  /* P7.2 mandatory policies bind every member with no opt-out, so offering a
+     checkbox that appears to turn one off would be a lie. */
+  it('shows a mandatory policy as always applying, and unattachable', async () => {
+    setup({ name: 'Researcher' });
+    const mandatory = await screen.findByRole('checkbox', { name: /PII handling/ });
+    expect(mandatory).toBeDisabled();
+    expect(screen.getByText(/always applies/)).toBeInTheDocument();
+  });
+
+  it('says the crew’s policies also apply, so the list is not read as exhaustive', async () => {
+    setup({ name: 'Researcher' });
+    expect(
+      await screen.findByText("This member also follows the crew's policies."),
+    ).toBeInTheDocument();
+  });
+
+  it('offers the persona catalog with an explicit no-persona option', async () => {
+    setup({ name: 'Researcher' });
+    expect(await screen.findByRole('combobox', { name: 'Member persona' })).toBeInTheDocument();
   });
 });

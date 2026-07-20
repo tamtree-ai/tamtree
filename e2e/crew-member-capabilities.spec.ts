@@ -1,5 +1,6 @@
 /**
- * Crew member capabilities (CW-MC 1.3/1.4) + the member-SELECTION regression.
+ * Crew member capabilities (CW-MC 1.3/1.4, 2.2/2.3) + the member-SELECTION
+ * regression.
  *
  * Two things here can only be seen in a real browser (jsdom leaves React Flow
  * nodes `visibility:hidden` and cannot click them — U27):
@@ -116,4 +117,40 @@ test('a dangling tool reference warns on the lead but never blocks Publish', asy
   // Warning severity: chips the canvas, leaves the publish gate alone.
   expect(await blockedReason()).toBeNull();
   await expect(publish).toBeEnabled();
+});
+
+test('a member can be based on a published agent, scoped to this crew', async ({ page }) => {
+  await login(page);
+  await newCrew(page);
+  await page.getByRole('button', { name: 'Add member' }).click();
+  await page.locator('.react-flow__node-member').first().click();
+
+  const inspector = inspectorOf(page);
+  await inspector.getByRole('combobox', { name: 'Based on agent' }).click();
+  await page.getByRole('option').first().click();
+
+  // IM6: the copy has to make the blast radius of a local edit obvious.
+  await expect(inspector.getByText(/changes here apply only in this crew/)).toBeVisible();
+
+  // The reference lands in the lead's members JSON — members stay per-flow
+  // config (IC1), the agent only supplies the member's definition.
+  const lead = page.locator('.react-flow__node-tamtree').filter({ hasText: 'Agent' }).first();
+  await lead.click();
+  const members = page.locator(
+    "xpath=//label[normalize-space()='Members']/following::textarea[1]",
+  );
+  expect(await members.inputValue()).toContain('agent_id');
+});
+
+test('a member offers persona and policy attachment', async ({ page }) => {
+  await login(page);
+  await newCrew(page);
+  await page.getByRole('button', { name: 'Add member' }).click();
+  await page.locator('.react-flow__node-member').first().click();
+
+  const inspector = inspectorOf(page);
+  await expect(inspector.getByRole('combobox', { name: 'Member persona' })).toBeVisible();
+  await expect(inspector.getByText('Policies', { exact: true })).toBeVisible();
+  // The crew's own policies bind the member too, so the list is not exhaustive.
+  await expect(inspector.getByText("This member also follows the crew's policies.")).toBeVisible();
 });

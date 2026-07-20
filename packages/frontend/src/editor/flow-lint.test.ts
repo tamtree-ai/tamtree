@@ -75,7 +75,12 @@ describe('crewLint (mirror of graph.py _check_crew)', () => {
    needs the workspace catalogs, which the kernel cannot reach, and it must not
    be fatal, which `validate_flow` cannot express (it raises on any issue). */
 describe('memberCapabilityLint (dangling member references)', () => {
-  const CATALOGS = { toolIds: ['t-alpha', 't-beta'], skillIds: ['sv-1'] };
+  const CATALOGS = {
+    toolIds: ['t-alpha', 't-beta'],
+    skillIds: ['sv-1'],
+    personaIds: ['pe-1'],
+    policyIds: ['po-1'],
+  };
 
   it('is clean when every reference resolves', () => {
     const members = [{ name: 'Researcher', tool_ids: ['t-alpha'], skills: ['sv-1'] }];
@@ -136,6 +141,40 @@ describe('memberCapabilityLint (dangling member references)', () => {
   it('ignores legacy tools dicts — they carry their own spec, not a reference', () => {
     const members = [{ name: 'Legacy', tools: [{ id: 'gone', type: 'http' }] }];
     expect(memberCapabilityLint('lead', members, CATALOGS)).toEqual([]);
+  });
+
+  it('warns on a dangling persona reference', () => {
+    const issues = memberCapabilityLint('lead', [{ name: 'Writer', persona_id: 'gone' }], CATALOGS);
+    expect(issues).toEqual([
+      { nodeId: 'lead', message: MEMBER_LINT_COPY.persona('Writer'), severity: 'warning' },
+    ]);
+  });
+
+  it('warns on a dangling policy reference', () => {
+    const issues = memberCapabilityLint('lead', [{ name: 'Writer', policy_ids: ['gone'] }], CATALOGS);
+    expect(issues).toEqual([
+      { nodeId: 'lead', message: MEMBER_LINT_COPY.policy('Writer'), severity: 'warning' },
+    ]);
+  });
+
+  it('is clean when persona and policies resolve', () => {
+    const members = [{ name: 'Writer', persona_id: 'pe-1', policy_ids: ['po-1'] }];
+    expect(memberCapabilityLint('lead', members, CATALOGS)).toEqual([]);
+  });
+
+  it('says nothing about a member with no persona at all', () => {
+    expect(memberCapabilityLint('lead', [{ name: 'W', persona_id: '' }], CATALOGS)).toEqual([]);
+  });
+
+  /* An older caller that predates the persona/policy facets omits those keys
+     entirely; omitted must mean "do not check", exactly like `null`. */
+  it('skips facets the caller did not supply a catalog for', () => {
+    const members = [{ name: 'W', persona_id: 'gone', policy_ids: ['gone'] }];
+    const issues = memberCapabilityLint('lead', members, {
+      toolIds: ['t-alpha'],
+      skillIds: ['sv-1'],
+    });
+    expect(issues).toEqual([]);
   });
 
   it('says nothing without a lead, or for a malformed member', () => {

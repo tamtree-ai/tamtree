@@ -432,7 +432,12 @@ function FlowCanvasInner({
      lands, before the 422. Positions don't affect it; only the node set does. */
   /* Shared react-query keys — the member inspector's pickers and the read-through
      strip read the very same cache entries, so this adds no fetch. */
-  const { skills: skillCatalog, tools: toolCatalog } = useAttachmentCatalogs();
+  const {
+    personas: personaCatalog,
+    policies: policyCatalog,
+    skills: skillCatalog,
+    tools: toolCatalog,
+  } = useAttachmentCatalogs();
 
   const topologyIssues = useMemo(
     () =>
@@ -461,8 +466,17 @@ function FlowCanvasInner({
     return memberCapabilityLint(lead.id, members as MemberRecord[], {
       toolIds: toolCatalog.data?.items.map((tool) => tool.id) ?? null,
       skillIds: skillCatalog.data?.items.map((skill) => skill.skill_version_id) ?? null,
+      personaIds: personaCatalog.data?.items.map((persona) => persona.id) ?? null,
+      policyIds: policyCatalog.data?.items.map((policy) => policy.id) ?? null,
     });
-  }, [definition.flow_type, nodes, toolCatalog.data, skillCatalog.data]);
+  }, [
+    definition.flow_type,
+    nodes,
+    toolCatalog.data,
+    skillCatalog.data,
+    personaCatalog.data,
+    policyCatalog.data,
+  ]);
 
   const lintIssues = useMemo(
     () => (memberIssues.length === 0 ? topologyIssues : [...topologyIssues, ...memberIssues]),

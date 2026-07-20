@@ -8,7 +8,12 @@
  * Pure and UI-free (IC5): topology in, `{nodeId, message}[]` out.
  */
 
-import { memberSkillIds, memberToolIds } from './member-capabilities';
+import {
+  memberPersonaId,
+  memberPolicyIds,
+  memberSkillIds,
+  memberToolIds,
+} from './member-capabilities';
 import type { MemberRecord } from './members-projection';
 import type { FlowDefinition, NodeManifest } from './types';
 
@@ -90,6 +95,8 @@ export function crewLint(
 export const MEMBER_LINT_COPY = {
   tool: (member: string) => `${member} points at a tool that no longer exists`,
   skill: (member: string) => `${member} points at a skill that no longer exists`,
+  persona: (member: string) => `${member} points at a persona that no longer exists`,
+  policy: (member: string) => `${member} points at a policy that no longer exists`,
 } as const;
 
 /** The workspace catalogs the member lint checks against. `null` means "not
@@ -99,6 +106,8 @@ export const MEMBER_LINT_COPY = {
 export interface MemberLintCatalogs {
   toolIds: readonly string[] | null;
   skillIds: readonly string[] | null;
+  personaIds?: readonly string[] | null;
+  policyIds?: readonly string[] | null;
 }
 
 function lowered(ids: readonly string[]): Set<string> {
@@ -132,18 +141,27 @@ export function memberCapabilityLint(
 ): FlowLintIssue[] {
   if (leadNodeId === null) return [];
   const issues: FlowLintIssue[] = [];
-  const tools = catalogs.toolIds === null ? null : lowered(catalogs.toolIds);
-  const skills = catalogs.skillIds === null ? null : lowered(catalogs.skillIds);
+  const known = (ids: readonly string[] | null | undefined) =>
+    ids === null || ids === undefined ? null : lowered(ids);
+  const tools = known(catalogs.toolIds);
+  const skills = known(catalogs.skillIds);
+  const personas = known(catalogs.personaIds);
+  const policies = known(catalogs.policyIds);
 
   members.forEach((member, index) => {
     if (member === null || typeof member !== 'object') return;
-    const label = typeof member.name === 'string' && member.name.trim() ? member.name : `Member ${index + 1}`;
-    if (tools && memberToolIds(member).some((id) => !tools.has(id.toLowerCase()))) {
-      issues.push({ nodeId: leadNodeId, message: MEMBER_LINT_COPY.tool(label), severity: 'warning' });
-    }
-    if (skills && memberSkillIds(member).some((id) => !skills.has(id.toLowerCase()))) {
-      issues.push({ nodeId: leadNodeId, message: MEMBER_LINT_COPY.skill(label), severity: 'warning' });
-    }
+    const label =
+      typeof member.name === 'string' && member.name.trim() ? member.name : `Member ${index + 1}`;
+    const warn = (message: string) =>
+      issues.push({ nodeId: leadNodeId, message, severity: 'warning' });
+    const dangling = (catalog: Set<string> | null, ids: string[]) =>
+      catalog !== null && ids.some((id) => !catalog.has(id.toLowerCase()));
+
+    if (dangling(tools, memberToolIds(member))) warn(MEMBER_LINT_COPY.tool(label));
+    if (dangling(skills, memberSkillIds(member))) warn(MEMBER_LINT_COPY.skill(label));
+    const persona = memberPersonaId(member);
+    if (persona && dangling(personas, [persona])) warn(MEMBER_LINT_COPY.persona(label));
+    if (dangling(policies, memberPolicyIds(member))) warn(MEMBER_LINT_COPY.policy(label));
   });
   return issues;
 }

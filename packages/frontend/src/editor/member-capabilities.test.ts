@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest';
 
 import {
   hasLegacyTools,
+  memberAgentId,
+  memberPersonaId,
+  memberPolicyIds,
+  setAgentPatch,
+  setPersonaPatch,
+  togglePolicyPatch,
   hasUnreadableSkills,
   legacyToolIdsInCatalog,
   legacyToolsLostOnSwitch,
@@ -208,5 +214,49 @@ describe('patches commit through applyMemberEdit and touch exactly one member', 
     );
     const out = (next.params.members as MemberRecord[])[0];
     expect(Object.keys(out)).toEqual(['name', 'description', 'tool_ids']);
+  });
+});
+
+// -- CW-MC 2.2/2.3: agent reference + prompt-slot facets ---------------------
+
+describe('agent reference', () => {
+  it('reads a set agent_id', () => {
+    expect(memberAgentId({ agent_id: 'ag-1' })).toBe('ag-1');
+  });
+
+  it('treats absent, blank and non-string as no reference', () => {
+    expect(memberAgentId({})).toBeNull();
+    expect(memberAgentId({ agent_id: '   ' })).toBeNull();
+    expect(memberAgentId({ agent_id: 42 })).toBeNull();
+  });
+
+  /* `applyMemberEdit` overlays keys, it cannot delete them, so clearing writes
+     a blank the runtime reads as "no reference". */
+  it('clears by writing a blank rather than dropping the key', () => {
+    expect(setAgentPatch(null)).toEqual({ agent_id: '' });
+    expect(setAgentPatch('ag-1')).toEqual({ agent_id: 'ag-1' });
+  });
+});
+
+describe('persona and policy slots', () => {
+  it('reads the persona id, ignoring blanks', () => {
+    expect(memberPersonaId({ persona_id: 'p-1' })).toBe('p-1');
+    expect(memberPersonaId({ persona_id: '' })).toBeNull();
+    expect(memberPersonaId({})).toBeNull();
+  });
+
+  it('sets and clears the persona', () => {
+    expect(setPersonaPatch('p-1')).toEqual({ persona_id: 'p-1' });
+    expect(setPersonaPatch(null)).toEqual({ persona_id: '' });
+  });
+
+  it('toggles policies, preserving authored order', () => {
+    expect(togglePolicyPatch({ policy_ids: ['a'] }, 'b')).toEqual({ policy_ids: ['a', 'b'] });
+    expect(togglePolicyPatch({ policy_ids: ['a', 'b'] }, 'a')).toEqual({ policy_ids: ['b'] });
+    expect(togglePolicyPatch({}, 'a')).toEqual({ policy_ids: ['a'] });
+  });
+
+  it('ignores non-string policy ids', () => {
+    expect(memberPolicyIds({ policy_ids: ['a', 7, null] as unknown[] })).toEqual(['a']);
   });
 });

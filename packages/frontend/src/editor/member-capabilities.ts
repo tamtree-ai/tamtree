@@ -1,7 +1,8 @@
 /**
- * member-capabilities — the derivation + edit rules for a crew member's tools
- * and skills (CW-MC 1.3), shared by the member inspector, the member node chips
- * and the editor lint so all three agree on one answer.
+ * member-capabilities — the derivation + edit rules for a crew member's
+ * capabilities: tools and skills (CW-MC 1.3), and the agent reference plus
+ * persona/policy slots (CW-MC 2.2/2.3). Shared by the member inspector, the
+ * member node chips and the editor lint so all three agree on one answer.
  *
  * Pure and React-free (IC5): member records in, ids / counts / patches out.
  *
@@ -132,4 +133,39 @@ export function legacyToolsLostOnSwitch(
 ): number {
   const total = Array.isArray(member.tools) ? member.tools.length : 0;
   return Math.max(0, total - legacyToolIdsInCatalog(member, catalogToolIds).length);
+}
+
+// -- CW-MC 2.2/2.3: agent reference + prompt-slot facets ----------------------
+
+/** The published agent this member is based on, if any (CW-MC 2.2). */
+export function memberAgentId(member: MemberRecord): string | null {
+  return typeof member.agent_id === 'string' && member.agent_id.trim() ? member.agent_id : null;
+}
+
+/** The member's own policy attachments (slot ②). */
+export function memberPolicyIds(member: MemberRecord): string[] {
+  return stringIds(member.policy_ids);
+}
+
+/** The member's own persona (slot ①), or null. */
+export function memberPersonaId(member: MemberRecord): string | null {
+  return typeof member.persona_id === 'string' && member.persona_id.trim()
+    ? member.persona_id
+    : null;
+}
+
+export function togglePolicyPatch(member: MemberRecord, policyId: string): Partial<MemberRecord> {
+  return { policy_ids: toggle(memberPolicyIds(member), policyId) };
+}
+
+/** Set or clear the member's persona. Clearing writes an empty string rather
+ *  than removing the key — `applyMemberEdit` overlays, it cannot delete — and
+ *  the runtime treats a blank id as "no persona". */
+export function setPersonaPatch(personaId: string | null): Partial<MemberRecord> {
+  return { persona_id: personaId ?? '' };
+}
+
+/** Set or clear the member's agent reference (same blanking rule). */
+export function setAgentPatch(agentId: string | null): Partial<MemberRecord> {
+  return { agent_id: agentId ?? '' };
 }

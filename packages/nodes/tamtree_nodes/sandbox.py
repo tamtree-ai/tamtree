@@ -75,13 +75,20 @@ class SandboxResult:
         self.timed_out = timed_out
 
 
-def sandbox_env() -> dict[str, str]:
-    """SEC-D1 environment: `PATH` plus the explicit passthrough allowlist."""
+def sandbox_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """SEC-D1 environment: `PATH` plus the explicit passthrough allowlist.
+
+    `extra` is for values the *runtime* needs rather than the user's code — a
+    package cache location, for instance. It is applied last but is still an
+    allowlist: nothing from the worker's own environment reaches the sandbox
+    unless it is named here or in the passthrough list.
+    """
     env = {"PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")}
     for name in _ENV_PASSTHROUGH:
         value = os.environ.get(name)
         if value is not None:
             env[name] = value
+    env.update(extra or {})
     return env
 
 
@@ -257,6 +264,7 @@ async def run_sandboxed(
     network_off: bool,
     files: dict[str, str] | None = None,
     limit_address_space: bool = True,
+    extra_env: dict[str, str] | None = None,
 ) -> SandboxResult:
     """Run `argv` under SEC-D1, feeding `payload` on stdin.
 
@@ -300,7 +308,7 @@ async def run_sandboxed(
                 timeout_s=timeout_s,
                 network_off=network_off,
             ),
-            env=sandbox_env(),
+            env=sandbox_env(extra_env),
             cwd=workdir,
         )
         try:

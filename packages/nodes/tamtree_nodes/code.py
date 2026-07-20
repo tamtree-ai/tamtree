@@ -34,6 +34,13 @@ from tamtree_sdk import (
 )
 from tamtree_sdk.tools import NetworkLevel
 
+from tamtree_nodes.packages import (
+    PackagePaths,
+    PackageProvider,
+    PackageUnavailable,
+    build_packages,
+    set_hash,
+)
 from tamtree_nodes.sandbox import MAX_PAYLOAD_BYTES, PayloadTooLarge, run_sandboxed
 from tamtree_nodes.utility import _manifest
 
@@ -141,9 +148,20 @@ def _host_allowed(address):
 import os as _os
 
 _scratch = _os.path.realpath(_os.getcwd())
+# Declared packages (CN6): the cache directory is readable and on sys.path, and
+# nothing else is added — the grant comes from the runtime, not from user code.
+_pkg_path = payload.get("python_path")
+if _pkg_path:
+    sys.path.insert(0, _pkg_path)
 _readable = tuple(
     _os.path.realpath(p)
-    for p in {sys.prefix, sys.base_prefix, _os.path.dirname(_os.__file__), _scratch}
+    for p in {
+        sys.prefix,
+        sys.base_prefix,
+        _os.path.dirname(_os.__file__),
+        _scratch,
+        *(payload.get("read_roots") or []),
+    }
     if p
 )
 
@@ -367,6 +385,7 @@ class _SpawnPlan(NamedTuple):
     argv: Callable[[str], list[str]]
     files: dict[str, str]
     limit_address_space: bool
+    extra_env: dict[str, str]
 
 
 def _deno_binary() -> str:
@@ -379,12 +398,15 @@ def _deno_binary() -> str:
     return binary
 
 
-def _spawn_plan(language: str, limits: ToolLimits) -> _SpawnPlan:
+def _spawn_plan(language: str, limits: ToolLimits, paths: PackagePaths) -> _SpawnPlan:
     if language == "python":
+        # The launcher puts the cache on sys.path itself (it is in the payload),
+        # so nothing leaks through the environment.
         return _SpawnPlan(
             argv=lambda _workdir: [sys.executable, "-I", "-c", _PY_LAUNCHER],
             files={},
             limit_address_space=True,
+            extra_env={},
         )
 
     deno = _deno_binary()
@@ -401,7 +423,10 @@ def _spawn_plan(language: str, limits: ToolLimits) -> _SpawnPlan:
             "--quiet",
             "--no-prompt",
             "--no-remote",
-            f"--allow-read={workdir}",
+            # Read covers the scratch dir plus any package cache; write never
+            # does — a run must not be able to alter the modules a later run
+            # imports (TI-3).
+            "--allow-read=" + ",".join([workdir, *paths.read_roots]),
             f"--allow-write={workdir}",
             # V8's own heap cap: the RLIMIT_AS the Python path uses would stop
             # Deno from starting at all (see `limit_address_space` below).
@@ -419,6 +444,7 @@ def _spawn_plan(language: str, limits: ToolLimits) -> _SpawnPlan:
     return _SpawnPlan(
         argv=argv,
         files={_LAUNCHER_FILENAME: _JS_LAUNCHER},
+        extra_env=({"DENO_DIR": paths.deno_dir} if paths.deno_dir else {}),
         # SEC-D1 divergence, flagged not silent: V8 reserves a multi-terabyte
         # virtual-memory cage at startup, so `RLIMIT_AS = memory_mb` makes Deno
         # fail to boot rather than cap it. Memory is capped at the V8 heap
@@ -434,8 +460,15 @@ class SubprocessToolRuntime:
 
     name: ClassVar[str] = "subprocess"
 
-    def __init__(self) -> None:
+    def __init__(self, packages: PackageProvider | None = None) -> None:
         self._ledger: dict[str, ToolResult] = {}
+        self._packages = packages
+
+    def set_package_provider(self, packages: PackageProvider | None) -> None:
+        """Attach the package cache (T3.2). Set by `build_tool_runtime` on the
+        registry's singleton, so the worker and the studio share one cache and
+        one code path (I3)."""
+        self._packages = packages
 
     async def execute(
         self,
@@ -458,6 +491,23 @@ class SubprocessToolRuntime:
         if idempotency_key is not None:
             self._ledger[idempotency_key] = result
         return result
+
+    async def _package_paths(self, input: dict[str, Any], language: str) -> PackagePaths:
+        """Resolve the node's declared package set to on-disk paths, building the
+        cache entry if this worker hasn't seen it. No declared packages is the
+        common case and costs nothing."""
+        digest = input.get("package_set_hash")
+        if not digest:
+            return PackagePaths()
+        if self._packages is None:
+            raise PackageUnavailable(
+                "this step uses packages, but package support isn't configured on this worker"
+            )
+        return await self._packages.ensure(
+            workspace_id=str(input.get("workspace_id") or ""),
+            language=language,
+            set_hash=str(digest),
+        )
 
     async def _run(self, tool: ToolSpec, input: dict[str, Any], limits: ToolLimits) -> ToolResult:
         started = time.monotonic()
@@ -485,6 +535,13 @@ class SubprocessToolRuntime:
         if not isinstance(code, str) or not code.strip():
             return fail("input['code'] must be a non-empty string")
 
+        # CN6: a declared package set must be `ready` *and* built before the
+        # sandbox starts. Failing here keeps run time free of registry access.
+        try:
+            paths = await self._package_paths(input, language)
+        except PackageUnavailable as error:
+            return fail(str(error))
+
         payload = json.dumps(
             {
                 "code": code,
@@ -492,11 +549,13 @@ class SubprocessToolRuntime:
                 "inputs": input.get("inputs", {}),
                 "network": limits.network,
                 "egress_allowlist": limits.egress_allowlist,
+                "python_path": paths.python_path,
+                "read_roots": list(paths.read_roots),
             }
         ).encode()
 
         try:
-            spawn = _spawn_plan(language, limits)
+            spawn = _spawn_plan(language, limits, paths)
         except MissingRuntime as error:
             return fail(str(error))
         try:
@@ -508,6 +567,7 @@ class SubprocessToolRuntime:
                 network_off=not limits.allow_network,
                 files=spawn.files,
                 limit_address_space=spawn.limit_address_space,
+                extra_env=spawn.extra_env,
             )
         except PayloadTooLarge as error:
             return fail(_PAYLOAD_TOO_LARGE[error.channel])
@@ -626,13 +686,23 @@ class CodeNode:
             inputs = build_inputs(ctx.param("input_data"))
         except ValueError as error:
             raise RuntimeError(f"Code node failed: {error}") from error
+        language = str(ctx.param("language") or "python")
+        # The node computes the set hash from its own params — the same function
+        # the save path used — so the runtime never has to guess which closure a
+        # step meant, and never queries a database itself.
+        try:
+            specs = build_packages(ctx.param("packages"), language=language)
+        except ValueError as error:
+            raise RuntimeError(f"Code node failed: {error}") from error
         result = await self._runtime.execute(
             ToolSpec(id=f"code:{ctx.node_id}", kind="code"),
             {
-                "language": ctx.param("language") or "python",
+                "language": language,
                 "code": ctx.param("code") or "",
                 "items": items,
                 "inputs": inputs,
+                "workspace_id": ctx.workspace_id,
+                "package_set_hash": set_hash(specs, language=language) if specs else None,
             },
             workspace_id=ctx.workspace_id,
             idempotency_key=None,

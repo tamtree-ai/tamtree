@@ -14,11 +14,14 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, Protocol
 
 __all__ = [
     "MAX_PACKAGES_PER_NODE",
+    "PackagePaths",
+    "PackageProvider",
     "PackageSpec",
+    "PackageUnavailable",
     "build_packages",
     "set_hash",
 ]
@@ -115,3 +118,42 @@ def set_hash(specs: list[PackageSpec], *, language: str) -> str:
         sort_keys=True,
     )
     return hashlib.sha256(payload.encode()).hexdigest()
+
+
+class PackagePaths(NamedTuple):
+    """Where a built package set lives on this worker.
+
+    `read_roots` is what the sandbox must be allowed to read — passed straight to
+    the SEC-D1 confinement rather than assembled there, so adding a language
+    cannot accidentally widen the filesystem grant.
+    """
+
+    #: Directory to prepend to `sys.path` (Python), or None.
+    python_path: str | None = None
+    #: `DENO_DIR` holding the cached npm modules (JavaScript), or None.
+    deno_dir: str | None = None
+    read_roots: tuple[str, ...] = ()
+
+
+class PackageUnavailable(Exception):
+    """A declared package set can't be used for this run.
+
+    The message is shown to the person who wrote the step, so it says which of
+    the three things went wrong — still resolving, resolution failed, or the
+    install itself failed — rather than a generic failure.
+    """
+
+
+class PackageProvider(Protocol):
+    """Seam between the sandbox and the package cache (T3.2).
+
+    Implemented in the server (`code_package_store.py`), because building a cache
+    entry means a database lookup and a network install — neither of which
+    belongs in a node. The runtime only ever asks "give me the paths for this
+    set", and gets either paths or a plain-language refusal.
+    """
+
+    async def ensure(self, *, workspace_id: str, language: str, set_hash: str) -> PackagePaths:
+        """Return the built paths for a `ready` set, building the cache entry on
+        a miss. Raises `PackageUnavailable` if the set is not usable."""
+        ...

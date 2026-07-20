@@ -42,6 +42,7 @@ __all__ = [
     "SubprocessToolRuntime",
     "build_hosts",
     "build_inputs",
+    "explain_error",
     "resolve_network_level",
 ]
 
@@ -258,6 +259,42 @@ try {
 
 _LOG_MAX_LINES = 200
 _LOG_MAX_BYTES = 64 * 1024
+
+#: I5, as signed off at CP-C1: *prefix* the exception, never replace it. A
+#: mapper that paraphrases an exception it doesn't recognise produces confident
+#: nonsense, so only the handful that genuinely recur get a sentence, and the
+#: original line always follows verbatim. Anything unrecognised passes through
+#: untouched. Keys are matched against the start of the error line.
+_ERROR_HINTS: tuple[tuple[str, str], ...] = (
+    ("KeyError", "Your code asked for a field that isn't there."),
+    ("IndexError", "Your code asked for an item past the end of a list."),
+    ("NameError", "Your code used a name that hasn't been defined."),
+    ("ZeroDivisionError", "Your code divided by zero."),
+    ("JSONDecodeError", "Your code tried to read text that isn't valid JSON."),
+    ("ModuleNotFoundError", "Your code imported something this step doesn't have."),
+    ("ReferenceError", "Your code used a name that hasn't been defined."),
+)
+
+#: The empty-value case is worth a hint whichever exception carries it — it
+#: arrives as `AttributeError` as often as `TypeError`, and "NoneType" is the
+#: signal, not the class. A bare TypeError with no `None` in it says plenty on
+#: its own and gets nothing.
+_NONE_HINT = "Something your code expected to have a value was empty."
+
+
+def explain_error(message: str) -> str:
+    """Prepend one plain sentence to the recurring failures, keeping the
+    exception line intact behind it."""
+    line = message.strip()
+    if not line:
+        return message
+    if "NoneType" in line or "of null" in line or "of undefined" in line:
+        return f"{_NONE_HINT} {line}"
+    for prefix, hint in _ERROR_HINTS:
+        if line.startswith(prefix):
+            return f"{hint} {line}"
+    return line
+
 
 _MAX_PAYLOAD_MB = MAX_PAYLOAD_BYTES // (1024 * 1024)
 # SEC-D1 caps both directions at 10 MB and treats an over-cap as a node error.
@@ -483,7 +520,9 @@ class SubprocessToolRuntime:
             # noise in front of the only useful sentence.
             detail = run.stderr.decode(errors="replace").strip().splitlines()
             last = detail[-1].strip() if detail else ""
-            return fail(last or f"code stopped with exit status {run.returncode}")
+            if not last:
+                return fail(f"code stopped with exit status {run.returncode}")
+            return fail(explain_error(last))
         try:
             output = json.loads(run.stdout)
         except json.JSONDecodeError:

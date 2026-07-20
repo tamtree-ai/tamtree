@@ -161,3 +161,99 @@ async def test_run_code_rejects_unknown_language(api: httpx.AsyncClient) -> None
     flow_id = await _code_flow(api)
     resp = await _run(api, flow_id, language="ruby", code="items = items")
     assert resp.status_code == 422, resp.text
+
+
+async def _set_policy(
+    api: httpx.AsyncClient, engine: AsyncEngine, *, allow_full: bool, hosts: list[str]
+) -> None:
+    """Write the workspace's egress policy directly. There is no admin UI for it
+    yet (the API surface is the next task), and the point of these tests is the
+    enforcement path, not the CRUD."""
+    from sqlalchemy import text
+
+    me = await api.get("/api/auth/me", headers=CSRF)
+    assert me.status_code == 200, me.text
+    workspace_id = str(me.json()["workspace_id"])
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO code_egress_policies (workspace_id, allowed_hosts, allow_full) "
+                "VALUES (:ws, :hosts, :full) ON CONFLICT (workspace_id) DO UPDATE "
+                "SET allowed_hosts = :hosts, allow_full = :full"
+            ),
+            {"ws": workspace_id, "hosts": hosts, "full": allow_full},
+        )
+
+
+@pytest.mark.code_security
+async def test_run_code_refuses_full_when_the_workspace_forbids_it(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    # D-CN8: without this, Run Code would be a way to exercise egress the
+    # workspace forbids on a saved flow.
+    flow_id = await _code_flow(api)
+    await _set_policy(api, admin_engine, allow_full=False, hosts=["example.com"])
+    resp = await _run(api, flow_id, language="python", code="items = items", network="full")
+    assert resp.status_code == 422, resp.text
+    assert "full internet access" in resp.json()["error"]["message"]
+
+
+@pytest.mark.code_security
+async def test_run_code_refuses_a_host_outside_the_policy(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    flow_id = await _code_flow(api)
+    await _set_policy(api, admin_engine, allow_full=False, hosts=["example.com"])
+    resp = await _run(
+        api,
+        flow_id,
+        language="python",
+        code="items = items",
+        network="allowlist",
+        network_hosts=["evil.test"],
+    )
+    assert resp.status_code == 422, resp.text
+    assert "evil.test" in resp.json()["error"]["message"]
+
+
+@pytest.mark.code_security
+async def test_run_code_allows_a_host_the_policy_permits(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    # The bound has to permit, or "refuse everything" would pass the two above.
+    flow_id = await _code_flow(api)
+    await _set_policy(api, admin_engine, allow_full=False, hosts=["example.com"])
+    resp = await _run(
+        api,
+        flow_id,
+        language="python",
+        code="items = items",
+        network="allowlist",
+        network_hosts=["api.example.com"],
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["ok"] is True
+
+
+@pytest.mark.code_security
+async def test_saving_a_flow_refuses_egress_beyond_the_policy(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    # Save time is where the author can actually fix it, so the bound is enforced
+    # there too — not only on the Run Code path.
+    await _set_policy(api, admin_engine, allow_full=False, hosts=["example.com"])
+    definition = {
+        **CODE_FLOW,
+        "nodes": [
+            CODE_FLOW["nodes"][0],
+            {
+                **CODE_FLOW["nodes"][1],
+                "params": {**CODE_FLOW["nodes"][1]["params"], "network": "full"},
+            },
+        ],
+    }
+    resp = await api.post(
+        "/api/flows", json={"name": "over-broad", "definition": definition}, headers=CSRF
+    )
+    assert resp.status_code == 422, resp.text
+    assert "run" in resp.json()["error"]["message"]  # names the offending node

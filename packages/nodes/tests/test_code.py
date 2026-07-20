@@ -148,3 +148,33 @@ class TestSubprocessRuntimeContract(ToolRuntimeContract):
 
     def make_runtime(self) -> SubprocessToolRuntime:
         return SubprocessToolRuntime()
+
+
+# --- I5 error copy (signed off at CP-C1: prefix, never replace) -------------
+
+
+async def test_key_error_leads_with_a_plain_sentence_then_the_exception() -> None:
+    result = await _run_code("items = [{'json': {'x': inputs['missing']}}]", inputs={})
+    assert result.ok is False
+    assert result.error is not None
+    assert result.error.startswith("Your code asked for a field that isn't there.")
+    assert "KeyError: 'missing'" in result.error  # the specific still survives
+
+
+async def test_none_type_errors_get_the_empty_value_hint() -> None:
+    result = await _run_code("items = None\nitems.append(1)")
+    assert result.error is not None
+    assert result.error.startswith("Something your code expected to have a value was empty.")
+
+
+async def test_an_unrecognised_exception_is_left_alone() -> None:
+    # The whole point of prefixing rather than replacing: a mapper that
+    # paraphrases what it doesn't recognise invents confident nonsense.
+    result = await _run_code("raise ValueError('a very specific thing went wrong')")
+    assert result.error == "ValueError: a very specific thing went wrong"
+
+
+async def test_a_bare_type_error_keeps_its_own_message() -> None:
+    result = await _run_code("items = 1 + 'two'")
+    assert result.error is not None
+    assert result.error.startswith("TypeError")

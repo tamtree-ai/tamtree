@@ -1307,11 +1307,20 @@ async def test_code(
     # level identically (I3 applied to configuration, not just execution).
     from tamtree_nodes.code import build_hosts, resolve_network_level
 
+    from tamtree_server.code_egress import PolicyViolation, check_egress, load_policy
+
     try:
         network = resolve_network_level(body.network, body.allow_network)
         hosts = build_hosts(body.network_hosts)
     except ValueError as error:
         raise ApiError(422, "validation_error", str(error)) from error
+    # The same workspace bound flow-save enforces (D-CN8). Without it, Run Code
+    # would be a way to exercise egress the workspace forbids on a saved flow.
+    async with _tx(deps, ctx.workspace_id) as conn:
+        try:
+            check_egress(await load_policy(conn), network, hosts)
+        except PolicyViolation as error:
+            raise ApiError(422, "validation_error", str(error)) from error
     limits = ToolLimits(
         timeout_s=min(int(body.timeout_s or 30), 30),
         network=network,

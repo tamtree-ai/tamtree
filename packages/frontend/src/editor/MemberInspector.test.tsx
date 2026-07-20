@@ -1,8 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { FACET_FLASH_CLASS, MEMBER_FACET_ANCHORS } from './inspector-focus';
+import type { MemberFacet } from './member-readthrough';
 import { MemberInspector } from './MemberInspector';
 import type { MemberRecord, SyntheticMemberNode } from './members-projection';
 
@@ -35,7 +37,7 @@ function memberNode(member: MemberRecord): SyntheticMemberNode {
   };
 }
 
-function setup(member: MemberRecord) {
+function setup(member: MemberRecord, focusFacet?: { facet: MemberFacet; nonce: number }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const json = (body: unknown) =>
     Promise.resolve(
@@ -57,7 +59,7 @@ function setup(member: MemberRecord) {
     }),
   );
   const onCommitPatch = vi.fn();
-  render(
+  const { rerender } = render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
       <MemberInspector
@@ -67,11 +69,27 @@ function setup(member: MemberRecord) {
         onCommit={vi.fn()}
         onCommitPatch={onCommitPatch}
         onRemove={vi.fn()}
+        focusFacet={focusFacet}
       />
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  return { onCommitPatch };
+  return { onCommitPatch, rerender: (next: { facet: MemberFacet; nonce: number }) =>
+    rerender(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+        <MemberInspector
+          member={memberNode(member)}
+          onInput={vi.fn()}
+          onChange={vi.fn()}
+          onCommit={vi.fn()}
+          onCommitPatch={onCommitPatch}
+          onRemove={vi.fn()}
+          focusFacet={next}
+        />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    ) };
 }
 
 describe('MemberInspector capability pickers (CW-MC 1.3)', () => {
@@ -217,5 +235,51 @@ describe('MemberInspector persona and policies (CW-MC 2.3)', () => {
   it('offers the persona catalog with an explicit no-persona option', async () => {
     setup({ name: 'Researcher' });
     expect(await screen.findByRole('combobox', { name: 'Member persona' })).toBeInTheDocument();
+  });
+});
+
+describe('MemberInspector facet focus (CW-MC 3.3)', () => {
+  beforeEach(() => {
+    // jsdom implements no scrolling; the assertion is that we asked for it.
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  it('renders an anchor for every facet a capability tile can point at', async () => {
+    setup({ name: 'Researcher' });
+    await screen.findByRole('checkbox', { name: /Order lookup/ });
+
+    // The strip's tiles are useless if these ids are absent — the class of
+    // "component tested, never mounted" gap that bit batches 2 and 4.
+    for (const id of Object.values(MEMBER_FACET_ANCHORS)) {
+      expect(document.getElementById(id)).not.toBeNull();
+    }
+  });
+
+  it('scrolls to and flashes the facet a tile named', async () => {
+    setup({ name: 'Researcher' }, { facet: 'skills', nonce: 1 });
+    await screen.findByRole('checkbox', { name: /Tone/ });
+
+    const skills = document.getElementById(MEMBER_FACET_ANCHORS.skills)!;
+    expect(skills.scrollIntoView).toHaveBeenCalled();
+    expect(skills.classList.contains(FACET_FLASH_CLASS)).toBe(true);
+  });
+
+  it('re-focuses when the same tile is clicked again (the nonce, not the facet)', async () => {
+    const { rerender } = setup({ name: 'Researcher' }, { facet: 'tools', nonce: 1 });
+    await screen.findByRole('checkbox', { name: /Order lookup/ });
+
+    const tools = document.getElementById(MEMBER_FACET_ANCHORS.tools)!;
+    (tools.scrollIntoView as ReturnType<typeof vi.fn>).mockClear();
+
+    rerender({ facet: 'tools', nonce: 2 });
+    expect(tools.scrollIntoView).toHaveBeenCalled();
+  });
+
+  it('does nothing until a tile asks', async () => {
+    setup({ name: 'Researcher' });
+    await screen.findByRole('checkbox', { name: /Order lookup/ });
+
+    const tools = document.getElementById(MEMBER_FACET_ANCHORS.tools)!;
+    expect(tools.classList.contains(FACET_FLASH_CLASS)).toBe(false);
   });
 });

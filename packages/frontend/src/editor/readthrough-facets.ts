@@ -1,0 +1,101 @@
+/**
+ * readthrough-facets — the primitives both capability strips are built from:
+ * the label/glyph table, the count phrasing, and the side-effecting ("needs
+ * approval") enrichment. Extracted from `agent-readthrough.ts` at Task 3.3 so
+ * the member strip reuses these derivations instead of growing a second copy
+ * that could drift on the one thing that matters — the approval count (§6.8).
+ *
+ * Pure and React-free (IC5). Everything here is phrased for the canvas reader,
+ * not the schema (IM6): "3 tools · 1 needs approval", never `side_effecting`.
+ */
+
+import type { AgentFacet } from '../components/attachments/agent-anchors';
+import type { Tool } from '../lib/tools';
+
+/** The seven read-through facets — the keys of the agent-config anchor table, so
+ *  a tile and the section it opens can never disagree. */
+export type ReadthroughKind = AgentFacet;
+
+export interface ReadthroughTile {
+  kind: ReadthroughKind;
+  /** The facet name, e.g. "Tools". */
+  label: string;
+  /** Plain-language specifics, e.g. "3 tools · 1 needs approval". */
+  detail: string;
+  glyph: string;
+  /** Deep link into the agent-detail section that edits this facet, or `null`
+   *  when there is no agent page behind the facet — a crew member's own inline
+   *  tools live in the inspector, not on any agent (Task 3.3). */
+  href: string | null;
+  /** Nothing attached (an unset persona, zero tools…) — render muted. */
+  empty: boolean;
+}
+
+/** Catalogs that enrich bare id lists into plain-language detail. Optional: when
+ *  a catalog is absent the affected tile falls back to a plain count. Pass the
+ *  same react-query results the agent detail page already loads (key `['tools']`)
+ *  so editing the agent invalidates and refreshes the canvas for free. */
+export interface ReadthroughCatalogs {
+  /** Tool risk lookup — lets the tools tile surface the side-effecting (approval)
+   *  count, the one enrichment the demo calls out (`refunds✋`). */
+  tools?: readonly Pick<Tool, 'id' | 'side_effecting'>[];
+}
+
+/** What one facet says, before it becomes a tile. */
+export interface FacetDetail {
+  detail: string;
+  empty: boolean;
+}
+
+export const FACET_META: Record<ReadthroughKind, { label: string; glyph: string }> = {
+  model: { label: 'Model', glyph: '⚙️' },
+  tools: { label: 'Tools', glyph: '🔧' },
+  skills: { label: 'Skills', glyph: '📎' },
+  knowledge: { label: 'Knowledge', glyph: '📚' },
+  persona: { label: 'Persona', glyph: '🎭' },
+  memory: { label: 'Memory', glyph: '🧠' },
+  guardrails: { label: 'Guardrails', glyph: '🛡️' },
+};
+
+export function plural(count: number, noun: string, plate = `${noun}s`): string {
+  return `${count} ${count === 1 ? noun : plate}`;
+}
+
+/** `"3 tools · 1 needs approval"` — the approval count is the whole reason the
+ *  tools tile takes a catalog. Ids the catalog does not know are counted as
+ *  tools (they still bind if the catalog is merely still loading) but never as
+ *  risky: claiming "needs approval" from missing data would be the wrong lie. */
+export function toolsDetail(
+  toolIds: readonly string[],
+  catalogs: ReadthroughCatalogs = {},
+): FacetDetail {
+  const count = toolIds.length;
+  if (count === 0) return { detail: 'No tools yet', empty: true };
+  const risk = catalogs.tools;
+  const risky = risk
+    ? toolIds.filter((id) => risk.find((tool) => tool.id === id)?.side_effecting).length
+    : 0;
+  const base = plural(count, 'tool');
+  return {
+    detail: risky > 0 ? `${base} · ${risky} need${risky === 1 ? 's' : ''} approval` : base,
+    empty: false,
+  };
+}
+
+/** A plain "n things" facet with its own zero-copy. */
+export function countDetail(
+  count: number,
+  noun: string,
+  emptyCopy: string,
+  plate?: string,
+): FacetDetail {
+  return count === 0
+    ? { detail: emptyCopy, empty: true }
+    : { detail: plural(count, noun, plate), empty: false };
+}
+
+/** The agent-page section that edits a facet — where an inherited member tile
+ *  and every lead tile point. */
+export function agentFacetHref(agentId: string, anchor: string): string {
+  return `/agents/${agentId}#${anchor}`;
+}

@@ -15,9 +15,13 @@
  * a one-click, confirm-guarded switch to picker-managed ids. We do not migrate
  * silently: the flow JSON is the user's, and rewriting it under them on mere
  * selection is the surprise IC7 exists to prevent.
+ *
+ * CW-MC 3.3: each facet's control group carries its `MEMBER_FACET_ANCHORS` id,
+ * so clicking that facet's tile on the canvas strip scrolls here and flashes it
+ * — the inline counterpart of the drawer's scroll-to-section.
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { AttachmentPicker } from '../components/attachments/AttachmentPicker';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
@@ -33,6 +37,8 @@ import {
 import { cn } from '../lib/utils';
 import { AgentReferenceControl, useAgentName } from './AgentReferenceControl';
 import { CONTROL_CLASS } from './controls';
+import { focusMemberFacet, MEMBER_FACET_ANCHORS } from './inspector-focus';
+import type { MemberFacet } from './member-readthrough';
 import {
   hasLegacyTools,
   hasUnreadableSkills,
@@ -65,6 +71,10 @@ export interface MemberInspectorProps {
   onCommitPatch?: (patch: Partial<MemberRecord>) => void;
   /** Remove this member (already confirmed by the caller's dialog). */
   onRemove: () => void;
+  /** A capability tile was clicked on the canvas: scroll to that facet's control
+   *  and flash it. The `nonce` is what makes a *repeat* click on the same tile
+   *  re-focus — the facet alone would be an unchanged prop. */
+  focusFacet?: { facet: MemberFacet; nonce: number } | null;
 }
 
 /** Radix Select has no empty-string value, so "none" needs a sentinel. */
@@ -74,9 +84,19 @@ function str(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+/** A labelled control group. `anchor` is the facet id the canvas strip scrolls
+ *  to — set it on every group a read-through tile can point at. */
+function Field({
+  label,
+  anchor,
+  children,
+}: {
+  label: string;
+  anchor?: string;
+  children: React.ReactNode;
+}) {
   return (
-    <div className="flex flex-col gap-1.5">
+    <div id={anchor} className="flex scroll-mt-2 flex-col gap-1.5">
       <Label>{label}</Label>
       {children}
     </div>
@@ -94,11 +114,22 @@ export function MemberInspector({
   onCommit,
   onCommitPatch,
   onRemove,
+  focusFacet,
 }: MemberInspectorProps) {
   const record = member.member;
   const [confirming, setConfirming] = useState(false);
   const [switching, setSwitching] = useState(false);
   const { personas, policies, skills, tools } = useAttachmentCatalogs();
+
+  /* Keyed on the nonce alone: clicking the same tile twice must re-focus, and
+     the facet is read fresh each time. Catalogs may still be loading, but the
+     control groups render regardless, so there is nothing to wait for. */
+  const focusNonce = focusFacet?.nonce;
+  const focusTarget = focusFacet?.facet;
+  useEffect(() => {
+    if (focusNonce === undefined || !focusTarget) return;
+    focusMemberFacet(focusTarget);
+  }, [focusNonce, focusTarget]);
 
   const toolItems = tools.data?.items ?? [];
   const skillItems = skills.data?.items ?? [];
@@ -178,7 +209,7 @@ export function MemberInspector({
         />
       </Field>
 
-      <Field label="Model">
+      <Field label="Model" anchor={MEMBER_FACET_ANCHORS.model}>
         <ModelPickerControl
           profileValue={record.model_profile}
           tierValue={record.model_tier}
@@ -187,7 +218,7 @@ export function MemberInspector({
         />
       </Field>
 
-      <div className="flex flex-col gap-2">
+      <div id={MEMBER_FACET_ANCHORS.tools} className="flex scroll-mt-2 flex-col gap-2">
         <Label>Tools</Label>
         {legacyTools ? (
           <>
@@ -242,7 +273,7 @@ export function MemberInspector({
         />
       </div>
 
-      <div className="flex flex-col gap-2">
+      <div id={MEMBER_FACET_ANCHORS.skills} className="flex scroll-mt-2 flex-col gap-2">
         <Label>Skills</Label>
         {unreadableSkills && <Note>This member's skills are managed as JSON.</Note>}
         <AttachmentPicker
@@ -263,7 +294,7 @@ export function MemberInspector({
         />
       </div>
 
-      <Field label="Persona">
+      <Field label="Persona" anchor={MEMBER_FACET_ANCHORS.persona}>
         <Select
           value={memberPersonaId(record) ?? NO_PERSONA}
           onValueChange={(next) =>
@@ -284,7 +315,7 @@ export function MemberInspector({
         </Select>
       </Field>
 
-      <div className="flex flex-col gap-2">
+      <div id={MEMBER_FACET_ANCHORS.guardrails} className="flex scroll-mt-2 flex-col gap-2">
         <Label>Policies</Label>
         <AttachmentPicker
           choices={policyItems.map((policy) => ({

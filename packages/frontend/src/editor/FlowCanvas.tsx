@@ -67,6 +67,8 @@ import { AgentReadthrough } from './AgentReadthrough';
 import { CrewChatPanel } from './CrewChatPanel';
 import { MemberInspector } from './MemberInspector';
 import { MemberNode } from './MemberNode';
+import { MemberReadthrough } from './MemberReadthrough';
+import type { MemberFacet } from './member-readthrough';
 import { OutputDrawer } from './OutputDrawer';
 import { ParamPanel } from './ParamPanel';
 import { arePortsCompatible } from './ports';
@@ -149,6 +151,9 @@ export interface EditorSidePanelProps {
   /** Discrete member patch commit — a tools/skills picker toggle (CW-MC 1.3). */
   onMemberCommitPatch?: (patch: Partial<MemberRecord>) => void;
   onMemberRemove?: () => void;
+  /** A member capability tile was clicked — focus that facet in the inspector
+   *  (Task 3.3). */
+  memberFocus?: { facet: MemberFacet; nonce: number } | null;
   onRunFrom?: (nodeId: string) => void;
   runPending?: boolean;
 }
@@ -180,6 +185,7 @@ export function EditorSidePanel({
   onMemberModelChange,
   onMemberCommitPatch,
   onMemberRemove,
+  memberFocus,
   onRunFrom,
   runPending,
 }: EditorSidePanelProps) {
@@ -202,6 +208,7 @@ export function EditorSidePanel({
           onCommit={onParamCommit ?? (() => {})}
           onCommitPatch={onMemberCommitPatch}
           onRemove={onMemberRemove ?? (() => {})}
+          focusFacet={memberFocus}
         />
       )}
       {!selectedMember && (!showCrewChat || selected) && (
@@ -277,6 +284,12 @@ function FlowCanvasInner({
      agent to configure and the facet whose section to scroll to — null when the
      drawer is closed, so the editor route (and the crew chat) never unmounts. */
   const [configFacet, setConfigFacet] = useState<{ agentId: string; facet: AgentFacet } | null>(
+    null,
+  );
+  /* Task 3.3: the member facet a strip tile asked the inspector to focus. The
+     nonce (not the facet) is the effect key, so clicking the same tile twice
+     re-focuses rather than looking like an unchanged prop. */
+  const [memberFocus, setMemberFocus] = useState<{ facet: MemberFacet; nonce: number } | null>(
     null,
   );
 
@@ -992,6 +1005,21 @@ function FlowCanvasInner({
             }
           />
         )}
+        {/* Task 3.3: a selected member gets the same strip. The two can never
+            collide — a member node and the lead node are different selections,
+            and `readthroughAgentId` is undefined unless the LEAD is selected. */}
+        {selectedMember && (
+          <MemberReadthrough
+            member={selectedMember.data.member.member}
+            onFocusFacet={(tile) =>
+              setMemberFocus((current) => ({
+                facet: tile.kind,
+                nonce: (current?.nonce ?? 0) + 1,
+              }))
+            }
+            onOpenAgentFacet={(agentId, tile) => setConfigFacet({ agentId, facet: tile.kind })}
+          />
+        )}
       </div>
       {configFacet && (
         <AgentConfigDrawer
@@ -1019,6 +1047,7 @@ function FlowCanvasInner({
         onMemberModelChange={onMemberModelChange}
         onMemberCommitPatch={onMemberCommitPatch}
         onMemberRemove={onMemberRemove}
+        memberFocus={memberFocus}
         onRunFrom={onRunFrom}
         runPending={runPending}
       />

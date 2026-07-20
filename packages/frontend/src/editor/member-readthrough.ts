@@ -214,12 +214,20 @@ export function memberReadthrough(
 ): MemberReadthroughTile[] {
   return MEMBER_READTHROUGH_ORDER.map((kind) => {
     const { detail, empty, inherited } = facet(kind, member, catalogs, agent);
+    /* Mark the facets this member sets INSTEAD of the agent it is based on.
+       Without it "Skills: 1 skill" and "Tools: 1 tool" look alike whether the
+       agent supplied them or the crew overrode them, and only one of those is
+       safe to change here. Nothing to mark on a self-contained member (every
+       tile would carry it), nor on guardrails, which add rather than replace —
+       their detail already says so. */
+    const overridden = Boolean(agent) && !inherited && kind !== 'guardrails';
     return {
       kind,
       label: FACET_META[kind].label,
       glyph: FACET_META[kind].glyph,
       detail,
       empty,
+      ...(overridden ? { badge: 'only here' } : {}),
       source: inherited ? ('inherited' as const) : ('inline' as const),
       // An inherited facet is edited on its agent, so its tile stays a real
       // link (⌘-click still opens the page). An inline one has no page behind

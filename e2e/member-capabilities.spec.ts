@@ -8,8 +8,8 @@
  * the component suite. The last two batches each shipped a defect that was
  * invisible to jsdom for exactly this reason.
  *
- * Task 3.3/3.4 extend this file with the member strip. Needs the dev stack; no
- * worker (configuring an agent is API + editor state).
+ * Task 3.3/3.4 extended it with the member strip (DoD-4). Needs the dev stack;
+ * no worker (configuring an agent is API + editor state).
  */
 
 import { expect, test, type Page } from '@playwright/test';
@@ -130,6 +130,104 @@ test('every read-through tile is reachable on a standard viewport', async ({ pag
 
   for (const facet of ['Model', 'Tools', 'Skills', 'Knowledge', 'Persona', 'Memory', 'Guardrails']) {
     await expect(page.getByRole('link', { name: new RegExp(`^${facet}:`) })).toBeInViewport({
+      ratio: 1,
+    });
+  }
+});
+
+/** The member inspector, scoped away from the crew chat panel — which stays
+ *  mounted (CSS-hidden) and carries controls of its own. */
+function inspectorOf(page: Page) {
+  return page
+    .getByText('A delegate subagent the lead can hand work to.')
+    .locator('xpath=ancestor::div[contains(@class,"overflow-y-auto")][1]');
+}
+
+test('selecting a member shows its own capability strip (DoD-4)', async ({ page }) => {
+  await login(page);
+  await crewWithLead(page);
+
+  await page.getByRole('button', { name: 'Add member' }).click();
+  const member = page.locator('.react-flow__node-member').first();
+  await member.click();
+  await expect(member).toHaveClass(/selected/);
+
+  // A member with nothing yet is taught, not accused.
+  await expect(page.getByText(/This member has no tools yet/)).toBeVisible();
+  // ...and the LEAD's strip is gone — the lead is no longer the selection.
+  await expect(page.getByRole('link', { name: /^Memory:/ })).toHaveCount(0);
+
+  // Equip it, and the strip replaces the sentence with the member's own facets.
+  const rows = inspectorOf(page).locator('label:has(input[type=checkbox])');
+  await expect(rows.first()).toBeVisible();
+  await rows.first().locator('input').check();
+
+  const tools = page.getByRole('button', { name: /^Tools: 1 tool/ });
+  await expect(tools).toBeVisible();
+  await expect(page.getByText(/This member has no tools yet/)).toHaveCount(0);
+  // Five facets, not the lead's seven: a member owns no memory identity and
+  // nothing delivers knowledge to any runtime yet.
+  await expect(page.getByRole('button', { name: /^Memory:/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Knowledge:/ })).toHaveCount(0);
+});
+
+test('a member tile leads to the control that edits it, without leaving the flow', async ({
+  page,
+}) => {
+  await login(page);
+  await crewWithLead(page);
+  const url = page.url();
+
+  await page.getByRole('button', { name: 'Add member' }).click();
+  await page.locator('.react-flow__node-member').first().click();
+  const inspector = inspectorOf(page);
+  await inspector.locator('label:has(input[type=checkbox])').first().locator('input').check();
+
+  // An inline facet is a button, not a link — there is no agent page behind it.
+  const skills = page.getByRole('button', { name: /^Skills:/ });
+  await expect(skills).toBeVisible();
+  await skills.click();
+
+  // It scrolls the inspector to that control and flashes it (3.3).
+  const skillsField = page.locator('#member-skills');
+  await expect(skillsField).toBeInViewport();
+  await expect(skillsField).toHaveClass(/ring-/);
+  expect(page.url()).toBe(url); // DoD-3 holds for members too
+});
+
+test('a member based on an agent reads through to that agent (2.2 + 3.3)', async ({ page }) => {
+  await login(page);
+  await crewWithLead(page);
+  const url = page.url();
+
+  await page.getByRole('button', { name: 'Add member' }).click();
+  await page.locator('.react-flow__node-member').first().click();
+  const inspector = inspectorOf(page);
+  await inspector.getByRole('combobox', { name: 'Based on agent' }).click();
+  await page.getByRole('option').nth(1).click();
+
+  // Inherited facets stay real links into the agent that supplies them...
+  const skills = page.getByRole('link', { name: /^Skills:/ });
+  await expect(skills).toBeVisible();
+  await expect(skills).toHaveAttribute('href', /^\/agents\/[^#]+#agent-skills$/);
+
+  // ...and an unmodified click opens the drawer over the canvas, not the page.
+  await skills.click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  expect(page.url()).toBe(url);
+});
+
+test('every member tile is reachable on a standard viewport', async ({ page }) => {
+  // The member strip shares the lead's bottom-anchored, wrapping surface — the
+  // one that hid three facets below the fold in batch 4.
+  await login(page);
+  await crewWithLead(page);
+  await page.getByRole('button', { name: 'Add member' }).click();
+  await page.locator('.react-flow__node-member').first().click();
+  await inspectorOf(page).locator('label:has(input[type=checkbox])').first().locator('input').check();
+
+  for (const facet of ['Model', 'Tools', 'Skills', 'Persona', 'Guardrails']) {
+    await expect(page.getByRole('button', { name: new RegExp(`^${facet}:`) })).toBeInViewport({
       ratio: 1,
     });
   }

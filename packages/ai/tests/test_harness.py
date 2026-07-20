@@ -1476,6 +1476,10 @@ async def test_member_tool_attached_by_id_executes_in_a_delegation() -> None:
     result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
     assert runtime.executions == [(_LOOKUP_ID, {"q": "launch"})]
+    # DoD-1's second half: the delegation the picker-attached tool ran inside is
+    # traced with CW3's `run_steps` attribution, exactly as the inline-spec path
+    # is (`test_member_tool_executes_through_runtime_and_streams`).
+    assert [step["node_type"] for step in result["steps"]] == ["crew.delegate"]
 
 
 async def test_id_attached_side_effecting_member_tool_still_parks() -> None:
@@ -2043,6 +2047,53 @@ async def test_member_name_and_description_never_come_from_the_agent() -> None:
     (member,) = config.members
     assert member.name == "Money"
     assert member.description == "crew-local desc"
+
+
+async def test_ui_shaped_member_inherits_the_agents_instructions() -> None:
+    """CW-MC 3.4 regression: the member shape the EDITOR produces must inherit.
+
+    Inheritance is decided by key presence (`model_fields_set`), so any key the
+    editor seeds on a new member is indistinguishable from one the author
+    deliberately blanked. `addMember` used to seed `instructions: ''`, which
+    cost every based-on member the agent's instructions — while model, persona,
+    skills, tools and policies all inherited, making the reference look like it
+    worked. Every test above uses a hand-written member dict with no
+    `instructions` key, which is why none of them saw it.
+
+    This fixture is deliberately the literal `addMember` output plus the
+    picker's `agent_id`. If the editor ever seeds an inherited field again,
+    this fails."""
+    agents = StaticAgents(
+        {
+            "billing": {
+                "instructions": "You handle billing.",
+                "model_profile": "prod sonnet",
+            }
+        }
+    )
+    config = await crew_config_from_flow(
+        crew_flow(members=[{"name": "Member 1", "description": "", "agent_id": "billing"}]),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+    (member,) = config.members
+    assert member.instructions == "You handle billing."
+    assert member.model_profile == "prod sonnet"
+
+
+async def test_member_that_blanked_instructions_by_hand_does_not_re_inherit() -> None:
+    """The other half of the rule: an EXPLICIT blank is still a decision, and
+    must not be silently re-filled from the agent (the CW-MC 2.2 contract)."""
+    agents = StaticAgents({"billing": {"instructions": "You handle billing."}})
+    config = await crew_config_from_flow(
+        crew_flow(members=[{"name": "Member 1", "instructions": "", "agent_id": "billing"}]),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+    (member,) = config.members
+    assert member.instructions == ""
 
 
 async def test_inline_member_fields_override_the_referenced_agent() -> None:

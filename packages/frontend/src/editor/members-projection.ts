@@ -214,11 +214,26 @@ export function applyMemberEdit(
   return withMembers(agentNode, next);
 }
 
-/** Append a blank member with the given name. The other members keep their
- *  references. A blank member carries only the keys the inspector edits; the
- *  harness fills every other `MemberConfig` field from its defaults. */
+/**
+ * Append a blank member with the given name. The other members keep their
+ * references. The harness fills every other `MemberConfig` field from its
+ * defaults.
+ *
+ * ⚠️ A new member carries ONLY the fields that are its own and are never
+ * inherited — `name` and `description` (the lead addresses members by member
+ * name). It must NOT seed `instructions`, even blank. `_resolve_member_agents`
+ * decides inheritance on *key presence* (`model_fields_set`), so a seeded
+ * `instructions: ''` reads as "the author deliberately blanked this" and
+ * silently suppresses the referenced agent's instructions — while model,
+ * persona, skills, tools and policies all inherit. Picking "Based on: Billing
+ * Specialist" would give you a member with everything of that agent except the
+ * one thing it mostly IS. Confirmed against the runtime before the fix;
+ * `test_ui_shaped_member_inherits_the_agents_instructions` guards it there,
+ * and clearing the textarea by hand still writes the key, so a *deliberate*
+ * blank keeps working exactly as designed.
+ */
 export function addMember(agentNode: NodeInstance, name: string): NodeInstance {
-  const blank: MemberRecord = { name, description: '', instructions: '' };
+  const blank: MemberRecord = { name, description: '' };
   return withMembers(agentNode, [...readMembers(agentNode), blank]);
 }
 

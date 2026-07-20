@@ -292,17 +292,18 @@ describe('addMember', () => {
     const members = next.params.members as MemberRecord[];
     expect(members).toHaveLength(2);
     expect(members[0]).toBe(m0);
-    expect(members[1]).toEqual({ name: 'Newcomer', description: '', instructions: '' });
+    // No `instructions` key: seeding one would read as a deliberate blank and
+    // suppress a referenced agent's instructions (see addMember's note).
+    expect(members[1]).toEqual({ name: 'Newcomer', description: '' });
   });
 
   it('creates a fresh array when members was absent or not an array', () => {
     expect((addMember(agentNode(undefined), 'First').params.members as MemberRecord[])[0]).toEqual({
       name: 'First',
       description: '',
-      instructions: '',
     });
     expect(addMember(agentNode('mid-edit'), 'First').params.members).toEqual([
-      { name: 'First', description: '', instructions: '' },
+      { name: 'First', description: '' },
     ]);
   });
 });
@@ -332,5 +333,24 @@ describe('removeMember', () => {
     const agent = agentNode(members);
     expect(() => removeMember(agent, memberNodeId('agent_1', 9))).toThrow(/out of range/);
     expect(agent.params.members).toBe(members);
+  });
+});
+
+describe('addMember and agent-reference inheritance', () => {
+  it('seeds no instructions key — a blank it never chose would suppress inheritance', () => {
+    // `_resolve_member_agents` inherits by key PRESENCE, not truthiness. A
+    // seeded `instructions: ''` therefore reads as a deliberate blank and costs
+    // a based-on member the agent's instructions while everything else
+    // inherits. Confirmed against the runtime before this was fixed.
+    const member = (addMember(agentNode([]), 'New').params.members as MemberRecord[])[0];
+    expect('instructions' in member).toBe(false);
+
+    // A deliberate blank still works: editing the textarea writes the key.
+    const edited = applyMemberEdit(
+      addMember(agentNode([]), 'New'),
+      memberNodeId('agent_1', 0),
+      { instructions: '' },
+    );
+    expect('instructions' in (edited.params.members as MemberRecord[])[0]).toBe(true);
   });
 });

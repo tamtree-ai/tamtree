@@ -29,6 +29,10 @@ export interface ReadthroughTile {
   href: string | null;
   /** Nothing attached (an unset persona, zero tools…) — render muted. */
   empty: boolean;
+  /** A short qualifier rendered as a pill on the tile and appended to its
+   *  accessible name, e.g. a member facet that overrides the agent it is based
+   *  on. Absent on the lead's tiles — they have nothing to qualify. */
+  badge?: string;
 }
 
 /** Catalogs that enrich bare id lists into plain-language detail. Optional: when

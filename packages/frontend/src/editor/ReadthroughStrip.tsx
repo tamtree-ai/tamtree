@@ -42,7 +42,14 @@ function TileBody({ tile }: { tile: ReadthroughTile }) {
         {tile.glyph}
       </span>
       <span className="min-w-0 leading-tight">
-        <span className="block text-[11px] font-[650] text-ink">{tile.label}</span>
+        <span className="flex items-center gap-1.5 text-[11px] font-[650] text-ink">
+          {tile.label}
+          {tile.badge && (
+            <span className="rounded-full bg-neutral-soft px-1.5 py-px text-[9.5px] font-semibold text-ink-2">
+              {tile.badge}
+            </span>
+          )}
+        </span>
         <span className="block truncate text-[10.5px] text-ink-3">{tile.detail}</span>
       </span>
     </>
@@ -56,7 +63,9 @@ function TileCard<T extends ReadthroughTile>({
   tile: T;
   onActivate?: (tile: T) => void;
 }) {
-  const label = `${tile.label}: ${tile.detail}`;
+  // The badge is part of the accessible name, not decoration — "the crew set
+  // this, not the agent" is exactly what a screen-reader user needs too.
+  const label = `${tile.label}: ${tile.detail}${tile.badge ? ` (${tile.badge})` : ''}`;
   const className = cn(TILE_CLASS, tile.empty && 'opacity-60');
 
   if (tile.href === null) {

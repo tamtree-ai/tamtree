@@ -135,6 +135,27 @@ describe('memberReadthrough — a member based on a published agent', () => {
     expect(found).toMatchObject({ detail: '1 tool', source: 'inline', href: null });
   });
 
+  it('badges the facets the crew overrode, so they don’t look inherited', () => {
+    const tiles = memberReadthrough(
+      { agent_id: 'agent_1', tool_ids: ['orders'] },
+      CATALOGS,
+      AGENT,
+    );
+    expect(tiles.find((item) => item.kind === 'tools')?.badge).toBe('only here');
+    expect(tiles.find((item) => item.kind === 'skills')?.badge).toBeUndefined();
+  });
+
+  it('badges nothing on a self-contained member — every tile would carry it', () => {
+    for (const found of memberReadthrough({ tool_ids: ['orders'] }, CATALOGS)) {
+      expect(found.badge).toBeUndefined();
+    }
+  });
+
+  it('never badges guardrails, which add rather than replace', () => {
+    const found = tile({ agent_id: 'agent_1', policy_ids: ['own'] }, 'guardrails', AGENT);
+    expect(found.badge).toBeUndefined();
+  });
+
   it('treats a deliberately blanked field as the member’s own, not as absent', () => {
     // The runtime decides inheritance on `model_fields_set`, not truthiness: a
     // member that blanked its model must not silently re-inherit the agent's.

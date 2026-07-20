@@ -32,6 +32,9 @@ console.log('incoming items:', items.length);
 const times = Number(inputs.repeat);
 items = [{ json: { greeting: 'hello '.repeat(times) } }];`;
 
+const FIX_CODE = `# Fails: the field is called "total", not "amount"
+items = [{'json': {'doubled': item['json']['amount'] * 2}} for item in items]`;
+
 const PKG_CODE = `# Uses a package declared on this step
 from slugify import slugify
 items = [{'json': {'slug': slugify('Hello There World')}}]`;
@@ -72,6 +75,35 @@ async function makeFlow(page, name, code, language, packages) {
     },
     [name, definition(code, language, packages)],
   );
+}
+
+/**
+ * CN7 screenshots need a model, and a real provider key is not available to a
+ * capture harness. The reserved `fake` provider carries a scripted
+ * `mock_response` through the identical Router path, so what is captured is the
+ * real endpoint, the real gates, and the real preview — only the model's
+ * judgement is canned, which a screenshot could never evidence anyway.
+ */
+let scriptedSeq = 0;
+async function seedScriptedModel(page, reply) {
+  // A fresh profile per script: profile names are unique per workspace, and the
+  // newest default is what the endpoint resolves.
+  const name = `scripted-${(scriptedSeq += 1)}`;
+  await page.evaluate(async ([mock, name]) => {
+    const res = await fetch('/api/models', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-Tamtree-Client': 'studio' },
+      body: JSON.stringify({
+        name,
+        provider: 'fake',
+        model: 'gpt-4o-mini',
+        params: { mock_response: mock },
+        is_default: true,
+      }),
+    });
+    if (!res.ok) throw new Error(`seed model failed: ${res.status} ${await res.text()}`);
+  }, [reply, name]);
 }
 
 async function openCodeNode(page, flowId) {
@@ -159,6 +191,46 @@ for (const colorScheme of ['light', 'dark']) {
     .waitForSelector('text=/Ready|Couldn/', { timeout: 60000 })
     .catch(() => console.log('  [warn] package set did not settle in 60s'));
   await shoot(page, `code-node-packages-${colorScheme}`);
+
+  // 8. T4.2: Generate with AI — the prompt bar, then the preview for an empty
+  // step (Insert, no diff to show).
+  await seedScriptedModel(
+    page,
+    '```python\n' +
+      "# Double every amount that came in\n" +
+      "items = [{'json': {**item['json'], 'doubled': item['json']['amount'] * 2}} for item in items]\n" +
+      '```\n' +
+      'Adds a doubled amount to every item.',
+  );
+  const genId = await makeFlow(page, `Code node codegen (${colorScheme})`, '');
+  await openCodeNode(page, genId);
+  await page.click('button:has-text("Generate with AI")');
+  await page.fill(
+    'textarea[aria-label="Describe what this step should do"]',
+    'double the amount on every item',
+  );
+  await shoot(page, `code-node-generate-prompt-${colorScheme}`);
+  await page.getByRole('button', { name: 'Generate', exact: true }).click();
+  await page.waitForSelector('button:has-text("Insert")', { timeout: 30000 });
+  await shoot(page, `code-node-generate-preview-${colorScheme}`);
+
+  // 9. T4.3: Fix with AI — run a failing step, then preview the proposed diff.
+  await seedScriptedModel(
+    page,
+    '```python\n' +
+      "# The field is 'total', not 'amount'\n" +
+      "items = [{'json': {'doubled': item['json']['total'] * 2}} for item in items]\n" +
+      '```\n' +
+      'Reads the total field instead of amount.',
+  );
+  const fixId = await makeFlow(page, `Code node fix (${colorScheme})`, FIX_CODE);
+  await openCodeNode(page, fixId);
+  await page.click('button:has-text("Run code")');
+  await page.waitForSelector('text=/Finished in/', { timeout: 20000 });
+  await page.click('button:has-text("Fix with AI")');
+  await page.getByRole('button', { name: 'Generate', exact: true }).click();
+  await page.waitForSelector('[aria-label="Proposed changes"]', { timeout: 30000 });
+  await shoot(page, `code-node-fix-diff-${colorScheme}`);
 
   await context.close();
 }

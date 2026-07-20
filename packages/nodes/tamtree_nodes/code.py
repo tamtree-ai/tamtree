@@ -202,11 +202,12 @@ class SubprocessToolRuntime:
             return fail(f"code timed out after {limits.timeout_s}s and was killed")
 
         if process.returncode != 0:
+            # I5: lead with what the code actually said (the traceback's last
+            # line), not the exit status — "exited with status 1" is machine
+            # noise in front of the only useful sentence.
             detail = stderr.decode(errors="replace").strip().splitlines()
-            return fail(
-                f"code exited with status {process.returncode}"
-                + (f": {detail[-1]}" if detail else "")
-            )
+            last = detail[-1].strip() if detail else ""
+            return fail(last or f"code stopped with exit status {process.returncode}")
         try:
             output = json.loads(stdout)
         except json.JSONDecodeError:

@@ -152,6 +152,9 @@ export function CodeEditor({
       doc: value,
       extensions: [
         lineNumbers(),
+        // The inspector panel is narrow: wrap instead of scrolling sideways,
+        // so a long line is readable without losing the gutter.
+        EditorView.lineWrapping,
         highlightActiveLine(),
         highlightActiveLineGutter(),
         history(),

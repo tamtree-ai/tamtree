@@ -68,6 +68,20 @@ describe('projectMembers', () => {
     expect(memberNodes[2]).toMatchObject({ name: '', description: '', toolCount: 0 });
   });
 
+  /* CW-MC 1.3: the chip counts what the RUN will bind, so it follows the
+     resolver's precedence (a non-empty `tool_ids` wins over legacy dicts) rather
+     than counting whichever key happens to be present. */
+  it('counts tools by the resolver precedence rule', () => {
+    const { memberNodes } = projectMembers(
+      agentNode([
+        { name: 'picker', tool_ids: ['t-1', 't-2'], tools: [{}] },
+        { name: 'legacy', tools: [{}, {}, {}] },
+        { name: 'empty-ids', tool_ids: [], tools: [{}, {}] },
+      ]),
+    );
+    expect(memberNodes.map((node) => node.toolCount)).toEqual([2, 3, 2]);
+  });
+
   it('positions fan out right of the lead, centered on it, deterministically', () => {
     const agent = agentNode([{ name: 'a' }, { name: 'b' }, { name: 'c' }], [100, 200]);
     const xs = projectMembers(agent).memberNodes.map((n) => n.position.x);
@@ -119,6 +133,13 @@ describe('IC4 round-trip law: membersFromNodes(projectMembers(agent)) is identit
     [{ name: 'min' }, { name: 'also-min', description: 'only these two keys' }],
     // UNKNOWN extra keys must survive (CW3 forward-compat)
     [{ name: 'future', tools: [], skills: [], memory: 'long_term', ui_hint: { x: 5 } }],
+    // CW-MC 1.3: picker-managed, legacy-dict, and both-keys members side by side
+    [
+      { name: 'picker', tool_ids: ['t-1', 't-2'], skills: ['sv-1'] },
+      { name: 'legacy', tools: [{ id: 't-9', type: 'http' }] },
+      { name: 'both', tool_ids: ['t-1'], tools: [{ id: 't-9', type: 'http' }] },
+      { name: 'empty-ids', tool_ids: [], tools: [{ id: 't-9', type: 'http' }] },
+    ],
     // deliberately quirky key ORDER — must be preserved, not normalized
     [{ zeta: 1, alpha: 2, name: 'order', middle: 3 }],
     // nested structures + non-string values
@@ -156,7 +177,15 @@ describe('IC4 round-trip law: membersFromNodes(projectMembers(agent)) is identit
     let seed = 0xc0ffee;
     const rand = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
     const pick = <T,>(xs: T[]) => xs[Math.floor(rand() * xs.length)];
-    const keyBank = ['name', 'description', 'instructions', 'tools', 'skills', 'weird_future_key'];
+    const keyBank = [
+      'name',
+      'description',
+      'instructions',
+      'tools',
+      'tool_ids',
+      'skills',
+      'weird_future_key',
+    ];
     const valBank = [
       'plain',
       'Ünïcödé 🎉',

@@ -24,6 +24,7 @@
  * leak into the runtime `MemberConfig`, so it is forbidden — see 02-phase2 §4).
  */
 
+import { memberSkillCount, memberToolCount } from './member-capabilities';
 import type { NodeInstance } from './types';
 
 /** A single crew member, treated as OPAQUE: this module only reads a few known
@@ -113,8 +114,11 @@ function asString(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
-function countOf(value: unknown): number {
-  return Array.isArray(value) ? value.length : 0;
+/** A non-object member (the law is total over malformed JSON) has no
+ *  capabilities to count; anything else defers to the shared derivation, which
+ *  mirrors the runtime's `tool_ids`-wins precedence. */
+function asRecord(member: MemberRecord): MemberRecord {
+  return member !== null && typeof member === 'object' ? member : {};
 }
 
 /**
@@ -136,8 +140,8 @@ export function projectMembers(agentNode: NodeInstance): MembersProjection {
     },
     name: asString(member?.name),
     description: asString(member?.description),
-    toolCount: countOf(member?.tools),
-    skillCount: countOf(member?.skills),
+    toolCount: memberToolCount(asRecord(member)),
+    skillCount: memberSkillCount(asRecord(member)),
     member,
   }));
   const delegateEdges: SyntheticDelegateEdge[] = memberNodes.map((node) => ({

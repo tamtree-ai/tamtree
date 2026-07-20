@@ -63,7 +63,11 @@ def _provision_roles() -> None:
     settings = Settings()
     admin = make_url(settings.database_url)
     wanted: dict[str, str] = {}
-    for url in (settings.database_url_runtime, settings.engine_database_url):
+    for url in (
+        settings.database_url_runtime,
+        settings.engine_database_url,
+        settings.threads_database_url,
+    ):
         if not url:
             continue
         parsed = make_url(url)
@@ -200,7 +204,10 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         flows=flows,
         models=models,
         object_store=object_store,
-        database_url=make_url(settings.database_url)
+        # H1 (§10.3): the thread-store pool connects as the dedicated
+        # `tamtree_threads` role that owns the `threads` schema — the only
+        # component that may reach conversation state.
+        database_url=make_url(settings.thread_pool_url())
         .set(drivername="postgresql")
         .render_as_string(hide_password=False),
         events=events,

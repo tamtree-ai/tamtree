@@ -81,8 +81,10 @@ class LazyCrewSegmentRunner:
             },
         )
         await pool.open()
-        async with pool.connection() as conn:
-            await conn.execute("CREATE SCHEMA IF NOT EXISTS threads")
+        # The `threads` schema is created + owned by role `tamtree_threads` in
+        # migration 0046 (H1); the worker connects as that role and cannot (and
+        # need not) CREATE it. `setup()` below creates the checkpointer tables
+        # inside it under `search_path=threads`.
         threads = TenantCheckpointer(AsyncPostgresSaver(pool))
         await threads.setup()
         return CrewSegmentRunner(

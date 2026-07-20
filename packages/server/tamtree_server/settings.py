@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     # worker's run/flow/eval/knowledge stores and the crew runner's handed
     # stores all connect through this. Defaults to the admin URL for dev.
     engine_database_url: str = Field(default="", validation_alias="TAMTREE_ENGINE_DATABASE_URL")
+    # H1 / §10.3: the ai-worker thread-store connection — the dedicated
+    # `tamtree_threads` role that owns the `threads` schema. Only the ai-worker
+    # thread pool should ever hold this. Defaults to the admin URL for a
+    # single-superuser dev box (the schema owner can always reach it).
+    threads_database_url: str = Field(default="", validation_alias="TAMTREE_THREADS_DATABASE_URL")
     redis_url: str = Field(
         default="redis://localhost:6379/0",
         validation_alias=AliasChoices("TAMTREE_REDIS_URL", "REDIS_URL"),
@@ -161,6 +166,12 @@ class Settings(BaseSettings):
         """The Temporal worker connection (§10.1): the non-owner
         `tamtree_engine` role in deployment, falling back to the admin URL."""
         return self.engine_database_url or self.database_url
+
+    def thread_pool_url(self) -> str:
+        """The ai-worker thread-store connection (§10.3): the dedicated
+        `tamtree_threads` role in deployment, falling back to the admin URL for
+        a single-superuser dev box."""
+        return self.threads_database_url or self.database_url
 
     def egress_block_private_effective(self) -> bool:
         """SEC-C1 default: block private ranges in prod, allow in dev/Compose."""

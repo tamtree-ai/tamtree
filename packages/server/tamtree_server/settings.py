@@ -7,10 +7,26 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(extra="ignore")
 
+    # SEC-C1 / multi-tenancy foundation (§10.1): `database_url` is the
+    # **admin/owner** connection — it owns the schema and can create roles, so
+    # it is used ONLY by migrations, first-boot bootstrap, and the cross-
+    # workspace `tamtree keys|seed|template` CLIs. Every request/activity path
+    # connects through a `NOBYPASSRLS` runtime role instead (below), so RLS
+    # actually enforces in production rather than being bypassed by a superuser.
     database_url: str = Field(
         default="postgresql+asyncpg://tamtree:tamtree@localhost:5432/tamtree",
         validation_alias=AliasChoices("TAMTREE_DATABASE_URL", "DATABASE_URL"),
     )
+    # The api + webhook request role (`tamtree_app`, NOBYPASSRLS). Defaults to
+    # the admin URL so a single-superuser dev box still boots; deployments point
+    # it at a non-owner login (see deploy/*). The prod boot guard
+    # (`require_non_superuser`) refuses to start if this resolves to a
+    # superuser/BYPASSRLS role — the guard that stops the RLS-inert regression.
+    database_url_runtime: str = Field(default="", validation_alias="TAMTREE_DATABASE_URL_RUNTIME")
+    # The Temporal worker role (`tamtree_engine`, NOBYPASSRLS): the combined
+    # worker's run/flow/eval/knowledge stores and the crew runner's handed
+    # stores all connect through this. Defaults to the admin URL for dev.
+    engine_database_url: str = Field(default="", validation_alias="TAMTREE_ENGINE_DATABASE_URL")
     redis_url: str = Field(
         default="redis://localhost:6379/0",
         validation_alias=AliasChoices("TAMTREE_REDIS_URL", "REDIS_URL"),
@@ -134,6 +150,17 @@ class Settings(BaseSettings):
     allow_workspace_create: bool = Field(
         default=True, validation_alias="TAMTREE_ALLOW_WORKSPACE_CREATE"
     )
+
+    def runtime_database_url(self) -> str:
+        """The api/webhook request connection (§10.1): the non-owner
+        `tamtree_app` role in deployment, falling back to the admin URL when
+        unset so a single-superuser dev box still boots."""
+        return self.database_url_runtime or self.database_url
+
+    def worker_database_url(self) -> str:
+        """The Temporal worker connection (§10.1): the non-owner
+        `tamtree_engine` role in deployment, falling back to the admin URL."""
+        return self.engine_database_url or self.database_url
 
     def egress_block_private_effective(self) -> bool:
         """SEC-C1 default: block private ranges in prod, allow in dev/Compose."""

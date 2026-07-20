@@ -93,7 +93,13 @@ function TabButton({
   );
 }
 
-export function CodeRunSection({ run, running, result, disabled }: CodeRunState) {
+export function CodeRunSection({
+  run,
+  running,
+  result,
+  disabled,
+  onFixWithAi,
+}: CodeRunState & { onFixWithAi?: () => void }) {
   // The tab the user picked; until then the result decides (an error opens on
   // Error, a success on Output) so the interesting pane is always in front.
   const [picked, setPicked] = useState<Tab | null>(null);
@@ -174,6 +180,17 @@ export function CodeRunSection({ run, running, result, disabled }: CodeRunState)
               <p className="text-[13px] font-[650] text-critical-ink">
                 {result.error ?? 'Something went wrong.'}
               </p>
+              {/* CN7/T4.3: offered only on a failure, and only ever as a
+                  proposal — it opens the same preview-then-Apply flow. */}
+              {onFixWithAi && (
+                <button
+                  type="button"
+                  onClick={onFixWithAi}
+                  className="self-start rounded-[6px] border border-hairline-2 px-2 py-[3px] text-[12px] font-semibold text-brand-ink hover:bg-brand-soft"
+                >
+                  ✦ Fix with AI
+                </button>
+              )}
               {result.detail && result.detail !== result.error && (
                 <details>
                   <summary className="cursor-pointer text-[12px] text-ink-3">Show details</summary>

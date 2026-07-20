@@ -106,3 +106,25 @@ describe('useCodeRun', () => {
     expect(await screen.findByText(/too many runs/i)).toBeInTheDocument();
   });
 });
+
+describe('Fix with AI (CN7/T4.3)', () => {
+  const failed: CodeTestResult = { ok: false, error: 'KeyError: amount', duration_ms: 4 };
+
+  it('offers a fix only when the run failed', () => {
+    const onFixWithAi = vi.fn();
+    render(<CodeRunSection {...idle} result={failed} onFixWithAi={onFixWithAi} />);
+    fireEvent.click(screen.getByRole('button', { name: /fix with ai/i }));
+    expect(onFixWithAi).toHaveBeenCalled();
+  });
+
+  it('shows no fix button on a successful run', () => {
+    const ok: CodeTestResult = { ok: true, items: [], duration_ms: 3 };
+    render(<CodeRunSection {...idle} result={ok} onFixWithAi={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: /fix with ai/i })).not.toBeInTheDocument();
+  });
+
+  it('stays out of the way when generation is unavailable', () => {
+    render(<CodeRunSection {...idle} result={failed} />);
+    expect(screen.queryByRole('button', { name: /fix with ai/i })).not.toBeInTheDocument();
+  });
+});

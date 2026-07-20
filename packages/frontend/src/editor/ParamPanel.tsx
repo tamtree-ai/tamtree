@@ -12,7 +12,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
 import { Label } from '../components/ui/label';
@@ -26,6 +26,7 @@ import {
 import { Switch } from '../components/ui/switch';
 import { cn } from '../lib/utils';
 import { CodeEditor, type CodeLanguage } from './CodeEditor';
+import { CodeGenSection, useCodeGen } from './CodeGenSection';
 import { CodeRunSection, useCodeRun } from './CodeRunSection';
 import { listAgents } from '../lib/agents';
 import { assetKindLabel, listAssets } from '../lib/assets';
@@ -76,6 +77,8 @@ interface FieldControlProps {
   codeLanguage?: CodeLanguage;
   /** CN3: `Cmd/Ctrl-Enter` inside the editor runs the code (T1.5). */
   codeOnRun?: () => void;
+  /** CN7: opens the "Generate with AI" prompt bar (T4.2). */
+  codeOnGenerate?: () => void;
 }
 
 /** Param types whose control fires once per user action (select / switch /
@@ -952,6 +955,24 @@ function FieldRow(props: FieldControlProps) {
       {field.required && <span className="ml-0.5 text-critical-ink">*</span>}
     </Label>
   );
+  // CN7/T4.2: generation sits on the code field's own header, next to what it
+  // writes into — not in the panel chrome, where it would read as a step-level
+  // action rather than "write this box for me".
+  const codeHeader = field.type === 'code' && props.codeOnGenerate && (
+    <div className="flex items-center justify-between gap-2">
+      {label}
+      <button
+        type="button"
+        onClick={props.codeOnGenerate}
+        className="flex items-center gap-1 rounded-[6px] px-1.5 py-[3px] text-[12px] font-semibold text-brand-ink hover:bg-brand-soft"
+      >
+        ✦ Generate with AI
+        <span className="rounded-[4px] bg-brand-soft px-1 text-[9px] font-bold tracking-wide uppercase">
+          Beta
+        </span>
+      </button>
+    </div>
+  );
   return (
     // onBlur (focusout) bubbles from the inner control: text/expression fields
     // record their single history entry here, on the P10.22 commit boundary.
@@ -962,7 +983,7 @@ function FieldRow(props: FieldControlProps) {
           <FxToggle pressed={fxMode} onToggle={() => setFxMode((m) => !m)} />
         </div>
       ) : (
-        label
+        (codeHeader || label)
       )}
       {control}
       {field.description && field.type !== 'code' && field.type !== 'string' && (
@@ -1063,6 +1084,19 @@ export function ParamPanel({
   // unconditional. Inert for every node but the Code node — it only calls the
   // endpoint when `run` fires.
   const codeRun = useCodeRun(flowId, instance?.id ?? '', instance?.params ?? {});
+  // CN7 codegen. Apply writes through the ordinary param `onChange`, so an
+  // applied generation is one undo entry — Cmd-Z restores the previous code.
+  const applyGenerated = useCallback(
+    (code: string) => onChange('code', code),
+    [onChange],
+  );
+  const codeGen = useCodeGen(
+    flowId,
+    instance?.id ?? '',
+    instance?.params ?? {},
+    applyGenerated,
+    codeRun.result && !codeRun.result.ok ? codeRun.result : undefined,
+  );
   if (!instance || !manifest) {
     return (
       <aside className="flex h-full w-full items-center justify-center border-l border-hairline bg-surface p-6 text-center text-[13px] text-ink-3">
@@ -1189,6 +1223,9 @@ export function ParamPanel({
                 pinnedData={pinnedData}
                 codeLanguage={values.language === 'javascript' ? 'javascript' : 'python'}
                 codeOnRun={isCodeNode ? codeRun.run : undefined}
+                codeOnGenerate={
+                  isCodeNode && !codeGen.disabled ? () => codeGen.start('write') : undefined
+                }
                 onChange={(value) =>
                   (COMMITS_ON_CHANGE.has(field.type) ? onChange : (onInput ?? onChange))(
                     field.name,
@@ -1200,7 +1237,13 @@ export function ParamPanel({
             ),
           )
         )}
-        {isCodeNode && <CodeRunSection {...codeRun} />}
+        {isCodeNode && <CodeGenSection gen={codeGen} />}
+        {isCodeNode && (
+          <CodeRunSection
+            {...codeRun}
+            onFixWithAi={codeGen.disabled ? undefined : () => codeGen.start('fix')}
+          />
+        )}
         {health && <TriggerActivity health={health} />}
       </div>
     </aside>

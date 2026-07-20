@@ -59,6 +59,11 @@ class CodeTestIn(BaseModel):
     # When omitted the endpoint falls back to the node's pinned upstream output
     # (P3.4), else a single empty item.
     sample_items: list[dict[str, Any]] | None = None
+    # D-CN8 egress. `allow_network` is the pre-T2.4 boolean, still accepted so an
+    # editor tab left open across a deploy keeps working; `true` meant "reach
+    # anything", which is `full`.
+    network: str | None = None
+    network_hosts: list[Any] = []
     allow_network: bool = False
     timeout_s: int = 30
 

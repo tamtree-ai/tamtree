@@ -32,11 +32,18 @@ from tamtree_sdk import (
     ToolResult,
     ToolSpec,
 )
+from tamtree_sdk.tools import NetworkLevel
 
 from tamtree_nodes.sandbox import MAX_PAYLOAD_BYTES, PayloadTooLarge, run_sandboxed
 from tamtree_nodes.utility import _manifest
 
-__all__ = ["CodeNode", "SubprocessToolRuntime", "build_inputs"]
+__all__ = [
+    "CodeNode",
+    "SubprocessToolRuntime",
+    "build_hosts",
+    "build_inputs",
+    "resolve_network_level",
+]
 
 
 def build_inputs(rows: Any) -> dict[str, Any]:
@@ -61,16 +68,86 @@ def build_inputs(rows: Any) -> dict[str, Any]:
     return inputs
 
 
+def resolve_network_level(network: Any, allow_network: Any = None) -> NetworkLevel:
+    """The node's egress level, migrating the pre-D-CN8 boolean.
+
+    Flows saved before T2.4 carry `allow_network` instead of `network`; `true`
+    meant "reach anything", which is `full`. Migration happens on read rather
+    than in a data migration so an unsaved older flow keeps working.
+    """
+    if network == "off":
+        return "off"
+    if network == "allowlist":
+        return "allowlist"
+    if network == "full":
+        return "full"
+    if network in (None, "") and allow_network:
+        return "full"
+    if network in (None, "", False):
+        return "off"
+    raise ValueError(f"unknown internet access setting {network!r}")
+
+
+def build_hosts(rows: Any) -> list[str]:
+    """Flatten the Allowed-websites rows into hostnames. Accepts the collection
+    param's row shape and a plain list of strings, so a flow written by hand or
+    by the API behaves the same as one written in the editor."""
+    if rows in (None, ""):
+        return []
+    if not isinstance(rows, list):
+        raise ValueError("Allowed websites must be a list of hosts")
+    hosts: list[str] = []
+    for row in rows:
+        raw = row.get("value") if isinstance(row, dict) else row
+        if raw in (None, ""):
+            continue
+        if not isinstance(raw, str):
+            raise ValueError("each allowed website must be a hostname")
+        host = raw.strip().lower()
+        # Forgiving about what people paste, strict about what we enforce.
+        host = host.removeprefix("https://").removeprefix("http://").split("/")[0]
+        if host and host not in hosts:
+            hosts.append(host)
+    return hosts
+
+
 _PY_LAUNCHER = r"""
 import io, json, sys, traceback
 
 payload = json.loads(sys.stdin.read())
 
-if not payload.get("allow_network"):
-    def _deny(event, args):
-        if event.startswith("socket."):
-            raise PermissionError("network access is disabled in the Code node")
-    sys.addaudithook(_deny)
+# D-CN8 egress. Enforced with an audit hook, which cannot be removed once
+# installed — but which is best-effort against a native wheel calling connect(2)
+# directly, hence the honest labelling in the UI at the allowlist level.
+# Listening is refused at every level, including `full` (ST-13): a code step is a
+# run-to-completion function, never a server.
+_network = payload.get("network", "off")
+_allowlist = payload.get("egress_allowlist") or []
+
+
+def _host_allowed(address):
+    if not isinstance(address, tuple) or not address:
+        return False
+    host = str(address[0])
+    return any(host == entry or host.endswith("." + entry) for entry in _allowlist)
+
+
+def _deny(event, args):
+    if event in ("socket.bind", "socket.listen"):
+        raise PermissionError("code steps can't listen for incoming connections")
+    if not event.startswith("socket."):
+        return
+    if _network == "full":
+        return
+    if _network == "off":
+        raise PermissionError("network access is disabled in the Code node")
+    if event == "socket.connect" and not _host_allowed(args[1] if len(args) > 1 else None):
+        raise PermissionError(
+            "this code step may only reach: " + (", ".join(_allowlist) or "(no hosts)")
+        )
+
+
+sys.addaudithook(_deny)
 
 scope = {"items": payload["items"], "inputs": payload.get("inputs", {})}
 result_channel = sys.stdout
@@ -109,6 +186,20 @@ for (const level of ["log", "error", "warn", "info", "debug"]) {
 
 const write = (stream, text) =>
   stream.write(new TextEncoder().encode(text));
+
+// ST-13: listening is impossible at every egress level, including `full`.
+// Deno's --allow-net has no "outbound only" form, so the server APIs are removed
+// here; a code step is a run-to-completion function, never a server.
+for (const name of ["listen", "listenTls", "listenDatagram", "serve"]) {
+  try {
+    Deno[name] = () => {
+      throw new Error("code steps can't listen for incoming connections");
+    };
+  } catch {
+    // A non-writable property would mean Deno changed shape; the permission
+    // flags are still the boundary, so carry on rather than failing the run.
+  }
+}
 
 // AsyncFunction rather than eval: it gives `items`/`inputs` as real bindings,
 // supports top-level await, and lets the code reassign `items` the same way the
@@ -186,6 +277,22 @@ _DENO_BIN_ENV = "TAMTREE_DENO_BIN"
 _LAUNCHER_FILENAME = "_tamtree_launcher.js"
 
 
+#: SEC-D3 / TI-4. Mirrors `Settings.deployment_profile` rather than importing it:
+#: the nodes package must not depend on the server package. Read per call, never
+#: cached, so an operator changing the profile doesn't need a restart to be safe.
+_DEPLOYMENT_PROFILE_ENV = "TAMTREE_DEPLOYMENT_PROFILE"
+
+_HOSTED_REFUSAL = (
+    "Code steps are turned off on this deployment. Running customer code in the "
+    "shared subprocess sandbox is only supported on self-hosted installations "
+    "(SEC-D3); hosted multi-tenant requires the per-tool pod runtime."
+)
+
+
+def _is_hosted_profile() -> bool:
+    return os.environ.get(_DEPLOYMENT_PROFILE_ENV, "self_host").strip().lower() == "hosted"
+
+
 class MissingRuntime(Exception):
     """The interpreter for the requested language isn't on this worker."""
 
@@ -234,8 +341,12 @@ def _spawn_plan(language: str, limits: ToolLimits) -> _SpawnPlan:
             # Deno from starting at all (see `limit_address_space` below).
             f"--v8-flags=--max-old-space-size={limits.memory_mb}",
         ]
-        if limits.allow_network:
+        if limits.network == "full":
             command.append("--allow-net")
+        elif limits.network == "allowlist":
+            # Runtime-enforced, unlike the Python audit hook: Deno checks every
+            # connection against this list itself.
+            command.append("--allow-net=" + ",".join(limits.egress_allowlist))
         command.append(os.path.join(workdir, _LAUNCHER_FILENAME))
         return command
 
@@ -295,6 +406,11 @@ class SubprocessToolRuntime:
 
         if tool.kind != "code":
             return fail(f"SubprocessToolRuntime only executes code tools, got {tool.kind!r}")
+        # TI-4: refusal, not a warning, and before anything language-specific —
+        # this is the line between "shared worker" and "shared worker running
+        # attacker code", so adding a language must never add a second gate.
+        if _is_hosted_profile():
+            return fail(_HOSTED_REFUSAL)
         language = input.get("language", "python")
         if language not in _LANGUAGES:
             supported = ", ".join(sorted(_LANGUAGES))
@@ -308,7 +424,8 @@ class SubprocessToolRuntime:
                 "code": code,
                 "items": input.get("items", []),
                 "inputs": input.get("inputs", {}),
-                "allow_network": limits.allow_network,
+                "network": limits.network,
+                "egress_allowlist": limits.egress_allowlist,
             }
         ).encode()
 
@@ -387,10 +504,29 @@ class CodeNode:
             {"name": "code", "label": "Code", "type": "code", "required": True},
             {"name": "timeout_s", "label": "Timeout (seconds)", "type": "number", "default": 30},
             {
-                "name": "allow_network",
-                "label": "Allow network access",
-                "type": "boolean",
-                "default": False,
+                "name": "network",
+                "label": "Internet access",
+                "type": "options",
+                "default": "off",
+                "options": [
+                    {"value": "off", "label": "No internet access"},
+                    {"value": "allowlist", "label": "Only these websites"},
+                    {"value": "full", "label": "Full internet access"},
+                ],
+                "description": (
+                    "Code steps can't reach the internet unless you allow it. "
+                    "Listing specific websites is safer than full access."
+                ),
+            },
+            {
+                "name": "network_hosts",
+                "label": "Allowed websites",
+                "type": "collection",
+                "default": [],
+                "description": (
+                    "One host per row, like api.example.com. Subdomains are "
+                    "included. Only used with “Only these websites”."
+                ),
             },
         ],
     )
@@ -402,7 +538,8 @@ class CodeNode:
         items = [item.model_dump(mode="json", by_alias=True) for item in ctx.input_items()]
         limits = ToolLimits(
             timeout_s=int(ctx.param("timeout_s") or 30),
-            allow_network=bool(ctx.param("allow_network")),
+            network=resolve_network_level(ctx.param("network"), ctx.param("allow_network")),
+            egress_allowlist=build_hosts(ctx.param("network_hosts")),
         )
         # `input_data` is a collection param: `ctx.param` resolves its `{{ }}`
         # values recursively (§6.7); `build_inputs` validates and flattens.

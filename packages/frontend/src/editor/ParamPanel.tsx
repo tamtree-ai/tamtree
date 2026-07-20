@@ -501,6 +501,100 @@ function InputDataControl({
   );
 }
 
+/** Read a stored `network_hosts` param into editable strings. Accepts the plain
+ *  list we write and the `{key, value}` row shape a hand-written flow might use,
+ *  so neither form silently drops the hosts someone configured. */
+function normalizeHostRows(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((entry) =>
+    typeof entry === 'string'
+      ? entry
+      : entry && typeof entry === 'object' && 'value' in entry
+        ? String((entry as { value: unknown }).value ?? '')
+        : '',
+  );
+}
+
+/** D-CN8 egress for the Code node: the level, the host rows that only matter at
+ *  `allowlist`, and the warning that full access carries. Rendered as one section
+ *  because the three only make sense together — a level select on its own leaves
+ *  people wondering where to type the websites. */
+function NetworkControl({
+  field,
+  level,
+  hosts,
+  onChange,
+}: {
+  field: ParamField;
+  level: string;
+  hosts: unknown;
+  onChange: (name: string, value: unknown) => void;
+}) {
+  const rows = normalizeHostRows(hosts);
+  const commit = (next: string[]) => onChange('network_hosts', next);
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label>{field.label}</Label>
+      <SelectControl
+        field={field}
+        value={level || 'off'}
+        onChange={(value) => onChange('network', value)}
+      />
+      {level === 'allowlist' && (
+        <div className="flex flex-col gap-2 pt-1">
+          {rows.length === 0 && (
+            <p className="text-[12px] text-ink-3">
+              No websites yet — your code can’t reach anything until you add one.
+            </p>
+          )}
+          {rows.map((host, index) => (
+            <div key={index} className="flex items-start gap-1.5">
+              <input
+                aria-label={`Allowed website ${index + 1}`}
+                placeholder="api.example.com"
+                className={cn(CONTROL_CLASS, 'font-mono text-[12px]', 'flex-1')}
+                value={host}
+                spellCheck={false}
+                onChange={(event) =>
+                  commit(rows.map((row, i) => (i === index ? event.target.value : row)))
+                }
+              />
+              <button
+                type="button"
+                aria-label={`Remove website ${index + 1}`}
+                className="shrink-0 rounded-[6px] border border-hairline-2 px-2 py-[7px] text-[12px] text-ink-3 hover:bg-surface-2"
+                onClick={() => commit(rows.filter((_, i) => i !== index))}
+              >
+                ✕
+              </button>
+            </div>
+          ))}
+          <button
+            type="button"
+            className="self-start rounded-[8px] border border-hairline-2 px-2.5 py-1 text-[12px] font-semibold text-ink-2 hover:bg-surface-2"
+            onClick={() => commit([...rows, ''])}
+          >
+            + Add website
+          </button>
+          <p className="text-[12px] text-ink-3">
+            Subdomains are included. In Python this is a best-effort check; in JavaScript the
+            runtime enforces it.
+          </p>
+        </div>
+      )}
+      {level === 'full' && (
+        <p className="text-[12px] text-warning-ink">
+          Your code can reach any address this server can, including internal ones. Prefer listing
+          just the websites you need.
+        </p>
+      )}
+      {level !== 'full' && field.description && (
+        <p className="text-[12px] text-ink-3">{field.description}</p>
+      )}
+    </div>
+  );
+}
+
 /** Options / multi-options / load-options selects share Radix Select. Rendered
  *  separately so the exhaustive switch stays readable; `options`, `credential`
  *  and `notice` are the special cases handled above. */
@@ -868,6 +962,15 @@ export function ParamPanel({
                 key={`${instance.id}:${field.name}`}
                 field={field}
                 value={values.asset_id ?? ''}
+                onChange={onChange}
+              />
+            ) : isCodeNode && field.name === 'network_hosts' ? null : isCodeNode && // rendered inside the network section
+              field.name === 'network' ? (
+              <NetworkControl
+                key={`${instance.id}:${field.name}`}
+                field={field}
+                level={typeof values.network === 'string' ? values.network : 'off'}
+                hosts={values.network_hosts}
                 onChange={onChange}
               />
             ) : isCodeNode && field.name === 'input_data' ? (

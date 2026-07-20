@@ -46,7 +46,9 @@ export function useCodeRun(
       code: typeof current.code === 'string' ? current.code : '',
       language: current.language === 'javascript' ? 'javascript' : 'python',
       input_data: Array.isArray(current.input_data) ? (current.input_data as CodeInputRow[]) : [],
-      allow_network: Boolean(current.allow_network),
+      network:
+        current.network === 'allowlist' || current.network === 'full' ? current.network : 'off',
+      network_hosts: Array.isArray(current.network_hosts) ? current.network_hosts : [],
       timeout_s: typeof current.timeout_s === 'number' ? current.timeout_s : 30,
     })
       .then(setResult)

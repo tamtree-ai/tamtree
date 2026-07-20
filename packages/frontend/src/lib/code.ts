@@ -15,7 +15,9 @@ export interface CodeTestRequest {
   input_data: CodeInputRow[];
   /** Omitted → the server falls back to the node's pinned upstream output. */
   sample_items?: Record<string, unknown>[];
-  allow_network?: boolean;
+  /** D-CN8 egress level; `network_hosts` applies only to `allowlist`. */
+  network?: 'off' | 'allowlist' | 'full';
+  network_hosts?: unknown[];
   timeout_s?: number;
 }
 

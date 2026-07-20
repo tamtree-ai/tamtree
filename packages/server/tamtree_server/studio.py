@@ -1303,9 +1303,19 @@ async def test_code(
         return CodeTestOut(ok=False, error=message, detail=message)
 
     runtime = await _studio_tool_runtime(request, deps)
+    # Same helpers the node uses, so the editor and a real run resolve an egress
+    # level identically (I3 applied to configuration, not just execution).
+    from tamtree_nodes.code import build_hosts, resolve_network_level
+
+    try:
+        network = resolve_network_level(body.network, body.allow_network)
+        hosts = build_hosts(body.network_hosts)
+    except ValueError as error:
+        raise ApiError(422, "validation_error", str(error)) from error
     limits = ToolLimits(
         timeout_s=min(int(body.timeout_s or 30), 30),
-        allow_network=bool(body.allow_network),
+        network=network,
+        egress_allowlist=hosts,
     )
     result = await runtime.execute(
         ToolSpec(id=f"code:{node_id}", kind="code"),

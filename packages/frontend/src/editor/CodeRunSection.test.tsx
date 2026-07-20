@@ -93,7 +93,8 @@ describe('useCodeRun', () => {
       code: 'items = items',
       language: 'python',
       input_data: [{ key: 'x', value: 5 }],
-      allow_network: false,
+      network: 'off',
+      network_hosts: [],
       timeout_s: 12,
     });
   });

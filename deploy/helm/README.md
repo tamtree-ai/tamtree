@@ -49,6 +49,7 @@ kubectl create secret generic tamtree-prod \
   --from-literal=TAMTREE_DATABASE_URL=postgresql+asyncpg://tamtree:…@pg/tamtree \
   --from-literal=TAMTREE_DATABASE_URL_RUNTIME=postgresql+asyncpg://tamtree_app:…@pg/tamtree \
   --from-literal=TAMTREE_ENGINE_DATABASE_URL=postgresql+asyncpg://tamtree_engine:…@pg/tamtree \
+  --from-literal=TAMTREE_THREADS_DATABASE_URL=postgresql+asyncpg://tamtree_threads:…@pg/tamtree \
   --from-literal=AWS_ACCESS_KEY_ID=… --from-literal=AWS_SECRET_ACCESS_KEY=…
 
 helm install tt deploy/helm/tamtree \
@@ -79,6 +80,9 @@ helm install tt deploy/helm/tamtree \
   chart's `provision-roles` Job gives those roles a LOGIN after migrations; on
   BYO Postgres where the migration role can't `ALTER ROLE`, pre-create them
   `WITH LOGIN` instead.
+- **Thread store (H1)**: the ai-worker's LangGraph checkpointer connects as
+  `tamtree_threads`, which owns the `threads` schema (conversation state) and is
+  reachable by no other role. Supply `TAMTREE_THREADS_DATABASE_URL` too.
 
 ## Security posture
 

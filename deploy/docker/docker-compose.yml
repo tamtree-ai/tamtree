@@ -34,6 +34,10 @@ x-app-env: &app-env
   # embedded here — override them in .env for anything past a local demo.
   TAMTREE_DATABASE_URL_RUNTIME: postgresql+asyncpg://tamtree_app:${TAMTREE_APP_DB_PASSWORD:-tamtree_app}@postgres:5432/tamtree
   TAMTREE_ENGINE_DATABASE_URL: postgresql+asyncpg://tamtree_engine:${TAMTREE_ENGINE_DB_PASSWORD:-tamtree_engine}@postgres:5432/tamtree
+  # H1 (§10.3): the ai-worker thread pool connects as tamtree_threads, the role
+  # that owns the `threads` schema (conversation state) — reachable by no other
+  # role. Only the crew runner uses it; the api/webhook ignore it.
+  TAMTREE_THREADS_DATABASE_URL: postgresql+asyncpg://tamtree_threads:${TAMTREE_THREADS_DB_PASSWORD:-tamtree_threads}@postgres:5432/tamtree
   TAMTREE_REDIS_URL: redis://redis:6379/0
   TAMTREE_TEMPORAL_ADDRESS: temporal:7233
   TAMTREE_TEMPORAL_NAMESPACE_RUNS: tamtree-runs

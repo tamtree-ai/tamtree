@@ -25,9 +25,10 @@ fullnameOverride: ""
 # (fine for demo; rotate for production). Required keys in the secret:
 #   TAMTREE_ROOT_KEY, TAMTREE_JWT_SECRET, TAMTREE_DATABASE_URL,
 #   TAMTREE_DATABASE_URL_RUNTIME, TAMTREE_ENGINE_DATABASE_URL,
-#   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
-# The two runtime URLs must point at non-owner NOBYPASSRLS roles (tamtree_app,
-# tamtree_engine) — the api boot refuses a superuser runtime role in prod.
+#   TAMTREE_THREADS_DATABASE_URL, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+# The runtime URLs must point at non-owner NOBYPASSRLS roles (tamtree_app,
+# tamtree_engine, tamtree_threads) — the api boot refuses a superuser runtime
+# role in prod. tamtree_threads owns the `threads` schema (conversation state).
 secrets:
   existingSecret: ""
   # Used only when existingSecret is empty (chart-created secret):
@@ -39,6 +40,7 @@ secrets:
   # tamtree_engine + the passwords in postgresql.auth below).
   runtimeDatabaseUrl: "" # TAMTREE_DATABASE_URL_RUNTIME (api/webhook, tamtree_app)
   engineDatabaseUrl: "" # TAMTREE_ENGINE_DATABASE_URL (worker, tamtree_engine)
+  threadsDatabaseUrl: "" # TAMTREE_THREADS_DATABASE_URL (ai-worker thread store, tamtree_threads)
   # S3 credentials. When empty the chart derives them from minio.* below.
   awsAccessKeyId: ""
   awsSecretAccessKey: ""
@@ -80,6 +82,7 @@ externalDatabase:
   # provision-roles` (the chart's provision-roles Job) or pre-create WITH LOGIN.
   runtimeUrl: "" # tamtree_app login (api/webhook)
   engineUrl: "" # tamtree_engine login (worker)
+  threadsUrl: "" # tamtree_threads login (ai-worker thread store, H1)
 
 # -- Redis connection --------------------------------------------------------
 externalRedis:
@@ -221,6 +224,7 @@ postgresql:
     # secrets.runtimeDatabaseUrl/engineDatabaseUrl are empty). Rotate for prod.
     appPassword: tamtree_app
     enginePassword: tamtree_engine
+    threadsPassword: tamtree_threads
   # Temporal's own databases live on the same instance in the demo (dedicated
   # instance in production — official Temporal chart).
   storage: 8Gi

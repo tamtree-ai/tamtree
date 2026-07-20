@@ -12,7 +12,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
 import { Label } from '../components/ui/label';
@@ -29,6 +29,7 @@ import { CodeEditor, type CodeLanguage } from './CodeEditor';
 import { CodeRunSection, useCodeRun } from './CodeRunSection';
 import { listAgents } from '../lib/agents';
 import { assetKindLabel, listAssets } from '../lib/assets';
+import { importSnippet, listFlowPackages, type PackageSet } from '../lib/packages';
 import { listCredentials, listCredentialTypes, oauthAuthorizeUrl } from '../lib/credentials';
 import type { TriggerHealth } from '../lib/flows';
 import { CONTROL_CLASS, toText } from './controls';
@@ -515,6 +516,186 @@ function normalizeHostRows(value: unknown): string[] {
   );
 }
 
+/** Read a stored `packages` param into editable rows. Accepts the object rows we
+ *  write and bare strings, so a hand-written flow shows what it declared. */
+function normalizePackageRows(value: unknown): { name: string; version: string }[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((entry) =>
+    typeof entry === 'string'
+      ? { name: entry, version: '' }
+      : {
+          name: String((entry as { name?: unknown })?.name ?? ''),
+          version: String((entry as { version?: unknown })?.version ?? ''),
+        },
+  );
+}
+
+/** CN6 Packages panel (T3.3): the rows a Code node declares, each with the
+ *  status of the workspace's resolution and a copy-import affordance.
+ *
+ *  Status is polled rather than pushed because resolution is a save-time job:
+ *  the row goes `resolving` when the flow is saved and flips later without the
+ *  user doing anything, so a panel that only re-rendered on edit would sit on a
+ *  stale "still working" forever. */
+function PackagesControl({
+  field,
+  value,
+  language,
+  flowId,
+  nodeId,
+  onChange,
+}: {
+  field: ParamField;
+  value: unknown;
+  language: string;
+  flowId: string | undefined;
+  nodeId: string;
+  onChange: (value: unknown) => void;
+}) {
+  const rows = normalizePackageRows(value);
+  const [status, setStatus] = useState<PackageSet | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!flowId || rows.length === 0) {
+      setStatus(null);
+      return;
+    }
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      try {
+        const { items } = await listFlowPackages(flowId);
+        if (cancelled) return;
+        const mine = items.find((item) => item.node_id === nodeId) ?? null;
+        setStatus(mine);
+        // Stop as soon as there is nothing left to wait for.
+        if (mine?.status === 'resolving') timer = setTimeout(poll, 2000);
+      } catch {
+        // A status read failing is not worth an error state in the panel; the
+        // declared rows are still correct and the next save re-checks.
+      }
+    };
+    void poll();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+    // Re-poll when the declared set changes, not on every keystroke.
+  }, [flowId, nodeId, JSON.stringify(rows.map((r) => [r.name, r.version]))]);
+
+  const commit = (next: { name: string; version: string }[]) =>
+    onChange(next.map((row) => ({ name: row.name.trim(), version: row.version.trim() || null })));
+
+  const resolvedFor = (name: string) =>
+    status?.packages.find((p) => p.name === name)?.resolved_version ?? null;
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between">
+        <Label>{field.label}</Label>
+        {rows.length > 0 && status && <PackageStatusChip status={status.status} />}
+      </div>
+
+      {rows.length === 0 && (
+        <p className="text-[12px] text-ink-3">
+          No packages yet — add one to import a public PyPI or npm library.
+        </p>
+      )}
+
+      {rows.map((row, index) => {
+        const resolved = resolvedFor(row.name);
+        const snippet = importSnippet(row.name, language);
+        return (
+          <div key={index} className="flex flex-col gap-1">
+            <div className="flex items-start gap-1.5">
+              <input
+                aria-label={`Package name ${index + 1}`}
+                placeholder="package name"
+                className={cn(CONTROL_CLASS, 'font-mono text-[12px]', 'flex-1')}
+                value={row.name}
+                spellCheck={false}
+                onChange={(event) =>
+                  commit(rows.map((r, i) => (i === index ? { ...r, name: event.target.value } : r)))
+                }
+              />
+              <input
+                aria-label={`Package version ${index + 1}`}
+                placeholder="latest"
+                className={cn(CONTROL_CLASS, 'font-mono text-[12px]', 'w-24')}
+                value={row.version}
+                spellCheck={false}
+                onChange={(event) =>
+                  commit(
+                    rows.map((r, i) => (i === index ? { ...r, version: event.target.value } : r)),
+                  )
+                }
+              />
+              <button
+                type="button"
+                aria-label={`Remove package ${index + 1}`}
+                className="shrink-0 rounded-[6px] border border-hairline-2 px-2 py-[7px] text-[12px] text-ink-3 hover:bg-surface-2"
+                onClick={() => commit(rows.filter((_, i) => i !== index))}
+              >
+                ✕
+              </button>
+            </div>
+            {row.name && (
+              <div className="flex items-center gap-2 pl-0.5">
+                {resolved && !row.version && (
+                  <span className="text-[11px] text-ink-3">locked to {resolved}</span>
+                )}
+                <button
+                  type="button"
+                  className="text-[11px] font-semibold text-brand-ink hover:underline"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(snippet);
+                    setCopied(row.name);
+                    setTimeout(() => setCopied(null), 1500);
+                  }}
+                >
+                  {copied === row.name ? 'Copied' : 'Copy import'}
+                </button>
+                <code className="truncate font-mono text-[11px] text-ink-3">{snippet}</code>
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      <button
+        type="button"
+        className="self-start rounded-[8px] border border-hairline-2 px-2.5 py-1 text-[12px] font-semibold text-ink-2 hover:bg-surface-2"
+        onClick={() => commit([...rows, { name: '', version: '' }])}
+      >
+        + Add package
+      </button>
+
+      {status?.status === 'failed' && status.error && (
+        <p className="text-[12px] text-critical-ink">{status.error}</p>
+      )}
+      {field.description && <p className="text-[12px] text-ink-3">{field.description}</p>}
+    </div>
+  );
+}
+
+function PackageStatusChip({ status }: { status: PackageSet['status'] }) {
+  const label =
+    status === 'ready' ? 'Ready' : status === 'failed' ? "Couldn't install" : 'Setting up…';
+  return (
+    <span
+      className={cn(
+        'rounded-[6px] px-1.5 py-[2px] text-[11px] font-semibold',
+        status === 'ready' && 'bg-positive-soft text-positive-ink',
+        status === 'failed' && 'bg-critical-soft text-critical-ink',
+        status === 'resolving' && 'bg-surface-2 text-ink-3',
+      )}
+    >
+      {label}
+    </span>
+  );
+}
+
 /** D-CN8 egress for the Code node: the level, the host rows that only matter at
  *  `allowlist`, and the warning that full access carries. Rendered as one section
  *  because the three only make sense together — a level select on its own leaves
@@ -972,6 +1153,16 @@ export function ParamPanel({
                 level={typeof values.network === 'string' ? values.network : 'off'}
                 hosts={values.network_hosts}
                 onChange={onChange}
+              />
+            ) : isCodeNode && field.name === 'packages' ? (
+              <PackagesControl
+                key={`${instance.id}:${field.name}`}
+                field={field}
+                value={values.packages}
+                language={values.language === 'javascript' ? 'javascript' : 'python'}
+                flowId={flowId}
+                nodeId={instance.id}
+                onChange={(next) => onChange('packages', next)}
               />
             ) : isCodeNode && field.name === 'input_data' ? (
               <div key={`${instance.id}:${field.name}`} className="flex flex-col gap-1.5">

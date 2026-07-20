@@ -269,6 +269,13 @@ try {
     message = /net access/.test(raw)
       ? "network access is disabled in the Code node"
       : "the Code node sandbox blocked that operation";
+  } else if (/import statement outside a module/.test(raw)) {
+    // A code step is evaluated as a function body so `items`/`inputs` can be
+    // real bindings, which makes a top-level `import` illegal. Deno's own
+    // message doesn't say what to write instead, so this does.
+    message =
+      'use await import("npm:package") instead of a top-level import statement ' +
+      "— the Copy import button next to each package gives you the right line";
   }
   await write(Deno.stderr, message + "\n");
   Deno.exit(1);

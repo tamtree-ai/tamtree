@@ -181,6 +181,9 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("POST", "/api/flows/{flow_id}/test-run"): _EDITOR,
     # CN3 in-editor Run Code: executes tenant code, an editor action (TI-5).
     ("POST", "/api/flows/{flow_id}/nodes/{node_id}/test-code"): _EDITOR,
+    # CN6 package status: what a step declared and whether it resolved. Read-only
+    # and names no secrets, so it follows the viewer default like other status.
+    ("GET", "/api/flows/{flow_id}/packages"): _VIEWER,
     ("PUT", "/api/flows/{flow_id}/organization"): _EDITOR,
     # export walks prompts/skills across the closure — an editor concern, not
     # read-only browsing (P9.4)

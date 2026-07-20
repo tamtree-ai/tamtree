@@ -1266,6 +1266,98 @@ async def _code_run_scope(
     return node_items, sample
 
 
+class PackageOut(BaseModel):
+    """One declared package and what it resolved to (CN6)."""
+
+    name: str
+    version: str | None = None
+    resolved_version: str | None = None
+
+
+class PackageSetOut(BaseModel):
+    """A Code node's package set and where its resolution got to.
+
+    `status` drives the editor's chip: still working, ready, or failed with a
+    reason the author can act on."""
+
+    node_id: str
+    language: str
+    status: Literal["resolving", "ready", "failed"]
+    error: str | None = None
+    packages: list[PackageOut] = []
+
+
+class PackageSetPage(BaseModel):
+    items: list[PackageSetOut] = []
+
+
+@studio_flows_router.get("/flows/{flow_id}/packages")
+async def flow_packages(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> PackageSetPage:
+    """Package-set status for every Code node in the flow's draft (CN6/T3.3).
+
+    Polled by the editor while a set resolves. Reads the *draft*, so what the
+    panel shows is what the author is editing rather than what was last
+    published."""
+    from tamtree_server.code_packages import node_package_sets
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        definition = row.draft_definition
+        if not definition:
+            return PackageSetPage()
+        try:
+            refs = node_package_sets(FlowDefinition.model_validate(definition))
+        except ValueError:
+            # An invalid declaration can't have a set; the save path is what
+            # reports why, not this status read.
+            return PackageSetPage()
+        if not refs:
+            return PackageSetPage()
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT set_hash, language, status, error, resolved"
+                    " FROM code_package_sets WHERE set_hash = ANY(:hashes)"
+                ),
+                {"hashes": [ref.hash for ref in refs]},
+            )
+        ).all()
+
+    by_key = {(str(r.language), str(r.set_hash)): r for r in rows}
+    items: list[PackageSetOut] = []
+    for ref in refs:
+        found = by_key.get((ref.language, ref.hash))
+        resolved = {
+            str(entry.get("name")): str(entry.get("version"))
+            for entry in (list(found.resolved or []) if found is not None else [])
+        }
+        raw_status = str(found.status) if found is not None else "resolving"
+        # A row we haven't seen means the save that creates it hasn't landed
+        # yet — "resolving" is the honest state, not an error.
+        status: Literal["resolving", "ready", "failed"] = "resolving"
+        if raw_status == "ready":
+            status = "ready"
+        elif raw_status == "failed":
+            status = "failed"
+        items.append(
+            PackageSetOut(
+                node_id=ref.node_id,
+                language=ref.language,
+                status=status,
+                error=str(found.error) if found is not None and found.error else None,
+                packages=[
+                    PackageOut(
+                        name=spec.name,
+                        version=spec.version,
+                        resolved_version=resolved.get(spec.name),
+                    )
+                    for spec in ref.specs
+                ],
+            )
+        )
+    return PackageSetPage(items=items)
+
+
 @studio_flows_router.post("/flows/{flow_id}/nodes/{node_id}/test-code")
 async def test_code(
     flow_id: str,

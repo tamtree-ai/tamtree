@@ -83,15 +83,15 @@ async def _seed_skill(engine: AsyncEngine, ws: str) -> str:
     return version_id
 
 
-async def _seed_tool(engine: AsyncEngine, ws: str) -> str:
+async def _seed_tool(engine: AsyncEngine, ws: str, *, side_effecting: bool = False) -> str:
     tool_id = str(uuid.uuid4())
     async with engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO tools (id, workspace_id, name, kind, side_effecting, entrypoint)"
-                " VALUES (:id, :ws, :n, CAST('native' AS tool_kind), false, 'do.thing')"
+                " VALUES (:id, :ws, :n, CAST('native' AS tool_kind), :se, 'do.thing')"
             ),
-            {"id": tool_id, "ws": ws, "n": f"tool-{tool_id[:8]}"},
+            {"id": tool_id, "ws": ws, "n": f"tool-{tool_id[:8]}", "se": side_effecting},
         )
     return tool_id
 
@@ -245,3 +245,178 @@ async def test_resolve_agent_without_active_version_is_none(admin_engine: AsyncE
         )
     # active_version_id is NULL => the head join finds nothing.
     assert await PostgresAgentResolver(admin_engine).resolve_agent(ws, agent_id) is None
+
+
+# -- CW-MC 1.2: resolve_tools (catalog-authoritative member tools) ------------
+
+
+async def test_resolve_tools_returns_specs_in_the_given_id_order(
+    admin_engine: AsyncEngine,
+) -> None:
+    ws = await _seed_workspace(admin_engine)
+    first, second = await _seed_tool(admin_engine, ws), await _seed_tool(admin_engine, ws)
+
+    resolved = await PostgresAgentResolver(admin_engine).resolve_tools(ws, [second, first])
+
+    assert [spec["id"] for spec in resolved] == [second, first]  # given order, not insert order
+    assert resolved[0] == {
+        "id": second,
+        "kind": "native",
+        "side_effecting": False,
+        "endpoint": None,
+        "entrypoint": "do.thing",
+        "mcp_server_id": None,
+    }
+
+
+async def test_resolve_tools_reads_side_effecting_live(admin_engine: AsyncEngine) -> None:
+    """DoD-2 at the SQL layer: the risk flag comes from the catalog row on every
+    call, so flipping it re-arms the §6.8 gate with no flow edit."""
+    ws = await _seed_workspace(admin_engine)
+    tool = await _seed_tool(admin_engine, ws, side_effecting=False)
+    resolver = PostgresAgentResolver(admin_engine)
+
+    assert (await resolver.resolve_tools(ws, [tool]))[0]["side_effecting"] is False
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE tools SET side_effecting = true WHERE id = :id"), {"id": tool}
+        )
+
+    assert (await resolver.resolve_tools(ws, [tool]))[0]["side_effecting"] is True
+
+
+async def test_resolve_tools_skips_unknown_ids(admin_engine: AsyncEngine) -> None:
+    """A deleted tool drops out rather than raising — the caller warns."""
+    ws = await _seed_workspace(admin_engine)
+    tool = await _seed_tool(admin_engine, ws)
+
+    resolved = await PostgresAgentResolver(admin_engine).resolve_tools(
+        ws, [tool, str(uuid.uuid4())]
+    )
+
+    assert [spec["id"] for spec in resolved] == [tool]
+
+
+async def test_resolve_tools_will_not_cross_workspaces(admin_engine: AsyncEngine) -> None:
+    """Member `tool_ids` arrive from user-editable flow JSON, so a crafted id
+    naming another workspace's tool must resolve to nothing."""
+    ours = await _seed_workspace(admin_engine)
+    theirs = await _seed_workspace(admin_engine)
+    foreign_tool = await _seed_tool(admin_engine, theirs)
+
+    assert await PostgresAgentResolver(admin_engine).resolve_tools(ours, [foreign_tool]) == []
+
+
+async def test_resolve_tools_empty_list_is_empty(admin_engine: AsyncEngine) -> None:
+    ws = await _seed_workspace(admin_engine)
+    assert await PostgresAgentResolver(admin_engine).resolve_tools(ws, []) == []
+
+
+async def test_resolve_tools_skips_malformed_ids(admin_engine: AsyncEngine) -> None:
+    """Member tool_ids come from hand-editable flow JSON: an id that is not
+    even a uuid must skip like any unknown id, not blow up the graph build on
+    the uuid[] cast."""
+    ws = await _seed_workspace(admin_engine)
+    tool = await _seed_tool(admin_engine, ws)
+
+    resolved = await PostgresAgentResolver(admin_engine).resolve_tools(ws, ["not-a-uuid", tool])
+
+    assert [spec["id"] for spec in resolved] == [tool]
+
+
+async def test_resolve_tools_all_malformed_is_empty(admin_engine: AsyncEngine) -> None:
+    ws = await _seed_workspace(admin_engine)
+    assert await PostgresAgentResolver(admin_engine).resolve_tools(ws, ["", "x", "123"]) == []
+
+
+async def test_resolve_tools_dedupes_and_canonicalizes(admin_engine: AsyncEngine) -> None:
+    """A repeated id binds the tool once; an upper-cased id still resolves."""
+    ws = await _seed_workspace(admin_engine)
+    tool = await _seed_tool(admin_engine, ws)
+
+    resolved = await PostgresAgentResolver(admin_engine).resolve_tools(ws, [tool, tool.upper()])
+
+    assert [spec["id"] for spec in resolved] == [tool]
+
+
+# -- CW-MC 2.3: resolve_prompt_parts (member prompt slots ①②) -----------------
+
+
+async def test_resolve_prompt_parts_returns_persona_and_policy_content(
+    admin_engine: AsyncEngine,
+) -> None:
+    ws = await _seed_workspace(admin_engine)
+    persona = await _seed_versioned(admin_engine, ws, "personas", "Be terse.")
+    policy = await _seed_versioned(admin_engine, ws, "policies", "Never promise dates.")
+
+    parts = await PostgresAgentResolver(admin_engine).resolve_prompt_parts(ws, [persona], [policy])
+
+    assert parts["personas"] == {persona: "Be terse."}
+    assert parts["policies"] == {policy: "Never promise dates."}
+
+
+async def test_resolve_prompt_parts_always_returns_mandatory_policies(
+    admin_engine: AsyncEngine,
+) -> None:
+    """P7.2 has no per-agent opt-out, so mandatory policies come back even when
+    the caller asked for nothing — that is what binds a member that attached
+    nothing at all."""
+    ws = await _seed_workspace(admin_engine)
+    await _seed_versioned(
+        admin_engine, ws, "policies", "MANDATORY: never share PII.", enforcement="mandatory"
+    )
+
+    parts = await PostgresAgentResolver(admin_engine).resolve_prompt_parts(ws, [], [])
+
+    assert parts["mandatory"] == ["MANDATORY: never share PII."]
+
+
+async def test_resolve_prompt_parts_skips_unknown_and_malformed_ids(
+    admin_engine: AsyncEngine,
+) -> None:
+    """The CP-MC1 contract: these ids come from hand-editable flow JSON, so a
+    typo must skip rather than fail the whole graph build with a DataError."""
+    ws = await _seed_workspace(admin_engine)
+    policy = await _seed_versioned(admin_engine, ws, "policies", "Kept.")
+
+    parts = await PostgresAgentResolver(admin_engine).resolve_prompt_parts(
+        ws, ["not-a-uuid"], [policy, str(uuid.uuid4()), "also-not-a-uuid"]
+    )
+
+    assert parts["personas"] == {}
+    assert parts["policies"] == {policy: "Kept."}
+
+
+async def test_resolve_prompt_parts_will_not_cross_workspaces(admin_engine: AsyncEngine) -> None:
+    """Same guarantee as `resolve_tools`: the id list is user-editable, so a
+    crafted `policy_ids` must not reach another workspace's policy."""
+    ours = await _seed_workspace(admin_engine)
+    theirs = await _seed_workspace(admin_engine)
+    foreign_persona = await _seed_versioned(admin_engine, theirs, "personas", "Their voice.")
+    foreign_policy = await _seed_versioned(admin_engine, theirs, "policies", "Their rule.")
+
+    parts = await PostgresAgentResolver(admin_engine).resolve_prompt_parts(
+        ours, [foreign_persona], [foreign_policy]
+    )
+
+    assert parts["personas"] == {}
+    assert parts["policies"] == {}
+
+
+async def test_resolve_prompt_parts_ignores_an_unpublished_policy(
+    admin_engine: AsyncEngine,
+) -> None:
+    """No active version → no content, rather than an empty string that would
+    look like an intentionally blank policy."""
+    ws = await _seed_workspace(admin_engine)
+    orphan = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO policies (id, workspace_id, name) VALUES (:id, :ws, 'draft only')"),
+            {"id": orphan, "ws": ws},
+        )
+
+    parts = await PostgresAgentResolver(admin_engine).resolve_prompt_parts(ws, [], [orphan])
+
+    assert parts["policies"] == {}

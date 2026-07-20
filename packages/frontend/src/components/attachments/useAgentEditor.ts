@@ -1,0 +1,75 @@
+/**
+ * useAgentEditor — load one agent, hold its edit form, save it back. Lifted from
+ * `AgentDetailPage` (Task 3.1) so that page and the canvas config drawer share a
+ * single form implementation and a single set of cache invalidations.
+ *
+ * The invalidations are load-bearing beyond this hook: `['agent', id]` is the key
+ * the canvas read-through strip fetches on, so a save anywhere refreshes the
+ * canvas tiles for free (IM4) — do not "tidy" them into a setQueryData.
+ *
+ * Note (Task 3.2, step 5): a PATCH here activates immediately — agents have no
+ * draft/publish gate today (CW9's pre-existing server behavior). Both the page
+ * and the drawer inherit that identically; if CW9 lands, both get the gated flow
+ * from this one place.
+ */
+
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useState } from 'react';
+
+import { getAgent, updateAgent } from '../../lib/agents';
+import {
+  type AgentFormListKey,
+  type AgentFormState,
+  isAgentFormDirty,
+  toForm,
+  toggleFormId,
+  toUpdate,
+} from './agent-form';
+
+export interface AgentEditor {
+  /** null until the agent has loaded. */
+  form: AgentFormState | null;
+  set: <K extends keyof AgentFormState>(key: K, value: AgentFormState[K]) => void;
+  /** Curried for the pickers: `onToggle={toggle('tool_ids')}`. */
+  toggle: (key: AgentFormListKey) => (value: string) => void;
+  save: ReturnType<typeof useMutation<Awaited<ReturnType<typeof updateAgent>>, Error, void>>;
+  agentQuery: ReturnType<typeof useQuery<Awaited<ReturnType<typeof getAgent>>, Error>>;
+  /** The form differs from the loaded agent (drives the drawer's close guard). */
+  dirty: boolean;
+}
+
+export function useAgentEditor(agentId: string, enabled = true): AgentEditor {
+  const queryClient = useQueryClient();
+  const agentQuery = useQuery({
+    queryKey: ['agent', agentId],
+    queryFn: () => getAgent(agentId),
+    enabled: enabled && Boolean(agentId),
+  });
+
+  const [form, setForm] = useState<AgentFormState | null>(null);
+  useEffect(() => {
+    if (agentQuery.data) setForm(toForm(agentQuery.data));
+  }, [agentQuery.data]);
+
+  const save = useMutation({
+    mutationFn: () => updateAgent(agentId, form ? toUpdate(form) : {}),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['agent', agentId] });
+      void queryClient.invalidateQueries({ queryKey: ['agents'] });
+    },
+  });
+
+  const { set, toggle } = useMemo(
+    () => ({
+      set: <K extends keyof AgentFormState>(key: K, value: AgentFormState[K]) =>
+        setForm((prev) => (prev ? { ...prev, [key]: value } : prev)),
+      toggle: (key: AgentFormListKey) => (value: string) =>
+        setForm((prev) => (prev ? toggleFormId(prev, key, value) : prev)),
+    }),
+    [],
+  );
+
+  const dirty = Boolean(form && agentQuery.data && isAgentFormDirty(form, agentQuery.data));
+
+  return { form, set, toggle, save, agentQuery, dirty };
+}

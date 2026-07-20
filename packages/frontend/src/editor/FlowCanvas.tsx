@@ -35,6 +35,7 @@ import {
 
 import { useQuery } from '@tanstack/react-query';
 
+import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
 import { listTriggerHealth, type TriggerHealth } from '../lib/flows';
 import type { UpstreamRef } from './InsertDataMenu';
 import {
@@ -46,7 +47,12 @@ import {
   type CanvasNode,
   type MemberCanvasNode,
 } from './convert';
-import { crewLint, CREW_LEAD_TYPES, type FlowLintIssue } from './flow-lint';
+import {
+  crewLint,
+  memberCapabilityLint,
+  CREW_LEAD_TYPES,
+  type FlowLintIssue,
+} from './flow-lint';
 import { canRedo, canUndo, historyReducer, initHistory } from './history';
 import { mergeMemberDims, partitionMemberChanges, type MemberDims } from './member-dims';
 import {
@@ -56,16 +62,21 @@ import {
   type MemberRecord,
 } from './members-projection';
 import { NodePalette, PALETTE_DRAG_TYPE } from './NodePalette';
+import { AgentConfigDrawer } from './AgentConfigDrawer';
 import { AgentReadthrough } from './AgentReadthrough';
 import { CrewChatPanel } from './CrewChatPanel';
 import { MemberInspector } from './MemberInspector';
 import { MemberNode } from './MemberNode';
+import { MemberReadthrough } from './MemberReadthrough';
+import type { MemberFacet } from './member-readthrough';
 import { OutputDrawer } from './OutputDrawer';
 import { ParamPanel } from './ParamPanel';
 import { arePortsCompatible } from './ports';
 import type { RunProgress } from './run';
 import { TamtreeNode } from './TamtreeNode';
 import type { FlowDefinition, NodeManifest, PinnedData, PinnedItem, PortType } from './types';
+import type { AgentFacet } from '../components/attachments/agent-anchors';
+import { listAgents } from '../lib/agents';
 import { cn } from '../lib/utils';
 
 /** The crew canvas renders two node variants: real flow nodes and the synthetic
@@ -82,13 +93,30 @@ function handleName(handle: string | null | undefined, prefix: 'in-' | 'out-'): 
   return handle.startsWith(prefix) ? handle.slice(prefix.length) : handle;
 }
 
+/** Input types that hold no text, so they have no undo stack of their own to
+ *  protect. A checkbox is the one that matters: the member inspector's tools and
+ *  skills pickers leave one focused after a toggle, and treating that as "the
+ *  browser will handle undo" made ⌘Z silently do nothing right after the edit
+ *  the user would most want to take back (found in a real browser, CW-MC 1.3). */
+const TEXTLESS_INPUT_TYPES = new Set([
+  'checkbox',
+  'radio',
+  'button',
+  'submit',
+  'reset',
+  'range',
+  'color',
+  'file',
+]);
+
 /** True when a keystroke landed inside something that owns its own text undo —
- * a form field, a contentEditable (PillInput), or a CodeMirror surface (the ƒx
+ * a text field, a contentEditable (PillInput), or a CodeMirror surface (the ƒx
  * expression editors). Canvas undo/redo must never intercept those keys. */
 export function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (tag === 'INPUT') return !TEXTLESS_INPUT_TYPES.has((target as HTMLInputElement).type);
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
   if (target.isContentEditable) return true;
   return target.closest('[contenteditable="true"], .cm-editor') !== null;
 }
@@ -121,7 +149,12 @@ export interface EditorSidePanelProps {
   /** Live member text edit / discrete member model pick / member removal. */
   onMemberInput?: (patch: Partial<MemberRecord>) => void;
   onMemberModelChange?: (name: 'model_profile' | 'model_tier', value: string) => void;
+  /** Discrete member patch commit — a tools/skills picker toggle (CW-MC 1.3). */
+  onMemberCommitPatch?: (patch: Partial<MemberRecord>) => void;
   onMemberRemove?: () => void;
+  /** A member capability tile was clicked — focus that facet in the inspector
+   *  (Task 3.3). */
+  memberFocus?: { facet: MemberFacet; nonce: number } | null;
   onRunFrom?: (nodeId: string) => void;
   runPending?: boolean;
 }
@@ -151,7 +184,9 @@ export function EditorSidePanel({
   onCredentialChange,
   onMemberInput,
   onMemberModelChange,
+  onMemberCommitPatch,
   onMemberRemove,
+  memberFocus,
   onRunFrom,
   runPending,
 }: EditorSidePanelProps) {
@@ -172,7 +207,9 @@ export function EditorSidePanel({
           onInput={onMemberInput ?? (() => {})}
           onChange={onMemberModelChange ?? (() => {})}
           onCommit={onParamCommit ?? (() => {})}
+          onCommitPatch={onMemberCommitPatch}
           onRemove={onMemberRemove ?? (() => {})}
+          focusFacet={memberFocus}
         />
       )}
       {!selectedMember && (!showCrewChat || selected) && (
@@ -244,6 +281,18 @@ function FlowCanvasInner({
      stay `visibility:hidden` forever (v12 can't retain measured dims for our
      re-projected, unmeasured node objects). Real-node changes never land here. */
   const [memberDims, setMemberDims] = useState<MemberDims>({});
+  /* Task 3.2: the agent-config drawer, opened by a read-through tile. Holds the
+     agent to configure and the facet whose section to scroll to — null when the
+     drawer is closed, so the editor route (and the crew chat) never unmounts. */
+  const [configFacet, setConfigFacet] = useState<{ agentId: string; facet: AgentFacet } | null>(
+    null,
+  );
+  /* Task 3.3: the member facet a strip tile asked the inspector to focus. The
+     nonce (not the facet) is the effect key, so clicking the same tile twice
+     re-focuses rather than looking like an unchanged prop. */
+  const [memberFocus, setMemberFocus] = useState<{ facet: MemberFacet; nonce: number } | null>(
+    null,
+  );
 
   /* P10.22 undo/redo: a bounded, FE-only stack of draft snapshots, initialized
      from the mount definition (so it resets whenever the canvas is re-mounted
@@ -403,7 +452,19 @@ function FlowCanvasInner({
   /* Task 1.2: crew lint mirrored from the server rules (§17.10). Derived from
      the live nodes so a dead step / second lead / trigger flags the moment it
      lands, before the 422. Positions don't affect it; only the node set does. */
-  const lintIssues = useMemo(
+  /* Shared react-query keys — the member inspector's pickers and the read-through
+     strip read the very same cache entries, so this adds no fetch. */
+  const {
+    personas: personaCatalog,
+    policies: policyCatalog,
+    skills: skillCatalog,
+    tools: toolCatalog,
+  } = useAttachmentCatalogs();
+  /* The published-agent list, on the same `['agents']` key `AgentReferenceControl`
+     already uses — so the lint below adds no fetch either. */
+  const agentCatalog = useQuery({ queryKey: ['agents'], queryFn: listAgents });
+
+  const topologyIssues = useMemo(
     () =>
       crewLint(
         definition.flow_type,
@@ -415,9 +476,47 @@ function FlowCanvasInner({
       ),
     [definition.flow_type, nodes],
   );
+
+  /* CW-MC 1.4: warning-severity lint for member `tool_ids`/`skills` that name a
+     deleted catalog row. Anchored to the lead (members are its params, IC1) and
+     never blocking — the run skips an unknown id rather than failing, so a
+     deleted tool must not brick an existing draft. Catalogs are passed as `null`
+     until they load: an unfetched catalog and an empty one look the same from an
+     id list, and linting on the first render would flag every member. */
+  const memberIssues = useMemo(() => {
+    if (definition.flow_type !== 'crew') return [];
+    const lead = nodes.find((node) => CREW_LEAD_TYPES.has(node.data.instance.type));
+    const members = lead?.data.instance.params.members;
+    if (!lead || !Array.isArray(members)) return [];
+    return memberCapabilityLint(lead.id, members as MemberRecord[], {
+      toolIds: toolCatalog.data?.items.map((tool) => tool.id) ?? null,
+      skillIds: skillCatalog.data?.items.map((skill) => skill.skill_version_id) ?? null,
+      personaIds: personaCatalog.data?.items.map((persona) => persona.id) ?? null,
+      policyIds: policyCatalog.data?.items.map((policy) => policy.id) ?? null,
+      agentIds: agentCatalog.data?.items.map((agent) => agent.id) ?? null,
+    });
+  }, [
+    definition.flow_type,
+    nodes,
+    toolCatalog.data,
+    skillCatalog.data,
+    personaCatalog.data,
+    policyCatalog.data,
+    agentCatalog.data,
+  ]);
+
+  const lintIssues = useMemo(
+    () => (memberIssues.length === 0 ? topologyIssues : [...topologyIssues, ...memberIssues]),
+    [topologyIssues, memberIssues],
+  );
+
+  /* First issue wins per node: topology errors are prepended, so a lead with a
+     real defect chips that rather than a member's dangling-reference warning. */
   const lintByNode = useMemo(() => {
     const map = new Map<string, string>();
-    for (const issue of lintIssues) if (issue.nodeId) map.set(issue.nodeId, issue.message);
+    for (const issue of lintIssues) {
+      if (issue.nodeId && !map.has(issue.nodeId)) map.set(issue.nodeId, issue.message);
+    }
     return map;
   }, [lintIssues]);
 
@@ -440,7 +539,7 @@ function FlowCanvasInner({
      the per-drag array identity), so the page doesn't re-render on every drag. */
   const lastLintSig = useRef<string>('');
   useEffect(() => {
-    const signature = lintIssues.map((issue) => `${issue.nodeId ?? ''} ${issue.message}`).join('');
+    const signature = lintIssues.map((issue) => `${issue.nodeId ?? ''}\u0000${issue.message}`).join('\u0001');
     if (signature === lastLintSig.current) return;
     lastLintSig.current = signature;
     onLintChange?.(lintIssues);
@@ -545,9 +644,22 @@ function FlowCanvasInner({
      visible — see the memberDims comment above. */
   const handleNodesChange = useCallback(
     (changes: Parameters<typeof onNodesChange>[0]) => {
-      const { realChanges, memberDims: measured } = partitionMemberChanges(changes);
+      const { realChanges, memberDims: measured, memberSelection } = partitionMemberChanges(changes);
       if (Object.keys(measured).length > 0) {
         setMemberDims((prev) => mergeMemberDims(prev, measured));
+      }
+      /* Owning member selection here is what lets a member node be selected at
+         all: its `selected` flag is stamped from `selectedId` below, so if this
+         change were dropped the flag could never turn true and
+         `onSelectionChange` — which reads that flag back — could never fire. */
+      if (memberSelection) {
+        setSelectedId((current) =>
+          memberSelection.selected
+            ? memberSelection.id
+            : current === memberSelection.id
+              ? null
+              : current,
+        );
       }
       if (realChanges.length > 0) onNodesChange(realChanges);
     },
@@ -647,6 +759,12 @@ function FlowCanvasInner({
   const onMemberModelChange = useCallback(
     (name: 'model_profile' | 'model_tier', value: string) =>
       editSelectedMember({ [name]: value }, true),
+    [editSelectedMember],
+  );
+  /* CW-MC 1.3: a picker toggle (or the legacy-tools switch) is a discrete edit —
+     one history entry each, like the model pick. */
+  const onMemberCommitPatch = useCallback(
+    (patch: Partial<MemberRecord>) => editSelectedMember(patch, true),
     [editSelectedMember],
   );
   const onMemberRemove = useCallback(() => {
@@ -793,10 +911,16 @@ function FlowCanvasInner({
 
   return (
     <div
+      /* `grid-rows-[minmax(0,1fr)]` pins the single row to the container's own
+         height. Without it the row is `auto`, so the tallest column's content
+         stretched it ~40px past the editor — pushing the bottom of the canvas,
+         and with it the read-through strip's second row, below the viewport.
+         Invisible until the strip wrapped to two rows; load-bearing since 3.2b
+         made those tiles the only route to persona/memory/guardrails. */
       className={
         showCrewChat
-          ? 'grid h-full grid-cols-[240px_1fr_380px]'
-          : 'grid h-full grid-cols-[240px_1fr_320px]'
+          ? 'grid h-full grid-rows-[minmax(0,1fr)] grid-cols-[240px_1fr_380px]'
+          : 'grid h-full grid-rows-[minmax(0,1fr)] grid-cols-[240px_1fr_320px]'
       }
     >
       <NodePalette
@@ -806,7 +930,13 @@ function FlowCanvasInner({
         onAdd={onPaletteAdd}
         onAddMember={onAddMember}
       />
-      <div ref={wrapper} className="relative min-w-0">
+      {/* `min-h-0` alongside `min-w-0`: a grid item defaults to `min-height:auto`
+          and so refuses to shrink below its content, which let this column
+          overflow the editor's grid row by ~40px. Nothing showed until the
+          read-through strip wrapped to two rows — its bottom row then sat below
+          the viewport, and after 3.2b those tiles are the only way to reach
+          persona/memory/guardrails config. */}
+      <div ref={wrapper} className="relative min-h-0 min-w-0">
         <div className="absolute left-3 top-3 z-10 flex items-center gap-1 rounded-md border border-hairline bg-surface/95 p-1 shadow-card backdrop-blur">
           <button
             type="button"
@@ -871,8 +1001,39 @@ function FlowCanvasInner({
             onUnpin={() => unpinNode(selectedId)}
           />
         )}
-        {readthroughAgentId !== undefined && <AgentReadthrough agentId={readthroughAgentId} />}
+        {readthroughAgentId !== undefined && (
+          <AgentReadthrough
+            agentId={readthroughAgentId}
+            onOpenFacet={
+              readthroughAgentId
+                ? (facet) => setConfigFacet({ agentId: readthroughAgentId, facet })
+                : undefined
+            }
+          />
+        )}
+        {/* Task 3.3: a selected member gets the same strip. The two can never
+            collide — a member node and the lead node are different selections,
+            and `readthroughAgentId` is undefined unless the LEAD is selected. */}
+        {selectedMember && (
+          <MemberReadthrough
+            member={selectedMember.data.member.member}
+            onFocusFacet={(tile) =>
+              setMemberFocus((current) => ({
+                facet: tile.kind,
+                nonce: (current?.nonce ?? 0) + 1,
+              }))
+            }
+            onOpenAgentFacet={(agentId, tile) => setConfigFacet({ agentId, facet: tile.kind })}
+          />
+        )}
       </div>
+      {configFacet && (
+        <AgentConfigDrawer
+          agentId={configFacet.agentId}
+          facet={configFacet.facet}
+          onClose={() => setConfigFacet(null)}
+        />
+      )}
       <EditorSidePanel
         showCrewChat={showCrewChat}
         flowId={flowId}
@@ -890,7 +1051,9 @@ function FlowCanvasInner({
         onCredentialChange={onCredentialChange}
         onMemberInput={onMemberInput}
         onMemberModelChange={onMemberModelChange}
+        onMemberCommitPatch={onMemberCommitPatch}
         onMemberRemove={onMemberRemove}
+        memberFocus={memberFocus}
         onRunFrom={onRunFrom}
         runPending={runPending}
       />

@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { CREW_LINT_COPY, crewLint, type LintNode } from './flow-lint';
+import {
+  blockingLint,
+  CREW_LINT_COPY,
+  crewLint,
+  memberCapabilityLint,
+  MEMBER_LINT_COPY,
+  type LintNode,
+} from './flow-lint';
+import type { MemberRecord } from './members-projection';
 
 /* Ported from the pytest crew matrix (test_graph.py) — the two must agree, so
  * these cases mirror those fixtures one-for-one. `test.llm` stands for a
@@ -60,5 +68,154 @@ describe('crewLint (mirror of graph.py _check_crew)', () => {
 
   it('a pipeline gets no crew rules', () => {
     expect(crewLint('pipeline', [AGENT(), ACTION('s'), TRIGGER('t')])).toEqual([]);
+  });
+});
+
+/* CW-MC 1.4. Unlike every other rule here this one has no `graph.py` twin: it
+   needs the workspace catalogs, which the kernel cannot reach, and it must not
+   be fatal, which `validate_flow` cannot express (it raises on any issue). */
+describe('memberCapabilityLint (dangling member references)', () => {
+  const CATALOGS = {
+    toolIds: ['t-alpha', 't-beta'],
+    skillIds: ['sv-1'],
+    personaIds: ['pe-1'],
+    policyIds: ['po-1'],
+    agentIds: ['ag-1'],
+  };
+
+  it('is clean when every reference resolves', () => {
+    const members = [{ name: 'Researcher', tool_ids: ['t-alpha'], skills: ['sv-1'] }];
+    expect(memberCapabilityLint('lead', members, CATALOGS)).toEqual([]);
+  });
+
+  it('warns — never errors — on a tool id the catalog no longer has', () => {
+    const members = [{ name: 'Researcher', tool_ids: ['gone'] }];
+    const issues = memberCapabilityLint('lead', members, CATALOGS);
+    expect(issues).toEqual([
+      { nodeId: 'lead', message: MEMBER_LINT_COPY.tool('Researcher'), severity: 'warning' },
+    ]);
+    expect(blockingLint(issues)).toEqual([]);
+  });
+
+  it('ERRORS on a member based on an agent that is no longer published', () => {
+    // The one dangling reference the runtime cannot degrade past:
+    // `_resolve_member_agents` raises rather than running with less, so the
+    // flow cannot run at all and this must gate Publish, unlike its siblings.
+    const members = [{ name: 'Billing', agent_id: 'ag-gone' }];
+    const issues = memberCapabilityLint('lead', members, CATALOGS);
+    expect(issues).toEqual([{ nodeId: 'lead', message: MEMBER_LINT_COPY.agent('Billing') }]);
+    expect(blockingLint(issues)).toEqual(issues);
+  });
+
+  it('is clean when the based-on agent is published', () => {
+    expect(memberCapabilityLint('lead', [{ name: 'B', agent_id: 'ag-1' }], CATALOGS)).toEqual([]);
+  });
+
+  it('does not check the based-on agent until the catalog has loaded', () => {
+    const members = [{ name: 'B', agent_id: 'ag-gone' }];
+    expect(memberCapabilityLint('lead', members, { ...CATALOGS, agentIds: null })).toEqual([]);
+    // ...and an omitted catalog means the same as an unloaded one.
+    expect(memberCapabilityLint('lead', members, { ...CATALOGS, agentIds: undefined })).toEqual([]);
+  });
+
+  it('warns on a dangling skill id', () => {
+    const issues = memberCapabilityLint('lead', [{ name: 'Writer', skills: ['gone'] }], CATALOGS);
+    expect(issues).toEqual([
+      { nodeId: 'lead', message: MEMBER_LINT_COPY.skill('Writer'), severity: 'warning' },
+    ]);
+  });
+
+  it('anchors to the lead node, since members are its params (IC1)', () => {
+    const issues = memberCapabilityLint('agent_7', [{ name: 'X', tool_ids: ['gone'] }], CATALOGS);
+    expect(issues[0].nodeId).toBe('agent_7');
+  });
+
+  it('reports one issue per member per facet, not one per dead id', () => {
+    const members = [{ name: 'Researcher', tool_ids: ['gone', 'also-gone', 't-alpha'] }];
+    expect(memberCapabilityLint('lead', members, CATALOGS)).toHaveLength(1);
+  });
+
+  it('names an unnamed member by position', () => {
+    const issues = memberCapabilityLint('lead', [{ name: '  ' }, { tool_ids: ['gone'] }], CATALOGS);
+    expect(issues[0].message).toBe(MEMBER_LINT_COPY.tool('Member 2'));
+  });
+
+  /* An unfetched catalog is indistinguishable from an empty one once it is just
+     an id list, so linting before it loads would flag every member on every
+     page load. */
+  it('says nothing while a catalog is still loading', () => {
+    const members = [{ name: 'Researcher', tool_ids: ['gone'], skills: ['gone'] }];
+    expect(memberCapabilityLint('lead', members, { toolIds: null, skillIds: null })).toEqual([]);
+    const toolsOnly = memberCapabilityLint('lead', members, {
+      toolIds: CATALOGS.toolIds,
+      skillIds: null,
+    });
+    expect(toolsOnly).toHaveLength(1);
+    expect(toolsOnly[0].message).toBe(MEMBER_LINT_COPY.tool('Researcher'));
+  });
+
+  it('matches ids case-insensitively, like the resolver', () => {
+    expect(memberCapabilityLint('lead', [{ name: 'R', tool_ids: ['T-ALPHA'] }], CATALOGS)).toEqual(
+      [],
+    );
+  });
+
+  it('ignores legacy tools dicts — they carry their own spec, not a reference', () => {
+    const members = [{ name: 'Legacy', tools: [{ id: 'gone', type: 'http' }] }];
+    expect(memberCapabilityLint('lead', members, CATALOGS)).toEqual([]);
+  });
+
+  it('warns on a dangling persona reference', () => {
+    const issues = memberCapabilityLint('lead', [{ name: 'Writer', persona_id: 'gone' }], CATALOGS);
+    expect(issues).toEqual([
+      { nodeId: 'lead', message: MEMBER_LINT_COPY.persona('Writer'), severity: 'warning' },
+    ]);
+  });
+
+  it('warns on a dangling policy reference', () => {
+    const issues = memberCapabilityLint('lead', [{ name: 'Writer', policy_ids: ['gone'] }], CATALOGS);
+    expect(issues).toEqual([
+      { nodeId: 'lead', message: MEMBER_LINT_COPY.policy('Writer'), severity: 'warning' },
+    ]);
+  });
+
+  it('is clean when persona and policies resolve', () => {
+    const members = [{ name: 'Writer', persona_id: 'pe-1', policy_ids: ['po-1'] }];
+    expect(memberCapabilityLint('lead', members, CATALOGS)).toEqual([]);
+  });
+
+  it('says nothing about a member with no persona at all', () => {
+    expect(memberCapabilityLint('lead', [{ name: 'W', persona_id: '' }], CATALOGS)).toEqual([]);
+  });
+
+  /* An older caller that predates the persona/policy facets omits those keys
+     entirely; omitted must mean "do not check", exactly like `null`. */
+  it('skips facets the caller did not supply a catalog for', () => {
+    const members = [{ name: 'W', persona_id: 'gone', policy_ids: ['gone'] }];
+    const issues = memberCapabilityLint('lead', members, {
+      toolIds: ['t-alpha'],
+      skillIds: ['sv-1'],
+    });
+    expect(issues).toEqual([]);
+  });
+
+  it('says nothing without a lead, or for a malformed member', () => {
+    expect(memberCapabilityLint(null, [{ tool_ids: ['gone'] }], CATALOGS)).toEqual([]);
+    const junk = ['junk', null] as unknown as MemberRecord[];
+    expect(memberCapabilityLint('lead', junk, CATALOGS)).toEqual([]);
+  });
+});
+
+describe('blockingLint', () => {
+  it('keeps issues with no severity (every crew topology rule) and drops warnings', () => {
+    const issues = [
+      { nodeId: null, message: CREW_LINT_COPY.noLead },
+      { nodeId: 'lead', message: 'x', severity: 'warning' as const },
+      { nodeId: 'lead', message: 'y', severity: 'error' as const },
+    ];
+    expect(blockingLint(issues).map((issue) => issue.message)).toEqual([
+      CREW_LINT_COPY.noLead,
+      'y',
+    ]);
   });
 });

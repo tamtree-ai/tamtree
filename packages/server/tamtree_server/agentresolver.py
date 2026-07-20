@@ -10,6 +10,7 @@ part of this — crew composition stays per-flow (decision 1). Lives in
 `PostgresSkillResolver`.
 """
 
+import uuid
 from typing import Any
 
 from sqlalchemy import text
@@ -43,6 +44,44 @@ _TOOLS_SQL = text(
     " WHERE at.agent_version_id = :vid ORDER BY at.attach_order"
 )
 
+# CW-MC 1.2: the same projection as `_TOOLS_SQL`, but keyed by a caller-supplied
+# id list instead of an agent version — this is how a crew member's `tool_ids`
+# become specs. `attach_order` is replaced by the given id order (WITH
+# ORDINALITY), matching the `_POLICIES_SQL` pattern. Ids with no `tools` row
+# simply produce no output row, which is the documented "skip unknown" contract.
+#
+# The explicit workspace filter is NOT redundant with RLS here: unlike every
+# other query in this module, the id list arrives from user-editable flow JSON,
+# so a crafted `tool_ids` could name a tool in another workspace. RLS already
+# blocks it; this makes the guarantee local and testable.
+_TOOLS_BY_ID_SQL = text(
+    "SELECT t.id, t.kind::text AS kind, t.side_effecting, t.endpoint, t.entrypoint,"
+    " t.mcp_tool_name, t.mcp_server_id"
+    " FROM unnest(CAST(:tool_ids AS uuid[])) WITH ORDINALITY AS tid(id, ord)"
+    " JOIN tools t ON t.id = tid.id"
+    " WHERE t.workspace_id = :ws"
+    " ORDER BY tid.ord"
+)
+
+# CW-MC 2.3: persona/policy content by id, for crew members' prompt slots ①②.
+# Keyed lookups (not order-preserving like `_POLICIES_SQL`) because the caller
+# re-orders per member — one batched query serves every member in the crew.
+_PERSONAS_BY_ID_SQL = text(
+    "SELECT p.id, pv.content_md"
+    " FROM unnest(CAST(:persona_ids AS uuid[])) AS pid(id)"
+    " JOIN personas p ON p.id = pid.id"
+    " LEFT JOIN persona_versions pv ON pv.id = p.active_version_id"
+    " WHERE p.workspace_id = :ws"
+)
+
+_POLICIES_BY_ID_SQL = text(
+    "SELECT pol.id, pvv.content_md"
+    " FROM unnest(CAST(:policy_ids AS uuid[])) AS pid(id)"
+    " JOIN policies pol ON pol.id = pid.id"
+    " LEFT JOIN policy_versions pvv ON pvv.id = pol.active_version_id"
+    " WHERE pol.workspace_id = :ws"
+)
+
 # Policies resolve to their active version's markdown, array order preserved.
 _POLICIES_SQL = text(
     "SELECT pvv.content_md"
@@ -64,9 +103,123 @@ _MANDATORY_POLICIES_SQL = text(
 )
 
 
+def _canonical_ids(raw_ids: list[str]) -> list[str]:
+    """User-supplied ids → canonical UUID strings, dropping anything that is not
+    a well-formed UUID and collapsing duplicates (order preserved).
+
+    This is the CP-MC1 contract, shared by every by-id lookup in this module:
+    these ids arrive from hand-editable flow JSON, so a typo reaching
+    `CAST(... AS uuid[])` would raise a DataError and fail the entire graph
+    build instead of skipping one unknown id."""
+    canonical: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_ids:
+        try:
+            value = str(uuid.UUID(str(raw)))
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if value not in seen:
+            seen.add(value)
+            canonical.append(value)
+    return canonical
+
+
+def _tool_spec(row: Any) -> dict[str, Any]:
+    """One `tools` row -> a `ToolSpec`-shaped dict (shared by the agent-version
+    and the by-id member paths, so both stay identical field-for-field)."""
+    return {
+        "id": str(row.id),
+        "kind": row.kind,
+        "side_effecting": bool(row.side_effecting),
+        "endpoint": row.endpoint,
+        "entrypoint": row.entrypoint or row.mcp_tool_name,
+        "mcp_server_id": str(row.mcp_server_id) if row.mcp_server_id else None,
+    }
+
+
 class PostgresAgentResolver:
     def __init__(self, db: AsyncEngine) -> None:
         self._db = db
+
+    async def resolve_tools(self, workspace_id: str, tool_ids: list[str]) -> list[dict[str, Any]]:
+        """CW-MC 1.2: catalog-authoritative tool resolution for crew members.
+        Returns `ToolSpec`-shaped dicts in the given id order; ids with no row
+        in this workspace's catalog are skipped (the caller records the
+        warning). Because `side_effecting` is read fresh here on every graph
+        build, flipping a tool to side-effecting in the catalog re-arms the
+        §6.8 approval gate for every member that references it — no flow edit.
+
+        Ids are canonicalized and anything that is not a well-formed UUID is
+        dropped *before* the query. That is what makes "skip unknown" total:
+        these ids come from hand-editable flow JSON, so a typo'd id would
+        otherwise reach `CAST(... AS uuid[])` and fail the whole graph build
+        with a DataError instead of skipping. Duplicates collapse to their
+        first occurrence — the agent path can't produce them (unique attach
+        rows), but a hand-written list can, and binding one tool twice makes
+        tool-call routing ambiguous."""
+        wanted = _canonical_ids(tool_ids)
+        if not wanted:
+            return []
+        async with self._db.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            rows = (
+                await conn.execute(_TOOLS_BY_ID_SQL, {"tool_ids": wanted, "ws": workspace_id})
+            ).all()
+        return [_tool_spec(row) for row in rows]
+
+    async def resolve_prompt_parts(
+        self, workspace_id: str, persona_ids: list[str], policy_ids: list[str]
+    ) -> dict[str, Any]:
+        """CW-MC 2.3: persona/policy markdown by id for crew members, plus every
+        P7.2 mandatory policy in the workspace.
+
+        `mandatory` is returned unconditionally — a member is bound by it
+        whether or not it attached anything, which is what "no per-agent
+        opt-out" means. Ids are canonicalized and non-UUIDs dropped before the
+        query for the same reason as `resolve_tools`: these come from
+        hand-editable flow JSON, and one typo must not fail the graph build.
+        Unknown or unpublished ids are simply absent from the returned maps.
+
+        The explicit workspace filter is not redundant with RLS, for the same
+        reason it is not in `_TOOLS_BY_ID_SQL`: the id list is user-editable, so
+        a crafted `policy_ids` could otherwise name another workspace's policy.
+        """
+        personas = _canonical_ids(persona_ids)
+        policies = _canonical_ids(policy_ids)
+        async with self._db.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            persona_map: dict[str, str] = {}
+            if personas:
+                persona_map = {
+                    str(row.id): row.content_md
+                    for row in (
+                        await conn.execute(
+                            _PERSONAS_BY_ID_SQL, {"persona_ids": personas, "ws": workspace_id}
+                        )
+                    ).all()
+                    if row.content_md
+                }
+            policy_map: dict[str, str] = {}
+            if policies:
+                policy_map = {
+                    str(row.id): row.content_md
+                    for row in (
+                        await conn.execute(
+                            _POLICIES_BY_ID_SQL, {"policy_ids": policies, "ws": workspace_id}
+                        )
+                    ).all()
+                    if row.content_md
+                }
+            mandatory = [
+                row.content_md
+                for row in (await conn.execute(_MANDATORY_POLICIES_SQL, {"ws": workspace_id})).all()
+                if row.content_md
+            ]
+        return {"personas": persona_map, "policies": policy_map, "mandatory": mandatory}
 
     async def resolve_agent(self, workspace_id: str, agent_id: str) -> dict[str, Any] | None:
         async with self._db.begin() as conn:
@@ -82,14 +235,7 @@ class PostgresAgentResolver:
                 for row in (await conn.execute(_SKILLS_SQL, {"vid": version_id})).all()
             ]
             tools = [
-                {
-                    "id": str(row.id),
-                    "kind": row.kind,
-                    "side_effecting": bool(row.side_effecting),
-                    "endpoint": row.endpoint,
-                    "entrypoint": row.entrypoint or row.mcp_tool_name,
-                    "mcp_server_id": str(row.mcp_server_id) if row.mcp_server_id else None,
-                }
+                _tool_spec(row)
                 for row in (await conn.execute(_TOOLS_SQL, {"vid": version_id})).all()
             ]
             policy_ids = [str(pid) for pid in (head.policy_ids or [])]

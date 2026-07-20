@@ -23,7 +23,7 @@ import {
   pipelineFromCrewDefinition,
   pipelineRunnerAgent,
 } from '../editor/conversion';
-import type { FlowLintIssue } from '../editor/flow-lint';
+import { blockingLint, type FlowLintIssue } from '../editor/flow-lint';
 import { applyRunEvent, newRunProgress, type RunProgress } from '../editor/run';
 import { runAffordance } from '../editor/run-affordance';
 import type { FlowDefinition, FlowSettings, NodeManifest } from '../editor/types';
@@ -286,10 +286,15 @@ export function FlowEditorPage() {
      is what guarantees a crew editor can never reach `startTestRun` (DoD-2). */
   const affordance = runAffordance(flow!.flow_type, { running, pending: run.isPending });
   /* Flow-level lint (no node to chip, e.g. "add an Agent") surfaces in the
-     header; any lint issue blocks Publish until it is fixed (DoD-1). */
+     header; error-severity lint blocks Publish until it is fixed (DoD-1).
+     Warnings (CW-MC 1.4: a member pointing at a deleted tool) still chip the
+     canvas but never gate — the run skips the dead id, so blocking would strand
+     a draft on a change made elsewhere in the workspace. */
   const flowLevelLint = lintIssues.filter((issue) => issue.nodeId === null);
   const publishBlockedReason =
-    lintIssues.length > 0 ? 'Fix the crew issues on the canvas before publishing' : null;
+    blockingLint(lintIssues).length > 0
+      ? 'Fix the crew issues on the canvas before publishing'
+      : null;
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center gap-3 border-b border-hairline bg-surface px-4 py-2">

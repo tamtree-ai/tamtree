@@ -14,9 +14,18 @@
  * The ResizeObserver still fires for these nodes (they're in the prop / node
  * lookup), emitting a `dimensions` NodeChange through `onNodesChange`. We divert
  * those into a small side map and re-attach them as `measured` on the projected
- * nodes, so React Flow sees known dimensions and renders them. Every other
- * synthetic change is dropped: routing it into `useNodesState` would be a no-op
- * (the node isn't there) and position/selection are owned elsewhere.
+ * nodes, so React Flow sees known dimensions and renders them.
+ *
+ * Selection travels the same way, and for the same reason. A member node's
+ * `selected` flag is stamped by the canvas from its own `selectedId` state, and
+ * `selectedId` used to be set only by `onSelectionChange` — which React Flow
+ * fires from its store, which for a controlled graph only learns about selection
+ * from the flag we stamp. That circle meant a member node could never become
+ * selected: clicking it emitted a `select` change that was dropped, so the flag
+ * stayed false, so nothing ever fired (confirmed in a real browser, 2026-07-20 —
+ * jsdom cannot click a React Flow node, U27). Diverting the `select` change
+ * breaks the circle. Position changes are still dropped: members have no stored
+ * layout (their positions are derived from the lead's).
  *
  * Pure and React-free (IC5) so the partition/merge logic is unit-tested without
  * mounting React Flow (which jsdom can't measure anyway — U27).
@@ -29,28 +38,46 @@ import { isSyntheticMemberId } from './members-projection';
 /** Measured dimensions of synthetic member nodes, keyed by their synthetic id. */
 export type MemberDims = Record<string, Dimensions>;
 
+/** A member node being selected or deselected by React Flow. */
+export interface MemberSelection {
+  id: string;
+  selected: boolean;
+}
+
 /**
  * Split raw React Flow node changes into the ones that belong to real (persisted)
- * nodes and the measured dimensions of synthetic member nodes. `realChanges` is
- * forwarded to `useNodesState`'s `onNodesChange`; `memberDims` is merged into the
- * side map (see `mergeMemberDims`) and fed back as `measured`.
+ * nodes and the parts of a synthetic member node's state the canvas owns itself.
+ * `realChanges` is forwarded to `useNodesState`'s `onNodesChange`; `memberDims`
+ * is merged into the side map (see `mergeMemberDims`) and fed back as `measured`;
+ * `memberSelection` drives the canvas's `selectedId`.
+ *
+ * Only the LAST selection change is returned. React Flow emits one per node when
+ * a click moves the selection (`select:false` on the old, `select:true` on the
+ * new), and in that batch the newly clicked node is what the user meant.
  */
 export function partitionMemberChanges<NodeType extends Node>(
   changes: NodeChange<NodeType>[],
-): { realChanges: NodeChange<NodeType>[]; memberDims: MemberDims } {
+): {
+  realChanges: NodeChange<NodeType>[];
+  memberDims: MemberDims;
+  memberSelection: MemberSelection | null;
+} {
   const realChanges: NodeChange<NodeType>[] = [];
   const memberDims: MemberDims = {};
+  let memberSelection: MemberSelection | null = null;
   for (const change of changes) {
     const id = 'id' in change ? change.id : undefined;
     if (id && isSyntheticMemberId(id)) {
       if (change.type === 'dimensions' && change.dimensions) {
         memberDims[id] = change.dimensions;
+      } else if (change.type === 'select') {
+        memberSelection = { id, selected: change.selected };
       }
       continue;
     }
     realChanges.push(change);
   }
-  return { realChanges, memberDims };
+  return { realChanges, memberDims, memberSelection };
 }
 
 /**

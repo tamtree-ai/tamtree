@@ -3,12 +3,12 @@
  * searchable step list. Its *contents* are decided by `palette-mode.ts` per
  * flow type (IC5) — this file only renders sections. Pipeline items drag onto
  * the canvas (`application/tamtree-node` carries the manifest name) or add on
- * click; crew items are the lead Agent plus links that attach capabilities on
- * that agent.
+ * click; crew items are the lead Agent and members. Since Task 3.2b nothing in
+ * the palette navigates away from the flow — capabilities are configured on the
+ * canvas, through the read-through tiles and the member inspector.
  */
 
 import { useMemo, useState, type DragEvent } from 'react';
-import { Link } from 'react-router';
 
 import { cn } from '../lib/utils';
 import {
@@ -85,35 +85,6 @@ export function NodePalette({
       );
     }
 
-    if (item.itemKind === 'link') {
-      const className = cn(
-        'mb-1.5 flex w-full items-center gap-2.5 rounded-[8px] border border-hairline bg-surface px-2.5 py-2 text-left text-[13px] font-[550] text-ink',
-        item.disabled
-          ? 'cursor-not-allowed opacity-45'
-          : 'cursor-pointer hover:border-brand hover:shadow-card',
-      );
-      const body = (
-        <>
-          <span aria-hidden className={cn(TILE_CLASS, KIND_TILE.ai_sub.className)}>
-            {item.glyph}
-          </span>
-          {item.label}
-        </>
-      );
-      if (item.disabled || item.href === null) {
-        return (
-          <div key={item.key} className={className} title={item.disabledReason} aria-disabled>
-            {body}
-          </div>
-        );
-      }
-      return (
-        <Link key={item.key} to={item.href} className={className}>
-          {body}
-        </Link>
-      );
-    }
-
     const tile = KIND_TILE[item.manifest.kind];
     return (
       <button
@@ -168,7 +139,7 @@ export function NodePalette({
         ))}
         <p className="mt-4 text-[12.5px] text-ink-3">
           {isCrew
-            ? 'Add the lead agent, then open it to attach a model, tools, and skills.'
+            ? 'Add the lead agent, then click a tile below the canvas to give it tools and skills.'
             : 'Drag a step onto the canvas, or click to add it.'}
         </p>
       </div>

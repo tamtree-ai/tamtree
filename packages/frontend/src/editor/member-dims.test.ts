@@ -28,15 +28,56 @@ describe('partitionMemberChanges', () => {
     expect(memberDims).toEqual({ 'member:agent_1:0': { width: 180, height: 92 } });
   });
 
-  it('drops non-dimension synthetic changes entirely (they belong to no state)', () => {
+  it('drops synthetic changes that belong to no state (position, remove)', () => {
     const changes: Change[] = [
-      { id: 'member:agent_1:0', type: 'select', selected: true },
       { id: 'member:agent_1:1', type: 'position', position: { x: 1, y: 2 } },
       { id: 'member:agent_1:0', type: 'remove' },
     ];
-    const { realChanges, memberDims } = partitionMemberChanges(changes);
+    const { realChanges, memberDims, memberSelection } = partitionMemberChanges(changes);
     expect(realChanges).toEqual([]);
     expect(memberDims).toEqual({});
+    expect(memberSelection).toBeNull();
+  });
+
+  /* The 2026-07-20 defect: a member's `select` change used to be dropped here.
+     Its `selected` flag is stamped by the canvas from `selectedId`, and
+     `selectedId` was only ever set from `onSelectionChange` — which React Flow
+     fires off that same flag. Dropping the change closed the loop with the flag
+     stuck false, so a member node could never be selected and its inspector was
+     unreachable in a real browser (jsdom can't click a React Flow node, U27). */
+  it('diverts a member select so the canvas can own selection', () => {
+    const changes: Change[] = [{ id: 'member:agent_1:0', type: 'select', selected: true }];
+    const { realChanges, memberSelection } = partitionMemberChanges(changes);
+    expect(realChanges).toEqual([]);
+    expect(memberSelection).toEqual({ id: 'member:agent_1:0', selected: true });
+  });
+
+  it('reports a deselect too, so clicking away clears the inspector', () => {
+    const changes: Change[] = [{ id: 'member:agent_1:0', type: 'select', selected: false }];
+    expect(partitionMemberChanges(changes).memberSelection).toEqual({
+      id: 'member:agent_1:0',
+      selected: false,
+    });
+  });
+
+  /* Moving the selection emits a deselect for the old node and a select for the
+     new one in ONE batch; the last is what the user clicked. */
+  it('takes the last selection change when a click moves the selection', () => {
+    const changes: Change[] = [
+      { id: 'member:agent_1:0', type: 'select', selected: false },
+      { id: 'member:agent_1:1', type: 'select', selected: true },
+    ];
+    expect(partitionMemberChanges(changes).memberSelection).toEqual({
+      id: 'member:agent_1:1',
+      selected: true,
+    });
+  });
+
+  it('leaves a real node select to useNodesState', () => {
+    const changes: Change[] = [{ id: 'agent_1', type: 'select', selected: true }];
+    const { realChanges, memberSelection } = partitionMemberChanges(changes);
+    expect(realChanges).toEqual(changes);
+    expect(memberSelection).toBeNull();
   });
 
   it('ignores a synthetic dimensions change with no dimensions payload', () => {

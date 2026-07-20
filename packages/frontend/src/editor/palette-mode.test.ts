@@ -1,14 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  AGENT_SECTION_ANCHORS,
-  crewLeadAgentId,
   crewLeadNode,
   groupByCategory,
   paletteEntries,
   type PaletteActionItem,
   type PaletteItem,
-  type PaletteLinkItem,
   type PaletteNodeItem,
 } from './palette-mode';
 import type { FlowDefinition, NodeInstance, NodeManifest } from './types';
@@ -70,8 +67,6 @@ function def(overrides: Partial<FlowDefinition> = {}): FlowDefinition {
 
 const nodeItems = (items: PaletteItem[]) =>
   items.filter((i): i is PaletteNodeItem => i.itemKind === 'node');
-const linkItems = (items: PaletteItem[]) =>
-  items.filter((i): i is PaletteLinkItem => i.itemKind === 'link');
 const actionItems = (items: PaletteItem[]) =>
   items.filter((i): i is PaletteActionItem => i.itemKind === 'action');
 
@@ -100,9 +95,11 @@ describe('paletteEntries — pipeline parity (IC3)', () => {
 });
 
 describe('paletteEntries — crew mode', () => {
-  it('offers only the lead Agent and attach links — no trigger/action manifests', () => {
+  it('offers only the lead Agent and members — no trigger/action manifests', () => {
     const sections = paletteEntries('crew', MANIFESTS, def());
-    expect(sections.map((s) => s.key)).toEqual(['lead', 'attach', 'members']);
+    // Task 3.2b: no "attach" section. Members, the defining crew feature, is now
+    // the second (and last) section rather than sitting under seven link cards.
+    expect(sections.map((s) => s.key)).toEqual(['lead', 'members']);
 
     const lead = sections[0];
     const leadNodes = nodeItems(lead.items);
@@ -124,43 +121,27 @@ describe('paletteEntries — crew mode', () => {
     expect(taken.disabledReason).toBe('this crew already has a lead');
   });
 
-  it('disables attach links until an agent is picked, then points them at its sections', () => {
-    const noAgent = linkItems(
-      paletteEntries('crew', MANIFESTS, def({ nodes: [node({ id: 'lead', type: 'tamtree.agent' })] }))[1]
-        .items,
-    );
-    expect(noAgent.map((l) => l.key)).toEqual([
-      'model',
-      'tools',
-      'skills',
-      'knowledge',
-      'persona',
-      'memory',
-      'guardrails',
-    ]);
-    for (const link of noAgent) {
-      expect(link.disabled).toBe(true);
-      expect(link.href).toBeNull();
-      expect(link.disabledReason).toBe('pick an agent first');
-    }
-
+  it('offers nothing that navigates away from the flow (Task 3.2b)', () => {
     const withAgent = def({
       nodes: [node({ id: 'lead', type: 'tamtree.agent', params: { agent_id: 'ag-1' } })],
     });
-    const links = linkItems(paletteEntries('crew', MANIFESTS, withAgent)[1].items);
-    const tools = links.find((l) => l.key === 'tools')!;
-    expect(tools.disabled).toBe(false);
-    expect(tools.href).toBe(`/agents/ag-1#${AGENT_SECTION_ANCHORS.tools}`);
+    for (const section of paletteEntries('crew', MANIFESTS, withAgent)) {
+      for (const item of section.items) {
+        expect(['node', 'action']).toContain(item.itemKind);
+      }
+    }
   });
 
-  it('filters attach links by label on search', () => {
+  it('no longer matches config labels on search — only real palette items', () => {
     const withAgent = def({
       nodes: [node({ id: 'lead', type: 'tamtree.agent', params: { agent_id: 'ag-1' } })],
     });
-    const sections = paletteEntries('crew', MANIFESTS, withAgent, 'tool');
-    const attach = sections.find((s) => s.key === 'attach');
-    expect(attach).toBeDefined();
-    expect(linkItems(attach!.items).map((l) => l.key)).toEqual(['tools']);
+    // "tool" used to surface the Tools attach link; nothing in a crew palette
+    // matches it now.
+    expect(paletteEntries('crew', MANIFESTS, withAgent, 'tool')).toEqual([]);
+    expect(
+      paletteEntries('crew', MANIFESTS, withAgent, 'member').map((s) => s.key),
+    ).toEqual(['members']);
   });
 
   it('offers an Add member action, disabled until a lead exists (Task 2.2)', () => {
@@ -178,21 +159,12 @@ describe('paletteEntries — crew mode', () => {
 });
 
 describe('crew lead helpers', () => {
-  it('finds the lead node and its referenced agent id', () => {
+  it('finds the lead node', () => {
     expect(crewLeadNode(def())).toBeNull();
-    expect(crewLeadAgentId(def())).toBeNull();
 
     const withAgent = def({
       nodes: [node({ id: 'lead', type: 'tamtree.agent', params: { agent_id: 'ag-9' } })],
     });
     expect(crewLeadNode(withAgent)?.id).toBe('lead');
-    expect(crewLeadAgentId(withAgent)).toBe('ag-9');
-  });
-
-  it('treats a blank agent_id as unset', () => {
-    const blank = def({
-      nodes: [node({ id: 'lead', type: 'tamtree.agent', params: { agent_id: '  ' } })],
-    });
-    expect(crewLeadAgentId(blank)).toBeNull();
   });
 });

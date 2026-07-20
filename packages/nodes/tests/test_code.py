@@ -6,7 +6,7 @@ import time
 import pytest
 from tamtree_nodes import CodeNode, SubprocessToolRuntime
 from tamtree_nodes.testing import NodeTestContext
-from tamtree_sdk import Item, ToolLimits, ToolSpec
+from tamtree_sdk import Item, ToolLimits, ToolResult, ToolSpec
 from tamtree_sdk.testing import ToolRuntimeContract
 
 
@@ -98,7 +98,7 @@ async def test_code_rejects_duplicate_input_names() -> None:
         )
 
 
-async def _run_code(code: str, **kw: object) -> object:
+async def _run_code(code: str, **kw: object) -> ToolResult:
     runtime = SubprocessToolRuntime()
     return await runtime.execute(
         ToolSpec(id="code:x", kind="code"),

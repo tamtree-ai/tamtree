@@ -53,6 +53,7 @@ def build_inputs(rows: Any) -> dict[str, Any]:
         inputs[key] = row.get("value")
     return inputs
 
+
 _PY_LAUNCHER = r"""
 import io, json, sys, traceback
 

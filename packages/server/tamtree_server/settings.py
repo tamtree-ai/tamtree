@@ -149,9 +149,7 @@ class Settings(BaseSettings):
 
     # Per-workspace Run Code rate limit (TI-6 noisy-neighbour): requests/minute
     # for the in-editor test-code endpoint. Env-overridable (P9.7 pattern).
-    code_run_rate_per_min: int = Field(
-        default=20, validation_alias="TAMTREE_CODE_RUN_RATE_PER_MIN"
-    )
+    code_run_rate_per_min: int = Field(default=20, validation_alias="TAMTREE_CODE_RUN_RATE_PER_MIN")
 
     def egress_block_private_effective(self) -> bool:
         """SEC-C1 default: block private ranges in prod, allow in dev/Compose."""

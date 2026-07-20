@@ -10,7 +10,7 @@
  * strips control characters (MC-8), and this keeps them inert on the way in.
  */
 
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { runCode, type CodeInputRow, type CodeTestResult } from '../lib/code';
 import { cn } from '../lib/utils';
@@ -99,9 +99,18 @@ export function CodeRunSection({ run, running, result, disabled }: CodeRunState)
   const [picked, setPicked] = useState<Tab | null>(null);
   const active: Tab = picked ?? (result && !result.ok ? 'error' : 'output');
   const logs = result?.logs ?? [];
+  // CP-C1 review: the panel above (language, Input Data, code, timeout,
+  // internet access) is taller than the viewport, so a result rendered at the
+  // bottom lands below the fold and the run looks like it did nothing.
+  const strip = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    // Optional call: jsdom has no scrollIntoView, and this is a nicety — it
+    // must never take the result strip down with it.
+    if (result) strip.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' });
+  }, [result]);
 
   return (
-    <section className="flex flex-col gap-2">
+    <section ref={strip} className="flex flex-col gap-2">
       <hr className="border-hairline" />
       <div className="flex items-center gap-2">
         <button

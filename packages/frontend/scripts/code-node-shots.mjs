@@ -1,6 +1,7 @@
 /**
- * CP-C1 screenshot harness: the Code node panel (CN1 editor + CN2 Input Data +
- * CN3 Run Code) in light and dark. Requires infra + API (:8000) + Vite (:5173).
+ * Code node screenshot harness: the panel (CN1 editor + CN2 Input Data + CN3 Run
+ * Code) and, from T2.2, a JavaScript run — light and dark. Requires infra + API
+ * (:8000) + Vite (:5173); the JavaScript shots also need Deno on the API host.
  *
  * Usage: node code-node-shots.mjs [output-dir]
  */
@@ -24,7 +25,14 @@ const BAD_CODE = `# This one fails on purpose
 times = int(inputs['repeat'])
 items = [{'json': {'total': item['json']['amount'] * times}} for item in items]`;
 
-const definition = (code) => ({
+const JS_CODE = `// Same contract as Python: items in, items out
+console.log('inputs:', inputs);
+console.log('incoming items:', items.length);
+
+const times = Number(inputs.repeat);
+items = [{ json: { greeting: 'hello '.repeat(times) } }];`;
+
+const definition = (code, language = 'python') => ({
   flow_type: 'pipeline',
   nodes: [
     { id: 'start', type: 'tamtree.manual_trigger', position: [-120, 0] },
@@ -33,7 +41,7 @@ const definition = (code) => ({
       type: 'tamtree.code',
       position: [220, 0],
       params: {
-        language: 'python',
+        language,
         input_data: [{ key: 'repeat', value: '2' }],
         code,
       },
@@ -45,7 +53,7 @@ const definition = (code) => ({
 
 const browser = await chromium.launch({ channel: 'chrome' });
 
-async function makeFlow(page, name, code) {
+async function makeFlow(page, name, code, language) {
   return page.evaluate(
     async ([name, def]) => {
       const res = await fetch('/api/flows', {
@@ -57,7 +65,7 @@ async function makeFlow(page, name, code) {
       if (!res.ok) throw new Error(`create flow failed: ${res.status} ${await res.text()}`);
       return (await res.json()).id;
     },
-    [name, definition(code)],
+    [name, definition(code, language)],
   );
 }
 
@@ -70,6 +78,14 @@ async function openCodeNode(page, flowId) {
 }
 
 async function shoot(page, name) {
+  // CP-C1 review: the result strip sits below the fold on a 900px viewport, so
+  // an unscrolled shot is evidence of nothing. Bring it into frame first.
+  await page
+    .locator('[role="tablist"]')
+    .last()
+    .scrollIntoViewIfNeeded()
+    .catch(() => {});
+  await page.waitForTimeout(300);
   await page.screenshot({ path: `${OUT}/${name}.png`, fullPage: false });
   console.log(`  shot ${name}.png`);
 }
@@ -110,6 +126,22 @@ for (const colorScheme of ['light', 'dark']) {
   await page.click('button:has-text("Run code")');
   await page.waitForSelector('text=/Finished in/', { timeout: 20000 });
   await shoot(page, `code-node-run-error-${colorScheme}`);
+
+  // 5. T2.2: the same loop in JavaScript, proving one contract two languages.
+  const jsId = await makeFlow(page, `Code node JavaScript (${colorScheme})`, JS_CODE, 'javascript');
+  await openCodeNode(page, jsId);
+  await shoot(page, `code-node-javascript-panel-${colorScheme}`);
+  await page.click('button:has-text("Run code")');
+  await page.waitForSelector('text=/Finished in/', { timeout: 30000 });
+  await shoot(page, `code-node-javascript-run-${colorScheme}`);
+
+  // 6. T2.4: the D-CN8 egress section with the allowlist rows and the warning
+  // that full access carries.
+  await page.getByRole('combobox').last().click();
+  await page.getByRole('option', { name: 'Only these websites' }).click();
+  await page.click('button:has-text("+ Add website")');
+  await page.fill('input[aria-label="Allowed website 1"]', 'api.example.com');
+  await shoot(page, `code-node-network-allowlist-${colorScheme}`);
 
   await context.close();
 }

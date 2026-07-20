@@ -164,6 +164,20 @@ class StaticSkills:
         ]
 
 
+def _canonical(raw_ids: list[str]) -> list[str]:
+    """The by-id contract every `AgentSource` lookup shares: canonical UUIDs,
+    malformed ids dropped rather than raised, duplicates collapsed."""
+    out: list[str] = []
+    for raw in raw_ids:
+        try:
+            value = str(uuid.UUID(str(raw)))
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if value not in out:
+            out.append(value)
+    return out
+
+
 class StaticAgents:
     """AgentSource double: fixed `CrewConfig`-shaped dicts keyed by agent id,
     plus a stand-in tool catalog keyed by tool id (CW-MC 1.2 `resolve_tools`).
@@ -178,25 +192,42 @@ class StaticAgents:
         self,
         agents: dict[str, dict[str, Any]] | None = None,
         catalog: dict[str, dict[str, Any]] | None = None,
+        personas: dict[str, str] | None = None,
+        policies: dict[str, str] | None = None,
+        mandatory: list[str] | None = None,
     ) -> None:
         self.agents = agents or {}
         self.catalog = {str(uuid.UUID(tid)): spec for tid, spec in (catalog or {}).items()}
+        self.personas = {str(uuid.UUID(pid)): body for pid, body in (personas or {}).items()}
+        self.policies = {str(uuid.UUID(pid)): body for pid, body in (policies or {}).items()}
+        self.mandatory = mandatory or []
         self.tool_calls: list[list[str]] = []  # one entry per resolve_tools call
+        self.prompt_part_calls: list[tuple[list[str], list[str]]] = []
 
     async def resolve_agent(self, workspace_id: str, agent_id: str) -> dict[str, Any] | None:
         return self.agents.get(agent_id)
 
+    async def resolve_prompt_parts(
+        self, workspace_id: str, persona_ids: list[str], policy_ids: list[str]
+    ) -> dict[str, Any]:
+        """Mirrors `PostgresAgentResolver.resolve_prompt_parts`, including the
+        canonicalize-and-skip id contract — same reasoning as `resolve_tools`
+        above: a double that accepted opaque strings would hide the class of bug
+        CP-MC1 found."""
+        self.prompt_part_calls.append((list(persona_ids), list(policy_ids)))
+        return {
+            "personas": {
+                pid: self.personas[pid] for pid in _canonical(persona_ids) if pid in self.personas
+            },
+            "policies": {
+                pid: self.policies[pid] for pid in _canonical(policy_ids) if pid in self.policies
+            },
+            "mandatory": list(self.mandatory),
+        }
+
     async def resolve_tools(self, workspace_id: str, tool_ids: list[str]) -> list[dict[str, Any]]:
         self.tool_calls.append(list(tool_ids))
-        wanted: list[str] = []
-        for raw in tool_ids:
-            try:
-                canonical = str(uuid.UUID(str(raw)))
-            except (AttributeError, TypeError, ValueError):
-                continue
-            if canonical not in wanted:
-                wanted.append(canonical)
-        return [self.catalog[tid] for tid in wanted if tid in self.catalog]
+        return [self.catalog[tid] for tid in _canonical(tool_ids) if tid in self.catalog]
 
 
 def _runner(
@@ -1949,3 +1980,413 @@ async def test_user_content_builds_multimodal_blocks() -> None:
     assert content[0] == {"type": "text", "text": "look"}
     assert content[1]["type"] == "image_url"
     assert content[2]["type"] == "text" and "1,2" in content[2]["text"]
+
+
+# -- CW-MC 2.2/2.3: registry-agent members & member prompt slots --------------
+
+_PERSONA_ID = "33333333-3333-4333-8333-333333333333"
+_POLICY_ID = "44444444-4444-4444-8444-444444444444"
+_OTHER_POLICY_ID = "55555555-5555-4555-8555-555555555555"
+
+
+async def test_member_agent_id_supplies_the_baseline() -> None:
+    """CW-MC 2.2: a member referencing a published agent inherits its
+    instructions/model/persona/policies/skills/tools."""
+    agents = StaticAgents(
+        {
+            "billing": {
+                "instructions": "You handle billing.",
+                "model_profile": "prod sonnet",
+                "model_tier": "deep",
+                "persona": "Precise and calm.",
+                "policies": ["Never refund over $100."],
+                "skills": ["skill-v1"],
+                "tools": [_LOOKUP],
+            }
+        }
+    )
+    config = await crew_config_from_flow(
+        crew_flow(members=[{"name": "Billing", "agent_id": "billing"}]),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+    (member,) = config.members
+    assert member.instructions == "You handle billing."
+    assert member.model_profile == "prod sonnet"
+    assert member.model_tier == "deep"
+    assert member.persona == "Precise and calm."
+    assert "Never refund over $100." in member.policies
+    assert member.skills == ["skill-v1"]
+    assert [tool.id for tool in member.tools] == [_LOOKUP_ID]
+
+
+async def test_member_name_and_description_never_come_from_the_agent() -> None:
+    """The lead addresses members by MEMBER name, so those two stay local."""
+    agents = StaticAgents(
+        {
+            "billing": {
+                "instructions": "x",
+                "name": "Billing Specialist",
+                "description": "agent desc",
+            }
+        }
+    )
+    config = await crew_config_from_flow(
+        crew_flow(
+            members=[{"name": "Money", "description": "crew-local desc", "agent_id": "billing"}]
+        ),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+    (member,) = config.members
+    assert member.name == "Money"
+    assert member.description == "crew-local desc"
+
+
+async def test_inline_member_fields_override_the_referenced_agent() -> None:
+    """Field-wise override: the member's own values win, the rest inherit."""
+    agents = StaticAgents(
+        {
+            "billing": {
+                "instructions": "Agent instructions.",
+                "model_profile": "agent profile",
+                "persona": "Agent persona.",
+                "skills": ["agent-skill"],
+            }
+        }
+    )
+    config = await crew_config_from_flow(
+        crew_flow(
+            members=[
+                {
+                    "name": "Billing",
+                    "agent_id": "billing",
+                    "instructions": "Crew-specific instructions.",
+                    "skills": [],
+                }
+            ]
+        ),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+    (member,) = config.members
+    assert member.instructions == "Crew-specific instructions."
+    # Explicitly blanked, NOT re-inherited — precedence is by "was it set", not
+    # by truthiness.
+    assert member.skills == []
+    # Untouched fields still inherit.
+    assert member.model_profile == "agent profile"
+    assert member.persona == "Agent persona."
+
+
+async def test_member_tool_ids_win_over_the_referenced_agents_tools() -> None:
+    """The 1.2 catalog resolution runs after the agent baseline, so a member's
+    own picker selection replaces what it would have inherited."""
+    agents = StaticAgents(
+        agents={"billing": {"instructions": "x", "tools": [_LOOKUP]}},
+        catalog={_REFUND_ID: dict(_REFUND)},
+    )
+    config = await crew_config_from_flow(
+        crew_flow(members=[{"name": "Billing", "agent_id": "billing", "tool_ids": [_REFUND_ID]}]),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+    assert [tool.id for tool in config.members[0].tools] == [_REFUND_ID]
+
+
+async def test_member_ignores_the_referenced_agents_delegation_and_memory() -> None:
+    """CW10 depth-1: a member cannot re-delegate or own a memory identity, no
+    matter what the referenced agent is configured to do."""
+    agents = StaticAgents(
+        {
+            "billing": {
+                "instructions": "x",
+                "allow_general_subagents": True,
+                "memory_mode": "long_term",
+            }
+        }
+    )
+    config = await crew_config_from_flow(
+        crew_flow(members=[{"name": "Billing", "agent_id": "billing"}]),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+    (member,) = config.members
+    assert not hasattr(member, "allow_general_subagents")
+    assert not hasattr(member, "memory_mode")
+
+
+async def test_the_same_agent_in_two_members_resolves_once() -> None:
+    """No N+1: one lookup per distinct agent, not per member."""
+    agents = StaticAgents({"billing": {"instructions": "x"}})
+    calls: list[str] = []
+    original = agents.resolve_agent
+
+    async def counting(workspace_id: str, agent_id: str) -> dict[str, Any] | None:
+        calls.append(agent_id)
+        return await original(workspace_id, agent_id)
+
+    agents.resolve_agent = counting  # type: ignore[method-assign]
+    await crew_config_from_flow(
+        crew_flow(
+            members=[
+                {"name": "A", "agent_id": "billing"},
+                {"name": "B", "agent_id": "billing"},
+            ]
+        ),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+    assert calls == ["billing"]
+
+
+async def test_member_agent_id_not_found_fails_loud() -> None:
+    """Same style as the lead's path: the author asked for specific behavior,
+    so running without it silently would be worse than stopping."""
+    with pytest.raises(ValueError, match="not found"):
+        await crew_config_from_flow(
+            crew_flow(members=[{"name": "Billing", "agent_id": "ghost"}]),
+            _registry(),
+            agents=StaticAgents({}),
+            workspace_id="ws-1",
+        )
+
+
+async def test_member_agent_id_without_a_source_fails_loud() -> None:
+    with pytest.raises(ValueError, match="no AgentSource is wired"):
+        await crew_config_from_flow(
+            crew_flow(members=[{"name": "Billing", "agent_id": "billing"}]), _registry()
+        )
+
+
+async def test_member_behavior_follows_publishes_not_drafts() -> None:
+    """P9.1 versioning invariant: the resolver reads the ACTIVE version, so an
+    unpublished edit changes nothing and a publish changes everything."""
+    agents = StaticAgents({"billing": {"instructions": "v1 instructions."}})
+    flow = crew_flow(members=[{"name": "Billing", "agent_id": "billing"}])
+
+    before = await crew_config_from_flow(flow, _registry(), agents=agents, workspace_id="ws-1")
+    assert before.members[0].instructions == "v1 instructions."
+
+    # A publish swaps the active version behind the same id.
+    agents.agents["billing"] = {"instructions": "v2 instructions."}
+    after = await crew_config_from_flow(flow, _registry(), agents=agents, workspace_id="ws-1")
+    assert after.members[0].instructions == "v2 instructions."
+
+
+async def test_member_persona_and_policies_resolve_by_id() -> None:
+    """CW-MC 2.3: prompt slots ①② authored as ids, resolved at build."""
+    agents = StaticAgents(
+        personas={_PERSONA_ID: "Be terse."},
+        policies={_POLICY_ID: "Never promise dates."},
+    )
+    config = await crew_config_from_flow(
+        crew_flow(
+            members=[{"name": "specialist", "persona_id": _PERSONA_ID, "policy_ids": [_POLICY_ID]}]
+        ),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+    (member,) = config.members
+    assert member.persona == "Be terse."
+    assert member.policies == ["Never promise dates."]
+
+
+async def test_member_policies_resolve_in_the_authored_order() -> None:
+    agents = StaticAgents(policies={_POLICY_ID: "First.", _OTHER_POLICY_ID: "Second."})
+    config = await crew_config_from_flow(
+        crew_flow(members=[{"name": "s", "policy_ids": [_OTHER_POLICY_ID, _POLICY_ID]}]),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+    assert config.members[0].policies == ["Second.", "First."]
+
+
+async def test_mandatory_policies_bind_every_member(caplog: Any) -> None:
+    """The governance fix. P7.2 mandatory policies have no per-agent opt-out,
+    but before CW-MC 2.3 a member's prompt was its instructions and skills and
+    nothing else — so delegating to a member was a way around policy text that
+    binds the lead. Every member is now bound, including one that attached
+    nothing at all."""
+    agents = StaticAgents(mandatory=["MANDATORY: never share PII."])
+    config = await crew_config_from_flow(
+        crew_flow(members=[{"name": "bare"}, {"name": "also-bare"}]),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+    for member in config.members:
+        assert "MANDATORY: never share PII." in member.policies
+
+
+async def test_crew_policies_bind_every_member() -> None:
+    """A crew is one governance domain: text that binds the lead binds the
+    members it hands work to, or delegation is a bypass."""
+    agents = StaticAgents()
+    config = await crew_config_from_flow(
+        crew_flow(
+            policies=["Never refund over $100."],
+            members=[{"name": "specialist"}],
+        ),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+    assert config.members[0].policies == ["Never refund over $100."]
+
+
+async def test_crew_policies_bind_members_even_without_a_source() -> None:
+    """The inline/test path has no seam to resolve ids through, but inheriting
+    the crew's own policies needs no database — so it still happens."""
+    config = await crew_config_from_flow(
+        crew_flow(policies=["Never refund over $100."], members=[{"name": "specialist"}]),
+        _registry(),
+    )
+    assert config.members[0].policies == ["Never refund over $100."]
+
+
+async def test_member_policy_sources_merge_without_duplicates() -> None:
+    """Crew → own → mandatory, de-duplicated by content: the same policy reached
+    three ways is prompt budget spent saying one thing three times."""
+    agents = StaticAgents(
+        policies={_POLICY_ID: "Shared policy.", _OTHER_POLICY_ID: "Member-only policy."},
+        mandatory=["Shared policy.", "Mandatory extra."],
+    )
+    config = await crew_config_from_flow(
+        crew_flow(
+            policies=["Shared policy."],
+            members=[{"name": "s", "policy_ids": [_POLICY_ID, _OTHER_POLICY_ID]}],
+        ),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+    assert config.members[0].policies == [
+        "Shared policy.",
+        "Member-only policy.",
+        "Mandatory extra.",
+    ]
+
+
+async def test_member_persona_is_not_inherited_from_the_crew() -> None:
+    """Unlike policies, persona is voice — a member having its own is the point,
+    and silently wearing the lead's would be wrong."""
+    config = await crew_config_from_flow(
+        crew_flow(persona="Lead voice.", members=[{"name": "specialist"}]),
+        _registry(),
+        agents=StaticAgents(),
+        workspace_id="ws-1",
+    )
+    assert config.members[0].persona == ""
+
+
+async def test_unknown_member_persona_and_policy_ids_are_skipped(caplog: Any) -> None:
+    """Same skip-with-a-warning contract as `tool_ids` — a deleted policy must
+    not crash a run; the editor lint is the authoring-time guard."""
+    agents = StaticAgents(policies={_POLICY_ID: "Kept."})
+    with caplog.at_level(logging.WARNING):
+        config = await crew_config_from_flow(
+            crew_flow(
+                members=[
+                    {
+                        "name": "specialist",
+                        "persona_id": _PERSONA_ID,
+                        "policy_ids": [_POLICY_ID, _OTHER_POLICY_ID],
+                    }
+                ]
+            ),
+            _registry(),
+            agents=agents,
+            workspace_id="ws-1",
+        )
+    (member,) = config.members
+    assert member.policies == ["Kept."]
+    assert member.persona == ""
+    assert "persona that no longer exists" in caplog.text
+    assert "policies not in the workspace" in caplog.text
+
+
+async def test_malformed_member_persona_policy_ids_do_not_crash_the_build() -> None:
+    """The CP-MC1 lesson: these ids come from hand-editable JSON, so a typo must
+    skip, not fail the whole graph build."""
+    config = await crew_config_from_flow(
+        crew_flow(
+            members=[{"name": "s", "persona_id": "not-a-uuid", "policy_ids": ["also-not-a-uuid"]}]
+        ),
+        _registry(),
+        agents=StaticAgents(),
+        workspace_id="ws-1",
+    )
+    assert config.members[0].policies == []
+
+
+async def test_member_prompt_parts_resolve_in_one_call() -> None:
+    """No N+1: one batched seam call for the whole crew."""
+    agents = StaticAgents(policies={_POLICY_ID: "P."})
+    await crew_config_from_flow(
+        crew_flow(
+            members=[
+                {"name": "a", "policy_ids": [_POLICY_ID]},
+                {"name": "b", "policy_ids": [_POLICY_ID]},
+            ]
+        ),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+    assert len(agents.prompt_part_calls) == 1
+    assert agents.prompt_part_calls[0][1] == [_POLICY_ID]  # de-duped
+
+
+async def test_member_policies_reach_the_member_system_prompt() -> None:
+    """End to end, and the real proof of the governance fix: the policy text
+    lands in the MEMBER's system prompt, not just its config."""
+    model = _member_tool_model(_LOOKUP_ID)
+    agents = StaticAgents(
+        catalog={_LOOKUP_ID: dict(_LOOKUP)},
+        mandatory=["MANDATORY: never share PII."],
+    )
+    flow = crew_flow(
+        policies=["Never refund over $100."],
+        members=[
+            {
+                "name": "specialist",
+                "description": "Looks things up.",
+                "instructions": "You look things up.",
+                "tool_ids": [_LOOKUP_ID],
+            }
+        ],
+    )
+    runner, _ = _runner(model, flow, tool_runtime=RecordingToolRuntime(), agents=agents)
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+
+    member_prompts = [
+        str(call[0].content)
+        for call in model.calls
+        if call and "You look things up." in str(call[0].content)
+    ]
+    assert member_prompts, "no member prompt was issued"
+    for prompt in member_prompts:
+        assert "Never refund over $100." in prompt
+        assert "MANDATORY: never share PII." in prompt
+
+
+async def test_a_bare_member_prompt_is_unchanged() -> None:
+    """No policies, persona or skills → the plain instructions, byte for byte
+    as before CW-MC 2.3 (no empty prompt scaffolding)."""
+    config = await crew_config_from_flow(
+        crew_flow(members=[{"name": "s", "instructions": "You look things up."}]),
+        _registry(),
+    )
+    runner, _ = _runner(FakeModel(responses=[AIMessage(content="ok")]), crew_flow())
+    prompt = await runner._member_prompt("ws-1", config.members[0])
+    assert prompt == "You look things up."

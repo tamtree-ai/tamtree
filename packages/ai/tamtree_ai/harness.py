@@ -256,6 +256,21 @@ class AgentSource(Protocol):
         authoring-time guard."""
         ...
 
+    async def resolve_prompt_parts(
+        self, workspace_id: str, persona_ids: list[str], policy_ids: list[str]
+    ) -> dict[str, Any]:
+        """CW-MC 2.3: resolve persona/policy ids to their active versions'
+        markdown, for crew members' prompt slots ①②. Returns
+        `{"personas": {id: content}, "policies": {id: content},
+        "mandatory": [content, ...]}`.
+
+        `mandatory` is every P7.2 mandatory policy in the workspace, returned
+        unconditionally — it is what a member is bound by whether or not it
+        attached anything, and it is the reason this is called even for a crew
+        whose members reference nothing. Unknown ids are simply absent from the
+        maps (the "skip unknown" contract of `resolve_tools`)."""
+        ...
+
 
 @runtime_checkable
 class ThreadStore(Protocol):
@@ -315,6 +330,22 @@ class MemberConfig(BaseModel):
     tool_ids: list[str] = Field(default_factory=list)
     tools: list[ToolSpec] = Field(default_factory=list)
     skills: list[str] = Field(default_factory=list)
+    # CW-MC 2.2: a member may *reference* a published workspace agent instead of
+    # spelling itself out — build "Billing Specialist" once, drop it into any
+    # crew. The agent's active version supplies every field below that this
+    # member does not set itself; `name`/`description` always come from the
+    # member entry, because the lead addresses members by member name.
+    # Members stay depth-1 (CW10): a referenced agent's
+    # `allow_general_subagents` and `memory_mode` are deliberately IGNORED — a
+    # member cannot re-delegate or own a memory identity.
+    agent_id: str | None = None
+    # CW-MC 2.3: prompt-assembly slots ①② for members, authored as ids and
+    # resolved to content at build (the `tool_ids` pattern). `persona`/`policies`
+    # hold the resolved content and may also be set directly (inline/test path).
+    persona_id: str | None = None
+    policy_ids: list[str] = Field(default_factory=list)
+    persona: str = ""
+    policies: list[str] = Field(default_factory=list)
 
 
 class CrewConfig(BaseModel):
@@ -372,9 +403,160 @@ async def crew_config_from_flow(
             config = _crew_config(data)
         else:
             config = _crew_config(node.params)
+        # Order matters: a referenced agent supplies a member's baseline first,
+        # then the member's own `tool_ids` are resolved over it, then prompt
+        # slots are composed from whatever survived.
+        await _resolve_member_agents(config, agents=agents, workspace_id=workspace_id)
         await _resolve_member_tool_ids(config, agents=agents, workspace_id=workspace_id)
+        await _resolve_member_prompt_parts(config, agents=agents, workspace_id=workspace_id)
         return config
     raise ValueError("crew flow has no Agent root node")
+
+
+# Fields a referenced agent supplies to a member that did not set them itself.
+# `name`/`description` are excluded on purpose (the lead addresses members by
+# member name), as are `allow_general_subagents`/`memory_mode` — members are
+# depth-1 and own no memory identity (CW10).
+_AGENT_INHERITED_FIELDS = (
+    "instructions",
+    "model_profile",
+    "model_tier",
+    "persona",
+    "policies",
+    "skills",
+    "tools",
+)
+
+
+async def _resolve_member_agents(
+    config: CrewConfig, *, agents: "AgentSource | None", workspace_id: str | None
+) -> None:
+    """CW-MC 2.2: for each member carrying `agent_id`, load that agent's active
+    version and use it as the member's baseline; fields the member set itself
+    win, field by field. Mutates in place.
+
+    Precedence is by *explicitly set* keys (`model_fields_set`), not truthiness:
+    a member that deliberately blanks a field must not silently inherit the
+    agent's value back. `name`/`description` always stay the member's.
+
+    Versioning (P9.1): this reads the **active** version, so a member's behavior
+    changes when the referenced agent is published — never on a draft edit.
+
+    Same failure style as the lead's `agent_id` path: an agent that is gone (or
+    has no published version) is a hard error, because the author asked for
+    specific behavior and silently running without it would be worse than
+    stopping. Unlike a dangling tool id, there is no partial behavior to fall
+    back to."""
+    needs = [member for member in config.members if member.agent_id]
+    if not needs:
+        return
+    if agents is None or workspace_id is None:
+        raise ValueError("crew member references an agent but no AgentSource is wired")
+
+    # One resolve per distinct agent, not per member: the same agent dropped in
+    # twice is one lookup.
+    wanted = list(dict.fromkeys(str(member.agent_id) for member in needs))
+    resolved: dict[str, dict[str, Any]] = {}
+    for agent_id in wanted:
+        found = await agents.resolve_agent(workspace_id, agent_id)
+        if found is None:
+            raise ValueError(f"agent {agent_id!r} not found (or has no published version)")
+        resolved[agent_id] = found
+
+    for member in needs:
+        base = resolved[str(member.agent_id)]
+        explicit = member.model_fields_set
+        for field in _AGENT_INHERITED_FIELDS:
+            if field in explicit or field not in base:
+                continue
+            value = base[field]
+            if field == "tools":
+                value = [ToolSpec.model_validate(spec) for spec in value]
+            setattr(member, field, value)
+
+
+async def _resolve_member_prompt_parts(
+    config: CrewConfig, *, agents: "AgentSource | None", workspace_id: str | None
+) -> None:
+    """CW-MC 2.3: compose each member's prompt slots ①② — persona and policies.
+
+    Two things happen here, and the second is a governance fix rather than a
+    feature. Members author persona/policies by id, resolved to content through
+    the seam. And **every member is bound by the crew's policies plus the
+    workspace's P7.2 mandatory policies**, which previously reached the lead
+    only: a member's system prompt was its instructions and skills, nothing
+    else. Since a member holds tools and can take side-effecting actions,
+    delegating to one was a way around policy text that binds the lead — a
+    bypass, not a gap in nicety. Confirmed empirically before the fix (a
+    member's whole prompt was `"You look things up."` while the lead carried
+    5.4kB of policy).
+
+    Resulting policy order, de-duplicated by content: the crew's own policies,
+    then the member's own additions, then any mandatory policy not already
+    present. Persona is NOT inherited from the lead — a member having its own
+    voice is the point of the facet; only its own `persona_id` applies.
+
+    One batched seam call per crew, never per member (the 1.2 N+1 lesson)."""
+    if not config.members:
+        return
+    persona_ids = [m.persona_id for m in config.members if m.persona_id]
+    policy_ids = [pid for m in config.members for pid in m.policy_ids]
+    if agents is None or workspace_id is None:
+        # No seam wired (inline/test path): ids cannot be resolved, but the
+        # crew's own policies must still bind every member — that part needs no
+        # database. Mandatory policies are server-side and simply do not apply
+        # in a context with no server.
+        if config.policies:
+            for member in config.members:
+                member.policies = _merge_policies(config.policies, member.policies)
+        return
+
+    parts = await agents.resolve_prompt_parts(
+        workspace_id, list(dict.fromkeys(persona_ids)), list(dict.fromkeys(policy_ids))
+    )
+    personas = parts.get("personas") or {}
+    policies = parts.get("policies") or {}
+    mandatory = [content for content in (parts.get("mandatory") or []) if content]
+
+    for member in config.members:
+        if member.persona_id:
+            content = personas.get(str(member.persona_id))
+            if content:
+                member.persona = content
+            else:
+                _log.warning(
+                    "crew member %r references a persona that no longer exists (skipped): %s",
+                    member.name,
+                    member.persona_id,
+                )
+        own: list[str] = []
+        missing: list[str] = []
+        for pid in member.policy_ids:
+            content = policies.get(str(pid))
+            if content:
+                own.append(content)
+            else:
+                missing.append(str(pid))
+        if missing:
+            _log.warning(
+                "crew member %r references policies not in the workspace (skipped): %s",
+                member.name,
+                ", ".join(missing),
+            )
+        member.policies = _merge_policies(config.policies, member.policies, own, mandatory)
+
+
+def _merge_policies(*groups: list[str]) -> list[str]:
+    """Concatenate policy bodies in the given group order, dropping blanks and
+    repeats. De-duplication is by content: the same policy reached through the
+    crew, the member and the mandatory set must appear once, or it is just
+    prompt budget spent saying the same thing three times."""
+    merged: list[str] = []
+    for group in groups:
+        for content in group:
+            if content and content not in merged:
+                merged.append(content)
+    return merged
 
 
 async def _resolve_member_tool_ids(
@@ -693,16 +875,24 @@ class CrewSegmentRunner:
         return bodies
 
     async def _member_prompt(self, workspace_id: str, member: MemberConfig) -> str:
-        """A member's system prompt: its instructions plus any pinned skills in
-        slot-④ order (CW3), assembled with the same builder as the lead but
-        without the harness todo/filesystem sections — a member runs no such
-        middleware. No skills → the plain instructions, unchanged."""
+        """A member's system prompt: policies and persona (slots ①②, CW-MC 2.3),
+        its instructions, and any pinned skills in slot-④ order (CW3) —
+        assembled with the same builder as the lead but without the harness
+        todo/filesystem sections, since a member runs no such middleware.
+
+        Policies are the governance-critical part: `_resolve_member_prompt_parts`
+        has already merged the crew's policies and the workspace's mandatory
+        ones into `member.policies`, so a member cannot be a way around text
+        that binds the lead. A bare member (no policies, persona or skills)
+        still gets its plain instructions, byte for byte as before."""
         base = member.instructions or f"You are {member.name}."
         bodies = await self._resolve_skill_bodies(workspace_id, member.skills)
-        if not bodies:
+        if not bodies and not member.policies and not member.persona:
             return base
         return assemble_system_prompt(
             PromptAssemblyInput(
+                policies=member.policies,
+                persona=member.persona,
                 instructions=base,
                 skills=bodies,
                 include_harness_sections=False,

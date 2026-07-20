@@ -338,3 +338,85 @@ async def test_resolve_tools_dedupes_and_canonicalizes(admin_engine: AsyncEngine
     resolved = await PostgresAgentResolver(admin_engine).resolve_tools(ws, [tool, tool.upper()])
 
     assert [spec["id"] for spec in resolved] == [tool]
+
+
+# -- CW-MC 2.3: resolve_prompt_parts (member prompt slots ①②) -----------------
+
+
+async def test_resolve_prompt_parts_returns_persona_and_policy_content(
+    admin_engine: AsyncEngine,
+) -> None:
+    ws = await _seed_workspace(admin_engine)
+    persona = await _seed_versioned(admin_engine, ws, "personas", "Be terse.")
+    policy = await _seed_versioned(admin_engine, ws, "policies", "Never promise dates.")
+
+    parts = await PostgresAgentResolver(admin_engine).resolve_prompt_parts(ws, [persona], [policy])
+
+    assert parts["personas"] == {persona: "Be terse."}
+    assert parts["policies"] == {policy: "Never promise dates."}
+
+
+async def test_resolve_prompt_parts_always_returns_mandatory_policies(
+    admin_engine: AsyncEngine,
+) -> None:
+    """P7.2 has no per-agent opt-out, so mandatory policies come back even when
+    the caller asked for nothing — that is what binds a member that attached
+    nothing at all."""
+    ws = await _seed_workspace(admin_engine)
+    await _seed_versioned(
+        admin_engine, ws, "policies", "MANDATORY: never share PII.", enforcement="mandatory"
+    )
+
+    parts = await PostgresAgentResolver(admin_engine).resolve_prompt_parts(ws, [], [])
+
+    assert parts["mandatory"] == ["MANDATORY: never share PII."]
+
+
+async def test_resolve_prompt_parts_skips_unknown_and_malformed_ids(
+    admin_engine: AsyncEngine,
+) -> None:
+    """The CP-MC1 contract: these ids come from hand-editable flow JSON, so a
+    typo must skip rather than fail the whole graph build with a DataError."""
+    ws = await _seed_workspace(admin_engine)
+    policy = await _seed_versioned(admin_engine, ws, "policies", "Kept.")
+
+    parts = await PostgresAgentResolver(admin_engine).resolve_prompt_parts(
+        ws, ["not-a-uuid"], [policy, str(uuid.uuid4()), "also-not-a-uuid"]
+    )
+
+    assert parts["personas"] == {}
+    assert parts["policies"] == {policy: "Kept."}
+
+
+async def test_resolve_prompt_parts_will_not_cross_workspaces(admin_engine: AsyncEngine) -> None:
+    """Same guarantee as `resolve_tools`: the id list is user-editable, so a
+    crafted `policy_ids` must not reach another workspace's policy."""
+    ours = await _seed_workspace(admin_engine)
+    theirs = await _seed_workspace(admin_engine)
+    foreign_persona = await _seed_versioned(admin_engine, theirs, "personas", "Their voice.")
+    foreign_policy = await _seed_versioned(admin_engine, theirs, "policies", "Their rule.")
+
+    parts = await PostgresAgentResolver(admin_engine).resolve_prompt_parts(
+        ours, [foreign_persona], [foreign_policy]
+    )
+
+    assert parts["personas"] == {}
+    assert parts["policies"] == {}
+
+
+async def test_resolve_prompt_parts_ignores_an_unpublished_policy(
+    admin_engine: AsyncEngine,
+) -> None:
+    """No active version → no content, rather than an empty string that would
+    look like an intentionally blank policy."""
+    ws = await _seed_workspace(admin_engine)
+    orphan = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO policies (id, workspace_id, name) VALUES (:id, :ws, 'draft only')"),
+            {"id": orphan, "ws": ws},
+        )
+
+    parts = await PostgresAgentResolver(admin_engine).resolve_prompt_parts(ws, [], [orphan])
+
+    assert parts["policies"] == {}

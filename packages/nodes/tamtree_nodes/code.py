@@ -1,17 +1,15 @@
-"""Code node + `SubprocessToolRuntime` v0 (§6.6, §17.6).
+"""Code node + `SubprocessToolRuntime` (§6.6, §17.6).
 
-v0 sandbox = a clean `python -I` subprocess: JSON on stdin/stdout,
-best-effort RLIMIT CPU/AS caps, a hard wall-clock kill, and a
-`sys.addaudithook` that refuses `socket.*` — network is blocked by default
-and cannot be re-enabled from inside the process (audit hooks are
-irremovable). JavaScript waits for the container sandbox (SEC-D1) and is
-refused with a clear error rather than half-secured. The exact
-rlimit/namespace isolation spec is SEC-D1 (§17.6); the hosted multi-tenant
-trust boundary is SEC-D3 (§7.1).
+The sandbox is a clean `python -I` subprocess: JSON on stdin/stdout, and a
+`sys.addaudithook` that refuses `socket.*` — network is blocked by default and
+cannot be re-enabled from inside the process (audit hooks are irremovable).
+Everything else — UID drop, cleared environment, per-invocation temp CWD, the
+five rlimits, process-group kill, 10 MB payload caps, network-namespace
+isolation — is the normative SEC-D1 spec, implemented once in `sandbox.py` so
+that the JavaScript runtime (T2.2) cannot drift onto a weaker sandbox. The
+hosted multi-tenant trust boundary is SEC-D3 (§7.1).
 """
 
-import asyncio
-import contextlib
 import json
 import sys
 import time
@@ -27,6 +25,7 @@ from tamtree_sdk import (
     ToolSpec,
 )
 
+from tamtree_nodes.sandbox import MAX_PAYLOAD_BYTES, PayloadTooLarge, run_sandboxed
 from tamtree_nodes.utility import _manifest
 
 __all__ = ["CodeNode", "SubprocessToolRuntime", "build_inputs"]
@@ -87,6 +86,24 @@ json.dump({"items": scope.get("items", []), "logs": captured.getvalue()}, result
 
 _LOG_MAX_LINES = 200
 _LOG_MAX_BYTES = 64 * 1024
+
+_MAX_PAYLOAD_MB = MAX_PAYLOAD_BYTES // (1024 * 1024)
+# SEC-D1 caps both directions at 10 MB and treats an over-cap as a node error.
+# Truncating instead would hand the next step a short answer that looks whole.
+_PAYLOAD_TOO_LARGE = {
+    "stdin": (
+        f"the items and Input Data sent to your code are over the {_MAX_PAYLOAD_MB} MB limit — "
+        "filter or batch them in an earlier step"
+    ),
+    "stdout": (
+        f"your code produced more than {_MAX_PAYLOAD_MB} MB of output — "
+        "return fewer or smaller items"
+    ),
+    "stderr": (
+        f"your code produced more than {_MAX_PAYLOAD_MB} MB of error output — "
+        "check for a print or exception inside a large loop"
+    ),
+}
 
 
 def _cap_logs(text: str) -> list[str]:
@@ -170,46 +187,30 @@ class SubprocessToolRuntime:
                 "inputs": input.get("inputs", {}),
                 "allow_network": limits.allow_network,
             }
-        )
+        ).encode()
 
-        def apply_limits() -> None:  # best-effort caps; macOS refuses RLIMIT_AS
-            import resource
-
-            with contextlib.suppress(ValueError, OSError):
-                resource.setrlimit(resource.RLIMIT_CPU, (limits.timeout_s, limits.timeout_s))
-            with contextlib.suppress(ValueError, OSError):
-                memory_bytes = limits.memory_mb * 1024 * 1024
-                resource.setrlimit(resource.RLIMIT_AS, (memory_bytes, memory_bytes))
-
-        process = await asyncio.create_subprocess_exec(
-            sys.executable,
-            "-I",
-            "-c",
-            _PY_LAUNCHER,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            preexec_fn=apply_limits,
-            env={},
-        )
         try:
-            stdout, stderr = await asyncio.wait_for(
-                process.communicate(payload.encode()), timeout=limits.timeout_s
+            run = await run_sandboxed(
+                [sys.executable, "-I", "-c", _PY_LAUNCHER],
+                payload,
+                memory_mb=limits.memory_mb,
+                timeout_s=limits.timeout_s,
+                network_off=not limits.allow_network,
             )
-        except TimeoutError:
-            process.kill()
-            await process.communicate()
-            return fail(f"code timed out after {limits.timeout_s}s and was killed")
+        except PayloadTooLarge as error:
+            return fail(_PAYLOAD_TOO_LARGE[error.channel])
 
-        if process.returncode != 0:
+        if run.timed_out:
+            return fail(f"code timed out after {limits.timeout_s}s and was killed")
+        if run.returncode != 0:
             # I5: lead with what the code actually said (the traceback's last
             # line), not the exit status — "exited with status 1" is machine
             # noise in front of the only useful sentence.
-            detail = stderr.decode(errors="replace").strip().splitlines()
+            detail = run.stderr.decode(errors="replace").strip().splitlines()
             last = detail[-1].strip() if detail else ""
-            return fail(last or f"code stopped with exit status {process.returncode}")
+            return fail(last or f"code stopped with exit status {run.returncode}")
         try:
-            output = json.loads(stdout)
+            output = json.loads(run.stdout)
         except json.JSONDecodeError:
             return fail("code produced invalid JSON output")
         return ToolResult(

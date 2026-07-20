@@ -24,7 +24,16 @@ name: tamtree
 # init jobs, the all-in-one, and the scale split can never drift apart.
 x-app-env: &app-env
   TAMTREE_ENV: ${TAMTREE_ENV:-prod}
+  # The owner/admin connection: migrations, first-boot bootstrap, and the
+  # `provision-roles` init job only. Never serves a request (SEC-C1, §10.1).
   TAMTREE_DATABASE_URL: postgresql+asyncpg://tamtree:tamtree@postgres:5432/tamtree
+  # Runtime connections: the api/webhook run as the non-owner `tamtree_app`
+  # role and the worker as `tamtree_engine`, both NOBYPASSRLS, so Row-Level
+  # Security actually enforces tenant isolation (it is inert under a superuser).
+  # The `provision-roles` job gives these roles a LOGIN using the passwords
+  # embedded here — override them in .env for anything past a local demo.
+  TAMTREE_DATABASE_URL_RUNTIME: postgresql+asyncpg://tamtree_app:${TAMTREE_APP_DB_PASSWORD:-tamtree_app}@postgres:5432/tamtree
+  TAMTREE_ENGINE_DATABASE_URL: postgresql+asyncpg://tamtree_engine:${TAMTREE_ENGINE_DB_PASSWORD:-tamtree_engine}@postgres:5432/tamtree
   TAMTREE_REDIS_URL: redis://redis:6379/0
   TAMTREE_TEMPORAL_ADDRESS: temporal:7233
   TAMTREE_TEMPORAL_NAMESPACE_RUNS: tamtree-runs
@@ -122,6 +131,18 @@ services:
     environment: *app-env
     command: ["db", "upgrade"]
 
+  # One-shot: after migrations create the non-owner roles (NOLOGIN), give them a
+  # LOGIN + password so the app/worker can connect as them (SEC-C1, §10.1). Runs
+  # as the owner; reads each role's password from the runtime URLs above.
+  provision-roles:
+    <<: *app-build
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+    environment: *app-env
+    command: ["db", "provision-roles"]
+
   # The 4th container: `tamtree all` supervises api + webhook + both workers.
   tamtree:
     <<: *app-build
@@ -135,6 +156,8 @@ services:
       temporal-namespaces:
         condition: service_completed_successfully
       migrate:
+        condition: service_completed_successfully
+      provision-roles:
         condition: service_completed_successfully
     environment: *app-env
     command: ["all"]

@@ -110,6 +110,27 @@ capabilities:
 {{- end -}}
 {{- end -}}
 
+{{/* SEC-C1 runtime connection: the non-owner tamtree_app role (api/webhook).
+     Explicit override wins; else derived from the bundled Postgres. */}}
+{{- define "tamtree.runtimeDatabaseUrl" -}}
+{{- if .Values.externalDatabase.runtimeUrl -}}
+{{- .Values.externalDatabase.runtimeUrl -}}
+{{- else if .Values.postgresql.enabled -}}
+{{- $pg := .Values.postgresql.auth -}}
+{{- printf "postgresql+asyncpg://tamtree_app:%s@%s-postgresql:5432/%s" $pg.appPassword (include "tamtree.fullname" .) $pg.database -}}
+{{- end -}}
+{{- end -}}
+
+{{/* SEC-C1 worker connection: the non-owner tamtree_engine role. */}}
+{{- define "tamtree.engineDatabaseUrl" -}}
+{{- if .Values.externalDatabase.engineUrl -}}
+{{- .Values.externalDatabase.engineUrl -}}
+{{- else if .Values.postgresql.enabled -}}
+{{- $pg := .Values.postgresql.auth -}}
+{{- printf "postgresql+asyncpg://tamtree_engine:%s@%s-postgresql:5432/%s" $pg.enginePassword (include "tamtree.fullname" .) $pg.database -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "tamtree.redisUrl" -}}
 {{- if .Values.externalRedis.url -}}
 {{- .Values.externalRedis.url -}}

@@ -2,6 +2,11 @@
 # toggles OFF and point the *.url values at your managed Postgres/Redis/Temporal
 # and an S3 bucket; supply secrets via `secrets.existingSecret`. The bundled
 # single-replica infra (default ON) is for demo / the kind Helm smoke only.
+#
+# SEC-C1 (§10.1): the api/worker connect as non-owner NOBYPASSRLS roles
+# (tamtree_app / tamtree_engine) so Row-Level Security enforces tenant
+# isolation. Migrations + first-boot bootstrap use the owner URL; the
+# `provision-roles` Job gives the runtime roles a LOGIN after migrations run.
 
 # -- Application image (single image, role via command — §18.2) --------------
 image:
@@ -19,14 +24,21 @@ fullnameOverride: ""
 # `existingSecret` is empty the chart creates a Secret from the values here
 # (fine for demo; rotate for production). Required keys in the secret:
 #   TAMTREE_ROOT_KEY, TAMTREE_JWT_SECRET, TAMTREE_DATABASE_URL,
+#   TAMTREE_DATABASE_URL_RUNTIME, TAMTREE_ENGINE_DATABASE_URL,
 #   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+# The two runtime URLs must point at non-owner NOBYPASSRLS roles (tamtree_app,
+# tamtree_engine) — the api boot refuses a superuser runtime role in prod.
 secrets:
   existingSecret: ""
   # Used only when existingSecret is empty (chart-created secret):
   rootKey: "" # TAMTREE_ROOT_KEY — SEC-A3, prod boot refuses empty/short
   jwtSecret: "" # TAMTREE_JWT_SECRET
-  # When databaseUrl is empty the chart derives it from postgresql.* below.
+  # When databaseUrl is empty the chart derives it (owner) from postgresql.*.
   databaseUrl: ""
+  # SEC-C1 runtime roles. Empty ⇒ derived from postgresql.* (tamtree_app /
+  # tamtree_engine + the passwords in postgresql.auth below).
+  runtimeDatabaseUrl: "" # TAMTREE_DATABASE_URL_RUNTIME (api/webhook, tamtree_app)
+  engineDatabaseUrl: "" # TAMTREE_ENGINE_DATABASE_URL (worker, tamtree_engine)
   # S3 credentials. When empty the chart derives them from minio.* below.
   awsAccessKeyId: ""
   awsSecretAccessKey: ""
@@ -62,7 +74,12 @@ config:
 # When postgresql.enabled=false, set externalDatabase.url (or provide
 # TAMTREE_DATABASE_URL via existingSecret) to your managed Postgres (+pgvector).
 externalDatabase:
-  url: "" # postgresql+asyncpg://user:pass@host:5432/db
+  url: "" # postgresql+asyncpg://user:pass@host:5432/db (owner/admin)
+  # SEC-C1 non-owner runtime roles on your managed Postgres. Empty ⇒ derived
+  # from postgresql.* (bundled demo). Provision them with `tamtree db
+  # provision-roles` (the chart's provision-roles Job) or pre-create WITH LOGIN.
+  runtimeUrl: "" # tamtree_app login (api/webhook)
+  engineUrl: "" # tamtree_engine login (worker)
 
 # -- Redis connection --------------------------------------------------------
 externalRedis:
@@ -200,6 +217,10 @@ postgresql:
     username: tamtree
     password: tamtree
     database: tamtree
+    # SEC-C1 non-owner runtime-role logins (used to derive the runtime URLs when
+    # secrets.runtimeDatabaseUrl/engineDatabaseUrl are empty). Rotate for prod.
+    appPassword: tamtree_app
+    enginePassword: tamtree_engine
   # Temporal's own databases live on the same instance in the demo (dedicated
   # instance in production — official Temporal chart).
   storage: 8Gi

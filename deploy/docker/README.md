@@ -29,8 +29,12 @@ Four long-running containers plus two one-shot init jobs:
   eval fan-out, scans, the online-eval schedule). A crashed child is restarted
   with capped backoff; if one flaps the supervisor exits non-zero and Docker
   restarts the container.
-- **migrate** (`tamtree db upgrade`) and **temporal-namespaces** run once and exit —
-  migrations never run at app boot (§18.2).
+- **migrate** (`tamtree db upgrade`), **provision-roles** (`tamtree db
+  provision-roles`), and **temporal-namespaces** run once and exit — migrations
+  never run at app boot (§18.2). `provision-roles` gives the non-owner runtime
+  roles (`tamtree_app` / `tamtree_engine`) a LOGIN so the api/worker connect as
+  them and Row-Level Security actually enforces tenant isolation (SEC-C1); the
+  owner role is used only for migrations + first-boot bootstrap.
 
 Studio: <http://localhost:8000>.
 
@@ -52,7 +56,9 @@ anchor in `docker-compose.yml` and create a `Bedrock (AWS)` model profile — se
 
 **BYO-external:** point `TAMTREE_DATABASE_URL` / `TAMTREE_REDIS_URL` /
 `TAMTREE_TEMPORAL_ADDRESS` / `TAMTREE_QDRANT_URL` at your own managed services
-and simply don't start the bundled container (§18.1).
+and simply don't start the bundled container (§18.1). For BYO Postgres also set
+`TAMTREE_DATABASE_URL_RUNTIME` / `TAMTREE_ENGINE_DATABASE_URL` to non-owner roles
+and run `tamtree db provision-roles` (or pre-create them `WITH LOGIN`) — SEC-C1.
 
 ## Scale (one container per role, single host)
 

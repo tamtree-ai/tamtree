@@ -184,6 +184,9 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # CN6 package status: what a step declared and whether it resolved. Read-only
     # and names no secrets, so it follows the viewer default like other status.
     ("GET", "/api/flows/{flow_id}/packages"): _VIEWER,
+    # CN7 AI codegen: spends the workspace's model budget and produces code for
+    # a step the caller must be able to edit anyway.
+    ("POST", "/api/flows/{flow_id}/nodes/{node_id}/generate-code"): _EDITOR,
     ("PUT", "/api/flows/{flow_id}/organization"): _EDITOR,
     # export walks prompts/skills across the closure — an editor concern, not
     # read-only browsing (P9.4)

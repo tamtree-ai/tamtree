@@ -24,7 +24,7 @@ Rules (DoD-6):
 | ST-4 | Fork bomb, alloc bomb, and giant output all die within limits | `test_sandbox_security.py` | T2.1 |
 | ST-5 | Hash mismatch and sdist-only packages refuse to install | *(phase 3)* | — |
 | ST-6 | A package opening a socket at import is denied at run time | `../test_code_packages.py` | T3.2 |
-| ST-7 | Generated code hits the same walls as hand-written code | *(phase 4)* | — |
+| ST-7 | Generated code hits the same walls as hand-written code | `packages/server/tests/test_studio_codegen.py` | T4.1 |
 | ST-8 | Log lines with ANSI and markup render inert | `test_sandbox_security.py` + `packages/server/tests/test_code_run.py` | T1.3 |
 | ST-9 | RLS matrix + cross-tenant leakage on package sets | *(phase 3)* | — |
 | ST-10 | A tampered package-cache entry is rebuilt, not reused | *(phase 3)* | — |

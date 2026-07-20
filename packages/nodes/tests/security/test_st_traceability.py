@@ -24,7 +24,7 @@ _INDEX = Path(__file__).parent / "ST-INDEX.md"
 
 #: Controls whose phase hasn't been built yet. Emptying this set is part of
 #: landing phases 3 and 4 — a pending ST must never be simply deleted.
-PENDING_STS = {"ST-5", "ST-7", "ST-9", "ST-10"}
+PENDING_STS = {"ST-5", "ST-9", "ST-10"}
 
 _ROW = re.compile(r"^\|\s*(ST-\d+)\s*\|", re.MULTILINE)
 _TEST_NAME = re.compile(r"^\s*(?:async\s+)?def\s+(test_st_(\d+)\w*)", re.MULTILINE)

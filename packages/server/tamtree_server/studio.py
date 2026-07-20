@@ -28,12 +28,13 @@ each query also filters by `workspace_id` (belt and braces).
 import asyncio
 import contextlib
 import json
+import logging
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import StreamingResponse
@@ -56,6 +57,14 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.code_gen import (
+    CodeGenIn,
+    CodeGenOut,
+    apply_redactor,
+    build_messages,
+    parse_reply,
+    redact_sample,
+)
 from tamtree_server.code_packages import sync_code_packages
 from tamtree_server.code_run import (
     CodeTestIn,
@@ -93,6 +102,8 @@ from tamtree_server.v1 import (
 __all__ = ["studio_flows_router"]
 
 studio_flows_router = APIRouter(prefix="/api", dependencies=[Depends(require_workspace)])
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -1455,6 +1466,155 @@ async def test_code(
         items=output.get("items", []),
         logs=[strip_control(str(line)) for line in raw_logs],  # MC-8 before render
         duration_ms=result.duration_ms,
+    )
+
+
+async def _check_code_gen_rate(request: Request, workspace_id: str) -> None:
+    """TI-6, the codegen arm: a lower per-workspace cap than Run Code's, because
+    each call spends provider money. Same limiter, same fail-open posture."""
+    limiter = getattr(request.app.state, "rate_limiter", None)
+    rpm = Settings().code_gen_rate_per_min
+    if limiter is None or rpm <= 0:
+        return
+    limits = KeyLimits(key_ref=f"codegen:{workspace_id}", rate_limit_rpm=rpm)
+    try:
+        await limiter.acquire(limits)
+    except RateLimited as error:
+        detail = {"retry_after_s": error.retry_after_s} if error.retry_after_s is not None else None
+        raise ApiError(429, error.code, error.message, detail=detail) from error
+
+
+async def _code_node_context(
+    deps: V1Deps, workspace_id: str, flow_id: str, node_id: str
+) -> tuple[list[str], list[str]]:
+    """The node's Input Data row **names** and its declared package names, read
+    from the draft. Names only — a row's value can hold live customer data
+    pulled through `{{ }}`, and the author does not expect the editor to
+    forward it to a model provider."""
+    async with _tx(deps, workspace_id) as conn:
+        flow = await _fetch_flow(conn, workspace_id, flow_id)
+    if not flow.draft_definition:
+        return [], []
+    try:
+        definition = FlowDefinition.model_validate(flow.draft_definition)
+    except Exception:  # a malformed draft must not block generation
+        return [], []
+    node = next((n for n in definition.nodes if n.id == node_id), None)
+    if node is None:
+        return [], []
+    names = [
+        str(row.get("name"))
+        for row in (node.params.get("input_data") or [])
+        if isinstance(row, dict) and row.get("name")
+    ]
+    packages: list[str] = []
+    for entry in node.params.get("packages") or []:
+        if isinstance(entry, dict) and entry.get("name"):
+            version = entry.get("version")
+            packages.append(f"{entry['name']}=={version}" if version else str(entry["name"]))
+    return names, packages
+
+
+@studio_flows_router.post("/flows/{flow_id}/nodes/{node_id}/generate-code")
+async def generate_code(
+    flow_id: str,
+    node_id: str,
+    body: CodeGenIn,
+    request: Request,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+) -> CodeGenOut:
+    """CN7 codegen (D-CN6): one server-side model call that returns code for the
+    author to preview. Gate order copies `test-code` — authz (centrally, via
+    `STUDIO_AUTHZ_MATRIX`) → budget → rate limit → the call.
+
+    This endpoint **never executes anything**. It returns text; T4.2/T4.3 show it
+    as a diff the user applies by hand, and applying it is an ordinary param
+    edit. That is what keeps MC-7 tolerable: prompt injection through upstream
+    sample data can at worst produce code the user reads, discards, or runs in
+    exactly the sandbox hand-written code runs in (ST-7).
+
+    Not gated on the hosted profile: generation is a control-plane call, not code
+    execution. The *result* still cannot be run there, because T2.3 refuses
+    execution in the runtime."""
+    if body.language not in ("python", "javascript"):
+        raise ApiError(422, "validation_error", f"unknown language {body.language!r}")
+    if body.mode not in ("write", "modify", "fix"):
+        raise ApiError(422, "validation_error", f"unknown mode {body.mode!r}")
+    if not body.prompt.strip():
+        raise ApiError(422, "validation_error", "Describe what you want the step to do.")
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await check_budget(conn, ctx.workspace_id)  # P4.9: 402 before spending
+    await _check_code_gen_rate(request, ctx.workspace_id)  # TI-6: 429 at the cap
+
+    if deps.crypto is None:
+        raise ApiError(503, "unavailable", "AI generation isn't configured on this deployment.")
+    from tamtree_server.modelresolver import PostgresModelResolver
+
+    resolver = PostgresModelResolver(deps.db, deps.crypto)
+    raw = await resolver.resolve_profile(ctx.workspace_id, body.model_profile)
+    if raw is None:
+        raise ApiError(
+            422,
+            "validation_error",
+            "No model is set up for this workspace yet. Add one under Models first.",
+        )
+
+    input_names, packages = await _code_node_context(deps, ctx.workspace_id, flow_id, node_id)
+    _, sample_items = await _code_run_scope(deps, ctx.workspace_id, flow_id, node_id, None)
+    # MC-7: sample values are redacted before they leave the deployment, and the
+    # slot is dropped entirely when no PII detector is wired (fail closed).
+    sample = await apply_redactor(
+        redact_sample(sample_items),
+        deps.registry.guardrails().get("pii"),
+        ctx.workspace_id,
+    )
+    messages = build_messages(body, input_names=input_names, packages=packages, sample=sample)
+
+    from tamtree_ai.models import ModelProfile, build_router
+
+    profile = ModelProfile.model_validate(raw)
+    try:
+        # `cast`: LiteLLM types `messages` as a union of provider TypedDicts;
+        # plain role/content dicts are what it actually accepts and what every
+        # other call site here passes.
+        response = await build_router([profile]).acompletion(
+            model=profile.name, messages=cast(Any, messages)
+        )
+    except Exception as error:  # TI-7: a provider error must not carry its payload
+        logger.warning("code.generate provider call failed", exc_info=True)
+        raise ApiError(
+            502, "upstream_error", "The model couldn't be reached. Try again in a moment."
+        ) from error
+
+    code, summary = parse_reply(str(response.choices[0].message.content or ""))
+    raw_usage = getattr(response, "usage", None)
+    usage = {
+        "tokens_in": int(getattr(raw_usage, "prompt_tokens", 0) or 0),
+        "tokens_out": int(getattr(raw_usage, "completion_tokens", 0) or 0),
+    }
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await record_audit(
+            conn,
+            ctx,
+            action="code.ai_generate",  # SEC-H1: who, which node, which mode, which profile
+            target_type="flow_node",
+            target_id=f"{flow_id}:{node_id}",
+            metadata={
+                "mode": body.mode,
+                "language": body.language,
+                "model_profile_id": raw.get("id"),
+                **usage,
+            },
+        )
+
+    return CodeGenOut(
+        code=code,
+        summary=sanitize_error(summary) if summary else "",
+        model_profile_id=str(raw.get("id")) if raw.get("id") else None,
+        usage=usage,
     )
 
 

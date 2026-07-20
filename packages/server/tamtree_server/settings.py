@@ -151,6 +151,10 @@ class Settings(BaseSettings):
     # for the in-editor test-code endpoint. Env-overridable (P9.7 pattern).
     code_run_rate_per_min: int = Field(default=20, validation_alias="TAMTREE_CODE_RUN_RATE_PER_MIN")
 
+    # Per-workspace AI codegen cap (CN7 / TI-6). Lower than Run Code's, because
+    # each call spends provider money rather than local CPU.
+    code_gen_rate_per_min: int = Field(default=10, validation_alias="TAMTREE_CODE_GEN_RATE_PER_MIN")
+
     def egress_block_private_effective(self) -> bool:
         """SEC-C1 default: block private ranges in prod, allow in dev/Compose."""
         if self.egress_block_private is not None:

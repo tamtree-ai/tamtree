@@ -6,7 +6,8 @@ import pytest
 from tamtree_server.code_run import resolve_inputs, sanitize_error, strip_control
 
 
-def test_strip_control_removes_ansi_and_control_chars() -> None:
+@pytest.mark.code_security
+def test_st_8_strip_control_removes_ansi_and_control_chars() -> None:
     # ST-8: ANSI colour + a raw control byte + a script-looking string — the
     # escapes/control chars go, the (inert) text stays for text-only rendering.
     dirty = "\x1b[31mred\x1b[0m\x07 <script>alert(1)</script>"
@@ -40,7 +41,8 @@ def test_resolve_inputs_rejects_duplicate_names() -> None:
         )
 
 
-def test_resolve_inputs_cannot_reach_credential_material() -> None:
+@pytest.mark.code_security
+def test_st_3_resolve_inputs_cannot_reach_credential_material() -> None:
     # ST-3 (MC-3): there is no credentials accessor in the scope, so an Input
     # Data expression reaching for one fails with a plain-language error — it
     # can never resolve to a secret value.

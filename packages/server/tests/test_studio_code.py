@@ -129,7 +129,8 @@ async def test_run_code_kills_on_timeout(api: httpx.AsyncClient) -> None:
     assert "timed out" in body["error"]
 
 
-async def test_run_code_refused_on_hosted_profile(
+@pytest.mark.code_security
+async def test_st_12_run_code_refused_on_hosted_profile(
     api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # ST-12 / TI-5: hosted multi-tenant must not execute web-tier-local code.

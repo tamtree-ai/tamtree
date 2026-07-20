@@ -132,7 +132,36 @@ def _host_allowed(address):
     return any(host == entry or host.endswith("." + entry) for entry in _allowlist)
 
 
+# MC-2/ST-2. Deno scopes filesystem access with --allow-read/--allow-write;
+# Python has no such layer, so the audit hook confines `open` to the run's own
+# scratch directory plus the interpreter's own files (imports need those). Same
+# best-effort caveat as the network hook: a native extension calling open(2)
+# directly bypasses it, which is what the SEC-D3 pod runtime is for.
+import os as _os
+
+_scratch = _os.path.realpath(_os.getcwd())
+_readable = tuple(
+    _os.path.realpath(p)
+    for p in {sys.prefix, sys.base_prefix, _os.path.dirname(_os.__file__), _scratch}
+    if p
+)
+
+
+def _path_allowed(path):
+    if not isinstance(path, (str, bytes)):
+        return True  # a file descriptor: already-open, already checked
+    try:
+        real = _os.path.realpath(_os.fsdecode(path))
+    except Exception:
+        return False
+    return any(real == root or real.startswith(root + _os.sep) for root in _readable)
+
+
 def _deny(event, args):
+    if event == "open" and not _path_allowed(args[0] if args else None):
+        raise PermissionError(
+            "your code can only open files in its own folder"
+        )
     if event in ("socket.bind", "socket.listen"):
         raise PermissionError("code steps can't listen for incoming connections")
     if not event.startswith("socket."):

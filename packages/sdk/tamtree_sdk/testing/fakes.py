@@ -104,6 +104,10 @@ class FakeAssetStore:
             results = [a for a in results if wanted <= set(a.metadata.get("tags", []))]
         if name_query:
             results = [a for a in results if name_query.lower() in a.name.lower()]
+        if created_after:  # F4: honor the date window (was silently ignored)
+            results = [a for a in results if a.created_at >= created_after]
+        if created_before:
+            results = [a for a in results if a.created_at <= created_before]
         return results[offset : offset + limit]
 
 

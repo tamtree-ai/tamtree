@@ -492,6 +492,11 @@ class InMemoryAssetStore:
         else:
             raw = data
         content_hash = hashlib.sha256(raw).hexdigest()
+        # F4: validate the kind before the dedupe check (as `create_asset`
+        # does), so a bad kind errors whether or not the bytes already exist.
+        resolved_kind = kind or detect_kind(mime_type)
+        if resolved_kind not in ASSET_KINDS:
+            raise ValueError(f"unknown asset kind {resolved_kind!r}")
         for index, existing in enumerate(self._rows):
             if existing.content_hash == content_hash:
                 merged = _merge_tags(existing.metadata, _tags_of(metadata))
@@ -499,9 +504,6 @@ class InMemoryAssetStore:
                     existing = replace(existing, metadata=merged, updated_at=datetime.now(UTC))
                     self._rows[index] = existing
                 return replace(existing, deduped=True)
-        resolved_kind = kind or detect_kind(mime_type)
-        if resolved_kind not in ASSET_KINDS:
-            raise ValueError(f"unknown asset kind {resolved_kind!r}")
         asset_id = str(uuid7())
         storage_key = f"ws/{self._workspace_id}/assets/{asset_id}"
         await self._object_store.put_bytes(content_key(storage_key), raw)

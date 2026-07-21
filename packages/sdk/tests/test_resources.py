@@ -12,9 +12,7 @@ from tamtree_sdk import ManifestWarning, TemplateManifest, TemplateRequires
 
 
 def _manifest(**meta: object) -> TemplateManifest:
-    return TemplateManifest.model_validate(
-        {"metadata": {"name": "acme-suite", **meta}}
-    )
+    return TemplateManifest.model_validate({"metadata": {"name": "acme-suite", **meta}})
 
 
 def test_manifest_without_lifecycle_fields_still_valid() -> None:
@@ -111,6 +109,4 @@ def test_duplicate_slot_across_families_rejected() -> None:
 
 def test_knowledge_embedder_must_reference_a_model_slot() -> None:
     with pytest.raises(ValidationError, match="not a declared model slot"):
-        TemplateRequires.model_validate(
-            {"knowledge": [{"slot": "docs", "embedder": "missing"}]}
-        )
+        TemplateRequires.model_validate({"knowledge": [{"slot": "docs", "embedder": "missing"}]})

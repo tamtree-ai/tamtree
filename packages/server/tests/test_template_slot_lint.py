@@ -22,9 +22,7 @@ def _package(spec: dict[str, object]) -> TemplatePackage:
         resources=[
             (
                 "flow.yaml",
-                ResourceEnvelope(
-                    kind="Flow", metadata=ResourceMeta(name="triage"), spec=spec
-                ),
+                ResourceEnvelope(kind="Flow", metadata=ResourceMeta(name="triage"), spec=spec),
             )
         ],
     )

@@ -64,7 +64,7 @@ def render_mcp_tool_scaffold(name: str) -> dict[str, str]:
     }
 
 
-_PYPROJECT = '''\
+_PYPROJECT = """\
 [project]
 name = "__NAME__"
 version = "0.1.0"
@@ -86,7 +86,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/__PKG__"]
-'''
+"""
 
 
 _TOOLS = '''\
@@ -142,7 +142,7 @@ if __name__ == "__main__":
 '''
 
 
-_TEST_TOOLS = '''\
+_TEST_TOOLS = """\
 from __PKG__.tools import greet
 
 
@@ -152,7 +152,7 @@ def test_greet_plain() -> None:
 
 def test_greet_excited() -> None:
     assert greet("Ada", excited=True).message == "Hello, Ada!"
-'''
+"""
 
 
 _TEST_SERVER = '''\
@@ -181,7 +181,7 @@ async def test_server_lists_tool_over_stdio() -> None:
 '''
 
 
-_LAUNCH = '''\
+_LAUNCH = """\
 {
   "version": "0.2.0",
   "configurations": [
@@ -196,10 +196,10 @@ _LAUNCH = '''\
     }
   ]
 }
-'''
+"""
 
 
-_README = '''\
+_README = """\
 # __NAME__
 
 A standalone [MCP](https://modelcontextprotocol.io) server exposing custom tools
@@ -222,4 +222,4 @@ Press **F5** in VS Code to run the server under the debugger.
 1. Write a typed function in `src/__PKG__/tools.py`.
 2. Register it with `@mcp.tool()` in `src/__PKG__/server.py`.
 3. Test it directly in `tests/test_tools.py`.
-'''
+"""

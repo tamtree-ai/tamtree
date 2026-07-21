@@ -24,7 +24,7 @@ from tamtree_engine.temporal import create_worker
 from tamtree_sdk import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
-from tamtree_server.crypto import EnvelopeCrypto
+from tamtree_server.crypto import EnvelopeCrypto, credential_aad
 from tamtree_server.modelresolver import PostgresModelResolver
 from tamtree_server.v1 import V1Deps
 from temporalio.contrib.pydantic import pydantic_data_converter
@@ -97,7 +97,7 @@ async def _stored_key(
         row = (
             await conn.execute(
                 text(
-                    "SELECT c.data_enc FROM model_profiles p"
+                    "SELECT c.id AS credential_id, c.data_enc FROM model_profiles p"
                     " JOIN credentials c ON c.id = p.credential_id"
                     " WHERE p.id = :id"
                 ),
@@ -106,7 +106,8 @@ async def _stored_key(
         ).first()
         if row is None:
             return None
-        return await crypto.decrypt(conn, workspace_id, row.data_enc)
+        aad = credential_aad(workspace_id, str(row.credential_id))
+        return await crypto.decrypt(conn, workspace_id, row.data_enc, aad=aad)
 
 
 # -- profile CRUD ---------------------------------------------------------------
@@ -252,7 +253,7 @@ async def _stored_credential(
         row = (
             await conn.execute(
                 text(
-                    "SELECT c.type, c.data_enc FROM model_profiles p"
+                    "SELECT c.id AS credential_id, c.type, c.data_enc FROM model_profiles p"
                     " JOIN credentials c ON c.id = p.credential_id"
                     " WHERE p.id = :id"
                 ),
@@ -261,7 +262,8 @@ async def _stored_credential(
         ).first()
         if row is None:
             return None
-        return row.type, await crypto.decrypt(conn, workspace_id, row.data_enc)
+        aad = credential_aad(workspace_id, str(row.credential_id))
+        return row.type, await crypto.decrypt(conn, workspace_id, row.data_enc, aad=aad)
 
 
 async def test_aws_credential_stores_and_resolves(

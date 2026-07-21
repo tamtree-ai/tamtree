@@ -16,7 +16,7 @@ from tamtree_sdk import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.credentials import configure as configure_credentials
-from tamtree_server.crypto import _NONCE_BYTES, _VERSION, EnvelopeCrypto, _seal
+from tamtree_server.crypto import _NONCE_BYTES, _VERSION_LEGACY, EnvelopeCrypto, _seal
 from tamtree_server.v1 import V1Deps
 
 CSRF = {"X-Tamtree-Client": "studio"}
@@ -154,6 +154,8 @@ async def test_dek_rotation_old_rows_still_decrypt(
             ),
             {"ws": workspace_id, "dek": _seal(ROOT_KEY, new_dek)},
         )
+        # A legacy AAD-less 0x01 row (pre-SEC-B1) must still open without an aad.
         nonce = secrets.token_bytes(_NONCE_BYTES)
-        old_blob = _VERSION + nonce + AESGCM(old_dek).encrypt(nonce, b'{"api_key":"old"}', None)
+        ciphertext = AESGCM(old_dek).encrypt(nonce, b'{"api_key":"old"}', None)
+        old_blob = _VERSION_LEGACY + nonce + ciphertext
         assert await crypto.decrypt(conn, workspace_id, old_blob) == '{"api_key":"old"}'

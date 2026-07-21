@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_ai.models import ModelProfile, test_connection
 
 from tamtree_server.credential_types import aws_credential_params
-from tamtree_server.crypto import EnvelopeCrypto
+from tamtree_server.crypto import EnvelopeCrypto, credential_aad
 
 __all__ = ["PostgresModelResolver"]
 
@@ -40,7 +40,7 @@ class PostgresModelResolver:
                 await conn.execute(
                     text(
                         "SELECT p.id, p.name, p.provider, p.model, p.params, p.is_default,"
-                        " c.data_enc, c.type AS credential_type"
+                        " p.credential_id, c.data_enc, c.type AS credential_type"
                         " FROM model_profiles p"
                         " LEFT JOIN credentials c ON c.id = p.credential_id"
                         f" WHERE p.workspace_id = :ws AND {where}"
@@ -54,7 +54,12 @@ class PostgresModelResolver:
             api_key = None
             credential_params: dict[str, str] = {}
             if row.data_enc is not None:
-                decrypted = await self._crypto.decrypt(conn, workspace_id, row.data_enc)
+                decrypted = await self._crypto.decrypt(
+                    conn,
+                    workspace_id,
+                    row.data_enc,
+                    aad=credential_aad(workspace_id, str(row.credential_id)),
+                )
                 if row.credential_type == "aws_sigv4":
                     # AWS keys ride in `credential_params` (merged into the
                     # LiteLLM call), not as a bearer `api_key`. Reserved
@@ -86,7 +91,7 @@ class PostgresModelResolver:
                 await conn.execute(
                     text(
                         "SELECT p.id, p.name, p.provider, p.model, p.params, p.is_default,"
-                        " c.data_enc, c.type AS credential_type"
+                        " p.credential_id, c.data_enc, c.type AS credential_type"
                         " FROM model_profiles p"
                         " LEFT JOIN credentials c ON c.id = p.credential_id"
                         " WHERE p.workspace_id = :ws AND p.id = :id LIMIT 1"
@@ -99,7 +104,12 @@ class PostgresModelResolver:
             api_key = None
             credential_params: dict[str, str] = {}
             if row.data_enc is not None:
-                decrypted = await self._crypto.decrypt(conn, workspace_id, row.data_enc)
+                decrypted = await self._crypto.decrypt(
+                    conn,
+                    workspace_id,
+                    row.data_enc,
+                    aad=credential_aad(workspace_id, str(row.credential_id)),
+                )
                 if row.credential_type == "aws_sigv4":
                     credential_params = aws_credential_params(json.loads(decrypted))
                 else:

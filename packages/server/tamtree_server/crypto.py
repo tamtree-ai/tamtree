@@ -10,7 +10,18 @@ to version 1 / always-active here), same blob layout, so nothing needs
 re-encrypting.
 
 Blob layout (both the wrapped DEK and `credentials.data_enc`):
-``version byte 0x01 || 12-byte GCM nonce || ciphertext+tag``.
+``version byte || 12-byte GCM nonce || ciphertext+tag``.
+
+Version byte:
+- ``0x01`` — AES-GCM with no associated data. The wrapped-DEK seal always
+  uses this (it is keyed by the root key and has no row identity to bind).
+  Legacy `credentials.data_enc` rows written before SEC-B1 also carry it and
+  still open.
+- ``0x02`` — SEC-B1 AAD-bound: the GCM associated data is
+  ``{workspace_id}:{credential_id}``, so a `credentials.data_enc` blob is
+  non-transferable to another row/tenant even under a shared DEK. Any write or
+  `rotate-dek` re-encryption of a credential emits ``0x02``; decrypt opens
+  ``0x01`` and ``0x02`` transparently, so no separate data migration is needed.
 """
 
 import logging
@@ -25,11 +36,17 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from tamtree_server.settings import Settings
 
-__all__ = ["EnvelopeCrypto", "resolve_previous_root_key", "resolve_root_key"]
+__all__ = [
+    "EnvelopeCrypto",
+    "credential_aad",
+    "resolve_previous_root_key",
+    "resolve_root_key",
+]
 
 logger = logging.getLogger("tamtree.crypto")
 
-_VERSION = b"\x01"
+_VERSION_LEGACY = b"\x01"  # AAD-less (wrapped DEKs; pre-SEC-B1 credential rows)
+_VERSION_AAD = b"\x02"  # SEC-B1: GCM associated data binds the blob to its row
 _NONCE_BYTES = 12
 MIN_ROOT_KEY_CHARS = 32
 
@@ -66,16 +83,36 @@ def resolve_previous_root_key(settings: Settings) -> bytes | None:
     return sha256(key.encode()).digest()
 
 
-def _seal(key: bytes, plaintext: bytes) -> bytes:
+def credential_aad(workspace_id: str, credential_id: str) -> bytes:
+    """SEC-B1 associated data for a `credentials.data_enc` blob: binds the
+    ciphertext to its `{workspace_id}:{credential_id}` row, so a blob lifted into
+    another credential/tenant fails to decrypt even under a shared DEK. Every
+    reader of the `credentials` table (the credential provider and model
+    credentials alike) must pass this, since `rotate_dek` upgrades the whole
+    table to the `0x02` AAD-bound layout."""
+    return f"{workspace_id}:{credential_id}".encode()
+
+
+def _seal(key: bytes, plaintext: bytes, aad: bytes | None = None) -> bytes:
+    """Seal `plaintext`. When `aad` is given, bind it as GCM associated data and
+    tag the blob `0x02` (SEC-B1); otherwise emit the AAD-less `0x01` layout."""
     nonce = secrets.token_bytes(_NONCE_BYTES)
-    return _VERSION + nonce + AESGCM(key).encrypt(nonce, plaintext, None)
+    version = _VERSION_AAD if aad is not None else _VERSION_LEGACY
+    return version + nonce + AESGCM(key).encrypt(nonce, plaintext, aad)
 
 
-def _open(key: bytes, blob: bytes) -> bytes:
-    if not blob.startswith(_VERSION):
+def _open(key: bytes, blob: bytes, aad: bytes | None = None) -> bytes:
+    """Open a blob. The version byte selects the associated data: `0x01` opens
+    AAD-less (legacy/DEK-wrap); `0x02` requires the caller-supplied `aad`."""
+    version = blob[:1]
+    if version == _VERSION_LEGACY:
+        associated = None
+    elif version == _VERSION_AAD:
+        associated = aad
+    else:
         raise ValueError("unknown credential blob version")
     nonce = blob[1 : 1 + _NONCE_BYTES]
-    return AESGCM(key).decrypt(nonce, blob[1 + _NONCE_BYTES :], None)
+    return AESGCM(key).decrypt(nonce, blob[1 + _NONCE_BYTES :], associated)
 
 
 class EnvelopeCrypto:
@@ -166,14 +203,31 @@ class EnvelopeCrypto:
             return [await self._dek(conn, workspace_id)]
         return deks
 
-    async def encrypt(self, conn: AsyncConnection, workspace_id: str, plaintext: str) -> bytes:
-        return _seal(await self._dek(conn, workspace_id), plaintext.encode())
+    async def encrypt(
+        self,
+        conn: AsyncConnection,
+        workspace_id: str,
+        plaintext: str,
+        *,
+        aad: bytes | None = None,
+    ) -> bytes:
+        """Seal `plaintext` under the workspace's active DEK. Pass `aad` (SEC-B1)
+        to bind the blob to a specific row (`credentials`); leave it unset for
+        row-agnostic payloads (model credentials) to keep the `0x01` layout."""
+        return _seal(await self._dek(conn, workspace_id), plaintext.encode(), aad)
 
-    async def decrypt(self, conn: AsyncConnection, workspace_id: str, blob: bytes) -> str:
+    async def decrypt(
+        self,
+        conn: AsyncConnection,
+        workspace_id: str,
+        blob: bytes,
+        *,
+        aad: bytes | None = None,
+    ) -> str:
         last_error: Exception | None = None
         for dek in await self._all_deks(conn, workspace_id):
             try:
-                return _open(dek, bytes(blob)).decode()
+                return _open(dek, bytes(blob), aad).decode()
             except (InvalidTag, ValueError) as error:
                 last_error = error
                 continue
@@ -298,13 +352,16 @@ class EnvelopeCrypto:
                 if not rows:
                     return migrated
                 for row in rows:
-                    plaintext = await self.decrypt(conn, workspace_id, bytes(row.data_enc))
+                    # SEC-B1: bind each credential blob to its {workspace}:{id};
+                    # decrypt handles legacy 0x01 rows, the re-seal upgrades to 0x02.
+                    aad = credential_aad(workspace_id, str(row.id))
+                    plaintext = await self.decrypt(conn, workspace_id, bytes(row.data_enc), aad=aad)
                     await conn.execute(
                         text(
                             "UPDATE credentials SET data_enc = :data, updated_at = now()"
                             " WHERE id = :id"
                         ),
-                        {"data": _seal(target_dek, plaintext.encode()), "id": row.id},
+                        {"data": _seal(target_dek, plaintext.encode(), aad), "id": row.id},
                     )
                     migrated += 1
                 cursor = rows[-1].id

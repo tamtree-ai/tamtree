@@ -16,7 +16,9 @@ mandatory policies auto-attach.
 
 from typing import Any, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from tamtree_sdk.licensing import warn_if_not_spdx
 
 RESOURCE_API_VERSION: Final = "tamtree.dev/v1"
 
@@ -100,6 +102,17 @@ class TemplateMeta(BaseModel):
     name: str
     version: str = "1.0.0"
     description: str = ""
+    # R10 marketplace lifecycle metadata (append-only, §17.9), mirroring the
+    # plugin manifest. Optional so every pre-R10 template.yaml still validates.
+    license: str | None = None
+    publisher: str | None = None
+    homepage: str | None = None
+    repository: str | None = None
+
+    @model_validator(mode="after")
+    def _warn_non_spdx_license(self) -> "TemplateMeta":
+        warn_if_not_spdx(self.license, source=f"template {self.name!r}")
+        return self
 
 
 class TemplateSpec(BaseModel):

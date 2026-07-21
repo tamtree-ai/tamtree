@@ -23,6 +23,7 @@ from tamtree_sdk.groups import (
     GROUP_TOOLS,
     GROUP_VECTOR_STORES,
 )
+from tamtree_sdk.licensing import warn_if_not_spdx
 
 Permission = Literal["network", "secrets", "filesystem"]
 
@@ -76,6 +77,17 @@ class PluginManifest(BaseModel):
     contracts: PluginContracts
     capabilities: PluginCapabilities = PluginCapabilities()
     entry_points: dict[str, str] = Field(default_factory=dict)
+    # R10 marketplace lifecycle metadata (append-only, §17.8). Optional so every
+    # pre-R10 manifest still validates; the registry listing renders these.
+    license: str | None = None
+    publisher: str | None = None
+    homepage: str | None = None
+    repository: str | None = None
+
+    @model_validator(mode="after")
+    def _warn_non_spdx_license(self) -> "PluginManifest":
+        warn_if_not_spdx(self.license, source=f"plugin {self.name!r}")
+        return self
 
     @classmethod
     def from_toml(cls, text: str, *, source: str = "tamtree-plugin.toml") -> "PluginManifest":
@@ -92,6 +104,10 @@ class PluginManifest(BaseModel):
                     "name": plugin_table.get("name"),
                     "version": plugin_table.get("version"),
                     "kinds": plugin_table.get("kinds"),
+                    "license": plugin_table.get("license"),
+                    "publisher": plugin_table.get("publisher"),
+                    "homepage": plugin_table.get("homepage"),
+                    "repository": plugin_table.get("repository"),
                     "contracts": data.get("contracts"),
                     "capabilities": data.get("capabilities", {}),
                     "entry_points": data.get("entry_points", {}),

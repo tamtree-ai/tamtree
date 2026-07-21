@@ -15,6 +15,11 @@ import { fieldClass, Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Modal } from '../components/ui/modal';
 import { ApiError } from '../lib/api';
+import {
+  clearCodeEgressPolicy,
+  getCodeEgressPolicy,
+  setCodeEgressPolicy,
+} from '../lib/codeEgress';
 import { formatTimestamp, relativeTime } from '../lib/format';
 import {
   DEFAULT_KEY_SCOPES,
@@ -46,12 +51,13 @@ import {
   type Role,
 } from '../lib/workspace';
 
-type TabId = 'workspace' | 'members' | 'keys' | 'audit';
+type TabId = 'workspace' | 'members' | 'keys' | 'code' | 'audit';
 
 const TABS: { id: TabId; label: string }[] = [
   { id: 'workspace', label: 'Workspace' },
   { id: 'members', label: 'Members' },
   { id: 'keys', label: 'API keys' },
+  { id: 'code', label: 'Code security' },
   { id: 'audit', label: 'Audit log' },
 ];
 
@@ -795,6 +801,144 @@ function KeysTab() {
   );
 }
 
+// -- Code security tab (D-CN8 egress policy) ----------------------------------
+
+/**
+ * The workspace bound on Code-node internet access. Admin-only, and framed as a
+ * tightening: the default is "no restriction", and turning the bound on is what
+ * closes the accepted risk at `network: full`. A node still picks its own level;
+ * this caps what that choice is allowed to be.
+ */
+function CodeSecurityTab() {
+  const queryClient = useQueryClient();
+  const policy = useQuery({ queryKey: ['code-egress-policy'], queryFn: getCodeEgressPolicy });
+
+  // Local edit state, seeded from the server and only while the user hasn't
+  // started editing — the same dirty-guard the Workspace tab uses.
+  const [allowFull, setAllowFull] = useState(true);
+  const [hosts, setHosts] = useState('');
+  const [dirty, setDirty] = useState(false);
+
+  useEffect(() => {
+    if (policy.data && !dirty) {
+      setAllowFull(policy.data.allow_full);
+      setHosts(policy.data.allowed_hosts.join('\n'));
+    }
+  }, [policy.data, dirty]);
+
+  const parsedHosts = () =>
+    hosts
+      .split(/[\n,]/)
+      .map((h) => h.trim())
+      .filter(Boolean);
+
+  const save = useMutation({
+    mutationFn: () => setCodeEgressPolicy({ allowed_hosts: parsedHosts(), allow_full: allowFull }),
+    onSuccess: (updated) => {
+      setDirty(false);
+      queryClient.setQueryData(['code-egress-policy'], updated);
+    },
+  });
+
+  const clear = useMutation({
+    mutationFn: clearCodeEgressPolicy,
+    onSuccess: () => {
+      setDirty(false);
+      void queryClient.invalidateQueries({ queryKey: ['code-egress-policy'] });
+    },
+  });
+
+  if (policy.isLoading) return <p className="text-sm text-ink-3">Loading…</p>;
+  if (policy.isError || !policy.data)
+    return <p className="text-sm text-critical-ink">Couldn’t load the policy.</p>;
+
+  const restricted = policy.data.restricted;
+
+  return (
+    <Section
+      title="Code internet access"
+      subtitle="Limit what the internet a Code step can reach across this workspace. A step still chooses its own level — this caps what it’s allowed to pick."
+    >
+      <div className="mt-4 max-w-xl space-y-5">
+        <div
+          className={`rounded border px-3 py-2 text-[13px] ${
+            restricted
+              ? 'border-hairline bg-surface-2 text-ink-2'
+              : 'border-warning bg-warning-soft text-ink-2'
+          }`}
+        >
+          {restricted
+            ? 'A bound is set. New or edited steps must stay within it.'
+            : 'No bound is set yet — steps may request full internet access. Set one below to restrict them.'}
+        </div>
+
+        <label className="flex items-start gap-2.5">
+          <input
+            type="checkbox"
+            className="mt-0.5 accent-brand"
+            checked={allowFull}
+            onChange={(event) => {
+              setAllowFull(event.target.checked);
+              setDirty(true);
+            }}
+          />
+          <span>
+            <span className="text-[13.5px] font-medium text-ink">Allow full internet access</span>
+            <span className="mt-0.5 block text-[12px] text-ink-3">
+              When off, a step can only reach the websites you list below — the “Full access”
+              option is refused when a flow is saved or run.
+            </span>
+          </span>
+        </label>
+
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="egress-hosts">Allowed websites</Label>
+          <textarea
+            id="egress-hosts"
+            rows={4}
+            value={hosts}
+            onChange={(event) => {
+              setHosts(event.target.value);
+              setDirty(true);
+            }}
+            placeholder={'api.example.com\nhooks.slack.com'}
+            className={`${fieldClass} font-mono text-[13px]`}
+          />
+          <p className="text-[12px] text-ink-3">
+            One host per line. A step’s allow-list may only use these (a subdomain of a listed
+            domain counts). Leave empty to allow any host a step lists.
+          </p>
+        </div>
+
+        {save.isError && (
+          <p className="text-sm text-critical-ink">
+            {errorMessage(save.error, 'Could not save the policy.')}
+          </p>
+        )}
+        {save.isSuccess && !dirty && <p className="text-sm text-good-ink">Saved.</p>}
+
+        <div className="flex items-center justify-between">
+          {restricted ? (
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => clear.mutate()}
+              disabled={clear.isPending}
+            >
+              {clear.isPending ? 'Removing…' : 'Remove restriction'}
+            </Button>
+          ) : (
+            <span />
+          )}
+          <Button type="button" onClick={() => save.mutate()} disabled={!dirty || save.isPending}>
+            {save.isPending ? 'Saving…' : 'Save policy'}
+          </Button>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
 // -- Audit tab ----------------------------------------------------------------
 
 function AuditTab() {
@@ -953,6 +1097,7 @@ export function SettingsPage() {
         {tab === 'workspace' && <WorkspaceTab />}
         {tab === 'members' && <MembersTab isOwner={isOwner} />}
         {tab === 'keys' && <KeysTab />}
+        {tab === 'code' && <CodeSecurityTab />}
         {tab === 'audit' && <AuditTab />}
       </div>
     </div>

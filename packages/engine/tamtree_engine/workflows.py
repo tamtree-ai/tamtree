@@ -28,6 +28,7 @@ from temporalio.exceptions import (
 with workflow.unsafe.imports_passed_through():
     from tamtree_sdk.items import BinaryRef
 
+    from tamtree_engine.activities.codepackages import CodePackageActivities
     from tamtree_engine.activities.crew import CrewActivities
     from tamtree_engine.activities.evals import EvalActivities
     from tamtree_engine.activities.guardrails import GuardrailActivities
@@ -38,6 +39,9 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_engine.models import (
         MAX_NESTING_DEPTH,
         AsyncGuardrailInput,
+        CodePackageResolveFail,
+        CodePackageResolveInput,
+        CodePackageResolveResult,
         CollectPipelineCallInput,
         CrewRunInput,
         CrewSegmentInput,
@@ -89,6 +93,7 @@ with workflow.unsafe.imports_passed_through():
     )
 
 __all__ = [
+    "CodePackageResolveWorkflow",
     "CrewWorkflow",
     "EvalRunWorkflow",
     "KbIngestWorkflow",
@@ -1170,6 +1175,43 @@ class SkillScanWorkflow:
                 SkillScanFail(
                     workspace_id=inp.workspace_id,
                     skill_version_id=inp.skill_version_id,
+                    error=_error_message(error),
+                ),
+                start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                retry_policy=_HOUSEKEEPING_RETRY,
+            )
+            raise
+
+
+@workflow.defn
+class CodePackageResolveWorkflow:
+    """CN6 async package resolution (tamtree-system, T3.1). Query the public
+    registry for each declared package, fill a blank version with the newest
+    available **once**, and record exact versions plus registry hashes as a
+    lockfile on the `code_package_sets` row. Dispatched best-effort on flow save;
+    it shares no run row with the run engine (system housekeeping).
+
+    One bounded activity does the work (a handful of registry metadata calls).
+    Fail-closed (D-CN3): if resolution cannot complete after retries the set is
+    marked `failed`, never `ready` — and execution against a non-ready set is a
+    plain node error, so an unresolvable package can never become an implicit
+    registry fetch inside a run."""
+
+    @workflow.run
+    async def run(self, inp: CodePackageResolveInput) -> CodePackageResolveResult:
+        try:
+            return await workflow.execute_activity_method(
+                CodePackageActivities.resolve_code_packages,
+                inp,
+                start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                retry_policy=_HOUSEKEEPING_RETRY,
+            )
+        except ActivityError as error:
+            await workflow.execute_activity_method(
+                CodePackageActivities.mark_resolve_failed,
+                CodePackageResolveFail(
+                    workspace_id=inp.workspace_id,
+                    package_set_id=inp.package_set_id,
                     error=_error_message(error),
                 ),
                 start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,

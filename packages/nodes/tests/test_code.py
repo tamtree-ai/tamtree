@@ -6,7 +6,7 @@ import time
 import pytest
 from tamtree_nodes import CodeNode, SubprocessToolRuntime
 from tamtree_nodes.testing import NodeTestContext
-from tamtree_sdk import Item, ToolLimits, ToolSpec
+from tamtree_sdk import Item, ToolLimits, ToolResult, ToolSpec
 from tamtree_sdk.testing import ToolRuntimeContract
 
 
@@ -69,17 +69,66 @@ async def test_code_must_leave_items_a_list() -> None:
         await CodeNode().execute(_ctx("items = 42"))
 
 
-async def test_javascript_is_refused_until_sec_d1() -> None:
+async def test_code_sees_resolved_input_data_as_inputs() -> None:
+    # Rows arrive already `{{ }}`-resolved by the engine scope; the code reads
+    # them under `inputs` (CN2).
+    code = "items = [{'json': {'greeting': inputs['who']}}]"
+    ctx = _ctx(code, input_data=[{"key": "who", "value": "world"}])
+    outputs = await CodeNode().execute(ctx)
+    assert [item.json_ for item in outputs["main"]] == [{"greeting": "world"}]
+
+
+async def test_code_empty_input_data_is_fine() -> None:
+    outputs = await CodeNode().execute(_ctx("items = [{'n': len(inputs)}]", input_data=[]))
+    assert [item.json_ for item in outputs["main"]] == [{"n": 0}]
+
+
+async def test_code_rejects_non_dict_input_rows() -> None:
+    with pytest.raises(RuntimeError, match="row needs a name and a value"):
+        await CodeNode().execute(_ctx("items = []", input_data=[123]))
+
+
+async def test_code_rejects_duplicate_input_names() -> None:
+    with pytest.raises(RuntimeError, match="can't share the name"):
+        await CodeNode().execute(
+            _ctx(
+                "items = []",
+                input_data=[{"key": "x", "value": 1}, {"key": "x", "value": 2}],
+            )
+        )
+
+
+async def _run_code(code: str, **kw: object) -> ToolResult:
     runtime = SubprocessToolRuntime()
-    result = await runtime.execute(
+    return await runtime.execute(
         ToolSpec(id="code:x", kind="code"),
-        {"language": "javascript", "code": "return items", "items": []},
+        {"language": "python", "code": code, "items": [], **kw},
         workspace_id="ws",
         idempotency_key=None,
         limits=ToolLimits(),
     )
-    assert result.ok is False
-    assert result.error is not None and "SEC-D1" in result.error
+
+
+async def test_code_captures_prints_as_logs() -> None:
+    result = await _run_code("print('hello')\nprint('world')\nitems = [{'ok': 1}]")
+    assert result.ok is True
+    assert result.output is not None
+    # Prints land in logs; the result channel (items) stays uncorrupted (T1.3).
+    assert result.output["logs"] == ["hello", "world"]
+    assert result.output["items"] == [{"ok": 1}]
+
+
+async def test_code_logs_keep_only_the_capped_tail() -> None:
+    result = await _run_code("for i in range(500):\n    print(i)\nitems = []")
+    assert result.output is not None
+    logs = result.output["logs"]
+    assert logs[0].startswith("…")  # truncation notice prepended
+    assert len(logs) == 201  # notice + last 200 lines
+    assert logs[-1] == "499"
+
+
+# JavaScript is no longer refused — it landed in T2.2 on the Deno runtime, and
+# its contract lives in `test_code_javascript.py`.
 
 
 async def test_non_code_kind_is_refused_in_v0() -> None:
@@ -99,3 +148,33 @@ class TestSubprocessRuntimeContract(ToolRuntimeContract):
 
     def make_runtime(self) -> SubprocessToolRuntime:
         return SubprocessToolRuntime()
+
+
+# --- I5 error copy (signed off at CP-C1: prefix, never replace) -------------
+
+
+async def test_key_error_leads_with_a_plain_sentence_then_the_exception() -> None:
+    result = await _run_code("items = [{'json': {'x': inputs['missing']}}]", inputs={})
+    assert result.ok is False
+    assert result.error is not None
+    assert result.error.startswith("Your code asked for a field that isn't there.")
+    assert "KeyError: 'missing'" in result.error  # the specific still survives
+
+
+async def test_none_type_errors_get_the_empty_value_hint() -> None:
+    result = await _run_code("items = None\nitems.append(1)")
+    assert result.error is not None
+    assert result.error.startswith("Something your code expected to have a value was empty.")
+
+
+async def test_an_unrecognised_exception_is_left_alone() -> None:
+    # The whole point of prefixing rather than replacing: a mapper that
+    # paraphrases what it doesn't recognise invents confident nonsense.
+    result = await _run_code("raise ValueError('a very specific thing went wrong')")
+    assert result.error == "ValueError: a very specific thing went wrong"
+
+
+async def test_a_bare_type_error_keeps_its_own_message() -> None:
+    result = await _run_code("items = 1 + 'two'")
+    assert result.error is not None
+    assert result.error.startswith("TypeError")

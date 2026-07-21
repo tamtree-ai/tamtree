@@ -5,7 +5,7 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: bootstrap infra infra-down dev worker provision-roles gates test lint kernel-smoke journey clean
+.PHONY: bootstrap infra infra-down dev worker provision-roles gates test lint kernel-smoke security-smoke journey clean
 
 # Local dev runs the api/worker as the non-owner NOBYPASSRLS roles — the api as
 # `tamtree_app`, the worker as `tamtree_engine` (+ `tamtree_threads` for its
@@ -66,6 +66,9 @@ gates: lint test
 kernel-smoke: ## §20.1 release gate: boot API + worker with zero plugins
 	UV_PROJECT_ENVIRONMENT=.venv-kernel uv sync --package tamtree-server
 	UV_PROJECT_ENVIRONMENT=.venv-kernel uv run --no-sync python scripts/kernel_smoke.py
+
+security-smoke: ## T2.5 release gate: fire the Code-node hostile payloads at a running instance
+	uv run python scripts/security_smoke.py --base-url $${TAMTREE_BASE_URL:-http://localhost:8000}
 
 journey: ## P2.8 build → run → inspect (needs infra + `make dev` + `uv run tamtree worker`)
 	pnpm --filter @tamtree/e2e journey

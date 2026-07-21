@@ -35,6 +35,7 @@ KNOWN_GOOD: frozenset[tuple[str, str]] = frozenset(
         ("agents_api.py", "agents"),
         ("assets_service.py", "assets"),
         ("change_proposals_api.py", "flows"),
+        ("codepackage_gateway.py", "code_package_sets"),
         ("crypto.py", "credentials"),
         ("crypto.py", "workspace_keys"),
         ("endusers_api.py", "end_users"),

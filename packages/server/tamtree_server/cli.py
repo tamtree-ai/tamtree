@@ -196,9 +196,11 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         return await _temporal_connect(settings.temporal_address, NAMESPACE_RUNS)
 
     promotions = PgPromotionGateway(db_engine, runs_client_factory=_promotion_runs_client)
+    from tamtree_server.codepackage_gateway import PgCodePackageGateway
     from tamtree_server.skillscan_gateway import PgSkillScanGateway
 
     skill_scans = PgSkillScanGateway(db_engine, registry=registry)
+    code_packages = PgCodePackageGateway(db_engine)
     crew = importlib.import_module("tamtree_ai.worker").build_crew_runner(
         registry=registry,
         flows=flows,
@@ -244,6 +246,8 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         evals=evals,
         promotions=promotions,
         skill_scans=skill_scans,
+        # CN6 package resolution (T3.1): the one step that talks to a registry.
+        code_packages=code_packages,
         # P14 Asset Library seam: the worker's engine-role DB handle backs
         # `ctx.assets` (`DbAssetStore` sets RLS `app.workspace_id` per txn;
         # migration 0044 grants the engine role INSERT + SELECT on `assets`).

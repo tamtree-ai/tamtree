@@ -14,6 +14,7 @@ from tamtree_sdk.assets import AssetStore
 
 from tamtree_engine.assets import AssetTxFactory
 from tamtree_engine.stores import (
+    CodePackageGateway,
     EvalGateway,
     EventPublisher,
     FlowProvider,
@@ -74,6 +75,7 @@ class RuntimeContext:
     evals: EvalGateway | None = None  # WS4 eval plan/case-run/score seam (P7.4)
     promotions: PromotionGateway | None = None  # WS4 promotion-gate finalize seam (P7.5)
     skill_scans: SkillScanGateway | None = None  # WS3 async skill-scan seam (P7.8, D6)
+    code_packages: CodePackageGateway | None = None  # CN6 package-resolution seam (T3.1)
     asset_db: AssetTxFactory | None = None  # P14 Asset Library seam (`ctx.assets` DB txns)
     # DB-less fallback for the CLI local runner / goldens: a pre-bound in-memory
     # `AssetStore`. Used only when `asset_db` is None, so the real worker (which

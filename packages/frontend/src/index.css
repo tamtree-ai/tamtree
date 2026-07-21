@@ -31,6 +31,14 @@
   --brand-gradient: linear-gradient(135deg, #db5210 0%, #f47a3e 100%);
   --brand-glow: rgba(219, 82, 16, 0.3);
 
+  /* Code-editor syntax palette (CVD-safe; maps to the CodeMirror theme) */
+  --code-kw: #7c3aed;
+  --code-str: #197a3d;
+  --code-num: #1c5cab;
+  --code-com: #9c9189;
+  --code-fn: #b1005e;
+  --code-type: #0a7ea4;
+
   /* Data-viz series (validated palette; the reference set has no series-4) */
   --series-1: #2a78d6;
   --series-2: #1baf7a;
@@ -86,6 +94,12 @@
     --brand-ink: #f47a3e;
     --brand-soft: rgba(219, 82, 16, 0.14);
     --brand-soft-2: rgba(219, 82, 16, 0.22);
+    --code-kw: #b794f6;
+    --code-str: #4fc24f;
+    --code-num: #77aef0;
+    --code-com: #7a6e62;
+    --code-fn: #f472b6;
+    --code-type: #38bdf8;
     --series-1: #3987e5;
     --series-2: #199e70;
     --good-soft: #143014;
@@ -119,6 +133,12 @@
   --brand-ink: #f47a3e;
   --brand-soft: rgba(219, 82, 16, 0.14);
   --brand-soft-2: rgba(219, 82, 16, 0.22);
+  --code-kw: #b794f6;
+  --code-str: #4fc24f;
+  --code-num: #77aef0;
+  --code-com: #7a6e62;
+  --code-fn: #f472b6;
+  --code-type: #38bdf8;
   --series-1: #3987e5;
   --series-2: #199e70;
   --good-soft: #143014;

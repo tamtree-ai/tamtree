@@ -16,6 +16,7 @@ from tamtree_ai.tool_runtime import CompositeToolRuntime
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.tools import ToolRuntime, ToolSpec
 
+from tamtree_server.code_package_store import PgCodePackageStore
 from tamtree_server.credentials import credential_auth_headers
 from tamtree_server.crypto import EnvelopeCrypto
 from tamtree_server.dev_tools import DEV_ACTION_ENTRYPOINT, DevActionRuntime
@@ -75,6 +76,12 @@ def build_tool_runtime(
     subprocess_runtime = registry.tools()["subprocess"]
     if not isinstance(subprocess_runtime, ToolRuntime):
         raise RuntimeError("subprocess tool runtime plugin is missing or invalid")
+    # CN6/T3.2: attach the package cache to the registry's singleton, so the
+    # worker and the studio Run Code path share one cache and one code path (I3)
+    # — a step cannot behave differently depending on where it was run from.
+    attach = getattr(subprocess_runtime, "set_package_provider", None)
+    if attach is not None:
+        attach(PgCodePackageStore(db_engine))
     resolver = models or PostgresModelResolver(db_engine, crypto)
     native_runtimes: dict[str, ToolRuntime] = {
         KNOWLEDGE_SEARCH: KnowledgeSearchRuntime(

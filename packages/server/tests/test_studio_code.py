@@ -1,0 +1,366 @@
+"""CN3 in-editor Run Code endpoint (T1.4): the gates + execution behind
+`POST /api/flows/{flow_id}/nodes/{node_id}/test-code`.
+
+Per-role authorization (viewer 403, editor+ allowed) is covered generically by
+the authz-matrix suite via this route's `STUDIO_AUTHZ_MATRIX` entry. Here we
+cover: the happy path (output + captured logs through the *shared* runtime),
+sanitized errors, the timeout kill, the hosted-profile refusal (ST-12), and the
+per-workspace rate limit (429). No live worker: the endpoint runs the subprocess
+sandbox synchronously in-process."""
+
+import uuid
+from collections.abc import AsyncIterator
+from typing import Any
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_sdk import PluginRegistry
+from tamtree_server.app import create_app
+from tamtree_server.auth import AuthDeps
+from tamtree_server.crypto import EnvelopeCrypto
+from tamtree_server.ratelimit import RateLimited
+from tamtree_server.v1 import V1Deps
+
+CSRF = {"X-Tamtree-Client": "studio"}
+ROOT_KEY = b"\x02" * 32
+
+CODE_FLOW: dict[str, Any] = {
+    "flow_type": "pipeline",
+    "nodes": [
+        {"id": "start", "type": "tamtree.manual_trigger", "position": [0.0, 0.0]},
+        {
+            "id": "run",
+            "type": "tamtree.code",
+            "position": [1.0, 0.0],
+            "params": {"language": "python", "code": "items = items"},
+        },
+    ],
+    "connections": [{"from_node": "start", "to_node": "run"}],
+    "nodes_in_order": ["start", "run"],
+}
+
+
+@pytest.fixture(scope="module")
+def registry() -> PluginRegistry:
+    reg = PluginRegistry()
+    reg.discover()
+    return reg
+
+
+@pytest.fixture
+def app(
+    engine_role_engine: AsyncEngine, app_engine: AsyncEngine, registry: PluginRegistry
+) -> FastAPI:
+    return create_app(
+        V1Deps(
+            db=engine_role_engine,
+            registry=registry,
+            workspace_id=str(uuid.uuid4()),
+            crypto=EnvelopeCrypto(ROOT_KEY),
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="code-test-secret-0123456789abcdef"),
+    )
+
+
+@pytest.fixture
+async def api(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        register = await client.post(
+            "/api/auth/register",
+            json={
+                "name": "Code Tester",
+                "email": f"code-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert register.status_code == 201, register.text
+        yield client
+
+
+async def _code_flow(api: httpx.AsyncClient) -> str:
+    resp = await api.post(
+        "/api/flows", json={"name": "code flow", "definition": CODE_FLOW}, headers=CSRF
+    )
+    assert resp.status_code == 201, resp.text
+    return str(resp.json()["id"])
+
+
+async def _run(api: httpx.AsyncClient, flow_id: str, **body: Any) -> httpx.Response:
+    return await api.post(f"/api/flows/{flow_id}/nodes/run/test-code", json=body, headers=CSRF)
+
+
+async def test_run_code_returns_output_and_captured_logs(api: httpx.AsyncClient) -> None:
+    flow_id = await _code_flow(api)
+    resp = await _run(
+        api,
+        flow_id,
+        language="python",
+        code="print('hi')\nitems = [{'json': {'n': inputs['x'] + 1}}]",
+        input_data=[{"key": "x", "value": 5}],
+        sample_items=[{"json": {}}],
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is True
+    assert body["items"] == [{"json": {"n": 6}}]
+    assert body["logs"] == ["hi"]
+
+
+async def test_run_code_reports_sanitized_error(api: httpx.AsyncClient) -> None:
+    flow_id = await _code_flow(api)
+    resp = await _run(api, flow_id, language="python", code="raise ValueError('boom')")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is False
+    assert "boom" in body["error"]
+    assert "\x1b" not in body["error"]  # inert (MC-8)
+
+
+async def test_run_code_kills_on_timeout(api: httpx.AsyncClient) -> None:
+    flow_id = await _code_flow(api)
+    resp = await _run(api, flow_id, language="python", code="while True:\n    pass", timeout_s=1)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is False
+    assert "timed out" in body["error"]
+
+
+@pytest.mark.code_security
+async def test_st_12_run_code_refused_on_hosted_profile(
+    api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # ST-12 / TI-5: hosted multi-tenant must not execute web-tier-local code.
+    monkeypatch.setenv("TAMTREE_DEPLOYMENT_PROFILE", "hosted")
+    flow_id = await _code_flow(api)
+    resp = await _run(api, flow_id, language="python", code="items = items")
+    assert resp.status_code == 409, resp.text
+    assert "available on this deployment" in resp.json()["error"]["message"]
+
+
+async def test_run_code_rate_limited(app: FastAPI, api: httpx.AsyncClient) -> None:
+    flow_id = await _code_flow(api)
+
+    class _AlwaysLimited:
+        async def acquire(self, limits: Any) -> bool:
+            raise RateLimited("rate_limited", "too many runs — slow down", retry_after_s=5)
+
+        async def release(self, limits: Any) -> None:  # pragma: no cover - never taken
+            return None
+
+    app.state.rate_limiter = _AlwaysLimited()
+    resp = await _run(api, flow_id, language="python", code="items = items")
+    assert resp.status_code == 429, resp.text
+    assert resp.json()["error"]["code"] == "rate_limited"
+
+
+async def test_run_code_rejects_unknown_language(api: httpx.AsyncClient) -> None:
+    flow_id = await _code_flow(api)
+    resp = await _run(api, flow_id, language="ruby", code="items = items")
+    assert resp.status_code == 422, resp.text
+
+
+async def _set_policy(
+    api: httpx.AsyncClient, engine: AsyncEngine, *, allow_full: bool, hosts: list[str]
+) -> None:
+    """Write the workspace's egress policy directly. There is no admin UI for it
+    yet (the API surface is the next task), and the point of these tests is the
+    enforcement path, not the CRUD."""
+    from sqlalchemy import text
+
+    me = await api.get("/api/auth/me", headers=CSRF)
+    assert me.status_code == 200, me.text
+    workspace_id = str(me.json()["workspace_id"])
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO code_egress_policies (workspace_id, allowed_hosts, allow_full) "
+                "VALUES (:ws, :hosts, :full) ON CONFLICT (workspace_id) DO UPDATE "
+                "SET allowed_hosts = :hosts, allow_full = :full"
+            ),
+            {"ws": workspace_id, "hosts": hosts, "full": allow_full},
+        )
+
+
+@pytest.mark.code_security
+async def test_run_code_refuses_full_when_the_workspace_forbids_it(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    # D-CN8: without this, Run Code would be a way to exercise egress the
+    # workspace forbids on a saved flow.
+    flow_id = await _code_flow(api)
+    await _set_policy(api, admin_engine, allow_full=False, hosts=["example.com"])
+    resp = await _run(api, flow_id, language="python", code="items = items", network="full")
+    assert resp.status_code == 422, resp.text
+    assert "full internet access" in resp.json()["error"]["message"]
+
+
+@pytest.mark.code_security
+async def test_run_code_refuses_a_host_outside_the_policy(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    flow_id = await _code_flow(api)
+    await _set_policy(api, admin_engine, allow_full=False, hosts=["example.com"])
+    resp = await _run(
+        api,
+        flow_id,
+        language="python",
+        code="items = items",
+        network="allowlist",
+        network_hosts=["evil.test"],
+    )
+    assert resp.status_code == 422, resp.text
+    assert "evil.test" in resp.json()["error"]["message"]
+
+
+@pytest.mark.code_security
+async def test_run_code_allows_a_host_the_policy_permits(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    # The bound has to permit, or "refuse everything" would pass the two above.
+    flow_id = await _code_flow(api)
+    await _set_policy(api, admin_engine, allow_full=False, hosts=["example.com"])
+    resp = await _run(
+        api,
+        flow_id,
+        language="python",
+        code="items = items",
+        network="allowlist",
+        network_hosts=["api.example.com"],
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["ok"] is True
+
+
+@pytest.mark.code_security
+async def test_saving_a_flow_refuses_egress_beyond_the_policy(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    # Save time is where the author can actually fix it, so the bound is enforced
+    # there too — not only on the Run Code path.
+    await _set_policy(api, admin_engine, allow_full=False, hosts=["example.com"])
+    definition = {
+        **CODE_FLOW,
+        "nodes": [
+            CODE_FLOW["nodes"][0],
+            {
+                **CODE_FLOW["nodes"][1],
+                "params": {**CODE_FLOW["nodes"][1]["params"], "network": "full"},
+            },
+        ],
+    }
+    resp = await api.post(
+        "/api/flows", json={"name": "over-broad", "definition": definition}, headers=CSRF
+    )
+    assert resp.status_code == 422, resp.text
+    assert "run" in resp.json()["error"]["message"]  # names the offending node
+
+
+# --- CN6/T3.1 package sets --------------------------------------------------
+
+
+def _flow_with_packages(packages: Any, *, language: str = "python") -> dict[str, Any]:
+    node = {**CODE_FLOW["nodes"][1]}
+    node["params"] = {**node["params"], "language": language, "packages": packages}
+    return {**CODE_FLOW, "nodes": [CODE_FLOW["nodes"][0], node]}
+
+
+async def _sets(api: httpx.AsyncClient, engine: AsyncEngine) -> list[Any]:
+    from sqlalchemy import text
+
+    me = await api.get("/api/auth/me", headers=CSRF)
+    workspace_id = str(me.json()["workspace_id"])
+    async with engine.begin() as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT set_hash, language, spec, status FROM code_package_sets"
+                    " WHERE workspace_id = :ws ORDER BY created_at"
+                ),
+                {"ws": workspace_id},
+            )
+        ).all()
+    return list(rows)
+
+
+async def test_saving_a_flow_creates_a_resolving_package_set(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    resp = await api.post(
+        "/api/flows",
+        json={"name": "with packages", "definition": _flow_with_packages([{"name": "requests"}])},
+        headers=CSRF,
+    )
+    assert resp.status_code == 201, resp.text
+    rows = await _sets(api, admin_engine)
+    assert len(rows) == 1
+    assert rows[0].status == "resolving"  # nothing is ready until the job runs
+    assert rows[0].spec == [{"name": "requests", "version": None}]
+
+
+async def test_resaving_the_same_packages_does_not_create_a_second_set(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    # The property that makes the shared cache worth having: one closure, one
+    # resolution, however many flows declare it.
+    definition = _flow_with_packages([{"name": "requests", "version": "2.31.0"}])
+    first = await api.post("/api/flows", json={"name": "a", "definition": definition}, headers=CSRF)
+    assert first.status_code == 201, first.text
+    second = await api.post(
+        "/api/flows", json={"name": "b", "definition": definition}, headers=CSRF
+    )
+    assert second.status_code == 201, second.text
+    assert len(await _sets(api, admin_engine)) == 1
+
+
+async def test_changing_a_version_creates_a_new_set(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    flow = await api.post(
+        "/api/flows",
+        json={
+            "name": "pinned",
+            "definition": _flow_with_packages([{"name": "requests", "version": "2.31.0"}]),
+        },
+        headers=CSRF,
+    )
+    flow_id = flow.json()["id"]
+    bumped = await api.put(
+        f"/api/flows/{flow_id}",
+        json={"definition": _flow_with_packages([{"name": "requests", "version": "2.32.0"}])},
+        headers=CSRF,
+    )
+    assert bumped.status_code == 200, bumped.text
+    # The old set survives: a flow version published against it must keep
+    # resolving to the closure it was tested with.
+    assert len(await _sets(api, admin_engine)) == 2
+
+
+async def test_an_invalid_package_declaration_fails_the_save(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    resp = await api.post(
+        "/api/flows",
+        json={
+            "name": "bad",
+            "definition": _flow_with_packages([{"name": "requests", "version": "^2.0"}]),
+        },
+        headers=CSRF,
+    )
+    assert resp.status_code == 422, resp.text
+    assert "exact version" in resp.json()["error"]["message"]
+    # And nothing was written: validation runs before the set is ensured.
+    assert await _sets(api, admin_engine) == []
+
+
+async def test_a_flow_without_packages_creates_no_sets(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    resp = await api.post(
+        "/api/flows", json={"name": "plain", "definition": CODE_FLOW}, headers=CSRF
+    )
+    assert resp.status_code == 201, resp.text
+    assert await _sets(api, admin_engine) == []

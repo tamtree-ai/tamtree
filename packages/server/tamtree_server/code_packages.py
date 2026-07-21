@@ -14,11 +14,17 @@ warm or it is an honest error.
 
 from __future__ import annotations
 
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
-from tamtree_nodes.packages import PackageSpec, build_packages, set_hash
+
+if TYPE_CHECKING:
+    # `tamtree_nodes` is a plugin package (§20 microkernel) — the server must not
+    # import it at module load, or the zero-plugin kernel-smoke env can't boot.
+    # `PackageSpec` is only used in annotations (stringized by PEP 563 above);
+    # the runtime helpers are imported lazily where they are used.
+    from tamtree_nodes.packages import PackageSpec
 
 __all__ = [
     "PackageSetRef",
@@ -41,6 +47,8 @@ def node_package_sets(definition: Any) -> list[PackageSetRef]:
     declaration is invalid — the caller turns that into a 422 while the author is
     still looking at the step.
     """
+    from tamtree_nodes.packages import build_packages, set_hash
+
     refs: dict[tuple[str, str], PackageSetRef] = {}
     for node in definition.nodes:
         if node.type != "tamtree.code":

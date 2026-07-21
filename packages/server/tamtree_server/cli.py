@@ -828,6 +828,36 @@ def _run_pytest(tests_dir: Path, cwd: Path, env: dict[str, str]) -> int:
     return result.returncode
 
 
+def _new(args: "argparse.Namespace") -> int:
+    """`tamtree new tool --mcp <name>` (DP-A/R2): scaffold a standalone MCP-server
+    project — Tamtree's official Cloud custom-tool path. Refuses to overwrite an
+    existing non-empty directory. Exit 2 = bad name or target."""
+    import sys
+
+    from tamtree_server.scaffold import ScaffoldError, render_mcp_tool_scaffold
+
+    if not args.mcp:
+        print("tamtree new tool: pass --mcp (the only tool kind today)", file=sys.stderr)
+        return 2
+    try:
+        files = render_mcp_tool_scaffold(args.name)
+    except ScaffoldError as exc:
+        print(f"cannot scaffold: {exc}", file=sys.stderr)
+        return 2
+
+    root = Path(args.dir or args.name).resolve()
+    if root.exists() and any(root.iterdir()):
+        print(f"cannot scaffold: {root} exists and is not empty", file=sys.stderr)
+        return 2
+    for rel, content in sorted(files.items()):
+        dest = root / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(content)
+    print(f"scaffolded MCP tool {args.name!r} in {root}")
+    print("next: cd", root.name, "&& uv sync && uv run pytest")
+    return 0
+
+
 def _plugin(args: "argparse.Namespace") -> int:
     """P9.8 `tamtree plugin test [path]` (§20.5): validate the manifest, then
     run the plugin's contract tests with the plugin dir on PYTHONPATH so the
@@ -1119,6 +1149,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     diff.add_argument("--dir", default="tamtree-workspace", help="source directory")
 
+    new = subparsers.add_parser("new", help="scaffold a project (DP-A, §18.2)")
+    new_sub = new.add_subparsers(dest="new_command", required=True)
+    new_tool = new_sub.add_parser("tool", help="scaffold a custom-tool project")
+    new_tool.add_argument("name", help="project/distribution name, e.g. 'orders-mcp'")
+    new_tool.add_argument(
+        "--mcp", action="store_true", help="render an MCP-server project (the Cloud tool path)"
+    )
+    new_tool.add_argument("--dir", default=None, help="target directory (default: ./<name>)")
+
     plugin = subparsers.add_parser("plugin", help="plugin authoring tools (P9.8, §20.5)")
     plugin_sub = plugin.add_subparsers(dest="plugin_command", required=True)
     plugin_test = plugin_sub.add_parser(
@@ -1152,6 +1191,8 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command in ("login", "pull", "push", "diff"):
         args.sync_command = args.command
         return _sync(args)
+    elif args.command == "new":
+        return _new(args)
     elif args.command == "plugin":
         return _plugin(args)
     return 0

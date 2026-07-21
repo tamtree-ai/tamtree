@@ -22,9 +22,7 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.execute(
-        "ALTER TABLE flows ADD COLUMN managed_by text NULL CHECK (managed_by IN ('code'))"
-    )
+    op.execute("ALTER TABLE flows ADD COLUMN managed_by text NULL CHECK (managed_by IN ('code'))")
     op.execute("GRANT UPDATE (managed_by) ON flows TO tamtree_app")
 
 

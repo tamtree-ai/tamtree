@@ -7,7 +7,8 @@ defaults, so a manifest authored against an earlier schema still validates.
 import warnings
 
 import pytest
-from tamtree_sdk import ManifestWarning, TemplateManifest
+from pydantic import ValidationError
+from tamtree_sdk import ManifestWarning, TemplateManifest, TemplateRequires
 
 
 def _manifest(**meta: object) -> TemplateManifest:
@@ -50,3 +51,66 @@ def test_spdx_expression_does_not_warn() -> None:
         warnings.simplefilter("error", ManifestWarning)
         manifest = _manifest(license="MIT")
     assert manifest.metadata.license == "MIT"
+
+
+# -- A2: `requires` v2 external dependency slots --------------------------------
+
+# The worked YAML block from gap-analysis §DP-D.
+WORKED_REQUIRES = {
+    "credentials": [{"type": "slack_api", "slot": "notifications"}],
+    "models": [
+        {"capability": "chat+tools", "slot": "primary"},
+        {"capability": "embeddings", "slot": "embedder"},
+    ],
+    "plugins": [{"name": "tamtree-nodes-jira", "contracts": {"sdk": "^1.0"}}],
+    "mcp": [
+        {
+            "slot": "crm",
+            "description": "CRM lookup/update",
+            "tools": ["lookup_customer", "update_ticket"],
+        }
+    ],
+    "knowledge": [
+        {
+            "slot": "product-docs",
+            "description": "Product documentation KB",
+            "embedder": "embedder",
+        }
+    ],
+}
+
+
+def test_worked_requires_block_parses_and_round_trips() -> None:
+    requires = TemplateRequires.model_validate(WORKED_REQUIRES)
+    assert requires.mcp[0].slot == "crm"
+    assert requires.mcp[0].tools == ["lookup_customer", "update_ticket"]
+    assert requires.knowledge[0].slot == "product-docs"
+    assert requires.knowledge[0].embedder == "embedder"
+    # re-serializes identically (round-trip identity)
+    assert requires.model_dump(exclude_defaults=True) == WORKED_REQUIRES
+
+
+def test_requires_without_v2_families_still_valid() -> None:
+    """Append-only: a pre-v2 requires (no mcp/knowledge) validates unchanged."""
+    requires = TemplateRequires.model_validate(
+        {"models": [{"capability": "chat", "slot": "primary"}]}
+    )
+    assert requires.mcp == []
+    assert requires.knowledge == []
+
+
+def test_duplicate_slot_across_families_rejected() -> None:
+    with pytest.raises(ValidationError, match="unique across all requirement families"):
+        TemplateRequires.model_validate(
+            {
+                "credentials": [{"type": "slack_api", "slot": "shared"}],
+                "mcp": [{"slot": "shared"}],
+            }
+        )
+
+
+def test_knowledge_embedder_must_reference_a_model_slot() -> None:
+    with pytest.raises(ValidationError, match="not a declared model slot"):
+        TemplateRequires.model_validate(
+            {"knowledge": [{"slot": "docs", "embedder": "missing"}]}
+        )

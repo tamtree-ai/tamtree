@@ -87,6 +87,33 @@ class ToolRequirement(BaseModel):
     description: str = ""
 
 
+class McpSlot(BaseModel):
+    """An external MCP server the importer binds at install (`requires` v2, DP-D).
+
+    The package declares the dependency and the tools it expects; the importer
+    binds a registered MCP server (verified reachable and exposing the listed
+    tools). Resources reference the server only by `slot` — never an endpoint."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    slot: str  # package-unique slot name referenced from tools / node params
+    description: str = ""
+    tools: list[str] = Field(default_factory=list)  # verified present at bind time
+
+
+class KnowledgeSlot(BaseModel):
+    """An external RAG dependency the importer binds at install (`requires` v2, DP-D).
+
+    Binds to an existing KB or a config-only empty one — data never ships in a
+    package (§17.9). Resources reference the KB only by `slot`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    slot: str  # package-unique slot name referenced from agents / node params
+    description: str = ""
+    embedder: str | None = None  # references a declared model slot, if set
+
+
 class TemplateRequires(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -94,6 +121,36 @@ class TemplateRequires(BaseModel):
     models: list[ModelSlot] = Field(default_factory=list)
     plugins: list[PluginRequirement] = Field(default_factory=list)
     tools: list[ToolRequirement] = Field(default_factory=list)
+    mcp: list[McpSlot] = Field(default_factory=list)  # NEW (§17.9 v2)
+    knowledge: list[KnowledgeSlot] = Field(default_factory=list)  # NEW (§17.9 v2)
+
+    @model_validator(mode="after")
+    def _validate_slots(self) -> "TemplateRequires":
+        # Slot names are unique across every slot-bearing family, so a resource's
+        # `slot: X` reference resolves to exactly one requirement.
+        seen: dict[str, str] = {}
+        for family, items in (
+            ("credentials", self.credentials),
+            ("models", self.models),
+            ("mcp", self.mcp),
+            ("knowledge", self.knowledge),
+        ):
+            for item in items:
+                if item.slot in seen:
+                    raise ValueError(
+                        f"slot {item.slot!r} is declared in both {seen[item.slot]!r} and "
+                        f"{family!r} — slot names must be unique across all requirement families"
+                    )
+                seen[item.slot] = family
+        # A knowledge slot's embedder must reference a declared model slot.
+        model_slots = {slot.slot for slot in self.models}
+        for kb in self.knowledge:
+            if kb.embedder is not None and kb.embedder not in model_slots:
+                raise ValueError(
+                    f"knowledge slot {kb.slot!r} names embedder {kb.embedder!r}, which is not "
+                    "a declared model slot — add it under requires.models"
+                )
+        return self
 
 
 class TemplateMeta(BaseModel):

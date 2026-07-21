@@ -43,6 +43,7 @@ from tamtree_server.template_io import (
     check_plugin_requirements,
     export_flow_package,
     install_template_package,
+    lint_external_slot_refs,
     package_to_zip,
     parse_package_zip,
     scan_package_for_secrets,
@@ -238,6 +239,7 @@ async def export_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Respons
 def _inspect_response(package: TemplatePackage, deps: V1Deps) -> InspectResponse:
     check_plugin_requirements(package, deps.registry)
     scan_package_for_secrets(package)
+    lint_external_slot_refs(package)
 
     # §17.9 security pass: anything executing author-supplied code gets
     # flagged for explicit review — detected by a manifest param of type

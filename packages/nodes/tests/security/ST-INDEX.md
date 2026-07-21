@@ -22,17 +22,17 @@ Rules (DoD-6):
 | ST-2 | Worker filesystem is unreachable from user code | `test_sandbox_security.py` | T2.1 |
 | ST-3 | Credential material cannot be resolved into Input Data | `packages/server/tests/test_code_run.py` | T1.4 |
 | ST-4 | Fork bomb, alloc bomb, and giant output all die within limits | `test_sandbox_security.py` | T2.1 |
-| ST-5 | Hash mismatch and sdist-only packages refuse to install | *(phase 3)* | — |
+| ST-5 | Hash mismatch and sdist-only packages refuse to install | `packages/server/tests/test_code_package_security.py` | T4.4 |
 | ST-6 | A package opening a socket at import is denied at run time | `../test_code_packages.py` | T3.2 |
 | ST-7 | Generated code hits the same walls as hand-written code | `packages/server/tests/test_studio_codegen.py` | T4.1 |
 | ST-8 | Log lines with ANSI and markup render inert | `test_sandbox_security.py` + `packages/server/tests/test_code_run.py` | T1.3 |
-| ST-9 | RLS matrix + cross-tenant leakage on package sets | *(phase 3)* | — |
-| ST-10 | A tampered package-cache entry is rebuilt, not reused | *(phase 3)* | — |
+| ST-9 | RLS matrix + cross-tenant leakage on package sets | `packages/server/tests/test_code_package_rls.py` | T4.4 |
+| ST-10 | A tampered package-cache entry is rebuilt, not reused | `packages/server/tests/test_code_package_security.py` | T4.4 |
 | ST-11 | Hosted profile refuses to execute; self-host unaffected | `test_sandbox_security.py` | T2.3 |
 | ST-12 | Hosted profile makes the Run Code endpoint refuse | `packages/server/tests/test_studio_code.py` | T1.4 |
 | ST-13 | `bind`/`listen` denied at every level, including `full` | `test_sandbox_security.py` | T2.4 |
 | ST-14 | A host off the allowlist is denied at `network: allowlist` | `test_sandbox_security.py` | T2.4 |
 
-Phase 3 and 4 rows are listed deliberately: the meta-test knows they are not due
-yet (`PENDING_STS` in `test_st_traceability.py`), and removing them from that set
-is part of landing the phase.
+Every ST-1…ST-14 now has a live test; `PENDING_STS` in `test_st_traceability.py`
+is empty. It is kept (not deleted) so a future phase can stage a new control the
+same way — declare the row, add it to `PENDING_STS`, land the test, remove it.

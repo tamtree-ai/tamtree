@@ -73,8 +73,17 @@ class PgCodePackageStore:
 
         lock = self._locks.setdefault(key, asyncio.Lock())
         async with lock:
-            if not (target / ".complete").exists():
-                await self._build(language, resolved, target)
+            # The `.complete` sentinel is the integrity gate (ST-10 / TI-3). It
+            # records the closure key it was built for; an entry is trusted only
+            # when the sentinel is present *and* records exactly this key. A
+            # missing sentinel (a killed or partial build) or one recording a
+            # different key (a poisoned or swapped directory) forces a rebuild
+            # rather than serving whatever is on disk. Byte-level tampering under
+            # a valid sentinel is out of scope for the shared cache — only our
+            # installer writes it, from hash-verified artifacts (MC-5), and the
+            # SEC-D3 pod runtime mounts it read-only to keep it that way.
+            if not _sentinel_ok(target, key):
+                await self._build(language, resolved, target, key)
 
         if language == "python":
             site = _site_packages(target)
@@ -121,7 +130,9 @@ class PgCodePackageStore:
 
     # --- building ----------------------------------------------------------
 
-    async def _build(self, language: str, resolved: list[dict[str, Any]], target: Path) -> None:
+    async def _build(
+        self, language: str, resolved: list[dict[str, Any]], target: Path, key: str
+    ) -> None:
         # Build into a scratch directory and move it into place, so a killed or
         # failed install can never leave a half-populated cache entry that the
         # next run mistakes for complete.
@@ -134,7 +145,9 @@ class PgCodePackageStore:
             else:
                 await self._install_npm(resolved, staging)
             _check_size(staging)
-            (staging / ".complete").write_text("")
+            # The sentinel records the closure key, written last (ST-10): the
+            # entry is trusted on reuse only if this file exists and matches.
+            (staging / ".complete").write_text(key)
             shutil.rmtree(target, ignore_errors=True)
             staging.replace(target)
         except PackageUnavailable:
@@ -225,6 +238,16 @@ def _check_size(staging: Path) -> None:
         raise PackageUnavailable(
             f"this step's packages come to more than {_SET_MAX_MB} MB — use fewer or smaller ones"
         )
+
+
+def _sentinel_ok(target: Path, key: str) -> bool:
+    """True only if `target` holds a completion sentinel recording exactly this
+    closure key (ST-10). Missing, unreadable, or mismatched all read as "not a
+    trustworthy entry" and force a rebuild — never an exception."""
+    try:
+        return (target / ".complete").read_text().strip() == key
+    except OSError:
+        return False
 
 
 def _cache_key(resolved: list[dict[str, Any]]) -> str:

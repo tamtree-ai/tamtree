@@ -22,9 +22,10 @@ pytestmark = pytest.mark.code_security
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _INDEX = Path(__file__).parent / "ST-INDEX.md"
 
-#: Controls whose phase hasn't been built yet. Emptying this set is part of
-#: landing phases 3 and 4 — a pending ST must never be simply deleted.
-PENDING_STS = {"ST-5", "ST-9", "ST-10"}
+#: Controls whose phase hasn't been built yet. Now empty: every ST-1…ST-14 has a
+#: live test. Keep it here (not deleted) so a future phase can stage a new
+#: control the same way — a pending ST must never be simply dropped.
+PENDING_STS: set[str] = set()
 
 _ROW = re.compile(r"^\|\s*(ST-\d+)\s*\|", re.MULTILINE)
 _TEST_NAME = re.compile(r"^\s*(?:async\s+)?def\s+(test_st_(\d+)\w*)", re.MULTILINE)

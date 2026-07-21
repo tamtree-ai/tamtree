@@ -197,6 +197,25 @@ describe('isEditableTarget (undo/redo key scoping)', () => {
     expect(isEditableTarget(pane)).toBe(false);
     expect(isEditableTarget(null)).toBe(false);
   });
+
+  /* A checkbox holds no text, so it has no undo stack of its own to protect.
+     Claiming it made ⌘Z a no-op immediately after a member tools/skills toggle —
+     precisely when the user wants it (CW-MC 1.3, caught in a real browser). */
+  it('does not claim inputs that hold no text', () => {
+    for (const type of ['checkbox', 'radio', 'button', 'range', 'file']) {
+      const input = document.createElement('input');
+      input.type = type;
+      expect(isEditableTarget(input), `input[type=${type}]`).toBe(false);
+    }
+  });
+
+  it('still claims text-bearing inputs', () => {
+    for (const type of ['text', 'search', 'email', 'password', 'number', 'url']) {
+      const input = document.createElement('input');
+      input.type = type;
+      expect(isEditableTarget(input), `input[type=${type}]`).toBe(true);
+    }
+  });
 });
 
 const TRIGGER_MANIFEST: NodeManifest = {

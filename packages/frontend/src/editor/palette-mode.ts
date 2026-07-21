@@ -6,11 +6,20 @@
  * - **pipeline** reproduces today's category grouping exactly (IC3 — pinned
  *   against `groupByCategory` in the test), so the pipeline editor is
  *   behaviourally identical.
- * - **crew** mirrors the demo's "Build your crew": a single lead Agent, links
- *   that attach capabilities on that agent (into its detail page), and — behind
- *   a flag until 2.2 wires the canvas — members. No trigger/action manifests in
- *   crew mode, so the palette can no longer offer a dead node (the 1.2
- *   validation is the backstop).
+ * - **crew** offers exactly the two things that create canvas objects: the
+ *   single lead Agent, and members. No trigger/action manifests in crew mode, so
+ *   the palette can no longer offer a dead node (the 1.2 validation is the
+ *   backstop).
+ *
+ * It also held an "Attach to the lead" section of seven links into the agent's
+ * detail page, retired in Task 3.2b. Recorded so nobody rebuilds it: the cards
+ * were styled as draggable palette nodes but were hyperlinks that navigated off
+ * the workflow; the label promised an attach action that never happened; it
+ * duplicated the read-through strip with strictly less information; and its
+ * seven disabled-until-lead cards pushed Members — the defining crew feature —
+ * below the fold while palette search matched config links instead of nodes.
+ * Capability configuration is owned by the read-through strip plus the in-canvas
+ * config drawer (lead) and the inspector pickers (members).
  */
 
 import { CREW_LEAD_TYPES } from './flow-lint';
@@ -58,18 +67,6 @@ export interface PaletteNodeItem {
   disabledReason?: string;
 }
 
-/** A crew "attach" item — a link into the lead agent's detail page, not a node
- *  you drag. `href` is null while there is no agent to attach to. */
-export interface PaletteLinkItem {
-  itemKind: 'link';
-  key: string;
-  label: string;
-  glyph: string;
-  href: string | null;
-  disabled: boolean;
-  disabledReason?: string;
-}
-
 /** A crew action item — clicking it runs a canvas action (e.g. "Add member"
  *  appends a member to the lead), rather than dropping a node or navigating. */
 export interface PaletteActionItem {
@@ -82,7 +79,7 @@ export interface PaletteActionItem {
   disabledReason?: string;
 }
 
-export type PaletteItem = PaletteNodeItem | PaletteLinkItem | PaletteActionItem;
+export type PaletteItem = PaletteNodeItem | PaletteActionItem;
 
 export interface PaletteSection {
   key: string;
@@ -96,33 +93,7 @@ export const PALETTE_HEADER: Record<FlowDefinition['flow_type'], string> = {
   crew: 'Build your crew',
 };
 
-/** Anchor ids the crew "attach" links target on `AgentDetailPage` — one source
- *  of truth shared with that page so a link can never point at a missing
- *  section. */
-export const AGENT_SECTION_ANCHORS = {
-  model: 'agent-model',
-  tools: 'agent-tools',
-  skills: 'agent-skills',
-  knowledge: 'agent-knowledge',
-  persona: 'agent-persona',
-  memory: 'agent-memory',
-  guardrails: 'agent-guardrails',
-} as const;
-
-type AttachKey = keyof typeof AGENT_SECTION_ANCHORS;
-
-const ATTACH_ITEMS: readonly { key: AttachKey; label: string; glyph: string }[] = [
-  { key: 'model', label: 'Model', glyph: '⚙️' },
-  { key: 'tools', label: 'Tools', glyph: '🔧' },
-  { key: 'skills', label: 'Skills', glyph: '📎' },
-  { key: 'knowledge', label: 'Knowledge', glyph: '📚' },
-  { key: 'persona', label: 'Persona', glyph: '🎭' },
-  { key: 'memory', label: 'Memory', glyph: '🧠' },
-  { key: 'guardrails', label: 'Guardrails', glyph: '🛡️' },
-];
-
 const CREW_ALREADY_HAS_LEAD = 'this crew already has a lead';
-const CREW_PICK_AGENT_FIRST = 'pick an agent first';
 const CREW_ADD_LEAD_FIRST = 'add the lead agent first';
 
 /** The lead Agent node of a crew definition (the first node whose type is a
@@ -132,16 +103,6 @@ export function crewLeadNode(
   leadTypes: ReadonlySet<string> = CREW_LEAD_TYPES,
 ): NodeInstance | null {
   return definition.nodes.find((node) => leadTypes.has(node.type)) ?? null;
-}
-
-/** The agent id the lead references (`agent_id` param), or null when unset. */
-export function crewLeadAgentId(
-  definition: FlowDefinition,
-  leadTypes: ReadonlySet<string> = CREW_LEAD_TYPES,
-): string | null {
-  const lead = crewLeadNode(definition, leadTypes);
-  const id = lead?.params['agent_id'];
-  return typeof id === 'string' && id.trim() ? id : null;
 }
 
 function pipelineSections(
@@ -184,24 +145,6 @@ function crewSections(
     });
   }
 
-  // Attach to the lead — links into the referenced agent's detail page. Not
-  // draggable nodes: the lead's capabilities live on the agent, not the canvas.
-  const agentId = crewLeadAgentId(definition, leadTypes);
-  const attach = ATTACH_ITEMS.filter(
-    (item) => !query.trim() || item.label.toLowerCase().includes(query.trim().toLowerCase()),
-  ).map<PaletteLinkItem>((item) => ({
-    itemKind: 'link',
-    key: item.key,
-    label: item.label,
-    glyph: item.glyph,
-    href: agentId ? `/agents/${agentId}#${AGENT_SECTION_ANCHORS[item.key]}` : null,
-    disabled: agentId === null,
-    ...(agentId === null ? { disabledReason: CREW_PICK_AGENT_FIRST } : {}),
-  }));
-  if (attach.length > 0) {
-    sections.push({ key: 'attach', title: 'Attach to the lead', items: attach });
-  }
-
   // Members — the defining feature of a crew (Task 2.2). "Add member" appends a
   // blank member to the lead's `params.members`; disabled until a lead exists.
   const hasLead = crewLeadNode(definition, leadTypes) !== null;
@@ -229,7 +172,7 @@ function crewSections(
 
 /**
  * The palette sections for a flow, keyed on its type. `query` filters items the
- * same way the pipeline search always has; crew "attach" links filter by label.
+ * same way the pipeline search always has.
  */
 export function paletteEntries(
   flowType: FlowDefinition['flow_type'],

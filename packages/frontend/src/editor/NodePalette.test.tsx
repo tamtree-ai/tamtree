@@ -148,7 +148,7 @@ function crewDef(nodes: NodeInstance[] = []): FlowDefinition {
 }
 
 describe('NodePalette — crew mode', () => {
-  it('shows the "Build your crew" header, the lead, and disabled attach links', () => {
+  it('shows the "Build your crew" header and the lead', () => {
     render(
       <MemoryRouter>
         <NodePalette
@@ -162,14 +162,11 @@ describe('NodePalette — crew mode', () => {
     expect(screen.getByText('Build your crew')).toBeInTheDocument();
     expect(screen.getByText('Lead agent')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Agent' })).toBeEnabled();
-    // no agent picked yet: attach links are disabled (not real links)
-    expect(screen.queryByRole('link', { name: /Tools/ })).not.toBeInTheDocument();
-    expect(screen.getByText('Tools')).toBeInTheDocument();
     // no pipeline steps leak into crew mode
     expect(screen.queryByRole('button', { name: 'HTTP Request' })).not.toBeInTheDocument();
   });
 
-  it('links attach items to the agent once one is referenced', () => {
+  it('offers no link out of the workflow, with or without an agent (Task 3.2b)', () => {
     render(
       <MemoryRouter>
         <NodePalette
@@ -180,9 +177,11 @@ describe('NodePalette — crew mode', () => {
         />
       </MemoryRouter>,
     );
-    // lead is taken → disabled; attach links become real links
+    // The lead is taken, so it's disabled — and the seven "Attach to the lead"
+    // cards that used to navigate to /agents/ag-1 are gone. Capabilities are
+    // configured on the canvas now (read-through tiles → config drawer).
     expect(screen.getByRole('button', { name: 'Agent' })).toBeDisabled();
-    const tools = screen.getByRole('link', { name: /Tools/ });
-    expect(tools).toHaveAttribute('href', '/agents/ag-1#agent-tools');
+    expect(screen.queryByText('Attach to the lead')).not.toBeInTheDocument();
+    expect(screen.queryAllByRole('link')).toHaveLength(0);
   });
 });

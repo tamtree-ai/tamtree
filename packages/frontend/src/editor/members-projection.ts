@@ -24,6 +24,7 @@
  * leak into the runtime `MemberConfig`, so it is forbidden — see 02-phase2 §4).
  */
 
+import { memberSkillCount, memberToolCount } from './member-capabilities';
 import type { NodeInstance } from './types';
 
 /** A single crew member, treated as OPAQUE: this module only reads a few known
@@ -113,8 +114,11 @@ function asString(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
-function countOf(value: unknown): number {
-  return Array.isArray(value) ? value.length : 0;
+/** A non-object member (the law is total over malformed JSON) has no
+ *  capabilities to count; anything else defers to the shared derivation, which
+ *  mirrors the runtime's `tool_ids`-wins precedence. */
+function asRecord(member: MemberRecord): MemberRecord {
+  return member !== null && typeof member === 'object' ? member : {};
 }
 
 /**
@@ -136,8 +140,8 @@ export function projectMembers(agentNode: NodeInstance): MembersProjection {
     },
     name: asString(member?.name),
     description: asString(member?.description),
-    toolCount: countOf(member?.tools),
-    skillCount: countOf(member?.skills),
+    toolCount: memberToolCount(asRecord(member)),
+    skillCount: memberSkillCount(asRecord(member)),
     member,
   }));
   const delegateEdges: SyntheticDelegateEdge[] = memberNodes.map((node) => ({
@@ -210,11 +214,26 @@ export function applyMemberEdit(
   return withMembers(agentNode, next);
 }
 
-/** Append a blank member with the given name. The other members keep their
- *  references. A blank member carries only the keys the inspector edits; the
- *  harness fills every other `MemberConfig` field from its defaults. */
+/**
+ * Append a blank member with the given name. The other members keep their
+ * references. The harness fills every other `MemberConfig` field from its
+ * defaults.
+ *
+ * ⚠️ A new member carries ONLY the fields that are its own and are never
+ * inherited — `name` and `description` (the lead addresses members by member
+ * name). It must NOT seed `instructions`, even blank. `_resolve_member_agents`
+ * decides inheritance on *key presence* (`model_fields_set`), so a seeded
+ * `instructions: ''` reads as "the author deliberately blanked this" and
+ * silently suppresses the referenced agent's instructions — while model,
+ * persona, skills, tools and policies all inherit. Picking "Based on: Billing
+ * Specialist" would give you a member with everything of that agent except the
+ * one thing it mostly IS. Confirmed against the runtime before the fix;
+ * `test_ui_shaped_member_inherits_the_agents_instructions` guards it there,
+ * and clearing the textarea by hand still writes the key, so a *deliberate*
+ * blank keeps working exactly as designed.
+ */
 export function addMember(agentNode: NodeInstance, name: string): NodeInstance {
-  const blank: MemberRecord = { name, description: '', instructions: '' };
+  const blank: MemberRecord = { name, description: '' };
   return withMembers(agentNode, [...readMembers(agentNode), blank]);
 }
 

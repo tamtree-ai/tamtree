@@ -154,7 +154,9 @@ class AgentNode:
                 "description": (
                     "Named crew members; each becomes a delegate subagent that can carry its"
                     " own tools and skills (a side-effecting member tool parks on approval on"
-                    " an untrusted channel, like the lead's)."
+                    " an untrusted channel, like the lead's). Pick a member's tools in the"
+                    " panel — they are stored as ids and read from the tool catalog on every"
+                    " run, so a tool that later starts needing approval gets it here too."
                 ),
             },
             {

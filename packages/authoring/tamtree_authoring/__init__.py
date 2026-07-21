@@ -21,17 +21,21 @@ from tamtree_authoring.builders import (
     node,
 )
 from tamtree_authoring.compiler import compile_flow, to_flow_resource, to_yaml
+from tamtree_authoring.nodes import NodeFactory, NodeNamespace, nodes
 
 __all__ = [
     "Agent",
     "AuthoringError",
     "Crew",
+    "NodeFactory",
+    "NodeNamespace",
     "NodeRef",
     "NodeSpec",
     "Pipeline",
     "PortRef",
     "compile_flow",
     "node",
+    "nodes",
     "to_flow_resource",
     "to_yaml",
 ]

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import yaml
 from tamtree_engine.graph import compute_execution_order, validate_flow
@@ -123,19 +123,32 @@ def _edges(builder: _FlowBuilder) -> list[_Edge]:
 
 
 def to_flow_resource(
-    definition: FlowDefinition, *, name: str, display_name: str | None = None
+    definition: FlowDefinition,
+    *,
+    name: str,
+    display_name: str | None = None,
+    managed_by: Literal["code"] | None = None,
 ) -> ResourceEnvelope:
     """Wrap a compiled definition in the §17.10 `kind: Flow` resource envelope —
-    the same shape Git sync and template packages serialize."""
+    the same shape Git sync and template packages serialize. `managed_by="code"`
+    stamps the flow's provenance (B4) so the studio guards hand-edits."""
     return ResourceEnvelope(
         kind="Flow",
-        metadata=ResourceMeta(name=name, display_name=display_name),
+        metadata=ResourceMeta(name=name, display_name=display_name, managed_by=managed_by),
         spec=definition.model_dump(),
     )
 
 
-def to_yaml(definition: FlowDefinition, *, name: str, display_name: str | None = None) -> str:
+def to_yaml(
+    definition: FlowDefinition,
+    *,
+    name: str,
+    display_name: str | None = None,
+    managed_by: Literal["code"] | None = None,
+) -> str:
     """Canonical YAML for a compiled flow — byte-identical to the editor/Git-sync
     serialization of the same resource (`safe_dump`, field order preserved)."""
-    resource = to_flow_resource(definition, name=name, display_name=display_name)
+    resource = to_flow_resource(
+        definition, name=name, display_name=display_name, managed_by=managed_by
+    )
     return yaml.safe_dump(resource.model_dump(by_alias=True, exclude_none=True), sort_keys=False)

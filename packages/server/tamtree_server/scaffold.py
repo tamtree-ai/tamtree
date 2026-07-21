@@ -80,8 +80,8 @@ def render_python_crew_scaffold(name: str) -> dict[str, str]:
     compiled YAML through the normal draft→gate→publish path.
 
     If you change the schema the compiler emits, regenerate the `_DIST_FLOW`
-    constant below from `to_yaml(Crew(...).agent("assistant", name="assistant"))`
-    — the round-trip test in the server suite guards this.
+    constant below from `to_yaml(Crew(...).agent("assistant", name="assistant"),
+    managed_by="code")` — the round-trip test in the server suite guards this.
     """
     _validate_name(name)
     pkg = slug_to_package(name)
@@ -351,6 +351,7 @@ apiVersion: tamtree.dev/v1
 kind: Flow
 metadata:
   name: __NAME__
+  managed_by: code
 spec:
   api_version: tamtree.dev/v1
   flow_type: crew

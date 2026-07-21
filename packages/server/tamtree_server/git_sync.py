@@ -236,7 +236,9 @@ async def export_workspace(conn: AsyncConnection, registry: PluginRegistry) -> W
     from tamtree_server.agents_api import _SELECT as _AGENT_SELECT
 
     agent_rows = await _all(f"{_AGENT_SELECT} ORDER BY a.name")
-    flow_rows = await _all("SELECT id, name, draft_definition FROM flows ORDER BY name")
+    flow_rows = await _all(
+        "SELECT id, name, draft_definition, managed_by FROM flows ORDER BY name"
+    )
 
     persona_name = {str(r.id): r.name for r in persona_rows}
     policy_name = {str(r.id): r.name for r in policy_rows}
@@ -248,10 +250,21 @@ async def export_workspace(conn: AsyncConnection, registry: PluginRegistry) -> W
     flow_name = {str(r.id): r.name for r in flow_rows}
     agent_name = {str(r.id): r.name for r in agent_rows}
 
-    def _add(kind: str, name: str, display: str, spec: dict[str, Any]) -> None:
+    def _add(
+        kind: str,
+        name: str,
+        display: str,
+        spec: dict[str, Any],
+        *,
+        managed_by: str | None = None,
+    ) -> None:
         envelope = ResourceEnvelope(
             kind=kind,  # type: ignore[arg-type]
-            metadata=ResourceMeta(name=name, display_name=display if display != name else None),
+            metadata=ResourceMeta(
+                name=name,
+                display_name=display if display != name else None,
+                managed_by=managed_by,  # type: ignore[arg-type]
+            ),
             spec=spec,
         )
         snapshot[f"{_KIND_DIRS[kind]}/{name}.yaml"] = _resource_yaml(envelope).encode("utf-8")
@@ -336,7 +349,7 @@ async def export_workspace(conn: AsyncConnection, registry: PluginRegistry) -> W
                 params["flow_id"] = flow_name.get(str(params["flow_id"]), params["flow_id"])
             for cred_type, cred_id in list(node.get("credentials", {}).items()):
                 node["credentials"][cred_type] = credential_name.get(str(cred_id), str(cred_id))
-        _add("Flow", flow.name, flow.name, data)
+        _add("Flow", flow.name, flow.name, data, managed_by=flow.managed_by)
 
     scan_snapshot_for_secrets(snapshot)  # export refuses secret material
     return snapshot
@@ -909,18 +922,25 @@ async def _upsert_flow(
     await _check_skill_attachments(conn, rewritten, registry)
     flow_type, task_queue = _flow_routing(rewritten)
 
+    # Provenance travels with the artifact (B4): a push from a code project stamps
+    # `managed_by: code` so the studio guards hand-edits. A push always reasserts it
+    # (repo is the source of truth), including clearing it back to studio-managed.
+    managed_by = flow.metadata.managed_by
+
     existing = flow_ids.get(name)
     if existing is not None:
         await conn.execute(
             text(
                 "UPDATE flows SET draft_definition = CAST(:definition AS jsonb),"
-                " flow_type = :flow_type, task_queue = :task_queue WHERE id = :id"
+                " flow_type = :flow_type, task_queue = :task_queue,"
+                " managed_by = :managed_by WHERE id = :id"
             ),
             {
                 "id": existing,
                 "definition": json.dumps(rewritten.model_dump()),
                 "flow_type": flow_type,
                 "task_queue": task_queue,
+                "managed_by": managed_by,
             },
         )
         report.updated_("Flow", name)
@@ -929,8 +949,8 @@ async def _upsert_flow(
         await conn.execute(
             text(
                 "INSERT INTO flows (id, workspace_id, name, flow_type, task_queue,"
-                " draft_definition) VALUES (:id, :ws, :name, :flow_type, :task_queue,"
-                " CAST(:definition AS jsonb))"
+                " draft_definition, managed_by) VALUES (:id, :ws, :name, :flow_type,"
+                " :task_queue, CAST(:definition AS jsonb), :managed_by)"
             ),
             {
                 "id": flow_id,
@@ -939,6 +959,7 @@ async def _upsert_flow(
                 "flow_type": flow_type,
                 "task_queue": task_queue,
                 "definition": json.dumps(rewritten.model_dump()),
+                "managed_by": managed_by,
             },
         )
         flow_ids[name] = flow_id

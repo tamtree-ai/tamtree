@@ -151,8 +151,13 @@ def compile_project(root: Path) -> dict[str, str]:
             seen.add(target.name)
             builder = _load_builder(target.entrypoint)
             definition = compile_flow(builder)
+            # Stamp provenance (B4): a code-project flow is code-managed, so the
+            # studio guards hand-edits and a push records the repo as its source.
             outputs[f"{_FLOWS_DIR}/{target.name}.yaml"] = to_yaml(
-                definition, name=target.name, display_name=target.display_name
+                definition,
+                name=target.name,
+                display_name=target.display_name,
+                managed_by="code",
             )
     return outputs
 

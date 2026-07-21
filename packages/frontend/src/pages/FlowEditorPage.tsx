@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 
 import { Button } from '../components/ui/button';
+import { Modal } from '../components/ui/modal';
 import { useToast } from '../components/ui/toast';
 import { FlowCanvas } from '../editor/FlowCanvas';
 import { FlowSettingsDialog } from '../editor/FlowSettingsDialog';
@@ -139,28 +140,46 @@ export function FlowEditorPage() {
     void queryClient.invalidateQueries({ queryKey: ['flows'] });
   }, [queryClient, id]);
 
+  // B4: saving a hand-edit to a code-managed flow needs an explicit override. The
+  // Save button routes through a confirm dialog; other deliberate persistence
+  // paths (publish/run/settings) pass the override directly, with the banner
+  // already visible.
+  const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
+  const isManagedByCode = flowQuery.data?.managed_by === 'code';
+
   const save = useMutation({
-    mutationFn: () => {
+    mutationFn: (override: boolean) => {
       const definition = draft.current ?? flowQuery.data?.definition ?? undefined;
-      return updateFlow(id, definition ? { definition } : {});
+      return updateFlow(id, definition ? { definition, override_managed: override } : {});
     },
     onSuccess: onFlowChanged,
   });
+
+  const onSave = useCallback(() => {
+    if (isManagedByCode) setConfirmSaveOpen(true);
+    else save.mutate(false);
+  }, [isManagedByCode, save]);
 
   const onSaveSettings = useCallback(
     (settings: FlowSettings) => {
       const base = draft.current ?? flowQuery.data?.definition;
       if (base) draft.current = { ...base, settings };
       setSettingsOpen(false);
-      save.mutate();
+      save.mutate(flowQuery.data?.managed_by === 'code');
     },
     [flowQuery.data, save],
   );
 
   const publish = useMutation({
     mutationFn: async () => {
-      // Publish what's on the canvas: persist the draft first (§WS1).
-      if (draft.current) await updateFlow(id, { definition: draft.current });
+      // Publish what's on the canvas: persist the draft first (§WS1). A deliberate
+      // publish of a code-managed flow overrides the guard (the banner is shown).
+      if (draft.current) {
+        await updateFlow(id, {
+          definition: draft.current,
+          override_managed: flowQuery.data?.managed_by === 'code',
+        });
+      }
       return publishFlow(id);
     },
     onSuccess: onFlowChanged,
@@ -173,8 +192,14 @@ export function FlowEditorPage() {
 
   const run = useMutation({
     mutationFn: async (startNodeId?: string) => {
-      // Test the draft as it stands: persist the canvas state first (§6.2).
-      if (draft.current) await updateFlow(id, { definition: draft.current });
+      // Test the draft as it stands: persist the canvas state first (§6.2). A
+      // test-run of a code-managed flow overrides the guard (the banner is shown).
+      if (draft.current) {
+        await updateFlow(id, {
+          definition: draft.current,
+          override_managed: flowQuery.data?.managed_by === 'code',
+        });
+      }
       return startTestRun(id, startNodeId);
     },
     onSuccess: (started) => {
@@ -361,7 +386,7 @@ export function FlowEditorPage() {
           onPublish={() => publish.mutate()}
           onToggleActive={(next) => toggleActive.mutate(next)}
         />
-        <Button variant="ghost" size="sm" onClick={() => save.mutate()} disabled={save.isPending}>
+        <Button variant="ghost" size="sm" onClick={onSave} disabled={save.isPending}>
           {save.isPending ? 'Saving…' : 'Save'}
         </Button>
         <Button
@@ -376,6 +401,19 @@ export function FlowEditorPage() {
           {affordance.label}
         </Button>
       </div>
+      {isManagedByCode && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 border-b border-hairline bg-warning-soft px-4 py-2 text-[12.5px] font-medium text-warning-ink"
+        >
+          <span aria-hidden>⚠</span>
+          <span>
+            This workflow is managed by code — the repository is its source of truth.
+            Edit it in code and run <code className="font-mono">tamtree push</code>. Saving here
+            overrides that, and the next push will overwrite your change.
+          </span>
+        </div>
+      )}
       <GateStatusBanner
         flowId={id}
         publishStatus={flow!.publish_status}
@@ -430,6 +468,29 @@ export function FlowEditorPage() {
           }}
         />
       )}
+      <Modal
+        isOpen={confirmSaveOpen}
+        onClose={() => setConfirmSaveOpen(false)}
+        title="Override code-managed workflow?"
+        description="This workflow is compiled from a code project — the repository is its source of truth. Saving your hand-edit here will be overwritten the next time someone runs tamtree push."
+        maxWidth={460}
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setConfirmSaveOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => {
+                setConfirmSaveOpen(false);
+                save.mutate(true);
+              }}
+            >
+              Override and save
+            </Button>
+          </>
+        }
+      />
     </div>
   );
 }

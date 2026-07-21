@@ -37,6 +37,11 @@ class ResourceMeta(BaseModel):
 
     name: str  # package-unique slug per kind; import rewrites refs by this name
     display_name: str | None = None
+    # Provenance (DP-B/B4): "code" marks a resource compiled from a code project —
+    # the repo is its source of truth (Terraform/IaC discipline). The studio warns
+    # and requires an explicit override before hand-edits; a push re-stamps it.
+    # Optional + append-only (§20.3): every pre-B4 resource parses unchanged.
+    managed_by: Literal["code"] | None = None
 
 
 class ResourceEnvelope(BaseModel):

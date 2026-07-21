@@ -111,10 +111,18 @@ class _WsTx:
         await self._ctx.__aexit__(*exc)
 
 
-def _env(kind: str, name: str, spec: dict[str, Any], display: str | None = None) -> bytes:
+def _env(
+    kind: str,
+    name: str,
+    spec: dict[str, Any],
+    display: str | None = None,
+    managed_by: str | None = None,
+) -> bytes:
     meta: dict[str, Any] = {"name": name}
     if display:
         meta["display_name"] = display
+    if managed_by:
+        meta["managed_by"] = managed_by
     return yaml.safe_dump(
         {"apiVersion": "tamtree.dev/v1", "kind": kind, "metadata": meta, "spec": spec},
         sort_keys=False,
@@ -237,6 +245,48 @@ async def test_reimport_updates_by_name_as_new_draft_version(
         versions = (await conn.execute(text("SELECT count(*) FROM agent_versions"))).scalar_one()
     assert agents == 1
     assert versions == 2  # the re-import added a new version
+
+
+async def test_managed_by_code_round_trips(
+    ws_app: FastAPI, app_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """DP-B/B4: a push (import) of a `managed_by: code` flow stamps the field on
+    the flow row, and a pull (export) re-emits it in valid §17.10 YAML. A push
+    that drops the field reasserts studio-managed (the repo is the source)."""
+    ws, _ = await _register(ws_app, admin_engine, "m")
+    flow_spec = yaml.safe_load(Path(_EXAMPLES / "filter-noop.flow.json").read_text())
+
+    async with _tx(app_engine, ws) as conn:
+        await import_workspace(
+            conn,
+            ws,
+            registry,
+            {"flows/coded.yaml": _env("Flow", "coded", flow_spec, managed_by="code")},
+        )
+        stored = (
+            await conn.execute(text("SELECT managed_by FROM flows WHERE name = 'coded'"))
+        ).scalar_one()
+    assert stored == "code"
+
+    # export re-emits the provenance in the envelope metadata
+    async with _tx(app_engine, ws) as conn:
+        export = await export_workspace(conn, registry)
+    meta = yaml.safe_load(export["flows/coded.yaml"])["metadata"]
+    assert meta["managed_by"] == "code"
+
+    # a subsequent push without the field clears it back to studio-managed
+    async with _tx(app_engine, ws) as conn:
+        await import_workspace(
+            conn, ws, registry, {"flows/coded.yaml": _env("Flow", "coded", flow_spec)}
+        )
+        stored = (
+            await conn.execute(text("SELECT managed_by FROM flows WHERE name = 'coded'"))
+        ).scalar_one()
+    assert stored is None
+    # …and the export no longer carries the key (exclude_none)
+    async with _tx(app_engine, ws) as conn:
+        export = await export_workspace(conn, registry)
+    assert "managed_by" not in yaml.safe_load(export["flows/coded.yaml"])["metadata"]
 
 
 async def test_import_rejects_secret_material(

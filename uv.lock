@@ -12,6 +12,7 @@ resolution-markers = [
 members = [
     "tamtree",
     "tamtree-ai",
+    "tamtree-authoring",
     "tamtree-engine",
     "tamtree-evals",
     "tamtree-guardrails",
@@ -3206,6 +3207,7 @@ version = "0.1.0.dev0"
 source = { virtual = "." }
 dependencies = [
     { name = "tamtree-ai" },
+    { name = "tamtree-authoring" },
     { name = "tamtree-engine" },
     { name = "tamtree-evals" },
     { name = "tamtree-guardrails" },
@@ -3235,6 +3237,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "tamtree-ai", editable = "packages/ai" },
+    { name = "tamtree-authoring", editable = "packages/authoring" },
     { name = "tamtree-engine", editable = "packages/engine" },
     { name = "tamtree-evals", editable = "packages/evals" },
     { name = "tamtree-guardrails", editable = "packages/guardrails" },
@@ -3291,6 +3294,21 @@ requires-dist = [
     { name = "mcp", specifier = ">=1.28.1" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.4" },
     { name = "tamtree-nodes", editable = "packages/nodes" },
+    { name = "tamtree-sdk", editable = "packages/sdk" },
+]
+
+[[package]]
+name = "tamtree-authoring"
+version = "0.1.0.dev0"
+source = { editable = "packages/authoring" }
+dependencies = [
+    { name = "tamtree-engine" },
+    { name = "tamtree-sdk" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "tamtree-engine", editable = "packages/engine" },
     { name = "tamtree-sdk", editable = "packages/sdk" },
 ]
 

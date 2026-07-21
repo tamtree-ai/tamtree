@@ -13,6 +13,7 @@ dependencies = [
     "tamtree-nodes",
     "tamtree-runner",
     "tamtree-plugin-sdk",
+    "tamtree-authoring",
 ]
 
 [tool.uv]
@@ -29,6 +30,7 @@ members = [
     "packages/nodes",
     "packages/runner",
     "packages/plugin-sdk",
+    "packages/authoring",
 ]
 
 [tool.uv.sources]
@@ -41,6 +43,7 @@ tamtree-evals = { workspace = true }
 tamtree-nodes = { workspace = true }
 tamtree-runner = { workspace = true }
 tamtree-plugin-sdk = { workspace = true }
+tamtree-authoring = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -80,6 +83,7 @@ mypy_path = [
     "packages/nodes",
     "packages/runner",
     "packages/plugin-sdk",
+    "packages/authoring",
 ]
 explicit_package_bases = true
 namespace_packages = true
@@ -168,7 +172,26 @@ forbidden_modules = [
     "tamtree_evals",
     "tamtree_nodes",
     "tamtree_runner",
+    "tamtree_authoring",
 ]
+
+[[tool.importlinter.contracts]]
+name = "Rule 6: authoring is developer-time only — no Tamtree service imports it (DP-B)"
+# Compile is local-only: the only thing that crosses the API is compiled §17.10
+# YAML, never authoring Python. The authoring SDK may reach up to sdk+engine, but
+# nothing in the runtime kernel or services may depend on it.
+type = "forbidden"
+source_modules = [
+    "tamtree_engine",
+    "tamtree_server",
+    "tamtree_ai",
+    "tamtree_guardrails",
+    "tamtree_evals",
+    "tamtree_nodes",
+    "tamtree_runner",
+    "tamtree_sdk",
+]
+forbidden_modules = ["tamtree_authoring"]
 
 [tool.pytest.ini_options]
 testpaths = ["packages"]

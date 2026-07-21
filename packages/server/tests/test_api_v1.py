@@ -147,6 +147,21 @@ async def test_flow_crud_roundtrip(api: httpx.AsyncClient) -> None:
     assert (await api.get(f"/v1/flows/{flow['id']}")).status_code == 404
 
 
+async def test_node_types_lists_registry_pins(api: httpx.AsyncClient) -> None:
+    """B5 target-pinned validation reads this to check compiled `type_version`
+    pins + `apiVersion` before a push: the target's node registry with the
+    manifest version each type is at, and the envelope grammar it speaks."""
+    response = await api.get("/v1/node-types")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["api_version"] == "tamtree.dev/v1"
+    by_type = {item["type"]: item["version"] for item in body["items"]}
+    # the nodes the fixture flow pins must be present with an int version >= 1
+    assert by_type["tamtree.manual_trigger"] >= 1
+    assert by_type["tamtree.set"] >= 1
+    assert all(isinstance(v, int) for v in by_type.values())
+
+
 async def test_invalid_definition_gets_error_envelope(api: httpx.AsyncClient) -> None:
     definition = {
         "flow_type": "pipeline",

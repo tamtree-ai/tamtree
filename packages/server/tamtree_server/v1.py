@@ -47,7 +47,7 @@ from tamtree_engine import (
     RunInput,
     validate_flow,
 )
-from tamtree_sdk import FlowDefinition, PluginRegistry
+from tamtree_sdk import RESOURCE_API_VERSION, FlowDefinition, PluginRegistry
 from tamtree_sdk.events import HumanMessageEvent
 from tamtree_sdk.hooks import WorkspaceContext
 from tamtree_sdk.ids import uuid7
@@ -281,6 +281,24 @@ class FlowPublishOut(BaseModel):
 class FlowPage(BaseModel):
     items: list[FlowOut]
     next_cursor: str | None
+
+
+class NodeTypeOut(BaseModel):
+    """One installed node type and the manifest `version` currently registered
+    on this instance — the pin target `tamtree validate --against` checks against."""
+
+    type: str
+    version: int
+
+
+class NodeTypesOut(BaseModel):
+    """This instance's node registry as a compile/validate target (DP-B/B5):
+    `api_version` is the resource envelope grammar it speaks, `items` the node
+    types with the manifest version each is at. A flow pinned above a listed
+    version (or naming a type not listed) will not run here."""
+
+    api_version: str
+    items: list[NodeTypeOut]
 
 
 class RunOut(BaseModel):
@@ -699,6 +717,26 @@ async def list_flows(
         items=[_flow_out(row) for row in rows],
         next_cursor=str(rows[-1].id) if len(rows) == limit else None,
     )
+
+
+@router.get("/node-types", dependencies=[scope("write:flows")])
+async def list_node_types(deps: DepsDep) -> NodeTypesOut:
+    """The target's node registry for target-pinned validation (DP-B/B5): every
+    registered node type and its current manifest `version`, minus any plugin
+    this workspace has disabled (a pin on a disabled node would fail at run, so
+    validate must see it as absent). `tamtree validate --against <url>` reads
+    this to check a compiled flow's `type_version` pins + `apiVersion` before a
+    push, without a studio round-trip."""
+    from tamtree_server.plugins_api import disabled_plugins
+
+    disabled = await disabled_plugins(deps, deps.workspace_id)
+    node_plugins = deps.registry.node_plugins()
+    items = [
+        NodeTypeOut(type=name, version=impl.manifest.version)
+        for name, impl in sorted(deps.registry.nodes().items())
+        if node_plugins.get(name) not in disabled
+    ]
+    return NodeTypesOut(api_version=RESOURCE_API_VERSION, items=items)
 
 
 @router.get("/flows/{flow_id}", dependencies=[scope("write:flows")])

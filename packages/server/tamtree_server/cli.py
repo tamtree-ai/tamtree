@@ -887,6 +887,123 @@ def _compile(args: "argparse.Namespace") -> int:
     return result.returncode
 
 
+def _collect_flow_files(root: "Path") -> list["Path"]:
+    """Resolve the validate target to the compiled flow YAML files to check:
+    a single file passes through; a code project validates its committed
+    `dist/flows/*.yaml`; a plain Git-sync tree validates `flows/*.yaml`."""
+    if root.is_file():
+        return [root]
+    for candidate in (root / "dist" / "flows", root / "flows"):
+        if candidate.is_dir():
+            return sorted(candidate.glob("*.yaml"))
+    return []
+
+
+def _resolve_target_key(base_url: str) -> str:
+    """The API key for `validate --against <url>` (B5 stub — C1 replaces this with
+    named contexts): `$TAMTREE_API_KEY`, else the `tamtree login` key stored for
+    exactly that URL. A key for a *different* instance is never reused silently."""
+    import json
+
+    env = os.environ.get("TAMTREE_API_KEY")
+    if env:
+        return env
+    config_path = _sync_config_path()
+    if config_path.exists():
+        config = json.loads(config_path.read_text())
+        if str(config.get("base_url", "")).rstrip("/") == base_url:
+            return str(config["api_key"])
+    raise SystemExit(
+        f"no API key for {base_url} — run `tamtree login {base_url}` first or set $TAMTREE_API_KEY"
+    )
+
+
+def _diagnose_flow(
+    name: str, doc: object, target_api_version: str, target_versions: dict[str, int]
+) -> list[str]:
+    """Per-flow validate diagnostics: the envelope's `apiVersion` must be one the
+    target speaks, and every node's `type` must exist on the target at a manifest
+    version >= its pin (manifests are append-only within a major, so a newer target
+    still runs an older pin — but never the reverse)."""
+    if not isinstance(doc, dict):
+        return [f"{name}: not a resource document (expected apiVersion/kind/metadata/spec)"]
+    issues: list[str] = []
+    api_version = doc.get("apiVersion")
+    if api_version != target_api_version:
+        issues.append(
+            f"{name}: apiVersion {api_version!r} — the target speaks {target_api_version!r}"
+        )
+    spec = doc.get("spec")
+    nodes = spec.get("nodes", []) if isinstance(spec, dict) else []
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        node_type = node.get("type")
+        node_id = node.get("id", "?")
+        pin = node.get("type_version", 1)
+        if node_type not in target_versions:
+            issues.append(
+                f"{name}: node {node_id!r} type {node_type!r} is not installed on the target"
+            )
+        elif target_versions[node_type] < pin:
+            issues.append(
+                f"{name}: node {node_id!r} ({node_type}) pinned at v{pin} "
+                f"but the target has only v{target_versions[node_type]}"
+            )
+    return issues
+
+
+def _validate(args: "argparse.Namespace") -> int:
+    """`tamtree validate --against <url>` (DP-B/B5): check a compiled flow's node
+    `type_version` pins and `apiVersion` against a target instance's registry
+    before a push, reporting per-node diagnostics. Reads only the static compiled
+    YAML — never the author's Python — so it needs no `tamtree_authoring` import."""
+    import sys
+
+    import httpx
+    import yaml
+
+    root = Path(args.path)
+    files = _collect_flow_files(root)
+    if not files:
+        raise SystemExit(f"nothing to validate at {root} — compile first with `tamtree compile`?")
+
+    base_url = args.against.rstrip("/")
+    headers = {"Authorization": f"Bearer {_resolve_target_key(base_url)}"}
+    try:
+        with httpx.Client(base_url=base_url, headers=headers, timeout=30.0) as client:
+            response = client.get("/v1/node-types")
+            response.raise_for_status()
+            catalog = response.json()
+    except httpx.HTTPStatusError as error:
+        return _report_http_error(error)
+    except httpx.HTTPError as error:
+        print(f"error: could not reach {base_url}: {error}", file=sys.stderr)
+        return 1
+
+    target_api_version = str(catalog["api_version"])
+    target_versions = {str(item["type"]): int(item["version"]) for item in catalog["items"]}
+
+    diagnostics: list[str] = []
+    for path in files:
+        doc = yaml.safe_load(path.read_text())
+        diagnostics.extend(_diagnose_flow(path.name, doc, target_api_version, target_versions))
+
+    if not diagnostics:
+        print(
+            f"validated {len(files)} flow(s) against {base_url} — "
+            "every node pin resolves and apiVersion matches"
+        )
+        return 0
+    for issue in diagnostics:
+        print(issue, file=sys.stderr)
+    print(
+        f"\n{len(diagnostics)} problem(s) — as pinned these flow(s) will not run on {base_url}",
+        file=sys.stderr,
+    )
+    return 1
+
+
 def _plugin(args: "argparse.Namespace") -> int:
     """P9.8 `tamtree plugin test [path]` (§20.5): validate the manifest, then
     run the plugin's contract tests with the plugin dir on PYTHONPATH so the
@@ -1198,6 +1315,22 @@ def main(argv: list[str] | None = None) -> int:
     )
     compile_cmd.add_argument("path", nargs="?", default=".", help="project root (default: cwd)")
 
+    validate = subparsers.add_parser(
+        "validate", help="check a compiled flow's node pins + apiVersion against a target (DP-B/B5)"
+    )
+    validate.add_argument(
+        "path",
+        nargs="?",
+        default=".",
+        help="project root (validates dist/flows/), a flows/ dir, or a single flow YAML file",
+    )
+    validate.add_argument(
+        "--against",
+        required=True,
+        metavar="URL",
+        help="target instance URL — uses your `tamtree login` key for it, or $TAMTREE_API_KEY",
+    )
+
     plugin = subparsers.add_parser("plugin", help="plugin authoring tools (P9.8, §20.5)")
     plugin_sub = plugin.add_subparsers(dest="plugin_command", required=True)
     plugin_test = plugin_sub.add_parser(
@@ -1235,6 +1368,8 @@ def main(argv: list[str] | None = None) -> int:
         return _new(args)
     elif args.command == "compile":
         return _compile(args)
+    elif args.command == "validate":
+        return _validate(args)
     elif args.command == "plugin":
         return _plugin(args)
     return 0

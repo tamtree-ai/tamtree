@@ -1,0 +1,60 @@
+# Cloud extensibility: what runs where
+
+Tamtree's [deep-customization ladder](architecture.md) has no ceiling — but a
+multi-tenant SaaS and a single-tenant self-host cannot offer the top rungs the
+same way. This page states, per rung, **what runs on self-host vs Tamtree
+Cloud**, and names the official Cloud custom-code surfaces. It makes explicit the
+principle that [SEC-G1](architecture.md) states about plugins.
+
+## The invariant
+
+> **Tenant-authored code never executes in-process in a shared service.** On
+> Tamtree Cloud, custom code reaches execution only through (a) the sandboxed
+> Code node, (b) MCP servers the tenant hosts, (c) `ToolRuntime`-isolated managed
+> tools (R3), or (d) the tenant's own dedicated worker pools (R8). In-process
+> plugins (§17.8) remain a self-host/verified-image (R7) mechanism.
+
+This keeps the microkernel (D10) intact: Cloud extensibility is a *deployment
+posture* question (which `ToolRuntime` / worker shape runs the code), never a new
+plugin architecture. The same artifact — compiled flow YAML, a plugin wheel, a
+template zip — is what the gates, secret scan, and marketplace review analyze,
+statically, on the laptop and on Cloud alike.
+
+## The matrix (per ladder rung)
+
+The ladder: visual editor → `{{ }}` expressions → code nodes → Python SDK
+(custom nodes & tools) → Git sync + CLI → full REST API.
+
+| Rung | Self-host | Tamtree Cloud |
+|---|---|---|
+| **1. Visual editor** | ✅ hosted | ✅ hosted — identical |
+| **2. `{{ }}` expressions** | ✅ evaluated in-engine (sandboxed) | ✅ identical — expressions are data, not tenant processes |
+| **3. Code nodes** (sandboxed Python/JS) | ✅ subprocess sandbox (SEC-D1) + egress policy (D-CN8) | ✅ **same sandbox** — the first blessed tenant-code path on Cloud |
+| **4. Python SDK** (custom nodes & tools / plugins, §17.8) | ✅ `pip install` into the image/venv at boot (SEC-G1) | ⛔ **never in-process.** Custom tools on Cloud = **your MCP server** (rung 4′, below); managed tools via `ToolRuntime` (R3) and verified in-image plugins (R7) follow |
+| **4′. MCP servers** (tenant-hosted) | ✅ register a local/remote MCP server as tools | ✅ **the official Cloud custom-tool path** — your code runs as *your* process; Tamtree only calls the protocol (`tamtree new tool --mcp`) |
+| **5. Git sync + CLI** | ✅ config-as-code | ✅ identical — the artifact is data; the local→cloud move is a re-bind (§17.9 slots), never a rewrite |
+| **6. Full REST API** | ✅ `/v1` + typed clients | ✅ identical — `/v1`, SSE, MCP-server surface, typed clients |
+
+**Reading the table:** every rung is available on Cloud *except* running
+tenant-authored Python **in-process** (rung 4). That capability is replaced on
+Cloud by three isolation postures, in order of arrival:
+
+1. **MCP servers (rung 4′) — today.** The tenant hosts the server; Tamtree binds
+   it as a [`requires.mcp` slot](architecture.md) and calls it over the protocol.
+   Scaffold one with `tamtree new tool --mcp <name>`.
+2. **Managed tools (R3) — next.** A tenant tool package executes only through
+   `ToolRuntime` in the per-tool-pod profile (own pod, default-deny
+   NetworkPolicy, per-tool egress allowlist, own scoped secret, optional gVisor —
+   §17.6/WS8). This is what makes a *code* package workspace-installable on Cloud.
+3. **Verified plugins (R7) / per-tenant deployments (R8) — later.** Curated
+   community plugins baked into the shared image after review (n8n model), and
+   dedicated tenant worker pools that pip-install the tenant's plugins into their
+   own image on tenant-scoped task queues.
+
+## Why self-host can do more
+
+A self-host operator *is* the tenant, so "in-process plugin" and "shared service"
+never conflict — the SEC-G1 controls (boot-only load, `TAMTREE_PLUGINS_ALLOWED`
+allowlist, audited boot inventory) are sufficient because there is no other tenant
+to isolate from. Cloud carries the extra isolation burden, and answers it with the
+postures above rather than by weakening the plugin trust model.

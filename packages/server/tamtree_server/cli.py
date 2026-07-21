@@ -829,18 +829,30 @@ def _run_pytest(tests_dir: Path, cwd: Path, env: dict[str, str]) -> int:
 
 
 def _new(args: "argparse.Namespace") -> int:
-    """`tamtree new tool --mcp <name>` (DP-A/R2): scaffold a standalone MCP-server
-    project — Tamtree's official Cloud custom-tool path. Refuses to overwrite an
-    existing non-empty directory. Exit 2 = bad name or target."""
+    """`tamtree new tool --mcp <name>` (DP-A/R2) / `new crew --python <name>`
+    (DP-B/B3): scaffold a project. Refuses to overwrite an existing non-empty
+    directory. Exit 2 = bad name, unsupported kind flag, or occupied target."""
     import sys
 
-    from tamtree_server.scaffold import ScaffoldError, render_mcp_tool_scaffold
+    from tamtree_server.scaffold import (
+        ScaffoldError,
+        render_mcp_tool_scaffold,
+        render_python_crew_scaffold,
+    )
 
-    if not args.mcp:
-        print("tamtree new tool: pass --mcp (the only tool kind today)", file=sys.stderr)
-        return 2
+    if args.new_command == "tool":
+        if not args.mcp:
+            print("tamtree new tool: pass --mcp (the only tool kind today)", file=sys.stderr)
+            return 2
+        render, kind, hint = render_mcp_tool_scaffold, "MCP tool", "uv sync && uv run pytest"
+    else:  # crew
+        if not args.python:
+            print("tamtree new crew: pass --python (the only crew kind today)", file=sys.stderr)
+            return 2
+        render, kind, hint = render_python_crew_scaffold, "crew", "uv sync && tamtree compile"
+
     try:
-        files = render_mcp_tool_scaffold(args.name)
+        files = render(args.name)
     except ScaffoldError as exc:
         print(f"cannot scaffold: {exc}", file=sys.stderr)
         return 2
@@ -853,9 +865,26 @@ def _new(args: "argparse.Namespace") -> int:
         dest = root / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(content)
-    print(f"scaffolded MCP tool {args.name!r} in {root}")
-    print("next: cd", root.name, "&& uv sync && uv run pytest")
+    print(f"scaffolded {kind} {args.name!r} in {root}")
+    print(f"next: cd {root.name} && {hint}")
     return 0
+
+
+def _compile(args: "argparse.Namespace") -> int:
+    """`tamtree compile [path]` (DP-B/B3): compile a code project's flows to
+    `dist/`. Runs the authoring compiler in a **subprocess** — `tamtree_server`
+    must not import `tamtree_authoring` (import-linter Rule 6: no service depends
+    on author code), so compilation crosses a process boundary. The only artifact
+    that outlives the subprocess is the static YAML it writes under `dist/`."""
+    import subprocess
+    import sys
+
+    root = Path(args.path).resolve()
+    result = subprocess.run(
+        [sys.executable, "-m", "tamtree_authoring", "compile", str(root)],
+        check=False,
+    )
+    return result.returncode
 
 
 def _plugin(args: "argparse.Namespace") -> int:
@@ -1157,6 +1186,17 @@ def main(argv: list[str] | None = None) -> int:
         "--mcp", action="store_true", help="render an MCP-server project (the Cloud tool path)"
     )
     new_tool.add_argument("--dir", default=None, help="target directory (default: ./<name>)")
+    new_crew = new_sub.add_parser("crew", help="scaffold a code-first crew project (DP-B)")
+    new_crew.add_argument("name", help="project/distribution name, e.g. 'support-crew'")
+    new_crew.add_argument(
+        "--python", action="store_true", help="render a Python authoring project (the only kind)"
+    )
+    new_crew.add_argument("--dir", default=None, help="target directory (default: ./<name>)")
+
+    compile_cmd = subparsers.add_parser(
+        "compile", help="compile a code project's flows to dist/ (DP-B)"
+    )
+    compile_cmd.add_argument("path", nargs="?", default=".", help="project root (default: cwd)")
 
     plugin = subparsers.add_parser("plugin", help="plugin authoring tools (P9.8, §20.5)")
     plugin_sub = plugin.add_subparsers(dest="plugin_command", required=True)
@@ -1193,6 +1233,8 @@ def main(argv: list[str] | None = None) -> int:
         return _sync(args)
     elif args.command == "new":
         return _new(args)
+    elif args.command == "compile":
+        return _compile(args)
     elif args.command == "plugin":
         return _plugin(args)
     return 0

@@ -22,10 +22,19 @@ from tamtree_authoring.builders import (
 )
 from tamtree_authoring.compiler import compile_flow, to_flow_resource, to_yaml
 from tamtree_authoring.nodes import NodeFactory, NodeNamespace, nodes
+from tamtree_authoring.project import (
+    BuildTarget,
+    ProjectConfig,
+    ProjectError,
+    compile_project,
+    load_project_config,
+    write_dist,
+)
 
 __all__ = [
     "Agent",
     "AuthoringError",
+    "BuildTarget",
     "Crew",
     "NodeFactory",
     "NodeNamespace",
@@ -33,9 +42,14 @@ __all__ = [
     "NodeSpec",
     "Pipeline",
     "PortRef",
+    "ProjectConfig",
+    "ProjectError",
     "compile_flow",
+    "compile_project",
+    "load_project_config",
     "node",
     "nodes",
     "to_flow_resource",
     "to_yaml",
+    "write_dist",
 ]

@@ -28,7 +28,7 @@ from tamtree_ai.models import FAKE_PROVIDER, TestConnectionResult
 from tamtree_sdk.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
-from tamtree_server.crypto import EnvelopeCrypto
+from tamtree_server.crypto import EnvelopeCrypto, credential_aad
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 __all__ = ["models_router"]
@@ -230,7 +230,12 @@ async def _store_model_credential(
     """Write an opaque credential string into `credentials` (§7) under the
     given `type` and return the row id. For `api_key` the plaintext is the
     bearer key; for `aws_sigv4` it is `json.dumps` of the validated payload."""
-    data_enc = await crypto.encrypt(conn, workspace_id, plaintext)
+    # SEC-B1: the encryption binds to the row id, so it must be known before the
+    # seal (both the update and insert paths share one `credentials`-table AAD).
+    credential_id = existing_credential_id or str(uuid7())
+    data_enc = await crypto.encrypt(
+        conn, workspace_id, plaintext, aad=credential_aad(workspace_id, credential_id)
+    )
     if existing_credential_id is not None:
         await conn.execute(
             text(
@@ -246,7 +251,6 @@ async def _store_model_credential(
             },
         )
         return existing_credential_id
-    credential_id = str(uuid7())
     await conn.execute(
         text(
             "INSERT INTO credentials (id, workspace_id, name, type, data_enc)"

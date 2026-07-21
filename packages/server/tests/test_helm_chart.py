@@ -43,10 +43,31 @@ def test_default_render_is_multi_node_s3() -> None:
 def test_secd2_security_context_on_every_tamtree_pod() -> None:
     out = _template()
     # api + webhook + 3 worker pools + migrate (container + wait initContainer)
-    # + namespaces job = 8 Tamtree containers, each hardened per SEC-D2.
-    assert out.stdout.count("readOnlyRootFilesystem: true") == 8
+    # + provision-roles + namespaces job = 9 Tamtree containers, each hardened
+    # per SEC-D2.
+    assert out.stdout.count("readOnlyRootFilesystem: true") == 9
     assert "runAsNonRoot: true" in out.stdout
     assert "- ALL" in out.stdout  # capabilities.drop: [ALL]
+
+
+def test_secc1_runtime_urls_are_non_owner_roles() -> None:
+    # SEC-C1: the api/worker must connect as non-owner NOBYPASSRLS roles so RLS
+    # enforces. The owner (`tamtree:`) may appear only on the admin URL.
+    out = _template()
+    assert out.returncode == 0, out.stderr
+    assert 'TAMTREE_DATABASE_URL_RUNTIME: "postgresql+asyncpg://tamtree_app:' in out.stdout
+    assert 'TAMTREE_ENGINE_DATABASE_URL: "postgresql+asyncpg://tamtree_engine:' in out.stdout
+    # A provision-roles Job mints the runtime-role logins after migrate.
+    assert "component: provision-roles" in out.stdout
+
+
+def test_secc1_runtime_urls_from_existing_secret_keys() -> None:
+    # With an existingSecret the chart renders no Secret, so the operator must
+    # supply the runtime URL keys — the deployments consume them via envFrom.
+    out = _template("--set", "secrets.existingSecret=tamtree-prod")
+    assert out.returncode == 0, out.stderr
+    assert "kind: Secret" not in out.stdout
+    assert "name: tamtree-prod" in out.stdout
 
 
 def test_worker_pools_render_expected_queues() -> None:

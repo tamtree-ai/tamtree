@@ -57,6 +57,51 @@ spec:
       volumes:
         {{- include "tamtree.writableVolumes" . | nindent 8 }}
 ---
+# SEC-C1 (§10.1): after migrations create the non-owner roles (NOLOGIN), give
+# them a LOGIN + password so the api/worker can connect as them. Runs as the
+# owner (TAMTREE_DATABASE_URL) at hook-weight 1 — strictly after migrate.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "tamtree.fullname" . }}-provision-roles
+  labels:
+    {{- include "tamtree.labels" . | nindent 4 }}
+    app.kubernetes.io/component: provision-roles
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "1"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata:
+      labels:
+        {{- include "tamtree.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: provision-roles
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "tamtree.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "tamtree.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: provision-roles
+          image: {{ include "tamtree.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["db", "provision-roles"]
+          securityContext:
+            {{- include "tamtree.containerSecurityContext" . | nindent 12 }}
+          envFrom:
+            {{- include "tamtree.envFrom" . | nindent 12 }}
+          volumeMounts:
+            {{- include "tamtree.writableVolumeMounts" . | nindent 12 }}
+      volumes:
+        {{- include "tamtree.writableVolumes" . | nindent 8 }}
+---
 apiVersion: batch/v1
 kind: Job
 metadata:

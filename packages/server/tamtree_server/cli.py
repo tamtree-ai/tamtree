@@ -40,6 +40,63 @@ def _db_upgrade() -> None:
     command.upgrade(config, "head")
 
 
+# The non-owner runtime roles the migrations create (§10.1). `provision-roles`
+# only ever touches this allowlist, so a mistyped runtime URL can never grant a
+# login to the owner or an arbitrary role.
+_RUNTIME_ROLES = frozenset({"tamtree_app", "tamtree_engine", "tamtree_ai", "tamtree_threads"})
+
+
+def _provision_roles() -> None:
+    """SEC-C1 (§10.1): give the non-owner runtime roles a LOGIN + password so the
+    api/worker can connect as them. The passwords are read from the runtime URLs
+    themselves (one source of truth) and applied by the owner connection — the
+    migrations create the roles NOLOGIN, this flips them to LOGIN in deployment.
+    Idempotent; a no-op when a runtime URL is unset or points at the owner."""
+    import asyncio
+
+    from sqlalchemy import text
+    from sqlalchemy.engine import make_url
+
+    from tamtree_server.db import create_engine
+    from tamtree_server.settings import Settings
+
+    settings = Settings()
+    admin = make_url(settings.database_url)
+    wanted: dict[str, str] = {}
+    for url in (
+        settings.database_url_runtime,
+        settings.engine_database_url,
+        settings.threads_database_url,
+    ):
+        if not url:
+            continue
+        parsed = make_url(url)
+        role, password = parsed.username, parsed.password
+        if not role or role == admin.username or role not in _RUNTIME_ROLES:
+            continue  # owner / unknown role → never provisioned here
+        if password is None:
+            raise SystemExit(f"runtime URL for role {role!r} has no password to set")
+        wanted[role] = password
+
+    async def _run() -> None:
+        engine = create_engine(settings.database_url)
+        try:
+            async with engine.begin() as conn:
+                for role, password in wanted.items():
+                    # role is allowlisted (regex-safe); escape the password
+                    # literal (PASSWORD cannot be a bind parameter).
+                    escaped = password.replace("'", "''")
+                    await conn.execute(text(f"ALTER ROLE {role} WITH LOGIN PASSWORD '{escaped}'"))
+                    print(f"provisioned login for {role}")
+        finally:
+            await engine.dispose()
+
+    if not wanted:
+        print("no runtime roles to provision (runtime URLs unset or owner-only)")
+        return
+    asyncio.run(_run())
+
+
 def _run_api(host: str, port: int, reload: bool) -> None:
     import uvicorn
 
@@ -74,7 +131,12 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.skillresolver import PostgresSkillResolver
 
     settings = Settings()
-    db_engine = create_engine(settings.database_url)
+    # SEC-C1 (§10.1): the worker's run/flow/eval/knowledge stores and the crew
+    # runner's handed stores all run on the non-owner `tamtree_engine` login so
+    # RLS enforces. The crew thread-store pool still uses the admin URL until
+    # Batch 3 gives it the dedicated `tamtree_threads` role (it must CREATE the
+    # `threads` schema, which a non-owner role cannot).
+    db_engine = create_engine(settings.worker_database_url())
     crypto = EnvelopeCrypto(resolve_root_key(settings))
     from tamtree_server.credentials import configure as configure_credentials
 
@@ -144,7 +206,10 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         flows=flows,
         models=models,
         object_store=object_store,
-        database_url=make_url(settings.database_url)
+        # H1 (§10.3): the thread-store pool connects as the dedicated
+        # `tamtree_threads` role that owns the `threads` schema — the only
+        # component that may reach conversation state.
+        database_url=make_url(settings.thread_pool_url())
         .set(drivername="postgresql")
         .render_as_string(hide_password=False),
         events=events,
@@ -210,6 +275,20 @@ def _run_worker(queues: list[str], namespace: str | None) -> None:
         start_http_server(settings.metrics_port)
 
     async def _main() -> None:
+        # SEC-C1 boot guard: refuse to serve activities as an RLS-bypassing role
+        # in prod (mirrors the API lifespan guard). Best-effort if the DB is not
+        # yet reachable — the worker will fail its first activity anyway.
+        from tamtree_server.db import create_engine, require_non_superuser
+
+        guard_engine = create_engine(settings.worker_database_url())
+        try:
+            await require_non_superuser(guard_engine, component="worker", env=settings.env)
+        except RuntimeError:
+            raise
+        except Exception as exc:
+            print(f"[tamtree worker] runtime-role boot guard skipped: {exc}")
+        finally:
+            await guard_engine.dispose()
         context = build_runtime_context(queues, namespace)
         # SEC-G1: the worker records its own boot inventory — its venv (and
         # therefore its plugin set) can drift from the API image's.
@@ -959,6 +1038,10 @@ def main(argv: list[str] | None = None) -> int:
     db = subparsers.add_parser("db", help="database operations")
     db_sub = db.add_subparsers(dest="db_command", required=True)
     db_sub.add_parser("upgrade", help="apply Alembic migrations to head")
+    db_sub.add_parser(
+        "provision-roles",
+        help="give the non-owner runtime roles a LOGIN + password from the runtime URLs (SEC-C1)",
+    )
 
     subparsers.add_parser(
         "all",
@@ -1052,6 +1135,8 @@ def main(argv: list[str] | None = None) -> int:
         _run_webhook(args.host, args.port, args.reload)
     elif args.command == "db" and args.db_command == "upgrade":
         _db_upgrade()
+    elif args.command == "db" and args.db_command == "provision-roles":
+        _provision_roles()
     elif args.command == "all":
         return _run_all()
     elif args.command == "worker":

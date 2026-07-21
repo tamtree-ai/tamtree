@@ -5,14 +5,32 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: bootstrap infra infra-down dev worker gates test lint kernel-smoke security-smoke journey clean
+.PHONY: bootstrap infra infra-down dev worker provision-roles gates test lint kernel-smoke security-smoke journey clean
 
-bootstrap: ## deps + infra + migrations + dev fixtures
+# Local dev runs the api/worker as the non-owner NOBYPASSRLS roles — the api as
+# `tamtree_app`, the worker as `tamtree_engine` (+ `tamtree_threads` for its
+# checkpointer pool) — exactly like Compose and prod, so Row-Level Security
+# actually enforces on a bare-metal dev box, not only in the test suite
+# (SEC-C1, §10.1). The owner `TAMTREE_DATABASE_URL` still runs migrations and
+# bootstrap. `provision-roles` (idempotent) gives these roles a LOGIN from the
+# passwords below; it is a prerequisite of `dev`/`worker` so they never fall
+# back to the superuser. Export any of these in your shell to point elsewhere.
+# Target-specific on purpose — they never reach `make test`, whose conftest owns
+# its own testcontainer roles.
+bootstrap dev provision-roles: export TAMTREE_DATABASE_URL_RUNTIME ?= postgresql+asyncpg://tamtree_app:tamtree_app@localhost:5432/tamtree
+bootstrap worker provision-roles: export TAMTREE_ENGINE_DATABASE_URL ?= postgresql+asyncpg://tamtree_engine:tamtree_engine@localhost:5432/tamtree
+bootstrap worker provision-roles: export TAMTREE_THREADS_DATABASE_URL ?= postgresql+asyncpg://tamtree_threads:tamtree_threads@localhost:5432/tamtree
+
+bootstrap: ## deps + infra + migrations + runtime roles + dev fixtures
 	uv sync --all-extras
 	pnpm install
 	$(MAKE) infra
 	uv run tamtree db upgrade
+	uv run tamtree db provision-roles
 	uv run tamtree seed --dev
+
+provision-roles: ## give the non-owner runtime roles a LOGIN so api/worker connect as them (SEC-C1)
+	uv run tamtree db provision-roles
 
 infra: ## start Postgres+pgvector, Redis, Temporal (+UI), MailPit
 	$(COMPOSE) up -d --wait postgres redis temporal temporal-ui mailpit
@@ -21,7 +39,7 @@ infra: ## start Postgres+pgvector, Redis, Temporal (+UI), MailPit
 infra-down:
 	$(COMPOSE) down
 
-dev: ## run the API (hot reload) and the Vite dev server (proxies /api)
+dev: provision-roles ## run the API (hot reload) and the Vite dev server (proxies /api)
 	@for port in 8000 5173; do \
 		pids="$$(lsof -ti tcp:$$port 2>/dev/null || true)"; \
 		if [ -n "$$pids" ]; then \
@@ -34,7 +52,7 @@ dev: ## run the API (hot reload) and the Vite dev server (proxies /api)
 	pnpm --filter @tamtree/frontend dev & \
 	wait
 
-worker: ## restart the Temporal worker (kills any stale worker first — no hot reload)
+worker: provision-roles ## restart the Temporal worker (kills any stale worker first — no hot reload)
 	@pids="$$(pgrep -f '[t]amtree worker' || true)"; \
 	if [ -n "$$pids" ]; then \
 		echo "Killing existing worker(s): $$pids"; \

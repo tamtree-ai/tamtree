@@ -45,7 +45,7 @@ from tamtree_server.code_egress_api import code_egress_router
 from tamtree_server.credentials import configure as configure_credentials
 from tamtree_server.credentials_api import credentials_router
 from tamtree_server.crypto import EnvelopeCrypto, resolve_root_key
-from tamtree_server.db import create_engine, ensure_default_workspace
+from tamtree_server.db import create_engine, ensure_default_workspace, require_non_superuser
 from tamtree_server.endusers_api import endusers_router
 from tamtree_server.guardrails_api import guardrails_router
 from tamtree_server.insights_api import insights_router
@@ -217,7 +217,17 @@ async def _kernel_mcp_lifespan(_app: FastAPI) -> AsyncIterator[None]:
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = Settings()
     configure_telemetry(settings, component="api")  # P9.5 OTel exporter (D7: off by default)
-    engine = create_engine(settings.database_url)
+    # SEC-C1 (§10.1): two engines. `admin_engine` owns the schema and creates
+    # the default workspace on first boot; `engine` (the runtime engine) is the
+    # non-owner `tamtree_app` login every request path runs on, so RLS enforces.
+    admin_engine = create_engine(settings.database_url)
+    engine = create_engine(settings.runtime_database_url())
+    try:
+        await require_non_superuser(engine, component="api", env=settings.env)
+    except RuntimeError:
+        raise
+    except Exception as exc:  # runtime DB not up yet in dev — guard runs best-effort
+        logger.warning("runtime-role boot guard skipped (database unavailable): %s", exc)
     crypto = EnvelopeCrypto(resolve_root_key(settings))
     configure_credentials(engine=engine, crypto=crypto)
     from tamtree_server.pgvector_adapter import configure as configure_pgvector
@@ -246,7 +256,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             secure_cookies=settings.env == "prod",
         )
     try:
-        workspace_id = await ensure_default_workspace(engine)
+        # Bootstrap runs on the owner connection: on a first boot the default
+        # workspace must exist before any request-scoped role can serve traffic.
+        workspace_id = await ensure_default_workspace(admin_engine)
     except Exception as exc:  # DB may not be up yet in dev
         logger.warning("default-workspace bootstrap skipped (database unavailable): %s", exc)
         workspace_id = None
@@ -307,6 +319,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             app.state.rate_limiter = KeyRateLimiter(Redis.from_url(settings.redis_url))
         yield
     await engine.dispose()
+    await admin_engine.dispose()
 
 
 def create_app(

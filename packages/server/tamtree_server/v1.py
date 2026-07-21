@@ -396,6 +396,63 @@ async def check_concurrency(conn: AsyncConnection, workspace_id: str) -> None:
         raise ApiError(429, CONCURRENCY_LIMIT_CODE, CONCURRENCY_LIMIT_MESSAGE)
 
 
+# CodeNode.manifest.name — the one node that executes on `SubprocessToolRuntime`,
+# the compute-isolation surface SEC-D3 gates. Stable per §20.3 (append-only).
+_CODE_NODE_TYPE = "tamtree.code"
+
+
+async def check_compute_entitlements(
+    engine: AsyncEngine,
+    ctx: WorkspaceContext,
+    *,
+    registry: PluginRegistry,
+    definition: FlowDefinition,
+) -> None:
+    """SEC-D3 (§7.1.D) trust-boundary gate: the subprocess sandbox is
+    defence-in-depth *within* a workspace, not hostile-tenant isolation, so a
+    hosted multi-tenant deployment must not run Code nodes — or their network
+    egress — on the shared `SubprocessToolRuntime`. Consult the `EntitlementGate`
+    before a Code-node-bearing flow is published or test-run; the OSS default
+    (`AllowAllEntitlementGate`) allows everything, so single-tenant is
+    unaffected. A denial fails **closed** with 403 + an `entitlement.denied`
+    audit row so the SaaS control plane sees the attempt. The control plane
+    swaps in its own gate via the hook registry (§17.7)."""
+    code_nodes = [node for node in definition.nodes if node.type == _CODE_NODE_TYPE]
+    if not code_nodes:
+        return
+    gate = registry.entitlement_gate()
+    # Any Code node needs `code_node`; a network-enabled one also needs the
+    # stricter `network_egress` (raw sockets escape SafeHttpClient — SEC-C3).
+    features = ["code_node"]
+    if any(bool(node.params.get("allow_network")) for node in code_nodes):
+        features.append("network_egress")
+    for feature in features:
+        if await gate.check(ctx.workspace_id, feature):
+            continue
+        # Audit the denial in its own short transaction so the row commits even
+        # though the caller's publish/run transaction rolls back on the 403
+        # (mirrors policies_api._audit_denied).
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"),
+                {"ws": ctx.workspace_id},
+            )
+            await record_audit(
+                conn,
+                ctx,
+                action="entitlement.denied",
+                target_type="flow",
+                outcome="denied",
+                metadata={"feature": feature},
+            )
+        raise ApiError(
+            403,
+            "entitlement_denied",
+            f"this workspace's plan does not permit {feature.replace('_', ' ')}"
+            " on the shared runtime (SEC-D3)",
+        )
+
+
 def _pinned_agent_ids(definition: FlowDefinition, registry: PluginRegistry) -> list[str]:
     """`agent_id`s referenced by Agent root nodes (one per crew flow today)."""
     manifests = {name: impl.manifest for name, impl in registry.nodes().items()}
@@ -613,6 +670,8 @@ async def create_flow(body: FlowCreate, deps: DepsDep) -> FlowOut:
         # Validates + attach-checks the draft (skill scans, agent refs) too.
         staged = await stage_publish(
             conn,
+            ctx=_audit_ctx(deps, None),
+            db=deps.db,
             registry=deps.registry,
             temporal=deps.temporal,
             workspace_id=deps.workspace_id,
@@ -695,6 +754,8 @@ async def publish_flow_v1(flow_id: str, deps: DepsDep, context: V1AuthDep) -> Fl
     async with _tx(deps) as conn:
         staged = await stage_publish(
             conn,
+            ctx=_audit_ctx(deps, context),
+            db=deps.db,
             registry=deps.registry,
             temporal=deps.temporal,
             workspace_id=deps.workspace_id,

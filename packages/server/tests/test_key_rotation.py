@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_sdk.ids import uuid7
-from tamtree_server.crypto import EnvelopeCrypto, _open, _seal
+from tamtree_server.crypto import EnvelopeCrypto, _open, _seal, credential_aad
 
 ROOT_A = b"\xa1" * 32
 ROOT_B = b"\xb2" * 32
@@ -35,7 +35,12 @@ async def _encrypt_credential(
         await conn.execute(
             text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
         )
-        data_enc = await crypto.encrypt(conn, workspace_id, json.dumps({"api_key": secret}))
+        data_enc = await crypto.encrypt(
+            conn,
+            workspace_id,
+            json.dumps({"api_key": secret}),
+            aad=credential_aad(workspace_id, credential_id),
+        )
         await conn.execute(
             text(
                 "INSERT INTO credentials (id, workspace_id, name, type, data_enc)"
@@ -60,7 +65,12 @@ async def _decrypt_credential(
         ).first()
         assert row is not None
         result: dict[str, str] = json.loads(
-            await crypto.decrypt(conn, workspace_id, bytes(row.data_enc))
+            await crypto.decrypt(
+                conn,
+                workspace_id,
+                bytes(row.data_enc),
+                aad=credential_aad(workspace_id, credential_id),
+            )
         )
         return result
 
@@ -140,7 +150,8 @@ async def test_rotate_dek_old_secrets_decrypt_new_secrets_use_new_dek(
             )
         ).first()
         assert row is not None
-    _open(active_dek, bytes(row.data_enc))  # raises if not sealed under the new DEK
+    # rotate_dek re-seals under the new DEK and upgrades to the 0x02 AAD layout.
+    _open(active_dek, bytes(row.data_enc), credential_aad(workspace_id, old_cred))
 
     # A secret stored after the rotation also uses the new DEK.
     new_cred = await _encrypt_credential(app_engine, crypto, workspace_id, "new", "new-secret")
@@ -196,11 +207,17 @@ async def test_rotate_dek_resume_is_crash_safe(app_engine: AsyncEngine) -> None:
         )
         rows = (
             await conn.execute(
-                text("SELECT name, data_enc FROM credentials WHERE workspace_id = :ws"),
+                text("SELECT id, name, data_enc FROM credentials WHERE workspace_id = :ws"),
                 {"ws": workspace_id},
             )
         ).all()
-    secrets_by_name = {row.name: json.loads(_open(new_dek, bytes(row.data_enc))) for row in rows}
+    # The re-encryption upgraded every row to the 0x02 AAD-bound layout.
+    secrets_by_name = {
+        row.name: json.loads(
+            _open(new_dek, bytes(row.data_enc), credential_aad(workspace_id, str(row.id)))
+        )
+        for row in rows
+    }
     assert secrets_by_name == {
         "a": {"api_key": "sa"},
         "b": {"api_key": "sb"},

@@ -17,7 +17,7 @@ from tamtree_sdk.http_client import SafeHttpClient, credential_auth_headers
 from tamtree_sdk.ids import uuid7
 
 from tamtree_server.credential_types import CREDENTIAL_TYPES
-from tamtree_server.crypto import EnvelopeCrypto
+from tamtree_server.crypto import EnvelopeCrypto, credential_aad
 
 if TYPE_CHECKING:
     from tamtree_sdk.registry import PluginRegistry
@@ -79,7 +79,9 @@ class EnvelopeEncryptionProvider:
             ).first()
             if row is None:
                 raise KeyError(f"credential {credential_id!r} not found")
-            plaintext = await self._crypto.decrypt(conn, workspace_id, row.data_enc)
+            plaintext = await self._crypto.decrypt(
+                conn, workspace_id, row.data_enc, aad=credential_aad(workspace_id, credential_id)
+            )
             # SEC-H1: every decrypt leaves an access row, keyed by run when
             # the fetch happens on a run's behalf (node ctx.credential()).
             # Same transaction as the read — an unauditable access fails.
@@ -122,7 +124,9 @@ class EnvelopeEncryptionProvider:
                 text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
                 {"workspace_id": workspace_id},
             )
-            data_enc = await self._crypto.encrypt(conn, workspace_id, blob)
+            data_enc = await self._crypto.encrypt(
+                conn, workspace_id, blob, aad=credential_aad(workspace_id, credential_id)
+            )
             updated = await conn.execute(
                 text(
                     "UPDATE credentials SET data_enc = :data, updated_at = now()"
@@ -158,7 +162,10 @@ class EnvelopeEncryptionProvider:
     ) -> str:
         credential_id = str(uuid7())
         data_enc = await self._crypto.encrypt(
-            conn, workspace_id, json.dumps(data, separators=(",", ":"))
+            conn,
+            workspace_id,
+            json.dumps(data, separators=(",", ":")),
+            aad=credential_aad(workspace_id, credential_id),
         )
         await conn.execute(
             text(

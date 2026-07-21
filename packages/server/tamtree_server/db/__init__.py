@@ -4,6 +4,7 @@ from tamtree_server.db.bootstrap import DEFAULT_WORKSPACE_SLUG, ensure_default_w
 from tamtree_server.db.engine import (
     create_engine,
     create_session_factory,
+    require_non_superuser,
     workspace_session,
 )
 
@@ -12,5 +13,6 @@ __all__ = [
     "create_engine",
     "create_session_factory",
     "ensure_default_workspace",
+    "require_non_superuser",
     "workspace_session",
 ]

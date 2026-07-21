@@ -354,3 +354,67 @@ async def test_schedule_fire_skips_over_budget(
         await asyncio.sleep(0.05)
 
     assert await _run_count(admin_engine, workspace_id) == before
+
+
+# A minimal flow with a Code node, for the two editor code surfaces below.
+_CODE_FLOW: dict[str, Any] = {
+    "flow_type": "pipeline",
+    "nodes": [
+        {"id": "start", "type": "tamtree.manual_trigger", "position": [0.0, 0.0]},
+        {
+            "id": "run",
+            "type": "tamtree.code",
+            "position": [1.0, 0.0],
+            "params": {"language": "python", "code": "items = items"},
+        },
+    ],
+    "connections": [{"from_node": "start", "to_node": "run"}],
+    "nodes_in_order": ["start", "run"],
+}
+
+
+async def _code_flow_id(client: httpx.AsyncClient) -> str:
+    resp = await client.post(
+        "/api/flows", json={"name": "code", "definition": _CODE_FLOW}, headers=CSRF
+    )
+    assert resp.status_code == 201, resp.text
+    return str(resp.json()["id"])
+
+
+async def test_run_code_rejects_over_budget(
+    studio_session: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+) -> None:
+    """CN3 Run Code (`test-code`) gates on the budget before it executes any
+    code — the same kill-switch every other run-entry surface honours (T1.4)."""
+    client, workspace_id = studio_session
+    await _seed_over_budget(admin_engine, workspace_id)
+    flow_id = await _code_flow_id(client)
+
+    response = await client.post(
+        f"/api/flows/{flow_id}/nodes/run/test-code",
+        json={"language": "python", "code": "items = items"},
+        headers=CSRF,
+    )
+    assert response.status_code == 402, response.text
+    assert response.json()["error"]["code"] == BUDGET_ERROR["code"]
+
+
+async def test_generate_code_rejects_over_budget(
+    studio_session: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+) -> None:
+    """CN7 codegen gates on the budget before the model call — and before it
+    even resolves a profile, so an over-budget workspace is refused whether or
+    not a model is configured (T4.1)."""
+    client, workspace_id = studio_session
+    await _seed_over_budget(admin_engine, workspace_id)
+    flow_id = await _code_flow_id(client)
+
+    response = await client.post(
+        f"/api/flows/{flow_id}/nodes/run/generate-code",
+        json={"prompt": "double the amounts", "language": "python", "mode": "write"},
+        headers=CSRF,
+    )
+    assert response.status_code == 402, response.text
+    assert response.json()["error"]["code"] == BUDGET_ERROR["code"]

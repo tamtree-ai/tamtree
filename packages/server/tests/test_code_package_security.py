@@ -166,3 +166,40 @@ async def test_st_10_a_built_entry_records_its_own_key(
     await store._build("python", resolved, target, key)
     assert (target / ".complete").read_text() == key
     assert _sentinel_ok(target, key) is True
+
+
+# --- T3.2 install telemetry ---------------------------------------------------
+
+
+def _cache_count(language: str, result: str) -> float:
+    from tamtree_server.telemetry import _PKG_CACHE
+
+    return float(_PKG_CACHE.labels(language=language, result=result)._value.get())
+
+
+async def test_install_telemetry_counts_a_miss_then_a_hit(
+    store: PgCodePackageStore, offline_index: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The cache-hit-rate signal T3.2 asked for: the first `ensure` builds (miss),
+    # a second serves warm (hit). Drive `ensure` with the DB lookup stubbed, so
+    # this exercises the real hit/miss branch without a Postgres row.
+    good_hash = _wheel(offline_index, "demopkg", "1.0")
+    resolved: list[dict[str, Any]] = [
+        {"name": "demopkg", "version": "1.0", "hashes": ["sha256:" + good_hash]}
+    ]
+
+    async def _fake_lockfile(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+        return resolved
+
+    monkeypatch.setattr(store, "_lockfile", _fake_lockfile)
+    monkeypatch.setattr("tamtree_server.code_package_store._cache_root", lambda: tmp_path / "cache")
+
+    before_miss = _cache_count("python", "miss")
+    before_hit = _cache_count("python", "hit")
+
+    await store.ensure(workspace_id="ws", language="python", set_hash="h")
+    assert _cache_count("python", "miss") == before_miss + 1
+    assert _cache_count("python", "hit") == before_hit  # first call built
+
+    await store.ensure(workspace_id="ws", language="python", set_hash="h")
+    assert _cache_count("python", "hit") == before_hit + 1  # second served warm

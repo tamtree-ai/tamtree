@@ -28,12 +28,15 @@ import logging
 import os
 import shutil
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_nodes.packages import PackagePaths, PackageUnavailable
+
+from tamtree_server.telemetry import record_package_cache
 
 __all__ = ["PgCodePackageStore"]
 
@@ -82,8 +85,16 @@ class PgCodePackageStore:
             # a valid sentinel is out of scope for the shared cache — only our
             # installer writes it, from hash-verified artifacts (MC-5), and the
             # SEC-D3 pod runtime mounts it read-only to keep it that way.
-            if not _sentinel_ok(target, key):
-                await self._build(language, resolved, target, key)
+            if _sentinel_ok(target, key):
+                record_package_cache(language, "hit")  # served warm (T3.2)
+            else:
+                started = time.monotonic()
+                try:
+                    await self._build(language, resolved, target, key)
+                except Exception:
+                    record_package_cache(language, "failed")
+                    raise
+                record_package_cache(language, "miss", time.monotonic() - started)
 
         if language == "python":
             site = _site_packages(target)

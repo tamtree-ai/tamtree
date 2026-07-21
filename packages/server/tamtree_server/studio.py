@@ -75,6 +75,7 @@ from tamtree_server.v1 import (
     _run_out,
     _validate_definition,
     check_budget,
+    check_compute_entitlements,
     check_concurrency,
     create_conversation,
     post_conversation_message,
@@ -646,6 +647,8 @@ async def publish_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Studio
     async with _tx(deps, ctx.workspace_id) as conn:
         staged = await stage_publish(
             conn,
+            ctx=ctx,
+            db=deps.db,
             registry=deps.registry,
             temporal=deps.temporal,
             workspace_id=ctx.workspace_id,
@@ -1063,6 +1066,8 @@ async def rollback_flow_version(
         )
         staged = await stage_publish(
             conn,
+            ctx=ctx,
+            db=deps.db,
             registry=deps.registry,
             temporal=deps.temporal,
             workspace_id=ctx.workspace_id,
@@ -1140,6 +1145,11 @@ async def test_run(
         await _check_skill_attachments(conn, definition, deps.registry)
         await check_budget(conn, ctx.workspace_id)  # P4.9: 402 before the run
     _validate_definition(definition, deps.registry)
+    # SEC-D3: a draft test-run reaches SubprocessToolRuntime without publishing —
+    # gate Code nodes here too (OSS default allows all).
+    await check_compute_entitlements(
+        deps.db, ctx, registry=deps.registry, definition=definition
+    )
     start_node_id = body.start_node_id if body is not None else None
     if start_node_id is not None:
         _check_partial_run(definition, deps.registry, start_node_id)

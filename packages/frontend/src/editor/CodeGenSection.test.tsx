@@ -23,13 +23,22 @@ function Host({
   onApply = vi.fn(),
   lastError,
   mode = 'write' as const,
+  onApplied,
 }: {
   code?: string;
   onApply?: (code: string) => void;
   lastError?: { error?: string | null; logs?: string[] | null };
   mode?: 'write' | 'fix';
+  onApplied?: (mode: 'write' | 'modify' | 'fix') => void;
 }) {
-  const gen = useCodeGen('flow-1', 'node-1', { code, language: 'python' }, onApply, lastError);
+  const gen = useCodeGen(
+    'flow-1',
+    'node-1',
+    { code, language: 'python' },
+    onApply,
+    lastError,
+    onApplied,
+  );
   return (
     <>
       <button type="button" onClick={() => gen.start(mode)}>
@@ -130,6 +139,14 @@ describe('CodeGenSection', () => {
     expect(body.mode).toBe('fix');
     expect(body.error).toBe('TypeError: bad index');
     expect(body.logs).toEqual(['before the crash']);
+  });
+
+  it('calls onApplied with the mode after applying (the fix focus nudge)', async () => {
+    const onApplied = vi.fn();
+    render(<Host mode="fix" code="x = 1" lastError={{ error: 'boom' }} onApplied={onApplied} />);
+    await openAndGenerate({ code: 'x = 2', summary: 'Fixed.' });
+    fireEvent.click(await screen.findByRole('button', { name: /apply/i }));
+    expect(onApplied).toHaveBeenCalledWith('fix');
   });
 
   it('never auto-applies: applying is always a separate click', async () => {

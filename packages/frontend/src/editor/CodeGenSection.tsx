@@ -35,6 +35,10 @@ export function useCodeGen(
   values: Params,
   onApply: (code: string) => void,
   lastError?: { error?: string | null; logs?: string[] | null },
+  /** Called after Apply, with the mode that produced the code. `fix` uses it to
+   *  move focus to the Run code button — a nudge to re-test, never an auto-run
+   *  (CP-C4 decision 3). */
+  onApplied?: (mode: CodeGenMode) => void,
 ) {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<CodeGenMode>('write');
@@ -90,7 +94,8 @@ export function useCodeGen(
     if (!result) return;
     onApply(result.code);
     close();
-  }, [result, onApply, close]);
+    onApplied?.(mode);
+  }, [result, onApply, close, onApplied, mode]);
 
   const currentCode = typeof values.code === 'string' ? values.code : '';
   return {

@@ -99,7 +99,12 @@ export function CodeRunSection({
   result,
   disabled,
   onFixWithAi,
-}: CodeRunState & { onFixWithAi?: () => void }) {
+  runButtonRef,
+}: CodeRunState & {
+  onFixWithAi?: () => void;
+  /** So a Fix-with-AI apply can move focus here (CP-C4 decision 3). */
+  runButtonRef?: React.Ref<HTMLButtonElement>;
+}) {
   // The tab the user picked; until then the result decides (an error opens on
   // Error, a success on Output) so the interesting pane is always in front.
   const [picked, setPicked] = useState<Tab | null>(null);
@@ -120,6 +125,7 @@ export function CodeRunSection({
       <hr className="border-hairline" />
       <div className="flex items-center gap-2">
         <button
+          ref={runButtonRef}
           type="button"
           onClick={() => {
             setPicked(null);

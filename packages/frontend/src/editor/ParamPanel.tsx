@@ -12,7 +12,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
 import { Label } from '../components/ui/label';
@@ -1090,12 +1090,18 @@ export function ParamPanel({
     (code: string) => onChange('code', code),
     [onChange],
   );
+  // CP-C4 decision 3: after a Fix-with-AI apply, move focus to Run code — a
+  // nudge to re-test, never an auto-run.
+  const runButtonRef = useRef<HTMLButtonElement>(null);
   const codeGen = useCodeGen(
     flowId,
     instance?.id ?? '',
     instance?.params ?? {},
     applyGenerated,
     codeRun.result && !codeRun.result.ok ? codeRun.result : undefined,
+    (mode) => {
+      if (mode === 'fix') runButtonRef.current?.focus();
+    },
   );
   if (!instance || !manifest) {
     return (
@@ -1241,6 +1247,7 @@ export function ParamPanel({
         {isCodeNode && (
           <CodeRunSection
             {...codeRun}
+            runButtonRef={runButtonRef}
             onFixWithAi={codeGen.disabled ? undefined : () => codeGen.start('fix')}
           />
         )}

@@ -12,7 +12,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
 import { Label } from '../components/ui/label';
@@ -25,7 +25,11 @@ import {
 } from '../components/ui/select';
 import { Switch } from '../components/ui/switch';
 import { cn } from '../lib/utils';
+import { CodeEditor, type CodeLanguage } from './CodeEditor';
+import { CodeGenSection, useCodeGen } from './CodeGenSection';
+import { CodeRunSection, useCodeRun } from './CodeRunSection';
 import { assetKindLabel, listAssets } from '../lib/assets';
+import { importSnippet, listFlowPackages, type PackageSet } from '../lib/packages';
 import { listCredentials, listCredentialTypes, oauthAuthorizeUrl } from '../lib/credentials';
 import type { TriggerHealth } from '../lib/flows';
 import { AgentReferenceControl } from './AgentReferenceControl';
@@ -68,6 +72,13 @@ interface FieldControlProps {
   /** P12.2 TR10e (c): lets the pill menu read a trigger's payload sample. */
   flowId?: string;
   pinnedData?: PinnedData;
+  /** CN1: language for a `code` param, read from the node's sibling `language`
+   *  value (defaults to python). Only the Code node threads this. */
+  codeLanguage?: CodeLanguage;
+  /** CN3: `Cmd/Ctrl-Enter` inside the editor runs the code (T1.5). */
+  codeOnRun?: () => void;
+  /** CN7: opens the "Generate with AI" prompt bar (T4.2). */
+  codeOnGenerate?: () => void;
 }
 
 /** Param types whose control fires once per user action (select / switch /
@@ -161,12 +172,11 @@ function FieldControl(props: FieldControlProps) {
 
     case 'code':
       return (
-        <ExpressionControl
-          field={field}
-          value={value}
-          upstreamNames={upstreamNames}
+        <CodeEditor
+          language={props.codeLanguage ?? 'python'}
+          value={toText(value)}
           onChange={onChange}
-          multiline
+          onRun={props.codeOnRun}
         />
       );
 
@@ -342,6 +352,389 @@ function JsonControl({ field, value, onChange }: Omit<FieldControlProps, 'upstre
       onChange={(event) => setText(event.target.value)}
       onBlur={() => onChange(parseJsonParam(text))}
     />
+  );
+}
+
+interface InputRow {
+  key: string;
+  value: string;
+}
+
+/** Read a stored `input_data` param (a collection of `{key, value}` rows) into
+ *  editable string pairs, tolerating older/partial shapes. */
+function normalizeInputRows(value: unknown): InputRow[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((row) => {
+    const record = (row ?? {}) as Record<string, unknown>;
+    return { key: toText(record.key ?? ''), value: toText(record.value ?? '') };
+  });
+}
+
+/** CN2 Input Data editor for the Code node: named key→value rows whose value is
+ *  a literal or a `{{ }}` expression over upstream steps. Text edits stay local
+ *  and commit on blur (one history entry per burst, like JsonControl); add and
+ *  remove commit immediately. Duplicate names are flagged in plain language. */
+function InputDataControl({
+  value,
+  onChange,
+  upstreamNames,
+}: {
+  value: unknown;
+  onChange: (value: unknown) => void;
+  upstreamNames: string[];
+}) {
+  const [rows, setRows] = useState<InputRow[]>(() => normalizeInputRows(value));
+  const seen = new Set<string>();
+  const duplicate = new Set<string>();
+  for (const row of rows) {
+    const key = row.key.trim();
+    if (!key) continue;
+    if (seen.has(key)) duplicate.add(key);
+    seen.add(key);
+  }
+  const commit = (next: InputRow[]) => {
+    setRows(next);
+    onChange(next);
+  };
+  const patchLocal = (index: number, patch: Partial<InputRow>) =>
+    setRows((current) => current.map((row, i) => (i === index ? { ...row, ...patch } : row)));
+
+  return (
+    <div className="flex flex-col gap-2">
+      {rows.length === 0 && (
+        <p className="text-[12px] text-ink-3">
+          No inputs yet — add one to pass a named value into your code as{' '}
+          <code className="font-mono text-ink-2">inputs</code>.
+        </p>
+      )}
+      {rows.map((row, index) => {
+        const isDuplicate = row.key.trim() !== '' && duplicate.has(row.key.trim());
+        return (
+          <div key={index} className="flex flex-col gap-1">
+            <div className="flex items-start gap-1.5">
+              <input
+                aria-label={`Input name ${index + 1}`}
+                placeholder="name"
+                className={cn(CONTROL_CLASS, 'font-mono text-[12px]', 'w-2/5')}
+                value={row.key}
+                spellCheck={false}
+                onChange={(event) => patchLocal(index, { key: event.target.value })}
+                onBlur={() => onChange(rows)}
+              />
+              <input
+                aria-label={`Input value ${index + 1}`}
+                placeholder="value or {{ expression }}"
+                className={cn(CONTROL_CLASS, 'font-mono text-[12px]', 'flex-1')}
+                value={row.value}
+                spellCheck={false}
+                onChange={(event) => patchLocal(index, { value: event.target.value })}
+                onBlur={() => onChange(rows)}
+              />
+              <button
+                type="button"
+                aria-label={`Remove input ${index + 1}`}
+                className="shrink-0 rounded-[6px] border border-hairline-2 px-2 py-[7px] text-[12px] text-ink-3 hover:bg-surface-2"
+                onClick={() => commit(rows.filter((_, i) => i !== index))}
+              >
+                ✕
+              </button>
+            </div>
+            {isDuplicate && (
+              <p className="text-[12px] text-critical-ink">Two inputs can’t share a name.</p>
+            )}
+          </div>
+        );
+      })}
+      <div className="flex items-center justify-between">
+        <button
+          type="button"
+          className="self-start rounded-[8px] border border-hairline-2 px-2.5 py-1 text-[12px] font-semibold text-ink-2 hover:bg-surface-2"
+          onClick={() => commit([...rows, { key: '', value: '' }])}
+        >
+          + Add input
+        </button>
+        {upstreamNames.length > 0 && (
+          <p className="text-[12px] text-ink-3">
+            Pull with <code className="font-mono text-ink-2">{'{{ }}'}</code> from{' '}
+            {upstreamNames.join(' · ')}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Read a stored `network_hosts` param into editable strings. Accepts the plain
+ *  list we write and the `{key, value}` row shape a hand-written flow might use,
+ *  so neither form silently drops the hosts someone configured. */
+function normalizeHostRows(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((entry) =>
+    typeof entry === 'string'
+      ? entry
+      : entry && typeof entry === 'object' && 'value' in entry
+        ? String((entry as { value: unknown }).value ?? '')
+        : '',
+  );
+}
+
+/** Read a stored `packages` param into editable rows. Accepts the object rows we
+ *  write and bare strings, so a hand-written flow shows what it declared. */
+function normalizePackageRows(value: unknown): { name: string; version: string }[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((entry) =>
+    typeof entry === 'string'
+      ? { name: entry, version: '' }
+      : {
+          name: String((entry as { name?: unknown })?.name ?? ''),
+          version: String((entry as { version?: unknown })?.version ?? ''),
+        },
+  );
+}
+
+/** CN6 Packages panel (T3.3): the rows a Code node declares, each with the
+ *  status of the workspace's resolution and a copy-import affordance.
+ *
+ *  Status is polled rather than pushed because resolution is a save-time job:
+ *  the row goes `resolving` when the flow is saved and flips later without the
+ *  user doing anything, so a panel that only re-rendered on edit would sit on a
+ *  stale "still working" forever. */
+function PackagesControl({
+  field,
+  value,
+  language,
+  flowId,
+  nodeId,
+  onChange,
+}: {
+  field: ParamField;
+  value: unknown;
+  language: string;
+  flowId: string | undefined;
+  nodeId: string;
+  onChange: (value: unknown) => void;
+}) {
+  const rows = normalizePackageRows(value);
+  const [status, setStatus] = useState<PackageSet | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!flowId || rows.length === 0) {
+      setStatus(null);
+      return;
+    }
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      try {
+        const { items } = await listFlowPackages(flowId);
+        if (cancelled) return;
+        const mine = items.find((item) => item.node_id === nodeId) ?? null;
+        setStatus(mine);
+        // Stop as soon as there is nothing left to wait for.
+        if (mine?.status === 'resolving') timer = setTimeout(poll, 2000);
+      } catch {
+        // A status read failing is not worth an error state in the panel; the
+        // declared rows are still correct and the next save re-checks.
+      }
+    };
+    void poll();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+    // Re-poll when the declared set changes, not on every keystroke.
+  }, [flowId, nodeId, JSON.stringify(rows.map((r) => [r.name, r.version]))]);
+
+  const commit = (next: { name: string; version: string }[]) =>
+    onChange(next.map((row) => ({ name: row.name.trim(), version: row.version.trim() || null })));
+
+  const resolvedFor = (name: string) =>
+    status?.packages.find((p) => p.name === name)?.resolved_version ?? null;
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between">
+        <Label>{field.label}</Label>
+        {rows.length > 0 && status && <PackageStatusChip status={status.status} />}
+      </div>
+
+      {rows.length === 0 && (
+        <p className="text-[12px] text-ink-3">
+          No packages yet — add one to import a public PyPI or npm library.
+        </p>
+      )}
+
+      {rows.map((row, index) => {
+        const resolved = resolvedFor(row.name);
+        const snippet = importSnippet(row.name, language);
+        return (
+          <div key={index} className="flex flex-col gap-1">
+            <div className="flex items-start gap-1.5">
+              <input
+                aria-label={`Package name ${index + 1}`}
+                placeholder="package name"
+                className={cn(CONTROL_CLASS, 'font-mono text-[12px]', 'flex-1')}
+                value={row.name}
+                spellCheck={false}
+                onChange={(event) =>
+                  commit(rows.map((r, i) => (i === index ? { ...r, name: event.target.value } : r)))
+                }
+              />
+              <input
+                aria-label={`Package version ${index + 1}`}
+                placeholder="latest"
+                className={cn(CONTROL_CLASS, 'font-mono text-[12px]', 'w-24')}
+                value={row.version}
+                spellCheck={false}
+                onChange={(event) =>
+                  commit(
+                    rows.map((r, i) => (i === index ? { ...r, version: event.target.value } : r)),
+                  )
+                }
+              />
+              <button
+                type="button"
+                aria-label={`Remove package ${index + 1}`}
+                className="shrink-0 rounded-[6px] border border-hairline-2 px-2 py-[7px] text-[12px] text-ink-3 hover:bg-surface-2"
+                onClick={() => commit(rows.filter((_, i) => i !== index))}
+              >
+                ✕
+              </button>
+            </div>
+            {row.name && (
+              <div className="flex items-center gap-2 pl-0.5">
+                {resolved && !row.version && (
+                  <span className="text-[11px] text-ink-3">locked to {resolved}</span>
+                )}
+                <button
+                  type="button"
+                  className="text-[11px] font-semibold text-brand-ink hover:underline"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(snippet);
+                    setCopied(row.name);
+                    setTimeout(() => setCopied(null), 1500);
+                  }}
+                >
+                  {copied === row.name ? 'Copied' : 'Copy import'}
+                </button>
+                <code className="truncate font-mono text-[11px] text-ink-3">{snippet}</code>
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      <button
+        type="button"
+        className="self-start rounded-[8px] border border-hairline-2 px-2.5 py-1 text-[12px] font-semibold text-ink-2 hover:bg-surface-2"
+        onClick={() => commit([...rows, { name: '', version: '' }])}
+      >
+        + Add package
+      </button>
+
+      {status?.status === 'failed' && status.error && (
+        <p className="text-[12px] text-critical-ink">{status.error}</p>
+      )}
+      {field.description && <p className="text-[12px] text-ink-3">{field.description}</p>}
+    </div>
+  );
+}
+
+function PackageStatusChip({ status }: { status: PackageSet['status'] }) {
+  const label =
+    status === 'ready' ? 'Ready' : status === 'failed' ? "Couldn't install" : 'Setting up…';
+  return (
+    <span
+      className={cn(
+        'rounded-[6px] px-1.5 py-[2px] text-[11px] font-semibold',
+        status === 'ready' && 'bg-positive-soft text-positive-ink',
+        status === 'failed' && 'bg-critical-soft text-critical-ink',
+        status === 'resolving' && 'bg-surface-2 text-ink-3',
+      )}
+    >
+      {label}
+    </span>
+  );
+}
+
+/** D-CN8 egress for the Code node: the level, the host rows that only matter at
+ *  `allowlist`, and the warning that full access carries. Rendered as one section
+ *  because the three only make sense together — a level select on its own leaves
+ *  people wondering where to type the websites. */
+function NetworkControl({
+  field,
+  level,
+  hosts,
+  onChange,
+}: {
+  field: ParamField;
+  level: string;
+  hosts: unknown;
+  onChange: (name: string, value: unknown) => void;
+}) {
+  const rows = normalizeHostRows(hosts);
+  const commit = (next: string[]) => onChange('network_hosts', next);
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label>{field.label}</Label>
+      <SelectControl
+        field={field}
+        value={level || 'off'}
+        onChange={(value) => onChange('network', value)}
+      />
+      {level === 'allowlist' && (
+        <div className="flex flex-col gap-2 pt-1">
+          {rows.length === 0 && (
+            <p className="text-[12px] text-ink-3">
+              No websites yet — your code can’t reach anything until you add one.
+            </p>
+          )}
+          {rows.map((host, index) => (
+            <div key={index} className="flex items-start gap-1.5">
+              <input
+                aria-label={`Allowed website ${index + 1}`}
+                placeholder="api.example.com"
+                className={cn(CONTROL_CLASS, 'font-mono text-[12px]', 'flex-1')}
+                value={host}
+                spellCheck={false}
+                onChange={(event) =>
+                  commit(rows.map((row, i) => (i === index ? event.target.value : row)))
+                }
+              />
+              <button
+                type="button"
+                aria-label={`Remove website ${index + 1}`}
+                className="shrink-0 rounded-[6px] border border-hairline-2 px-2 py-[7px] text-[12px] text-ink-3 hover:bg-surface-2"
+                onClick={() => commit(rows.filter((_, i) => i !== index))}
+              >
+                ✕
+              </button>
+            </div>
+          ))}
+          <button
+            type="button"
+            className="self-start rounded-[8px] border border-hairline-2 px-2.5 py-1 text-[12px] font-semibold text-ink-2 hover:bg-surface-2"
+            onClick={() => commit([...rows, ''])}
+          >
+            + Add website
+          </button>
+          <p className="text-[12px] text-ink-3">
+            Subdomains are included. In Python this is a best-effort check; in JavaScript the
+            runtime enforces it.
+          </p>
+        </div>
+      )}
+      {level === 'full' && (
+        <p className="text-[12px] text-warning-ink">
+          Your code can reach any address this server can, including internal ones. Prefer listing
+          just the websites you need.
+        </p>
+      )}
+      {level !== 'full' && field.description && (
+        <p className="text-[12px] text-ink-3">{field.description}</p>
+      )}
+    </div>
   );
 }
 
@@ -521,6 +914,24 @@ function FieldRow(props: FieldControlProps) {
       {field.required && <span className="ml-0.5 text-critical-ink">*</span>}
     </Label>
   );
+  // CN7/T4.2: generation sits on the code field's own header, next to what it
+  // writes into — not in the panel chrome, where it would read as a step-level
+  // action rather than "write this box for me".
+  const codeHeader = field.type === 'code' && props.codeOnGenerate && (
+    <div className="flex items-center justify-between gap-2">
+      {label}
+      <button
+        type="button"
+        onClick={props.codeOnGenerate}
+        className="flex items-center gap-1 rounded-[6px] px-1.5 py-[3px] text-[12px] font-semibold text-brand-ink hover:bg-brand-soft"
+      >
+        ✦ Generate with AI
+        <span className="rounded-[4px] bg-brand-soft px-1 text-[9px] font-bold tracking-wide uppercase">
+          Beta
+        </span>
+      </button>
+    </div>
+  );
   return (
     // onBlur (focusout) bubbles from the inner control: text/expression fields
     // record their single history entry here, on the P10.22 commit boundary.
@@ -531,7 +942,7 @@ function FieldRow(props: FieldControlProps) {
           <FxToggle pressed={fxMode} onToggle={() => setFxMode((m) => !m)} />
         </div>
       ) : (
-        label
+        (codeHeader || label)
       )}
       {control}
       {field.description && field.type !== 'code' && field.type !== 'string' && (
@@ -628,6 +1039,29 @@ export function ParamPanel({
     () => Object.fromEntries(upstreamSteps.map((step) => [step.id, step.name])),
     [upstreamSteps],
   );
+  // CN3 Run Code: declared before the early return so hook order stays
+  // unconditional. Inert for every node but the Code node — it only calls the
+  // endpoint when `run` fires.
+  const codeRun = useCodeRun(flowId, instance?.id ?? '', instance?.params ?? {});
+  // CN7 codegen. Apply writes through the ordinary param `onChange`, so an
+  // applied generation is one undo entry — Cmd-Z restores the previous code.
+  const applyGenerated = useCallback(
+    (code: string) => onChange('code', code),
+    [onChange],
+  );
+  // CP-C4 decision 3: after a Fix-with-AI apply, move focus to Run code — a
+  // nudge to re-test, never an auto-run.
+  const runButtonRef = useRef<HTMLButtonElement>(null);
+  const codeGen = useCodeGen(
+    flowId,
+    instance?.id ?? '',
+    instance?.params ?? {},
+    applyGenerated,
+    codeRun.result && !codeRun.result.ok ? codeRun.result : undefined,
+    (mode) => {
+      if (mode === 'fix') runButtonRef.current?.focus();
+    },
+  );
   if (!instance || !manifest) {
     return (
       <aside className="flex h-full w-full items-center justify-center border-l border-hairline bg-surface p-6 text-center text-[13px] text-ink-3">
@@ -644,6 +1078,8 @@ export function ParamPanel({
     hasModelPicker && manifest.params.some((field) => field.name === 'model_tier');
   // P14: the Load Asset node's `asset_id` param renders as a library picker.
   const isLoadAsset = manifest.name === 'tamtree.load_asset';
+  // CN2: the Code node's `input_data` collection renders as key/value rows.
+  const isCodeNode = manifest.name === 'tamtree.code';
   const visible = manifest.params
     .filter((field) => isFieldVisible(field, values))
     .filter((field) => !(hasModelTier && field.name === 'model_tier'));
@@ -708,6 +1144,37 @@ export function ParamPanel({
                 value={values.asset_id ?? ''}
                 onChange={onChange}
               />
+            ) : isCodeNode && field.name === 'network_hosts' ? null : isCodeNode && // rendered inside the network section
+              field.name === 'network' ? (
+              <NetworkControl
+                key={`${instance.id}:${field.name}`}
+                field={field}
+                level={typeof values.network === 'string' ? values.network : 'off'}
+                hosts={values.network_hosts}
+                onChange={onChange}
+              />
+            ) : isCodeNode && field.name === 'packages' ? (
+              <PackagesControl
+                key={`${instance.id}:${field.name}`}
+                field={field}
+                value={values.packages}
+                language={values.language === 'javascript' ? 'javascript' : 'python'}
+                flowId={flowId}
+                nodeId={instance.id}
+                onChange={(next) => onChange('packages', next)}
+              />
+            ) : isCodeNode && field.name === 'input_data' ? (
+              <div key={`${instance.id}:${field.name}`} className="flex flex-col gap-1.5">
+                <Label>{field.label}</Label>
+                <InputDataControl
+                  value={values.input_data ?? []}
+                  onChange={(next) => onChange('input_data', next)}
+                  upstreamNames={upstreamNames}
+                />
+                {field.description && (
+                  <p className="text-[12px] text-ink-3">{field.description}</p>
+                )}
+              </div>
             ) : (
               <FieldRow
                 key={`${instance.id}:${field.name}`} /* reset field-local state per node */
@@ -719,6 +1186,11 @@ export function ParamPanel({
                 runId={runId}
                 flowId={flowId}
                 pinnedData={pinnedData}
+                codeLanguage={values.language === 'javascript' ? 'javascript' : 'python'}
+                codeOnRun={isCodeNode ? codeRun.run : undefined}
+                codeOnGenerate={
+                  isCodeNode && !codeGen.disabled ? () => codeGen.start('write') : undefined
+                }
                 onChange={(value) =>
                   (COMMITS_ON_CHANGE.has(field.type) ? onChange : (onInput ?? onChange))(
                     field.name,
@@ -729,6 +1201,14 @@ export function ParamPanel({
               />
             ),
           )
+        )}
+        {isCodeNode && <CodeGenSection gen={codeGen} />}
+        {isCodeNode && (
+          <CodeRunSection
+            {...codeRun}
+            runButtonRef={runButtonRef}
+            onFixWithAi={codeGen.disabled ? undefined : () => codeGen.start('fix')}
+          />
         )}
         {health && <TriggerActivity health={health} />}
       </div>

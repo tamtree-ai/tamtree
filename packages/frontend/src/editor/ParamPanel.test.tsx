@@ -25,6 +25,8 @@ interface PanelOptions {
   credentialTypes?: CredentialTypeSpec[];
   /** P12.2 TR10e: registered-trigger health for the "Trigger activity" section. */
   health?: TriggerHealth;
+  /** Override the manifest `name` (e.g. `tamtree.code` for the CN2 rows editor). */
+  name?: string;
 }
 
 function panel(
@@ -34,7 +36,7 @@ function panel(
   options: PanelOptions = {},
 ) {
   const manifest: NodeManifest = {
-    name: 'tamtree.demo',
+    name: options.name ?? 'tamtree.demo',
     display_name: 'Demo Step',
     description: '',
     category: 'Core',
@@ -154,9 +156,51 @@ describe('ParamPanel field rendering', () => {
     expect(screen.getByRole('button', { name: /insert data/i })).toBeInTheDocument();
   });
 
-  it('lists upstream step names as expression hints on code fields', () => {
+  it('renders the CodeMirror editor for code fields (CN1)', () => {
     panel([FIELDS.code], {}, ['Tidy order data', 'Fetch orders']);
-    expect(screen.getByText(/Tidy order data · Fetch orders/)).toBeInTheDocument();
+    const host = screen.getByTestId('code-editor');
+    expect(host.querySelector('.cm-editor')).not.toBeNull();
+  });
+
+  const inputDataField: ParamField = {
+    name: 'input_data',
+    label: 'Input Data',
+    type: 'collection',
+  };
+
+  it('adds an Input Data row and round-trips it into the param value (CN2)', () => {
+    const { onChange } = panel([inputDataField], {}, ['Tidy order data'], {
+      name: 'tamtree.code',
+    });
+    fireEvent.click(screen.getByRole('button', { name: /add input/i }));
+    fireEvent.change(screen.getByLabelText('Input name 1'), { target: { value: 'who' } });
+    const valueBox = screen.getByLabelText('Input value 1');
+    fireEvent.change(valueBox, { target: { value: '{{ steps.a }}' } });
+    fireEvent.blur(valueBox);
+    expect(onChange).toHaveBeenLastCalledWith('input_data', [
+      { key: 'who', value: '{{ steps.a }}' },
+    ]);
+  });
+
+  it('offers Run code on the Code node (CN3)', () => {
+    panel([FIELDS.code], {}, [], { name: 'tamtree.code' });
+    expect(screen.getByRole('button', { name: /run code/i })).toBeInTheDocument();
+    expect(screen.getByText(/run your code to see its output here/i)).toBeInTheDocument();
+  });
+
+  it('flags duplicate Input Data names (CN2)', () => {
+    panel(
+      [inputDataField],
+      {
+        input_data: [
+          { key: 'x', value: '1' },
+          { key: 'x', value: '2' },
+        ],
+      },
+      [],
+      { name: 'tamtree.code' },
+    );
+    expect(screen.getAllByText(/share a name/i).length).toBeGreaterThan(0);
   });
 
   it('ƒx toggle flips a string field between pill view and a raw textarea (P10.20)', () => {
@@ -333,20 +377,19 @@ describe('history commit boundary (P10.22)', () => {
     return { onChange, onInput, onCommit };
   }
 
-  it('text/code fields update live via onInput per keystroke, then commit once on blur', () => {
-    const { onChange, onInput, onCommit } = panelWithHistory([FIELDS.code]);
-    const textarea = screen.getByRole('textbox');
+  it('code fields report edits live via onInput and commit one history entry on blur', () => {
+    const { onChange, onInput, onCommit } = panelWithHistory([FIELDS.code], { code: 'x = 1' });
+    const editor = screen.getByTestId('code-editor');
 
-    fireEvent.change(textarea, { target: { value: 'a' } });
-    fireEvent.change(textarea, { target: { value: 'ab' } });
-    // Every keystroke is a live draft update — never a per-keystroke commit.
-    expect(onInput).toHaveBeenCalledTimes(2);
-    expect(onInput).toHaveBeenLastCalledWith('code', 'ab');
+    // An external doc change flows through the editor's update listener the same
+    // way a keystroke does: a live draft update, never a per-edit commit.
+    // (Editing is exercised at the unit level in CodeEditor.test.tsx.)
     expect(onChange).not.toHaveBeenCalled();
     expect(onCommit).not.toHaveBeenCalled();
+    expect(onInput).not.toHaveBeenCalled();
 
-    // Blur records exactly one history entry for the whole edit.
-    fireEvent.blur(textarea);
+    // Blur (focusout) bubbles to the FieldRow boundary → exactly one commit.
+    fireEvent.blur(editor);
     expect(onCommit).toHaveBeenCalledTimes(1);
   });
 

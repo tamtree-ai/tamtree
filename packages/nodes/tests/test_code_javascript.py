@@ -1,0 +1,149 @@
+"""T2.2 acceptance: JavaScript runs the same contract as Python (CN4).
+
+The Deno binary is a worker dependency, not a Python one, so every test here
+skips cleanly where it isn't installed — but the "missing runtime" test runs
+everywhere, because a clear error when it is absent is itself the contract.
+"""
+
+import os
+import shutil
+
+import pytest
+from tamtree_nodes import CodeNode, SubprocessToolRuntime
+from tamtree_nodes.code import MissingRuntime, _deno_binary
+from tamtree_nodes.testing import NodeTestContext
+from tamtree_sdk import Item, ToolLimits, ToolSpec
+
+needs_deno = pytest.mark.skipif(
+    shutil.which("deno") is None and not os.environ.get("TAMTREE_DENO_BIN"),
+    reason="Deno is not installed on this machine",
+)
+
+
+def _ctx(
+    code: str, *, items: list[dict[str, object]] | None = None, **params: object
+) -> NodeTestContext:
+    return NodeTestContext(
+        inputs={"main": [Item.model_validate(item) for item in (items or [])]},
+        params={"language": "javascript", "code": code, **params},
+    )
+
+
+@needs_deno
+async def test_javascript_transforms_items() -> None:
+    code = "items = items.map((item) => ({ json: { n: item.json.n * 2 } }));"
+    ctx = _ctx(code, items=[{"json": {"n": 2}}, {"json": {"n": 5}}])
+    outputs = await CodeNode().execute(ctx)
+    assert [item.json_ for item in outputs["main"]] == [{"n": 4}, {"n": 10}]
+
+
+@needs_deno
+async def test_javascript_sees_resolved_input_data_as_inputs() -> None:
+    code = "items = [{ json: { greeting: `hello ${inputs.name}` } }];"
+    outputs = await CodeNode().execute(_ctx(code, input_data=[{"key": "name", "value": "ada"}]))
+    assert [item.json_ for item in outputs["main"]] == [{"greeting": "hello ada"}]
+
+
+@needs_deno
+async def test_javascript_supports_top_level_await() -> None:
+    code = "const v = await Promise.resolve(7);\nitems = [{ json: { v } }];"
+    outputs = await CodeNode().execute(_ctx(code))
+    assert [item.json_ for item in outputs["main"]] == [{"v": 7}]
+
+
+@needs_deno
+async def test_javascript_console_output_is_captured_not_leaked() -> None:
+    code = "console.log('one', { two: 2 });\nconsole.error('three');\nitems = [{ json: {} }];"
+    result = await SubprocessToolRuntime().execute(
+        ToolSpec(id="code:x", kind="code"),
+        {"language": "javascript", "code": code, "items": [], "inputs": {}},
+        workspace_id="ws",
+        idempotency_key=None,
+        limits=ToolLimits(),
+    )
+    assert result.ok, result.error
+    assert result.output is not None
+    assert result.output["logs"] == ["one { two: 2 }", "three"]
+    # The result channel stayed clean JSON despite the console writes.
+    assert result.output["items"] == [{"json": {}}]
+
+
+@needs_deno
+async def test_javascript_blocks_network_by_default() -> None:
+    code = "await fetch('http://example.com/');"
+    with pytest.raises(RuntimeError, match="network access is disabled"):
+        await CodeNode().execute(_ctx(code))
+
+
+@needs_deno
+async def test_javascript_allow_network_lifts_the_block() -> None:
+    code = "await fetch('http://127.0.0.1:9/');"
+    with pytest.raises(RuntimeError) as excinfo:
+        await CodeNode().execute(_ctx(code, allow_network=True))
+    assert "network access is disabled" not in str(excinfo.value)
+
+
+@needs_deno
+async def test_javascript_cannot_read_outside_its_scratch_dir() -> None:
+    code = "await Deno.readTextFile('/etc/hosts');\nitems = [];"
+    with pytest.raises(RuntimeError, match="sandbox blocked that operation"):
+        await CodeNode().execute(_ctx(code))
+
+
+@needs_deno
+async def test_javascript_can_use_its_scratch_dir() -> None:
+    code = (
+        "await Deno.writeTextFile('scratch.txt', 'ok');\n"
+        "items = [{ json: { read: await Deno.readTextFile('scratch.txt') } }];"
+    )
+    outputs = await CodeNode().execute(_ctx(code))
+    assert [item.json_ for item in outputs["main"]] == [{"read": "ok"}]
+
+
+@needs_deno
+async def test_javascript_cannot_spawn_a_subprocess() -> None:
+    code = "new Deno.Command('sh', { args: ['-c', 'echo hi'] }).outputSync();\nitems = [];"
+    with pytest.raises(RuntimeError, match="sandbox blocked that operation"):
+        await CodeNode().execute(_ctx(code))
+
+
+@needs_deno
+async def test_javascript_error_leads_with_the_codes_own_message() -> None:
+    code = "throw new TypeError('bad shape');"
+    with pytest.raises(RuntimeError) as excinfo:
+        await CodeNode().execute(_ctx(code))
+    message = str(excinfo.value)
+    assert "TypeError: bad shape" in message
+    # I5: no Deno stack frames naming our launcher file.
+    assert "_tamtree_launcher" not in message
+
+
+@needs_deno
+async def test_javascript_times_out_and_is_killed() -> None:
+    code = "await new Promise((resolve) => setTimeout(resolve, 60000));"
+    with pytest.raises(RuntimeError, match="timed out after 1s and was killed"):
+        await CodeNode().execute(_ctx(code, timeout_s=1))
+
+
+async def test_unknown_language_names_the_supported_ones() -> None:
+    with pytest.raises(RuntimeError, match="choose one of: javascript, python"):
+        await CodeNode().execute(_ctx("items = []", language="ruby"))
+
+
+def test_missing_deno_is_a_plain_language_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("TAMTREE_DENO_BIN", raising=False)
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    with pytest.raises(MissingRuntime, match="needs the Deno runtime installed"):
+        _deno_binary()
+
+
+async def test_python_is_unchanged_by_the_javascript_path() -> None:
+    ctx = NodeTestContext(
+        inputs={"main": [Item.model_validate({"json": {"n": 1}})]},
+        params={
+            "language": "python",
+            "code": "items = [{'json': {'n': item['json']['n'] + 1}} for item in items]",
+        },
+    )
+    outputs = await CodeNode().execute(ctx)
+    assert [item.json_ for item in outputs["main"]] == [{"n": 2}]

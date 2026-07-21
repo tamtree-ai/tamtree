@@ -65,6 +65,36 @@ RUN useradd --system --user-group --home-dir /app --shell /usr/sbin/nologin tamt
     && mkdir -p /app \
     && chown tamtree:tamtree /app
 WORKDIR /app
+
+# Deno runs JavaScript Code nodes (D-CN2, signed off at CP-C2). Pinned to an
+# exact version and verified against its published checksum — never `latest`,
+# never `curl | sh`: a runtime upgrade is a sandbox change, so it has to be a
+# reviewable diff gated on the security suite. Bump the version and both sums
+# together.
+ARG DENO_VERSION=2.9.3
+ARG DENO_SHA256_AMD64=8101865641cbede56f08ad19c0a67a87df84bce127fee0d3e3e1f7467717ffa6
+ARG DENO_SHA256_ARM64=753937db98a4b56cbbbd26e8f00eb4b789191a229afec93f74bcfa4e79bc2c8b
+ARG TARGETARCH
+RUN set -eux; \
+    apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip; \
+    case "$TARGETARCH" in \
+      amd64) target=x86_64-unknown-linux-gnu; sha="$DENO_SHA256_AMD64" ;; \
+      arm64) target=aarch64-unknown-linux-gnu; sha="$DENO_SHA256_ARM64" ;; \
+      *) echo "unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/deno.zip \
+      "https://github.com/denoland/deno/releases/download/v${DENO_VERSION}/deno-${target}.zip"; \
+    echo "${sha}  /tmp/deno.zip" | sha256sum -c -; \
+    unzip -q /tmp/deno.zip -d /usr/local/bin; \
+    chmod 0755 /usr/local/bin/deno; \
+    rm /tmp/deno.zip; \
+    apt-get purge -y curl unzip && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*; \
+    deno --version
+# The module cache is written by the CN6 package installer (phase 3) only, never
+# by a run: user code gets --allow-read on its own scratch dir and nothing else.
+ENV DENO_DIR=/app/deno-cache
+RUN mkdir -p /app/deno-cache && chown tamtree:tamtree /app/deno-cache
+
 COPY --from=python-builder --chown=tamtree:tamtree /app/.venv /app/.venv
 COPY --from=frontend --chown=tamtree:tamtree /src/packages/frontend/dist /app/static
 # The WS6 widget bundle (P8.5): served at GET /widget.js for customer embeds.

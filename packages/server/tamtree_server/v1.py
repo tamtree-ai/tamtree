@@ -447,16 +447,59 @@ async def _check_skill_attachments(
     """Validate a flow's Agent-root attachments before it is saved or
     published: pinned skill versions must be `scan_status=clean` — `pending`
     blocks attach, `quarantined` rejects with 409 (WS3/D6) — and a referenced
-    standalone `agent_id` must exist (P-AGENTS). Runs inside the caller's
+    standalone `agent_id` must exist (P-AGENTS); and a Code node's egress must
+    fit inside the workspace policy (D-CN8). Runs inside the caller's
     workspace-scoped transaction so RLS keeps foreign rows invisible (they
     surface as not-found). Named for its original skill role; it is the single
-    gate every flow create/update/publish/test-run already calls."""
+    gate every flow create/update/publish/test-run already calls, which is why
+    the egress check belongs here rather than at four call sites free to drift
+    apart."""
     # Function-level import: attach_checks imports ApiError from this module,
     # so importing it at call time (not module load) avoids the cycle.
     from tamtree_server.attach_checks import check_skill_versions
 
     await check_skill_versions(conn, _pinned_skill_versions(definition, registry))
     await _check_agent_attachment(conn, definition, registry)
+    await _check_code_egress(conn, definition)
+    await _check_code_packages(conn, definition)
+
+
+async def _check_code_packages(conn: AsyncConnection, definition: FlowDefinition) -> None:
+    """CN6: validate each Code node's declared packages (T3.1).
+
+    Validation only — ensuring the `code_package_sets` rows and dispatching
+    resolution happens after the definition is written, in `sync_code_packages`,
+    so a save that is going to fail validation never creates a set."""
+    from tamtree_server.code_packages import node_package_sets
+
+    try:
+        node_package_sets(definition)
+    except ValueError as error:
+        raise ApiError(422, "validation_error", str(error)) from error
+
+
+async def _check_code_egress(conn: AsyncConnection, definition: FlowDefinition) -> None:
+    """D-CN8: a Code node may only ask for egress the workspace policy permits.
+
+    Checked at save time so the person who can fix it hears about it while they
+    are looking at the step. The runtime independently enforces whatever level a
+    node declares; this bounds what may be declared in the first place."""
+    from tamtree_nodes.code import build_hosts, resolve_network_level
+
+    from tamtree_server.code_egress import PolicyViolation, check_egress, load_policy
+
+    code_nodes = [node for node in definition.nodes if node.type == "tamtree.code"]
+    if not code_nodes:
+        return  # the common case: don't pay for the query
+    policy = await load_policy(conn)
+    for node in code_nodes:
+        try:
+            network = resolve_network_level(
+                node.params.get("network"), node.params.get("allow_network")
+            )
+            check_egress(policy, network, build_hosts(node.params.get("network_hosts")))
+        except (PolicyViolation, ValueError) as error:
+            raise ApiError(422, "validation_error", f"{node.id}: {error}") from error
 
 
 def _page_query(limit: int, cursor: str | None) -> tuple[int, str | None]:

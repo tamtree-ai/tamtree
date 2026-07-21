@@ -5,7 +5,7 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: bootstrap infra infra-down dev worker provision-roles gates test lint kernel-smoke security-smoke journey clean
+.PHONY: bootstrap infra infra-down dev worker provision-roles gates test lint kernel-smoke security-smoke clients clients-check journey clean
 
 # Local dev runs the api/worker as the non-owner NOBYPASSRLS roles — the api as
 # `tamtree_app`, the worker as `tamtree_engine` (+ `tamtree_threads` for its
@@ -69,6 +69,12 @@ kernel-smoke: ## §20.1 release gate: boot API + worker with zero plugins
 
 security-smoke: ## T2.5 release gate: fire the Code-node hostile payloads at a running instance
 	uv run python scripts/security_smoke.py --base-url $${TAMTREE_BASE_URL:-http://localhost:8000}
+
+clients: ## DP-A/R9: regenerate the typed client SDKs (Python + TS) from the /v1 OpenAPI schema
+	bash scripts/gen_clients.sh
+
+clients-check: clients ## fail if the committed clients/ are stale (CI determinism gate)
+	git diff --exit-code clients/
 
 journey: ## P2.8 build → run → inspect (needs infra + `make dev` + `uv run tamtree worker`)
 	pnpm --filter @tamtree/e2e journey

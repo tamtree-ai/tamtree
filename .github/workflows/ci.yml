@@ -95,6 +95,18 @@ jobs:
       # the smoke itself — the microkernel claim, falsifiable.
       - run: make kernel-smoke
 
+  clients:
+    name: generated client SDKs are committed + current (DP-A/R9)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+      - run: corepack enable
+      # Regenerate both clients from the /v1 OpenAPI schema and fail if the
+      # committed clients/ are stale — deterministic (pinned tool versions).
+      - run: make clients-check
+
   docs-build:
     name: mkdocs build --strict (P10.6)
     runs-on: ubuntu-latest

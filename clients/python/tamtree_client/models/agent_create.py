@@ -1,0 +1,211 @@
+from collections.abc import Mapping
+from typing import Any, TypeVar, Union, cast
+
+from attrs import define as _attrs_define
+from attrs import field as _attrs_field
+
+from ..models.agent_create_memory_mode import AgentCreateMemoryMode
+from ..models.agent_create_model_tier_type_0 import AgentCreateModelTierType0
+from ..types import UNSET, Unset
+
+T = TypeVar("T", bound="AgentCreate")
+
+
+@_attrs_define
+class AgentCreate:
+    """
+    Attributes:
+        name (str):
+        allow_general_subagents (Union[Unset, bool]):  Default: False.
+        instructions (Union[Unset, str]):  Default: 'You are the lead agent of this crew.'.
+        knowledge_base_ids (Union[Unset, list[str]]):
+        memory_mode (Union[Unset, AgentCreateMemoryMode]):  Default: AgentCreateMemoryMode.LONG_TERM.
+        model_profile_id (Union[None, Unset, str]):
+        model_tier (Union[AgentCreateModelTierType0, None, Unset]):
+        persona_id (Union[None, Unset, str]):
+        policy_ids (Union[Unset, list[str]]):
+        skill_version_ids (Union[Unset, list[str]]):
+        tool_ids (Union[Unset, list[str]]):
+    """
+
+    name: str
+    allow_general_subagents: Union[Unset, bool] = False
+    instructions: Union[Unset, str] = "You are the lead agent of this crew."
+    knowledge_base_ids: Union[Unset, list[str]] = UNSET
+    memory_mode: Union[Unset, AgentCreateMemoryMode] = AgentCreateMemoryMode.LONG_TERM
+    model_profile_id: Union[None, Unset, str] = UNSET
+    model_tier: Union[AgentCreateModelTierType0, None, Unset] = UNSET
+    persona_id: Union[None, Unset, str] = UNSET
+    policy_ids: Union[Unset, list[str]] = UNSET
+    skill_version_ids: Union[Unset, list[str]] = UNSET
+    tool_ids: Union[Unset, list[str]] = UNSET
+    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        name = self.name
+
+        allow_general_subagents = self.allow_general_subagents
+
+        instructions = self.instructions
+
+        knowledge_base_ids: Union[Unset, list[str]] = UNSET
+        if not isinstance(self.knowledge_base_ids, Unset):
+            knowledge_base_ids = self.knowledge_base_ids
+
+        memory_mode: Union[Unset, str] = UNSET
+        if not isinstance(self.memory_mode, Unset):
+            memory_mode = self.memory_mode.value
+
+        model_profile_id: Union[None, Unset, str]
+        if isinstance(self.model_profile_id, Unset):
+            model_profile_id = UNSET
+        else:
+            model_profile_id = self.model_profile_id
+
+        model_tier: Union[None, Unset, str]
+        if isinstance(self.model_tier, Unset):
+            model_tier = UNSET
+        elif isinstance(self.model_tier, AgentCreateModelTierType0):
+            model_tier = self.model_tier.value
+        else:
+            model_tier = self.model_tier
+
+        persona_id: Union[None, Unset, str]
+        if isinstance(self.persona_id, Unset):
+            persona_id = UNSET
+        else:
+            persona_id = self.persona_id
+
+        policy_ids: Union[Unset, list[str]] = UNSET
+        if not isinstance(self.policy_ids, Unset):
+            policy_ids = self.policy_ids
+
+        skill_version_ids: Union[Unset, list[str]] = UNSET
+        if not isinstance(self.skill_version_ids, Unset):
+            skill_version_ids = self.skill_version_ids
+
+        tool_ids: Union[Unset, list[str]] = UNSET
+        if not isinstance(self.tool_ids, Unset):
+            tool_ids = self.tool_ids
+
+        field_dict: dict[str, Any] = {}
+        field_dict.update(self.additional_properties)
+        field_dict.update(
+            {
+                "name": name,
+            }
+        )
+        if allow_general_subagents is not UNSET:
+            field_dict["allow_general_subagents"] = allow_general_subagents
+        if instructions is not UNSET:
+            field_dict["instructions"] = instructions
+        if knowledge_base_ids is not UNSET:
+            field_dict["knowledge_base_ids"] = knowledge_base_ids
+        if memory_mode is not UNSET:
+            field_dict["memory_mode"] = memory_mode
+        if model_profile_id is not UNSET:
+            field_dict["model_profile_id"] = model_profile_id
+        if model_tier is not UNSET:
+            field_dict["model_tier"] = model_tier
+        if persona_id is not UNSET:
+            field_dict["persona_id"] = persona_id
+        if policy_ids is not UNSET:
+            field_dict["policy_ids"] = policy_ids
+        if skill_version_ids is not UNSET:
+            field_dict["skill_version_ids"] = skill_version_ids
+        if tool_ids is not UNSET:
+            field_dict["tool_ids"] = tool_ids
+
+        return field_dict
+
+    @classmethod
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        d = dict(src_dict)
+        name = d.pop("name")
+
+        allow_general_subagents = d.pop("allow_general_subagents", UNSET)
+
+        instructions = d.pop("instructions", UNSET)
+
+        knowledge_base_ids = cast(list[str], d.pop("knowledge_base_ids", UNSET))
+
+        _memory_mode = d.pop("memory_mode", UNSET)
+        memory_mode: Union[Unset, AgentCreateMemoryMode]
+        if isinstance(_memory_mode, Unset):
+            memory_mode = UNSET
+        else:
+            memory_mode = AgentCreateMemoryMode(_memory_mode)
+
+        def _parse_model_profile_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        model_profile_id = _parse_model_profile_id(d.pop("model_profile_id", UNSET))
+
+        def _parse_model_tier(data: object) -> Union[AgentCreateModelTierType0, None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                model_tier_type_0 = AgentCreateModelTierType0(data)
+
+                return model_tier_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union[AgentCreateModelTierType0, None, Unset], data)
+
+        model_tier = _parse_model_tier(d.pop("model_tier", UNSET))
+
+        def _parse_persona_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        persona_id = _parse_persona_id(d.pop("persona_id", UNSET))
+
+        policy_ids = cast(list[str], d.pop("policy_ids", UNSET))
+
+        skill_version_ids = cast(list[str], d.pop("skill_version_ids", UNSET))
+
+        tool_ids = cast(list[str], d.pop("tool_ids", UNSET))
+
+        agent_create = cls(
+            name=name,
+            allow_general_subagents=allow_general_subagents,
+            instructions=instructions,
+            knowledge_base_ids=knowledge_base_ids,
+            memory_mode=memory_mode,
+            model_profile_id=model_profile_id,
+            model_tier=model_tier,
+            persona_id=persona_id,
+            policy_ids=policy_ids,
+            skill_version_ids=skill_version_ids,
+            tool_ids=tool_ids,
+        )
+
+        agent_create.additional_properties = d
+        return agent_create
+
+    @property
+    def additional_keys(self) -> list[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties

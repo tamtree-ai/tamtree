@@ -1,0 +1,115 @@
+from collections.abc import Mapping
+from typing import Any, TypeVar
+
+from attrs import define as _attrs_define
+from attrs import field as _attrs_field
+
+T = TypeVar("T", bound="PrivacyEraseResult")
+
+
+@_attrs_define
+class PrivacyEraseResult:
+    """
+    Attributes:
+        conversations_deleted (int):
+        end_user_id (str):
+        feedback_deleted (int):
+        kb_documents_deleted (int):
+        memories_deleted (int):
+        runs_deleted (int):
+        thread_erase_dispatched (bool):
+        threads_dispatched (int):
+    """
+
+    conversations_deleted: int
+    end_user_id: str
+    feedback_deleted: int
+    kb_documents_deleted: int
+    memories_deleted: int
+    runs_deleted: int
+    thread_erase_dispatched: bool
+    threads_dispatched: int
+    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        conversations_deleted = self.conversations_deleted
+
+        end_user_id = self.end_user_id
+
+        feedback_deleted = self.feedback_deleted
+
+        kb_documents_deleted = self.kb_documents_deleted
+
+        memories_deleted = self.memories_deleted
+
+        runs_deleted = self.runs_deleted
+
+        thread_erase_dispatched = self.thread_erase_dispatched
+
+        threads_dispatched = self.threads_dispatched
+
+        field_dict: dict[str, Any] = {}
+        field_dict.update(self.additional_properties)
+        field_dict.update(
+            {
+                "conversations_deleted": conversations_deleted,
+                "end_user_id": end_user_id,
+                "feedback_deleted": feedback_deleted,
+                "kb_documents_deleted": kb_documents_deleted,
+                "memories_deleted": memories_deleted,
+                "runs_deleted": runs_deleted,
+                "thread_erase_dispatched": thread_erase_dispatched,
+                "threads_dispatched": threads_dispatched,
+            }
+        )
+
+        return field_dict
+
+    @classmethod
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        d = dict(src_dict)
+        conversations_deleted = d.pop("conversations_deleted")
+
+        end_user_id = d.pop("end_user_id")
+
+        feedback_deleted = d.pop("feedback_deleted")
+
+        kb_documents_deleted = d.pop("kb_documents_deleted")
+
+        memories_deleted = d.pop("memories_deleted")
+
+        runs_deleted = d.pop("runs_deleted")
+
+        thread_erase_dispatched = d.pop("thread_erase_dispatched")
+
+        threads_dispatched = d.pop("threads_dispatched")
+
+        privacy_erase_result = cls(
+            conversations_deleted=conversations_deleted,
+            end_user_id=end_user_id,
+            feedback_deleted=feedback_deleted,
+            kb_documents_deleted=kb_documents_deleted,
+            memories_deleted=memories_deleted,
+            runs_deleted=runs_deleted,
+            thread_erase_dispatched=thread_erase_dispatched,
+            threads_dispatched=threads_dispatched,
+        )
+
+        privacy_erase_result.additional_properties = d
+        return privacy_erase_result
+
+    @property
+    def additional_keys(self) -> list[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties

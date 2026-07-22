@@ -23,6 +23,7 @@ import asyncio
 import json
 import re
 from collections.abc import AsyncIterator
+from datetime import datetime
 from typing import Any
 from urllib.parse import urlparse
 
@@ -170,5 +171,55 @@ class S3ObjectStore:
                         batch = []
             if batch:
                 self._client.delete_objects(Bucket=self._bucket, Delete={"Objects": batch})
+
+        await asyncio.to_thread(_delete)
+
+    async def iter_keys(self, prefix: str) -> AsyncIterator[tuple[str, datetime]]:
+        """Yield `(logical_key, last_modified_utc)` for every object under
+        `prefix` (T9.2 GC). Pages `list_objects_v2` and advances one page per
+        worker-thread hop so the listing never blocks the event loop and a huge
+        bucket is not buffered whole. The backend `.json`/`.bin` suffix and the
+        URL `prefix` namespace are stripped so the key returned is the same
+        logical key `get_bytes`/`delete` take. S3 `LastModified` is already a
+        tz-aware UTC datetime."""
+        parts = [part for part in prefix.split("/") if part]
+        if any(not _KEY_SEGMENT.match(part) or set(part) == {"."} for part in parts):
+            raise ValueError(f"invalid object key prefix {prefix!r}")
+        joined = "/".join(parts)
+        full = f"{self._prefix}/{joined}" if self._prefix else joined
+        strip = f"{self._prefix}/" if self._prefix else ""
+
+        pages = await asyncio.to_thread(
+            lambda: iter(
+                self._client.get_paginator("list_objects_v2").paginate(
+                    Bucket=self._bucket, Prefix=full
+                )
+            )
+        )
+        sentinel: Any = object()
+        while True:
+            page = await asyncio.to_thread(next, pages, sentinel)
+            if page is sentinel:
+                break
+            for obj in page.get("Contents", []):
+                raw = obj["Key"]
+                if strip and raw.startswith(strip):
+                    raw = raw[len(strip) :]
+                if raw.endswith(".json"):
+                    logical = raw[: -len(".json")]
+                elif raw.endswith(".bin"):
+                    logical = raw[: -len(".bin")]
+                else:
+                    continue
+                if logical.startswith(prefix):
+                    yield logical, obj["LastModified"]
+
+    async def delete(self, key: str) -> None:
+        """Delete a single object by logical key across both channels (T9.2 GC).
+        A missing key is a no-op — S3 `delete_object` is idempotent."""
+
+        def _delete() -> None:
+            for suffix in (".json", ".bin"):
+                self._client.delete_object(Bucket=self._bucket, Key=self._key(key, suffix))
 
         await asyncio.to_thread(_delete)

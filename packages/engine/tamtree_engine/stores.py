@@ -8,10 +8,12 @@ The in-memory store backs tests; the filesystem store backs single-node dev
 an S3-compatible store lands with WS8.
 """
 
+import contextlib
 import json
 import re
 import shutil
 from collections.abc import AsyncIterator, Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -145,6 +147,23 @@ class ObjectStore(Protocol):
         and raw channels). Used by the GDPR erase sweep (P6.8) to drop all of a
         subject's run payloads under `ws/{ws}/runs/{run_id}/`. A prefix with no
         matches is a no-op."""
+        ...
+
+    def iter_keys(self, prefix: str) -> AsyncIterator[tuple[str, datetime]]:
+        """Yield `(logical_key, last_modified_utc)` for every object under
+        `prefix` (T9.2 GC). The key is the logical key (no channel suffix, no
+        backend prefix) so callers work in the same key space as
+        `get_bytes`/`delete`. Additive: `WorkspaceObjectStore` falls back to an
+        empty iterator for any composed backend that predates this method, so
+        third-party stores keep working (GC just finds nothing there)."""
+        ...
+
+    async def delete(self, key: str) -> None:
+        """Delete a single object by logical key across both channels (T9.2 GC
+        reclaims `ws/{ws}/binary/{id}` leaves, which `delete_prefix` cannot —
+        its trailing-slash semantics only match child paths like an asset's
+        `{id}/content`). A missing key is a no-op. Additive: composed backends
+        without it are treated as no-op by `WorkspaceObjectStore`."""
         ...
 
 
@@ -625,15 +644,20 @@ class InMemoryObjectStore:
     def __init__(self) -> None:
         self._json: dict[str, Any] = {}
         self._bytes: dict[str, bytes] = {}
+        # T9.2: per-key last-write time so the GC TTL sweep has a clock. Tests
+        # can back-date an entry via `set_mtime` to exercise the cutoff.
+        self._times: dict[str, datetime] = {}
 
     async def put_json(self, key: str, value: Any) -> None:
         self._json[key] = value
+        self._times[key] = datetime.now(UTC)
 
     async def get_json(self, key: str) -> Any | None:
         return self._json.get(key)
 
     async def put_bytes(self, key: str, data: bytes) -> None:
         self._bytes[key] = data
+        self._times[key] = datetime.now(UTC)
 
     async def get_bytes(self, key: str) -> bytes | None:
         return self._bytes.get(key)
@@ -647,6 +671,21 @@ class InMemoryObjectStore:
         for store in (self._json, self._bytes):
             for key in [k for k in store if k.startswith(prefix)]:
                 del store[key]
+                self._times.pop(key, None)
+
+    async def iter_keys(self, prefix: str) -> AsyncIterator[tuple[str, datetime]]:
+        for key in [*self._json, *self._bytes]:
+            if key.startswith(prefix):
+                yield key, self._times.get(key, datetime.now(UTC))
+
+    async def delete(self, key: str) -> None:
+        self._json.pop(key, None)
+        self._bytes.pop(key, None)
+        self._times.pop(key, None)
+
+    def set_mtime(self, key: str, when: datetime) -> None:
+        """Test seam: back-date an object so the GC cutoff can be exercised."""
+        self._times[key] = when
 
 
 _KEY_SEGMENT = re.compile(r"^[A-Za-z0-9._-]+$")
@@ -654,6 +693,41 @@ _KEY_SEGMENT = re.compile(r"^[A-Za-z0-9._-]+$")
 # Download streaming chunk (R4): read/emit large objects a megabyte at a time
 # rather than buffering the whole object in memory.
 _STREAM_CHUNK_BYTES = 1024 * 1024
+
+
+async def gc_orphan_binaries(
+    store: "ObjectStore",
+    *,
+    now: datetime,
+    ttl: timedelta,
+    max_deletes: int | None = None,
+) -> int:
+    """T9.2: reclaim run-orphan scratch under `ws/{ws}/binary/{id}`.
+
+    A `put_binary` mints `ws/{ws}/binary/{uuid7}` and forgets it; a `Save Asset`
+    graduates the bytes into `ws/{ws}/assets/…` but leaves the scratch behind.
+    There is no durable row referencing these keys, so the sweep is **TTL-based,
+    not reference-traced**: delete only objects older than `ttl`. The TTL must
+    exceed the maximum run/conversation lifetime so a long-parked crew's still-
+    reachable scratch (a live `BinaryRef` in run output or a checkpoint) is never
+    reclaimed — bytes are refs-only in Temporal history (§6.2), so no workflow
+    history holds them and the only live holders are TTL-bounded.
+
+    Operates on the raw store across all workspaces (a maintenance context), and
+    targets exactly the `binary/` leaf (`ws/{ws}/binary/{id}`) — never `assets/`
+    or `runs/`. Returns the number of objects deleted; `max_deletes` bounds one
+    sweep so a huge backlog is drained over several runs."""
+    cutoff = now - ttl
+    deleted = 0
+    async for key, modified in store.iter_keys("ws/"):
+        parts = key.split("/")
+        is_binary_leaf = len(parts) == 4 and parts[0] == "ws" and parts[2] == "binary"
+        if is_binary_leaf and modified < cutoff:
+            await store.delete(key)
+            deleted += 1
+            if max_deletes is not None and deleted >= max_deletes:
+                break
+    return deleted
 
 
 class ObjectStoreTenantError(ValueError):
@@ -736,6 +810,25 @@ class WorkspaceObjectStore:
     async def delete_prefix(self, prefix: str) -> None:
         await self._inner.delete_prefix(self.guard(prefix))
 
+    async def iter_keys(self, prefix: str) -> AsyncIterator[tuple[str, datetime]]:
+        # Tenant fence: only this workspace's own prefix may be listed. A listing
+        # prefix conventionally carries a trailing slash (`ws/{ws}/binary/`),
+        # which `guard` would read as an empty final segment, so validate the
+        # slash-stripped form. Falls back to an empty iterator for a composed
+        # backend without iter_keys.
+        self.guard(prefix.rstrip("/") or prefix)
+        inner_iter = getattr(self._inner, "iter_keys", None)
+        if inner_iter is None:
+            return
+        async for key, modified in inner_iter(prefix):
+            yield key, modified
+
+    async def delete(self, key: str) -> None:
+        guarded = self.guard(key)
+        inner_delete = getattr(self._inner, "delete", None)
+        if inner_delete is not None:
+            await inner_delete(guarded)
+
 
 class FileObjectStore:
     """§18.1 dev backend (`TAMTREE_OBJECT_STORE=file://…`): keys map straight
@@ -797,3 +890,27 @@ class FileObjectStore:
         target = self._root.joinpath(*parts)
         if target.is_dir():
             shutil.rmtree(target)
+
+    async def iter_keys(self, prefix: str) -> AsyncIterator[tuple[str, datetime]]:
+        parts = [part for part in prefix.split("/") if part]
+        if any(not _KEY_SEGMENT.match(part) or set(part) == {"."} for part in parts):
+            raise ValueError(f"invalid object key prefix {prefix!r}")
+        base = self._root.joinpath(*parts) if parts else self._root
+        if not base.exists():
+            return
+        for path in base.rglob("*"):
+            if not path.is_file() or path.suffix not in (".json", ".bin"):
+                continue
+            rel = path.relative_to(self._root)
+            # Reconstruct the logical key: path segments joined by "/", suffix
+            # stripped (the `.json`/`.bin` channel marker is not part of it).
+            logical = "/".join((*rel.parts[:-1], rel.stem))
+            if logical.startswith(prefix):
+                mtime = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
+                yield logical, mtime
+
+    async def delete(self, key: str) -> None:
+        for suffix in (".json", ".bin"):
+            path = self._path(key, suffix)
+            with contextlib.suppress(FileNotFoundError):
+                path.unlink()

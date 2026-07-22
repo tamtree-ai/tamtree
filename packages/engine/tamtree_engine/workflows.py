@@ -38,6 +38,8 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_engine.models import (
         MAX_NESTING_DEPTH,
         AsyncGuardrailInput,
+        BinaryGcInput,
+        BinaryGcResult,
         CollectPipelineCallInput,
         CrewRunInput,
         CrewSegmentInput,
@@ -89,6 +91,7 @@ with workflow.unsafe.imports_passed_through():
     )
 
 __all__ = [
+    "BinaryGcWorkflow",
     "CrewWorkflow",
     "EvalRunWorkflow",
     "KbIngestWorkflow",
@@ -111,6 +114,10 @@ _CONTINUE_AS_NEW_TURNS = 40  # §6.4: Continue-As-New threshold (fixed)
 
 _HOUSEKEEPING_TIMEOUT = timedelta(seconds=30)
 _HOUSEKEEPING_RETRY = RetryPolicy(maximum_attempts=5)
+# T9.2 GC sweeps the whole `ws/` listing (bounded by `max_deletes` deletes, but
+# the listing itself can be large), so it gets a roomier start-to-close than the
+# per-workspace housekeeping calls.
+_GC_TIMEOUT = timedelta(minutes=15)
 # P6.4 memory extraction makes an LLM + embedding call, so it needs a longer
 # window than the other housekeeping activities; retries are bounded (the write
 # is idempotent on a deterministic memory id) and any final failure is swallowed
@@ -917,6 +924,24 @@ class PrivacyEraseWorkflow:
             CrewActivities.erase_threads,
             inp,
             start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+
+
+@workflow.defn
+class BinaryGcWorkflow:
+    """P14 T9.2 orphan-scratch GC (tamtree-system): one scheduled sweep that
+    reclaims run-orphan `ws/{ws}/binary/{id}` objects older than the TTL. Runs
+    on a fixed system Schedule (overlap SKIP, so a slow sweep is never doubled);
+    fail-soft — a raising sweep is retried by `_HOUSEKEEPING_RETRY` and the next
+    tick catches up (the TTL cutoff makes it idempotent)."""
+
+    @workflow.run
+    async def run(self, inp: BinaryGcInput) -> BinaryGcResult:
+        return await workflow.execute_activity_method(
+            PipelineActivities.sweep_orphan_binaries,
+            inp,
+            start_to_close_timeout=_GC_TIMEOUT,
             retry_policy=_HOUSEKEEPING_RETRY,
         )
 

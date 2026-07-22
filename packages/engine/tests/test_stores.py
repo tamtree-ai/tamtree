@@ -2,11 +2,13 @@
 test-run definition path — `load_execution_plan` on a `flow_version = 0` run
 reads the snapshot from the object store, never the flow provider."""
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
 from tamtree_engine import (
+    BinaryGcInput,
     EngineSettings,
     FileObjectStore,
     InMemoryObjectStore,
@@ -14,6 +16,7 @@ from tamtree_engine import (
     RuntimeContext,
     WorkspaceObjectStore,
     draft_definition_key,
+    gc_orphan_binaries,
 )
 from tamtree_engine.activities.pipeline import PipelineActivities
 from tamtree_engine.models import RunInput
@@ -186,6 +189,87 @@ async def test_ws_store_forged_key_cannot_read_another_tenant() -> None:
 def test_ws_store_rejects_bad_workspace_id() -> None:
     with pytest.raises(ObjectStoreTenantError):
         WorkspaceObjectStore(InMemoryObjectStore(), "../evil")
+
+
+# -- T9.2 orphan-binary GC -----------------------------------------------------
+
+
+async def test_gc_targets_aged_binary_leaves_only() -> None:
+    store = InMemoryObjectStore()
+    now = datetime.now(UTC)
+    # Two workspaces' scratch: one aged, one fresh.
+    await store.put_bytes("ws/w1/binary/old", b"o")
+    await store.put_bytes("ws/w2/binary/old", b"o2")
+    await store.put_bytes("ws/w1/binary/fresh", b"f")
+    # Non-binary keys must never be touched even when aged.
+    await store.put_bytes("ws/w1/assets/a1/content", b"asset")
+    await store.put_json("ws/w1/runs/r1/out", {"a": 1})
+    for key in (
+        "ws/w1/binary/old",
+        "ws/w2/binary/old",
+        "ws/w1/assets/a1/content",
+        "ws/w1/runs/r1/out",
+    ):
+        store.set_mtime(key, now - timedelta(days=40))
+
+    deleted = await gc_orphan_binaries(store, now=now, ttl=timedelta(days=30))
+
+    assert deleted == 2
+    assert await store.get_bytes("ws/w1/binary/old") is None
+    assert await store.get_bytes("ws/w2/binary/old") is None
+    assert await store.get_bytes("ws/w1/binary/fresh") == b"f"  # within TTL
+    assert await store.get_bytes("ws/w1/assets/a1/content") == b"asset"
+    assert await store.get_json("ws/w1/runs/r1/out") == {"a": 1}
+
+
+async def test_gc_max_deletes_bounds_one_sweep() -> None:
+    store = InMemoryObjectStore()
+    now = datetime.now(UTC)
+    for i in range(5):
+        await store.put_bytes(f"ws/w1/binary/b{i}", b"x")
+        store.set_mtime(f"ws/w1/binary/b{i}", now - timedelta(days=40))
+    deleted = await gc_orphan_binaries(store, now=now, ttl=timedelta(days=30), max_deletes=2)
+    assert deleted == 2
+    remaining = [k async for k, _ in store.iter_keys("ws/w1/binary/")]
+    assert len(remaining) == 3
+
+
+async def test_ws_store_iter_keys_and_delete_are_tenant_guarded() -> None:
+    ws, inner = _ws_store("w1")
+    await inner.put_bytes("ws/w1/binary/mine", b"x")
+    await inner.put_bytes("ws/w2/binary/theirs", b"y")
+    # iter_keys only ever lists this workspace's own prefix.
+    keys = {k async for k, _ in ws.iter_keys("ws/w1/binary/")}
+    assert keys == {"ws/w1/binary/mine"}
+    with pytest.raises(ObjectStoreTenantError):
+        [k async for k, _ in ws.iter_keys("ws/w2/binary/")]
+    with pytest.raises(ObjectStoreTenantError):
+        await ws.delete("ws/w2/binary/theirs")
+    await ws.delete("ws/w1/binary/mine")
+    assert await inner.get_bytes("ws/w1/binary/mine") is None
+    assert await inner.get_bytes("ws/w2/binary/theirs") == b"y"
+
+
+async def test_ws_store_iter_keys_falls_back_empty_for_legacy_backend() -> None:
+    class _Legacy:  # no iter_keys / delete
+        async def get_bytes(self, key: str) -> bytes | None:
+            return None
+
+    ws = WorkspaceObjectStore(_Legacy(), "w1")  # type: ignore[arg-type]
+    assert [k async for k, _ in ws.iter_keys("ws/w1/binary/")] == []
+    await ws.delete("ws/w1/binary/x")  # no-op, does not raise
+
+
+async def test_sweep_orphan_binaries_activity() -> None:
+    store = InMemoryObjectStore()
+    now = datetime.now(UTC)
+    await store.put_bytes("ws/w1/binary/old", b"o")
+    store.set_mtime("ws/w1/binary/old", now - timedelta(days=40))
+    await store.put_bytes("ws/w1/binary/fresh", b"f")
+    result = await _activities(store).sweep_orphan_binaries(BinaryGcInput(ttl_days=30.0))
+    assert result.deleted == 1
+    assert await store.get_bytes("ws/w1/binary/old") is None
+    assert await store.get_bytes("ws/w1/binary/fresh") == b"f"
 
 
 # -- draft-run definition loading (§6.2 flow_version = 0) -----------------------

@@ -855,6 +855,27 @@ class PromotionOutcome(BaseModel):
     results: list[PromotionGateResult] = Field(default_factory=list)
 
 
+# -- P14 T9.2 orphan-binary GC (tamtree-system) ----------------------------------
+
+
+class BinaryGcInput(BaseModel):
+    """`BinaryGcWorkflow` argument (tamtree-system, P14 T9.2): one orphan-scratch
+    sweep. `ttl_days` must exceed the maximum run/conversation lifetime so a
+    still-dereferenceable `BinaryRef` (live in run output or a parked crew) is
+    never reclaimed — the sweep is TTL-based, not reference-traced.
+    `max_deletes` bounds one sweep so a large backlog drains over several ticks
+    (None = unbounded)."""
+
+    ttl_days: float = 30.0
+    max_deletes: int | None = None
+
+
+class BinaryGcResult(BaseModel):
+    """How many orphan `ws/{ws}/binary/{id}` objects the sweep reclaimed."""
+
+    deleted: int = 0
+
+
 # -- P7.6 online quality (tamtree-system) ----------------------------------------
 
 

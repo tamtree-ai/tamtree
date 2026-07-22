@@ -41,6 +41,8 @@ from tamtree_engine.local import LocalRunResult, run_flow_locally
 from tamtree_engine.models import (
     MAX_NESTING_DEPTH,
     AttachmentRef,
+    BinaryGcInput,
+    BinaryGcResult,
     CollectPipelineCallInput,
     CrewRunInput,
     CrewSegmentInput,
@@ -123,6 +125,7 @@ from tamtree_engine.stores import (
     SkillScanGateway,
     WorkspaceObjectStore,
     draft_definition_key,
+    gc_orphan_binaries,
     nested_trigger_input_key,
     run_options_key,
     step_output_key,
@@ -130,6 +133,7 @@ from tamtree_engine.stores import (
     trigger_input_key,
 )
 from tamtree_engine.workflows import (
+    BinaryGcWorkflow,
     CrewWorkflow,
     EvalRunWorkflow,
     OnlineEvalWorkflow,
@@ -157,6 +161,9 @@ __all__ = [
     "AssetRecord",
     "AssetTxFactory",
     "AttachmentRef",
+    "BinaryGcInput",
+    "BinaryGcResult",
+    "BinaryGcWorkflow",
     "CollectPipelineCallInput",
     "CrewActivities",
     "CrewRunInput",
@@ -254,6 +261,7 @@ __all__ = [
     "data_edges",
     "draft_definition_key",
     "evaluate",
+    "gc_orphan_binaries",
     "nested_trigger_input_key",
     "partial_run_nodes",
     "resolve",

@@ -34,6 +34,10 @@ class Settings(BaseSettings):
         default="",
         validation_alias=AliasChoices("TAMTREE_S3_REGION", "AWS_REGION"),
     )
+    # P14 T9.2: age (days) an orphan `ws/{ws}/binary/{id}` scratch object must
+    # exceed before the daily GC sweep reclaims it. Must stay well above the max
+    # run/conversation lifetime so a still-live BinaryRef is never reclaimed.
+    binary_gc_ttl_days: int = Field(default=30, validation_alias="TAMTREE_BINARY_GC_TTL_DAYS")
     # Optional external Qdrant vector store (P6.3). Unset ⇒ the qdrant adapter
     # stays unregistered and KBs use the built-in pgvector default.
     qdrant_url: str = Field(default="", validation_alias="TAMTREE_QDRANT_URL")

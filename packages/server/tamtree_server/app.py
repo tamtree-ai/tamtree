@@ -277,12 +277,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 logger.warning("temporal system ns unavailable; KB ingest will not fire: %s", exc)
                 temporal_system = None
             if temporal_system is not None:
-                from tamtree_server.system_schedules import ensure_online_eval_schedule
+                from tamtree_server.system_schedules import (
+                    ensure_binary_gc_schedule,
+                    ensure_online_eval_schedule,
+                )
 
                 try:
                     await ensure_online_eval_schedule(temporal_system)
                 except Exception as exc:  # best-effort like the connect above
                     logger.warning("online-eval schedule bootstrap failed: %s", exc)
+                try:
+                    await ensure_binary_gc_schedule(
+                        temporal_system, ttl_days=settings.binary_gc_ttl_days
+                    )
+                except Exception as exc:  # best-effort like the connect above
+                    logger.warning("binary-gc schedule bootstrap failed: %s", exc)
 
             app.state.v1 = V1Deps(
                 db=engine,

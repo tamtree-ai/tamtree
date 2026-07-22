@@ -10,7 +10,7 @@ import json
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, cast
 
@@ -49,6 +49,8 @@ from tamtree_engine.assets import DbAssetStore
 from tamtree_engine.expressions import ExpressionScope, resolve
 from tamtree_engine.graph import ExecutionPlan, data_edges, partial_run_nodes
 from tamtree_engine.models import (
+    BinaryGcInput,
+    BinaryGcResult,
     EmitOutputInput,
     ErrorRunInput,
     FinalizeRunInput,
@@ -80,6 +82,7 @@ from tamtree_engine.stores import (
     ObjectStore,
     WorkspaceObjectStore,
     draft_definition_key,
+    gc_orphan_binaries,
     nested_trigger_input_key,
     run_options_key,
     step_output_key,
@@ -225,6 +228,20 @@ class PipelineActivities:
         if self._ctx.object_store is None:
             raise ApplicationError("worker booted without an object store", non_retryable=True)
         return self._ctx.object_store
+
+    @activity.defn
+    async def sweep_orphan_binaries(self, inp: BinaryGcInput) -> BinaryGcResult:
+        """P14 T9.2: reclaim run-orphan `ws/{ws}/binary/{id}` scratch across all
+        workspaces (a maintenance context, so the raw store — not a
+        `WorkspaceObjectStore`). TTL-based, never reference-traced: see
+        `gc_orphan_binaries` in `stores.py` for why the TTL alone is safe."""
+        deleted = await gc_orphan_binaries(
+            self._store(),
+            now=datetime.now(UTC),
+            ttl=timedelta(days=inp.ttl_days),
+            max_deletes=inp.max_deletes,
+        )
+        return BinaryGcResult(deleted=deleted)
 
     def _flows(self) -> FlowProvider:
         if self._ctx.flows is None:

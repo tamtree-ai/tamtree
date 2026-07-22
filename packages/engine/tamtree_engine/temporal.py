@@ -34,6 +34,7 @@ with workflow.unsafe.imports_passed_through():
     )
     from tamtree_engine.runtime import RuntimeContext
     from tamtree_engine.workflows import (
+        BinaryGcWorkflow,
         CrewWorkflow,
         EvalRunWorkflow,
         KbIngestWorkflow,
@@ -169,6 +170,7 @@ class TestConnectionWorkflow:
 
 
 WORKFLOWS: list[type] = [
+    BinaryGcWorkflow,
     CrewWorkflow,
     EvalRunWorkflow,
     HelloWorkflow,
@@ -225,6 +227,7 @@ def create_worker(
             system.resolve_extension,
             system.probe_model_connection,
             pipeline.load_execution_plan,
+            pipeline.sweep_orphan_binaries,
             pipeline.run_node,
             pipeline.create_scheduled_run,
             pipeline.execute_poll,

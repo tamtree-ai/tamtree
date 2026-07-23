@@ -396,6 +396,63 @@ async def check_concurrency(conn: AsyncConnection, workspace_id: str) -> None:
         raise ApiError(429, CONCURRENCY_LIMIT_CODE, CONCURRENCY_LIMIT_MESSAGE)
 
 
+# CodeNode.manifest.name — the one node that executes on `SubprocessToolRuntime`,
+# the compute-isolation surface SEC-D3 gates. Stable per §20.3 (append-only).
+_CODE_NODE_TYPE = "tamtree.code"
+
+
+async def check_compute_entitlements(
+    engine: AsyncEngine,
+    ctx: WorkspaceContext,
+    *,
+    registry: PluginRegistry,
+    definition: FlowDefinition,
+) -> None:
+    """SEC-D3 (§7.1.D) trust-boundary gate: the subprocess sandbox is
+    defence-in-depth *within* a workspace, not hostile-tenant isolation, so a
+    hosted multi-tenant deployment must not run Code nodes — or their network
+    egress — on the shared `SubprocessToolRuntime`. Consult the `EntitlementGate`
+    before a Code-node-bearing flow is published or test-run; the OSS default
+    (`AllowAllEntitlementGate`) allows everything, so single-tenant is
+    unaffected. A denial fails **closed** with 403 + an `entitlement.denied`
+    audit row so the SaaS control plane sees the attempt. The control plane
+    swaps in its own gate via the hook registry (§17.7)."""
+    code_nodes = [node for node in definition.nodes if node.type == _CODE_NODE_TYPE]
+    if not code_nodes:
+        return
+    gate = registry.entitlement_gate()
+    # Any Code node needs `code_node`; a network-enabled one also needs the
+    # stricter `network_egress` (raw sockets escape SafeHttpClient — SEC-C3).
+    features = ["code_node"]
+    if any(bool(node.params.get("allow_network")) for node in code_nodes):
+        features.append("network_egress")
+    for feature in features:
+        if await gate.check(ctx.workspace_id, feature):
+            continue
+        # Audit the denial in its own short transaction so the row commits even
+        # though the caller's publish/run transaction rolls back on the 403
+        # (mirrors policies_api._audit_denied).
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"),
+                {"ws": ctx.workspace_id},
+            )
+            await record_audit(
+                conn,
+                ctx,
+                action="entitlement.denied",
+                target_type="flow",
+                outcome="denied",
+                metadata={"feature": feature},
+            )
+        raise ApiError(
+            403,
+            "entitlement_denied",
+            f"this workspace's plan does not permit {feature.replace('_', ' ')}"
+            " on the shared runtime (SEC-D3)",
+        )
+
+
 def _pinned_agent_ids(definition: FlowDefinition, registry: PluginRegistry) -> list[str]:
     """`agent_id`s referenced by Agent root nodes (one per crew flow today)."""
     manifests = {name: impl.manifest for name, impl in registry.nodes().items()}
@@ -447,16 +504,59 @@ async def _check_skill_attachments(
     """Validate a flow's Agent-root attachments before it is saved or
     published: pinned skill versions must be `scan_status=clean` — `pending`
     blocks attach, `quarantined` rejects with 409 (WS3/D6) — and a referenced
-    standalone `agent_id` must exist (P-AGENTS). Runs inside the caller's
+    standalone `agent_id` must exist (P-AGENTS); and a Code node's egress must
+    fit inside the workspace policy (D-CN8). Runs inside the caller's
     workspace-scoped transaction so RLS keeps foreign rows invisible (they
     surface as not-found). Named for its original skill role; it is the single
-    gate every flow create/update/publish/test-run already calls."""
+    gate every flow create/update/publish/test-run already calls, which is why
+    the egress check belongs here rather than at four call sites free to drift
+    apart."""
     # Function-level import: attach_checks imports ApiError from this module,
     # so importing it at call time (not module load) avoids the cycle.
     from tamtree_server.attach_checks import check_skill_versions
 
     await check_skill_versions(conn, _pinned_skill_versions(definition, registry))
     await _check_agent_attachment(conn, definition, registry)
+    await _check_code_egress(conn, definition)
+    await _check_code_packages(conn, definition)
+
+
+async def _check_code_packages(conn: AsyncConnection, definition: FlowDefinition) -> None:
+    """CN6: validate each Code node's declared packages (T3.1).
+
+    Validation only — ensuring the `code_package_sets` rows and dispatching
+    resolution happens after the definition is written, in `sync_code_packages`,
+    so a save that is going to fail validation never creates a set."""
+    from tamtree_server.code_packages import node_package_sets
+
+    try:
+        node_package_sets(definition)
+    except ValueError as error:
+        raise ApiError(422, "validation_error", str(error)) from error
+
+
+async def _check_code_egress(conn: AsyncConnection, definition: FlowDefinition) -> None:
+    """D-CN8: a Code node may only ask for egress the workspace policy permits.
+
+    Checked at save time so the person who can fix it hears about it while they
+    are looking at the step. The runtime independently enforces whatever level a
+    node declares; this bounds what may be declared in the first place."""
+    from tamtree_nodes.code import build_hosts, resolve_network_level
+
+    from tamtree_server.code_egress import PolicyViolation, check_egress, load_policy
+
+    code_nodes = [node for node in definition.nodes if node.type == "tamtree.code"]
+    if not code_nodes:
+        return  # the common case: don't pay for the query
+    policy = await load_policy(conn)
+    for node in code_nodes:
+        try:
+            network = resolve_network_level(
+                node.params.get("network"), node.params.get("allow_network")
+            )
+            check_egress(policy, network, build_hosts(node.params.get("network_hosts")))
+        except (PolicyViolation, ValueError) as error:
+            raise ApiError(422, "validation_error", f"{node.id}: {error}") from error
 
 
 def _page_query(limit: int, cursor: str | None) -> tuple[int, str | None]:
@@ -570,6 +670,8 @@ async def create_flow(body: FlowCreate, deps: DepsDep) -> FlowOut:
         # Validates + attach-checks the draft (skill scans, agent refs) too.
         staged = await stage_publish(
             conn,
+            ctx=_audit_ctx(deps, None),
+            db=deps.db,
             registry=deps.registry,
             temporal=deps.temporal,
             workspace_id=deps.workspace_id,
@@ -652,6 +754,8 @@ async def publish_flow_v1(flow_id: str, deps: DepsDep, context: V1AuthDep) -> Fl
     async with _tx(deps) as conn:
         staged = await stage_publish(
             conn,
+            ctx=_audit_ctx(deps, context),
+            db=deps.db,
             registry=deps.registry,
             temporal=deps.temporal,
             workspace_id=deps.workspace_id,

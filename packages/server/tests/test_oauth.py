@@ -18,7 +18,7 @@ from tamtree_sdk import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.credentials import configure as configure_credentials
-from tamtree_server.crypto import EnvelopeCrypto
+from tamtree_server.crypto import EnvelopeCrypto, credential_aad
 from tamtree_server.oauth import oauth_status, parse_token_response
 from tamtree_server.oauth_api import assert_response_has_no_oauth_secrets
 from tamtree_server.v1 import V1Deps
@@ -216,10 +216,13 @@ async def test_auto_refresh_on_get(
             )
         ).first()
         assert row is not None
-        plaintext = await crypto.decrypt(conn, workspace_id, row.data_enc)
+        aad = credential_aad(workspace_id, created["id"])
+        plaintext = await crypto.decrypt(conn, workspace_id, row.data_enc, aad=aad)
         data = json.loads(plaintext)
         data["expires_at"] = expired_at
-        data_enc = await crypto.encrypt(conn, workspace_id, json.dumps(data, separators=(",", ":")))
+        data_enc = await crypto.encrypt(
+            conn, workspace_id, json.dumps(data, separators=(",", ":")), aad=aad
+        )
         await conn.execute(
             text("UPDATE credentials SET data_enc = :data WHERE id = :id"),
             {"data": data_enc, "id": created["id"]},

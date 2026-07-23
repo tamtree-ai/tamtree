@@ -28,12 +28,13 @@ each query also filters by `workspace_id` (belt and braces).
 import asyncio
 import contextlib
 import json
+import logging
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import StreamingResponse
@@ -50,14 +51,32 @@ from tamtree_engine import (
     partial_run_nodes,
     run_options_key,
 )
-from tamtree_sdk import FlowDefinition, PluginRegistry, WorkspaceContext
+from tamtree_sdk import FlowDefinition, Item, PluginRegistry, ToolLimits, ToolSpec, WorkspaceContext
 from tamtree_sdk.ids import uuid7
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.code_gen import (
+    CodeGenIn,
+    CodeGenOut,
+    apply_redactor,
+    build_messages,
+    parse_reply,
+    redact_sample,
+)
+from tamtree_server.code_packages import sync_code_packages
+from tamtree_server.code_run import (
+    CodeTestIn,
+    CodeTestOut,
+    resolve_inputs,
+    sanitize_error,
+    strip_control,
+)
 from tamtree_server.events import run_sse_frames
 from tamtree_server.publishing import dispatch_promotion, stage_publish
+from tamtree_server.ratelimit import KeyLimits, RateLimited
+from tamtree_server.settings import Settings
 from tamtree_server.triggers import deregister_flow_triggers, register_flow_triggers
 from tamtree_server.v1 import (
     DEFAULT_PAGE_LIMIT,
@@ -75,6 +94,7 @@ from tamtree_server.v1 import (
     _run_out,
     _validate_definition,
     check_budget,
+    check_compute_entitlements,
     check_concurrency,
     create_conversation,
     post_conversation_message,
@@ -83,6 +103,8 @@ from tamtree_server.v1 import (
 __all__ = ["studio_flows_router"]
 
 studio_flows_router = APIRouter(prefix="/api", dependencies=[Depends(require_workspace)])
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -396,6 +418,9 @@ async def create_flow(body: StudioFlowCreate, ctx: WorkspaceDep, deps: DepsDep) 
                 "definition": json.dumps(body.definition.model_dump(mode="json", by_alias=True)),
             },
         )
+        # CN6/T3.1: package sets are ensured after the definition is written, so
+        # a save that fails validation never leaves a set behind.
+        await sync_code_packages(conn, ctx, body.definition, deps=deps)
         row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
     return _flow_out(row)
 
@@ -519,6 +544,7 @@ async def update_flow(
                     "id": flow_id,
                 },
             )
+            await sync_code_packages(conn, ctx, body.definition, deps=deps)
         row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
     return _flow_out(row)
 
@@ -646,6 +672,8 @@ async def publish_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Studio
     async with _tx(deps, ctx.workspace_id) as conn:
         staged = await stage_publish(
             conn,
+            ctx=ctx,
+            db=deps.db,
             registry=deps.registry,
             temporal=deps.temporal,
             workspace_id=ctx.workspace_id,
@@ -1063,6 +1091,8 @@ async def rollback_flow_version(
         )
         staged = await stage_publish(
             conn,
+            ctx=ctx,
+            db=deps.db,
             registry=deps.registry,
             temporal=deps.temporal,
             workspace_id=ctx.workspace_id,
@@ -1140,6 +1170,11 @@ async def test_run(
         await _check_skill_attachments(conn, definition, deps.registry)
         await check_budget(conn, ctx.workspace_id)  # P4.9: 402 before the run
     _validate_definition(definition, deps.registry)
+    # SEC-D3: a draft test-run reaches SubprocessToolRuntime without publishing —
+    # gate Code nodes here too (OSS default allows all).
+    await check_compute_entitlements(
+        deps.db, ctx, registry=deps.registry, definition=definition
+    )
     start_node_id = body.start_node_id if body is not None else None
     if start_node_id is not None:
         _check_partial_run(definition, deps.registry, start_node_id)
@@ -1182,6 +1217,415 @@ async def test_run(
     async with _tx(deps, ctx.workspace_id) as conn:
         row = await _fetch_run(conn, ctx.workspace_id, run_id)
     return _studio_run_out(row)
+
+
+# -- in-editor Run Code (CN3 / T1.4) -------------------------------------------
+
+
+async def _studio_tool_runtime(request: Request, deps: V1Deps) -> Any:
+    """The composite ToolRuntime — the *same* wiring the worker and the tools
+    Inspector use (I3: one execution path). Built once per process, cached on
+    app state alongside the tools-API cache so a Run Code test can never drift
+    onto a weaker sandbox than a real run."""
+    runtime = getattr(request.app.state, "tool_runtime", None)
+    if runtime is not None:
+        return runtime
+    if deps.crypto is None:
+        raise ApiError(503, "unavailable", "Running code is not available here")
+    from tamtree_server.tool_runtime_wiring import build_tool_runtime
+
+    runtime = build_tool_runtime(db_engine=deps.db, registry=deps.registry, crypto=deps.crypto)
+    request.app.state.tool_runtime = runtime
+    return runtime
+
+
+async def _check_code_run_rate(request: Request, workspace_id: str) -> None:
+    """TI-6 noisy-neighbour: a per-workspace requests/minute cap on Run Code,
+    reusing the P9.7 limiter. Fails open (the limiter itself fails open on a
+    Redis outage — availability over strictness)."""
+    limiter = getattr(request.app.state, "rate_limiter", None)
+    rpm = Settings().code_run_rate_per_min
+    if limiter is None or rpm <= 0:
+        return
+    limits = KeyLimits(key_ref=f"coderun:{workspace_id}", rate_limit_rpm=rpm)
+    try:
+        await limiter.acquire(limits)  # no concurrency permit → nothing to release
+    except RateLimited as error:
+        detail = {"retry_after_s": error.retry_after_s} if error.retry_after_s is not None else None
+        raise ApiError(429, error.code, error.message, detail=detail) from error
+
+
+async def _code_run_scope(
+    deps: V1Deps,
+    workspace_id: str,
+    flow_id: str,
+    node_id: str,
+    override: list[dict[str, Any]] | None,
+) -> tuple[dict[str, list[Item]], list[dict[str, Any]]]:
+    """Assemble the editor's sample scope from the draft's pinned data (P3.4):
+    `node_items` (id → items, for `{{ }}` upstream refs) and the sample fed to
+    the code — the caller's `sample_items`, else the node's pinned upstream
+    output, else a single empty item."""
+    async with _tx(deps, workspace_id) as conn:
+        flow = await _fetch_flow(conn, workspace_id, flow_id)
+    node_items: dict[str, list[Item]] = {}
+    upstream_sample: list[dict[str, Any]] = []
+    definition: FlowDefinition | None = None
+    if flow.draft_definition:
+        with contextlib.suppress(Exception):
+            definition = FlowDefinition.model_validate(flow.draft_definition)
+    pinned = (definition.pinned_data if definition else None) or {}
+    for nid, items in pinned.items():
+        node_items[nid] = list(items)
+    if definition is not None:
+        upstream = [c.from_node for c in definition.connections if c.to_node == node_id]
+        for up in upstream:
+            if pinned.get(up):
+                upstream_sample = [it.model_dump(mode="json", by_alias=True) for it in pinned[up]]
+                break
+    sample = override if override is not None else (upstream_sample or [{"json": {}}])
+    return node_items, sample
+
+
+class PackageOut(BaseModel):
+    """One declared package and what it resolved to (CN6)."""
+
+    name: str
+    version: str | None = None
+    resolved_version: str | None = None
+
+
+class PackageSetOut(BaseModel):
+    """A Code node's package set and where its resolution got to.
+
+    `status` drives the editor's chip: still working, ready, or failed with a
+    reason the author can act on."""
+
+    node_id: str
+    language: str
+    status: Literal["resolving", "ready", "failed"]
+    error: str | None = None
+    packages: list[PackageOut] = []
+
+
+class PackageSetPage(BaseModel):
+    items: list[PackageSetOut] = []
+
+
+@studio_flows_router.get("/flows/{flow_id}/packages")
+async def flow_packages(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> PackageSetPage:
+    """Package-set status for every Code node in the flow's draft (CN6/T3.3).
+
+    Polled by the editor while a set resolves. Reads the *draft*, so what the
+    panel shows is what the author is editing rather than what was last
+    published."""
+    from tamtree_server.code_packages import node_package_sets
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        definition = row.draft_definition
+        if not definition:
+            return PackageSetPage()
+        try:
+            refs = node_package_sets(FlowDefinition.model_validate(definition))
+        except ValueError:
+            # An invalid declaration can't have a set; the save path is what
+            # reports why, not this status read.
+            return PackageSetPage()
+        if not refs:
+            return PackageSetPage()
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT set_hash, language, status, error, resolved"
+                    " FROM code_package_sets WHERE set_hash = ANY(:hashes)"
+                ),
+                {"hashes": [ref.hash for ref in refs]},
+            )
+        ).all()
+
+    by_key = {(str(r.language), str(r.set_hash)): r for r in rows}
+    items: list[PackageSetOut] = []
+    for ref in refs:
+        found = by_key.get((ref.language, ref.hash))
+        resolved = {
+            str(entry.get("name")): str(entry.get("version"))
+            for entry in (list(found.resolved or []) if found is not None else [])
+        }
+        raw_status = str(found.status) if found is not None else "resolving"
+        # A row we haven't seen means the save that creates it hasn't landed
+        # yet — "resolving" is the honest state, not an error.
+        status: Literal["resolving", "ready", "failed"] = "resolving"
+        if raw_status == "ready":
+            status = "ready"
+        elif raw_status == "failed":
+            status = "failed"
+        items.append(
+            PackageSetOut(
+                node_id=ref.node_id,
+                language=ref.language,
+                status=status,
+                error=str(found.error) if found is not None and found.error else None,
+                packages=[
+                    PackageOut(
+                        name=spec.name,
+                        version=spec.version,
+                        resolved_version=resolved.get(spec.name),
+                    )
+                    for spec in ref.specs
+                ],
+            )
+        )
+    return PackageSetPage(items=items)
+
+
+@studio_flows_router.post("/flows/{flow_id}/nodes/{node_id}/test-code")
+async def test_code(
+    flow_id: str,
+    node_id: str,
+    body: CodeTestIn,
+    request: Request,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+) -> CodeTestOut:
+    """CN3 Run Code: execute one Code node's code against sample input through
+    the shared runtime (I3), behind the same authz + budget + rate gates as
+    `test-run`. Editor tooling only — no run row, no Temporal, no idempotency
+    ledger (code tools are not side-effecting) — but SEC-H1 audited (`code.test`).
+
+    Execution-dispatch seam: local subprocess now; hosted multi-tenant (TI-4/
+    TI-5) dispatches to a worker/pod instead — refused outright in v1 rather
+    than executing untrusted code inside the API host.
+
+    Editor role is enforced centrally by `enforce_studio_authz` via the route's
+    `STUDIO_AUTHZ_MATRIX` entry (viewers get a 403 before the handler runs)."""
+    # TI-5 / ST-12: hosted multi-tenant refuses web-tier-local code execution.
+    if Settings().is_hosted_profile():
+        raise ApiError(
+            409, "unavailable", "Running code from the editor isn't available on this deployment."
+        )
+    if body.language not in ("python", "javascript"):
+        raise ApiError(422, "validation_error", f"unknown language {body.language!r}")
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await check_budget(conn, ctx.workspace_id)  # P4.9: 402 before executing
+    await _check_code_run_rate(request, ctx.workspace_id)  # TI-6: 429 at the cap
+
+    node_items, sample_items = await _code_run_scope(
+        deps, ctx.workspace_id, flow_id, node_id, body.sample_items
+    )
+    try:
+        inputs = resolve_inputs(body.input_data, sample_items=sample_items, node_items=node_items)
+    except ValueError as error:  # bad expression / row — plain-language, no leak
+        message = sanitize_error(str(error))
+        return CodeTestOut(ok=False, error=message, detail=message)
+
+    runtime = await _studio_tool_runtime(request, deps)
+    # Same helpers the node uses, so the editor and a real run resolve an egress
+    # level identically (I3 applied to configuration, not just execution).
+    from tamtree_nodes.code import build_hosts, resolve_network_level
+
+    from tamtree_server.code_egress import PolicyViolation, check_egress, load_policy
+
+    try:
+        network = resolve_network_level(body.network, body.allow_network)
+        hosts = build_hosts(body.network_hosts)
+    except ValueError as error:
+        raise ApiError(422, "validation_error", str(error)) from error
+    # The same workspace bound flow-save enforces (D-CN8). Without it, Run Code
+    # would be a way to exercise egress the workspace forbids on a saved flow.
+    async with _tx(deps, ctx.workspace_id) as conn:
+        try:
+            check_egress(await load_policy(conn), network, hosts)
+        except PolicyViolation as error:
+            raise ApiError(422, "validation_error", str(error)) from error
+    limits = ToolLimits(
+        timeout_s=min(int(body.timeout_s or 30), 30),
+        network=network,
+        egress_allowlist=hosts,
+    )
+    result = await runtime.execute(
+        ToolSpec(id=f"code:{node_id}", kind="code"),
+        {
+            "language": body.language,
+            "code": body.code,
+            "items": sample_items,
+            "inputs": inputs,
+        },
+        workspace_id=ctx.workspace_id,
+        idempotency_key=None,
+        limits=limits,
+    )
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await record_audit(
+            conn,
+            ctx,
+            action="code.test",
+            target_type="flow_node",
+            target_id=f"{flow_id}:{node_id}",
+        )
+
+    if not result.ok:
+        message = sanitize_error(result.error or "code failed")
+        return CodeTestOut(ok=False, error=message, detail=message, duration_ms=result.duration_ms)
+    output = result.output or {}
+    raw_logs = output.get("logs", []) or []
+    return CodeTestOut(
+        ok=True,
+        items=output.get("items", []),
+        logs=[strip_control(str(line)) for line in raw_logs],  # MC-8 before render
+        duration_ms=result.duration_ms,
+    )
+
+
+async def _check_code_gen_rate(request: Request, workspace_id: str) -> None:
+    """TI-6, the codegen arm: a lower per-workspace cap than Run Code's, because
+    each call spends provider money. Same limiter, same fail-open posture."""
+    limiter = getattr(request.app.state, "rate_limiter", None)
+    rpm = Settings().code_gen_rate_per_min
+    if limiter is None or rpm <= 0:
+        return
+    limits = KeyLimits(key_ref=f"codegen:{workspace_id}", rate_limit_rpm=rpm)
+    try:
+        await limiter.acquire(limits)
+    except RateLimited as error:
+        detail = {"retry_after_s": error.retry_after_s} if error.retry_after_s is not None else None
+        raise ApiError(429, error.code, error.message, detail=detail) from error
+
+
+async def _code_node_context(
+    deps: V1Deps, workspace_id: str, flow_id: str, node_id: str
+) -> tuple[list[str], list[str]]:
+    """The node's Input Data row **names** and its declared package names, read
+    from the draft. Names only — a row's value can hold live customer data
+    pulled through `{{ }}`, and the author does not expect the editor to
+    forward it to a model provider."""
+    async with _tx(deps, workspace_id) as conn:
+        flow = await _fetch_flow(conn, workspace_id, flow_id)
+    if not flow.draft_definition:
+        return [], []
+    try:
+        definition = FlowDefinition.model_validate(flow.draft_definition)
+    except Exception:  # a malformed draft must not block generation
+        return [], []
+    node = next((n for n in definition.nodes if n.id == node_id), None)
+    if node is None:
+        return [], []
+    names = [
+        str(row.get("name"))
+        for row in (node.params.get("input_data") or [])
+        if isinstance(row, dict) and row.get("name")
+    ]
+    packages: list[str] = []
+    for entry in node.params.get("packages") or []:
+        if isinstance(entry, dict) and entry.get("name"):
+            version = entry.get("version")
+            packages.append(f"{entry['name']}=={version}" if version else str(entry["name"]))
+    return names, packages
+
+
+@studio_flows_router.post("/flows/{flow_id}/nodes/{node_id}/generate-code")
+async def generate_code(
+    flow_id: str,
+    node_id: str,
+    body: CodeGenIn,
+    request: Request,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+) -> CodeGenOut:
+    """CN7 codegen (D-CN6): one server-side model call that returns code for the
+    author to preview. Gate order copies `test-code` — authz (centrally, via
+    `STUDIO_AUTHZ_MATRIX`) → budget → rate limit → the call.
+
+    This endpoint **never executes anything**. It returns text; T4.2/T4.3 show it
+    as a diff the user applies by hand, and applying it is an ordinary param
+    edit. That is what keeps MC-7 tolerable: prompt injection through upstream
+    sample data can at worst produce code the user reads, discards, or runs in
+    exactly the sandbox hand-written code runs in (ST-7).
+
+    Not gated on the hosted profile: generation is a control-plane call, not code
+    execution. The *result* still cannot be run there, because T2.3 refuses
+    execution in the runtime."""
+    if body.language not in ("python", "javascript"):
+        raise ApiError(422, "validation_error", f"unknown language {body.language!r}")
+    if body.mode not in ("write", "modify", "fix"):
+        raise ApiError(422, "validation_error", f"unknown mode {body.mode!r}")
+    if not body.prompt.strip():
+        raise ApiError(422, "validation_error", "Describe what you want the step to do.")
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await check_budget(conn, ctx.workspace_id)  # P4.9: 402 before spending
+    await _check_code_gen_rate(request, ctx.workspace_id)  # TI-6: 429 at the cap
+
+    if deps.crypto is None:
+        raise ApiError(503, "unavailable", "AI generation isn't configured on this deployment.")
+    from tamtree_server.modelresolver import PostgresModelResolver
+
+    resolver = PostgresModelResolver(deps.db, deps.crypto)
+    raw = await resolver.resolve_profile(ctx.workspace_id, body.model_profile)
+    if raw is None:
+        raise ApiError(
+            422,
+            "validation_error",
+            "No model is set up for this workspace yet. Add one under Models first.",
+        )
+
+    input_names, packages = await _code_node_context(deps, ctx.workspace_id, flow_id, node_id)
+    _, sample_items = await _code_run_scope(deps, ctx.workspace_id, flow_id, node_id, None)
+    # MC-7: sample values are redacted before they leave the deployment, and the
+    # slot is dropped entirely when no PII detector is wired (fail closed).
+    sample = await apply_redactor(
+        redact_sample(sample_items),
+        deps.registry.guardrails().get("pii"),
+        ctx.workspace_id,
+    )
+    messages = build_messages(body, input_names=input_names, packages=packages, sample=sample)
+
+    from tamtree_ai.models import ModelProfile, build_router
+
+    profile = ModelProfile.model_validate(raw)
+    try:
+        # `cast`: LiteLLM types `messages` as a union of provider TypedDicts;
+        # plain role/content dicts are what it actually accepts and what every
+        # other call site here passes.
+        response = await build_router([profile]).acompletion(
+            model=profile.name, messages=cast(Any, messages)
+        )
+    except Exception as error:  # TI-7: a provider error must not carry its payload
+        logger.warning("code.generate provider call failed", exc_info=True)
+        raise ApiError(
+            502, "upstream_error", "The model couldn't be reached. Try again in a moment."
+        ) from error
+
+    code, summary = parse_reply(str(response.choices[0].message.content or ""))
+    raw_usage = getattr(response, "usage", None)
+    usage = {
+        "tokens_in": int(getattr(raw_usage, "prompt_tokens", 0) or 0),
+        "tokens_out": int(getattr(raw_usage, "completion_tokens", 0) or 0),
+    }
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await record_audit(
+            conn,
+            ctx,
+            action="code.ai_generate",  # SEC-H1: who, which node, which mode, which profile
+            target_type="flow_node",
+            target_id=f"{flow_id}:{node_id}",
+            metadata={
+                "mode": body.mode,
+                "language": body.language,
+                "model_profile_id": raw.get("id"),
+                **usage,
+            },
+        )
+
+    return CodeGenOut(
+        code=code,
+        summary=sanitize_error(summary) if summary else "",
+        model_profile_id=str(raw.get("id")) if raw.get("id") else None,
+        usage=usage,
+    )
 
 
 # -- run progress ---------------------------------------------------------------

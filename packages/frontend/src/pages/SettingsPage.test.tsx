@@ -81,12 +81,43 @@ function stubApi(role: string) {
       }
       if (path === '/api/keys') return json({ items: [] });
       if (path === '/api/audit') return json({ items: [], next_before: null });
+      if (path === '/api/code-egress-policy') {
+        if (init?.method === 'PUT') {
+          const body = JSON.parse(String(init.body)) as {
+            allowed_hosts: string[];
+            allow_full: boolean;
+          };
+          egressPolicy = {
+            restricted: true,
+            allowed_hosts: body.allowed_hosts,
+            allow_full: body.allow_full,
+            updated_at: '2026-07-21T00:00:00Z',
+            updated_by: 'u-owner',
+          };
+          return json(egressPolicy);
+        }
+        if (init?.method === 'DELETE') {
+          egressPolicy = UNRESTRICTED_POLICY;
+          return new Response(null, { status: 204 });
+        }
+        return json(egressPolicy);
+      }
       return json({ items: [] });
     },
   );
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
 }
+
+const UNRESTRICTED_POLICY = {
+  restricted: false,
+  allowed_hosts: [] as string[],
+  allow_full: true,
+  updated_at: null as string | null,
+  updated_by: null as string | null,
+};
+// Per-mount policy state so PUT/DELETE round-trip through the stub like the API.
+let egressPolicy: typeof UNRESTRICTED_POLICY = UNRESTRICTED_POLICY;
 
 function mount(role: string) {
   const fetchMock = stubApi(role);
@@ -101,7 +132,10 @@ function mount(role: string) {
   return fetchMock;
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  egressPolicy = UNRESTRICTED_POLICY;
+});
 
 describe('SettingsPage', () => {
   it('shows an admin-only empty state for non-admins', async () => {
@@ -115,6 +149,7 @@ describe('SettingsPage', () => {
     expect(await screen.findByRole('tab', { name: 'Workspace' })).toBeTruthy();
     expect(screen.getByRole('tab', { name: 'Members' })).toBeTruthy();
     expect(screen.getByRole('tab', { name: 'API keys' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Code security' })).toBeTruthy();
     expect(screen.getByRole('tab', { name: 'Audit log' })).toBeTruthy();
     await waitFor(() =>
       expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Acme Support'),
@@ -182,5 +217,44 @@ describe('SettingsPage', () => {
         'admin',
       ]);
     });
+  });
+
+  it('shows the unrestricted default and no Remove button on the Code security tab', async () => {
+    mount('admin');
+    fireEvent.click(await screen.findByRole('tab', { name: 'Code security' }));
+    expect(await screen.findByText(/No bound is set yet/i)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /remove restriction/i })).toBeNull();
+  });
+
+  it('sends the typed hosts and full-access choice when saving a policy', async () => {
+    const fetchMock = mount('admin');
+    fireEvent.click(await screen.findByRole('tab', { name: 'Code security' }));
+
+    fireEvent.click(await screen.findByLabelText(/allow full internet access/i));
+    fireEvent.change(screen.getByLabelText('Allowed websites'), {
+      target: { value: 'api.example.com\nhooks.slack.com' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save policy' }));
+
+    await waitFor(() => {
+      const put = fetchMock.mock.calls.find(
+        ([url, init]) =>
+          String(url).endsWith('/api/code-egress-policy') && init?.method === 'PUT',
+      );
+      expect(put).toBeTruthy();
+      const body = JSON.parse(String((put![1] as RequestInit).body));
+      expect(body).toEqual({
+        allowed_hosts: ['api.example.com', 'hooks.slack.com'],
+        allow_full: false,
+      });
+    });
+    // After the round-trip the state flips to "restricted".
+    expect(await screen.findByText(/A bound is set/i)).toBeTruthy();
+  });
+
+  it('save is disabled until something is edited', async () => {
+    mount('admin');
+    fireEvent.click(await screen.findByRole('tab', { name: 'Code security' }));
+    expect(await screen.findByRole('button', { name: 'Save policy' })).toBeDisabled();
   });
 });

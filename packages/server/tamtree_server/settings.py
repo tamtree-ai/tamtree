@@ -7,10 +7,31 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(extra="ignore")
 
+    # SEC-C1 / multi-tenancy foundation (§10.1): `database_url` is the
+    # **admin/owner** connection — it owns the schema and can create roles, so
+    # it is used ONLY by migrations, first-boot bootstrap, and the cross-
+    # workspace `tamtree keys|seed|template` CLIs. Every request/activity path
+    # connects through a `NOBYPASSRLS` runtime role instead (below), so RLS
+    # actually enforces in production rather than being bypassed by a superuser.
     database_url: str = Field(
         default="postgresql+asyncpg://tamtree:tamtree@localhost:5432/tamtree",
         validation_alias=AliasChoices("TAMTREE_DATABASE_URL", "DATABASE_URL"),
     )
+    # The api + webhook request role (`tamtree_app`, NOBYPASSRLS). Defaults to
+    # the admin URL so a single-superuser dev box still boots; deployments point
+    # it at a non-owner login (see deploy/*). The prod boot guard
+    # (`require_non_superuser`) refuses to start if this resolves to a
+    # superuser/BYPASSRLS role — the guard that stops the RLS-inert regression.
+    database_url_runtime: str = Field(default="", validation_alias="TAMTREE_DATABASE_URL_RUNTIME")
+    # The Temporal worker role (`tamtree_engine`, NOBYPASSRLS): the combined
+    # worker's run/flow/eval/knowledge stores and the crew runner's handed
+    # stores all connect through this. Defaults to the admin URL for dev.
+    engine_database_url: str = Field(default="", validation_alias="TAMTREE_ENGINE_DATABASE_URL")
+    # H1 / §10.3: the ai-worker thread-store connection — the dedicated
+    # `tamtree_threads` role that owns the `threads` schema. Only the ai-worker
+    # thread pool should ever hold this. Defaults to the admin URL for a
+    # single-superuser dev box (the schema owner can always reach it).
+    threads_database_url: str = Field(default="", validation_alias="TAMTREE_THREADS_DATABASE_URL")
     redis_url: str = Field(
         default="redis://localhost:6379/0",
         validation_alias=AliasChoices("TAMTREE_REDIS_URL", "REDIS_URL"),
@@ -138,6 +159,43 @@ class Settings(BaseSettings):
     allow_workspace_create: bool = Field(
         default=True, validation_alias="TAMTREE_ALLOW_WORKSPACE_CREATE"
     )
+    # SEC-D3 (TI-4/TI-5): `self_host` runs Code nodes in the shared-worker
+    # subprocess sandbox; `hosted` multi-tenant refuses subprocess code
+    # execution (it requires the per-tool pod runtime). The Run Code endpoint
+    # gates on this now (Phase 1); Phase 2 (T2.3) extends the refusal to
+    # `SubprocessToolRuntime` itself. Anything other than `hosted` is self-host.
+    deployment_profile: str = Field(
+        default="self_host", validation_alias="TAMTREE_DEPLOYMENT_PROFILE"
+    )
+
+    def is_hosted_profile(self) -> bool:
+        """True only for the hosted multi-tenant profile (SEC-D3 refusal)."""
+        return self.deployment_profile.strip().lower() == "hosted"
+
+    # Per-workspace Run Code rate limit (TI-6 noisy-neighbour): requests/minute
+    # for the in-editor test-code endpoint. Env-overridable (P9.7 pattern).
+    code_run_rate_per_min: int = Field(default=20, validation_alias="TAMTREE_CODE_RUN_RATE_PER_MIN")
+
+    # Per-workspace AI codegen cap (CN7 / TI-6). Lower than Run Code's, because
+    # each call spends provider money rather than local CPU.
+    code_gen_rate_per_min: int = Field(default=10, validation_alias="TAMTREE_CODE_GEN_RATE_PER_MIN")
+
+    def runtime_database_url(self) -> str:
+        """The api/webhook request connection (§10.1): the non-owner
+        `tamtree_app` role in deployment, falling back to the admin URL when
+        unset so a single-superuser dev box still boots."""
+        return self.database_url_runtime or self.database_url
+
+    def worker_database_url(self) -> str:
+        """The Temporal worker connection (§10.1): the non-owner
+        `tamtree_engine` role in deployment, falling back to the admin URL."""
+        return self.engine_database_url or self.database_url
+
+    def thread_pool_url(self) -> str:
+        """The ai-worker thread-store connection (§10.3): the dedicated
+        `tamtree_threads` role in deployment, falling back to the admin URL for
+        a single-superuser dev box."""
+        return self.threads_database_url or self.database_url
 
     def egress_block_private_effective(self) -> bool:
         """SEC-C1 default: block private ranges in prod, allow in dev/Compose."""

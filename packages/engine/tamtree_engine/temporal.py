@@ -24,6 +24,7 @@ with workflow.unsafe.imports_passed_through():
     from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner, SandboxRestrictions
 
     from tamtree_engine.activities import (
+        CodePackageActivities,
         CrewActivities,
         EvalActivities,
         GuardrailActivities,
@@ -35,6 +36,7 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_engine.runtime import RuntimeContext
     from tamtree_engine.workflows import (
         BinaryGcWorkflow,
+        CodePackageResolveWorkflow,
         CrewWorkflow,
         EvalRunWorkflow,
         KbIngestWorkflow,
@@ -171,6 +173,7 @@ class TestConnectionWorkflow:
 
 WORKFLOWS: list[type] = [
     BinaryGcWorkflow,
+    CodePackageResolveWorkflow,
     CrewWorkflow,
     EvalRunWorkflow,
     HelloWorkflow,
@@ -219,6 +222,7 @@ def create_worker(
     )
     promotions = PromotionActivities(ctx)
     skillscan = SkillScanActivities(ctx)
+    code_packages = CodePackageActivities(ctx)
     return Worker(
         client,
         task_queue=task_queue,
@@ -262,6 +266,8 @@ def create_worker(
             promotions.finalize_promotion,
             skillscan.run_skill_scan,
             skillscan.mark_scan_failed,
+            code_packages.resolve_code_packages,
+            code_packages.mark_resolve_failed,
         ],
         workflow_runner=_WORKFLOW_RUNNER,
     )

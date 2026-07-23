@@ -1,0 +1,130 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import type { CodeTestResult } from '../lib/code';
+import { CodeRunSection, useCodeRun } from './CodeRunSection';
+
+const idle = { run: vi.fn(), running: false, disabled: false, result: null };
+
+function stubFetch(body: unknown, status = 200) {
+  const fetchMock = vi.fn().mockResolvedValue(
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  );
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('CodeRunSection', () => {
+  it('shows a plain-language empty state before the first run', () => {
+    render(<CodeRunSection {...idle} />);
+    expect(screen.getByText(/run your code to see its output here/i)).toBeInTheDocument();
+  });
+
+  it('disables the button until the flow is saved', () => {
+    render(<CodeRunSection {...idle} disabled />);
+    expect(screen.getByRole('button', { name: /run code/i })).toBeDisabled();
+  });
+
+  it('renders the returned items on the Output tab', () => {
+    const result: CodeTestResult = { ok: true, items: [{ json: { n: 6 } }], duration_ms: 12 };
+    render(<CodeRunSection {...idle} result={result} />);
+    expect(screen.getByText(/"n": 6/)).toBeInTheDocument();
+    expect(screen.getByText(/finished in 12 ms/i)).toBeInTheDocument();
+  });
+
+  it('renders captured logs on the Logs tab', () => {
+    const result: CodeTestResult = { ok: true, items: [], logs: ['hi', 'there'], duration_ms: 3 };
+    render(<CodeRunSection {...idle} result={result} />);
+    fireEvent.click(screen.getByRole('tab', { name: /logs/i }));
+    // Rendered as text in a <pre> — one line per captured log.
+    expect(screen.getByText(/hi/).closest('pre')?.textContent).toBe('hi\nthere');
+  });
+
+  it('opens on the Error tab and shows the sanitized message with details', () => {
+    const result: CodeTestResult = {
+      ok: false,
+      error: "ValueError: boom",
+      detail: 'Traceback (most recent call last): …',
+      duration_ms: 4,
+    };
+    render(<CodeRunSection {...idle} result={result} />);
+    expect(screen.getByText('ValueError: boom')).toBeInTheDocument();
+    fireEvent.click(screen.getByText(/show details/i));
+    expect(screen.getByText(/traceback/i)).toBeInTheDocument();
+  });
+
+  it('runs on click', () => {
+    const run = vi.fn();
+    render(<CodeRunSection {...idle} run={run} />);
+    fireEvent.click(screen.getByRole('button', { name: /run code/i }));
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+});
+
+function Harness({ values }: { values: Record<string, unknown> }) {
+  return <CodeRunSection {...useCodeRun('flow-1', 'node-1', values)} />;
+}
+
+describe('useCodeRun', () => {
+  it('posts the node params to the test-code endpoint and renders the result', async () => {
+    const fetchMock = stubFetch({ ok: true, items: [{ json: { n: 6 } }], logs: ['hi'], duration_ms: 9 });
+    render(
+      <Harness
+        values={{
+          code: 'items = items',
+          language: 'python',
+          input_data: [{ key: 'x', value: 5 }],
+          timeout_s: 12,
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /run code/i }));
+
+    expect(await screen.findByText(/"n": 6/)).toBeInTheDocument();
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/api/flows/flow-1/nodes/node-1/test-code');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(String(init.body))).toEqual({
+      code: 'items = items',
+      language: 'python',
+      input_data: [{ key: 'x', value: 5 }],
+      network: 'off',
+      network_hosts: [],
+      timeout_s: 12,
+    });
+  });
+
+  it('surfaces a failed request as an error result', async () => {
+    stubFetch({ error: { code: 'rate_limited', message: 'too many runs — slow down' } }, 429);
+    render(<Harness values={{ code: 'items = items' }} />);
+    fireEvent.click(screen.getByRole('button', { name: /run code/i }));
+    expect(await screen.findByText(/too many runs/i)).toBeInTheDocument();
+  });
+});
+
+describe('Fix with AI (CN7/T4.3)', () => {
+  const failed: CodeTestResult = { ok: false, error: 'KeyError: amount', duration_ms: 4 };
+
+  it('offers a fix only when the run failed', () => {
+    const onFixWithAi = vi.fn();
+    render(<CodeRunSection {...idle} result={failed} onFixWithAi={onFixWithAi} />);
+    fireEvent.click(screen.getByRole('button', { name: /fix with ai/i }));
+    expect(onFixWithAi).toHaveBeenCalled();
+  });
+
+  it('shows no fix button on a successful run', () => {
+    const ok: CodeTestResult = { ok: true, items: [], duration_ms: 3 };
+    render(<CodeRunSection {...idle} result={ok} onFixWithAi={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: /fix with ai/i })).not.toBeInTheDocument();
+  });
+
+  it('stays out of the way when generation is unavailable', () => {
+    render(<CodeRunSection {...idle} result={failed} />);
+    expect(screen.queryByRole('button', { name: /fix with ai/i })).not.toBeInTheDocument();
+  });
+});

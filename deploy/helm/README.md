@@ -46,7 +46,10 @@ a pre-created Secret (`secrets.existingSecret`, SEC-A3):
 ```sh
 kubectl create secret generic tamtree-prod \
   --from-literal=TAMTREE_ROOT_KEY=… --from-literal=TAMTREE_JWT_SECRET=… \
-  --from-literal=TAMTREE_DATABASE_URL=postgresql+asyncpg://… \
+  --from-literal=TAMTREE_DATABASE_URL=postgresql+asyncpg://tamtree:…@pg/tamtree \
+  --from-literal=TAMTREE_DATABASE_URL_RUNTIME=postgresql+asyncpg://tamtree_app:…@pg/tamtree \
+  --from-literal=TAMTREE_ENGINE_DATABASE_URL=postgresql+asyncpg://tamtree_engine:…@pg/tamtree \
+  --from-literal=TAMTREE_THREADS_DATABASE_URL=postgresql+asyncpg://tamtree_threads:…@pg/tamtree \
   --from-literal=AWS_ACCESS_KEY_ID=… --from-literal=AWS_SECRET_ACCESS_KEY=…
 
 helm install tt deploy/helm/tamtree \
@@ -68,7 +71,18 @@ helm install tt deploy/helm/tamtree \
   so `file://` is refused at boot (A5) — an `s3://` bucket is required. Any
   S3-compatible endpoint works (S3, GCS, R2) via `config.objectStore.endpointUrl`.
 - **Database**: any managed Postgres (+pgvector) via `externalDatabase.url` or the
-  `TAMTREE_DATABASE_URL` key of the existing secret.
+  `TAMTREE_DATABASE_URL` key of the existing secret (the owner/migration role).
+- **Runtime DB roles (SEC-C1)**: the api/worker connect as non-owner
+  `NOBYPASSRLS` roles (`tamtree_app` / `tamtree_engine`) so Row-Level Security
+  enforces tenant isolation — the api boot **refuses** a superuser runtime role
+  in prod. Set `TAMTREE_DATABASE_URL_RUNTIME` + `TAMTREE_ENGINE_DATABASE_URL` in
+  the existing secret (or `externalDatabase.runtimeUrl` / `.engineUrl`). The
+  chart's `provision-roles` Job gives those roles a LOGIN after migrations; on
+  BYO Postgres where the migration role can't `ALTER ROLE`, pre-create them
+  `WITH LOGIN` instead.
+- **Thread store (H1)**: the ai-worker's LangGraph checkpointer connects as
+  `tamtree_threads`, which owns the `threads` schema (conversation state) and is
+  reachable by no other role. Supply `TAMTREE_THREADS_DATABASE_URL` too.
 
 ## Security posture
 
@@ -78,6 +92,9 @@ helm install tt deploy/helm/tamtree \
 - **SEC-H3**: `ingress.tls.enabled` must be true whenever ingress is enabled —
   enforced by `values.schema.json` (install fails otherwise) and a template guard.
 - **SEC-A3**: production secrets come from an operator-owned `existingSecret`.
+- **SEC-C1**: runtime pods connect as non-owner `NOBYPASSRLS` roles so RLS is a
+  real backstop; the `provision-roles` Job (hook-weight 1, after migrate) mints
+  their logins.
 
 `helm lint` + `helm template` render checks run in the suite
 (`packages/server/tests/test_helm_chart.py`); the kind install + smoke is P10.4.

@@ -12,12 +12,26 @@ from pydantic import BaseModel, Field
 
 from tamtree_sdk.items import BinaryRef
 
+#: D-CN8 egress model. A CSP-style level rather than a boolean, because
+#: "network on/off" cannot express the common safe case — this step may reach
+#: exactly these hosts. `full` is only usable where the workspace egress policy
+#: permits it. Listening is never possible at any level (ST-13).
+NetworkLevel = Literal["off", "allowlist", "full"]
+
 
 class ToolLimits(BaseModel):
     timeout_s: int = 60
     memory_mb: int = 512
-    allow_network: bool = False
+    network: NetworkLevel = "off"
+    #: Hosts reachable at `network="allowlist"`; ignored at the other levels.
     egress_allowlist: list[str] = []
+
+    @property
+    def allow_network(self) -> bool:
+        """Whether any egress is permitted. Kept as a read-only view so callers
+        that only care "can this reach out at all" don't have to know the
+        levels; the level itself is what runtimes enforce."""
+        return self.network != "off"
 
 
 class ToolSpec(BaseModel):

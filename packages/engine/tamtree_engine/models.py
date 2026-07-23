@@ -15,6 +15,9 @@ __all__ = [
     "MAX_NESTING_DEPTH",
     "AsyncGuardrailInput",
     "AttachmentRef",
+    "CodePackageResolveFail",
+    "CodePackageResolveInput",
+    "CodePackageResolveResult",
     "CollectPipelineCallInput",
     "CrewRunInput",
     "CrewSegmentInput",
@@ -708,6 +711,41 @@ class SkillScanResult(BaseModel):
     detached: int = 0
     findings: int = 0
     skipped: bool = False
+
+
+class CodePackageResolveInput(BaseModel):
+    """`CodePackageResolveWorkflow` argument: which package set to resolve.
+
+    Resolution is system-namespace housekeeping like the skill scan — dispatched
+    on flow save, sharing no run row with the run engine. It is the *only* step
+    in the Code-node package story that talks to a registry (D-CN3); install and
+    execution never do."""
+
+    workspace_id: str
+    package_set_id: str
+
+
+class CodePackageResolveResult(BaseModel):
+    """Outcome of one resolution: the locked closure, or why it could not be
+    locked. `skipped` when the set was deleted before the job ran."""
+
+    package_set_id: str
+    status: Literal["resolving", "ready", "failed"] = "resolving"
+    resolved: int = 0
+    skipped: bool = False
+
+
+class CodePackageResolveFail(BaseModel):
+    """`mark_resolve_failed` input (the workflow's error path).
+
+    Fail-closed like the skill scan, and for the same reason: a set that could
+    not be resolved is marked `failed`, never left looking `ready`. Execution
+    against a non-ready set is a plain node error, so an unresolvable package can
+    never become an implicit network fetch at run time."""
+
+    workspace_id: str
+    package_set_id: str
+    error: str
 
 
 class SkillScanFail(BaseModel):

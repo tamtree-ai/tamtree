@@ -10,6 +10,9 @@
 - [uv](https://docs.astral.sh/uv/) (manages Python 3.12 automatically)
 - Node 20+ with corepack (`corepack enable` gives you the pinned pnpm)
 - Docker (for the infra Compose stack and testcontainers-based suites)
+- [Deno](https://deno.com/) — only if you work on JavaScript Code nodes
+  (`brew install deno`, or point `TAMTREE_DENO_BIN` at a binary elsewhere). The
+  deployed images ship it; locally its tests skip when it is absent.
 
 ## The product loop
 

@@ -18,7 +18,14 @@ name: tamtree
 # so it is repeated here; keep the two in sync (same infra service names).
 x-app-env: &app-env
   TAMTREE_ENV: ${TAMTREE_ENV:-prod}
+  # Owner (migrations/bootstrap/provision-roles) + non-owner runtime roles
+  # (api→tamtree_app, worker→tamtree_engine) so RLS enforces (SEC-C1, §10.1).
   TAMTREE_DATABASE_URL: postgresql+asyncpg://tamtree:tamtree@postgres:5432/tamtree
+  TAMTREE_DATABASE_URL_RUNTIME: postgresql+asyncpg://tamtree_app:${TAMTREE_APP_DB_PASSWORD:-tamtree_app}@postgres:5432/tamtree
+  TAMTREE_ENGINE_DATABASE_URL: postgresql+asyncpg://tamtree_engine:${TAMTREE_ENGINE_DB_PASSWORD:-tamtree_engine}@postgres:5432/tamtree
+  # H1 (§10.3): the ai-worker thread pool connects as tamtree_threads (owns the
+  # `threads` schema; reachable by no other role).
+  TAMTREE_THREADS_DATABASE_URL: postgresql+asyncpg://tamtree_threads:${TAMTREE_THREADS_DB_PASSWORD:-tamtree_threads}@postgres:5432/tamtree
   TAMTREE_REDIS_URL: redis://redis:6379/0
   TAMTREE_TEMPORAL_ADDRESS: temporal:7233
   TAMTREE_TEMPORAL_NAMESPACE_RUNS: tamtree-runs
@@ -47,6 +54,8 @@ x-app-deps: &app-deps
   temporal-namespaces:
     condition: service_completed_successfully
   migrate:
+    condition: service_completed_successfully
+  provision-roles:
     condition: service_completed_successfully
 
 services:

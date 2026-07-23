@@ -25,9 +25,10 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_engine import TQ_DEFAULT, PromotionGateItem, PromotionInput, PromotionWorkflow
 from tamtree_sdk import FlowDefinition, PluginRegistry
+from tamtree_sdk.hooks import WorkspaceContext
 from tamtree_sdk.ids import uuid7
 from temporalio.client import Client as TemporalClient
 
@@ -99,6 +100,8 @@ async def gate_suites(
 async def stage_publish(
     conn: AsyncConnection,
     *,
+    ctx: WorkspaceContext,
+    db: AsyncEngine,
     registry: PluginRegistry,
     temporal: TemporalClient | None,
     workspace_id: str,
@@ -117,6 +120,7 @@ async def stage_publish(
         _check_skill_attachments,
         _validate_definition,
         check_budget,
+        check_compute_entitlements,
     )
 
     flow = (
@@ -135,6 +139,9 @@ async def stage_publish(
         raise ApiError(409, "conflict", f"flow {flow_id} has no draft definition")
     definition = FlowDefinition.model_validate(draft)
     _validate_definition(definition, registry)
+    # SEC-D3: refuse to publish a Code-node flow the workspace tier forbids
+    # before it can be triggered on shared compute (OSS default allows all).
+    await check_compute_entitlements(db, ctx, registry=registry, definition=definition)
     # A skill scan may have flipped since the draft was saved (P4.8).
     await _check_skill_attachments(conn, definition, registry)
     # Pinned data is a draft-only authoring aid — stripped on publish

@@ -49,6 +49,21 @@ _STEPS = Counter(
 _TOKENS = Counter("tamtree_tokens_total", "LLM tokens consumed.", ["direction"])
 _COST = Counter("tamtree_cost_usd_total", "Model + tool cost in USD.")
 
+# CN6 (T3.2): Code-node package cache. `result` is hit (served warm), miss
+# (built on this call), or failed (build errored). The hit rate is
+# hit/(hit+miss); the histogram times only the builds (a hit is ~free).
+_PKG_CACHE = Counter(
+    "tamtree_code_package_cache_total",
+    "Code-node package cache lookups, by outcome.",
+    ["language", "result"],
+)
+_PKG_BUILD_DURATION = Histogram(
+    "tamtree_code_package_build_seconds",
+    "Wall-clock duration of a Code-node package cache build (install).",
+    ["language"],
+    buckets=(0.5, 1, 2, 5, 10, 20, 30, 45, 60),
+)
+
 _TERMINAL_STEP = frozenset({"succeeded", "failed", "skipped"})
 
 # -- OpenTelemetry tracer (lazily configured; None ⇒ tracing is a no-op) --
@@ -162,6 +177,18 @@ def record_step_finished(record: StepRecord) -> None:
             _emit_span(record.run_id, record.node_type, attrs, start_ns, end_ns)
     except Exception:  # pragma: no cover - defensive
         logger.debug("step telemetry failed", exc_info=True)
+
+
+def record_package_cache(language: str, result: str, duration_s: float | None = None) -> None:
+    """CN6/T3.2 install telemetry: count a package-cache lookup by outcome
+    (`hit` | `miss` | `failed`) and time the builds. Never raises — an
+    observability counter must not be able to fail an install."""
+    try:
+        _PKG_CACHE.labels(language=language, result=result).inc()
+        if result == "miss" and duration_s is not None:
+            _PKG_BUILD_DURATION.labels(language=language).observe(duration_s)
+    except Exception:  # pragma: no cover - defensive
+        logger.debug("package cache telemetry failed", exc_info=True)
 
 
 def record_run_finished(

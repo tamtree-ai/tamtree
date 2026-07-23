@@ -7,4 +7,8 @@ from typing import Final
 # 1.2.0 (P14 T6): additive — `ToolResult.binary`, the `BinaryPutter` handle,
 # and `ToolRuntime.execute`'s `binary_store` param (§17.6). Backward-compatible,
 # so plugins pinned to `^1.0` still load.
-CONTRACTS_VERSION: Final = "1.2.0"
+# 1.3.0 (P14 T7): additive — the bidirectional `BinaryStore` handle (extends
+# `BinaryPutter` with `get_binary`) for code-node binary materialization
+# (§17.6). Backward-compatible; the `ToolRuntime.execute` signature is
+# unchanged, so `^1.x` pins still load.
+CONTRACTS_VERSION: Final = "1.3.0"

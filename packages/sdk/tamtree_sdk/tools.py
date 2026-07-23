@@ -74,6 +74,22 @@ class BinaryPutter(Protocol):
 
 
 @runtime_checkable
+class BinaryStore(BinaryPutter, Protocol):
+    """Bidirectional workspace-bound binary handle (P14 T7, CONTRACTS_VERSION
+    1.3.0). Extends `BinaryPutter` with `get_binary` so a runtime that
+    *materializes* input binaries to disk (the Code node's
+    `materialize_binaries` path) can read this run's refs, not only write them.
+
+    A `BinaryStore` is-a `BinaryPutter`, so anywhere the T6 put-only handle is
+    accepted a `BinaryStore` also satisfies it; the reverse is not true (the
+    crew `binary_store` remains put-only). `ExecutionContext` satisfies this
+    protocol structurally, which is how a node hands one to its runtime without
+    any worker-boot wiring."""
+
+    async def get_binary(self, ref: BinaryRef) -> bytes: ...
+
+
+@runtime_checkable
 class ToolRuntime(Protocol):
     async def execute(
         self,

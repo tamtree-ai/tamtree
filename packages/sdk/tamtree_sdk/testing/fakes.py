@@ -137,6 +137,19 @@ class FakeBinaryPutter:
         return ref
 
 
+class FakeBinaryStore(FakeBinaryPutter):
+    """In-memory bidirectional `BinaryStore` (§17.6 P14 T7) — `FakeBinaryPutter`
+    plus `get_binary`, for exercising runtimes that materialize input binaries
+    (the Code node's `materialize_binaries` path). Reads back from the same
+    shared `binaries` dict its `put_binary` writes to."""
+
+    async def get_binary(self, ref: BinaryRef) -> bytes:
+        try:
+            return self._binaries[ref.storage_key]
+        except KeyError:
+            raise FileNotFoundError(ref.storage_key) from None
+
+
 class FakeExecutionContext:
     """In-memory `ExecutionContext` (§17.3) for exercising nodes in tests."""
 

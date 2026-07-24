@@ -1,0 +1,11 @@
+apiVersion: tamtree.dev/v1
+kind: KnowledgeBase
+metadata:
+  name: product-docs
+  display_name: Product docs
+spec:
+  description: >-
+    Product help-center articles the triage lead grounds answers in. Config only
+    — no documents ship in the package (§17.9); add your own after installing and
+    ingest them from the Knowledge page. Bound to the `product-docs` slot.
+  retriever_top_k: 5

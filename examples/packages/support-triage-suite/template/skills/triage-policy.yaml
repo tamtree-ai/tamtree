@@ -1,0 +1,25 @@
+apiVersion: tamtree.dev/v1
+kind: Skill
+metadata:
+  name: triage-policy
+  display_name: Triage policy
+spec:
+  content_md: |
+    ---
+    name: Triage policy
+    description: How to classify, ground, look up orders, and hand off support tickets.
+    ---
+
+    # Triage policy
+
+    For every customer message:
+
+    1. Classify urgency. Refunds, broken products, and outages are **high**
+       priority.
+    2. If the customer references an order, call `lookup_order_tool` with the
+       order id and quote the status and ETA back to them.
+    3. Ground every product claim in the `product-docs` knowledge base — never
+       invent policy.
+    4. Delegate refunds, exceptions, and account changes to the **escalations**
+       member; do not promise them yourself.
+    5. Close with a clear next step in a calm tone.

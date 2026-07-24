@@ -534,39 +534,61 @@ def _local_snapshot(source: "Path") -> dict[str, bytes]:
     return snapshot
 
 
+def _login(args: "argparse.Namespace") -> int:
+    """`tamtree login <url> [--context NAME]` (DP-C/C1) — store an instance URL +
+    API key as a named context (default: `default`) and switch to it. The key goes
+    to the OS keyring when one is available, else a 0600 config file — never echoed,
+    never written to the project directory."""
+    from tamtree_server import contexts
+
+    key = args.key or os.environ.get("TAMTREE_API_KEY") or input("API key (ttk_...): ").strip()
+    if not key:
+        raise SystemExit("an API key is required")
+    name = args.context or "default"
+    used_keyring = contexts.set_login(name, args.url, key, workspace=args.workspace)
+    where = "the OS keyring" if used_keyring else f"{contexts.config_dir()}/config.yaml (0600)"
+    print(f"logged in to {args.url.rstrip('/')} as context {name!r} — key stored in {where}")
+    return 0
+
+
+def _use(args: "argparse.Namespace") -> int:
+    """`tamtree use <name>` — set the current context (like `kubectl config use-context`)."""
+    from tamtree_server import contexts
+
+    contexts.use(args.name)
+    print(f"switched to context {args.name!r}")
+    return 0
+
+
+def _context_ls(args: "argparse.Namespace") -> int:
+    """`tamtree context ls` — list contexts; the current one is marked with `*`."""
+    from tamtree_server import contexts
+
+    current, ctxs = contexts.list_contexts()
+    if not ctxs:
+        print("no contexts — run `tamtree login <url> --context <name>`")
+        return 0
+    for name, entry in ctxs.items():
+        marker = "*" if name == current else " "
+        ws = f"  workspace={entry['workspace']}" if entry.get("workspace") else ""
+        print(f"{marker} {name}\t{entry.get('url', '')}{ws}")
+    return 0
+
+
 def _sync(args: "argparse.Namespace") -> int:
     """P9.6 `tamtree login|pull|push` — Git sync over HTTP against a running
     instance with a scoped API key (the dev→staging→prod promotion path). The
     endpoints (`/v1/sync/export|import`) require the key's `admin` scope."""
-    import json
     import sys
     import zipfile
     from pathlib import Path
 
     import httpx
 
-    config_path = _sync_config_path()
+    from tamtree_server import contexts
 
-    def _load_config() -> dict[str, str]:
-        if not config_path.exists():
-            raise SystemExit("not logged in — run `tamtree login <url>` first")
-        loaded: dict[str, str] = json.loads(config_path.read_text())
-        return loaded
-
-    if args.sync_command == "login":
-        key = args.key or os.environ.get("TAMTREE_API_KEY") or input("API key (ttk_...): ").strip()
-        if not key:
-            raise SystemExit("an API key is required")
-        config_path.parent.mkdir(parents=True, exist_ok=True)
-        config_path.write_text(
-            json.dumps({"base_url": args.url.rstrip("/"), "api_key": key}, indent=2)
-        )
-        config_path.chmod(0o600)  # the file holds a secret
-        print(f"logged in to {args.url} — config saved to {config_path}")
-        return 0
-
-    config = _load_config()
-    base_url, api_key = config["base_url"], config["api_key"]
+    ctx = contexts.resolve(getattr(args, "context", None))
+    base_url, api_key = ctx.url, ctx.api_key
     headers = {"Authorization": f"Bearer {api_key}"}
 
     try:
@@ -770,19 +792,17 @@ def _run(args: "argparse.Namespace") -> int:
     """`tamtree run <flow>`: a local flow-definition JSON file runs on an
     ephemeral in-process worker (P1.8); anything else is treated as a flow
     id/name on the logged-in instance and triggered over `/v1` (P9.6)."""
-    import json
     import sys
 
     import httpx
 
+    from tamtree_server import contexts
+
     if Path(args.flow).is_file():
         return _run_flow_file(args.flow)
 
-    config_path = _sync_config_path()
-    if not config_path.exists():
-        raise SystemExit("not logged in — run `tamtree login <url>` first")
-    config: dict[str, str] = json.loads(config_path.read_text())
-    base_url, api_key = config["base_url"], config["api_key"]
+    ctx = contexts.resolve(getattr(args, "context", None))
+    base_url, api_key = ctx.url, ctx.api_key
     headers = {"Authorization": f"Bearer {api_key}"}
     # The POST can legitimately block while the server waits its sync window.
     timeout = httpx.Timeout(10.0, read=120.0)
@@ -968,8 +988,17 @@ def _validate(args: "argparse.Namespace") -> int:
     if not files:
         raise SystemExit(f"nothing to validate at {root} — compile first with `tamtree compile`?")
 
-    base_url = args.against.rstrip("/")
-    headers = {"Authorization": f"Bearer {_resolve_target_key(base_url)}"}
+    if getattr(args, "context", None):
+        from tamtree_server import contexts
+
+        ctx = contexts.resolve(args.context)
+        base_url, target_key = ctx.url, ctx.api_key
+    elif args.against:
+        base_url = args.against.rstrip("/")
+        target_key = _resolve_target_key(base_url)
+    else:
+        raise SystemExit("provide a target: --context <name> or --against <url>")
+    headers = {"Authorization": f"Bearer {target_key}"}
     try:
         with httpx.Client(base_url=base_url, headers=headers, timeout=30.0) as client:
             response = client.get("/v1/node-types")
@@ -1246,6 +1275,7 @@ def main(argv: list[str] | None = None) -> int:
         "--timeout", type=float, default=600, help="seconds to wait for a remote run (default 600)"
     )
     run.add_argument("--no-wait", action="store_true", help="trigger and return without waiting")
+    run.add_argument("--context", default=None, help="CLI context to target (else current)")
 
     seed = subparsers.add_parser("seed", help="install idempotent dev fixtures (P2.9)")
     seed.add_argument("--dev", action="store_true", required=True, help="confirm dev seeding")
@@ -1281,19 +1311,31 @@ def main(argv: list[str] | None = None) -> int:
         help="bind a model slot (repeatable)",
     )
 
-    login = subparsers.add_parser("login", help="store an instance URL + API key for Git sync")
+    login = subparsers.add_parser("login", help="store an instance URL + API key as a context")
     login.add_argument("url", help="base URL of the Tamtree instance, e.g. https://tamtree.example")
     login.add_argument("--key", default=None, help="API key (else $TAMTREE_API_KEY or prompt)")
+    login.add_argument(
+        "--context", default=None, help="context name to store under (default: 'default')"
+    )
+    login.add_argument("--workspace", default=None, help="default workspace for this context")
+    use_p = subparsers.add_parser("use", help="switch the current CLI context (DP-C/C1)")
+    use_p.add_argument("name", help="context name to make current")
+    context_p = subparsers.add_parser("context", help="manage CLI contexts (DP-C/C1)")
+    context_sub = context_p.add_subparsers(dest="context_command", required=True)
+    context_sub.add_parser("ls", help="list contexts (current marked with *)")
     pull = subparsers.add_parser("pull", help="fetch the workspace's config as YAML (P9.6)")
     pull.add_argument("--dir", default="tamtree-workspace", help="target directory")
+    pull.add_argument("--context", default=None, help="CLI context to target (else current)")
     push = subparsers.add_parser(
         "push", help="upsert local YAML into the workspace as drafts (P9.6)"
     )
     push.add_argument("--dir", default="tamtree-workspace", help="source directory")
+    push.add_argument("--context", default=None, help="CLI context to target (else current)")
     diff = subparsers.add_parser(
         "diff", help="show what a push would change on the instance (P9.6)"
     )
     diff.add_argument("--dir", default="tamtree-workspace", help="source directory")
+    diff.add_argument("--context", default=None, help="CLI context to target (else current)")
 
     new = subparsers.add_parser("new", help="scaffold a project (DP-A, §18.2)")
     new_sub = new.add_subparsers(dest="new_command", required=True)
@@ -1326,9 +1368,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     validate.add_argument(
         "--against",
-        required=True,
+        default=None,
         metavar="URL",
         help="target instance URL — uses your `tamtree login` key for it, or $TAMTREE_API_KEY",
+    )
+    validate.add_argument(
+        "--context",
+        default=None,
+        help="CLI context to validate against (alternative to --against)",
     )
 
     plugin = subparsers.add_parser("plugin", help="plugin authoring tools (P9.8, §20.5)")
@@ -1361,7 +1408,13 @@ def main(argv: list[str] | None = None) -> int:
         return _rotate_keys(args.keys_command, getattr(args, "workspace", None))
     elif args.command == "template":
         return _template(args)
-    elif args.command in ("login", "pull", "push", "diff"):
+    elif args.command == "login":
+        return _login(args)
+    elif args.command == "use":
+        return _use(args)
+    elif args.command == "context":
+        return _context_ls(args)
+    elif args.command in ("pull", "push", "diff"):
         args.sync_command = args.command
         return _sync(args)
     elif args.command == "new":

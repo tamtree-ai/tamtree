@@ -13,7 +13,7 @@ import os
 import re
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -750,12 +750,96 @@ def _report_terminal_run(run: dict[str, Any], wall_start: float) -> int:
     return 0 if status == "succeeded" else 1
 
 
+def _render_event(name: str, data: "dict[str, Any]") -> str | None:
+    """Render one §17.4 SSE run event as a terminal line for `run --watch`
+    (think/act/observe + per-step token/cost). Returns None for events not shown
+    on the CLI (live token deltas, cumulative usage rollups)."""
+    if name == "step_start":
+        node = data.get("node_id") or data.get("node_type") or "?"
+        return f"→ step {node} [{data.get('node_type', '?')}]"
+    if name == "think":
+        return f"  think: {data.get('summary', '')}"
+    if name == "act":
+        verb = "delegate" if data.get("act_type") == "delegate" else "tool"
+        return f"  act: {verb} → {data.get('target', '')}"
+    if name == "observe":
+        return f"  observe: {data.get('summary', '')}"
+    if name == "step_complete":
+        step = str(data.get("step_id", "?"))[:8]
+        return (
+            f"  done {step} {data.get('status', '')} — "
+            f"{data.get('tokens_in', 0)}+{data.get('tokens_out', 0)} tok, "
+            f"${float(data.get('cost_usd', 0)):.4f}, {data.get('duration_ms', 0)}ms"
+        )
+    if name == "awaiting_human":
+        return f"⏸ awaiting {data.get('kind', '')}: {data.get('prompt', '')}"
+    if name == "guardrail":
+        return f"! guardrail {data.get('rule', '')}: {data.get('action', '')}"
+    if name == "run_complete":
+        return (
+            f"● run {data.get('status', '')} — "
+            f"${float(data.get('total_cost_usd', 0)):.4f}, {data.get('duration_ms', 0)}ms"
+        )
+    if name == "run_failed":
+        return f"● run failed [{data.get('error_code', '')}]: {data.get('message', '')}"
+    return None
+
+
+def _iter_sse_events(lines: "Iterable[str]") -> "Iterator[tuple[str, str]]":
+    """Parse an SSE byte/line stream into (event-name, data) pairs. `event:`
+    defaults to `message`; a blank line dispatches; `data:` lines join on `\\n`."""
+    event = "message"
+    data_parts: list[str] = []
+    for raw in lines:
+        line = raw.rstrip("\n").rstrip("\r")
+        if line == "":
+            if data_parts:
+                yield event, "\n".join(data_parts)
+            event, data_parts = "message", []
+            continue
+        if line.startswith(":"):
+            continue  # SSE comment / heartbeat
+        field, _, value = line.partition(":")
+        value = value[1:] if value.startswith(" ") else value
+        if field == "event":
+            event = value.strip()
+        elif field == "data":
+            data_parts.append(value)
+    if data_parts:
+        yield event, "\n".join(data_parts)
+
+
+def _watch_run(client: "httpx.Client", run_id: str) -> int:
+    """Stream a run's §17.4 lifecycle events (`/v1/runs/{id}/stream`, token deltas
+    off) and render them until the terminal frame. Exit 0 iff the run succeeded."""
+    import json
+
+    with client.stream("GET", f"/v1/runs/{run_id}/stream", params={"tokens": "false"}) as response:
+        response.raise_for_status()
+        for name, payload in _iter_sse_events(response.iter_lines()):
+            if name in ("message", "token"):
+                continue
+            try:
+                data = json.loads(payload)
+            except json.JSONDecodeError:
+                continue
+            line = _render_event(name, data)
+            if line:
+                print(line)
+            if name == "run_complete":
+                return 0 if data.get("status") == "succeeded" else 1
+            if name == "run_failed":
+                return 1
+    return 0
+
+
 def _run_remote_flow(
     client: "httpx.Client",
     flow_ref: str,
     *,
     timeout_s: float,
     no_wait: bool,
+    watch: bool = False,
     sleep: Callable[[float], None] = time.sleep,
 ) -> int:
     """Trigger a flow on the logged-in instance and (unless `no_wait`) poll it to
@@ -768,6 +852,10 @@ def _run_remote_flow(
     run = response.json()["run"]
     run_id = run["id"]
     print(f"run {run_id} started")
+    if watch:
+        # stream the §17.4 event feed instead of polling; the stream replays from
+        # the start, so a run already terminal (HTTP 200) still renders in full.
+        return _watch_run(client, run_id)
     if no_wait:
         print(f"run {run_id} {run['status']} — triggered, not waiting")
         return 0
@@ -808,7 +896,13 @@ def _run(args: "argparse.Namespace") -> int:
     timeout = httpx.Timeout(10.0, read=120.0)
     try:
         with httpx.Client(base_url=base_url, headers=headers, timeout=timeout) as client:
-            return _run_remote_flow(client, args.flow, timeout_s=args.timeout, no_wait=args.no_wait)
+            return _run_remote_flow(
+                client,
+                args.flow,
+                timeout_s=args.timeout,
+                no_wait=args.no_wait,
+                watch=args.watch,
+            )
     except httpx.HTTPStatusError as error:
         return _report_http_error(error)
     except httpx.HTTPError as error:
@@ -1384,6 +1478,11 @@ def main(argv: list[str] | None = None) -> int:
         "--timeout", type=float, default=600, help="seconds to wait for a remote run (default 600)"
     )
     run.add_argument("--no-wait", action="store_true", help="trigger and return without waiting")
+    run.add_argument(
+        "--watch",
+        action="store_true",
+        help="stream the run's think/act/observe events with per-step token/cost (§17.4)",
+    )
     run.add_argument("--context", default=None, help="CLI context to target (else current)")
 
     seed = subparsers.add_parser("seed", help="install idempotent dev fixtures (P2.9)")

@@ -21,6 +21,7 @@ members = [
     "tamtree-runner",
     "tamtree-sdk",
     "tamtree-server",
+    "tamtree-testkit",
 ]
 
 [[package]]
@@ -3306,6 +3307,7 @@ dependencies = [
     { name = "tamtree-runner" },
     { name = "tamtree-sdk" },
     { name = "tamtree-server" },
+    { name = "tamtree-testkit" },
 ]
 
 [package.dev-dependencies]
@@ -3336,6 +3338,7 @@ requires-dist = [
     { name = "tamtree-runner", editable = "packages/runner" },
     { name = "tamtree-sdk", editable = "packages/sdk" },
     { name = "tamtree-server", editable = "packages/server" },
+    { name = "tamtree-testkit", editable = "packages/testkit" },
 ]
 
 [package.metadata.requires-dev]
@@ -3590,6 +3593,29 @@ requires-dist = [
     { name = "uvicorn", specifier = ">=0.50.0" },
 ]
 provides-extras = ["qdrant", "s3"]
+
+[[package]]
+name = "tamtree-testkit"
+version = "0.1.0.dev0"
+source = { editable = "packages/testkit" }
+dependencies = [
+    { name = "pytest" },
+    { name = "tamtree-ai" },
+    { name = "tamtree-engine" },
+    { name = "tamtree-nodes" },
+    { name = "tamtree-sdk" },
+    { name = "temporalio" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pytest", specifier = ">=8" },
+    { name = "tamtree-ai", editable = "packages/ai" },
+    { name = "tamtree-engine", editable = "packages/engine" },
+    { name = "tamtree-nodes", editable = "packages/nodes" },
+    { name = "tamtree-sdk", editable = "packages/sdk" },
+    { name = "temporalio", specifier = "==1.30.0" },
+]
 
 [[package]]
 name = "temporalio"

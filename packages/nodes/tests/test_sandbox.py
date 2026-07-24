@@ -22,8 +22,10 @@ from tamtree_nodes.sandbox import (
     MAX_PAYLOAD_BYTES,
     PayloadTooLarge,
     SandboxResult,
+    UnsafeWorkdirPath,
     netns_isolation_available,
     run_sandboxed,
+    safe_workdir_path,
     sandbox_env,
 )
 from tamtree_nodes.testing import NodeTestContext
@@ -232,3 +234,120 @@ async def test_items_still_round_trip_under_the_hardened_sandbox() -> None:
     )
     outputs = await CodeNode().execute(ctx)
     assert [item.json_ for item in outputs["main"]] == [{"n": 4}]
+
+
+# --- P14 T7 materialize seams (binary_files / collect / fsize / path safety) --
+
+
+def test_safe_workdir_path_accepts_names_inside_the_workdir(tmp_path: Path) -> None:
+    root = str(tmp_path)
+    assert safe_workdir_path(root, "out.mp4") == os.path.join(root, "out.mp4")
+    assert safe_workdir_path(root, "sub/out.mp4") == os.path.join(root, "sub/out.mp4")
+
+
+def test_safe_workdir_path_rejects_traversal_absolute_and_symlink(tmp_path: Path) -> None:
+    root = tmp_path / "wd"
+    root.mkdir()
+    for bad in ("../escape", "/etc/passwd", "a/../../escape", ""):
+        with pytest.raises(UnsafeWorkdirPath):
+            safe_workdir_path(str(root), bad)
+    # A symlink pointing out of the workdir must not launder an escape.
+    (root / "link").symlink_to(tmp_path / "outside")
+    with pytest.raises(UnsafeWorkdirPath):
+        safe_workdir_path(str(root), "link/x")
+
+
+async def test_binary_files_are_written_into_the_workdir_and_readable() -> None:
+    script = (
+        "import os,sys\n"
+        "with open('_in/0/blob','rb') as f: data=f.read()\n"
+        "sys.stdout.write(str(len(data)))\n"
+    )
+    run = await run_sandboxed(
+        [sys.executable, "-I", "-c", script],
+        b"",
+        memory_mb=512,
+        timeout_s=10,
+        network_off=True,
+        binary_files={"_in/0/blob": b"abcde"},
+    )
+    assert run.returncode == 0, run.stderr
+    assert run.stdout == b"5"
+
+
+async def test_collect_reads_declared_outputs_before_teardown() -> None:
+    script = "open('out.bin','wb').write(b'ffmpeg-bytes')\n"
+
+    def collect(workdir: str, result: SandboxResult) -> dict[str, bytes]:
+        with open(safe_workdir_path(workdir, "out.bin"), "rb") as f:
+            return {"out.bin": f.read()}
+
+    run = await run_sandboxed(
+        [sys.executable, "-I", "-c", script],
+        b"",
+        memory_mb=512,
+        timeout_s=10,
+        network_off=True,
+        collect=collect,
+    )
+    assert run.returncode == 0, run.stderr
+    assert run.output_files == {"out.bin": b"ffmpeg-bytes"}
+
+
+async def test_collect_does_not_run_when_the_step_crashed() -> None:
+    calls = []
+
+    def collect(workdir: str, result: SandboxResult) -> dict[str, bytes]:
+        calls.append(workdir)
+        return {}
+
+    run = await run_sandboxed(
+        [sys.executable, "-I", "-c", "raise SystemExit(1)"],
+        b"",
+        memory_mb=512,
+        timeout_s=10,
+        network_off=True,
+        collect=collect,
+    )
+    assert run.returncode != 0
+    assert calls == []
+    assert run.output_files == {}
+
+
+async def test_binary_file_name_traversal_is_rejected_before_spawn() -> None:
+    with pytest.raises(UnsafeWorkdirPath):
+        await run_sandboxed(
+            [sys.executable, "-I", "-c", "pass"],
+            b"",
+            memory_mb=512,
+            timeout_s=10,
+            network_off=True,
+            binary_files={"../escape": b"x"},
+        )
+
+
+async def test_fsize_override_lets_a_small_write_through() -> None:
+    # The plumbing is accepted and an ordinary write under the ceiling passes.
+    run = await run_sandboxed(
+        [sys.executable, "-I", "-c", "open('out','wb').write(b'x'*2048)"],
+        b"",
+        memory_mb=512,
+        timeout_s=10,
+        network_off=True,
+        fsize_limit_bytes=1024 * 1024,
+    )
+    assert run.returncode == 0, run.stderr
+
+
+@linux_only
+async def test_fsize_limit_kills_an_oversized_write() -> None:
+    # RLIMIT_FSIZE at 1 KiB: a 64 KiB write trips SIGXFSZ and the step dies.
+    run = await run_sandboxed(
+        [sys.executable, "-I", "-c", "open('big','wb').write(b'x'*65536)"],
+        b"",
+        memory_mb=512,
+        timeout_s=10,
+        network_off=True,
+        fsize_limit_bytes=1024,
+    )
+    assert run.returncode != 0

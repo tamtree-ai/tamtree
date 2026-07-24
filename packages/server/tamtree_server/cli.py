@@ -34,9 +34,11 @@ def _db_upgrade() -> None:
 
     from tamtree_server.settings import Settings
 
+    database_url = Settings().database_url
+
     config = Config()
     config.set_main_option("script_location", str(MIGRATIONS_DIR))
-    config.set_main_option("sqlalchemy.url", Settings().database_url)
+    config.set_main_option("sqlalchemy.url", database_url)
     command.upgrade(config, "head")
 
 

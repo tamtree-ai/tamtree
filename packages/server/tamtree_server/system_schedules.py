@@ -12,8 +12,8 @@ promotion dispatch)."""
 import contextlib
 from datetime import timedelta
 
-from tamtree_engine import TQ_DEFAULT, OnlineEvalTickInput
-from tamtree_engine.workflows import OnlineEvalWorkflow
+from tamtree_engine import TQ_DEFAULT, BinaryGcInput, OnlineEvalTickInput
+from tamtree_engine.workflows import BinaryGcWorkflow, OnlineEvalWorkflow
 from temporalio.client import (
     Client,
     Schedule,
@@ -25,7 +25,12 @@ from temporalio.client import (
     ScheduleSpec,
 )
 
-__all__ = ["ONLINE_EVAL_SCHEDULE_ID", "ensure_online_eval_schedule"]
+__all__ = [
+    "BINARY_GC_SCHEDULE_ID",
+    "ONLINE_EVAL_SCHEDULE_ID",
+    "ensure_binary_gc_schedule",
+    "ensure_online_eval_schedule",
+]
 
 ONLINE_EVAL_SCHEDULE_ID = "tamtree-online-eval"
 
@@ -33,6 +38,12 @@ _TICK_MINUTES = 60
 # Lookback doubles the interval so a skipped tick leaves no unsampled gap;
 # the sampler's anti-join keeps the overlap idempotent.
 _LOOKBACK_HOURS = 2.0
+
+BINARY_GC_SCHEDULE_ID = "tamtree-binary-gc"
+
+# T9.2 orphan-scratch GC runs daily — the TTL is measured in days (default 30d),
+# so an hourly cadence would just re-list the bucket for nothing.
+_GC_INTERVAL_HOURS = 24
 
 
 async def ensure_online_eval_schedule(client: Client) -> None:
@@ -50,6 +61,28 @@ async def ensure_online_eval_schedule(client: Client) -> None:
                 ),
                 spec=ScheduleSpec(
                     intervals=[ScheduleIntervalSpec(every=timedelta(minutes=_TICK_MINUTES))]
+                ),
+                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+            ),
+        )
+
+
+async def ensure_binary_gc_schedule(client: Client, *, ttl_days: int = 30) -> None:
+    """Create the daily orphan-`binary/` GC Schedule if it does not exist yet
+    (P14 T9.2). `ttl_days` (from `TAMTREE_BINARY_GC_TTL_DAYS`) is baked into the
+    workflow argument; overlap SKIP so a long sweep is never doubled."""
+    with contextlib.suppress(ScheduleAlreadyRunningError):
+        await client.create_schedule(
+            BINARY_GC_SCHEDULE_ID,
+            Schedule(
+                action=ScheduleActionStartWorkflow(
+                    BinaryGcWorkflow.run,
+                    BinaryGcInput(ttl_days=float(ttl_days)),
+                    id="binary-gc-sweep",
+                    task_queue=TQ_DEFAULT,
+                ),
+                spec=ScheduleSpec(
+                    intervals=[ScheduleIntervalSpec(every=timedelta(hours=_GC_INTERVAL_HOURS))]
                 ),
                 policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
             ),

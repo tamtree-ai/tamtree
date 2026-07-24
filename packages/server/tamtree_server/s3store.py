@@ -23,6 +23,7 @@ import asyncio
 import json
 import re
 from collections.abc import AsyncIterator
+from datetime import datetime
 from typing import Any
 from urllib.parse import urlparse
 
@@ -172,3 +173,94 @@ class S3ObjectStore:
                 self._client.delete_objects(Bucket=self._bucket, Delete={"Objects": batch})
 
         await asyncio.to_thread(_delete)
+
+    async def iter_keys(self, prefix: str) -> AsyncIterator[tuple[str, datetime]]:
+        """Yield `(logical_key, last_modified_utc)` for every object under
+        `prefix` (T9.2 GC). Pages `list_objects_v2` and advances one page per
+        worker-thread hop so the listing never blocks the event loop and a huge
+        bucket is not buffered whole. The backend `.json`/`.bin` suffix and the
+        URL `prefix` namespace are stripped so the key returned is the same
+        logical key `get_bytes`/`delete` take. S3 `LastModified` is already a
+        tz-aware UTC datetime."""
+        parts = [part for part in prefix.split("/") if part]
+        if any(not _KEY_SEGMENT.match(part) or set(part) == {"."} for part in parts):
+            raise ValueError(f"invalid object key prefix {prefix!r}")
+        joined = "/".join(parts)
+        full = f"{self._prefix}/{joined}" if self._prefix else joined
+        strip = f"{self._prefix}/" if self._prefix else ""
+
+        pages = await asyncio.to_thread(
+            lambda: iter(
+                self._client.get_paginator("list_objects_v2").paginate(
+                    Bucket=self._bucket, Prefix=full
+                )
+            )
+        )
+        sentinel: Any = object()
+        while True:
+            page = await asyncio.to_thread(next, pages, sentinel)
+            if page is sentinel:
+                break
+            for obj in page.get("Contents", []):
+                raw = obj["Key"]
+                if strip and raw.startswith(strip):
+                    raw = raw[len(strip) :]
+                if raw.endswith(".json"):
+                    logical = raw[: -len(".json")]
+                elif raw.endswith(".bin"):
+                    logical = raw[: -len(".bin")]
+                else:
+                    continue
+                if logical.startswith(prefix):
+                    yield logical, obj["LastModified"]
+
+    async def delete(self, key: str) -> None:
+        """Delete a single object by logical key across both channels (T9.2 GC).
+        A missing key is a no-op — S3 `delete_object` is idempotent."""
+
+        def _delete() -> None:
+            for suffix in (".json", ".bin"):
+                self._client.delete_object(Bucket=self._bucket, Key=self._key(key, suffix))
+
+        await asyncio.to_thread(_delete)
+
+    async def presign_get(self, key: str, *, expires_s: int, download_name: str) -> str | None:
+        """T9.4: a time-boxed presigned GET on the object's `.bin` body, so a
+        SaaS client fetches large media straight from S3 instead of proxying
+        every byte through the API. `ResponseContentDisposition` forces the
+        SEC-E5 attachment semantics (never inline) and carries the download
+        filename onto the redirect. `generate_presigned_url` signs locally (no
+        network), but runs off the event loop for uniformity with the other
+        methods. The bearer URL is a capability — the endpoint keeps its TTL
+        short and gates minting behind a setting (default off)."""
+        full_key = self._key(key, ".bin")
+        disposition = _attachment_disposition(download_name)
+
+        def _sign() -> str:
+            return self._client.generate_presigned_url(  # type: ignore[no-any-return]
+                "get_object",
+                Params={
+                    "Bucket": self._bucket,
+                    "Key": full_key,
+                    "ResponseContentDisposition": disposition,
+                },
+                ExpiresIn=expires_s,
+            )
+
+        return await asyncio.to_thread(_sign)
+
+
+def _attachment_disposition(name: str) -> str:
+    """An `attachment` `Content-Disposition` value (SEC-E5) safe for arbitrary
+    Unicode asset names: control chars (incl. CR/LF — no header injection into
+    the signed response) are stripped and the name is RFC 5987 percent-encoded,
+    which cannot carry a raw separator. Mirrors the API's `_content_disposition`
+    for the presigned path."""
+    from urllib.parse import quote
+
+    cleaned = "".join(ch for ch in name if ch >= " " and ch != "\x7f").strip() or "download"
+    ascii_fallback = (
+        "".join(ch for ch in cleaned if 0x20 <= ord(ch) < 0x7F and ch not in '"\\') or "download"
+    )
+    encoded = quote(cleaned, safe="")
+    return f"attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{encoded}"

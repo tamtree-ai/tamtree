@@ -276,6 +276,104 @@ async def test_delete_row_durable_even_if_object_drop_fails(
     assert (await api.get(f"/api/assets/{asset['id']}")).status_code == 404
 
 
+# -- T9.3: storage EntitlementGate at the upload boundary ---------------------
+
+
+class _DenyStorageGate:
+    """Stub control-plane gate for a SaaS plan at its storage cap: refuses the
+    `assets.storage` feature, allows everything else."""
+
+    async def check(self, workspace_id: str, feature: str) -> bool:
+        return feature != "assets.storage"
+
+
+def _app_with_gate(
+    app_engine: AsyncEngine, object_store: InMemoryObjectStore, gate: object
+) -> FastAPI:
+    registry = PluginRegistry()
+    registry.discover()
+    registry.register_hook("entitlement_gate", gate)
+    return create_app(
+        V1Deps(
+            db=app_engine,
+            registry=registry,
+            workspace_id=str(uuid.uuid4()),
+            object_store=object_store,
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="p14-test-secret-0123456789abcdef"),
+    )
+
+
+async def test_storage_gate_denies_upload(
+    app_engine: AsyncEngine, object_store: InMemoryObjectStore
+) -> None:
+    app = _app_with_gate(app_engine, object_store, _DenyStorageGate())
+    client = await _register(app)
+    try:
+        resp = await _upload(client, data={"name": "Over Quota"})
+        assert resp.status_code == 402, resp.text
+        assert resp.json()["error"]["code"] == "storage_limit_reached"
+        # Denied before any read: no row, no bytes.
+        assert (await client.get("/api/assets")).json()["items"] == []
+        assert object_store._bytes == {}
+    finally:
+        await client.aclose()
+
+
+async def test_oss_default_gate_allows_upload(api: httpx.AsyncClient) -> None:
+    # The discover()-default AllowAllEntitlementGate lets uploads through, so
+    # single-tenant/OSS sees no behavior change.
+    assert (await _upload(api)).status_code == 201
+
+
+async def test_usage_summary_reports_storage_bytes(api: httpx.AsyncClient) -> None:
+    # The storage meter the gate weighs against: a per-workspace SUM(size_bytes)
+    # on the usage summary, and a dedupe hit does not double-count.
+    assert (await api.get("/api/usage/summary")).json()["storage_bytes"] == 0
+    await _upload(api, content=b"12345")  # 5 bytes
+    await _upload(api, filename="b.png", content=b"6789")  # 4 bytes, distinct hash
+    assert (await api.get("/api/usage/summary")).json()["storage_bytes"] == 9
+    await _upload(api, content=b"12345")  # same bytes → dedupes, no double-count
+    assert (await api.get("/api/usage/summary")).json()["storage_bytes"] == 9
+
+
+# -- T9.4: presigned download URLs (setting-gated) ----------------------------
+
+
+async def test_download_redirects_to_presigned_url_when_enabled(
+    ws_app: FastAPI, object_store: InMemoryObjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # With the setting on and a presign-capable store, the endpoint 302s to a
+    # short-TTL URL instead of proxying bytes.
+    async def fake_presign(key: str, *, expires_s: int, download_name: str) -> str:
+        return f"https://s3.example/signed?k={key}&exp={expires_s}"
+
+    monkeypatch.setattr(object_store, "presign_get", fake_presign, raising=False)
+    # Lifespan doesn't run under ASGITransport, so app.state.settings is unset
+    # and the endpoint falls back to Settings(), which reads this env flag.
+    monkeypatch.setenv("TAMTREE_ASSET_PRESIGN", "true")
+    client = await _register(ws_app)
+    try:
+        asset = (await _upload(client)).json()
+        resp = await client.get(f"/api/assets/{asset['id']}/content", follow_redirects=False)
+        assert resp.status_code == 302
+        assert resp.headers["location"].startswith("https://s3.example/signed")
+        assert "exp=300" in resp.headers["location"]  # default TTL
+    finally:
+        await client.aclose()
+
+
+async def test_download_proxies_when_presign_disabled_by_default(
+    api: httpx.AsyncClient,
+) -> None:
+    # Default (setting off / in-memory store returns None): the current
+    # proxy-stream path is unchanged.
+    asset = (await _upload(api)).json()
+    resp = await api.get(f"/api/assets/{asset['id']}/content", follow_redirects=False)
+    assert resp.status_code == 200
+    assert resp.content == b"\x89PNG\r\n\x1a\npixels"
+
+
 async def test_cross_workspace_isolation(ws_app: FastAPI) -> None:
     a = await _register(ws_app)
     b = await _register(ws_app)

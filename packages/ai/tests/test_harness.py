@@ -1020,6 +1020,107 @@ async def test_runtime_tool_collects_binary_refs_from_tool(tmp_path: Any) -> Non
     assert store.blobs[ref.storage_key] == b"PNGDATA"
 
 
+class _BinaryToolRuntime:
+    """ToolRuntime double: every call writes one binary through the passed
+    handle and returns it under `poster` (namespaced `{tool_call_id}:poster`
+    into the segment's sink)."""
+
+    async def execute(
+        self,
+        tool: Any,
+        input: dict[str, Any],
+        *,
+        workspace_id: str,
+        idempotency_key: str | None,
+        limits: Any,
+        binary_store: Any = None,
+    ) -> Any:
+        from tamtree_sdk.tools import ToolResult
+
+        assert binary_store is not None
+        ref = await binary_store.put_binary(b"PNGDATA", "image/png", "poster.png")
+        return ToolResult(
+            ok=True, output={"rendered": True}, error=None, duration_ms=1, binary={"poster": ref}
+        )
+
+
+async def test_binary_refs_attach_on_a_non_final_segment() -> None:
+    """P14 F1: a segment whose tool produced binary but which stops on the
+    turn budget (not a final answer) must still surface its refs, so the
+    workflow can accumulate them across segments. Regression: T6 attached
+    `binary` only on the final-answer path, silently dropping refs from a
+    segment that parked or rolled the budget."""
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="Rendering the poster.",
+                tool_calls=[
+                    {"name": "gen.image", "args": {"input": {"prompt": "poster"}}, "id": "call-1"}
+                ],
+            ),
+            AIMessage(
+                content="Rendering the banner.",
+                tool_calls=[
+                    {"name": "gen.image", "args": {"input": {"prompt": "banner"}}, "id": "call-2"}
+                ],
+            ),
+        ]
+    )
+    flow = crew_flow(tools=[{"id": "gen.image", "kind": "native", "side_effecting": False}])
+    runner, _ = _runner(model, flow, tool_runtime=_BinaryToolRuntime())
+    # turn_budget=2: turn 1 emits call-1 (tool runs, mints the ref), turn 2
+    # emits call-2 and hits the budget before that second tool runs — so the
+    # segment stops as `turn_budget` carrying exactly call-1's ref.
+    result = await runner.run_segment(_segment(turn_budget=2), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "turn_budget"
+    assert "binary" in result, "refs from a non-final segment were dropped"
+    assert list(result["binary"]) == ["call-1:poster"]
+    assert result["binary"]["call-1:poster"]["mime_type"] == "image/png"
+
+
+async def test_legacy_tool_runtime_without_binary_store_still_runs() -> None:
+    """P14 F2: `binary_store` is additive at load time but a third-party
+    ToolRuntime still on the pre-1.2.0 `execute` signature must not TypeError
+    on its first crew tool call — the harness passes the kwarg only to
+    runtimes that accept it."""
+
+    class LegacyRuntime:
+        """No `binary_store` parameter — the contracts 1.0/1.1 shape."""
+
+        def __init__(self) -> None:
+            self.executions: list[str] = []
+
+        async def execute(
+            self,
+            tool: Any,
+            input: dict[str, Any],
+            *,
+            workspace_id: str,
+            idempotency_key: str | None,
+            limits: Any,
+        ) -> Any:
+            from tamtree_sdk.tools import ToolResult
+
+            self.executions.append(tool.id)
+            return ToolResult(ok=True, output={"ok": True}, error=None, duration_ms=1)
+
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="Looking it up.",
+                tool_calls=[{"name": "lookup", "args": {"input": {"q": "x"}}, "id": "call-1"}],
+            ),
+            AIMessage(content="Done."),
+        ]
+    )
+    flow = crew_flow(tools=[{"id": "lookup", "kind": "native", "side_effecting": False}])
+    runtime = LegacyRuntime()
+    runner, _ = _runner(model, flow, tool_runtime=runtime)
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    assert runtime.executions == ["lookup"]  # ran without a binary_store TypeError
+
+
 # -- P4.5: the §6.8 approval gate (SEC-F3) ------------------------------------
 
 

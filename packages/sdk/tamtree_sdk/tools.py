@@ -36,7 +36,12 @@ class ToolLimits(BaseModel):
 
 class ToolSpec(BaseModel):
     id: str
-    kind: Literal["native", "mcp_external", "community", "code"]
+    kind: Literal["native", "mcp_external", "community", "code", "curated"]
+    # curated (P14 T7b): a first-party curated-CLI tool — a fixed, non-arbitrary
+    # binary invocation (ffmpeg Media node, later image generation, …) run behind
+    # `CuratedCliToolRuntime`. The specific tool is named by `entrypoint` (the
+    # backend id, e.g. "ffmpeg"); the *runtime* is what `kind` selects, so a new
+    # curated tool adds a backend, never another kind (§20 extensibility).
     side_effecting: bool = False
     # SEC-F3 (§6.8): per-attachment opt-out of the untrusted-channel HiL
     # approval gate — explicit and per tool, never global.
@@ -71,6 +76,22 @@ class BinaryPutter(Protocol):
     async def put_binary(
         self, data: bytes, mime_type: str, file_name: str | None = None
     ) -> BinaryRef: ...
+
+
+@runtime_checkable
+class BinaryStore(BinaryPutter, Protocol):
+    """Bidirectional workspace-bound binary handle (P14 T7, CONTRACTS_VERSION
+    1.3.0). Extends `BinaryPutter` with `get_binary` so a runtime that
+    *materializes* input binaries to disk (the Code node's
+    `materialize_binaries` path) can read this run's refs, not only write them.
+
+    A `BinaryStore` is-a `BinaryPutter`, so anywhere the T6 put-only handle is
+    accepted a `BinaryStore` also satisfies it; the reverse is not true (the
+    crew `binary_store` remains put-only). `ExecutionContext` satisfies this
+    protocol structurally, which is how a node hands one to its runtime without
+    any worker-boot wiring."""
+
+    async def get_binary(self, ref: BinaryRef) -> bytes: ...
 
 
 @runtime_checkable

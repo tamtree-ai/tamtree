@@ -105,3 +105,22 @@ async def test_local_run_saves_loads_and_lists_assets(client: Client) -> None:
     # List Asset executed against the in-memory store (the node that most
     # directly proves `ctx.assets` is bound) — its output doc is present.
     assert "list" in result.node_outputs
+
+
+async def test_in_memory_store_validates_kind_before_dedupe() -> None:
+    """F4: `InMemoryAssetStore.save` validates the kind before the dedupe
+    check (as `DbAssetStore.create_asset` does), so a bad kind errors even
+    when the bytes already exist — it used to slip through on a dedupe hit."""
+    from tamtree_engine import InMemoryObjectStore, WorkspaceObjectStore
+    from tamtree_engine.assets import InMemoryAssetStore
+
+    store = InMemoryAssetStore(
+        object_store=WorkspaceObjectStore(InMemoryObjectStore(), "ws-1"),
+        workspace_id="ws-1",
+        run_id="run-1",
+    )
+    first = await store.save(data=b"same", name="a", mime_type="image/png")
+    assert first.kind == "image"
+    # Same bytes (dedupe hit) but a bogus kind — must still be rejected.
+    with pytest.raises(ValueError, match="unknown asset kind"):
+        await store.save(data=b"same", name="b", mime_type="image/png", kind="bogus")

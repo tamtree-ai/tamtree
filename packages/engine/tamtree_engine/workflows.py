@@ -39,6 +39,8 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_engine.models import (
         MAX_NESTING_DEPTH,
         AsyncGuardrailInput,
+        BinaryGcInput,
+        BinaryGcResult,
         CodePackageResolveFail,
         CodePackageResolveInput,
         CodePackageResolveResult,
@@ -93,6 +95,7 @@ with workflow.unsafe.imports_passed_through():
     )
 
 __all__ = [
+    "BinaryGcWorkflow",
     "CodePackageResolveWorkflow",
     "CrewWorkflow",
     "EvalRunWorkflow",
@@ -116,6 +119,10 @@ _CONTINUE_AS_NEW_TURNS = 40  # §6.4: Continue-As-New threshold (fixed)
 
 _HOUSEKEEPING_TIMEOUT = timedelta(seconds=30)
 _HOUSEKEEPING_RETRY = RetryPolicy(maximum_attempts=5)
+# T9.2 GC sweeps the whole `ws/` listing (bounded by `max_deletes` deletes, but
+# the listing itself can be large), so it gets a roomier start-to-close than the
+# per-workspace housekeeping calls.
+_GC_TIMEOUT = timedelta(minutes=15)
 # P6.4 memory extraction makes an LLM + embedding call, so it needs a longer
 # window than the other housekeeping activities; retries are bounded (the write
 # is idempotent on a deterministic memory id) and any final failure is swallowed
@@ -731,7 +738,11 @@ class CrewWorkflow:
         )
         turns, resume = inp.start_turns, inp.resume_value  # set on Continue-As-New
         answer: str | None = None
-        binary: dict[str, BinaryRef] = {}  # P14 T6: refs from the final segment's tools
+        # P14 T6/F1: refs accumulate across every segment (a tool may emit
+        # binary in a segment that then parks or rolls the turn budget) and
+        # across Continue-As-New (via `carried_binary`), so the crew node's
+        # output item carries the full set — not just the last generation's.
+        binary: dict[str, BinaryRef] = dict(inp.carried_binary)
         while turns < crew.max_iterations:
             try:
                 seg: SegmentResult = await workflow.execute_activity_method(
@@ -764,6 +775,7 @@ class CrewWorkflow:
                     )
                 raise
             turns += seg.turns_used
+            binary.update(seg.binary)  # F1: keep refs from non-final segments too
             resume = None
             if seg.budget_exceeded:
                 # P4.9 kill-switch: cancel at the segment boundary — never
@@ -771,7 +783,6 @@ class CrewWorkflow:
                 return await self._finish(inp, run, "cancelled", error="budget_exceeded")
             if seg.kind == "final_answer":
                 answer = seg.answer
-                binary = seg.binary
                 break
             if seg.kind == "pipeline_call":
                 # P4.10c: the lead agent called `run_pipeline`. Run the child
@@ -782,7 +793,7 @@ class CrewWorkflow:
                     return outcome
                 resume = outcome
                 if turns >= _CONTINUE_AS_NEW_TURNS:
-                    workflow.continue_as_new(inp.next_segment(turns, resume))
+                    workflow.continue_as_new(inp.next_segment(turns, resume, binary))
                 continue
             if seg.kind == "awaiting_human":
                 try:
@@ -804,7 +815,7 @@ class CrewWorkflow:
                     resume = crew.timeout_default
             # seg.kind == "turn_budget": loop continues with a fresh segment
             if turns >= _CONTINUE_AS_NEW_TURNS:
-                workflow.continue_as_new(inp.next_segment(turns, resume))
+                workflow.continue_as_new(inp.next_segment(turns, resume, binary))
         if answer:
             # P7.1 async guardrail tier (WS4): judge the final answer off the
             # hot path — it already streamed to the user during the segment.
@@ -918,6 +929,24 @@ class PrivacyEraseWorkflow:
             CrewActivities.erase_threads,
             inp,
             start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+
+
+@workflow.defn
+class BinaryGcWorkflow:
+    """P14 T9.2 orphan-scratch GC (tamtree-system): one scheduled sweep that
+    reclaims run-orphan `ws/{ws}/binary/{id}` objects older than the TTL. Runs
+    on a fixed system Schedule (overlap SKIP, so a slow sweep is never doubled);
+    fail-soft — a raising sweep is retried by `_HOUSEKEEPING_RETRY` and the next
+    tick catches up (the TTL cutoff makes it idempotent)."""
+
+    @workflow.run
+    async def run(self, inp: BinaryGcInput) -> BinaryGcResult:
+        return await workflow.execute_activity_method(
+            PipelineActivities.sweep_orphan_binaries,
+            inp,
+            start_to_close_timeout=_GC_TIMEOUT,
             retry_policy=_HOUSEKEEPING_RETRY,
         )
 

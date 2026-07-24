@@ -24,7 +24,7 @@ from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Form, Query, Request, Response, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -33,6 +33,7 @@ from tamtree_engine import WorkspaceObjectStore
 from tamtree_server import assets_service
 from tamtree_server.assets_service import AssetRecord
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 __all__ = ["assets_router"]
@@ -161,6 +162,19 @@ async def upload_asset(
     """Multipart upload. `kind` auto-detects from the MIME type when omitted;
     `metadata` is a JSON object; `tags` is a comma-separated convenience that
     merges into `metadata.tags`."""
+    # P14 T9.3: consult the storage EntitlementGate before spending any
+    # bandwidth on the (up to 500 MB) body. OSS resolves the default
+    # `AllowAllEntitlementGate` (always True), so single-tenant is unchanged; a
+    # SaaS control plane swaps in a gate that weighs the plan against the
+    # workspace's current storage rollup (§17.7). Node-side `Save Asset` writes
+    # are governed at run-admission time (a gated workspace's run never starts),
+    # so the metering boundary in v1 is the API upload only.
+    if not await deps.registry.entitlement_gate().check(ctx.workspace_id, "assets.storage"):
+        raise ApiError(
+            402,
+            "storage_limit_reached",
+            "this workspace's plan storage limit has been reached",
+        )
     # Reject an over-limit upload from the declared Content-Length before the
     # body is read into memory; the chunked cap below is the backstop for a
     # missing or lying Content-Length (R3).
@@ -247,12 +261,33 @@ async def get_asset(asset_id: str, ctx: WorkspaceDep, deps: DepsDep) -> AssetOut
 
 
 @assets_router.get("/{asset_id}/content")
-async def download_asset(asset_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
+async def download_asset(
+    asset_id: str, ctx: WorkspaceDep, deps: DepsDep, request: Request
+) -> Response:
     store = _store(deps, ctx.workspace_id)
     async with _tx(deps, ctx.workspace_id) as conn:
         record = await assets_service.get_asset(conn, ctx.workspace_id, asset_id)
     if record is None:
         raise ApiError(404, "not_found", f"asset {asset_id} not found")
+
+    # P14 T9.4: on a SaaS S3 deployment that opts in (setting default off),
+    # hand the client a short-TTL presigned URL and 302 to it, so large media
+    # is fetched straight from S3 instead of proxied byte-for-byte through the
+    # API. The store returns None for `file://`/in-memory (and any backend that
+    # can't presign), so those fall through to the proxy-stream path below. The
+    # asset row is already confirmed to exist and `create_asset` writes bytes
+    # before committing the row (rolling back on a put failure), so a committed
+    # row implies the object exists — no extra HEAD needed. SEC-E5 attachment
+    # semantics ride `ResponseContentDisposition` on the signed URL.
+    settings = getattr(request.app.state, "settings", None) or Settings()
+    if settings.asset_presign:
+        url = await store.presign_get(
+            record.content_storage_key,
+            expires_s=settings.asset_url_ttl_s,
+            download_name=record.name,
+        )
+        if url is not None:
+            return RedirectResponse(url, status_code=302)
 
     # Stream the object in chunks (R4) rather than buffering the whole (up to
     # 500 MB) asset in the api process. Peek the first chunk so a missing object

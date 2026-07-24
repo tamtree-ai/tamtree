@@ -34,9 +34,12 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # IF NOT EXISTS: DBs that applied the pre-renumber `0042_assets` revision
+    # already have this table; after the 0042/0043 → 0044/0045 renumber those
+    # DBs must re-run this revision (stamp back to 0041 first) without failing.
     op.execute(
         """
-        CREATE TABLE assets (
+        CREATE TABLE IF NOT EXISTS assets (
           id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
           workspace_id uuid NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
           name text NOT NULL,
@@ -57,11 +60,12 @@ def upgrade() -> None:
     # Listing (§10.1: composite indexes lead with workspace_id) and the
     # write-time dedupe lookup (workspace_id, content_hash).
     op.execute(
-        "CREATE INDEX assets_workspace_kind_created_idx "
+        "CREATE INDEX IF NOT EXISTS assets_workspace_kind_created_idx "
         "ON assets (workspace_id, kind, created_at DESC)"
     )
     op.execute(
-        "CREATE INDEX assets_workspace_content_hash_idx ON assets (workspace_id, content_hash) "
+        "CREATE INDEX IF NOT EXISTS assets_workspace_content_hash_idx "
+        "ON assets (workspace_id, content_hash) "
         "WHERE content_hash IS NOT NULL"
     )
 
@@ -69,8 +73,14 @@ def upgrade() -> None:
     op.execute("ALTER TABLE assets ENABLE ROW LEVEL SECURITY")
     op.execute("ALTER TABLE assets FORCE ROW LEVEL SECURITY")
     op.execute(
-        "CREATE POLICY tenant_isolation ON assets USING "
-        "(workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid)"
+        """
+        DO $$ BEGIN
+          CREATE POLICY tenant_isolation ON assets USING
+            (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+        EXCEPTION
+          WHEN duplicate_object THEN NULL;
+        END $$
+        """
     )
 
     # §10.1 ownership map (explicit, never GRANT ALL): the app role runs the

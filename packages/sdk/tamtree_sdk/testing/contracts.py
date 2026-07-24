@@ -489,6 +489,19 @@ class AssetStoreContract:
         assert [a.name for a in by_name] == ["notes"]
         assert await store.list(kind="video") == []
 
+    async def test_list_honors_the_created_date_window(self) -> None:
+        """F4: `created_after`/`created_before` bound the listing (a fake that
+        ignored them silently returned everything)."""
+        from datetime import UTC, datetime, timedelta
+
+        store = self.make_store()
+        await store.save(data=b"img", name="pic", mime_type="image/png")
+        now = datetime.now(UTC)
+        future, past = now + timedelta(days=1), now - timedelta(days=1)
+        assert [a.name for a in await store.list(created_before=future)] == ["pic"]
+        assert await store.list(created_after=future) == []  # nothing after tomorrow
+        assert await store.list(created_before=past) == []  # nothing before yesterday
+
 
 class NodeContract:
     def make_node(self) -> Node:

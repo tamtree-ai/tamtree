@@ -25,6 +25,7 @@ from typing import Any, ClassVar, NamedTuple
 
 from tamtree_sdk import (
     BinaryPutter,
+    BinaryStore,
     ExecutionContext,
     Item,
     NodeManifest,
@@ -32,6 +33,7 @@ from tamtree_sdk import (
     ToolResult,
     ToolSpec,
 )
+from tamtree_sdk.items import BinaryRef
 from tamtree_sdk.tools import NetworkLevel
 
 from tamtree_nodes.packages import (
@@ -41,11 +43,27 @@ from tamtree_nodes.packages import (
     build_packages,
     set_hash,
 )
-from tamtree_nodes.sandbox import MAX_PAYLOAD_BYTES, PayloadTooLarge, run_sandboxed
+from tamtree_nodes.runtime_base import CtxBinaryStore, MissingRuntime, is_hosted_profile
+from tamtree_nodes.sandbox import (
+    DEFAULT_FSIZE_BYTES,
+    MAX_PAYLOAD_BYTES,
+    PayloadTooLarge,
+    SandboxResult,
+    UnsafeWorkdirPath,
+    run_sandboxed,
+    safe_workdir_path,
+)
 from tamtree_nodes.utility import _manifest
+
+# Shared with the curated-CLI runtime (T7b), kept under their historical private
+# names here so existing call sites and `from tamtree_nodes.code import
+# MissingRuntime` stay valid.
+_is_hosted_profile = is_hosted_profile
+_CtxBinaryStore = CtxBinaryStore
 
 __all__ = [
     "CodeNode",
+    "MissingRuntime",
     "SubprocessToolRuntime",
     "build_hosts",
     "build_inputs",
@@ -214,7 +232,18 @@ except BaseException:
     traceback.print_exc(file=sys.__stderr__)
     raise SystemExit(1)
 sys.stdout = result_channel
-json.dump({"items": scope.get("items", []), "logs": captured.getvalue()}, result_channel)
+# `output_files` (P14 T7) is the optional materialize manifest: when the step
+# opted into materialize_binaries, user code sets it to a list of
+# {path, item, name, mime_type} the runtime reads back off disk. Absent on
+# every ordinary step, so the shape is unchanged for them.
+json.dump(
+    {
+        "items": scope.get("items", []),
+        "logs": captured.getvalue(),
+        "output_files": scope.get("output_files", []),
+    },
+    result_channel,
+)
 """
 
 _JS_LAUNCHER = r"""
@@ -254,9 +283,25 @@ for (const name of ["listen", "listenTls", "listenDatagram", "serve"]) {
 // Python launcher's exec scope does.
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 try {
-  const run = new AsyncFunction("items", "inputs", payload.code + "\n;return items;");
-  const items = await run(payload.items, payload.inputs ?? {});
-  await write(Deno.stdout, JSON.stringify({ items: items ?? [], logs: logs.join("\n") }));
+  // `output_files` (P14 T7) is the optional materialize manifest — a var the
+  // step may set; `typeof` keeps it safe to reference when it never declared
+  // one, so an ordinary step's output shape is unchanged.
+  const run = new AsyncFunction(
+    "items",
+    "inputs",
+    payload.code +
+      "\n;const __of = typeof output_files !== 'undefined' ? output_files : [];" +
+      "\n;return {items: items, output_files: __of};",
+  );
+  const out = await run(payload.items, payload.inputs ?? {});
+  await write(
+    Deno.stdout,
+    JSON.stringify({
+      items: out.items ?? [],
+      logs: logs.join("\n"),
+      output_files: out.output_files ?? [],
+    }),
+  );
 } catch (error) {
   // Keep any logs emitted before the failure, then one clean final line the
   // runtime turns into the node error (I5) — not Deno's stack trace, which
@@ -368,11 +413,9 @@ _DENO_BIN_ENV = "TAMTREE_DENO_BIN"
 _LAUNCHER_FILENAME = "_tamtree_launcher.js"
 
 
-#: SEC-D3 / TI-4. Mirrors `Settings.deployment_profile` rather than importing it:
-#: the nodes package must not depend on the server package. Read per call, never
-#: cached, so an operator changing the profile doesn't need a restart to be safe.
-_DEPLOYMENT_PROFILE_ENV = "TAMTREE_DEPLOYMENT_PROFILE"
-
+#: SEC-D3 / TI-4. The hosted gate itself is `is_hosted_profile` in
+#: `runtime_base` (shared with the curated runtime); this is the code-node's own
+#: refusal copy.
 _HOSTED_REFUSAL = (
     "Code steps are turned off on this deployment. Running customer code in the "
     "shared subprocess sandbox is only supported on self-hosted installations "
@@ -380,12 +423,122 @@ _HOSTED_REFUSAL = (
 )
 
 
-def _is_hosted_profile() -> bool:
-    return os.environ.get(_DEPLOYMENT_PROFILE_ENV, "self_host").strip().lower() == "hosted"
+#: P14 T7. The per-invocation `RLIMIT_FSIZE` carve-out for a code step that opted
+#: into `materialize_binaries` — well above the 64 MB SEC-D1 default so a
+#: realistic short-form video render fits, config-overridable. Bounded by the
+#: workspace storage quota once T9.3 lands; a fixed ceiling until then. Only ever
+#: reached on the self-hosted subprocess path — SEC-D3 refuses all code on hosted
+#: (`_is_hosted_profile`) before materialization runs, so no extra gate is needed.
+_MATERIALIZE_FSIZE_ENV = "TAMTREE_CODE_MATERIALIZE_FSIZE"
+_DEFAULT_MATERIALIZE_FSIZE = 512 * 1024 * 1024
 
 
-class MissingRuntime(Exception):
-    """The interpreter for the requested language isn't on this worker."""
+def _materialize_fsize_bytes() -> int:
+    raw = os.environ.get(_MATERIALIZE_FSIZE_ENV)
+    if raw:
+        try:
+            return max(1, int(raw))
+        except ValueError:
+            pass
+    return _DEFAULT_MATERIALIZE_FSIZE
+
+
+#: A step may declare at most this many output files — a bound on the manifest,
+#: separate from the per-file `RLIMIT_FSIZE` byte ceiling.
+_MAX_OUTPUT_FILES = 32
+
+
+class _OutputManifestError(Exception):
+    """The materialize output manifest is malformed or names a missing file."""
+
+
+async def _materialize_inputs(
+    items: list[Any], store: BinaryStore
+) -> tuple[list[Any], dict[str, bytes]]:
+    """Fetch each input item's binary refs to per-item workdir paths and inject
+    that path beside the ref (`items[i].binary[name].path`). Returns rewritten
+    items (shallow copies — originals untouched) plus the name→bytes map the
+    sandbox writes into the workdir before exec."""
+    binary_files: dict[str, bytes] = {}
+    out: list[Any] = []
+    for idx, item in enumerate(items):
+        refs = item.get("binary") if isinstance(item, dict) else None
+        if not isinstance(refs, dict) or not refs:
+            out.append(item)
+            continue
+        new_refs: dict[str, Any] = {}
+        for name, ref_dict in refs.items():
+            ref = BinaryRef.model_validate(ref_dict)
+            rel = f"_in/{idx}/{name}"
+            binary_files[rel] = await store.get_binary(ref)
+            new_refs[name] = {**ref_dict, "path": rel} if isinstance(ref_dict, dict) else ref_dict
+        out.append({**item, "binary": new_refs})
+    return out, binary_files
+
+
+def _collect_declared_outputs(workdir: str, result: SandboxResult, fsize: int) -> dict[str, bytes]:
+    """Runs inside `run_sandboxed` before teardown: parse the stdout manifest,
+    confirm each declared path stays in the workdir, and read the bytes back.
+    A missing or over-ceiling file is an error, never a silent skip (SEC-D1)."""
+    try:
+        manifest = json.loads(result.stdout).get("output_files", [])
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(manifest, list):
+        raise _OutputManifestError("output_files must be a list")
+    if len(manifest) > _MAX_OUTPUT_FILES:
+        raise _OutputManifestError(f"a step may declare at most {_MAX_OUTPUT_FILES} output files")
+    files: dict[str, bytes] = {}
+    for entry in manifest:
+        if not isinstance(entry, dict):
+            raise _OutputManifestError("each output_files entry must be an object")
+        path = entry.get("path")
+        if not isinstance(path, str):
+            raise _OutputManifestError("each output_files entry needs a string 'path'")
+        target = safe_workdir_path(workdir, path)  # raises UnsafeWorkdirPath
+        try:
+            size = os.path.getsize(target)
+        except OSError:
+            raise _OutputManifestError(f"declared output file was not written: {path}") from None
+        if size > fsize:
+            raise _OutputManifestError(f"output file {path!r} exceeds the {fsize}-byte limit")
+        with open(target, "rb") as handle:
+            files[path] = handle.read()
+    return files
+
+
+async def _attach_outputs(
+    out_items: list[Any],
+    manifest: list[Any],
+    output_files: dict[str, bytes],
+    store: BinaryStore,
+) -> list[Any]:
+    """Persist each declared output file via `put_binary` and attach the ref to
+    the named output item (`items[item].binary[name]`). Refs only — the bytes
+    are already in the object store, never in the item (§6.2)."""
+    if not manifest:
+        return out_items
+    items = [dict(it) if isinstance(it, dict) else it for it in out_items]
+    for entry in manifest:
+        path = entry.get("path")
+        idx = entry.get("item", 0)
+        name = entry.get("name")
+        if not isinstance(name, str) or not name:
+            raise _OutputManifestError("each output_files entry needs a string 'name'")
+        if not isinstance(idx, int) or not (0 <= idx < len(items)):
+            raise _OutputManifestError(f"output_files points at item {idx!r}, which does not exist")
+        blob = output_files.get(path) if isinstance(path, str) else None
+        if blob is None:
+            raise _OutputManifestError(f"declared output file was not read back: {path}")
+        target = items[idx]
+        if not isinstance(target, dict):
+            raise _OutputManifestError(f"output item {idx} is not an object")
+        mime = entry.get("mime_type") or "application/octet-stream"
+        ref = await store.put_binary(blob, str(mime), os.path.basename(str(path)))
+        binary = dict(target.get("binary") or {})
+        binary[name] = ref.model_dump(mode="json")
+        target["binary"] = binary
+    return items
 
 
 class _SpawnPlan(NamedTuple):
@@ -487,14 +640,15 @@ class SubprocessToolRuntime:
         limits: ToolLimits,
         binary_store: BinaryPutter | None = None,
     ) -> ToolResult:
-        # T7 (SEC-D3-gated) will consume `binary_store` for code-node binary
-        # materialization; T6 only threads it through the runtime seam.
-        del binary_store
+        # P14 T7: `binary_store` is consumed only on the opt-in
+        # `materialize_binaries` path, which needs a bidirectional `BinaryStore`
+        # (get + put). The Code node always hands one; any other caller's
+        # put-only handle simply never triggers materialization.
         if tool.side_effecting and idempotency_key is None:
             raise ValueError(f"tool {tool.id!r} is side-effecting: idempotency_key is required")
         if idempotency_key is not None and idempotency_key in self._ledger:
             return self._ledger[idempotency_key].model_copy(update={"deduplicated": True})
-        result = await self._run(tool, input, limits)
+        result = await self._run(tool, input, limits, binary_store)
         if idempotency_key is not None:
             self._ledger[idempotency_key] = result
         return result
@@ -516,7 +670,13 @@ class SubprocessToolRuntime:
             set_hash=str(digest),
         )
 
-    async def _run(self, tool: ToolSpec, input: dict[str, Any], limits: ToolLimits) -> ToolResult:
+    async def _run(
+        self,
+        tool: ToolSpec,
+        input: dict[str, Any],
+        limits: ToolLimits,
+        binary_store: BinaryPutter | None = None,
+    ) -> ToolResult:
         started = time.monotonic()
 
         def fail(message: str) -> ToolResult:
@@ -532,6 +692,8 @@ class SubprocessToolRuntime:
         # TI-4: refusal, not a warning, and before anything language-specific —
         # this is the line between "shared worker" and "shared worker running
         # attacker code", so adding a language must never add a second gate.
+        # Materialization is a subset of "code runs", so this also gates it off
+        # on hosted (SEC-D3) before any binary is fetched — no extra gate (T7).
         if _is_hosted_profile():
             return fail(_HOSTED_REFUSAL)
         language = input.get("language", "python")
@@ -549,10 +711,26 @@ class SubprocessToolRuntime:
         except PackageUnavailable as error:
             return fail(str(error))
 
+        # P14 T7 ingress: when the step opted into materialize_binaries, fetch
+        # each input item's binary refs to the workdir and inject their paths
+        # alongside the ref, so user code sees items[i].binary[name].path.
+        items = input.get("items", [])
+        materialize = bool(input.get("materialize_binaries"))
+        binary_files: dict[str, bytes] = {}
+        fsize = DEFAULT_FSIZE_BYTES
+        if materialize:
+            if not isinstance(binary_store, BinaryStore):
+                return fail("materialize_binaries needs a binary store — this worker has none")
+            fsize = int(input.get("materialize_fsize_bytes") or _DEFAULT_MATERIALIZE_FSIZE)
+            try:
+                items, binary_files = await _materialize_inputs(items, binary_store)
+            except FileNotFoundError as error:
+                return fail(f"an input binary could not be read: {error}")
+
         payload = json.dumps(
             {
                 "code": code,
-                "items": input.get("items", []),
+                "items": items,
                 "inputs": input.get("inputs", {}),
                 "network": limits.network,
                 "egress_allowlist": limits.egress_allowlist,
@@ -573,11 +751,20 @@ class SubprocessToolRuntime:
                 timeout_s=limits.timeout_s,
                 network_off=not limits.allow_network,
                 files=spawn.files,
+                binary_files=binary_files or None,
+                collect=(lambda wd, res: _collect_declared_outputs(wd, res, fsize))
+                if materialize
+                else None,
+                fsize_limit_bytes=fsize,
                 limit_address_space=spawn.limit_address_space,
                 extra_env=spawn.extra_env,
             )
         except PayloadTooLarge as error:
             return fail(_PAYLOAD_TOO_LARGE[error.channel])
+        except UnsafeWorkdirPath as error:
+            return fail(f"an output file path escapes the step's folder: {error}")
+        except _OutputManifestError as error:
+            return fail(str(error))
 
         if run.timed_out:
             return fail(f"code timed out after {limits.timeout_s}s and was killed")
@@ -594,10 +781,22 @@ class SubprocessToolRuntime:
             output = json.loads(run.stdout)
         except json.JSONDecodeError:
             return fail("code produced invalid JSON output")
+        out_items = output.get("items", [])
+        if materialize:
+            # `binary_store` is a `BinaryStore` here (checked above).
+            try:
+                out_items = await _attach_outputs(
+                    out_items,
+                    output.get("output_files", []),
+                    run.output_files,
+                    binary_store,  # type: ignore[arg-type]
+                )
+            except _OutputManifestError as error:
+                return fail(str(error))
         return ToolResult(
             ok=True,
             output={
-                "items": output.get("items", []),
+                "items": out_items,
                 "logs": _cap_logs(output.get("logs", "")),
             },
             error=None,
@@ -674,6 +873,18 @@ class CodeNode:
                     "included. Only used with “Only these websites”."
                 ),
             },
+            {
+                "name": "materialize_binaries",
+                "label": "Work with binary files",
+                "type": "boolean",
+                "default": False,
+                "description": (
+                    "Give your code the attached files on disk: each incoming "
+                    "attachment appears at items[i].binary[name].path, and any "
+                    "file you list in output_files is saved back as an "
+                    "attachment. Self-hosted only."
+                ),
+            },
         ],
     )
 
@@ -701,6 +912,10 @@ class CodeNode:
             specs = build_packages(ctx.param("packages"), language=language)
         except ValueError as error:
             raise RuntimeError(f"Code node failed: {error}") from error
+        # P14 T7: only when the step opts in does the runtime get a binary
+        # handle (built off this node's own ctx — no worker-boot wiring) and the
+        # materialize flags. An ordinary step passes neither.
+        materialize = bool(ctx.param("materialize_binaries"))
         result = await self._runtime.execute(
             ToolSpec(id=f"code:{ctx.node_id}", kind="code"),
             {
@@ -710,10 +925,13 @@ class CodeNode:
                 "inputs": inputs,
                 "workspace_id": ctx.workspace_id,
                 "package_set_hash": set_hash(specs, language=language) if specs else None,
+                "materialize_binaries": materialize,
+                "materialize_fsize_bytes": _materialize_fsize_bytes() if materialize else None,
             },
             workspace_id=ctx.workspace_id,
             idempotency_key=None,
             limits=limits,
+            binary_store=_CtxBinaryStore(ctx) if materialize else None,
         )
         if not result.ok:
             raise RuntimeError(f"Code node failed: {result.error}")

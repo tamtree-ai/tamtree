@@ -7,10 +7,11 @@ use (put/get/list-paginate/delete) — deterministic, no Docker, no network.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from tamtree_engine import FileObjectStore
+from tamtree_engine import FileObjectStore, gc_orphan_binaries
 from tamtree_server.objectstore import build_object_store
 from tamtree_server.s3store import S3ObjectStore
 
@@ -80,14 +81,17 @@ class _FakeBody:
 
 
 class _FakePaginator:
-    def __init__(self, store: dict[str, bytes]) -> None:
+    def __init__(self, store: dict[str, bytes], times: dict[str, datetime]) -> None:
         self._store = store
+        self._times = times
 
     def paginate(self, *, Bucket: str, Prefix: str) -> Any:
         keys = sorted(k for k in self._store if k.startswith(Prefix))
         # Yield in pages of 2 so pagination + batching are actually exercised.
         for i in range(0, len(keys), 2):
-            yield {"Contents": [{"Key": k} for k in keys[i : i + 2]]}
+            yield {
+                "Contents": [{"Key": k, "LastModified": self._times[k]} for k in keys[i : i + 2]]
+            }
 
 
 class FakeS3Client:
@@ -95,10 +99,14 @@ class FakeS3Client:
 
     def __init__(self) -> None:
         self.store: dict[str, bytes] = {}
+        # Per-key last-modified, mirroring S3's tz-aware UTC LastModified; a test
+        # can back-date an entry to exercise the T9.2 GC cutoff.
+        self.times: dict[str, datetime] = {}
         self.exceptions = _FakeExceptions()
 
     def put_object(self, *, Bucket: str, Key: str, Body: bytes) -> None:
         self.store[Key] = Body
+        self.times[Key] = datetime.now(UTC)
 
     def get_object(self, *, Bucket: str, Key: str) -> Any:
         if Key not in self.store:
@@ -107,11 +115,32 @@ class FakeS3Client:
 
     def get_paginator(self, name: str) -> _FakePaginator:
         assert name == "list_objects_v2"
-        return _FakePaginator(self.store)
+        return _FakePaginator(self.store, self.times)
 
     def delete_objects(self, *, Bucket: str, Delete: dict[str, Any]) -> None:
         for obj in Delete["Objects"]:
             self.store.pop(obj["Key"], None)
+            self.times.pop(obj["Key"], None)
+
+    def delete_object(self, *, Bucket: str, Key: str) -> None:
+        self.store.pop(Key, None)
+        self.times.pop(Key, None)
+
+    def generate_presigned_url(self, op: str, *, Params: dict[str, Any], ExpiresIn: int) -> str:
+        # boto3 signs locally (no network); model that by echoing the inputs into
+        # a URL the test can inspect.
+        from urllib.parse import quote, urlencode
+
+        assert op == "get_object"
+        query = urlencode(
+            {
+                "key": Params["Key"],
+                "rcd": Params["ResponseContentDisposition"],
+                "exp": ExpiresIn,
+            },
+            quote_via=quote,
+        )
+        return f"https://s3.example/{Params['Bucket']}?{query}"
 
 
 def _store(prefix: str = "") -> tuple[S3ObjectStore, FakeS3Client]:
@@ -184,3 +213,83 @@ async def test_delete_prefix_rejects_empty() -> None:
     store, _ = _store()
     with pytest.raises(ValueError, match="invalid object key prefix"):
         await store.delete_prefix("")
+
+
+# ---- T9.2 iter_keys / delete (GC seam) -------------------------------------
+
+
+async def test_iter_keys_strips_channel_and_url_prefix() -> None:
+    # iter_keys returns logical keys (no .json/.bin channel, no URL prefix), so
+    # the GC works in the same key space as get_bytes/delete.
+    store, _ = _store(prefix="tenant-a")
+    await store.put_bytes("ws/w1/binary/b1", b"x")
+    await store.put_json("ws/w1/runs/r1/out", {"a": 1})
+    found = {key: modified async for key, modified in store.iter_keys("ws/")}
+    assert set(found) == {"ws/w1/binary/b1", "ws/w1/runs/r1/out"}
+    assert all(m.tzinfo is not None for m in found.values())
+
+
+async def test_delete_removes_both_channels() -> None:
+    store, _ = _store()
+    await store.put_json("ws/w1/binary/b1", {"a": 1})
+    await store.put_bytes("ws/w1/binary/b1", b"x")
+    await store.delete("ws/w1/binary/b1")
+    assert await store.get_json("ws/w1/binary/b1") is None
+    assert await store.get_bytes("ws/w1/binary/b1") is None
+    # Idempotent: a missing key is a no-op.
+    await store.delete("ws/w1/binary/b1")
+
+
+async def test_iter_keys_rejects_invalid_prefix() -> None:
+    store, _ = _store()
+    with pytest.raises(ValueError, match="invalid object key prefix"):
+        [key async for key, _ in store.iter_keys("ws/../secret")]
+
+
+# ---- T9.4 presign_get -------------------------------------------------------
+
+
+async def test_presign_get_signs_bin_channel_with_attachment_disposition() -> None:
+    # The presigned URL targets the .bin channel and forces SEC-E5 attachment
+    # semantics + the download filename via ResponseContentDisposition.
+    from urllib.parse import unquote
+
+    store, _ = _store(prefix="tenant-a")
+    url = await store.presign_get(
+        "ws/w1/assets/a1/content", expires_s=300, download_name="Brand Logo.png"
+    )
+    assert url is not None
+    decoded = unquote(url)
+    assert "tenant-a/ws/w1/assets/a1/content.bin" in decoded  # .bin channel, URL prefix applied
+    assert "attachment" in decoded  # SEC-E5
+    assert "exp=300" in decoded  # TTL carried through
+    assert "filename" in decoded
+
+
+async def test_presign_get_disposition_strips_control_chars() -> None:
+    # A CR/LF in the name cannot inject a raw separator into the signed
+    # response's Content-Disposition (percent-encoded).
+    store, _ = _store()
+    url = await store.presign_get(
+        "ws/w1/assets/a1/content", expires_s=60, download_name="a\r\nb.png"
+    )
+    assert url is not None
+    assert "%0D%0A" not in url  # no raw CRLF survived; the name was cleaned first
+
+
+async def test_gc_orphan_binaries_over_s3() -> None:
+    # End-to-end T9.2 sweep against the S3 backend: only an aged binary/ leaf is
+    # reclaimed; a fresh one, and non-binary/ keys, survive.
+    store, client = _store()
+    await store.put_bytes("ws/w1/binary/old", b"o")
+    await store.put_bytes("ws/w1/binary/fresh", b"f")
+    await store.put_bytes("ws/w1/assets/a1/content", b"asset")  # not a binary leaf
+    now = datetime.now(UTC)
+    client.times["ws/w1/binary/old.bin"] = now - timedelta(days=40)
+
+    deleted = await gc_orphan_binaries(store, now=now, ttl=timedelta(days=30))
+
+    assert deleted == 1
+    assert await store.get_bytes("ws/w1/binary/old") is None
+    assert await store.get_bytes("ws/w1/binary/fresh") == b"f"
+    assert await store.get_bytes("ws/w1/assets/a1/content") == b"asset"

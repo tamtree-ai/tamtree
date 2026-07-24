@@ -29,11 +29,14 @@ import tempfile
 from collections.abc import Callable, Sequence
 
 __all__ = [
+    "DEFAULT_FSIZE_BYTES",
     "MAX_PAYLOAD_BYTES",
     "PayloadTooLarge",
     "SandboxResult",
+    "UnsafeWorkdirPath",
     "netns_isolation_available",
     "run_sandboxed",
+    "safe_workdir_path",
     "sandbox_env",
 ]
 
@@ -44,7 +47,9 @@ logger = logging.getLogger(__name__)
 MAX_PAYLOAD_BYTES = 10 * 1024 * 1024
 
 _RLIMIT_NPROC = 64
-_RLIMIT_FSIZE = 64 * 1024 * 1024
+#: SEC-D1 default max file size a sandboxed step may write. The opt-in P14 T7
+#: `materialize_binaries` path raises this per-invocation for media outputs.
+DEFAULT_FSIZE_BYTES = 64 * 1024 * 1024
 _RLIMIT_NOFILE = 256
 
 _KILL_GRACE_S = 2.0
@@ -65,14 +70,48 @@ class PayloadTooLarge(Exception):
         self.channel = channel
 
 
-class SandboxResult:
-    __slots__ = ("returncode", "stderr", "stdout", "timed_out")
+class UnsafeWorkdirPath(Exception):
+    """A materialized-file name resolves outside the per-invocation workdir
+    (traversal or symlink escape). SEC-D1: a node error, never a silent skip."""
 
-    def __init__(self, *, returncode: int, stdout: bytes, stderr: bytes, timed_out: bool) -> None:
+
+def safe_workdir_path(workdir: str, name: str) -> str:
+    """Resolve `name` against `workdir` and confirm it stays inside it (P14 T7).
+
+    Rejects absolute paths, `..` traversal, and symlink escape by comparing the
+    real, resolved path against the real workdir prefix — the same per-segment
+    discipline the `WorkspaceObjectStore` (T1) applies to storage keys. Callers
+    use this for both materialized inputs (runtime-named, trusted — defense in
+    depth) and declared outputs (code-named, untrusted)."""
+    if not name or os.path.isabs(name):
+        raise UnsafeWorkdirPath(name)
+    root = os.path.realpath(workdir)
+    target = os.path.realpath(os.path.join(root, name))
+    if target != root and not target.startswith(root + os.sep):
+        raise UnsafeWorkdirPath(name)
+    return target
+
+
+class SandboxResult:
+    __slots__ = ("output_files", "returncode", "stderr", "stdout", "timed_out")
+
+    def __init__(
+        self,
+        *,
+        returncode: int,
+        stdout: bytes,
+        stderr: bytes,
+        timed_out: bool,
+        output_files: dict[str, bytes] | None = None,
+    ) -> None:
         self.returncode = returncode
         self.stdout = stdout
         self.stderr = stderr
         self.timed_out = timed_out
+        # P14 T7: bytes read back from the workdir by a `collect` callback
+        # before teardown (the code-node `materialize_binaries` path). Empty on
+        # every non-materializing run.
+        self.output_files = output_files or {}
 
 
 def sandbox_env(extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -163,13 +202,19 @@ def _warn_missing_controls(*, network_off: bool) -> None:
     _sandbox_uid()
 
 
-def _child_setup(*, memory_mb: int | None, timeout_s: int, network_off: bool) -> Callable[[], None]:
+def _child_setup(
+    *, memory_mb: int | None, timeout_s: int, network_off: bool, fsize_bytes: int
+) -> Callable[[], None]:
     """Build the `preexec_fn` that applies SEC-D1 inside the forked child, after
     fork and before exec.
 
     Everything that can log, probe, or fail loudly is resolved here in the
     parent; the child body only applies already-decided values, because a
     `preexec_fn` that raises turns into an opaque `SubprocessError`.
+
+    `fsize_bytes` is the `RLIMIT_FSIZE` ceiling — the 64 MB SEC-D1 default for
+    ordinary code, raised only on the opt-in `materialize_binaries` path (P14
+    T7) where a code step writes media files to the workdir.
     """
     netns_available = netns_isolation_available()
     credentials = _sandbox_uid()
@@ -188,7 +233,7 @@ def _child_setup(*, memory_mb: int | None, timeout_s: int, network_off: bool) ->
         limits = [
             (resource.RLIMIT_CPU, (timeout_s, timeout_s)),
             (resource.RLIMIT_NPROC, (_RLIMIT_NPROC,) * 2),
-            (resource.RLIMIT_FSIZE, (_RLIMIT_FSIZE,) * 2),
+            (resource.RLIMIT_FSIZE, (fsize_bytes,) * 2),
             (resource.RLIMIT_NOFILE, (_RLIMIT_NOFILE,) * 2),
         ]
         if memory_mb is not None:
@@ -263,6 +308,9 @@ async def run_sandboxed(
     timeout_s: int,
     network_off: bool,
     files: dict[str, str] | None = None,
+    binary_files: dict[str, bytes] | None = None,
+    collect: Callable[[str, SandboxResult], dict[str, bytes]] | None = None,
+    fsize_limit_bytes: int = DEFAULT_FSIZE_BYTES,
     limit_address_space: bool = True,
     extra_env: dict[str, str] | None = None,
 ) -> SandboxResult:
@@ -272,6 +320,18 @@ async def run_sandboxed(
     runtimes whose permission flags have to name it. `files` are written into
     that directory (mode `0600`) before the process starts — the way a runtime
     that needs its launcher on disk gets one without a shared location.
+
+    P14 T7 (`materialize_binaries`) adds three opt-in seams, all off by default
+    so an ordinary code step behaves exactly as before:
+    - `binary_files` — bytes written into the workdir before exec (media inputs
+      the code reads by path), the byte-valued twin of `files`. Names are
+      validated to stay inside the workdir; parent dirs are created.
+    - `collect` — invoked with `(workdir, result)` **after exec and before
+      teardown** on a clean completion, returning bytes read back out of the
+      workdir (declared media outputs). SEC-D1 keeps sole ownership of the
+      workdir's creation and removal; `collect` only reads.
+    - `fsize_limit_bytes` — the `RLIMIT_FSIZE` ceiling, raised above the 64 MB
+      default only for the media path.
 
     `limit_address_space=False` skips `RLIMIT_AS` for runtimes that reserve a
     large virtual-memory region at startup and would simply fail to boot under
@@ -297,6 +357,11 @@ async def run_sandboxed(
             path = os.path.join(workdir, name)
             with open(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600), "w") as handle:
                 handle.write(content)
+        for name, blob in (binary_files or {}).items():
+            path = safe_workdir_path(workdir, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600), "wb") as bhandle:
+                bhandle.write(blob)
         command = argv(workdir) if callable(argv) else argv
         process = await asyncio.create_subprocess_exec(
             *command,
@@ -307,6 +372,7 @@ async def run_sandboxed(
                 memory_mb=memory_mb if limit_address_space else None,
                 timeout_s=timeout_s,
                 network_off=network_off,
+                fsize_bytes=fsize_limit_bytes,
             ),
             env=sandbox_env(extra_env),
             cwd=workdir,
@@ -321,9 +387,15 @@ async def run_sandboxed(
         except PayloadTooLarge:
             await _kill_group(process)
             raise
-        return SandboxResult(
+        result = SandboxResult(
             returncode=process.returncode or 0, stdout=stdout, stderr=stderr, timed_out=False
         )
+        # Read declared outputs while the workdir still exists — the runtime's
+        # `collect` parses the stdout manifest and reads exactly those files.
+        # Only on a clean exit: a crashed step has no trustworthy manifest.
+        if collect is not None and result.returncode == 0:
+            result.output_files = collect(workdir, result)
+        return result
     finally:
         _close_pipes(process)
         shutil.rmtree(workdir, ignore_errors=True)

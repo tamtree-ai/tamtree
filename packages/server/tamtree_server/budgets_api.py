@@ -61,6 +61,11 @@ class UsageSummaryOut(BaseModel):
     tokens_in: int
     tokens_out: int
     cost_usd: Decimal
+    # P14 T9.3: total bytes the workspace holds in the Asset Library — the
+    # storage axis the `assets.storage` EntitlementGate meters against (spend
+    # lives in `cost_usd`; this is a distinct dimension). All-time, not
+    # month-to-date: stored bytes are a standing total, not a monthly flow.
+    storage_bytes: int
     budget: BudgetOut | None
 
 
@@ -148,11 +153,20 @@ async def usage_summary(ctx: WorkspaceDep, deps: DepsDep) -> UsageSummaryOut:
         month = (
             await conn.execute(text("SELECT to_char(date_trunc('month', now()), 'YYYY-MM') AS m"))
         ).scalar_one()
+        storage_bytes = (
+            await conn.execute(
+                text(
+                    "SELECT COALESCE(SUM(size_bytes), 0) AS b FROM assets WHERE workspace_id = :ws"
+                ),
+                {"ws": ctx.workspace_id},
+            )
+        ).scalar_one()
         budget = await _fetch_budget(conn, ctx.workspace_id)
     return UsageSummaryOut(
         month=str(month),
         tokens_in=int(totals.tokens_in),
         tokens_out=int(totals.tokens_out),
         cost_usd=totals.cost_usd,
+        storage_bytes=int(storage_bytes),
         budget=budget,
     )

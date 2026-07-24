@@ -239,3 +239,50 @@ async def test_st_14_listed_host_is_reachable_javascript() -> None:
         network_hosts=["127.0.0.1"],
     )
     assert "network access is disabled" not in error
+
+
+# --- ST-15: materialized output paths are confined to the workdir ----------
+
+
+async def test_st_15_output_path_traversal_is_rejected_python() -> None:
+    code = (
+        "open('ok.bin', 'wb').write(b'x')\n"
+        "output_files = [{'path': '../escape', 'item': 0, 'name': 'x'}]\n"
+        "items = [{'json': {}}]\n"
+    )
+    with pytest.raises(RuntimeError, match="escapes the step's folder"):
+        await CodeNode().execute(_ctx(code, materialize_binaries=True))
+
+
+async def test_st_15_absolute_output_path_is_rejected_python() -> None:
+    code = (
+        "open('ok.bin', 'wb').write(b'x')\n"
+        "output_files = [{'path': '/etc/passwd', 'item': 0, 'name': 'x'}]\n"
+        "items = [{'json': {}}]\n"
+    )
+    with pytest.raises(RuntimeError, match="escapes the step's folder"):
+        await CodeNode().execute(_ctx(code, materialize_binaries=True))
+
+
+async def test_st_15_symlink_output_escape_is_rejected_python() -> None:
+    # A step that symlinks a workdir name out to the host filesystem and then
+    # declares that name must not launder the bytes back out.
+    code = (
+        "import os\n"
+        "os.symlink('/etc/hostname', 'link')\n"
+        "output_files = [{'path': 'link', 'item': 0, 'name': 'x'}]\n"
+        "items = [{'json': {}}]\n"
+    )
+    with pytest.raises(RuntimeError, match="escapes the step's folder"):
+        await CodeNode().execute(_ctx(code, materialize_binaries=True))
+
+
+@needs_deno
+async def test_st_15_output_path_traversal_is_rejected_javascript() -> None:
+    code = (
+        "await Deno.writeFile('ok.bin', new Uint8Array([1]));\n"
+        "const output_files = [{path: '../escape', item: 0, name: 'x'}];\n"
+        "items = [{json: {}}];\n"
+    )
+    with pytest.raises(RuntimeError, match="escapes the step's folder"):
+        await CodeNode().execute(_ctx(code, language="javascript", materialize_binaries=True))

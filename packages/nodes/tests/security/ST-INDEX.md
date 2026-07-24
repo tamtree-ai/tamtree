@@ -1,4 +1,4 @@
-# Code-node security tests (ST-1 … ST-14)
+# Code-node + curated-tool security tests (ST-1 … ST-16)
 
 The threat model these come from is `05-security-guardrails.md` in the planning
 repo's `changes/2026-07-17-code-node-improvements/`. This file is the product
@@ -32,7 +32,9 @@ Rules (DoD-6):
 | ST-12 | Hosted profile makes the Run Code endpoint refuse | `packages/server/tests/test_studio_code.py` | T1.4 |
 | ST-13 | `bind`/`listen` denied at every level, including `full` | `test_sandbox_security.py` | T2.4 |
 | ST-14 | A host off the allowlist is denied at `network: allowlist` | `test_sandbox_security.py` | T2.4 |
+| ST-15 | Materialized output paths (traversal, absolute, symlink) stay inside the workdir | `test_sandbox_security.py` | T7 |
+| ST-16 | Curated preset argv is a fixed list built from validated ints/enums — a hostile parameter is rejected and never reaches ffmpeg as an arg or filter | `../test_media_security.py` | T7b |
 
-Every ST-1…ST-14 now has a live test; `PENDING_STS` in `test_st_traceability.py`
+Every ST-1…ST-16 now has a live test; `PENDING_STS` in `test_st_traceability.py`
 is empty. It is kept (not deleted) so a future phase can stage a new control the
 same way — declare the row, add it to `PENDING_STS`, land the test, remove it.

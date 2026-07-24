@@ -168,6 +168,17 @@ class ObjectStore(Protocol):
         without it are treated as no-op by `WorkspaceObjectStore`."""
         ...
 
+    async def presign_get(self, key: str, *, expires_s: int, download_name: str) -> str | None:
+        """T9.4: return a time-boxed URL that fetches the object's bytes
+        directly from the backing store (offloading a large download from the
+        API process), or **None** when the backend cannot presign. Only an
+        S3-compatible store returns a URL; `file://`/in-memory return None and
+        the caller keeps proxy-streaming. The URL carries an attachment
+        `Content-Disposition` so SEC-E5 (never inline) survives the redirect.
+        Additive: `WorkspaceObjectStore` returns None for any composed backend
+        that predates this method."""
+        ...
+
 
 @runtime_checkable
 class FlowProvider(Protocol):
@@ -707,6 +718,10 @@ class InMemoryObjectStore:
         self._bytes.pop(key, None)
         self._times.pop(key, None)
 
+    async def presign_get(self, key: str, *, expires_s: int, download_name: str) -> str | None:
+        # No out-of-process URL for an in-memory store — the caller proxy-streams.
+        return None
+
     def set_mtime(self, key: str, when: datetime) -> None:
         """Test seam: back-date an object so the GC cutoff can be exercised."""
         self._times[key] = when
@@ -853,6 +868,16 @@ class WorkspaceObjectStore:
         if inner_delete is not None:
             await inner_delete(guarded)
 
+    async def presign_get(self, key: str, *, expires_s: int, download_name: str) -> str | None:
+        guarded = self.guard(key)  # tenant fence first, before any backend call
+        inner_presign = getattr(self._inner, "presign_get", None)
+        if inner_presign is None:
+            return None
+        url: str | None = await inner_presign(
+            guarded, expires_s=expires_s, download_name=download_name
+        )
+        return url
+
 
 class FileObjectStore:
     """§18.1 dev backend (`TAMTREE_OBJECT_STORE=file://…`): keys map straight
@@ -938,3 +963,7 @@ class FileObjectStore:
             path = self._path(key, suffix)
             with contextlib.suppress(FileNotFoundError):
                 path.unlink()
+
+    async def presign_get(self, key: str, *, expires_s: int, download_name: str) -> str | None:
+        # A local file has no shareable URL — the caller keeps proxy-streaming.
+        return None

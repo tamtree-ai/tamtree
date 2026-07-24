@@ -223,3 +223,44 @@ class S3ObjectStore:
                 self._client.delete_object(Bucket=self._bucket, Key=self._key(key, suffix))
 
         await asyncio.to_thread(_delete)
+
+    async def presign_get(self, key: str, *, expires_s: int, download_name: str) -> str | None:
+        """T9.4: a time-boxed presigned GET on the object's `.bin` body, so a
+        SaaS client fetches large media straight from S3 instead of proxying
+        every byte through the API. `ResponseContentDisposition` forces the
+        SEC-E5 attachment semantics (never inline) and carries the download
+        filename onto the redirect. `generate_presigned_url` signs locally (no
+        network), but runs off the event loop for uniformity with the other
+        methods. The bearer URL is a capability — the endpoint keeps its TTL
+        short and gates minting behind a setting (default off)."""
+        full_key = self._key(key, ".bin")
+        disposition = _attachment_disposition(download_name)
+
+        def _sign() -> str:
+            return self._client.generate_presigned_url(  # type: ignore[no-any-return]
+                "get_object",
+                Params={
+                    "Bucket": self._bucket,
+                    "Key": full_key,
+                    "ResponseContentDisposition": disposition,
+                },
+                ExpiresIn=expires_s,
+            )
+
+        return await asyncio.to_thread(_sign)
+
+
+def _attachment_disposition(name: str) -> str:
+    """An `attachment` `Content-Disposition` value (SEC-E5) safe for arbitrary
+    Unicode asset names: control chars (incl. CR/LF — no header injection into
+    the signed response) are stripped and the name is RFC 5987 percent-encoded,
+    which cannot carry a raw separator. Mirrors the API's `_content_disposition`
+    for the presigned path."""
+    from urllib.parse import quote
+
+    cleaned = "".join(ch for ch in name if ch >= " " and ch != "\x7f").strip() or "download"
+    ascii_fallback = (
+        "".join(ch for ch in cleaned if 0x20 <= ord(ch) < 0x7F and ch not in '"\\') or "download"
+    )
+    encoded = quote(cleaned, safe="")
+    return f"attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{encoded}"

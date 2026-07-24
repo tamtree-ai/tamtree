@@ -59,6 +59,13 @@ class Settings(BaseSettings):
     # exceed before the daily GC sweep reclaims it. Must stay well above the max
     # run/conversation lifetime so a still-live BinaryRef is never reclaimed.
     binary_gc_ttl_days: int = Field(default=30, validation_alias="TAMTREE_BINARY_GC_TTL_DAYS")
+    # P14 T9.4: when on (SaaS S3 deployments opt in), asset downloads redirect
+    # to a short-TTL presigned S3 URL instead of proxying bytes through the API.
+    # Default OFF so OSS/self-hosted and `file://` keep the proxy-stream path and
+    # no bearer URL is ever minted. The URL is a bearer capability, so the TTL is
+    # deliberately short (seconds).
+    asset_presign: bool = Field(default=False, validation_alias="TAMTREE_ASSET_PRESIGN")
+    asset_url_ttl_s: int = Field(default=300, validation_alias="TAMTREE_ASSET_URL_TTL_S")
     # Optional external Qdrant vector store (P6.3). Unset ⇒ the qdrant adapter
     # stays unregistered and KBs use the built-in pgvector default.
     qdrant_url: str = Field(default="", validation_alias="TAMTREE_QDRANT_URL")

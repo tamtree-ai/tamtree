@@ -126,6 +126,22 @@ class FakeS3Client:
         self.store.pop(Key, None)
         self.times.pop(Key, None)
 
+    def generate_presigned_url(self, op: str, *, Params: dict[str, Any], ExpiresIn: int) -> str:
+        # boto3 signs locally (no network); model that by echoing the inputs into
+        # a URL the test can inspect.
+        from urllib.parse import quote, urlencode
+
+        assert op == "get_object"
+        query = urlencode(
+            {
+                "key": Params["Key"],
+                "rcd": Params["ResponseContentDisposition"],
+                "exp": ExpiresIn,
+            },
+            quote_via=quote,
+        )
+        return f"https://s3.example/{Params['Bucket']}?{query}"
+
 
 def _store(prefix: str = "") -> tuple[S3ObjectStore, FakeS3Client]:
     client = FakeS3Client()
@@ -228,6 +244,37 @@ async def test_iter_keys_rejects_invalid_prefix() -> None:
     store, _ = _store()
     with pytest.raises(ValueError, match="invalid object key prefix"):
         [key async for key, _ in store.iter_keys("ws/../secret")]
+
+
+# ---- T9.4 presign_get -------------------------------------------------------
+
+
+async def test_presign_get_signs_bin_channel_with_attachment_disposition() -> None:
+    # The presigned URL targets the .bin channel and forces SEC-E5 attachment
+    # semantics + the download filename via ResponseContentDisposition.
+    from urllib.parse import unquote
+
+    store, _ = _store(prefix="tenant-a")
+    url = await store.presign_get(
+        "ws/w1/assets/a1/content", expires_s=300, download_name="Brand Logo.png"
+    )
+    assert url is not None
+    decoded = unquote(url)
+    assert "tenant-a/ws/w1/assets/a1/content.bin" in decoded  # .bin channel, URL prefix applied
+    assert "attachment" in decoded  # SEC-E5
+    assert "exp=300" in decoded  # TTL carried through
+    assert "filename" in decoded
+
+
+async def test_presign_get_disposition_strips_control_chars() -> None:
+    # A CR/LF in the name cannot inject a raw separator into the signed
+    # response's Content-Disposition (percent-encoded).
+    store, _ = _store()
+    url = await store.presign_get(
+        "ws/w1/assets/a1/content", expires_s=60, download_name="a\r\nb.png"
+    )
+    assert url is not None
+    assert "%0D%0A" not in url  # no raw CRLF survived; the name was cleaned first
 
 
 async def test_gc_orphan_binaries_over_s3() -> None:

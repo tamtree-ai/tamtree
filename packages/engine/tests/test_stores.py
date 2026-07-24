@@ -260,6 +260,46 @@ async def test_ws_store_iter_keys_falls_back_empty_for_legacy_backend() -> None:
     await ws.delete("ws/w1/binary/x")  # no-op, does not raise
 
 
+# -- T9.4 presign_get ---------------------------------------------------------
+
+
+async def test_local_stores_do_not_presign() -> None:
+    # file:// and in-memory have no shareable URL: presign returns None so the
+    # caller keeps proxy-streaming.
+    inmem = InMemoryObjectStore()
+    assert (
+        await inmem.presign_get("ws/w1/assets/a1/content", expires_s=300, download_name="x") is None
+    )
+    fstore = FileObjectStore("/tmp/does-not-matter")
+    assert (
+        await fstore.presign_get("ws/w1/assets/a1/content", expires_s=300, download_name="x")
+        is None
+    )
+
+
+async def test_ws_store_presign_passes_through_and_guards() -> None:
+    # WorkspaceObjectStore fences the key to its own tenant, then delegates to a
+    # presign-capable backend.
+    class _Presigning:
+        async def presign_get(self, key: str, *, expires_s: int, download_name: str) -> str | None:
+            return f"https://signed/{key}?exp={expires_s}&n={download_name}"
+
+    ws = WorkspaceObjectStore(_Presigning(), "w1")  # type: ignore[arg-type]
+    url = await ws.presign_get("ws/w1/assets/a1/content", expires_s=120, download_name="logo")
+    assert url == "https://signed/ws/w1/assets/a1/content?exp=120&n=logo"
+    with pytest.raises(ObjectStoreTenantError):
+        await ws.presign_get("ws/w2/assets/a1/content", expires_s=120, download_name="logo")
+
+
+async def test_ws_store_presign_none_for_legacy_backend() -> None:
+    class _Legacy:  # no presign_get
+        async def get_bytes(self, key: str) -> bytes | None:
+            return None
+
+    ws = WorkspaceObjectStore(_Legacy(), "w1")  # type: ignore[arg-type]
+    assert await ws.presign_get("ws/w1/assets/a1/content", expires_s=300, download_name="x") is None
+
+
 async def test_sweep_orphan_binaries_activity() -> None:
     store = InMemoryObjectStore()
     now = datetime.now(UTC)

@@ -1,6 +1,6 @@
 import datetime
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, Union, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -38,6 +38,7 @@ class StudioFlowOut:
             published_version (int):
             updated_at (datetime.datetime):
             folder_id (Union[None, Unset, str]):
+            managed_by (Union[Literal['code'], None, Unset]):
             publish_status (Union[Unset, StudioFlowOutPublishStatus]):  Default: StudioFlowOutPublishStatus.IDLE.
             tags (Union[Unset, list['FlowTagOut']]):
     """
@@ -51,6 +52,7 @@ class StudioFlowOut:
     published_version: int
     updated_at: datetime.datetime
     folder_id: Union[None, Unset, str] = UNSET
+    managed_by: Union[Literal["code"], None, Unset] = UNSET
     publish_status: Union[Unset, StudioFlowOutPublishStatus] = StudioFlowOutPublishStatus.IDLE
     tags: Union[Unset, list["FlowTagOut"]] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -84,6 +86,12 @@ class StudioFlowOut:
         else:
             folder_id = self.folder_id
 
+        managed_by: Union[Literal["code"], None, Unset]
+        if isinstance(self.managed_by, Unset):
+            managed_by = UNSET
+        else:
+            managed_by = self.managed_by
+
         publish_status: Union[Unset, str] = UNSET
         if not isinstance(self.publish_status, Unset):
             publish_status = self.publish_status.value
@@ -111,6 +119,8 @@ class StudioFlowOut:
         )
         if folder_id is not UNSET:
             field_dict["folder_id"] = folder_id
+        if managed_by is not UNSET:
+            field_dict["managed_by"] = managed_by
         if publish_status is not UNSET:
             field_dict["publish_status"] = publish_status
         if tags is not UNSET:
@@ -162,6 +172,19 @@ class StudioFlowOut:
 
         folder_id = _parse_folder_id(d.pop("folder_id", UNSET))
 
+        def _parse_managed_by(data: object) -> Union[Literal["code"], None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            managed_by_type_0 = cast(Literal["code"], data)
+            if managed_by_type_0 != "code":
+                raise ValueError(f"managed_by_type_0 must match const 'code', got '{managed_by_type_0}'")
+            return managed_by_type_0
+            return cast(Union[Literal["code"], None, Unset], data)
+
+        managed_by = _parse_managed_by(d.pop("managed_by", UNSET))
+
         _publish_status = d.pop("publish_status", UNSET)
         publish_status: Union[Unset, StudioFlowOutPublishStatus]
         if isinstance(_publish_status, Unset):
@@ -186,6 +209,7 @@ class StudioFlowOut:
             published_version=published_version,
             updated_at=updated_at,
             folder_id=folder_id,
+            managed_by=managed_by,
             publish_status=publish_status,
             tags=tags,
         )

@@ -424,6 +424,137 @@
         "title": "ApplyProposal",
         "type": "object"
       },
+      "AssetOut": {
+        "properties": {
+          "content_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Hash"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Run Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "title": "Metadata",
+            "type": "object"
+          },
+          "mime_type": {
+            "title": "Mime Type",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "source": {
+            "enum": [
+              "uploaded",
+              "generated"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "mime_type",
+          "size_bytes",
+          "metadata",
+          "source",
+          "created_by_run_id",
+          "content_hash",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "AssetOut",
+        "type": "object"
+      },
+      "AssetPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssetOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AssetPage",
+        "type": "object"
+      },
+      "AssetPatch": {
+        "properties": {
+          "metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "AssetPatch",
+        "type": "object"
+      },
       "AttachmentRef": {
         "description": "P8.7 (WS6): a stored upload the chat harness turns into model input.\nRefs-not-payloads (\u00a76.2) \u2014 only this small descriptor rides Temporal\nhistory and the `human_input` signal; the bytes stay in the object store\nunder `key`, fetched activity-side by the harness at segment build. The\ncontent type is validated against the server-side allowlist before a ref\nis ever minted, so the harness trusts it to pick the model-input shape.",
         "properties": {
@@ -613,6 +744,64 @@
           "storage_key"
         ],
         "title": "BinaryRef",
+        "type": "object"
+      },
+      "Body_upload_asset_api_assets_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_asset_api_assets_post",
         "type": "object"
       },
       "BudgetEnvelope": {
@@ -859,6 +1048,243 @@
           "items"
         ],
         "title": "ChangeProposalPage",
+        "type": "object"
+      },
+      "CodeGenIn": {
+        "properties": {
+          "current_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Code"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "language": {
+            "default": "python",
+            "title": "Language",
+            "type": "string"
+          },
+          "logs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Logs",
+            "type": "array"
+          },
+          "mode": {
+            "default": "write",
+            "title": "Mode",
+            "type": "string"
+          },
+          "model_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Profile"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string"
+          }
+        },
+        "required": [
+          "prompt"
+        ],
+        "title": "CodeGenIn",
+        "type": "object"
+      },
+      "CodeGenOut": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "model_profile_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Profile Id"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "usage": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Usage",
+            "type": "object"
+          }
+        },
+        "required": [
+          "code",
+          "summary"
+        ],
+        "title": "CodeGenOut",
+        "type": "object"
+      },
+      "CodeTestIn": {
+        "properties": {
+          "allow_network": {
+            "default": false,
+            "title": "Allow Network",
+            "type": "boolean"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "input_data": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Input Data",
+            "type": "array"
+          },
+          "language": {
+            "default": "python",
+            "title": "Language",
+            "type": "string"
+          },
+          "network": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Network"
+          },
+          "network_hosts": {
+            "default": [],
+            "items": {},
+            "title": "Network Hosts",
+            "type": "array"
+          },
+          "sample_items": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Items"
+          },
+          "timeout_s": {
+            "default": 30,
+            "title": "Timeout S",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "CodeTestIn",
+        "type": "object"
+      },
+      "CodeTestOut": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "duration_ms": {
+            "default": 0,
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "items": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Items"
+          },
+          "logs": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logs"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "CodeTestOut",
         "type": "object"
       },
       "Connection": {
@@ -1377,6 +1803,74 @@
           "items"
         ],
         "title": "DocumentPage",
+        "type": "object"
+      },
+      "EgressPolicyBody": {
+        "properties": {
+          "allow_full": {
+            "default": true,
+            "title": "Allow Full",
+            "type": "boolean"
+          },
+          "allowed_hosts": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Hosts",
+            "type": "array"
+          }
+        },
+        "title": "EgressPolicyBody",
+        "type": "object"
+      },
+      "EgressPolicyOut": {
+        "properties": {
+          "allow_full": {
+            "title": "Allow Full",
+            "type": "boolean"
+          },
+          "allowed_hosts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Hosts",
+            "type": "array"
+          },
+          "restricted": {
+            "title": "Restricted",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          }
+        },
+        "required": [
+          "restricted",
+          "allowed_hosts",
+          "allow_full"
+        ],
+        "title": "EgressPolicyOut",
         "type": "object"
       },
       "EndUserMerge": {
@@ -4980,6 +5474,47 @@
         "title": "NodeSettings",
         "type": "object"
       },
+      "NodeTypeOut": {
+        "description": "One installed node type and the manifest `version` currently registered\non this instance \u2014 the pin target `tamtree validate --against` checks against.",
+        "properties": {
+          "type": {
+            "title": "Type",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "type",
+          "version"
+        ],
+        "title": "NodeTypeOut",
+        "type": "object"
+      },
+      "NodeTypesOut": {
+        "description": "This instance's node registry as a compile/validate target (DP-B/B5):\n`api_version` is the resource envelope grammar it speaks, `items` the node\ntypes with the manifest version each is at. A flow pinned above a listed\nversion (or naming a type not listed) will not run here.",
+        "properties": {
+          "api_version": {
+            "title": "Api Version",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NodeTypeOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "api_version",
+          "items"
+        ],
+        "title": "NodeTypesOut",
+        "type": "object"
+      },
       "OnlineEvalConfig": {
         "properties": {
           "drift_delta": {
@@ -4998,6 +5533,104 @@
           }
         },
         "title": "OnlineEvalConfig",
+        "type": "object"
+      },
+      "PackageOut": {
+        "description": "One declared package and what it resolved to (CN6).",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "resolved_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Version"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "PackageOut",
+        "type": "object"
+      },
+      "PackageSetOut": {
+        "description": "A Code node's package set and where its resolution got to.\n\n`status` drives the editor's chip: still working, ready, or failed with a\nreason the author can act on.",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "language": {
+            "title": "Language",
+            "type": "string"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "packages": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PackageOut"
+            },
+            "title": "Packages",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "resolving",
+              "ready",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id",
+          "language",
+          "status"
+        ],
+        "title": "PackageSetOut",
+        "type": "object"
+      },
+      "PackageSetPage": {
+        "properties": {
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PackageSetOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "title": "PackageSetPage",
         "type": "object"
       },
       "PasswordChangeBody": {
@@ -5679,6 +6312,20 @@
         "title": "RegisterBody",
         "type": "object"
       },
+      "ReplayIn": {
+        "description": "Replay a run from one node: `from_step` is the node id to re-execute.",
+        "properties": {
+          "from_step": {
+            "title": "From Step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_step"
+        ],
+        "title": "ReplayIn",
+        "type": "object"
+      },
       "ResourceSummary": {
         "properties": {
           "display_name": {
@@ -6340,6 +6987,18 @@
             "title": "Is Active",
             "type": "boolean"
           },
+          "managed_by": {
+            "anyOf": [
+              {
+                "const": "code",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Managed By"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -6423,6 +7082,11 @@
               }
             ],
             "title": "Name"
+          },
+          "override_managed": {
+            "default": false,
+            "title": "Override Managed",
+            "type": "boolean"
           }
         },
         "title": "StudioFlowUpdate",
@@ -7106,6 +7770,94 @@
           "tokens_out"
         ],
         "title": "Totals",
+        "type": "object"
+      },
+      "TriggerAttentionOut": {
+        "description": "One enabled trigger currently in error, named by its flow \u2014 the payload\nfor the workspace-level \"needs attention\" surface (Runs page). Carries the\nflow name and the already-sanitized `last_error` (LL6) so an owner learns a\nworkflow stopped triggering without opening each flow's editor.",
+        "properties": {
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "flow_name": {
+            "title": "Flow Name",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_fire_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Fire At"
+          },
+          "last_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Status"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id"
+          },
+          "trigger_id": {
+            "title": "Trigger Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trigger_id",
+          "flow_id",
+          "flow_name",
+          "kind"
+        ],
+        "title": "TriggerAttentionOut",
+        "type": "object"
+      },
+      "TriggerAttentionPage": {
+        "properties": {
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TriggerAttentionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "title": "TriggerAttentionPage",
         "type": "object"
       },
       "TriggerHealthOut": {
@@ -7913,6 +8665,163 @@
         "summary": "Post Conversation Message"
       }
     },
+    "/v1/eval-suites": {
+      "get": {
+        "description": "Every eval suite in the workspace (id, name, case count) \u2014 the read the\nCLI uses to resolve a suite name to its id before a headless run.",
+        "operationId": "list_suites_v1_v1_eval_suites_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalSuitePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Suites V1"
+      }
+    },
+    "/v1/eval-suites/{suite_id}/run": {
+      "post": {
+        "description": "Run the suite against a flow's published version headlessly (202): every\ncase fans out as a child run through the tamtree-system ``EvalRunWorkflow``,\nexactly as the studio trigger does. Poll ``GET \u2026/runs/{eval_run_id}`` for the\nverdict.",
+        "operationId": "trigger_eval_run_v1_v1_eval_suites__suite_id__run_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "suite_id",
+            "required": true,
+            "schema": {
+              "title": "Suite Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvalRunCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalRunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trigger Eval Run V1"
+      }
+    },
+    "/v1/eval-suites/{suite_id}/runs": {
+      "get": {
+        "operationId": "list_eval_runs_v1_v1_eval_suites__suite_id__runs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "suite_id",
+            "required": true,
+            "schema": {
+              "title": "Suite Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalRunPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Eval Runs V1"
+      }
+    },
+    "/v1/eval-suites/{suite_id}/runs/{eval_run_id}": {
+      "get": {
+        "description": "Poll one eval run to its verdict: ``status`` reaches ``succeeded`` (with a\nweighted ``score`` in ``[0,1]``) or ``failed`` (``error`` set), and\n``results`` carries the per-case outcomes the CLI prints with ``--json``.",
+        "operationId": "get_eval_run_v1_v1_eval_suites__suite_id__runs__eval_run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "suite_id",
+            "required": true,
+            "schema": {
+              "title": "Suite Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "eval_run_id",
+            "required": true,
+            "schema": {
+              "title": "Eval Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalRunDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Eval Run V1"
+      }
+    },
     "/v1/flows": {
       "get": {
         "operationId": "list_flows_v1_flows_get",
@@ -8203,6 +9112,25 @@
         "summary": "Run Flow"
       }
     },
+    "/v1/node-types": {
+      "get": {
+        "description": "The target's node registry for target-pinned validation (DP-B/B5): every\nregistered node type and its current manifest `version`, minus any plugin\nthis workspace has disabled (a pin on a disabled node would fail at run, so\nvalidate must see it as absent). `tamtree validate --against <url>` reads\nthis to check a compiled flow's `type_version` pins + `apiVersion` before a\npush, without a studio round-trip.",
+        "operationId": "list_node_types_v1_node_types_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeTypesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Node Types"
+      }
+    },
     "/v1/runs": {
       "get": {
         "operationId": "list_runs_v1_runs_get",
@@ -8345,6 +9273,56 @@
           }
         },
         "summary": "Create Feedback"
+      }
+    },
+    "/v1/runs/{run_id}/replay": {
+      "post": {
+        "description": "Re-run an existing run from one node (WS1 partial execution over `/v1`).\nEvery step feeding `from_step` is replayed from the *original* run's recorded\noutput as a pinned input \u2014 so it does not re-execute \u2014 while `from_step` and\neverything downstream run fresh. The replay is a brand-new run carrying a\ndefinition snapshot (`flow_version = 0`, the same shape as an editor\ntest-run); the original run is never mutated. Returns 202 with the new run;\nfollow it on `GET /v1/runs/{id}/stream`.\n\n422 if `from_step` is not in the flow, or an upstream step it depends on has\nno recorded output in the original run (nothing to pin \u2014 you can only replay\nfrom a node whose inputs were actually produced).",
+        "operationId": "replay_run_v1_runs__run_id__replay_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplayIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Replay Run"
       }
     },
     "/v1/runs/{run_id}/steps": {

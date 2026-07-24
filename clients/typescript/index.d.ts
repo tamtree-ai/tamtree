@@ -65,6 +65,89 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/eval-suites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Suites V1
+         * @description Every eval suite in the workspace (id, name, case count) — the read the
+         *     CLI uses to resolve a suite name to its id before a headless run.
+         */
+        get: operations["list_suites_v1_v1_eval_suites_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/eval-suites/{suite_id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Trigger Eval Run V1
+         * @description Run the suite against a flow's published version headlessly (202): every
+         *     case fans out as a child run through the tamtree-system ``EvalRunWorkflow``,
+         *     exactly as the studio trigger does. Poll ``GET …/runs/{eval_run_id}`` for the
+         *     verdict.
+         */
+        post: operations["trigger_eval_run_v1_v1_eval_suites__suite_id__run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/eval-suites/{suite_id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Eval Runs V1 */
+        get: operations["list_eval_runs_v1_v1_eval_suites__suite_id__runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/eval-suites/{suite_id}/runs/{eval_run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Eval Run V1
+         * @description Poll one eval run to its verdict: ``status`` reaches ``succeeded`` (with a
+         *     weighted ``score`` in ``[0,1]``) or ``failed`` (``error`` set), and
+         *     ``results`` carries the per-case outcomes the CLI prints with ``--json``.
+         */
+        get: operations["get_eval_run_v1_v1_eval_suites__suite_id__runs__eval_run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/flows": {
         parameters: {
             query?: never;
@@ -161,6 +244,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/node-types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Node Types
+         * @description The target's node registry for target-pinned validation (DP-B/B5): every
+         *     registered node type and its current manifest `version`, minus any plugin
+         *     this workspace has disabled (a pin on a disabled node would fail at run, so
+         *     validate must see it as absent). `tamtree validate --against <url>` reads
+         *     this to check a compiled flow's `type_version` pins + `apiVersion` before a
+         *     push, without a studio round-trip.
+         */
+        get: operations["list_node_types_v1_node_types_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/runs": {
         parameters: {
             query?: never;
@@ -206,6 +314,36 @@ export interface paths {
         put?: never;
         /** Create Feedback */
         post: operations["create_feedback_v1_runs__run_id__feedback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{run_id}/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replay Run
+         * @description Re-run an existing run from one node (WS1 partial execution over `/v1`).
+         *     Every step feeding `from_step` is replayed from the *original* run's recorded
+         *     output as a pinned input — so it does not re-execute — while `from_step` and
+         *     everything downstream run fresh. The replay is a brand-new run carrying a
+         *     definition snapshot (`flow_version = 0`, the same shape as an editor
+         *     test-run); the original run is never mutated. Returns 202 with the new run;
+         *     follow it on `GET /v1/runs/{id}/stream`.
+         *
+         *     422 if `from_step` is not in the flow, or an upstream step it depends on has
+         *     no recorded output in the original run (nothing to pin — you can only replay
+         *     from a node whose inputs were actually produced).
+         */
+        post: operations["replay_run_v1_runs__run_id__replay_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -559,6 +697,56 @@ export interface components {
              */
             force: boolean;
         };
+        /** AssetOut */
+        AssetOut: {
+            /** Content Hash */
+            content_hash: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By Run Id */
+            created_by_run_id: string | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Metadata */
+            metadata: {
+                [key: string]: unknown;
+            };
+            /** Mime Type */
+            mime_type: string;
+            /** Name */
+            name: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "uploaded" | "generated";
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** AssetPage */
+        AssetPage: {
+            /** Items */
+            items: components["schemas"]["AssetOut"][];
+        };
+        /** AssetPatch */
+        AssetPatch: {
+            /** Metadata */
+            metadata?: {
+                [key: string]: unknown;
+            } | null;
+            /** Name */
+            name?: string | null;
+        };
         /**
          * AttachmentRef
          * @description P8.7 (WS6): a stored upload the chat harness turns into model input.
@@ -630,6 +818,19 @@ export interface components {
             size_bytes: number;
             /** Storage Key */
             storage_key: string;
+        };
+        /** Body_upload_asset_api_assets_post */
+        Body_upload_asset_api_assets_post: {
+            /** File */
+            file: string;
+            /** Kind */
+            kind?: string | null;
+            /** Metadata */
+            metadata?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Tags */
+            tags?: string | null;
         };
         /** BudgetEnvelope */
         BudgetEnvelope: {
@@ -719,6 +920,100 @@ export interface components {
         ChangeProposalPage: {
             /** Items */
             items: components["schemas"]["ChangeProposalOut"][];
+        };
+        /** CodeGenIn */
+        CodeGenIn: {
+            /** Current Code */
+            current_code?: string | null;
+            /** Error */
+            error?: string | null;
+            /**
+             * Language
+             * @default python
+             */
+            language: string;
+            /** Logs */
+            logs?: string[];
+            /**
+             * Mode
+             * @default write
+             */
+            mode: string;
+            /** Model Profile */
+            model_profile?: string | null;
+            /** Prompt */
+            prompt: string;
+        };
+        /** CodeGenOut */
+        CodeGenOut: {
+            /** Code */
+            code: string;
+            /** Model Profile Id */
+            model_profile_id?: string | null;
+            /** Summary */
+            summary: string;
+            /** Usage */
+            usage?: {
+                [key: string]: number;
+            };
+        };
+        /** CodeTestIn */
+        CodeTestIn: {
+            /**
+             * Allow Network
+             * @default false
+             */
+            allow_network: boolean;
+            /** Code */
+            code: string;
+            /**
+             * Input Data
+             * @default []
+             */
+            input_data: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Language
+             * @default python
+             */
+            language: string;
+            /** Network */
+            network?: string | null;
+            /**
+             * Network Hosts
+             * @default []
+             */
+            network_hosts: unknown[];
+            /** Sample Items */
+            sample_items?: {
+                [key: string]: unknown;
+            }[] | null;
+            /**
+             * Timeout S
+             * @default 30
+             */
+            timeout_s: number;
+        };
+        /** CodeTestOut */
+        CodeTestOut: {
+            /** Detail */
+            detail?: string | null;
+            /**
+             * Duration Ms
+             * @default 0
+             */
+            duration_ms: number;
+            /** Error */
+            error?: string | null;
+            /** Items */
+            items?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Logs */
+            logs?: string[] | null;
+            /** Ok */
+            ok: boolean;
         };
         /** Connection */
         Connection: {
@@ -927,6 +1222,32 @@ export interface components {
         DocumentPage: {
             /** Items */
             items: components["schemas"]["DocumentOut"][];
+        };
+        /** EgressPolicyBody */
+        EgressPolicyBody: {
+            /**
+             * Allow Full
+             * @default true
+             */
+            allow_full: boolean;
+            /**
+             * Allowed Hosts
+             * @default []
+             */
+            allowed_hosts: string[];
+        };
+        /** EgressPolicyOut */
+        EgressPolicyOut: {
+            /** Allow Full */
+            allow_full: boolean;
+            /** Allowed Hosts */
+            allowed_hosts: string[];
+            /** Restricted */
+            restricted: boolean;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Updated By */
+            updated_by?: string | null;
         };
         /** EndUserMerge */
         EndUserMerge: {
@@ -2276,6 +2597,30 @@ export interface components {
             /** Timeout S */
             timeout_s?: number | null;
         };
+        /**
+         * NodeTypeOut
+         * @description One installed node type and the manifest `version` currently registered
+         *     on this instance — the pin target `tamtree validate --against` checks against.
+         */
+        NodeTypeOut: {
+            /** Type */
+            type: string;
+            /** Version */
+            version: number;
+        };
+        /**
+         * NodeTypesOut
+         * @description This instance's node registry as a compile/validate target (DP-B/B5):
+         *     `api_version` is the resource envelope grammar it speaks, `items` the node
+         *     types with the manifest version each is at. A flow pinned above a listed
+         *     version (or naming a type not listed) will not run here.
+         */
+        NodeTypesOut: {
+            /** Api Version */
+            api_version: string;
+            /** Items */
+            items: components["schemas"]["NodeTypeOut"][];
+        };
         /** OnlineEvalConfig */
         OnlineEvalConfig: {
             /**
@@ -2288,6 +2633,51 @@ export interface components {
              * @default 0
              */
             sample_pct: number;
+        };
+        /**
+         * PackageOut
+         * @description One declared package and what it resolved to (CN6).
+         */
+        PackageOut: {
+            /** Name */
+            name: string;
+            /** Resolved Version */
+            resolved_version?: string | null;
+            /** Version */
+            version?: string | null;
+        };
+        /**
+         * PackageSetOut
+         * @description A Code node's package set and where its resolution got to.
+         *
+         *     `status` drives the editor's chip: still working, ready, or failed with a
+         *     reason the author can act on.
+         */
+        PackageSetOut: {
+            /** Error */
+            error?: string | null;
+            /** Language */
+            language: string;
+            /** Node Id */
+            node_id: string;
+            /**
+             * Packages
+             * @default []
+             */
+            packages: components["schemas"]["PackageOut"][];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "resolving" | "ready" | "failed";
+        };
+        /** PackageSetPage */
+        PackageSetPage: {
+            /**
+             * Items
+             * @default []
+             */
+            items: components["schemas"]["PackageSetOut"][];
         };
         /** PasswordChangeBody */
         PasswordChangeBody: {
@@ -2558,6 +2948,14 @@ export interface components {
             /** Password */
             password: string;
         };
+        /**
+         * ReplayIn
+         * @description Replay a run from one node: `from_step` is the node id to re-execute.
+         */
+        ReplayIn: {
+            /** From Step */
+            from_step: string;
+        };
         /** ResourceSummary */
         ResourceSummary: {
             /** Display Name */
@@ -2805,6 +3203,8 @@ export interface components {
             id: string;
             /** Is Active */
             is_active: boolean;
+            /** Managed By */
+            managed_by?: "code" | null;
             /** Name */
             name: string;
             /**
@@ -2836,6 +3236,11 @@ export interface components {
             definition?: components["schemas"]["FlowDefinition"] | null;
             /** Name */
             name?: string | null;
+            /**
+             * Override Managed
+             * @default false
+             */
+            override_managed: boolean;
         };
         /**
          * StudioRunOut
@@ -3100,6 +3505,39 @@ export interface components {
             tokens_in: number;
             /** Tokens Out */
             tokens_out: number;
+        };
+        /**
+         * TriggerAttentionOut
+         * @description One enabled trigger currently in error, named by its flow — the payload
+         *     for the workspace-level "needs attention" surface (Runs page). Carries the
+         *     flow name and the already-sanitized `last_error` (LL6) so an owner learns a
+         *     workflow stopped triggering without opening each flow's editor.
+         */
+        TriggerAttentionOut: {
+            /** Flow Id */
+            flow_id: string;
+            /** Flow Name */
+            flow_name: string;
+            /** Kind */
+            kind: string;
+            /** Last Error */
+            last_error?: string | null;
+            /** Last Fire At */
+            last_fire_at?: string | null;
+            /** Last Status */
+            last_status?: string | null;
+            /** Node Id */
+            node_id?: string | null;
+            /** Trigger Id */
+            trigger_id: string;
+        };
+        /** TriggerAttentionPage */
+        TriggerAttentionPage: {
+            /**
+             * Items
+             * @default []
+             */
+            items: components["schemas"]["TriggerAttentionOut"][];
         };
         /**
          * TriggerHealthOut
@@ -3466,6 +3904,124 @@ export interface operations {
             };
         };
     };
+    list_suites_v1_v1_eval_suites_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalSuitePage"];
+                };
+            };
+        };
+    };
+    trigger_eval_run_v1_v1_eval_suites__suite_id__run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                suite_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvalRunCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalRunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_eval_runs_v1_v1_eval_suites__suite_id__runs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                suite_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalRunPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_eval_run_v1_v1_eval_suites__suite_id__runs__eval_run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                suite_id: string;
+                eval_run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalRunDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_flows_v1_flows_get: {
         parameters: {
             query?: {
@@ -3688,6 +4244,26 @@ export interface operations {
             };
         };
     };
+    list_node_types_v1_node_types_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeTypesOut"];
+                };
+            };
+        };
+    };
     list_runs_v1_runs_get: {
         parameters: {
             query?: {
@@ -3773,6 +4349,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FeedbackOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    replay_run_v1_runs__run_id__replay_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplayIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunDetail"];
                 };
             };
             /** @description Validation Error */

@@ -19,10 +19,12 @@ class StudioFlowUpdate:
     Attributes:
         definition (Union['FlowDefinition', None, Unset]):
         name (Union[None, Unset, str]):
+        override_managed (Union[Unset, bool]):  Default: False.
     """
 
     definition: Union["FlowDefinition", None, Unset] = UNSET
     name: Union[None, Unset, str] = UNSET
+    override_managed: Union[Unset, bool] = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -42,6 +44,8 @@ class StudioFlowUpdate:
         else:
             name = self.name
 
+        override_managed = self.override_managed
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -49,6 +53,8 @@ class StudioFlowUpdate:
             field_dict["definition"] = definition
         if name is not UNSET:
             field_dict["name"] = name
+        if override_managed is not UNSET:
+            field_dict["override_managed"] = override_managed
 
         return field_dict
 
@@ -84,9 +90,12 @@ class StudioFlowUpdate:
 
         name = _parse_name(d.pop("name", UNSET))
 
+        override_managed = d.pop("override_managed", UNSET)
+
         studio_flow_update = cls(
             definition=definition,
             name=name,
+            override_managed=override_managed,
         )
 
         studio_flow_update.additional_properties = d

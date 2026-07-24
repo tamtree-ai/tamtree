@@ -1033,6 +1033,115 @@ def _validate(args: "argparse.Namespace") -> int:
     return 1
 
 
+def _fetch_catalog(client: "httpx.Client") -> "tuple[str, dict[str, int]]":
+    """The target's node registry as (apiVersion grammar, {type: version}) — the
+    same `/v1/node-types` view `tamtree validate` uses, factored for `tamtree dev`."""
+    response = client.get("/v1/node-types")
+    response.raise_for_status()
+    catalog = response.json()
+    versions = {str(item["type"]): int(item["version"]) for item in catalog["items"]}
+    return str(catalog["api_version"]), versions
+
+
+def _dev_watch_root(source: "Path") -> "Path":
+    """What `tamtree dev` watches and pushes: a code project's compiled `dist/`
+    (where its flows land), else the Git-sync tree at its own root."""
+    dist = source / "dist"
+    return dist if (dist / "flows").is_dir() else source
+
+
+def _dev_fingerprint(root: "Path") -> "dict[str, float]":
+    """(relative path -> mtime) over the pushable resource files — the change
+    signal the poll loop debounces on."""
+    return {name: (root / name).stat().st_mtime for name in _local_snapshot(root)}
+
+
+def _dev_sync_once(client: "httpx.Client", root: "Path") -> "tuple[int, list[str]]":
+    """One dev pass: validate the tree's flows against the target, and push the
+    whole tree as drafts only if they are clean. Returns (files pushed, errors);
+    a non-empty error list means nothing was pushed."""
+    import zipfile
+
+    import yaml
+
+    snapshot = _local_snapshot(root)
+    if not snapshot:
+        return 0, [f"no resource files under {root}/ (expected {_SYNC_DIRS})"]
+    api_version, versions = _fetch_catalog(client)
+    errors: list[str] = []
+    for name, data in snapshot.items():
+        if not (name.startswith("flows/") and name.endswith((".yaml", ".yml"))):
+            continue
+        try:
+            doc = yaml.safe_load(data)
+        except yaml.YAMLError as exc:
+            errors.append(f"{name}: invalid YAML — {exc}")
+            continue
+        errors.extend(_diagnose_flow(name, doc, api_version, versions))
+    if errors:
+        return 0, errors
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name in sorted(snapshot):
+            archive.writestr(name, snapshot[name])
+    body = {"data_base64": base64.b64encode(buffer.getvalue()).decode("ascii")}
+    response = client.post("/v1/sync/import", json=body)
+    response.raise_for_status()
+    return len(snapshot), []
+
+
+def _dev(args: "argparse.Namespace") -> int:
+    """`tamtree dev [dir]` (DP-C/C2): the inner loop against a live workspace —
+    watch a Git-sync tree (or a code project's `dist/`), and on every change
+    validate the flows against the context and live-push them as drafts. Debounced
+    by the poll interval; validation failures print the plain-language errors and
+    keep watching (never a partial push). `--once` runs a single pass for CI."""
+    import sys
+    import time
+
+    import httpx
+
+    from tamtree_server import contexts
+
+    ctx = contexts.resolve(args.context)
+    root = _dev_watch_root(Path(args.dir))
+    headers = {"Authorization": f"Bearer {ctx.api_key}"}
+
+    def _sync(client: httpx.Client) -> bool:
+        try:
+            pushed, errors = _dev_sync_once(client, root)
+        except httpx.HTTPStatusError as error:
+            _report_http_error(error)
+            return False
+        except httpx.HTTPError as error:
+            print(f"error: could not reach {ctx.url}: {error}", file=sys.stderr)
+            return False
+        if errors:
+            for issue in errors:
+                print(f"  ✗ {issue}", file=sys.stderr)
+            print(f"{len(errors)} problem(s) — not pushed; still watching", file=sys.stderr)
+            return False
+        print(f"pushed {pushed} file(s) to context {ctx.name!r} as drafts")
+        return True
+
+    with httpx.Client(base_url=ctx.url, headers=headers, timeout=60.0) as client:
+        if args.once:
+            return 0 if _sync(client) else 1
+        print(f"watching {root}/ → context {ctx.name!r} ({ctx.url}); Ctrl-C to stop")
+        _sync(client)
+        prev = _dev_fingerprint(root)
+        try:
+            while True:
+                time.sleep(args.interval)
+                current = _dev_fingerprint(root)
+                if current != prev:
+                    prev = current
+                    _sync(client)
+        except KeyboardInterrupt:
+            print("\nstopped watching")
+    return 0
+
+
 def _plugin(args: "argparse.Namespace") -> int:
     """P9.8 `tamtree plugin test [path]` (§20.5): validate the manifest, then
     run the plugin's contract tests with the plugin dir on PYTHONPATH so the
@@ -1378,6 +1487,18 @@ def main(argv: list[str] | None = None) -> int:
         help="CLI context to validate against (alternative to --against)",
     )
 
+    dev = subparsers.add_parser(
+        "dev", help="watch a workspace tree; validate + live-push drafts (DP-C/C2)"
+    )
+    dev.add_argument(
+        "dir", nargs="?", default=".", help="Git-sync tree or code project root (default: cwd)"
+    )
+    dev.add_argument("--context", default=None, help="CLI context to push to (else current)")
+    dev.add_argument(
+        "--interval", type=float, default=1.0, help="poll seconds / debounce (default 1.0)"
+    )
+    dev.add_argument("--once", action="store_true", help="one validate+push pass, then exit (CI)")
+
     plugin = subparsers.add_parser("plugin", help="plugin authoring tools (P9.8, §20.5)")
     plugin_sub = plugin.add_subparsers(dest="plugin_command", required=True)
     plugin_test = plugin_sub.add_parser(
@@ -1423,6 +1544,8 @@ def main(argv: list[str] | None = None) -> int:
         return _compile(args)
     elif args.command == "validate":
         return _validate(args)
+    elif args.command == "dev":
+        return _dev(args)
     elif args.command == "plugin":
         return _plugin(args)
     return 0

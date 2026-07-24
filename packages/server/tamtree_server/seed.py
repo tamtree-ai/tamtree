@@ -23,6 +23,7 @@ from argon2 import PasswordHasher
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_engine import TQ_CREW, TQ_DEFAULT
+from tamtree_evals import parse_assertions
 from tamtree_sdk import FlowDefinition, PluginRegistry
 from tamtree_sdk.ids import uuid7
 
@@ -30,7 +31,14 @@ from tamtree_server.auth import generate_api_key
 from tamtree_server.dev_tools import DEV_ACTION_ENTRYPOINT
 from tamtree_server.v1 import _validate_definition
 
-__all__ = ["DEV_EMAIL", "DEV_PASSWORD", "SeedSummary", "default_examples_dir", "seed_dev"]
+__all__ = [
+    "DEV_EMAIL",
+    "DEV_PASSWORD",
+    "SUPPORT_TRIAGE_SUITE",
+    "SeedSummary",
+    "default_examples_dir",
+    "seed_dev",
+]
 
 DEV_EMAIL = "dev@tamtree.local"
 DEV_PASSWORD = "tamtree dev sandbox"  # ≥ MIN_PASSWORD_CHARS; dev/test only
@@ -48,6 +56,31 @@ DEV_API_KEY_NAME = "dev (seeded)"
 HIL_CREW_NAME = "Refund Assistant (crew, HiL demo)"
 HIL_SCRIPTED_PROFILE = "Scripted HiL (dev)"
 HIL_TOOL_NAME = "Send refund (demo)"
+
+# DP-C/E2: the eval suite the support-triage-suite journey gates on
+# (`tamtree eval run support-triage --flow intake --min-score 1.0`). Every case
+# asserts the label the pure-Python `support.sentiment` node deterministically
+# emits, so the suite scores exactly 1.0 with no model wired — the gate is a real
+# guardrail, not a coin flip. Seeded here so `tamtree seed --dev` alone stands the
+# journey up (its step 7 assumes the suite already exists).
+SUPPORT_TRIAGE_SUITE = "support-triage"
+_SUPPORT_TRIAGE_CASES: tuple[tuple[str, dict[str, object], list[dict[str, object]]], ...] = (
+    (
+        "angry refund request",
+        {"body": "This is broken and terrible, I want a refund"},
+        [{"type": "equals", "path": "sentiment", "value": "negative"}],
+    ),
+    (
+        "happy thank-you",
+        {"body": "Thanks, this is great and I love it"},
+        [{"type": "equals", "path": "sentiment", "value": "positive"}],
+    ),
+    (
+        "plain order lookup",
+        {"body": "My order number is 12345"},
+        [{"type": "equals", "path": "sentiment", "value": "neutral"}],
+    ),
+)
 
 # Plain-language gallery titles for the golden-file corpus (fallback: the
 # file stem, de-hyphenated).
@@ -86,6 +119,8 @@ class SeedSummary:
     flows_existing: int
     profiles_created: int
     profiles_existing: int
+    suites_created: int
+    suites_existing: int
 
 
 async def _ensure_user(conn: AsyncConnection) -> str:
@@ -312,6 +347,54 @@ async def _ensure_hil_demo_crew(
     return True
 
 
+async def _ensure_support_triage_suite(conn: AsyncConnection, workspace_id: str) -> bool:
+    """Install the DP-C/E2 `support-triage` eval suite (idempotent by name).
+
+    Three cases, each asserting the deterministic label the pure-Python
+    `support.sentiment` node emits for its `body`, so the suite scores 1.0 with
+    no model wired — the journey's `--min-score 1.0` gate is then a real check.
+    The suite's uniqueness (workspace, name) is the idempotency key: on a rerun
+    the suite already exists and we leave its cases untouched. Returns True when
+    it created the suite on this run."""
+    exists = (
+        await conn.execute(
+            text("SELECT 1 FROM eval_suites WHERE workspace_id = :ws AND name = :name"),
+            {"ws": workspace_id, "name": SUPPORT_TRIAGE_SUITE},
+        )
+    ).first()
+    if exists:
+        return False
+    suite_id = str(uuid7())
+    await conn.execute(
+        text(
+            "INSERT INTO eval_suites (id, workspace_id, name, description)"
+            " VALUES (:id, :ws, :name, :desc)"
+        ),
+        {
+            "id": suite_id,
+            "ws": workspace_id,
+            "name": SUPPORT_TRIAGE_SUITE,
+            "desc": "Deterministic sentiment cases for the support-triage journey (DP-C/E2).",
+        },
+    )
+    for name, case_input, assertions in _SUPPORT_TRIAGE_CASES:
+        parse_assertions(assertions)  # fail fast if a seeded case drifts from the WS4 catalog
+        await conn.execute(
+            text(
+                "INSERT INTO eval_cases (workspace_id, suite_id, name, input, assertions)"
+                " VALUES (:ws, :suite, :name, CAST(:input AS jsonb), CAST(:assertions AS jsonb))"
+            ),
+            {
+                "ws": workspace_id,
+                "suite": suite_id,
+                "name": name,
+                "input": json.dumps(case_input),
+                "assertions": json.dumps(assertions),
+            },
+        )
+    return True
+
+
 async def seed_dev(
     engine: AsyncEngine,
     registry: PluginRegistry,
@@ -330,6 +413,7 @@ async def seed_dev(
 
     flows_created = flows_existing = 0
     profiles_created = profiles_existing = 0
+    suites_created = suites_existing = 0
     async with engine.begin() as conn:
         user_id = await _ensure_user(conn)
         workspace_id = await _ensure_workspace(conn)
@@ -421,6 +505,12 @@ async def seed_dev(
             flows_existing += 1
             profiles_existing += 1
 
+        # DP-C/E2: the eval suite the support-triage journey gates on.
+        if await _ensure_support_triage_suite(conn, workspace_id):
+            suites_created += 1
+        else:
+            suites_existing += 1
+
         # A ready-to-use /v1 key (SEC-A5). The plaintext is recoverable only
         # at creation, so idempotency here means: print it on the first run,
         # point at `/api/keys` after.
@@ -458,7 +548,8 @@ async def seed_dev(
     print(
         f"seeded workspace '{DEV_WORKSPACE_NAME}' ({workspace_id}):"
         f" {flows_created} flows created, {flows_existing} already present;"
-        f" {profiles_created} model profiles created, {profiles_existing} already present\n"
+        f" {profiles_created} model profiles created, {profiles_existing} already present;"
+        f" {suites_created} eval suites created, {suites_existing} already present\n"
         f"sign in at http://localhost:5173/login\n"
         f"  email:    {DEV_EMAIL}\n"
         f"  password: {DEV_PASSWORD}\n"
@@ -472,4 +563,6 @@ async def seed_dev(
         flows_existing=flows_existing,
         profiles_created=profiles_created,
         profiles_existing=profiles_existing,
+        suites_created=suites_created,
+        suites_existing=suites_existing,
     )

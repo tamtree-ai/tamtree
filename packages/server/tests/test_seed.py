@@ -12,11 +12,18 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_evals import parse_assertions
 from tamtree_sdk import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.cli import main as cli_main
-from tamtree_server.seed import DEV_EMAIL, DEV_PASSWORD, default_examples_dir, seed_dev
+from tamtree_server.seed import (
+    DEV_EMAIL,
+    DEV_PASSWORD,
+    SUPPORT_TRIAGE_SUITE,
+    default_examples_dir,
+    seed_dev,
+)
 from tamtree_server.v1 import V1Deps
 
 CSRF = {"X-Tamtree-Client": "studio"}
@@ -115,6 +122,56 @@ async def test_printed_credentials_open_the_gallery(
     # seeded drafts are editable definitions, not empty shells
     seeded = next(f for f in gallery["items"] if f["name"] == "Set fields with expressions")
     assert seeded["definition"]["nodes_in_order"][0] == "start"
+
+
+async def test_seed_installs_support_triage_suite(
+    admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    # DP-C/E2: the journey's `tamtree eval run support-triage --flow intake
+    # --min-score 1.0` gate needs this suite to exist; seeding it here means
+    # `tamtree seed --dev` alone stands the journey up.
+    first = await seed_dev(admin_engine, registry, out=io.StringIO())
+    second = await seed_dev(admin_engine, registry, out=io.StringIO())
+
+    # Idempotent: seeded exactly once (this module shares one dev workspace, so
+    # an earlier test may have created it), then only ever "already present".
+    assert first.suites_created + first.suites_existing == 1
+    assert (second.suites_created, second.suites_existing) == (0, 1)
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"),
+            {"ws": first.workspace_id},
+        )
+        suite = (
+            await conn.execute(
+                text("SELECT id FROM eval_suites WHERE workspace_id = :ws AND name = :name"),
+                {"ws": first.workspace_id, "name": SUPPORT_TRIAGE_SUITE},
+            )
+        ).one()
+        cases = (
+            await conn.execute(
+                text(
+                    "SELECT name, input, assertions FROM eval_cases"
+                    " WHERE suite_id = :suite ORDER BY name"
+                ),
+                {"suite": suite.id},
+            )
+        ).all()
+
+    # A rerun adds no duplicate cases, and every case is catalog-valid and
+    # asserts the deterministic `sentiment` label the pure-Python node emits —
+    # the property that lets the suite score 1.0 with no model wired.
+    assert len(cases) == 3
+    for case in cases:
+        assertions = case.assertions
+        parse_assertions(assertions)  # raises if a seeded case drifts from the WS4 catalog
+        assert case.input.get("body")
+        assert len(assertions) == 1
+        only = assertions[0]
+        assert only["type"] == "equals"
+        assert only["path"] == "sentiment"
+        assert only["value"] in {"positive", "neutral", "negative"}
 
 
 def test_seed_refuses_prod(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,0 +1,70 @@
+# Reference GitHub Action — the headless Tamtree publish pipeline (DP-C / C7).
+#
+# The developer loop, run in CI: compile a code-first project, prove the compiled
+# artifact is deterministic, validate it against the target instance's registry,
+# push it as drafts, and gate the publish on an eval suite. Nothing here opens the
+# studio — this is the "clone → gated publish" path a team wires into their repo.
+#
+# Copy into `.github/workflows/` in a code project (e.g. one made with
+# `tamtree new crew --python`). It targets a Tamtree instance through a named CLI
+# context built from two repository secrets:
+#   TAMTREE_URL      — the instance base URL (e.g. https://tamtree.example)
+#   TAMTREE_API_KEY  — an API key scoped to write:flows + run:flow + read:runs
+#
+# `$TAMTREE_API_KEY` is read by every verb, so no key is ever written to disk.
+
+name: tamtree
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      TAMTREE_URL: ${{ secrets.TAMTREE_URL }}
+      TAMTREE_API_KEY: ${{ secrets.TAMTREE_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install project
+        run: uv sync
+
+      # 1. Compile the code-first project to the canonical §17.10 YAML.
+      - name: Compile
+        run: uv run tamtree compile
+
+      # 2. Determinism gate — a committed dist/ must match a fresh compile
+      #    (same source + same manifests ⇒ byte-identical YAML). A dirty diff
+      #    means someone edited dist/ by hand or forgot to recompile.
+      - name: Determinism gate
+        run: git diff --exit-code dist/
+
+      # 3. Run the testkit suite against an ephemeral engine (no API keys).
+      - name: Test
+        run: uv run pytest
+
+      # 4. Point the CLI at the target instance as context "ci".
+      - name: Configure context
+        run: uv run tamtree login "$TAMTREE_URL" --context ci
+
+      # 5. Target-pinned validation — every node's type_version + apiVersion must
+      #    be satisfiable on the target before we push (catches "compiles here,
+      #    unknown node version there" pre-deploy).
+      - name: Validate against target
+        run: uv run tamtree validate --context ci
+
+      # 6. Push the compiled flows as drafts (never auto-published).
+      - name: Push drafts
+        run: uv run tamtree dev --once --context ci
+
+      # 7. Eval gate — the publish is blocked unless the WS4 suite clears its bar.
+      #    `eval run` exits non-zero on gate failure (the CI primitive).
+      #    NOTE: requires the `tamtree eval run` verb (DP-C / C3).
+      - name: Eval gate
+        run: uv run tamtree eval run support-triage --context ci --min-score 0.9 --json

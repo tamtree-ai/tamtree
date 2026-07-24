@@ -255,7 +255,22 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     )
 
 
-def _run_worker(queues: list[str], namespace: str | None) -> None:
+def _start_debugpy(env: str, host: str = "127.0.0.1", port: int = 5678) -> None:
+    """`tamtree worker --debug` (DP-C/C7): attach a debugpy listener so a node
+    activity can be stepped in an IDE. Dev-only — prod boot refuses, the same
+    discipline as `TAMTREE_DEV_PLUGINS_DIR` (SEC-G1) — so a debugger port is never
+    opened on a production worker."""
+    if env == "prod":
+        raise SystemExit("--debug is dev-only and must not be used under TAMTREE_ENV=prod")
+    try:
+        import debugpy
+    except ImportError as exc:
+        raise SystemExit("--debug needs debugpy — install it in the dev env") from exc
+    debugpy.listen((host, port))
+    print(f"[tamtree worker] debugpy listening on {host}:{port} — attach your debugger")
+
+
+def _run_worker(queues: list[str], namespace: str | None, debug: bool = False) -> None:
     import asyncio
 
     from tamtree_engine.temporal import run_worker
@@ -265,6 +280,8 @@ def _run_worker(queues: list[str], namespace: str | None) -> None:
     from tamtree_server.telemetry import configure_telemetry
 
     settings = Settings()
+    if debug:
+        _start_debugpy(settings.env)
     configure_telemetry(settings, component="worker")  # P9.5 OTel (D7: off by default)
     if settings.metrics_port > 0:
         # The worker has no HTTP server of its own; expose its Prometheus
@@ -1591,6 +1608,11 @@ def main(argv: list[str] | None = None) -> int:
         help="comma-separated task queues to serve",
     )
     worker.add_argument("--namespace", default=None, help="Temporal namespace override")
+    worker.add_argument(
+        "--debug",
+        action="store_true",
+        help="attach a debugpy listener (dev-only; refused under TAMTREE_ENV=prod)",
+    )
 
     run = subparsers.add_parser(
         "run", help="run a flow — a local definition file (P1.8) or on the instance (P9.6)"
@@ -1750,7 +1772,11 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "all":
         return _run_all()
     elif args.command == "worker":
-        _run_worker([q.strip() for q in args.queues.split(",") if q.strip()], args.namespace)
+        _run_worker(
+            [q.strip() for q in args.queues.split(",") if q.strip()],
+            args.namespace,
+            debug=args.debug,
+        )
     elif args.command == "run":
         return _run(args)
     elif args.command == "seed":

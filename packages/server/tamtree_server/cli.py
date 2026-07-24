@@ -910,6 +910,131 @@ def _run(args: "argparse.Namespace") -> int:
         return 1
 
 
+def _chat_default_ask(prompt: str) -> str:
+    try:
+        return input(prompt)
+    except EOFError:
+        return ""
+
+
+def _chat_hil_reply(event: "dict[str, Any]", ask: "Callable[[str], str]") -> "dict[str, Any]":
+    """Turn an `awaiting_human` event into the `POST …/message` body: an approval
+    gate maps `approve` / `reject <reason>` / `respond <text>` to a §6.8 decision;
+    an input request just carries the user's text."""
+    prompt = event.get("prompt", "")
+    if event.get("kind") == "approval":
+        reply = ask(f"[approval] {prompt}\n  approve / reject <reason> / respond <text>: ").strip()
+        verb, _, rest = reply.partition(" ")
+        verb = verb.lower()
+        if verb in ("approve", "reject", "respond"):
+            return {"decision": verb, "content": rest.strip()}
+        return {"decision": "respond", "content": reply}  # anything else → a plain reply
+    return {"content": ask(f"{prompt}: ")}
+
+
+def _chat_stream_turn(
+    client: "httpx.Client", conversation_id: str, run_id: str, ask: "Callable[[str], str]"
+) -> int:
+    """Stream one assistant turn: accumulate token deltas into the reply, and when
+    the run parks on `awaiting_human`, prompt inline and POST the decision to the
+    same conversation (the parked run resumes on this same stream). Returns the
+    turn's exit code once the run reaches a terminal frame."""
+    import json
+    import sys
+
+    buffer: list[str] = []
+
+    def _flush() -> None:
+        if buffer:
+            print(f"assistant: {''.join(buffer)}")
+            buffer.clear()
+
+    with client.stream("GET", f"/v1/runs/{run_id}/stream") as response:
+        response.raise_for_status()
+        for name, payload in _iter_sse_events(response.iter_lines()):
+            if name == "message":
+                continue
+            try:
+                data = json.loads(payload)
+            except json.JSONDecodeError:
+                continue
+            if name == "token":
+                buffer.append(str(data.get("delta", "")))
+            elif name == "awaiting_human":
+                _flush()
+                reply = _chat_hil_reply(data, ask)
+                resp = client.post(f"/v1/conversations/{conversation_id}/message", json=reply)
+                resp.raise_for_status()
+            elif name == "run_complete":
+                _flush()
+                return 0 if data.get("status") == "succeeded" else 1
+            elif name == "run_failed":
+                _flush()
+                print(f"run failed: {data.get('message', '')}", file=sys.stderr)
+                return 1
+    _flush()
+    return 0
+
+
+def _chat_loop(client: "httpx.Client", flow_ref: str, ask: "Callable[[str], str]") -> int:
+    """The `tamtree chat` REPL core (client + input injected for tests): open a
+    conversation on a crew flow, then for each user line post a message and stream
+    the assistant's turn until a blank line / EOF ends the session."""
+    import httpx
+
+    flow_id = _resolve_flow_id(client, flow_ref)
+    try:
+        created = client.post("/v1/conversations", json={"flow_id": flow_id})
+        created.raise_for_status()
+    except httpx.HTTPStatusError as error:
+        return _report_http_error(error)
+    conversation_id = created.json()["id"]
+    print(
+        f"chatting with {flow_ref} (conversation {conversation_id}); blank line or Ctrl-D to exit"
+    )
+    while True:
+        try:
+            user = ask("you: ")
+        except KeyboardInterrupt:
+            break
+        if not user.strip():
+            break
+        try:
+            accepted = client.post(
+                f"/v1/conversations/{conversation_id}/message", json={"content": user}
+            )
+            accepted.raise_for_status()
+        except httpx.HTTPStatusError as error:
+            _report_http_error(error)
+            continue
+        _chat_stream_turn(client, conversation_id, accepted.json()["run_id"], ask)
+    print("chat ended")
+    return 0
+
+
+def _chat(args: "argparse.Namespace") -> int:
+    """`tamtree chat <flow>` (DP-C/C5): a terminal conversational harness for a
+    crew flow in a context workspace — SSE in, messages out, with §6.8 approval
+    gates answered inline. The cheap precursor to the Playground."""
+    import sys
+
+    import httpx
+
+    from tamtree_server import contexts
+
+    ctx = contexts.resolve(args.context)
+    headers = {"Authorization": f"Bearer {ctx.api_key}"}
+    timeout = httpx.Timeout(10.0, read=300.0)
+    try:
+        with httpx.Client(base_url=ctx.url, headers=headers, timeout=timeout) as client:
+            return _chat_loop(client, args.flow, _chat_default_ask)
+    except httpx.HTTPStatusError as error:
+        return _report_http_error(error)
+    except httpx.HTTPError as error:
+        print(f"error: could not reach {ctx.url}: {error}", file=sys.stderr)
+        return 1
+
+
 _MANIFEST_SKIP_SEGMENTS = frozenset({".venv", "site-packages", "build", "dist", "__pycache__"})
 
 
@@ -1586,6 +1711,12 @@ def main(argv: list[str] | None = None) -> int:
         help="CLI context to validate against (alternative to --against)",
     )
 
+    chat = subparsers.add_parser(
+        "chat", help="terminal chat harness for a crew flow in a context (DP-C/C5)"
+    )
+    chat.add_argument("flow", help="crew flow id or name on the instance")
+    chat.add_argument("--context", default=None, help="CLI context to chat against (else current)")
+
     dev = subparsers.add_parser(
         "dev", help="watch a workspace tree; validate + live-push drafts (DP-C/C2)"
     )
@@ -1645,6 +1776,8 @@ def main(argv: list[str] | None = None) -> int:
         return _validate(args)
     elif args.command == "dev":
         return _dev(args)
+    elif args.command == "chat":
+        return _chat(args)
     elif args.command == "plugin":
         return _plugin(args)
     return 0

@@ -47,6 +47,7 @@ nav:
       - MCP (client & server): mcp.md
       - Embeddable widget: widgets.md
       - Cloud extensibility (what runs where): cloud-extensibility.md
+      - Building a package (end to end): building-a-package.md
   - API reference: api-reference.md
   - Contributing: contributing.md
   - Architecture: architecture.md

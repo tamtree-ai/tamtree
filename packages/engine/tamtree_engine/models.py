@@ -613,6 +613,11 @@ class WorkflowPlan(BaseModel):
     # (`FlowDefinition.settings.error_flow_id`) — a failed top-level run
     # dispatches one run of this flow with the error payload.
     error_flow_id: str | None = None
+    # DP-C/C7: TAMTREE_ENV=dev, stamped by `load_execution_plan` from
+    # `EngineSettings.dev_mode` (an activity reads it; the workflow only reads
+    # this field, so scheduling stays deterministic). Append-only, default False:
+    # replayed histories without it take the prod path unchanged.
+    dev_mode: bool = False
 
     def should_run(self, node_id: str, results: Mapping[str, StepResult]) -> bool:
         """A node runs when any incoming data edge's source emitted items on

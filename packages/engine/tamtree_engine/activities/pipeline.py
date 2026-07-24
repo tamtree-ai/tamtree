@@ -451,6 +451,7 @@ class PipelineActivities:
             edges=edges,
             precompleted=precompleted,
             error_flow_id=definition.settings.error_flow_id,
+            dev_mode=self._ctx.settings.dev_mode,  # DP-C/C7: debugger-friendly timeouts
         )
 
     async def _plan_node(

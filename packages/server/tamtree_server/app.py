@@ -97,10 +97,12 @@ try:
     # they mount only when present (restores the minimal-kernel-boot claim).
     from tamtree_server.evals_api import evals_router
     from tamtree_server.feedback_api import feedback_router, feedback_v1_router
+    from tamtree_server.v1_evals import evals_v1_router
 except ModuleNotFoundError:  # kernel-only boot (tamtree-kernel-smoke)
     evals_router = None  # type: ignore[assignment]
     feedback_router = None  # type: ignore[assignment]
     feedback_v1_router = None  # type: ignore[assignment]
+    evals_v1_router = None  # type: ignore[assignment]
 
 try:
     # §20.1: git-sync (P9.6) and template packages (P9.4) parse/scan skill
@@ -353,6 +355,8 @@ def create_app(
     app.include_router(auth_router)
     if feedback_v1_router is not None:
         app.include_router(feedback_v1_router)  # run feedback + eval-case auto-seed (P7.6)
+    if evals_v1_router is not None:
+        app.include_router(evals_v1_router)  # DP-C/C3 headless eval trigger + poll (API key)
     app.include_router(webhook_router)  # public trigger ingress (P3.2)
     app.include_router(widget_runtime_router)  # public embeddable widget runtime (P8.4, WS6)
 

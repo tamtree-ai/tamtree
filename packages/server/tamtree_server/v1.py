@@ -45,9 +45,13 @@ from tamtree_engine import (
     ObjectStore,
     PipelineWorkflow,
     RunInput,
+    draft_definition_key,
+    partial_run_nodes,
+    run_options_key,
+    step_output_key,
     validate_flow,
 )
-from tamtree_sdk import RESOURCE_API_VERSION, FlowDefinition, PluginRegistry
+from tamtree_sdk import RESOURCE_API_VERSION, FlowDefinition, Item, PluginRegistry
 from tamtree_sdk.events import HumanMessageEvent
 from tamtree_sdk.hooks import WorkspaceContext
 from tamtree_sdk.ids import uuid7
@@ -1031,6 +1035,161 @@ async def stream_run(run_id: str, request: Request, deps: DepsDep) -> Response:
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+# -- replay (DP-C/C4) --------------------------------------------------------
+
+
+class ReplayIn(BaseModel):
+    """Replay a run from one node: `from_step` is the node id to re-execute."""
+
+    from_step: str
+
+
+async def _load_run_definition(deps: V1Deps, run_id: str, flow_id: str, flow_version: int) -> Any:
+    """The definition a finished run executed — a published version from
+    `flow_versions`, or (for a draft/replay run, `flow_version == 0`) the
+    snapshot stored alongside that run, exactly as the engine loads it."""
+    if flow_version == 0:
+        if deps.object_store is None:
+            raise ApiError(500, "internal", "object store is unavailable")
+        doc = await deps.object_store.get_json(draft_definition_key(deps.workspace_id, run_id))
+        if doc is None:
+            raise ApiError(409, "conflict", f"run {run_id} has no definition snapshot to replay")
+        return FlowDefinition.model_validate(doc)
+    async with _tx(deps) as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT definition FROM flow_versions"
+                    " WHERE flow_id = :flow_id AND version = :version"
+                ),
+                {"flow_id": flow_id, "version": flow_version},
+            )
+        ).first()
+    if row is None:
+        raise ApiError(
+            409, "conflict", f"flow {flow_id} version {flow_version} is no longer stored"
+        )
+    return FlowDefinition.model_validate(row.definition)
+
+
+@router.post("/runs/{run_id}/replay", dependencies=[scope("run:flow")])
+async def replay_run(
+    run_id: str, body: ReplayIn, response: Response, deps: DepsDep, context: V1AuthDep
+) -> RunDetail:
+    """Re-run an existing run from one node (WS1 partial execution over `/v1`).
+    Every step feeding `from_step` is replayed from the *original* run's recorded
+    output as a pinned input — so it does not re-execute — while `from_step` and
+    everything downstream run fresh. The replay is a brand-new run carrying a
+    definition snapshot (`flow_version = 0`, the same shape as an editor
+    test-run); the original run is never mutated. Returns 202 with the new run;
+    follow it on `GET /v1/runs/{id}/stream`.
+
+    422 if `from_step` is not in the flow, or an upstream step it depends on has
+    no recorded output in the original run (nothing to pin — you can only replay
+    from a node whose inputs were actually produced)."""
+    if deps.object_store is None:
+        raise ApiError(500, "internal", "object store is unavailable")
+    if deps.temporal is None:
+        raise ApiError(500, "internal", "temporal is unavailable")
+
+    async with _tx(deps) as conn:
+        orig = (
+            await conn.execute(
+                text(
+                    "SELECT r.flow_id, r.flow_version, f.flow_type, f.task_queue"
+                    " FROM runs r JOIN flows f ON f.id = r.flow_id WHERE r.id = :id"
+                ),
+                {"id": run_id},
+            )
+        ).first()
+    if orig is None:
+        raise ApiError(404, "not_found", f"run {run_id} not found")
+    if orig.flow_type == "crew":
+        raise ApiError(409, "conflict", "crew runs replay through conversations, not this endpoint")
+
+    definition = await _load_run_definition(deps, run_id, str(orig.flow_id), int(orig.flow_version))
+    manifests = {name: impl.manifest for name, impl in deps.registry.nodes().items()}
+    if all(node.id != body.from_step for node in definition.nodes):
+        raise ApiError(
+            422, "validation_error", f"step {body.from_step!r} is not in this run's flow"
+        )
+
+    _, boundary = partial_run_nodes(definition, manifests, body.from_step)
+    pinned: dict[str, list[Item]] = {}
+    missing: list[str] = []
+    for node_id in sorted(boundary):
+        doc = await deps.object_store.get_json(step_output_key(deps.workspace_id, run_id, node_id))
+        if not isinstance(doc, dict) or "main" not in doc:
+            missing.append(node_id)
+            continue
+        pinned[node_id] = [Item.model_validate(raw) for raw in doc.get("main", [])]
+    if missing:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"cannot replay from {body.from_step!r}: upstream steps have no recorded output",
+            detail=[
+                f"step {node_id!r} has no recorded output in run {run_id}" for node_id in missing
+            ],
+        )
+
+    replay_def = definition.model_copy(update={"pinned_data": {**definition.pinned_data, **pinned}})
+    new_run_id = str(uuid7())
+    snapshot_key = draft_definition_key(deps.workspace_id, new_run_id)
+    await deps.object_store.put_json(
+        snapshot_key, replay_def.model_dump(mode="json", by_alias=True)
+    )
+    await deps.object_store.put_json(
+        run_options_key(deps.workspace_id, new_run_id), {"start_node_id": body.from_step}
+    )
+    async with _tx(deps) as conn:
+        await check_budget(conn, deps.workspace_id)  # P4.9: a replay spends real tokens
+        await check_concurrency(conn, deps.workspace_id)  # P9.7: advisory-lock exact
+        await conn.execute(
+            text(
+                "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
+                " trigger_type, input_ref)"
+                " VALUES (:id, :ws, :flow_id, 0, 'queued', 'api', :input_ref)"
+            ),
+            {
+                "id": new_run_id,
+                "ws": deps.workspace_id,
+                "flow_id": str(orig.flow_id),
+                "input_ref": snapshot_key,
+            },
+        )
+        # SEC-H1: a replay is a fresh run trigger; carry what it replays.
+        await record_audit(
+            conn,
+            _audit_ctx(deps, context),
+            action="run.trigger",
+            target_type="flow",
+            target_id=str(orig.flow_id),
+            metadata={
+                "run_id": new_run_id,
+                "trigger": "api",
+                "surface": "v1",
+                "replay_of": run_id,
+                "from_step": body.from_step,
+            },
+        )
+
+    with contextlib.suppress(WorkflowAlreadyStartedError):  # idempotent retry
+        await deps.temporal.start_workflow(
+            PipelineWorkflow.run,
+            RunInput(
+                run_id=new_run_id,
+                flow_id=str(orig.flow_id),
+                flow_version=0,
+                workspace_id=deps.workspace_id,
+            ),
+            id=f"run-{new_run_id}",
+            task_queue=str(orig.task_queue),
+        )
+    response.status_code = 202
+    return await _fetch_run_detail(deps, new_run_id)
 
 
 # -- conversations (§6.9) ----------------------------------------------------

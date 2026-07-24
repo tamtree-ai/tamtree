@@ -36,7 +36,12 @@ class ToolLimits(BaseModel):
 
 class ToolSpec(BaseModel):
     id: str
-    kind: Literal["native", "mcp_external", "community", "code"]
+    kind: Literal["native", "mcp_external", "community", "code", "curated"]
+    # curated (P14 T7b): a first-party curated-CLI tool — a fixed, non-arbitrary
+    # binary invocation (ffmpeg Media node, later image generation, …) run behind
+    # `CuratedCliToolRuntime`. The specific tool is named by `entrypoint` (the
+    # backend id, e.g. "ffmpeg"); the *runtime* is what `kind` selects, so a new
+    # curated tool adds a backend, never another kind (§20 extensibility).
     side_effecting: bool = False
     # SEC-F3 (§6.8): per-attachment opt-out of the untrusted-channel HiL
     # approval gate — explicit and per tool, never global.

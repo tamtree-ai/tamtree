@@ -11,4 +11,8 @@ from typing import Final
 # `BinaryPutter` with `get_binary`) for code-node binary materialization
 # (§17.6). Backward-compatible; the `ToolRuntime.execute` signature is
 # unchanged, so `^1.x` pins still load.
-CONTRACTS_VERSION: Final = "1.3.0"
+# 1.4.0 (P14 T7b): additive — `ToolSpec.kind` gains `"curated"`, the first-party
+# curated-CLI tool family (ffmpeg Media node and future image-gen etc.) executed
+# behind `CuratedCliToolRuntime`. A new enum member is backward-compatible for
+# existing plugins (they never emit it); `^1.x` pins still load.
+CONTRACTS_VERSION: Final = "1.4.0"

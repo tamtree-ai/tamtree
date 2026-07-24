@@ -43,6 +43,7 @@ from tamtree_nodes.packages import (
     build_packages,
     set_hash,
 )
+from tamtree_nodes.runtime_base import CtxBinaryStore, MissingRuntime, is_hosted_profile
 from tamtree_nodes.sandbox import (
     DEFAULT_FSIZE_BYTES,
     MAX_PAYLOAD_BYTES,
@@ -54,8 +55,15 @@ from tamtree_nodes.sandbox import (
 )
 from tamtree_nodes.utility import _manifest
 
+# Shared with the curated-CLI runtime (T7b), kept under their historical private
+# names here so existing call sites and `from tamtree_nodes.code import
+# MissingRuntime` stay valid.
+_is_hosted_profile = is_hosted_profile
+_CtxBinaryStore = CtxBinaryStore
+
 __all__ = [
     "CodeNode",
+    "MissingRuntime",
     "SubprocessToolRuntime",
     "build_hosts",
     "build_inputs",
@@ -405,20 +413,14 @@ _DENO_BIN_ENV = "TAMTREE_DENO_BIN"
 _LAUNCHER_FILENAME = "_tamtree_launcher.js"
 
 
-#: SEC-D3 / TI-4. Mirrors `Settings.deployment_profile` rather than importing it:
-#: the nodes package must not depend on the server package. Read per call, never
-#: cached, so an operator changing the profile doesn't need a restart to be safe.
-_DEPLOYMENT_PROFILE_ENV = "TAMTREE_DEPLOYMENT_PROFILE"
-
+#: SEC-D3 / TI-4. The hosted gate itself is `is_hosted_profile` in
+#: `runtime_base` (shared with the curated runtime); this is the code-node's own
+#: refusal copy.
 _HOSTED_REFUSAL = (
     "Code steps are turned off on this deployment. Running customer code in the "
     "shared subprocess sandbox is only supported on self-hosted installations "
     "(SEC-D3); hosted multi-tenant requires the per-tool pod runtime."
 )
-
-
-def _is_hosted_profile() -> bool:
-    return os.environ.get(_DEPLOYMENT_PROFILE_ENV, "self_host").strip().lower() == "hosted"
 
 
 #: P14 T7. The per-invocation `RLIMIT_FSIZE` carve-out for a code step that opted
@@ -439,24 +441,6 @@ def _materialize_fsize_bytes() -> int:
         except ValueError:
             pass
     return _DEFAULT_MATERIALIZE_FSIZE
-
-
-class _CtxBinaryStore:
-    """Narrow bidirectional `BinaryStore` (P14 T7) the Code node hands its
-    runtime — the workspace-bound `get_binary`/`put_binary` off the node's
-    `ExecutionContext`, and nothing else. Built only when a step opts into
-    `materialize_binaries`, so an ordinary code step never gets binary access."""
-
-    def __init__(self, ctx: ExecutionContext) -> None:
-        self._ctx = ctx
-
-    async def put_binary(
-        self, data: bytes, mime_type: str, file_name: str | None = None
-    ) -> BinaryRef:
-        return await self._ctx.put_binary(data, mime_type, file_name)
-
-    async def get_binary(self, ref: BinaryRef) -> bytes:
-        return await self._ctx.get_binary(ref)
 
 
 #: A step may declare at most this many output files — a bound on the manifest,
@@ -555,10 +539,6 @@ async def _attach_outputs(
         binary[name] = ref.model_dump(mode="json")
         target["binary"] = binary
     return items
-
-
-class MissingRuntime(Exception):
-    """The interpreter for the requested language isn't on this worker."""
 
 
 class _SpawnPlan(NamedTuple):

@@ -66,15 +66,29 @@ echo "validate correctly failed for the missing node"
 pip install -e "$HERE/plugin"
 tamtree validate "$HERE/workflow/dist" --context local || fail "validate should pass again after reinstall"
 
-# 6. Push → managed_by: code stamped.
-step "6. push (managed_by: code)"
+# 6. Push → managed_by: code stamped; then publish `intake`. `tamtree push`
+#    stages drafts only, but `tamtree eval run` (step 7) runs against a flow's
+#    PUBLISHED version and 409s without one. There is no `tamtree publish` verb,
+#    so publish headlessly over /v1 (write:flows) — the same name→id resolution
+#    step 8 uses. A fresh dev workspace has no promotion gate, so publish is
+#    inline ('published'); a 'pending_gate' here means a gate is unexpectedly
+#    configured and the run would race it.
+step "6. push (managed_by: code) + publish intake"
 tamtree push --dir "$HERE/workflow/dist" --context local
 echo "pushed drafts"
+INTAKE_ID="$(curl -fsS -H "Authorization: Bearer $TAMTREE_API_KEY" \
+  "$TAMTREE_URL/v1/flows?limit=200" \
+  | python3 -c "import sys,json; print(next(f['id'] for f in json.load(sys.stdin)['items'] if f['name']=='intake'))")"
+PUBLISH_STATUS="$(curl -fsS -X POST -H "Authorization: Bearer $TAMTREE_API_KEY" \
+  "$TAMTREE_URL/v1/flows/$INTAKE_ID/publish" \
+  | python3 -c "import sys,json; print(json.load(sys.stdin)['status'])")"
+[ "$PUBLISH_STATUS" = "published" ] || fail "intake did not publish inline (status: $PUBLISH_STATUS)"
+echo "intake published"
 
 # 7. Testkit tests green; eval suite passes its gate.
 step "7. testkit + eval gate"
 ( cd "$HERE/workflow" && python -m pytest tests -q )
-# The eval suite ('support-triage') is seeded by the CI job; gate at 1.0.
+# The 'support-triage' suite is seeded by `tamtree seed --dev` (step 1); gate at 1.0.
 tamtree eval run support-triage --flow intake --min-score 1.0 --context local --json
 echo "testkit + eval gate green"
 

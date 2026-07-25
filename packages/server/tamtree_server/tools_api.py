@@ -230,8 +230,12 @@ def _tool_out(row: Any) -> ToolOut:
 _TOOL_STATUSES = {"approved", "pending_review", "suspended"}
 
 
-_TOOL_LIMIT_DEFAULT = 50
 _TOOL_LIMIT_MAX = 200
+# `?mcp_server_id=none` — the tools with no MCP server behind them. The picker's
+# "Built-in" group needs this as a server-side filter: at 40 servers of 15 tools,
+# filtering a capped page client-side would show an empty group whenever the
+# first page happens to be all MCP tools.
+_NO_MCP_SERVER = "none"
 
 
 def _split_ids(ids: list[str] | None) -> list[str]:
@@ -260,7 +264,8 @@ async def list_tools(
     The D-AI3 picker filters narrow this server-side so a workspace with 100 MCP
     servers never ships its whole catalog to the browser: `q` substring-matches
     name + description, `mcp_server_id` scopes to one source (the picker's lazy
-    group expansion), `ids` bulk-hydrates a known set, and `limit`/`offset`
+    group expansion — `none` selects the tools with no server behind them, the
+    "Built-in" group), `ids` bulk-hydrates a known set, and `limit`/`offset`
     window the result with `total` reporting the unwindowed match count.
     **A call with no new params behaves exactly as before** (every tool, ordered
     by name, unlimited) — ToolsPage and the catalog hooks are untouched.
@@ -280,7 +285,9 @@ async def list_tools(
     if q:
         where += " AND (t.name ILIKE :q OR t.description ILIKE :q)"
         params["q"] = f"%{q}%"
-    if mcp_server_id:
+    if mcp_server_id == _NO_MCP_SERVER:
+        where += " AND t.mcp_server_id IS NULL"
+    elif mcp_server_id:
         _check_uuid(mcp_server_id, "mcp_server_id")
         where += " AND t.mcp_server_id = :mcp_server_id"
         params["mcp_server_id"] = mcp_server_id

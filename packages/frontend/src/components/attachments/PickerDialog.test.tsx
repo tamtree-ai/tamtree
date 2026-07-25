@@ -1,0 +1,293 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  PickerDialog,
+  type PickerAdapter,
+  type PickerGroup,
+  type PickerResult,
+} from './PickerDialog';
+
+const option = (id: string, name: string) => ({ id, name, detail: `${name} detail` });
+
+function makeAdapter(
+  over: {
+    search?: (query: string) => Promise<PickerResult>;
+    groups?: () => Promise<PickerGroup[]>;
+    groupContents?: (id: string) => Promise<PickerResult>;
+    browse?: () => Promise<PickerResult>;
+  } = {},
+): { adapter: PickerAdapter; calls: { search: string[]; group: string[] } } {
+  const calls = { search: [] as string[], group: [] as string[] };
+  const adapter: PickerAdapter = {
+    noun: 'tool',
+    search: (query) => ({
+      queryKey: ['test', 'search', query],
+      queryFn: () => {
+        calls.search.push(query);
+        return (
+          over.search?.(query) ??
+          Promise.resolve({ options: [option('t1', 'Look up orders')], total: 1 })
+        );
+      },
+    }),
+  };
+  if (over.groups) {
+    adapter.groups = () => ({ queryKey: ['test', 'groups'], queryFn: over.groups! });
+    adapter.groupContents = (id) => ({
+      queryKey: ['test', 'group', id],
+      queryFn: () => {
+        calls.group.push(id);
+        return over.groupContents?.(id) ?? Promise.resolve({ options: [], total: 0 });
+      },
+    });
+  }
+  if (over.browse) {
+    adapter.browse = () => ({ queryKey: ['test', 'browse'], queryFn: over.browse! });
+  }
+  return { adapter, calls };
+}
+
+function renderPicker(
+  adapter: PickerAdapter,
+  props: Partial<React.ComponentProps<typeof PickerDialog>> = {},
+) {
+  const onCommit = vi.fn();
+  const onClose = vi.fn();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <PickerDialog
+        isOpen
+        onClose={onClose}
+        adapter={adapter}
+        attached={[]}
+        onCommit={onCommit}
+        debounceMs={0}
+        {...props}
+      />
+    </QueryClientProvider>,
+  );
+  return { onCommit, onClose };
+}
+
+describe('PickerDialog search', () => {
+  it('waits for typing to settle before asking the server', async () => {
+    vi.useFakeTimers();
+    try {
+      const { adapter, calls } = makeAdapter();
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={client}>
+          <PickerDialog
+            isOpen
+            onClose={() => {}}
+            adapter={adapter}
+            attached={[]}
+            onCommit={() => {}}
+          />
+        </QueryClientProvider>,
+      );
+      const box = screen.getByLabelText('Search tools');
+      fireEvent.change(box, { target: { value: 'r' } });
+      fireEvent.change(box, { target: { value: 're' } });
+      fireEvent.change(box, { target: { value: 'ref' } });
+      expect(calls.search).toEqual([]);
+
+      await act(async () => {
+        vi.advanceTimersByTime(250);
+      });
+      // One request for the settled value, not one per keystroke.
+      expect(calls.search).toEqual(['ref']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says how many matches are off-page instead of silently capping', async () => {
+    const { adapter } = makeAdapter({
+      search: () =>
+        Promise.resolve({
+          options: Array.from({ length: 50 }, (_, i) => option(`t${i}`, `Tool ${i}`)),
+          total: 612,
+        }),
+    });
+    renderPicker(adapter);
+    fireEvent.change(screen.getByLabelText('Search tools'), { target: { value: 'tool' } });
+    expect(
+      await screen.findByText(/Showing the first 50 of 612 — keep typing to narrow/),
+    ).toBeTruthy();
+  });
+
+  it('reports an empty search in the user’s own words', async () => {
+    const { adapter } = makeAdapter({ search: () => Promise.resolve({ options: [], total: 0 }) });
+    renderPicker(adapter);
+    fireEvent.change(screen.getByLabelText('Search tools'), { target: { value: 'zzz' } });
+    expect(await screen.findByText('No tools match “zzz”.')).toBeTruthy();
+  });
+});
+
+describe('PickerDialog browse mode', () => {
+  const groups = () =>
+    Promise.resolve([
+      { id: 'm1', label: 'GitHub', detail: '15 tools' },
+      { id: 'm2', label: 'Stripe', detail: '8 tools' },
+    ]);
+
+  it('lists one row per source and fetches a group’s tools only when expanded', async () => {
+    const { adapter, calls } = makeAdapter({
+      groups,
+      groupContents: (id) =>
+        Promise.resolve({ options: [option(`${id}-t1`, `${id} tool`)], total: 1 }),
+    });
+    renderPicker(adapter);
+
+    expect(await screen.findByText('GitHub')).toBeTruthy();
+    expect(screen.getByText('Stripe')).toBeTruthy();
+    // Nothing inside any group has been fetched yet — that is the whole point.
+    expect(calls.group).toEqual([]);
+
+    fireEvent.click(screen.getByRole('button', { name: /GitHub/ }));
+    expect(await screen.findByText('m1 tool')).toBeTruthy();
+    expect(calls.group).toEqual(['m1']);
+  });
+
+  it('collapses the open group when another is expanded', async () => {
+    const { adapter } = makeAdapter({
+      groups,
+      groupContents: (id) =>
+        Promise.resolve({ options: [option(`${id}-t1`, `${id} tool`)], total: 1 }),
+    });
+    renderPicker(adapter);
+    fireEvent.click(await screen.findByRole('button', { name: /GitHub/ }));
+    expect(await screen.findByText('m1 tool')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Stripe/ }));
+    expect(await screen.findByText('m2 tool')).toBeTruthy();
+    expect(screen.queryByText('m1 tool')).toBeNull();
+  });
+
+  it('falls back to a flat list when the catalog has no groups', async () => {
+    const { adapter } = makeAdapter({
+      browse: () => Promise.resolve({ options: [option('k1', 'Help Center')], total: 1 }),
+    });
+    renderPicker(adapter);
+    expect(await screen.findByText('Help Center')).toBeTruthy();
+  });
+});
+
+describe('PickerDialog staging', () => {
+  const many = () =>
+    Promise.resolve({
+      options: [option('t1', 'Look up orders'), option('t2', 'Issue refunds')],
+      total: 2,
+    });
+
+  beforeEach(() => vi.clearAllMocks());
+  afterEach(() => vi.useRealTimers());
+
+  it('commits every staged pick in one go', async () => {
+    const { adapter } = makeAdapter({ browse: many });
+    const { onCommit, onClose } = renderPicker(adapter);
+    fireEvent.click(await screen.findByLabelText(/Look up orders/));
+    fireEvent.click(screen.getByLabelText(/Issue refunds/));
+    expect(screen.getByRole('button', { name: 'Add 2 tools' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add 2 tools' }));
+    expect(onCommit).toHaveBeenCalledWith(['t1', 't2']);
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('uses the singular noun for a single pick and cannot commit nothing', async () => {
+    const { adapter } = makeAdapter({ browse: many });
+    const { onCommit } = renderPicker(adapter);
+    const add = screen.getByRole('button', { name: 'Add tools' }) as HTMLButtonElement;
+    expect(add.disabled).toBe(true);
+    fireEvent.click(add);
+    expect(onCommit).not.toHaveBeenCalled();
+
+    fireEvent.click(await screen.findByLabelText(/Issue refunds/));
+    expect(screen.getByRole('button', { name: 'Add 1 tool' })).toBeTruthy();
+  });
+
+  it('throws staging away on Cancel', async () => {
+    const { adapter } = makeAdapter({ browse: many });
+    const { onCommit, onClose } = renderPicker(adapter);
+    fireEvent.click(await screen.findByLabelText(/Look up orders/));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalled();
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it('locks an already-attached item instead of offering it twice', async () => {
+    const { adapter } = makeAdapter({ browse: many });
+    renderPicker(adapter, { attached: ['t1'] });
+    const attachedBox = (await screen.findByLabelText(/Look up orders/)) as HTMLInputElement;
+    expect(attachedBox.checked).toBe(true);
+    expect(attachedBox.disabled).toBe(true);
+    expect(screen.getByText(/Already attached/)).toBeTruthy();
+  });
+
+  it('disables an unattachable item with its reason (IA4)', async () => {
+    const { adapter } = makeAdapter({
+      browse: () =>
+        Promise.resolve({
+          options: [
+            { id: 's1', name: 'Leaky skill', disabledReason: 'Quarantined — cannot be attached' },
+          ],
+          total: 1,
+        }),
+    });
+    renderPicker(adapter);
+    const box = (await screen.findByLabelText(/Leaky skill/)) as HTMLInputElement;
+    expect(box.disabled).toBe(true);
+    expect(screen.getByText(/Quarantined — cannot be attached/)).toBeTruthy();
+  });
+
+  it('walks the rows with the arrow keys', async () => {
+    const { adapter } = makeAdapter({ browse: many });
+    renderPicker(adapter);
+    const first = (await screen.findByLabelText(/Look up orders/)) as HTMLInputElement;
+    const second = screen.getByLabelText(/Issue refunds/) as HTMLInputElement;
+    const list = screen.getByRole('group', { name: 'Available tools' });
+
+    fireEvent.keyDown(list, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(list, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(second);
+    // Wraps, so the keyboard never dead-ends at the last row.
+    fireEvent.keyDown(list, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(list, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(second);
+  });
+
+  it('starts clean on each open — nothing stages across visits', async () => {
+    const { adapter } = makeAdapter({ browse: many });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onCommit = vi.fn();
+    const view = (open: boolean) => (
+      <QueryClientProvider client={client}>
+        <PickerDialog
+          isOpen={open}
+          onClose={() => {}}
+          adapter={adapter}
+          attached={[]}
+          onCommit={onCommit}
+          debounceMs={0}
+        />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view(true));
+    fireEvent.click(await screen.findByLabelText(/Look up orders/));
+    expect(screen.getByRole('button', { name: 'Add 1 tool' })).toBeTruthy();
+
+    rerender(view(false));
+    rerender(view(true));
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: 'Add tools' }) as HTMLButtonElement).disabled).toBe(
+        true,
+      ),
+    );
+  });
+});

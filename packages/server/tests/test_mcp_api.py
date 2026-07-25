@@ -476,6 +476,15 @@ async def test_list_tools_filters_by_mcp_server(
     assert scoped["items"][0]["mcp_server_name"] == "Scoped"
     assert (await client.get("/api/tools?mcp_server_id=not-a-uuid")).status_code == 422
 
+    # `none` is the picker's "Built-in" group: tools with no server behind them.
+    # It has to be a server-side filter — filtering a capped page client-side
+    # would show an empty group whenever that page is all MCP tools.
+    built_in = (await client.get("/api/tools?mcp_server_id=none")).json()
+    names = [item["name"] for item in built_in["items"]]
+    assert "loose_tool" in names
+    assert "scoped_tool" not in names
+    assert all(item["mcp_server_id"] is None for item in built_in["items"])
+
 
 @pytest.mark.asyncio
 async def test_list_tools_bulk_get_by_ids(

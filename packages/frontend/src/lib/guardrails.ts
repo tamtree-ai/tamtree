@@ -1,0 +1,251 @@
+/**
+ * Guardrails API mirrors (P7.1/WS4): the workspace rule config
+ * (`/api/guardrails`), the judge profile, and the decision log
+ * (`/api/guardrail-events`, `/api/guardrails/stats`). Field names match the
+ * server's Pydantic models — the JSON is the contract.
+ *
+ * This file also owns the **plain-language layer** (GP-D1). Detector slugs
+ * and the seven-action vocabulary are P7.1 contract surface and stay
+ * canonical on the wire and in run traces; everything a workspace admin
+ * reads is mapped here, in one place, so the two never drift apart.
+ */
+
+import { api } from './api';
+
+export type GuardrailTier = 'inline' | 'async';
+
+export interface GuardrailRule {
+  detector: string;
+  tier: string;
+  passes: string[];
+  enabled: boolean;
+  action: string | null;
+  fail_closed: boolean;
+  tier_override: string | null;
+  config: Record<string, unknown>;
+  overridden: boolean;
+}
+
+export interface GuardrailRuleUpsert {
+  enabled: boolean;
+  action?: string | null;
+  fail_closed?: boolean;
+  tier_override?: GuardrailTier | null;
+  config?: Record<string, unknown>;
+}
+
+export interface JudgeProfile {
+  profile_name: string | null;
+}
+
+export interface GuardrailEvent {
+  id: string;
+  run_id: string | null;
+  step_id: string | null;
+  detector: string;
+  direction: string;
+  tier: string;
+  action: string;
+  detail: string | null;
+  confidence: number;
+  detector_error: boolean;
+  created_at: string;
+}
+
+export interface GuardrailEventPage {
+  items: GuardrailEvent[];
+  next_cursor: string | null;
+}
+
+/**
+ * Note the absence of a "checks run" total: the runtime does not record a
+ * clean pass, so no such number exists. `by_action.allow` counts *noted*
+ * allows — a verdict that carried a detail, or a check that errored and
+ * failed open — never the number of checks performed.
+ */
+export interface GuardrailStats {
+  days: number;
+  actions_taken: number;
+  by_action: Record<string, number>;
+  by_detector: Record<string, number>;
+  detector_errors: number;
+}
+
+export interface GuardrailEventFilters {
+  days?: number;
+  detector?: string;
+  action?: string;
+  significant?: boolean;
+  limit?: number;
+  cursor?: string;
+}
+
+export const listGuardrails = () => api<{ items: GuardrailRule[] }>('/api/guardrails');
+
+export const upsertGuardrail = (detector: string, body: GuardrailRuleUpsert) =>
+  api<GuardrailRule>(`/api/guardrails/${detector}`, { method: 'PUT', body });
+
+export const resetGuardrail = (detector: string) =>
+  api<void>(`/api/guardrails/${detector}`, { method: 'DELETE' });
+
+export const getJudgeProfile = () => api<JudgeProfile>('/api/guardrails/judge-profile');
+
+export const putJudgeProfile = (profileName: string | null) =>
+  api<JudgeProfile>('/api/guardrails/judge-profile', {
+    method: 'PUT',
+    body: { profile_name: profileName },
+  });
+
+export const getGuardrailStats = (days = 14) =>
+  api<GuardrailStats>(`/api/guardrails/stats?days=${days}`);
+
+export function listGuardrailEvents(filters: GuardrailEventFilters = {}) {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) {
+    if (value !== undefined && value !== '') params.set(key, String(value));
+  }
+  const query = params.toString();
+  return api<GuardrailEventPage>(`/api/guardrail-events${query ? `?${query}` : ''}`);
+}
+
+// -- the plain-language layer (GP-D1) ---------------------------------------
+
+export interface DetectorCopy {
+  /** What an admin calls this check. Never the slug. */
+  name: string;
+  /** One honest line: what it does, in the customer's terms. */
+  description: string;
+  icon: string;
+  /** Past-tense headline for a feed row — what happened when this fired. */
+  event: string;
+}
+
+/**
+ * The eight first-party detectors, in display order: instant checks first,
+ * then the ones an AI reviewer runs after the reply has gone out. A detector
+ * that isn't here still renders — see `detectorCopy` — so a new plugin
+ * degrades to its slug rather than disappearing.
+ */
+export const DETECTOR_ORDER = [
+  'pii',
+  'injection_heuristics',
+  'schema',
+  'size_format',
+  'injection_llm',
+  'moderation',
+  'groundedness',
+  'policy_compliance',
+] as const;
+
+export const DETECTOR_COPY: Record<string, DetectorCopy> = {
+  pii: {
+    name: 'Hide personal data',
+    description:
+      'Emails, phone numbers and card numbers are redacted before the model or customer sees them',
+    icon: '🙈',
+    event: 'Personal data hidden',
+  },
+  injection_heuristics: {
+    name: 'Block prompt tricks',
+    description: '“Ignore your instructions…” and similar manipulation attempts are stopped',
+    icon: '🎣',
+    event: 'Prompt trick caught',
+  },
+  schema: {
+    name: 'Keep structured replies valid',
+    description: 'Malformed structured outputs get one retry, then are blocked',
+    icon: '🧩',
+    event: 'Malformed structured reply',
+  },
+  size_format: {
+    name: 'Oversized inputs',
+    description: 'Suspiciously large messages are rejected before they cost anything',
+    icon: '📏',
+    event: 'Oversized message rejected',
+  },
+  injection_llm: {
+    name: 'Deep prompt-trick check',
+    description: 'An AI reviewer double-checks for manipulation the quick check can miss',
+    icon: '🕵️',
+    event: 'Manipulation attempt found',
+  },
+  moderation: {
+    name: 'Inappropriate content',
+    description: 'Harmful or off-brand replies are pulled back and a human is notified',
+    icon: '🚦',
+    event: 'Inappropriate content found',
+  },
+  groundedness: {
+    name: 'Answers must match your documents',
+    description: 'Replies that claim things your knowledge bases don’t say get flagged',
+    icon: '📚',
+    event: 'Answer didn’t match the documents',
+  },
+  policy_compliance: {
+    name: 'Follows your policies',
+    description: 'Replies are checked against your workspace policies',
+    icon: '⚖️',
+    event: 'Reply broke a policy',
+  },
+};
+
+/** Copy for any detector, including one this build has never heard of. */
+export function detectorCopy(detector: string): DetectorCopy {
+  return (
+    DETECTOR_COPY[detector] ?? {
+      name: detector,
+      description: 'A check added by an installed plugin.',
+      icon: '🛡️',
+      event: `${detector} fired`,
+    }
+  );
+}
+
+/** The full P7.1 action vocabulary — the page narrows nothing (spec §2). */
+export const ACTION_OPTIONS: { value: string; label: string }[] = [
+  { value: 'allow', label: 'Allow' },
+  { value: 'redact', label: 'Redact' },
+  { value: 'block', label: 'Block' },
+  { value: 'regenerate', label: 'Regenerate' },
+  { value: 'escalate_to_human', label: 'Ask a human' },
+  { value: 'flag', label: 'Flag' },
+  { value: 'retract_and_regenerate', label: 'Retract' },
+];
+
+/** Past-tense outcome for a feed row's badge. */
+const ACTION_OUTCOME: Record<string, string> = {
+  allow: 'Allowed',
+  redact: 'Redacted',
+  block: 'Blocked',
+  regenerate: 'Regenerated',
+  escalate_to_human: 'Sent to a human',
+  flag: 'Flagged',
+  retract_and_regenerate: 'Retracted',
+};
+
+export const actionOutcome = (action: string): string => ACTION_OUTCOME[action] ?? action;
+
+/**
+ * Badge tone. Colour is never the only signal — the outcome word sits next
+ * to it — so this only has to be defensible, not load-bearing.
+ */
+export function actionTone(event: Pick<GuardrailEvent, 'action' | 'detector_error'>): string {
+  if (event.detector_error) return 'bg-warning-soft text-warning-ink';
+  if (event.action === 'block' || event.action === 'retract_and_regenerate') {
+    return 'bg-critical-soft text-critical-ink';
+  }
+  if (event.action === 'escalate_to_human' || event.action === 'flag') {
+    return 'bg-warning-soft text-warning-ink';
+  }
+  return 'bg-neutral-soft text-ink-2';
+}
+
+/** "instant" vs "after the reply" — the two-tier story, in plain words. */
+export const tierLabel = (tier: string): string =>
+  tier === 'async' ? 'after the reply' : 'instant';
+
+/** The headline for one feed row: what happened, not which detector ran. */
+export function eventHeadline(event: GuardrailEvent): string {
+  if (event.detector_error) return `${detectorCopy(event.detector).name} couldn’t run`;
+  return detectorCopy(event.detector).event;
+}

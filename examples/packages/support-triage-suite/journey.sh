@@ -55,6 +55,12 @@ fi
 # venv, not from a bare system python.
 PYTHON="${PYTHON:-python}"
 
+# The `seed --dev` sandbox credentials, used to provision this package's eval
+# suite over the Studio API (see provision_eval_suite). They are fixed dev-only
+# constants printed by `tamtree seed --dev`; override if the sandbox differs.
+DEV_EMAIL="${DEV_EMAIL:-dev@tamtree.local}"
+DEV_PASSWORD="${DEV_PASSWORD:-tamtree dev sandbox}"
+
 # Wait for the instance to answer its liveness probe (no /health route — use /api/health).
 wait_ready() {
   for _ in $(seq 1 90); do
@@ -107,6 +113,48 @@ if (src / "skills").is_dir():
 PY
   tamtree push --dir "$tree" --context local
   rm -rf "$tree"
+}
+
+# Install this package's eval suite (`eval-suite.yaml`) — the one step 7 gates
+# on. It belongs to the example, not to `tamtree seed --dev`: the framework's
+# seeder ships no example content. The `/v1` eval surface is read + run only
+# (no create endpoint, per C3), so provisioning goes through the Studio
+# eval-suites API, which validates each case's assertions against the WS4
+# catalog on the way in. Idempotent by suite name — a rerun leaves the existing
+# suite and its cases untouched.
+provision_eval_suite() {
+  $PYTHON - "$TAMTREE_URL" "$HERE/eval-suite.yaml" "$DEV_EMAIL" "$DEV_PASSWORD" <<'PY'
+import pathlib
+import sys
+
+import httpx
+import yaml
+
+base, spec_path, email, password = sys.argv[1:5]
+spec = yaml.safe_load(pathlib.Path(spec_path).read_text())
+# SEC-A4: state-changing /api/* requests must carry the CSRF header.
+csrf = {"X-Tamtree-Client": "studio"}
+
+with httpx.Client(base_url=base, timeout=30.0) as client:
+    client.post("/api/auth/login", json={"email": email, "password": password},
+                headers=csrf).raise_for_status()
+    listing = client.get("/api/eval-suites", headers=csrf)
+    listing.raise_for_status()
+    if any(s["name"] == spec["name"] for s in listing.json()["items"]):
+        print(f"eval suite {spec['name']!r} already present")
+        sys.exit(0)
+    created = client.post(
+        "/api/eval-suites",
+        json={"name": spec["name"], "description": spec.get("description", "")},
+        headers=csrf,
+    )
+    created.raise_for_status()
+    suite_id = created.json()["id"]
+    for case in spec["cases"]:
+        client.post(f"/api/eval-suites/{suite_id}/cases", json=case,
+                    headers=csrf).raise_for_status()
+    print(f"eval suite {spec['name']!r} created with {len(spec['cases'])} case(s)")
+PY
 }
 
 # 1. Seed the dev workspace and create the `local` context.
@@ -174,7 +222,8 @@ echo "intake published"
 # 7. Testkit tests green; eval suite passes its gate.
 step "7. testkit + eval gate"
 ( cd "$HERE/workflow" && $PYTHON -m pytest tests -q )
-# The 'support-triage' suite is seeded by `tamtree seed --dev` (step 1); gate at 1.0.
+# This package owns its suite (eval-suite.yaml) and installs it here; gate at 1.0.
+provision_eval_suite
 tamtree eval run support-triage --flow intake --min-score 1.0 --context local --json
 echo "testkit + eval gate green"
 

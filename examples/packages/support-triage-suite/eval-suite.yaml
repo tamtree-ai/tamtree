@@ -1,0 +1,36 @@
+# The eval suite the journey gates on (DP-C/E2).
+#
+# Every case asserts the label the pure-Python `support.sentiment` node
+# deterministically emits for its `body`, so the suite scores exactly 1.0 with
+# no model wired — that is what makes `--min-score 1.0` a real guardrail rather
+# than a coin flip.
+#
+# This lives with the example, not in `tamtree seed --dev`: the framework's
+# seeder ships no example content. `journey.sh` provisions it over the Studio
+# eval-suites API, which validates the assertions against the WS4 catalog on the
+# way in. (The `/v1` eval surface is deliberately read + run only — there is no
+# create endpoint, per C3.)
+name: support-triage
+description: Deterministic sentiment cases for the support-triage journey (DP-C/E2).
+cases:
+  - name: angry refund request
+    input:
+      body: This is broken and terrible, I want a refund
+    assertions:
+      - type: equals
+        path: sentiment
+        value: negative
+  - name: happy thank-you
+    input:
+      body: Thanks, this is great and I love it
+    assertions:
+      - type: equals
+        path: sentiment
+        value: positive
+  - name: plain order lookup
+    input:
+      body: My order number is 12345
+    assertions:
+      - type: equals
+        path: sentiment
+        value: neutral

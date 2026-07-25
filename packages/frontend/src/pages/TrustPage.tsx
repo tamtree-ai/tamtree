@@ -1,17 +1,17 @@
 /**
  * /trust — the Trust Centre (TC-D1): one page answering "is my AI okay"
  * for policies and guardrails together, replacing the separate /policies
- * and /guardrails screens (both now redirect here). Landing incrementally,
- * proof before config (TC-D2): setup → this week → trend → your rules →
- * what the checks did → wider protections → change history. This batch adds
- * the third — what the checks did, wider protections and change history
- * still show as an honest "being built" notice.
+ * and /guardrails screens (both now redirect here). Proof before config
+ * (TC-D2): setup → this week → trend → your rules → what the checks did →
+ * wider protections → change history. All seven sections now land.
  */
 
-import { EmptyState } from '../components/ui/empty-state';
+import { ActivityFeed } from '../trust/ActivityFeed';
+import { ChangeHistory } from '../trust/ChangeHistory';
 import { RecentActivity } from '../trust/RecentActivity';
 import { RuleGroups } from '../trust/RuleGroups';
 import { SetupBanner } from '../trust/SetupBanner';
+import { WiderProtections } from '../trust/WiderProtections';
 
 export function TrustPage() {
   return (
@@ -31,11 +31,17 @@ export function TrustPage() {
         <RuleGroups />
       </div>
 
-      <EmptyState
-        className="mt-6"
-        title="The rest of this page is being built."
-        detail="What the checks did, wider protections and change history land in the next few updates."
-      />
+      <div className="mt-6">
+        <ActivityFeed />
+      </div>
+
+      <div className="mt-6">
+        <WiderProtections />
+      </div>
+
+      <div className="mt-6">
+        <ChangeHistory />
+      </div>
     </div>
   );
 }

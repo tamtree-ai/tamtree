@@ -1,8 +1,14 @@
 """§17.2 Node manifest — the declarative description every node ships."""
 
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from tamtree_sdk.templating import NAMESPACE_CREDENTIAL, placeholders, validate_template
+
+# Server-enforced ceiling on a declarative operation's page walk. A spec is free
+# to ask for fewer; asking for more is refused at parse time (§17.3).
+MAX_PAGES_CAP: Final = 50
 
 PortType = Literal[
     "main",
@@ -31,11 +37,145 @@ ParamType = Literal[
 ]
 
 
-class HttpOperationSpec(BaseModel):
-    """Declarative connector operation spec (WS2). The full schema lands at P5.1;
-    until then the field exists so `NodeManifest` never changes shape."""
+class HttpAuthSpec(BaseModel):
+    """Where a credential field is injected into the request (§17.3)."""
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["header", "query", "basic", "bearer"]
+    name: str | None = None  # header/query parameter name; ignored for basic/bearer
+    credential_field: str = "api_key"
+    # `basic` needs two fields, so it names the second one explicitly.
+    password_field: str | None = None
+
+    @model_validator(mode="after")
+    def _named_kinds_need_a_name(self) -> "HttpAuthSpec":
+        if self.kind in ("header", "query") and not self.name:
+            raise ValueError(f"auth kind {self.kind!r} requires `name` (where to put the value)")
+        if self.kind != "basic" and self.password_field:
+            raise ValueError("`password_field` applies only to auth kind 'basic'")
+        return self
+
+
+class HttpPaginationSpec(BaseModel):
+    """How to walk past the first page (§17.3).
+
+    `max_pages` is capped at `MAX_PAGES_CAP` by the schema rather than clamped at
+    runtime: a spec asking for more is refused where the author can see it, not
+    silently truncated on a server they cannot inspect.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["none", "page", "offset", "cursor"] = "none"
+    page_param: str | None = None
+    offset_param: str | None = None
+    cursor_param: str | None = None
+    size_param: str | None = None
+    page_size: int = Field(default=100, gt=0, le=1000)
+    cursor_path: str | None = None  # dot path to the next cursor in the response
+    start_page: int = 1
+    max_pages: int = Field(default=10, gt=0, le=MAX_PAGES_CAP)
+
+    @model_validator(mode="after")
+    def _mode_needs_its_parameter(self) -> "HttpPaginationSpec":
+        required = {
+            "page": ("page_param",),
+            "offset": ("offset_param",),
+            "cursor": ("cursor_param", "cursor_path"),
+        }.get(self.mode, ())
+        missing = [name for name in required if not getattr(self, name)]
+        if missing:
+            raise ValueError(f"pagination mode {self.mode!r} requires {', '.join(missing)}")
+        return self
+
+
+class HttpResponseSpec(BaseModel):
+    """How to read the body, and where the records live inside it (§17.3)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    format: Literal["json", "jsonl", "csv", "text", "bytes"] = "json"
+    record_path: str | None = None  # dot path, e.g. "data.items"
+
+    @model_validator(mode="after")
+    def _record_path_needs_structure(self) -> "HttpResponseSpec":
+        if self.record_path and self.format in ("text", "bytes"):
+            raise ValueError(f"`record_path` has no meaning for format {self.format!r}")
+        return self
+
+
+class HttpOperationSpec(BaseModel):
+    """Declarative connector operation (WS2/OC3, §17.3) — the implementation half
+    of a declarative extension, interpreted by a generic core runtime.
+
+    One spec, one runtime, consumed by declarative knowledge sources and (later)
+    declarative nodes: the shape is deliberately family-agnostic, because a
+    second near-identical executor per family is exactly the duplication the
+    two-tier model exists to prevent.
+
+    Every string field supports `{param.x}` / `{credential.y}` templating
+    (`templating.py`), validated here at parse time so a malformed or unsafe spec
+    is refused before anything executes.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    url: str
+    method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"] = "GET"
+    headers: dict[str, str] = Field(default_factory=dict)
+    query: dict[str, str] = Field(default_factory=dict)
+    body: dict[str, Any] | None = None
+    auth: HttpAuthSpec | None = None
+    pagination: HttpPaginationSpec = Field(default_factory=HttpPaginationSpec)
+    response: HttpResponseSpec = Field(default_factory=HttpResponseSpec)
+    per_item: bool = False  # §6.6 per-item execution
+
+    @model_validator(mode="after")
+    def _templates_are_well_formed_and_safe(self) -> "HttpOperationSpec":
+        for text, where in self._templated_strings():
+            validate_template(text, where=where)
+        self._refuse_credentials_in_the_url_authority()
+        return self
+
+    def _templated_strings(self) -> list[tuple[str, str]]:
+        found: list[tuple[str, str]] = [(self.url, "url")]
+        for key, value in self.headers.items():
+            found.append((key, f"headers[{key!r}] name"))
+            found.append((value, f"headers[{key!r}]"))
+        for key, value in self.query.items():
+            found.append((key, f"query[{key!r}] name"))
+            found.append((value, f"query[{key!r}]"))
+        found.extend(_walk_body_strings(self.body, "body"))
+        return found
+
+    def _refuse_credentials_in_the_url_authority(self) -> None:
+        """A credential in the scheme or host would let a redirected or
+        mistyped URL exfiltrate the secret itself, so it is refused outright —
+        credentials belong in headers, query, body or `auth`."""
+        authority = self.url.split("/", 3)[:3]  # scheme:, '', host[:port]
+        for namespace, name in placeholders("/".join(authority), where="url"):
+            if namespace == NAMESPACE_CREDENTIAL:
+                raise ValueError(
+                    f"url: {{credential.{name}}} appears in the scheme or host — refused. "
+                    "A credential may only appear in headers, query, body or auth."
+                )
+
+
+def _walk_body_strings(value: Any, path: str) -> list[tuple[str, str]]:
+    if isinstance(value, str):
+        return [(value, path)]
+    if isinstance(value, dict):
+        found: list[tuple[str, str]] = []
+        for key, item in value.items():
+            found.extend(_walk_body_strings(item, f"{path}.{key}"))
+        return found
+    if isinstance(value, list):
+        found = []
+        for index, item in enumerate(value):
+            found.extend(_walk_body_strings(item, f"{path}[{index}]"))
+        return found
+    return []
 
 
 class PortSpec(BaseModel):

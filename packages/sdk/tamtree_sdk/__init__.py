@@ -73,8 +73,12 @@ from tamtree_sdk.ids import uuid7
 from tamtree_sdk.items import BinaryRef, Item
 from tamtree_sdk.licensing import ManifestWarning, looks_like_spdx
 from tamtree_sdk.manifest import (
+    MAX_PAGES_CAP,
     CredentialRequirement,
+    HttpAuthSpec,
     HttpOperationSpec,
+    HttpPaginationSpec,
+    HttpResponseSpec,
     NodeManifest,
     ParamField,
     ParamOption,
@@ -109,6 +113,7 @@ from tamtree_sdk.resources import (
     TemplateSpec,
     ToolRequirement,
 )
+from tamtree_sdk.templating import TemplateError, render_template, validate_template
 from tamtree_sdk.tiers import SUPPORTED_TIERS, ExtensionTier
 from tamtree_sdk.tools import (
     BinaryPutter,
@@ -133,6 +138,7 @@ __version__ = "0.1.0.dev0"
 __all__ = [
     "CONTRACTS_VERSION",
     "ENTRY_POINT_GROUPS",
+    "MAX_PAGES_CAP",
     "RESERVED_ENTRY_POINT_GROUPS",
     "RESOURCE_API_VERSION",
     "RRF_K",
@@ -171,7 +177,10 @@ __all__ = [
     "GuardrailRule",
     "GuardrailRunner",
     "HostServices",
+    "HttpAuthSpec",
     "HttpOperationSpec",
+    "HttpPaginationSpec",
+    "HttpResponseSpec",
     "HumanMessageEvent",
     "IdempotencyStore",
     "IngestContext",
@@ -216,6 +225,7 @@ __all__ = [
     "SourceDocument",
     "StepCompleteEvent",
     "StepStartEvent",
+    "TemplateError",
     "TemplateManifest",
     "TemplateMeta",
     "TemplateRequires",
@@ -236,7 +246,9 @@ __all__ = [
     "detector_tier",
     "extension_manifest_of",
     "looks_like_spdx",
+    "render_template",
     "rrf_fuse",
     "run_event_adapter",
     "uuid7",
+    "validate_template",
 ]

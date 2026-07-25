@@ -656,7 +656,7 @@ Principle: **the moat is hosted convenience and enterprise management, not agent
 Graph model — the canonical **`FlowDefinition`** schema (§17.10; node instances, connections, stored execution order, JSONB) + validation (topology, cycles, port types) · items data model (§17.1) · expression sandbox (§6.7) · `PipelineWorkflow`/`CrewWorkflow` + activity catalog (§6.3–6.5) · partial execution + pinned data (editor "run from node X": pinned upstream outputs stored on the draft, injected as pre-completed `StepResult`s) · `conversations` index + thread routing (§6.9) · versioning: `flows.draft_definition` is mutable; **publish** copies it into an immutable `flow_versions` row and moves `active_version_id` (promotion gate checked here, WS4); runs pin `{flow_id, flow_version}`.
 
 ### WS2 — Connectors & tools (`packages/nodes`, `packages/sdk`)
-Two authoring styles: **programmatic** (Python class implementing `execute(ctx) -> outputs`) — the v1.0 path used by all launch connectors — and **declarative** (`NodeManifest.http` operation specs → generic HTTP executor: URL/method/query/body templates with `{param}` / `{credential.field}` placeholders, auth injection, pagination hints, output shaping) — **deferred to v1.1 (OC3, §14.1)**: the `http` manifest field ships in the §17.2 schema now so the format is frozen, but the generic executor lands when the community-connector story needs it; the ~10 launch connectors are built programmatically (they exercise `NodeTestKit` and the SDK just as well). Manifests (§17.2) drive the editor param panel. Credential types: API key/basic/bearer/**OAuth2** (managed redirect + auto-refresh + mock-IdP tests; callback path `/api/oauth/callback/{credential_id}`). `NodeTestKit`: in-process harness with recorded request/response cassettes — a connector contract test is ~10 lines. **MCP client** (external MCP servers registered by URL; their tools appear in the agent tool picker; registration controls + rug-pull detection per SEC-F4, §7.1) and **MCP server** (published flows exposed as MCP tools at `/v1/mcp`). Community nodes as pip packages via `tamtree.nodes` entry points with a `tamtree-plugin.toml` manifest (§17.8). **Launch connectors (curated):** HTTP Request, Webhook, Slack, Gmail/SMTP, Google Sheets, GitHub, Postgres, S3, Telegram, Notion — plus utility nodes: If, Switch, Merge, Loop, Split, Set/Edit Fields, Code, **Wait (durable timer)**, Filter, Aggregate, Execute Sub-workflow, Respond to Webhook.
+Two authoring styles: **programmatic** (Python class implementing `execute(ctx) -> outputs`) — the v1.0 path used by all launch connectors — and **declarative** (`HttpOperationSpec` → generic HTTP executor: URL/method/query/body templates with `{param.x}` / `{credential.y}` placeholders, auth injection, pagination, record extraction, per-item execution) — **the spec and its executor now ship (§17.3)**, pulled forward from v1.1 because a declarative extension is the only kind a Cloud tenant can install (§17.8), so OC3 stopped being an authoring convenience and became the Cloud extension path. The ~10 launch connectors remain programmatic; what is still outstanding is wiring declarative nodes into the *palette*, which is a follow-on — the runtime itself is live and serves declarative knowledge sources today. Manifests (§17.2) drive the editor param panel. Credential types: API key/basic/bearer/**OAuth2** (managed redirect + auto-refresh + mock-IdP tests; callback path `/api/oauth/callback/{credential_id}`). `NodeTestKit`: in-process harness with recorded request/response cassettes — a connector contract test is ~10 lines. **MCP client** (external MCP servers registered by URL; their tools appear in the agent tool picker; registration controls + rug-pull detection per SEC-F4, §7.1) and **MCP server** (published flows exposed as MCP tools at `/v1/mcp`). Community nodes as pip packages via `tamtree.nodes` entry points with a `tamtree-plugin.toml` manifest (§17.8). **Launch connectors (curated):** HTTP Request, Webhook, Slack, Gmail/SMTP, Google Sheets, GitHub, Postgres, S3, Telegram, Notion — plus utility nodes: If, Switch, Merge, Loop, Split, Set/Edit Fields, Code, **Wait (durable timer)**, Filter, Aggregate, Execute Sub-workflow, Respond to Webhook.
 
 ### WS3 — AI & personalization (`packages/ai`)
 
@@ -1037,7 +1037,7 @@ The prior reviews' headline advice was "ship a small, sharp v0.1"; this cut line
 | Durable execution + editor + triggers (P1–P3) | Policy→guardrail/eval compilation (advisory/mandatory prompt modules stay v1.0, OC2) |
 | Crews, threads, HiL, cost ledger (P4) | Online evals + drift alerts (offline evals + promotion gates stay v1.0) |
 | MCP client/server + ~10 programmatic connectors (P5) | Chroma + OpenSearch adapters (pgvector + Qdrant stay; §17.5 Protocol unchanged) |
-| Knowledge/RAG on pgvector (P6) | Declarative HTTP connector executor (OC3; `http` manifest field ships v1.0) |
+| Knowledge/RAG on pgvector (P6) | ~~Declarative HTTP connector executor (OC3)~~ — **pulled into v1** (§17.3); only declarative-node *palette* wiring remains |
 | Guardrails (two tiers) + offline evals + gates (P7) | Skill `git` source (inline stays; `SkillSource` seam holds) |
 | Chat widget (P8) | Form/button widgets |
 
@@ -1175,6 +1175,35 @@ class Node(Protocol):
 ```
 
 `ctx.http()` returns the **`SafeHttpClient`** (SEC-C1/C2, §7.1) — scheme check, DNS resolution pinning, private-range denial, per-hop redirect re-validation, egress-allowlist enforcement on resolved hosts, timeout and size caps. Because every node reaches the network through this seam, the SSRF policy carries to all six URL-fetching features automatically; raw `httpx` for user-supplied URLs is prohibited anywhere in the tree (§19.4).
+
+#### The declarative operation spec and its runtime (OC3)
+
+The counterpart of the above: what a **declarative** extension ships instead of a class. `HttpOperationSpec` is no longer a placeholder and OC3 is no longer deferred to v1.1 — it is the shared runtime of the declarative tier (§17.8), consumed by declarative knowledge sources today and declarative nodes later. **One spec, one executor:** a second near-identical runtime per family is precisely the duplication the two-tier model exists to prevent.
+
+```python
+class HttpOperationSpec(BaseModel):
+    url: str                                   # supports {param.x} and {credential.y}
+    method: Literal["GET","POST","PUT","PATCH","DELETE"] = "GET"
+    headers: dict[str, str] = {}               # names and values templated
+    query: dict[str, str] = {}
+    body: dict[str, Any] | None = None
+    auth: HttpAuthSpec | None = None           # header | query | basic | bearer
+    pagination: HttpPaginationSpec = ...       # none | page | offset | cursor
+    response: HttpResponseSpec = ...           # format + record_path
+    per_item: bool = False                     # §6.6 per-item execution
+```
+
+`HttpPaginationSpec` carries the mode's parameter names, `page_size`, `cursor_path` and `max_pages`, **capped at 50** by the schema — a spec asking for more is refused where its author can see it, not silently clamped on a server they cannot inspect. `HttpResponseSpec` selects `json | jsonl | csv | text | bytes` plus a dot-path `record_path`. A `record_path` that does not resolve is an **error**: "the API returned nothing" and "your path is wrong" are different problems, and collapsing them makes a misconfigured source look permanently empty.
+
+**Templating rules (normative — this is the security surface).** Interpolation is **value substitution, never string concatenation into a URL**. The template is split into its components first, then each position is rendered with the encoder that position requires, so a param carrying `../`, `?x=1` or `#frag` lands as an opaque path segment instead of restructuring the request.
+
+- `{param.<name>}` interpolates a validated config param; `{credential.<field>}` a decrypted credential field. `{{` / `}}` are literal braces, and a stray brace is an error rather than literal text — a typo must not reach the wire as something the author believes was substituted.
+- An unresolved or unknown placeholder is an **error, never an empty string.** A silently empty credential field means an unauthenticated request the author believes is authenticated, and the 401 that follows points at the wrong thing. The same rule covers a missing `auth` credential field.
+- **CR and LF in a substituted value are rejected outright**, wherever they appear.
+- `{credential.*}` may appear in `headers`, `query`, `body`, `auth` and a URL's *path* — but **never in a URL's scheme or host**, so a credential cannot be exfiltrated by pointing the request elsewhere. Refused at validation, before anything executes.
+- Every request goes through `SafeHttpClient` under the workspace egress policy, and **the declarative tier gets no private-range exception** — that remains a code-tier, explicitly-gated decision.
+
+The spec and the templating rules live in `packages/sdk`, because they must be enforceable at *validation* time; the executor lives in `packages/nodes` alongside the other node implementations, and `packages/engine` reaches it only through the registry. Wiring declarative nodes into the palette — making `NodeManifest.http` executable from the canvas — is a separate follow-on; the spec and its runtime are what land here.
 
 ### 17.4 Run events (SSE contract; discriminated on `event`)
 

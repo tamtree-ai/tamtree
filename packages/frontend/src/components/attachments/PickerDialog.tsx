@@ -401,7 +401,9 @@ function OptionList({
               onChange={() => onToggle(option)}
             />
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-[13px] text-ink">{option.name}</span>
+              <span data-picker-option-name className="block truncate text-[13px] text-ink">
+                {option.name}
+              </span>
               {(option.detail || reason) && (
                 <span className="block truncate text-[12px] text-ink-3">
                   {[reason, option.detail].filter(Boolean).join(' · ')}

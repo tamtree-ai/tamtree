@@ -34,12 +34,23 @@ export async function attachFirstTool(scope: Locator, page: Page): Promise<strin
   const picker = page.getByRole('dialog', { name: 'Add tools' });
   await expect(picker).toBeVisible();
 
+  // Both the group list and a group's contents arrive from the server, so each
+  // starts as "Looking…". Counting headers before that resolves finds none,
+  // expands nothing, and then waits out the clock on options that were never
+  // going to render — wait the placeholder out at both steps instead.
+  const looking = picker.getByText('Looking…');
+  await expect(looking).toHaveCount(0);
   const groups = picker.locator('button[aria-expanded]');
-  if (await groups.count()) await groups.first().click();
+  if (await groups.count()) {
+    await groups.first().click();
+    await expect(looking).toHaveCount(0);
+  }
 
   const option = picker.locator('label:has(input[type=checkbox]:not([disabled]))').first();
   await expect(option).toBeVisible();
-  const name = ((await option.textContent()) ?? '').trim();
+  // The row's text is name + description + badge; only the name comes back as
+  // the attached row's `Remove <name>` label, so read the name element itself.
+  const name = ((await option.locator('[data-picker-option-name]').textContent()) ?? '').trim();
   await option.locator('input').check();
   await picker.getByRole('button', { name: /^Add 1 tool$/ }).click();
   await expect(picker).toBeHidden();

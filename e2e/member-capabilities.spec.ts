@@ -181,10 +181,14 @@ test('a member tile leads to the control that edits it, without leaving the flow
   await expect(skills).toBeVisible();
   await skills.click();
 
-  // It scrolls the inspector to that control and flashes it (3.3).
+  // It scrolls the inspector to that control and flashes it (3.3). The ring goes
+  // on synchronously with the click and comes off after FACET_FLASH_MS, so check
+  // it before the smooth scroll settles: on a large catalog the inspector takes
+  // longer than the flash to come to rest, and waiting for the viewport first
+  // turns a flash the user did see into a failure.
   const skillsField = page.locator('#member-skills');
-  await expect(skillsField).toBeInViewport();
   await expect(skillsField).toHaveClass(/ring-/);
+  await expect(skillsField).toBeInViewport();
   expect(page.url()).toBe(url); // DoD-3 holds for members too
 });
 

@@ -55,6 +55,7 @@ interface Stub {
   stats?: GuardrailStats;
   policies?: Policy[];
   judge?: string | null;
+  models?: { id: string; name: string }[];
 }
 
 function json(body: unknown, status = 200) {
@@ -73,12 +74,16 @@ function stubApi(stub: Stub = {}) {
     stats = EMPTY_STATS,
     policies = [],
     judge = null,
+    models = [],
   } = stub;
 
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
 
+    if (method === 'PUT' && url.includes('judge-profile')) {
+      return json({ profile_name: 'careful-model' });
+    }
     if (method === 'DELETE') {
       return Promise.resolve(new Response(null, { status: 204 }));
     }
@@ -99,6 +104,7 @@ function stubApi(stub: Stub = {}) {
     if (url.startsWith('/api/guardrails/judge-profile')) return json({ profile_name: judge });
     if (url.startsWith('/api/guardrails')) return json({ items: rules });
     if (url.startsWith('/api/policies')) return json({ items: policies });
+    if (url.startsWith('/api/models')) return json({ items: models });
     return json({ items: [] });
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -369,13 +375,76 @@ describe('RuleGroups', () => {
   describe('group headers', () => {
     it('names the reviewer on Quality & accuracy when a judge is set, and says so honestly when it is not', async () => {
       stubApi({ judge: null });
-      mount();
-      expect(await screen.findByText('after the reply · no reviewer set')).toBeTruthy();
+      const view = mount();
+      await screen.findByLabelText('Quality & accuracy reviewer');
+      await waitFor(() =>
+        expect(screen.getByLabelText('Quality & accuracy reviewer').textContent).toContain(
+          'no reviewer set',
+        ),
+      );
 
+      view.unmount();
       vi.unstubAllGlobals();
-      stubApi({ judge: 'careful-model' });
+      stubApi({ judge: 'careful-model', models: [{ id: 'm1', name: 'careful-model' }] });
       mount();
-      expect(await screen.findByText('after the reply · reviewer: careful-model')).toBeTruthy();
+      await waitFor(() =>
+        expect(screen.getByLabelText('Quality & accuracy reviewer').textContent).toContain(
+          'reviewer: careful-model',
+        ),
+      );
+    });
+
+    it('flags a reviewer that has been deleted out from under the setting', async () => {
+      stubApi({ judge: 'deleted-model', models: [{ id: 'm1', name: 'careful-model' }] });
+      mount();
+
+      await waitFor(() =>
+        expect(screen.getByLabelText('Quality & accuracy reviewer').textContent).toContain(
+          '“deleted-model” is no longer a model profile',
+        ),
+      );
+    });
+
+    it('lets an admin change the reviewer from the group header', async () => {
+      Element.prototype.hasPointerCapture = () => false;
+      Element.prototype.releasePointerCapture = () => {};
+      Element.prototype.scrollIntoView = () => {};
+
+      const fetchMock = stubApi({
+        judge: 'judge-model',
+        models: [
+          { id: 'm1', name: 'judge-model' },
+          { id: 'm2', name: 'careful-model' },
+        ],
+      });
+      mount();
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Change' }));
+
+      const trigger = await screen.findByLabelText('Reviewer model');
+      fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
+      fireEvent.click(await screen.findByRole('option', { name: 'careful-model' }));
+
+      await waitFor(() => {
+        const put = fetchMock.mock.calls.find(
+          ([url, init]) =>
+            (init as RequestInit)?.method === 'PUT' && String(url).includes('judge-profile'),
+        );
+        expect(put).toBeTruthy();
+        expect(bodyOf(put!)).toEqual({ profile_name: 'careful-model' });
+      });
+    });
+
+    it('does not offer a reviewer-change control to a non-admin', async () => {
+      stubApi({ role: 'viewer', judge: 'careful-model', models: [{ id: 'm1', name: 'careful-model' }] });
+      mount();
+
+      await waitFor(() =>
+        expect(screen.getByLabelText('Quality & accuracy reviewer').textContent).toContain(
+          'reviewer: careful-model',
+        ),
+      );
+      expect(screen.queryByRole('button', { name: 'Change' })).toBeNull();
     });
 
     it('sums stepped-in counts for Safety & privacy from stats.by_detector', async () => {

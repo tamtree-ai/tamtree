@@ -42,11 +42,13 @@ import {
   getGuardrailStats,
   getJudgeProfile,
   listGuardrails,
+  putJudgeProfile,
   resetGuardrail,
   tierLabel,
   upsertGuardrail,
   type GuardrailRule,
 } from '../lib/guardrails';
+import { listModelProfiles } from '../lib/models';
 import { deletePolicy, listPolicies, type Policy } from '../lib/policies';
 import { enforcementLabel, groupForDetector } from '../lib/trust';
 import { useSession } from '../lib/session';
@@ -76,7 +78,6 @@ export function RuleGroups({ onAddRule }: { onAddRule: () => void }) {
     queryKey: ['guardrail-stats', WINDOW_DAYS],
     queryFn: () => getGuardrailStats(WINDOW_DAYS),
   });
-  const judgeQuery = useQuery({ queryKey: ['guardrail-judge-profile'], queryFn: getJudgeProfile });
 
   if (policiesQuery.isError || guardrailsQuery.isError) {
     return (
@@ -119,8 +120,6 @@ export function RuleGroups({ onAddRule }: { onAddRule: () => void }) {
   // TC-D4: `policy_compliance` can't be attributed to one policy, so this is
   // the only "stepped in" count Voice & brand gets — one number, not a sum.
   const voiceSteppedIn = stats ? (stats.by_detector.policy_compliance ?? 0) : undefined;
-
-  const judgeName = judgeQuery.data?.profile_name ?? null;
 
   return (
     <section>
@@ -184,7 +183,7 @@ export function RuleGroups({ onAddRule }: { onAddRule: () => void }) {
           id="quality-and-accuracy"
           title="Quality & accuracy"
           subtitle="Deeper checks an AI reviewer runs after the reply goes out."
-          meta={judgeName ? `after the reply · reviewer: ${judgeName}` : 'after the reply · no reviewer set'}
+          meta={<JudgeMeta canGovern={canGovern} />}
         >
           {qualityRules.length === 0 ? (
             <EmptyState className="border-0" title="No checks in this group." />
@@ -237,7 +236,7 @@ function GroupCard({
   id: string;
   title: string;
   subtitle: string;
-  meta: string;
+  meta: ReactNode;
   footer?: ReactNode;
   children: ReactNode;
 }) {
@@ -253,6 +252,81 @@ function GroupCard({
       {children}
       {footer && <div className="border-t border-hairline px-4 py-2.5 text-right">{footer}</div>}
     </section>
+  );
+}
+
+/**
+ * The Quality & accuracy card's meta line doubles as judge-model management —
+ * the only place `/trust` can change the reviewer once one is set (`SetupBanner`
+ * only handles the unset case, T7). Ported behaviour from the old page's
+ * `JudgeCard` (GuardrailsPage.tsx, R4): change the model, and flag one that's
+ * been deleted out from under the setting rather than silently treating it as
+ * unset.
+ */
+function JudgeMeta({ canGovern }: { canGovern: boolean }) {
+  const queryClient = useQueryClient();
+  const judge = useQuery({ queryKey: ['guardrail-judge-profile'], queryFn: getJudgeProfile });
+  const models = useQuery({ queryKey: ['models'], queryFn: listModelProfiles });
+  const [editing, setEditing] = useState(false);
+
+  const save = useMutation({
+    mutationFn: (profileName: string | null) => putJudgeProfile(profileName),
+    onSuccess: () => {
+      setEditing(false);
+      void queryClient.invalidateQueries({ queryKey: ['guardrail-judge-profile'] });
+    },
+  });
+
+  const current = judge.data?.profile_name ?? null;
+  const profiles = models.data?.items ?? [];
+  const missing = current !== null && profiles.length > 0 && !profiles.some((p) => p.name === current);
+
+  if (editing) {
+    return (
+      <Select
+        value={current ?? 'none'}
+        onValueChange={(value) => save.mutate(value === 'none' ? null : value)}
+        disabled={save.isPending}
+      >
+        <SelectTrigger aria-label="Reviewer model" className="h-7 w-[170px] text-[12px]">
+          <SelectValue placeholder="Choose a model" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="none">Not set</SelectItem>
+          {profiles.map((profile) => (
+            <SelectItem key={profile.id} value={profile.name}>
+              {profile.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    );
+  }
+
+  return (
+    <span aria-label="Quality & accuracy reviewer">
+      after the reply ·{' '}
+      {missing ? (
+        <span className="text-warning-ink">“{current}” is no longer a model profile</span>
+      ) : current ? (
+        `reviewer: ${current}`
+      ) : (
+        'no reviewer set'
+      )}
+      {canGovern && (
+        <>
+          {' '}
+          <button
+            type="button"
+            className="text-brand hover:underline"
+            onClick={() => setEditing(true)}
+          >
+            Change
+          </button>
+        </>
+      )}
+      {save.isError && <span className="ml-1 text-critical-ink">{errorMessage(save.error)}</span>}
+    </span>
   );
 }
 

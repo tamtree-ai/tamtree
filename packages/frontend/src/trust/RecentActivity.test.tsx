@@ -93,4 +93,56 @@ describe('RecentActivity', () => {
     // The a11y table is visually hidden but present for screen readers.
     expect(screen.getByText('Period')).toBeTruthy();
   });
+
+  // R4: ported from GuardrailsPage.test.tsx's StatsRow honesty assertions —
+  // the hero tiles replace that row, so these must hold here now.
+  it('shows real counts and never a fabricated checks-run total', async () => {
+    stubApi({
+      stats: {
+        days: 7,
+        actions_taken: 61,
+        by_action: { redact: 57, block: 3, escalate_to_human: 1, allow: 12 },
+        by_detector: { pii: 57, injection: 3, moderation: 1 },
+        detector_errors: 2,
+        by_bucket: [],
+      },
+    });
+    mount();
+
+    expect(await screen.findByText('61')).toBeTruthy();
+    expect(screen.getByText(/57 redacted/)).toBeTruthy();
+    // The runtime records no clean passes, so no such tile may exist.
+    expect(screen.queryByText(/Checks run/)).toBeNull();
+  });
+
+  it('does not claim there was no activity when checks errored', async () => {
+    stubApi({
+      stats: {
+        days: 7,
+        actions_taken: 0,
+        by_action: { allow: 45 },
+        by_detector: {},
+        detector_errors: 45,
+        by_bucket: [],
+      },
+    });
+    mount();
+
+    // 45 fail-open errors is activity; nothing needed *acting on*. Saying "no
+    // activity yet" beside 45 errored checks would contradict itself.
+    expect(await screen.findByText('Nothing needed acting on in this window.')).toBeTruthy();
+    expect(screen.queryByText(/No guardrail activity yet/)).toBeNull();
+  });
+
+  it('shows an honest empty state before anything has run', async () => {
+    stubApi({
+      stats: { days: 7, actions_taken: 0, by_action: {}, by_detector: {}, detector_errors: 0, by_bucket: [] },
+    });
+    mount();
+
+    expect(
+      await screen.findByText(/No guardrail activity yet — events appear here/),
+    ).toBeTruthy();
+    await waitFor(() => expect(screen.getByText('All checks healthy')).toBeTruthy());
+  });
 });

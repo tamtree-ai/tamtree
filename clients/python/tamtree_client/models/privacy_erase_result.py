@@ -11,6 +11,7 @@ T = TypeVar("T", bound="PrivacyEraseResult")
 class PrivacyEraseResult:
     """
     Attributes:
+        assets_deleted (int):
         conversations_deleted (int):
         end_user_id (str):
         feedback_deleted (int):
@@ -21,6 +22,7 @@ class PrivacyEraseResult:
         threads_dispatched (int):
     """
 
+    assets_deleted: int
     conversations_deleted: int
     end_user_id: str
     feedback_deleted: int
@@ -32,6 +34,8 @@ class PrivacyEraseResult:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        assets_deleted = self.assets_deleted
+
         conversations_deleted = self.conversations_deleted
 
         end_user_id = self.end_user_id
@@ -52,6 +56,7 @@ class PrivacyEraseResult:
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
+                "assets_deleted": assets_deleted,
                 "conversations_deleted": conversations_deleted,
                 "end_user_id": end_user_id,
                 "feedback_deleted": feedback_deleted,
@@ -68,6 +73,8 @@ class PrivacyEraseResult:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
+        assets_deleted = d.pop("assets_deleted")
+
         conversations_deleted = d.pop("conversations_deleted")
 
         end_user_id = d.pop("end_user_id")
@@ -85,6 +92,7 @@ class PrivacyEraseResult:
         threads_dispatched = d.pop("threads_dispatched")
 
         privacy_erase_result = cls(
+            assets_deleted=assets_deleted,
             conversations_deleted=conversations_deleted,
             end_user_id=end_user_id,
             feedback_deleted=feedback_deleted,

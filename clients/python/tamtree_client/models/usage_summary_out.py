@@ -18,6 +18,7 @@ class UsageSummaryOut:
         budget (Union['BudgetOut', None]):
         cost_usd (str):
         month (str):
+        storage_bytes (int):
         tokens_in (int):
         tokens_out (int):
     """
@@ -25,6 +26,7 @@ class UsageSummaryOut:
     budget: Union["BudgetOut", None]
     cost_usd: str
     month: str
+    storage_bytes: int
     tokens_in: int
     tokens_out: int
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -42,6 +44,8 @@ class UsageSummaryOut:
 
         month = self.month
 
+        storage_bytes = self.storage_bytes
+
         tokens_in = self.tokens_in
 
         tokens_out = self.tokens_out
@@ -53,6 +57,7 @@ class UsageSummaryOut:
                 "budget": budget,
                 "cost_usd": cost_usd,
                 "month": month,
+                "storage_bytes": storage_bytes,
                 "tokens_in": tokens_in,
                 "tokens_out": tokens_out,
             }
@@ -85,6 +90,8 @@ class UsageSummaryOut:
 
         month = d.pop("month")
 
+        storage_bytes = d.pop("storage_bytes")
+
         tokens_in = d.pop("tokens_in")
 
         tokens_out = d.pop("tokens_out")
@@ -93,6 +100,7 @@ class UsageSummaryOut:
             budget=budget,
             cost_usd=cost_usd,
             month=month,
+            storage_bytes=storage_bytes,
             tokens_in=tokens_in,
             tokens_out=tokens_out,
         )

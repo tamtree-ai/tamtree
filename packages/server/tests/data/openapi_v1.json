@@ -6010,6 +6010,10 @@
       },
       "PrivacyEraseResult": {
         "properties": {
+          "assets_deleted": {
+            "title": "Assets Deleted",
+            "type": "integer"
+          },
           "conversations_deleted": {
             "title": "Conversations Deleted",
             "type": "integer"
@@ -6050,6 +6054,7 @@
           "memories_deleted",
           "feedback_deleted",
           "kb_documents_deleted",
+          "assets_deleted",
           "threads_dispatched",
           "thread_erase_dispatched"
         ],
@@ -7588,7 +7593,8 @@
               "native",
               "mcp_external",
               "community",
-              "code"
+              "code",
+              "curated"
             ],
             "title": "Kind",
             "type": "string"
@@ -7995,6 +8001,10 @@
             "title": "Month",
             "type": "string"
           },
+          "storage_bytes": {
+            "title": "Storage Bytes",
+            "type": "integer"
+          },
           "tokens_in": {
             "title": "Tokens In",
             "type": "integer"
@@ -8009,6 +8019,7 @@
           "tokens_in",
           "tokens_out",
           "cost_usd",
+          "storage_bytes",
           "budget"
         ],
         "title": "UsageSummaryOut",

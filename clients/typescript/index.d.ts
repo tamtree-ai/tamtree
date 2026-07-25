@@ -2829,6 +2829,8 @@ export interface components {
         };
         /** PrivacyEraseResult */
         PrivacyEraseResult: {
+            /** Assets Deleted */
+            assets_deleted: number;
             /** Conversations Deleted */
             conversations_deleted: number;
             /** End User Id */
@@ -3433,7 +3435,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "native" | "mcp_external" | "community" | "code";
+            kind: "native" | "mcp_external" | "community" | "code" | "curated";
             /** Mcp Server Id */
             mcp_server_id?: string | null;
             /**
@@ -3594,6 +3596,8 @@ export interface components {
             cost_usd: string;
             /** Month */
             month: string;
+            /** Storage Bytes */
+            storage_bytes: number;
             /** Tokens In */
             tokens_in: number;
             /** Tokens Out */

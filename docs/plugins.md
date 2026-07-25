@@ -1,9 +1,35 @@
 # Plugins
 
-Everything extensible in Tamtree — guardrail detectors, eval judges, memory /
-knowledge / skill sources, vector-store adapters, credential providers, and
-nodes — is a **plugin**: a standalone PyPI package discovered through Python
-entry points. No monorepo checkout is needed (§20.5).
+Tamtree has **two authoring tiers**, and the first question is which one you need:
+
+| | Declarative | Code (this page) |
+|---|---|---|
+| You write | YAML in a template package | a Python class behind an SDK Protocol |
+| Install | at runtime, through template import — no operator, no restart | pip into the image/venv, loaded at boot |
+| Runs on Tamtree Cloud | ✅ yes — it is data, not code | ⛔ self-host / verified image only (SEC-G1) |
+| Reach | whatever the generic core runtime can express | anything Python can do |
+
+**Start declarative.** If your extension is a REST endpoint, an auth shape and a
+mapping from the response to records, a spec expresses it — and a spec installs
+anywhere, Cloud included. Reach for a plugin when you need behaviour a spec
+cannot carry: a vendor SDK, pagination the runtime does not model, an in-process
+model, index lifecycle management.
+
+Which families accept which tier is the **family capability matrix** in
+[§17.8](architecture.md) — every family states both answers, and every "code
+only" carries its reason. [Cloud extensibility](cloud-extensibility.md) explains
+why the split falls where it does.
+
+> **Worked references** — one per tier — are in progress: an extracted
+> vector-store adapter for the code tier, and a YAML-only knowledge source for
+> the declarative tier. Until they land, the in-repo example below is the code
+> tier's reference.
+
+The rest of this page is the **code tier**. Everything extensible in Tamtree —
+guardrail detectors, eval judges, memory / knowledge / skill sources,
+vector-store adapters, credential providers, and nodes — can be a **plugin**: a
+standalone PyPI package discovered through Python entry points. No monorepo
+checkout is needed (§20.5).
 
 ## The author kit
 

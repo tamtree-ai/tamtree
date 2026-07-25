@@ -107,6 +107,7 @@ from tamtree_sdk.resources import (
     TemplateSpec,
     ToolRequirement,
 )
+from tamtree_sdk.tiers import SUPPORTED_TIERS, ExtensionTier
 from tamtree_sdk.tools import (
     BinaryPutter,
     BinaryStore,
@@ -133,6 +134,7 @@ __all__ = [
     "RESERVED_ENTRY_POINT_GROUPS",
     "RESOURCE_API_VERSION",
     "RRF_K",
+    "SUPPORTED_TIERS",
     "ActEvent",
     "AdapterCapabilities",
     "AssetInfo",
@@ -154,6 +156,7 @@ __all__ = [
     "EntitlementGate",
     "EvalJudge",
     "ExecutionContext",
+    "ExtensionTier",
     "FlowDefinition",
     "FlowSettings",
     "GuardrailContext",

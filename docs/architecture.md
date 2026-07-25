@@ -1284,6 +1284,35 @@ Plugins register via entry point group `tamtree.plugins`; core resolves at start
 
 ### 17.8 Plugin system: protocols, entry points, manifest, registry
 
+#### Two authoring tiers
+
+An extension is always an **`ExtensionManifest` plus an implementation**. The tiers differ only in what "implementation" means:
+
+- **Declarative tier** — the implementation is a **spec interpreted by a generic core runtime**. It ships as YAML inside a template package (§17.9), so it installs at runtime through the existing template-import pipeline: no pip, no wheel, no boot restart. Because nothing tenant-authored executes, **this is the one extension path that works on Tamtree Cloud** (`cloud-extensibility.md`), and it inherits the trust machinery templates already have — secret scan, draft install, promotion gate.
+- **Code tier** — the implementation is a **Python class behind an SDK Protocol**, discovered via entry points at boot and run in-process. SEC-G1 applies unchanged: self-host / R7-verified-image only. The rest of this section specifies this tier.
+
+Both tiers share the same manifest, the same inventory endpoint, the same config form and the same resolution point. Consequently **a family can gain the declarative tier later without disturbing its code tier** — what the platform consumes is the manifest, not the implementation shape.
+
+**Family capability matrix** (normative — the machine-readable half is `SUPPORTED_TIERS` in `tamtree_sdk.tiers`; rows marked *planned* name the group a later task adds):
+
+| Family | Declarative (YAML) | Code (plugin) | Why |
+|---|---|---|---|
+| Model / embedding profile | ✅ **primary** — `ModelProfile` over LiteLLM | ✅ `tamtree.embedding_providers` *(planned)* | config covers every remote API; code is needed only for **in-process** execution LiteLLM cannot express (bundled ONNX, local runtimes) |
+| Reranker | ✅ `ModelProfile` with `modality: rerank` | ✅ `tamtree.rerankers` *(planned)* | same split as above |
+| Knowledge source | ✅ `KnowledgeSource` resource kind *(planned)* | ✅ `tamtree.knowledge_sources` | REST/HTTP shapes are pure config; SDK-shaped vendors (S3 pagination, OAuth refresh, native-format export) need code |
+| Node / connector | ✅ `HttpOperationSpec` *(planned)* | ✅ `tamtree.nodes` | already this document's stated intent: "declarative manifest or programmatic class" (§14.1) |
+| Credential type | ✅ declarative spec *(planned)* | ✅ `tamtree.credential_types` *(planned)* | data only, no behaviour — either carrier works |
+| **Vector store** | ❌ **code-only** | ✅ `tamtree.vector_stores` | wire protocols, client libraries, index lifecycle and hybrid-fusion semantics are not expressible in config |
+| Guardrail · eval judge · memory store · skill source | ❌ code-only (v1) | ✅ `tamtree.guardrails` / `.eval_judges` / `.memory_stores` / `.skill_sources` | out of scope for v1; the matrix records the honest answer rather than leaving it ambiguous |
+| Tool | ❌ code-only | ✅ `tamtree.tools` | tools execute; the Cloud answer is MCP (rung 4′) or `ToolRuntime` (R3), not a spec |
+| Credential provider | ❌ code-only | ✅ `tamtree.credential_providers` | a storage backend is behaviour — Vault / External Secrets clients, not config |
+| Chat model provider | ✅ **only** — `ModelProfile` over LiteLLM | ⛔ `tamtree.model_providers` stays **RESERVED** (D9) | LiteLLM fully serves chat; no in-process case exists, so the group stays reserved |
+
+Two rules this matrix carries:
+
+- **No family may be left unstated.** A family added later declares its tiers, and each ❌ carries a one-line reason. A test over `SUPPORTED_TIERS` makes this mechanical: a new entry-point group with no row fails the suite. Ambiguity here is what produces vendor integrations landing in core.
+- **Declarative-first where both exist.** Docs, scaffolds and UI copy lead with the declarative tier; code is presented as the escape hatch, not the default.
+
 **Extension-family protocols.** Every swappable capability is a Protocol in `packages/sdk` — same style as `VectorStoreAdapter` (§17.5) and `ToolRuntime` (§17.6):
 
 ```python

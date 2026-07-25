@@ -1,0 +1,57 @@
+"""§17.8 Two authoring tiers — which families can be built without writing code.
+
+An extension is always an `ExtensionManifest` plus an implementation. The tiers
+differ only in what "implementation" means:
+
+- **declarative** — a spec interpreted by a generic core runtime, shipped as YAML
+  inside a template package (§17.9). Installable at runtime through the existing
+  template-import pipeline; no tenant code executes, so it works on Tamtree Cloud.
+- **code** — a Python class behind an SDK Protocol, discovered via entry points at
+  boot and run in-process. Self-host / R7-verified-image only (SEC-G1).
+
+`SUPPORTED_TIERS` is the machine-readable half of the family capability matrix in
+`docs/architecture.md` §17.8; the prose there carries the "why" column. Keeping
+both halves means tooling, the scaffolds and the `/api/extensions` surface can
+never disagree with the documented answer.
+
+**No family may be left unstated.** A new entry-point group must add its row here
+in the same commit that adds the group — `tests/test_tiers.py` fails otherwise.
+Ambiguity about which tier a family supports is what produced the
+vendor-integrations-in-core problem this table exists to prevent.
+"""
+
+from typing import Final, Literal
+
+from tamtree_sdk.groups import (
+    GROUP_CREDENTIAL_PROVIDERS,
+    GROUP_EVAL_JUDGES,
+    GROUP_GUARDRAILS,
+    GROUP_KNOWLEDGE_SOURCES,
+    GROUP_MEMORY_STORES,
+    GROUP_NODES,
+    GROUP_SKILL_SOURCES,
+    GROUP_TOOLS,
+    GROUP_VECTOR_STORES,
+)
+
+ExtensionTier = Literal["declarative", "code"]
+
+SUPPORTED_TIERS: Final[dict[str, frozenset[ExtensionTier]]] = {
+    # Declarative + code — config covers the common shapes, code is the escape hatch.
+    GROUP_NODES: frozenset({"declarative", "code"}),
+    GROUP_KNOWLEDGE_SOURCES: frozenset({"declarative", "code"}),
+    # Code-only. Each ❌ carries its one-line reason in §17.8's matrix: wire
+    # protocols and index lifecycle for vector stores; the rest are out of scope
+    # for v1 and recorded honestly rather than left ambiguous.
+    GROUP_VECTOR_STORES: frozenset({"code"}),
+    GROUP_TOOLS: frozenset({"code"}),
+    GROUP_GUARDRAILS: frozenset({"code"}),
+    GROUP_EVAL_JUDGES: frozenset({"code"}),
+    GROUP_MEMORY_STORES: frozenset({"code"}),
+    GROUP_SKILL_SOURCES: frozenset({"code"}),
+    GROUP_CREDENTIAL_PROVIDERS: frozenset({"code"}),
+    # GROUP_MODEL_PROVIDERS stays RESERVED (D9) — no tier. Chat is served by a
+    # `ModelProfile` over LiteLLM, and no in-process case exists. Absent from this
+    # table on purpose; `RESERVED_ENTRY_POINT_GROUPS` is what covers it.
+    # GROUP_PLUGINS is the ee/ hook carrier (§17.7), not an extension family.
+}

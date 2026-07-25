@@ -40,3 +40,23 @@ export const updatePolicy = (id: string, body: PolicyUpdate) =>
 
 export const deletePolicy = (id: string) =>
   api<void>(`/api/policies/${id}`, { method: 'DELETE' });
+
+/**
+ * One entry in a policy's history. Versions are append-only — an edit writes
+ * a new row rather than rewriting an old one — so "restore" means carrying an
+ * old body forward as the next version, never rewinding to it.
+ */
+export interface PolicyVersion {
+  id: string;
+  version: number;
+  created_at: string;
+  is_active: boolean;
+  /** Only the single-version read carries the body; the list omits it. */
+  content_md: string | null;
+}
+
+export const listPolicyVersions = (id: string) =>
+  api<{ items: PolicyVersion[] }>(`/api/policies/${id}/versions`);
+
+export const getPolicyVersion = (id: string, version: number) =>
+  api<PolicyVersion>(`/api/policies/${id}/versions/${version}`);

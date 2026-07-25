@@ -13,6 +13,10 @@ export interface EvalSuite {
   description: string;
   judge_profile_name: string | null;
   case_count: number;
+  /** 'standard' | 'policy_compliance' — a policy suite is what the publish
+   *  gate auto-attaches once the workspace has a mandatory policy (P7.5).
+   *  An empty suite is skipped by the gate, so `case_count` matters too. */
+  kind: string;
 }
 
 export interface EvalCase {

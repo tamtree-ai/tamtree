@@ -130,6 +130,32 @@ async def test_suite_crud_round_trip(api: httpx.AsyncClient, admin_engine: Async
     assert (await api.get(f"/api/eval-suites/{suite_id}")).status_code == 404
 
 
+async def test_suite_reads_expose_kind(api: httpx.AsyncClient, admin_engine: AsyncEngine) -> None:
+    """`kind` distinguishes a P7.5 policy suite from a standard one, and the
+    policy detail page needs it (with `case_count`) to say whether a publish
+    gate is really in force — an empty suite gates nothing, however mandatory
+    the policy. Asserted server-side so the field can't quietly vanish."""
+    ws = await _workspace_id(api, admin_engine)
+
+    standard = await api.post("/api/eval-suites", json={"name": "Refund flows"}, headers=CSRF)
+    assert standard.status_code == 201, standard.text
+    assert standard.json()["kind"] == "standard"
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO eval_suites (workspace_id, name, kind)"
+                " VALUES (:ws, 'Policy checks', 'policy_compliance')"
+            ),
+            {"ws": ws},
+        )
+
+    listed = await api.get("/api/eval-suites")
+    assert listed.status_code == 200, listed.text
+    kinds = {suite["name"]: suite["kind"] for suite in listed.json()["items"]}
+    assert kinds == {"Refund flows": "standard", "Policy checks": "policy_compliance"}
+
+
 async def test_duplicate_and_unknown_profile(
     api: httpx.AsyncClient, admin_engine: AsyncEngine
 ) -> None:

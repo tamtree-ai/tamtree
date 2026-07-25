@@ -203,6 +203,10 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/guardrails"): _VIEWER,
     ("GET", "/api/guardrails/judge-profile"): _VIEWER,
     ("PUT", "/api/guardrails/judge-profile"): _ADMIN,
+    # Reading what the guardrails did is transparency, not configuration —
+    # viewer, like every other read-only surface.
+    ("GET", "/api/guardrails/stats"): _VIEWER,
+    ("GET", "/api/guardrail-events"): _VIEWER,
     ("DELETE", "/api/guardrails/{detector}"): _ADMIN,
     ("PUT", "/api/guardrails/{detector}"): _ADMIN,
     # -- insights (P9.5) — read-only spend/quality/activity rollup -----------
@@ -263,6 +267,8 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("POST", "/api/policies"): _EDITOR,
     ("DELETE", "/api/policies/{policy_id}"): _EDITOR,
     ("PATCH", "/api/policies/{policy_id}"): _EDITOR,
+    ("GET", "/api/policies/{policy_id}/versions"): _VIEWER,
+    ("GET", "/api/policies/{policy_id}/versions/{version}"): _VIEWER,
     # -- privacy (P6.8 GDPR erase) ---------------------------------------------
     ("POST", "/api/privacy/erase/{end_user_id}"): _ADMIN,
     # -- routing rules (P6.6) — workspace config -------------------------------

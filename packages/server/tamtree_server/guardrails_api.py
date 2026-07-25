@@ -7,14 +7,23 @@ returns the effective view: every registered detector with its override (or
 defaults) so the UI can render the full table. The judge model for async
 detectors is the `guardrail_model_profile` workspace setting, managed here
 too (`GET/PUT /api/guardrails/judge-profile`).
+
+The decision log written by the runtime (`guardrail_events`, 0022) is read
+back here as well: `GET /api/guardrail-events` (the feed) and
+`GET /api/guardrails/stats` (windowed aggregates). Both are read-only and
+carry a `created_at >=` window bound so the month-partitioned table prunes.
 """
 
+import base64
+import binascii
 import json
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -25,9 +34,14 @@ from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
-__all__ = ["guardrails_router"]
+__all__ = ["guardrail_events_router", "guardrails_router"]
 
 guardrails_router = APIRouter(prefix="/api/guardrails", dependencies=[Depends(require_workspace)])
+# The feed is a sibling resource, not a sub-path of the rule config, so it
+# needs its own prefix (the rule router's `/{detector}` would swallow it).
+guardrail_events_router = APIRouter(
+    prefix="/api/guardrail-events", dependencies=[Depends(require_workspace)]
+)
 
 _ACTIONS = (
     "allow",
@@ -89,7 +103,68 @@ class JudgeProfileOut(BaseModel):
     profile_name: str | None
 
 
+class GuardrailEventOut(BaseModel):
+    id: str
+    run_id: str | None = None
+    step_id: str | None = None
+    detector: str
+    direction: str
+    tier: str
+    action: str
+    detail: str | None = None  # detector-authored; may quote user text
+    confidence: float
+    detector_error: bool
+    created_at: datetime
+
+
+class GuardrailEventPage(BaseModel):
+    items: list[GuardrailEventOut]
+    next_cursor: str | None = None
+
+
+class GuardrailStatsOut(BaseModel):
+    """Windowed aggregates over `guardrail_events`.
+
+    There is deliberately no "checks run" denominator: the runner drops a
+    clean pass without recording it (`GuardrailRunner.check` — "clean allows
+    are not recorded"), so the table holds only decisions worth keeping.
+    `by_action["allow"]` is therefore *noted* allows (a verdict that carried
+    a detail, or a fail-open detector error), never checks performed.
+    """
+
+    days: int
+    actions_taken: int  # decisions whose applied action was not "allow"
+    by_action: dict[str, int]  # every recorded action, including noted allows
+    by_detector: dict[str, int]  # non-allow decisions per detector
+    detector_errors: int
+
+
 _SELECT = "SELECT detector, enabled, action, fail_closed, tier_override, config FROM guardrails"
+
+# Every `guardrail_events` read carries this bound so the month-partitioned
+# table prunes to the window's partitions (§10.4).
+_EVENT_WINDOW = "created_at >= now() - make_interval(days => :days)"
+_EVENT_COLUMNS = (
+    "id, run_id, step_id, detector, direction, tier, action, detail,"
+    " confidence, detector_error, created_at"
+)
+# GP-D4: the feed's default is "something happened" — an action was applied,
+# or the detector itself errored (fail-open leaves action = 'allow').
+_SIGNIFICANT = "(action <> 'allow' OR detector_error)"
+
+
+def _encode_cursor(created_at: datetime, event_id: str) -> str:
+    return base64.urlsafe_b64encode(f"{created_at.isoformat()}|{event_id}".encode()).decode()
+
+
+def _decode_cursor(cursor: str) -> tuple[datetime, str]:
+    """Opaque keyset cursor over `(created_at, id)` — both halves, because
+    `created_at` alone is not unique within one step's decisions."""
+    try:
+        stamp, _, event_id = base64.urlsafe_b64decode(cursor.encode()).decode().partition("|")
+        return datetime.fromisoformat(stamp), str(uuid.UUID(event_id))
+    except (binascii.Error, UnicodeDecodeError, ValueError) as error:
+        raise ApiError(422, "validation_error", "invalid cursor") from error
 
 
 def _row_config(row: Any) -> dict[str, Any]:
@@ -199,6 +274,44 @@ async def put_judge_profile(
     return JudgeProfileOut(profile_name=body.profile_name or None)
 
 
+@guardrails_router.get("/stats")
+async def guardrail_stats(
+    ctx: WorkspaceDep, deps: DepsDep, days: int = Query(14, ge=1, le=90)
+) -> GuardrailStatsOut:
+    """What the guardrails actually did over the window (GP-D6: reports only
+    what `guardrail_events` records — see `GuardrailStatsOut`)."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT action, detector, detector_error, count(*) AS total"
+                    f" FROM guardrail_events WHERE {_EVENT_WINDOW}"
+                    " GROUP BY action, detector, detector_error"
+                ),
+                {"days": days},
+            )
+        ).all()
+    by_action: dict[str, int] = {}
+    by_detector: dict[str, int] = {}
+    actions_taken = 0
+    detector_errors = 0
+    for row in rows:
+        action, detector, total = str(row.action), str(row.detector), int(row.total)
+        by_action[action] = by_action.get(action, 0) + total
+        if row.detector_error:
+            detector_errors += total
+        if action != "allow":
+            actions_taken += total
+            by_detector[detector] = by_detector.get(detector, 0) + total
+    return GuardrailStatsOut(
+        days=days,
+        actions_taken=actions_taken,
+        by_action=by_action,
+        by_detector=by_detector,
+        detector_errors=detector_errors,
+    )
+
+
 @guardrails_router.put("/{detector}")
 async def upsert_guardrail(
     detector: str, body: GuardrailRuleUpsert, request: Request, ctx: WorkspaceDep, deps: DepsDep
@@ -295,3 +408,69 @@ async def delete_guardrail(detector: str, ctx: WorkspaceDep, deps: DepsDep) -> R
         if result.first() is None:
             raise ApiError(404, "not_found", f"no guardrail override for {detector!r}")
     return Response(status_code=204)
+
+
+@guardrail_events_router.get("")
+async def list_guardrail_events(
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    days: int = Query(14, ge=1, le=90),
+    detector: str | None = None,
+    action: str | None = None,
+    significant: bool = True,
+    limit: int = Query(50, ge=1, le=200),
+    cursor: str | None = None,
+) -> GuardrailEventPage:
+    """The workspace's guardrail decision log, newest first.
+
+    Keyset-paginated over `(created_at DESC, id DESC)`; `significant` (the
+    default) hides decisions that neither acted nor errored.
+    """
+    clauses = [_EVENT_WINDOW]
+    params: dict[str, Any] = {"days": days, "limit": limit}
+    if significant:
+        clauses.append(_SIGNIFICANT)
+    if detector is not None:
+        clauses.append("detector = :detector")
+        params["detector"] = detector
+    if action is not None:
+        clauses.append("action = :action")
+        params["action"] = action
+    if cursor is not None:
+        cursor_at, cursor_id = _decode_cursor(cursor)
+        clauses.append(
+            "(created_at, id) < (CAST(:cursor_at AS timestamptz), CAST(:cursor_id AS uuid))"
+        )
+        params["cursor_at"] = cursor_at
+        params["cursor_id"] = cursor_id
+    async with _tx(deps, ctx.workspace_id) as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    f"SELECT {_EVENT_COLUMNS} FROM guardrail_events"
+                    f" WHERE {' AND '.join(clauses)}"
+                    " ORDER BY created_at DESC, id DESC LIMIT :limit"
+                ),
+                params,
+            )
+        ).all()
+    items = [
+        GuardrailEventOut(
+            id=str(row.id),
+            run_id=str(row.run_id) if row.run_id else None,
+            step_id=str(row.step_id) if row.step_id else None,
+            detector=str(row.detector),
+            direction=str(row.direction),
+            tier=str(row.tier),
+            action=str(row.action),
+            detail=str(row.detail) if row.detail is not None else None,
+            confidence=float(row.confidence),
+            detector_error=bool(row.detector_error),
+            created_at=row.created_at,
+        )
+        for row in rows
+    ]
+    next_cursor = (
+        _encode_cursor(items[-1].created_at, items[-1].id) if len(items) == limit else None
+    )
+    return GuardrailEventPage(items=items, next_cursor=next_cursor)

@@ -1432,6 +1432,11 @@ export interface components {
             id: string;
             /** Judge Profile Name */
             judge_profile_name: string | null;
+            /**
+             * Kind
+             * @default standard
+             */
+            kind: string;
             /** Name */
             name: string;
         };
@@ -1752,6 +1757,41 @@ export interface components {
             /** Threshold */
             threshold: number;
         };
+        /** GuardrailEventOut */
+        GuardrailEventOut: {
+            /** Action */
+            action: string;
+            /** Confidence */
+            confidence: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Detail */
+            detail?: string | null;
+            /** Detector */
+            detector: string;
+            /** Detector Error */
+            detector_error: boolean;
+            /** Direction */
+            direction: string;
+            /** Id */
+            id: string;
+            /** Run Id */
+            run_id?: string | null;
+            /** Step Id */
+            step_id?: string | null;
+            /** Tier */
+            tier: string;
+        };
+        /** GuardrailEventPage */
+        GuardrailEventPage: {
+            /** Items */
+            items: components["schemas"]["GuardrailEventOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
         /** GuardrailRuleOut */
         GuardrailRuleOut: {
             /** Action */
@@ -1809,6 +1849,32 @@ export interface components {
             fail_closed: boolean;
             /** Tier Override */
             tier_override?: ("inline" | "async") | null;
+        };
+        /**
+         * GuardrailStatsOut
+         * @description Windowed aggregates over `guardrail_events`.
+         *
+         *     There is deliberately no "checks run" denominator: the runner drops a
+         *     clean pass without recording it (`GuardrailRunner.check` — "clean allows
+         *     are not recorded"), so the table holds only decisions worth keeping.
+         *     `by_action["allow"]` is therefore *noted* allows (a verdict that carried
+         *     a detail, or a fail-open detector error), never checks performed.
+         */
+        GuardrailStatsOut: {
+            /** Actions Taken */
+            actions_taken: number;
+            /** By Action */
+            by_action: {
+                [key: string]: number;
+            };
+            /** By Detector */
+            by_detector: {
+                [key: string]: number;
+            };
+            /** Days */
+            days: number;
+            /** Detector Errors */
+            detector_errors: number;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -2821,6 +2887,32 @@ export interface components {
             enforcement?: ("advisory" | "mandatory") | null;
             /** Name */
             name?: string | null;
+        };
+        /**
+         * PolicyVersionOut
+         * @description One row of a policy's history. `content_md` is carried only by the
+         *     single-version read — a history list is a table of contents, and policy
+         *     bodies are unbounded markdown.
+         */
+        PolicyVersionOut: {
+            /** Content Md */
+            content_md?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Is Active */
+            is_active: boolean;
+            /** Version */
+            version: number;
+        };
+        /** PolicyVersionPage */
+        PolicyVersionPage: {
+            /** Items */
+            items: components["schemas"]["PolicyVersionOut"][];
         };
         /** PrivacyEraseRequest */
         PrivacyEraseRequest: {

@@ -4,6 +4,8 @@ from typing import Any, TypeVar, Union, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="EvalSuiteOut")
 
 
@@ -16,6 +18,7 @@ class EvalSuiteOut:
         id (str):
         judge_profile_name (Union[None, str]):
         name (str):
+        kind (Union[Unset, str]):  Default: 'standard'.
     """
 
     case_count: int
@@ -23,6 +26,7 @@ class EvalSuiteOut:
     id: str
     judge_profile_name: Union[None, str]
     name: str
+    kind: Union[Unset, str] = "standard"
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -37,6 +41,8 @@ class EvalSuiteOut:
 
         name = self.name
 
+        kind = self.kind
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -48,6 +54,8 @@ class EvalSuiteOut:
                 "name": name,
             }
         )
+        if kind is not UNSET:
+            field_dict["kind"] = kind
 
         return field_dict
 
@@ -69,12 +77,15 @@ class EvalSuiteOut:
 
         name = d.pop("name")
 
+        kind = d.pop("kind", UNSET)
+
         eval_suite_out = cls(
             case_count=case_count,
             description=description,
             id=id,
             judge_profile_name=judge_profile_name,
             name=name,
+            kind=kind,
         )
 
         eval_suite_out.additional_properties = d

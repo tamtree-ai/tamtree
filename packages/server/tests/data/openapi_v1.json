@@ -2368,6 +2368,11 @@
             ],
             "title": "Judge Profile Name"
           },
+          "kind": {
+            "default": "standard",
+            "title": "Kind",
+            "type": "string"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -3205,6 +3210,115 @@
         "title": "GateResultOut",
         "type": "object"
       },
+      "GuardrailEventOut": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "confidence": {
+            "title": "Confidence",
+            "type": "number"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "detector": {
+            "title": "Detector",
+            "type": "string"
+          },
+          "detector_error": {
+            "title": "Detector Error",
+            "type": "boolean"
+          },
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "step_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step Id"
+          },
+          "tier": {
+            "title": "Tier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "detector",
+          "direction",
+          "tier",
+          "action",
+          "confidence",
+          "detector_error",
+          "created_at"
+        ],
+        "title": "GuardrailEventOut",
+        "type": "object"
+      },
+      "GuardrailEventPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GuardrailEventOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "GuardrailEventPage",
+        "type": "object"
+      },
       "GuardrailRuleOut": {
         "properties": {
           "action": {
@@ -3334,6 +3448,46 @@
           }
         },
         "title": "GuardrailRuleUpsert",
+        "type": "object"
+      },
+      "GuardrailStatsOut": {
+        "description": "Windowed aggregates over `guardrail_events`.\n\nThere is deliberately no \"checks run\" denominator: the runner drops a\nclean pass without recording it (`GuardrailRunner.check` \u2014 \"clean allows\nare not recorded\"), so the table holds only decisions worth keeping.\n`by_action[\"allow\"]` is therefore *noted* allows (a verdict that carried\na detail, or a fail-open detector error), never checks performed.",
+        "properties": {
+          "actions_taken": {
+            "title": "Actions Taken",
+            "type": "integer"
+          },
+          "by_action": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Action",
+            "type": "object"
+          },
+          "by_detector": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Detector",
+            "type": "object"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "detector_errors": {
+            "title": "Detector Errors",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "days",
+          "actions_taken",
+          "by_action",
+          "by_detector",
+          "detector_errors"
+        ],
+        "title": "GuardrailStatsOut",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -5993,6 +6147,63 @@
           }
         },
         "title": "PolicyUpdate",
+        "type": "object"
+      },
+      "PolicyVersionOut": {
+        "description": "One row of a policy's history. `content_md` is carried only by the\nsingle-version read \u2014 a history list is a table of contents, and policy\nbodies are unbounded markdown.",
+        "properties": {
+          "content_md": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Md"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "created_at",
+          "is_active"
+        ],
+        "title": "PolicyVersionOut",
+        "type": "object"
+      },
+      "PolicyVersionPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyVersionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "PolicyVersionPage",
         "type": "object"
       },
       "PrivacyEraseRequest": {

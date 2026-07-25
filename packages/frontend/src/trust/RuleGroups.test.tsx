@@ -1,0 +1,380 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import type { GuardrailRule, GuardrailStats } from '../lib/guardrails';
+import type { Policy } from '../lib/policies';
+import { RuleGroups } from './RuleGroups';
+
+const rule = (overrides: Partial<GuardrailRule> & { detector: string }): GuardrailRule => ({
+  tier: 'inline',
+  passes: ['in', 'out'],
+  enabled: true,
+  action: null,
+  fail_closed: false,
+  tier_override: null,
+  config: {},
+  overridden: false,
+  ...overrides,
+});
+
+/** The effective view the server returns: all eight, defaults applied. */
+const EIGHT: GuardrailRule[] = [
+  rule({ detector: 'pii' }),
+  rule({ detector: 'injection' }),
+  rule({ detector: 'schema' }),
+  rule({ detector: 'size_format' }),
+  rule({ detector: 'injection_llm', tier: 'async' }),
+  rule({ detector: 'moderation', tier: 'async' }),
+  rule({ detector: 'groundedness', tier: 'async' }),
+  rule({ detector: 'policy_compliance', tier: 'async' }),
+];
+
+const policy = (overrides: Partial<Policy> & { id: string; name: string }): Policy => ({
+  content_md: 'Some rule text.',
+  enforcement: 'advisory',
+  version: 1,
+  created_at: '2026-07-01T10:00:00Z',
+  updated_at: '2026-07-01T10:00:00Z',
+  ...overrides,
+});
+
+const EMPTY_STATS: GuardrailStats = {
+  days: 14,
+  actions_taken: 0,
+  by_action: {},
+  by_detector: {},
+  detector_errors: 0,
+  by_bucket: [],
+};
+
+interface Stub {
+  role?: string;
+  rules?: GuardrailRule[];
+  stats?: GuardrailStats;
+  policies?: Policy[];
+  judge?: string | null;
+}
+
+function json(body: unknown, status = 200) {
+  return Promise.resolve(
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  );
+}
+
+function stubApi(stub: Stub = {}) {
+  const {
+    role = 'admin',
+    rules = EIGHT,
+    stats = EMPTY_STATS,
+    policies = [],
+    judge = null,
+  } = stub;
+
+  const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+
+    if (method === 'DELETE') {
+      return Promise.resolve(new Response(null, { status: 204 }));
+    }
+    if (method === 'PUT') {
+      return json(rule({ detector: 'pii', overridden: true }));
+    }
+    if (url.startsWith('/api/auth/me')) {
+      return json({
+        id: 'u1',
+        email: 'a@example.com',
+        name: 'Admin',
+        workspace_id: 'w1',
+        workspace_name: 'Acme',
+        role,
+      });
+    }
+    if (url.startsWith('/api/guardrails/stats')) return json(stats);
+    if (url.startsWith('/api/guardrails/judge-profile')) return json({ profile_name: judge });
+    if (url.startsWith('/api/guardrails')) return json({ items: rules });
+    if (url.startsWith('/api/policies')) return json({ items: policies });
+    return json({ items: [] });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+function mount() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={['/trust']}>
+        <RuleGroups />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+const bodyOf = (call: unknown[]) => JSON.parse(String((call[1] as RequestInit).body));
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('RuleGroups', () => {
+  it('sorts the eight built-in checks into Safety & privacy and Quality & accuracy', async () => {
+    stubApi();
+    mount();
+
+    expect(await screen.findByText('Hide personal data')).toBeTruthy();
+    for (const name of [
+      'Block prompt tricks',
+      'Keep structured replies valid',
+      'Oversized inputs',
+      'Deep prompt-trick check',
+      'Inappropriate content',
+      'Answers must match your documents',
+      'Follows your policies',
+    ]) {
+      expect(screen.getByText(name)).toBeTruthy();
+    }
+    // The slugs are API vocabulary; they never reach the page.
+    expect(screen.queryByText('injection')).toBeNull();
+
+    const safety = screen.getByText('Safety & privacy').closest('section')!;
+    expect(safety.textContent).toContain('Hide personal data');
+    expect(safety.textContent).not.toContain('Follows your policies');
+
+    const quality = screen.getByText('Quality & accuracy').closest('section')!;
+    expect(quality.textContent).toContain('Follows your policies');
+    expect(quality.textContent).not.toContain('Hide personal data');
+  });
+
+  it('labels each check instant or after the reply', async () => {
+    stubApi();
+    mount();
+    await screen.findByText('Hide personal data');
+    expect(screen.getAllByText('instant')).toHaveLength(4);
+    expect(screen.getAllByText('after the reply')).toHaveLength(4);
+  });
+
+  it('sends the whole rule when one field changes, so the rest survive', async () => {
+    const fetchMock = stubApi({
+      rules: [rule({ detector: 'pii', fail_closed: true, action: 'redact' })],
+    });
+    mount();
+
+    fireEvent.click(await screen.findByLabelText('Hide personal data — turn off'));
+
+    await waitFor(() => {
+      const put = fetchMock.mock.calls.find(([, init]) => (init as RequestInit)?.method === 'PUT');
+      expect(put).toBeTruthy();
+      expect(bodyOf(put!)).toEqual({
+        enabled: false,
+        action: 'redact',
+        fail_closed: true,
+        tier_override: null,
+        config: {},
+      });
+    });
+  });
+
+  it('resets a customised check with a DELETE', async () => {
+    const fetchMock = stubApi({ rules: [rule({ detector: 'pii', overridden: true })] });
+    mount();
+
+    expect(await screen.findByText('Customised')).toBeTruthy();
+    fireEvent.click(screen.getByText('Reset to default'));
+
+    await waitFor(() => {
+      const del = fetchMock.mock.calls.find(
+        ([url, init]) =>
+          (init as RequestInit)?.method === 'DELETE' && String(url).endsWith('/pii'),
+      );
+      expect(del).toBeTruthy();
+    });
+  });
+
+  it('shows an un-overridden check as Default, never as Allow', async () => {
+    stubApi({ rules: [rule({ detector: 'pii', action: null })] });
+    mount();
+
+    await screen.findByText('Hide personal data');
+    expect(screen.getByLabelText('Hide personal data — what happens').textContent).toContain(
+      'Default',
+    );
+    expect(
+      screen.getByLabelText('Hide personal data — what happens').textContent,
+    ).not.toContain('Allow');
+  });
+
+  it('offers no reset for a check that was never customised', async () => {
+    stubApi({ rules: [rule({ detector: 'pii' })] });
+    mount();
+    await screen.findByText('Hide personal data');
+    expect(screen.queryByText('Reset to default')).toBeNull();
+    expect(screen.queryByText('Customised')).toBeNull();
+  });
+
+  it('warns about latency only when a deep check is moved inline', async () => {
+    const warning = /adds seconds of latency and model cost/;
+    stubApi({ rules: [rule({ detector: 'groundedness', tier: 'inline', tier_override: 'inline' })] });
+    const view = mount();
+
+    fireEvent.click(await screen.findByText('Advanced'));
+    expect(screen.getByText(warning)).toBeTruthy();
+
+    view.unmount();
+    vi.unstubAllGlobals();
+    stubApi({ rules: [rule({ detector: 'pii', tier_override: 'inline' })] });
+    mount();
+    fireEvent.click(await screen.findByText('Advanced'));
+    expect(screen.queryByText(warning)).toBeNull();
+  });
+
+  it('lets a leftover override be removed when its plugin is gone', async () => {
+    const fetchMock = stubApi({
+      rules: [...EIGHT, rule({ detector: 'legacy_filter', passes: [], overridden: true })],
+    });
+    mount();
+
+    expect(await screen.findByText('No longer installed')).toBeTruthy();
+    expect(screen.getByText('legacy_filter')).toBeTruthy();
+    fireEvent.click(screen.getByText('Remove'));
+
+    await waitFor(() => {
+      const del = fetchMock.mock.calls.find(
+        ([url, init]) =>
+          (init as RequestInit)?.method === 'DELETE' && String(url).endsWith('/legacy_filter'),
+      );
+      expect(del).toBeTruthy();
+    });
+  });
+
+  it('locks policy compliance on while a mandatory policy exists, and links to Voice & brand in-page', async () => {
+    stubApi({
+      policies: [policy({ id: 'p1', name: 'Customer promises', enforcement: 'mandatory' })],
+    });
+    mount();
+
+    expect(await screen.findByText(/Always on while a mandatory policy exists/)).toBeTruthy();
+    const toggle = screen.getByLabelText('Follows your policies — turn off');
+    await waitFor(() => expect(toggle.hasAttribute('disabled')).toBe(true));
+    // Voice & brand is now a real section on the same page, not a separate one.
+    expect(screen.getByText('see your policies').getAttribute('href')).toBe('#voice-and-brand');
+  });
+
+  it('shows a viewer the protections read-only', async () => {
+    stubApi({ role: 'viewer' });
+    mount();
+
+    expect(await screen.findByText('Hide personal data')).toBeTruthy();
+    const toggle = screen.getByLabelText('Hide personal data — turn off');
+    await waitFor(() => expect(toggle.hasAttribute('disabled')).toBe(true));
+  });
+
+  describe('Voice & brand', () => {
+    it('lists policies with enforcement copy, version and a link to the full editor', async () => {
+      // Far enough in the past (in either direction of a mocked "now") that
+      // `relativeTime` always falls to a plain date, never "just now".
+      const longAgo = new Date(Date.now() - 40 * 86_400_000).toISOString();
+      stubApi({
+        policies: [
+          policy({
+            id: 'p1',
+            name: 'Refund promises',
+            enforcement: 'mandatory',
+            version: 4,
+            updated_at: longAgo,
+          }),
+          policy({ id: 'p2', name: 'Tone of voice', enforcement: 'advisory', version: 1 }),
+        ],
+      });
+      mount();
+
+      expect(await screen.findByText('Refund promises')).toBeTruthy();
+      expect(screen.getByText('Always enforced')).toBeTruthy();
+      expect(screen.getByText('Tone of voice')).toBeTruthy();
+      expect(screen.getByText('Guidance')).toBeTruthy();
+      expect(
+        screen.getByText('v4 · ' + new Date(longAgo).toLocaleDateString()),
+      ).toBeTruthy();
+
+      const link = screen.getByText('Refund promises').closest('a');
+      expect(link?.getAttribute('href')).toBe('/trust/policies/p1');
+    });
+
+    it('shows an honest empty state with no dead call to action when there are no policies', async () => {
+      stubApi({ policies: [] });
+      mount();
+
+      expect(await screen.findByText('No policies yet.')).toBeTruthy();
+      expect(screen.getByText('Rules you write will appear here.')).toBeTruthy();
+    });
+
+    it('shows the policy_compliance count as the group’s stepped-in number, not a per-policy count', async () => {
+      stubApi({
+        policies: [policy({ id: 'p1', name: 'Refund promises', enforcement: 'mandatory' })],
+        stats: { ...EMPTY_STATS, by_detector: { policy_compliance: 5, pii: 12 } },
+      });
+      mount();
+
+      expect(await screen.findByText('1 rule · 5 stepped in')).toBeTruthy();
+    });
+
+    it('removes an advisory policy with a DELETE', async () => {
+      const fetchMock = stubApi({
+        policies: [policy({ id: 'p1', name: 'Tone of voice', enforcement: 'advisory' })],
+      });
+      mount();
+
+      expect(await screen.findByText('Tone of voice')).toBeTruthy();
+      fireEvent.click(screen.getByText('Remove'));
+
+      await waitFor(() => {
+        const del = fetchMock.mock.calls.find(
+          ([url, init]) =>
+            (init as RequestInit)?.method === 'DELETE' && String(url).endsWith('/api/policies/p1'),
+        );
+        expect(del).toBeTruthy();
+      });
+    });
+
+    it('disables removing a mandatory policy for a non-admin', async () => {
+      stubApi({
+        role: 'member',
+        policies: [policy({ id: 'p1', name: 'Refund promises', enforcement: 'mandatory' })],
+      });
+      mount();
+
+      expect(await screen.findByText('Refund promises')).toBeTruthy();
+      const removeButtons = screen.getAllByText('Remove');
+      await waitFor(() => expect(removeButtons[0].closest('button')?.hasAttribute('disabled')).toBe(true));
+    });
+  });
+
+  describe('group headers', () => {
+    it('names the reviewer on Quality & accuracy when a judge is set, and says so honestly when it is not', async () => {
+      stubApi({ judge: null });
+      mount();
+      expect(await screen.findByText('after the reply · no reviewer set')).toBeTruthy();
+
+      vi.unstubAllGlobals();
+      stubApi({ judge: 'careful-model' });
+      mount();
+      expect(await screen.findByText('after the reply · reviewer: careful-model')).toBeTruthy();
+    });
+
+    it('sums stepped-in counts for Safety & privacy from stats.by_detector', async () => {
+      stubApi({
+        stats: {
+          ...EMPTY_STATS,
+          by_detector: { pii: 3, injection: 2, schema: 0, size_format: 1, moderation: 9 },
+        },
+      });
+      mount();
+      // pii(3) + injection(2) + size_format(1) = 6; moderation belongs to
+      // Quality & accuracy and must not leak into this group's count.
+      expect(await screen.findByText('instant · 6 stepped in')).toBeTruthy();
+    });
+  });
+});

@@ -29,7 +29,6 @@ import {
   SelectValue,
 } from '../components/ui/select';
 import { StatTile } from '../components/ui/stat-tile';
-import { Switch } from '../components/ui/switch';
 import { relativeTime } from '../lib/format';
 import {
   ACTION_DEFAULT,
@@ -44,32 +43,18 @@ import {
   listGuardrailEvents,
   listGuardrails,
   putJudgeProfile,
-  resetGuardrail,
-  tierLabel,
-  upsertGuardrail,
   type GuardrailEvent,
-  type GuardrailRule,
   type GuardrailStats,
 } from '../lib/guardrails';
 import { listModelProfiles } from '../lib/models';
 import { listPolicies } from '../lib/policies';
 import { useSession } from '../lib/session';
 import { cn } from '../lib/utils';
+// Ported into `src/trust/RuleGroups.tsx` (T10) so the Trust page and this
+// now-unreachable-but-not-yet-deleted page (T20) share one implementation.
+import { displayOrder, errorMessage, OrphanRow, ProtectionRow } from '../trust/RuleGroups';
 
 const WINDOW_DAYS = 14;
-
-/** Registry order for the eight first-party checks; anything else sorts after. */
-function displayOrder(a: GuardrailRule, b: GuardrailRule): number {
-  const rank = (rule: GuardrailRule) => {
-    const index = DETECTOR_ORDER.indexOf(rule.detector as (typeof DETECTOR_ORDER)[number]);
-    return index === -1 ? DETECTOR_ORDER.length : index;
-  };
-  return rank(a) - rank(b) || a.detector.localeCompare(b.detector);
-}
-
-function errorMessage(cause: unknown): string {
-  return cause instanceof Error ? cause.message : 'Something went wrong.';
-}
 
 export function GuardrailsPage() {
   const { data: session } = useSession();
@@ -238,216 +223,6 @@ function StatsRow({ query }: { query: ReturnType<typeof useQuery<GuardrailStats>
             : 'All checks healthy'
         }
       />
-    </div>
-  );
-}
-
-function ProtectionRow({
-  rule,
-  canGovern,
-  lockedOn,
-}: {
-  rule: GuardrailRule;
-  canGovern: boolean;
-  lockedOn: boolean;
-}) {
-  const queryClient = useQueryClient();
-  const [advanced, setAdvanced] = useState(false);
-  const copy = detectorCopy(rule.detector);
-
-  const save = useMutation({
-    mutationFn: (patch: Partial<GuardrailRule>) =>
-      // PUT replaces the whole override row, so every field travels — sending
-      // only the changed one would silently reset the others to defaults.
-      upsertGuardrail(rule.detector, {
-        enabled: patch.enabled ?? rule.enabled,
-        action: patch.action !== undefined ? patch.action : rule.action,
-        fail_closed: patch.fail_closed ?? rule.fail_closed,
-        tier_override:
-          patch.tier_override !== undefined
-            ? (patch.tier_override as 'inline' | 'async' | null)
-            : (rule.tier_override as 'inline' | 'async' | null),
-        config: rule.config,
-      }),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['guardrails'] }),
-  });
-
-  const reset = useMutation({
-    mutationFn: () => resetGuardrail(rule.detector),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['guardrails'] }),
-  });
-
-  const disabled = !canGovern || save.isPending || reset.isPending;
-  const switchLabel = `${copy.name} — turn ${rule.enabled ? 'off' : 'on'}`;
-  // Moving a deep check inline buys certainty with latency and model spend on
-  // every single reply. The architecture requires saying so where it's chosen.
-  const inlineJudgeWarning = rule.tier_override === 'inline' && isJudgeDetector(rule.detector);
-
-  return (
-    <div className="border-b border-hairline p-4 last:border-b-0">
-      <div className="flex items-start gap-3">
-        <span aria-hidden className="text-[18px] leading-6">
-          {copy.icon}
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[13.5px] font-medium text-ink">{copy.name}</span>
-            <span className="rounded-full bg-neutral-soft px-2 py-0.5 text-[11.5px] text-ink-2">
-              {tierLabel(rule.tier)}
-            </span>
-            {rule.overridden && (
-              <span className="rounded-full bg-brand-soft px-2 py-0.5 text-[11.5px] font-medium text-brand">
-                Customised
-              </span>
-            )}
-          </div>
-          <p className="mt-1 text-[12.5px] text-ink-3">{copy.description}</p>
-          {lockedOn && (
-            <p className="mt-1.5 text-[12px] text-ink-2">
-              Always on while a mandatory policy exists —{' '}
-              <Link to="/trust" className="text-brand hover:underline">
-                see your policies
-              </Link>
-              .
-            </p>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2">
-          <Select
-            // Null means "whatever the detector decided" — see ACTION_DEFAULT.
-            value={rule.action ?? ACTION_DEFAULT}
-            onValueChange={(action) =>
-              save.mutate({ action: action === ACTION_DEFAULT ? null : action })
-            }
-            disabled={disabled}
-          >
-            <SelectTrigger aria-label={`${copy.name} — what happens`} className="w-[148px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {ACTION_OPTIONS.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Switch
-            aria-label={switchLabel}
-            checked={rule.enabled}
-            disabled={disabled || (lockedOn && rule.enabled)}
-            onCheckedChange={(enabled) => save.mutate({ enabled })}
-          />
-        </div>
-      </div>
-
-      <div className="mt-2 flex flex-wrap items-center gap-3 pl-[30px]">
-        <button
-          type="button"
-          className="text-[12px] text-ink-3 hover:text-ink-2"
-          aria-expanded={advanced}
-          onClick={() => setAdvanced((open) => !open)}
-        >
-          {advanced ? 'Hide advanced' : 'Advanced'}
-        </button>
-        {rule.overridden && (
-          <button
-            type="button"
-            className="text-[12px] text-ink-3 hover:text-ink-2 disabled:opacity-50"
-            disabled={disabled}
-            onClick={() => reset.mutate()}
-          >
-            Reset to default
-          </button>
-        )}
-        {(save.isError || reset.isError) && (
-          <span className="text-[12px] text-critical-ink">
-            {errorMessage(save.error ?? reset.error)}
-          </span>
-        )}
-      </div>
-
-      {advanced && (
-        <div className="mt-3 ml-[30px] grid gap-3 rounded border border-hairline bg-surface-2 p-3">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <div className="text-[12.5px] font-medium text-ink">If this check itself errors</div>
-              <p className="text-[12px] text-ink-3">
-                {rule.fail_closed
-                  ? 'Block the reply.'
-                  : 'Let the reply through with a warning (default).'}
-              </p>
-            </div>
-            <Switch
-              aria-label={`${copy.name} — block the reply if the check errors`}
-              checked={rule.fail_closed}
-              disabled={disabled}
-              onCheckedChange={(failClosed) => save.mutate({ fail_closed: failClosed })}
-            />
-          </div>
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <div className="text-[12.5px] font-medium text-ink">When it runs</div>
-              <p className="text-[12px] text-ink-3">
-                Leave this alone unless you know you need it.
-              </p>
-            </div>
-            <Select
-              value={rule.tier_override ?? 'default'}
-              onValueChange={(value) =>
-                save.mutate({ tier_override: value === 'default' ? null : value })
-              }
-              disabled={disabled}
-            >
-              <SelectTrigger aria-label={`${copy.name} — when it runs`} className="w-[168px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="default">Default</SelectItem>
-                <SelectItem value="inline">Instant</SelectItem>
-                <SelectItem value="async">After the reply</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          {inlineJudgeWarning && (
-            <p className="rounded bg-warning-soft px-2.5 py-2 text-[12px] text-warning-ink">
-              Runs an extra AI call before every reply — adds seconds of latency and model cost.
-              Most teams leave deep checks on “after the reply”.
-            </p>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** The four checks that call the judge model, so moving them inline costs. */
-const JUDGE_DETECTORS = new Set([
-  'injection_llm',
-  'moderation',
-  'groundedness',
-  'policy_compliance',
-]);
-const isJudgeDetector = (detector: string) => JUDGE_DETECTORS.has(detector);
-
-function OrphanRow({ rule, canGovern }: { rule: GuardrailRule; canGovern: boolean }) {
-  const queryClient = useQueryClient();
-  const remove = useMutation({
-    mutationFn: () => resetGuardrail(rule.detector),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['guardrails'] }),
-  });
-  return (
-    <div className="flex items-center justify-between gap-3 border-b border-hairline px-4 py-3 last:border-b-0">
-      <span className="text-[13px] text-ink-2">{rule.detector}</span>
-      <Button
-        variant="ghost"
-        size="sm"
-        disabled={!canGovern || remove.isPending}
-        onClick={() => remove.mutate()}
-      >
-        Remove
-      </Button>
     </div>
   );
 }

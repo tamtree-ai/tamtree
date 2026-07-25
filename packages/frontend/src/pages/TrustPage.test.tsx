@@ -16,6 +16,16 @@ function stubApi() {
     'fetch',
     vi.fn().mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);
+      if (url.startsWith('/api/auth/me')) {
+        return json({
+          id: 'u1',
+          email: 'a@example.com',
+          name: 'Admin',
+          workspace_id: 'w1',
+          workspace_name: 'Acme',
+          role: 'admin',
+        });
+      }
       if (url.startsWith('/api/guardrails/judge-profile')) return json({ profile_name: null });
       if (url.startsWith('/api/guardrails/stats')) {
         return json({
@@ -27,6 +37,7 @@ function stubApi() {
           by_bucket: [],
         });
       }
+      if (url.startsWith('/api/guardrails')) return json({ items: [] });
       return json({ items: [] });
     }),
   );
@@ -46,13 +57,17 @@ function mount() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('TrustPage', () => {
-  it('renders the header, setup banner, and recent activity', async () => {
+  it('renders the header, setup banner, recent activity, and your rules', async () => {
     stubApi();
     mount();
 
     expect(screen.getByRole('heading', { name: 'Trust' })).toBeTruthy();
     expect(await screen.findByText(/isn.t set up yet/)).toBeTruthy();
     expect(screen.getByText('Recent activity')).toBeTruthy();
+    expect(await screen.findByText('Your rules')).toBeTruthy();
+    expect(screen.getByText('Voice & brand')).toBeTruthy();
+    expect(screen.getByText('Safety & privacy')).toBeTruthy();
+    expect(screen.getByText('Quality & accuracy')).toBeTruthy();
     expect(screen.getByText('The rest of this page is being built.')).toBeTruthy();
   });
 });

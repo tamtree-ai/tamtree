@@ -4,11 +4,13 @@
  * and /guardrails screens (both now redirect here). Landing incrementally,
  * proof before config (TC-D2): setup → this week → trend → your rules →
  * what the checks did → wider protections → change history. This batch adds
- * the first two — the rest still show as an honest "being built" notice.
+ * the third — what the checks did, wider protections and change history
+ * still show as an honest "being built" notice.
  */
 
 import { EmptyState } from '../components/ui/empty-state';
 import { RecentActivity } from '../trust/RecentActivity';
+import { RuleGroups } from '../trust/RuleGroups';
 import { SetupBanner } from '../trust/SetupBanner';
 
 export function TrustPage() {
@@ -25,10 +27,14 @@ export function TrustPage() {
         <RecentActivity />
       </div>
 
+      <div className="mt-6">
+        <RuleGroups />
+      </div>
+
       <EmptyState
         className="mt-6"
         title="The rest of this page is being built."
-        detail="Your rules, what the checks did, wider protections and change history land in the next few updates."
+        detail="What the checks did, wider protections and change history land in the next few updates."
       />
     </div>
   );

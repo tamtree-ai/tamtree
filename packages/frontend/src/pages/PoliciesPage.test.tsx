@@ -17,8 +17,25 @@ const policy = (overrides: Partial<Policy>): Policy => ({
   ...overrides,
 });
 
-function stubApi(items: Policy[]) {
+function stubApi(items: Policy[], role?: string) {
   const fetchMock = vi.fn().mockImplementation((_input: RequestInfo | URL, init?: RequestInit) => {
+    // Without a role the session reads as a plain member, which is what the
+    // non-admin gating tests below rely on.
+    if (role !== undefined && String(_input).startsWith('/api/auth/me')) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            id: 'u1',
+            email: 'a@example.com',
+            name: 'Admin',
+            workspace_id: 'w1',
+            workspace_name: 'Acme',
+            role,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+    }
     if (init?.method === 'POST') {
       return Promise.resolve(
         new Response(JSON.stringify(policy({ id: 'new', name: 'Brand voice' })), {
@@ -64,12 +81,25 @@ describe('PoliciesPage', () => {
     ]);
     mount();
 
-    expect(await screen.findByText('Customer promises', { selector: 'td' })).toBeTruthy();
+    expect(await screen.findByText('Customer promises')).toBeTruthy();
     expect(screen.getByText('Brand voice principles')).toBeTruthy();
     expect(screen.getByText('Mandatory')).toBeTruthy();
     expect(screen.getByText('Advisory')).toBeTruthy();
     expect(screen.getByText('v4')).toBeTruthy();
     expect(screen.getByText('v6')).toBeTruthy();
+    // Who each one binds, without opening it.
+    expect(screen.getByText('All agents · no opt-out')).toBeTruthy();
+    expect(screen.getByText('Agents opt in')).toBeTruthy();
+  });
+
+  it('links each row to the policy detail page', async () => {
+    stubApi([policy({})]);
+    mount();
+
+    const link = await screen.findByText('Customer promises');
+    expect(link.getAttribute('href')).toBe(
+      '/policies/01980000-0000-7000-8000-000000000001',
+    );
   });
 
   it('shows the empty state before any policy exists', async () => {
@@ -114,26 +144,49 @@ describe('PoliciesPage', () => {
     });
   });
 
-  it('edits an advisory policy through the drawer as a PATCH', async () => {
-    const fetchMock = stubApi([policy({ enforcement: 'advisory', name: 'Brand voice' })]);
+  it('explains both enforcement choices when creating one', async () => {
+    stubApi([]);
     mount();
-    fireEvent.click(await screen.findByText('Edit'));
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Brand voice v2' } });
+    fireEvent.click(await screen.findByText('New policy'));
+
+    expect(screen.getByText('Advisory')).toBeTruthy();
+    expect(screen.getByText('Guidance agents follow; teams can opt an agent out.')).toBeTruthy();
+    expect(screen.getByText('Mandatory')).toBeTruthy();
+    expect(
+      screen.getByText(/Applies to every agent, no opt-out; checked at publish/),
+    ).toBeTruthy();
+  });
+
+  it('creates a mandatory policy when an admin picks that card', async () => {
+    const fetchMock = stubApi([], 'admin');
+    mount();
+    fireEvent.click(await screen.findByText('New policy'));
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Customer promises' } });
+    fireEvent.change(screen.getByLabelText('Policy text'), {
+      target: { value: 'Never invent discounts.' },
+    });
+    fireEvent.click(screen.getByText('Mandatory').closest('button')!);
     fireEvent.click(screen.getByText('Save policy'));
 
-    const patch = await vi.waitFor(() => {
-      const call = fetchMock.mock.calls.find(
-        ([, init]) => (init as RequestInit)?.method === 'PATCH',
+    await vi.waitFor(() => {
+      const post = fetchMock.mock.calls.find(
+        ([, init]) => (init as RequestInit)?.method === 'POST',
       );
-      if (!call) throw new Error('no PATCH yet');
-      return call;
+      if (!post) throw new Error('no POST yet');
+      expect(JSON.parse(String((post[1] as RequestInit).body)).enforcement).toBe('mandatory');
     });
-    expect(String(patch[0])).toContain('/api/policies/01980000-0000-7000-8000-000000000001');
-    const body = JSON.parse(String((patch[1] as RequestInit).body));
-    expect(body).toEqual({
-      name: 'Brand voice v2',
-      content_md: 'Never invent discounts.',
-      enforcement: 'advisory',
-    });
+  });
+
+  it('blocks a non-admin from choosing mandatory', async () => {
+    stubApi([]);
+    mount();
+    fireEvent.click(await screen.findByText('New policy'));
+
+    const mandatory = screen.getByText('Mandatory').closest('button') as HTMLButtonElement;
+    expect(mandatory.disabled).toBe(true);
+    expect(
+      screen.getByText('Only owners and admins can set a policy as mandatory.'),
+    ).toBeTruthy();
   });
 });

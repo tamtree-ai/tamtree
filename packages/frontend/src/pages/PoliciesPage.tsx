@@ -2,21 +2,20 @@
  * /policies — WS3 governance documents (P4.7): mission, values, and rules
  * compiled into every agent's system prompt. Mandatory policies apply to all
  * agents with no opt-out; advisory ones agents may detach.
+ *
+ * The list is an index — a policy is a document with history and three real
+ * enforcement hooks, so reading and editing one happens at `/policies/:id`.
+ * Creating still happens here, in a drawer, because that is the one moment
+ * the advisory/mandatory choice is made and it deserves explaining.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { Link } from 'react-router';
 
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../components/ui/select';
 import { SlidePanel } from '../components/ui/slide-panel';
 import { formatTimestamp } from '../lib/format';
 import { guardedClose } from '../lib/guarded-close';
@@ -24,19 +23,37 @@ import {
   createPolicy,
   deletePolicy,
   listPolicies,
-  updatePolicy,
   type Policy,
   type PolicyEnforcement,
 } from '../lib/policies';
 import { useSession } from '../lib/session';
 import { cn } from '../lib/utils';
 
-const ENFORCEMENT_OPTIONS: { value: PolicyEnforcement; label: string }[] = [
-  { value: 'advisory', label: 'Advisory — agents may opt out' },
-  { value: 'mandatory', label: 'Mandatory — applies to every agent' },
-];
-
 const EMPTY_FORM = { name: '', contentMd: '', enforcement: 'advisory' as PolicyEnforcement };
+
+const ENFORCEMENT_CHOICES: {
+  value: PolicyEnforcement;
+  icon: string;
+  title: string;
+  blurb: string;
+  adminOnly: boolean;
+}[] = [
+  {
+    value: 'advisory',
+    icon: '💡',
+    title: 'Advisory',
+    blurb: 'Guidance agents follow; teams can opt an agent out.',
+    adminOnly: false,
+  },
+  {
+    value: 'mandatory',
+    icon: '🔒',
+    title: 'Mandatory',
+    blurb:
+      'Applies to every agent, no opt-out; checked at publish and watched in production.',
+    adminOnly: true,
+  },
+];
 
 function enforcementBadge(enforcement: PolicyEnforcement) {
   if (enforcement === 'mandatory') {
@@ -59,51 +76,27 @@ export function PoliciesPage() {
   const canGovern = session?.role === 'owner' || session?.role === 'admin';
   const policies = useQuery({ queryKey: ['policies'], queryFn: listPolicies });
   const [adding, setAdding] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
-  const [initialForm, setInitialForm] = useState(EMPTY_FORM);
-
-  const enforcementOptions = canGovern
-    ? ENFORCEMENT_OPTIONS
-    : ENFORCEMENT_OPTIONS.filter((entry) => entry.value !== 'mandatory');
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['policies'] });
 
   const closeDrawer = () => {
     setAdding(false);
-    setEditingId(null);
     setForm(EMPTY_FORM);
-    setInitialForm(EMPTY_FORM);
   };
 
   const openCreate = () => {
-    setEditingId(null);
     setForm(EMPTY_FORM);
-    setInitialForm(EMPTY_FORM);
-    setAdding(true);
-  };
-
-  const openEdit = (policy: Policy) => {
-    const next = {
-      name: policy.name,
-      contentMd: policy.content_md,
-      enforcement: policy.enforcement,
-    };
-    setEditingId(policy.id);
-    setForm(next);
-    setInitialForm(next);
     setAdding(true);
   };
 
   const save = useMutation({
-    mutationFn: () => {
-      const body = {
+    mutationFn: () =>
+      createPolicy({
         name: form.name.trim(),
         content_md: form.contentMd.trim(),
         enforcement: form.enforcement,
-      };
-      return editingId ? updatePolicy(editingId, body) : createPolicy(body);
-    },
+      }),
     onSuccess: () => {
       closeDrawer();
       invalidate();
@@ -116,7 +109,7 @@ export function PoliciesPage() {
   });
 
   const canSave = form.name.trim() !== '' && form.contentMd.trim() !== '';
-  const dirty = JSON.stringify(form) !== JSON.stringify(initialForm);
+  const dirty = JSON.stringify(form) !== JSON.stringify(EMPTY_FORM);
   const guardedCloseDrawer = guardedClose(dirty, closeDrawer);
 
   return (
@@ -124,18 +117,23 @@ export function PoliciesPage() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-semibold text-ink">Policies</h1>
-          <p className="mt-1 text-sm text-ink-3">
-            Your organisation&apos;s rules, written once and applied to every agent — mission,
-            values, and lines you never cross.
+          <p className="mt-1 max-w-3xl text-sm text-ink-3">
+            Your organisation&apos;s rules, written once and applied to every agent — promises you
+            never make, lines you never cross.
           </p>
         </div>
         <Button onClick={openCreate}>New policy</Button>
       </div>
 
+      <p className="mt-4 rounded border border-hairline bg-neutral-soft px-3.5 py-3 text-[12.5px] text-ink-2">
+        Only owners and admins can create, edit or remove mandatory policies. Every change is
+        recorded in the audit log, and imported templates automatically inherit them.
+      </p>
+
       <SlidePanel
         isOpen={adding}
         onClose={guardedCloseDrawer}
-        title={editingId ? 'Edit policy' : 'New policy'}
+        title="New policy"
         subtitle="Applied to every agent before every reply."
         footer={
           <>
@@ -166,31 +164,46 @@ export function PoliciesPage() {
                 onChange={(event) => setForm({ ...form, name: event.target.value })}
               />
             </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="policy-enforcement">Enforcement</Label>
-              <Select
-                value={form.enforcement}
-                onValueChange={(value) =>
-                  setForm({ ...form, enforcement: value as PolicyEnforcement })
-                }
-              >
-                <SelectTrigger id="policy-enforcement">
-                  <SelectValue placeholder="Choose enforcement" />
-                </SelectTrigger>
-                <SelectContent>
-                  {enforcementOptions.map((entry) => (
-                    <SelectItem key={entry.value} value={entry.value}>
-                      {entry.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+
+            <fieldset className="flex flex-col gap-1.5">
+              <legend className="text-[12.5px] font-medium text-ink-2">Enforcement</legend>
+              <div className="mt-1 grid gap-2 sm:grid-cols-2">
+                {ENFORCEMENT_CHOICES.map((choice) => {
+                  const blocked = choice.adminOnly && !canGovern;
+                  const selected = form.enforcement === choice.value;
+                  return (
+                    <button
+                      key={choice.value}
+                      type="button"
+                      aria-pressed={selected}
+                      disabled={blocked}
+                      title={
+                        blocked ? 'Only owners and admins can create a mandatory policy' : undefined
+                      }
+                      onClick={() => setForm({ ...form, enforcement: choice.value })}
+                      className={cn(
+                        'rounded-[10px] border p-3 text-left transition-colors',
+                        selected
+                          ? 'border-brand bg-brand-soft'
+                          : 'border-hairline-2 bg-surface hover:bg-hover',
+                        blocked && 'cursor-not-allowed opacity-55',
+                      )}
+                    >
+                      <span className="text-[13px] font-medium text-ink">
+                        <span aria-hidden>{choice.icon}</span> {choice.title}
+                      </span>
+                      <span className="mt-1 block text-[12px] text-ink-3">{choice.blurb}</span>
+                    </button>
+                  );
+                })}
+              </div>
               {!canGovern && (
                 <p className="text-[12px] text-ink-3">
                   Only owners and admins can set a policy as mandatory.
                 </p>
               )}
-            </div>
+            </fieldset>
+
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="policy-content">Policy text</Label>
               <textarea
@@ -240,6 +253,7 @@ export function PoliciesPage() {
               <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
                 <th className="px-4.5 py-2.5 font-semibold">Name</th>
                 <th className="px-4.5 py-2.5 font-semibold">Enforcement</th>
+                <th className="px-4.5 py-2.5 font-semibold">Applies to</th>
                 <th className="px-4.5 py-2.5 font-semibold">Version</th>
                 <th className="px-4.5 py-2.5 font-semibold">Updated</th>
                 <th className="px-4.5 py-2.5" />
@@ -248,33 +262,32 @@ export function PoliciesPage() {
             <tbody>
               {policies.data.items.map((policy: Policy) => (
                 <tr key={policy.id} className="border-b border-hairline last:border-b-0">
-                  <td className="px-4.5 py-3 font-medium text-ink">{policy.name}</td>
-                  <td className="px-4.5 py-3">{enforcementBadge(policy.enforcement)}</td>
-                  <td className="px-4.5 py-3 text-ink-2">v{policy.version}</td>
-                  <td className="px-4.5 py-3 text-ink-2">
-                    {formatTimestamp(policy.updated_at)}
+                  <td className="px-4.5 py-3 font-medium">
+                    <Link to={`/policies/${policy.id}`} className="text-ink hover:text-brand">
+                      {policy.name}
+                    </Link>
                   </td>
+                  <td className="px-4.5 py-3">{enforcementBadge(policy.enforcement)}</td>
+                  <td className="px-4.5 py-3 text-[12.5px] text-ink-3">
+                    {policy.enforcement === 'mandatory'
+                      ? 'All agents · no opt-out'
+                      : 'Agents opt in'}
+                  </td>
+                  <td className="px-4.5 py-3 text-ink-2">v{policy.version}</td>
+                  <td className="px-4.5 py-3 text-ink-2">{formatTimestamp(policy.updated_at)}</td>
                   <td className="px-4.5 py-3 text-right">
                     <div className="flex justify-end gap-2">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={policy.enforcement === 'mandatory' && !canGovern}
-                        title={
-                          policy.enforcement === 'mandatory' && !canGovern
-                            ? 'Only owners and admins can edit a mandatory policy'
-                            : undefined
-                        }
-                        onClick={() => openEdit(policy)}
+                      <Link
+                        to={`/policies/${policy.id}`}
+                        className="text-[13px] text-ink-3 hover:text-ink-2"
                       >
-                        Edit
-                      </Button>
+                        Open
+                      </Link>
                       <Button
                         variant="ghost"
                         size="sm"
                         disabled={
-                          remove.isPending ||
-                          (policy.enforcement === 'mandatory' && !canGovern)
+                          remove.isPending || (policy.enforcement === 'mandatory' && !canGovern)
                         }
                         title={
                           policy.enforcement === 'mandatory' && !canGovern

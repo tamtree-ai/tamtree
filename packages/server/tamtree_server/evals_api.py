@@ -59,6 +59,11 @@ class EvalSuiteOut(BaseModel):
     description: str
     judge_profile_name: str | None
     case_count: int
+    # 'standard' | 'policy_compliance' (0027). A policy suite is what the
+    # publish gate auto-attaches once the workspace has a mandatory policy —
+    # and only if it has cases, since `gate_suites` skips empty suites. The
+    # policy detail page reads both to state the real gate status.
+    kind: str = "standard"
 
 
 class EvalSuitePage(BaseModel):
@@ -151,7 +156,7 @@ class EvalRunPage(BaseModel):
 
 
 _SUITE_SELECT = (
-    "SELECT s.id, s.name, s.description, s.judge_profile_name,"
+    "SELECT s.id, s.name, s.description, s.judge_profile_name, s.kind,"
     " COUNT(c.id) AS case_count"
     " FROM eval_suites s LEFT JOIN eval_cases c ON c.suite_id = s.id"
 )
@@ -172,6 +177,7 @@ def _suite_out(row: Any) -> EvalSuiteOut:
         description=str(row.description or ""),
         judge_profile_name=str(row.judge_profile_name) if row.judge_profile_name else None,
         case_count=int(row.case_count),
+        kind=str(row.kind),
     )
 
 

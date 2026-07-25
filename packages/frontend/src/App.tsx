@@ -29,6 +29,7 @@ import { PersonasPage } from './pages/PersonasPage';
 import { PluginsPage } from './pages/PluginsPage';
 import { Placeholder } from './pages/Placeholder';
 import { PoliciesPage } from './pages/PoliciesPage';
+import { PolicyDetailPage } from './pages/PolicyDetailPage';
 import { ProposalsPage } from './pages/ProposalsPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { RoutingPage } from './pages/RoutingPage';
@@ -63,6 +64,7 @@ export function App() {
           <Route path="/skills" element={<SkillsPage />} />
           <Route path="/personas" element={<PersonasPage />} />
           <Route path="/policies" element={<PoliciesPage />} />
+          <Route path="/policies/:id" element={<PolicyDetailPage />} />
           <Route path="/proposals" element={<ProposalsPage />} />
           <Route path="/guardrails" element={<GuardrailsPage />} />
           <Route path="/knowledge" element={<KnowledgePage />} />

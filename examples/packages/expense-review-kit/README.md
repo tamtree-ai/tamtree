@@ -2,22 +2,22 @@
 
 A second worked example, deliberately the **opposite shape** to
 [`support-triage-suite/`](../support-triage-suite/): no plugin to install, no
-MCP server to run, no compile step, no model, no credentials. It is **pure
-config-as-code** — one flow and one eval suite — so you can install it by hand
-in about a minute and watch every surface of the platform react.
+MCP server to run, no compile step, no credentials. It is **pure config-as-code**
+— and it covers **all seven git-sync resource kinds** plus **both flow types**,
+so one `tamtree push` exercises the whole WS7 layout.
 
 | | `support-triage-suite` | `expense-review-kit` (this one) |
 |---|---|---|
 | Install | `pip install -e plugin`, restart the instance | `tamtree push` — nothing to install |
 | Authoring | code-first (`tamtree compile` → `dist/`) | declarative YAML, pushed as-is |
-| Needs a model | yes (crew) | **no** |
+| Resource kinds | flows, agents, skills, knowledge | **all seven** (+ models, personas, policies) |
+| Flow types | pipeline + crew | pipeline + crew |
 | Needs credentials | no | no |
-| Determinism | the sentiment node | arithmetic thresholds |
 
 ## What it does
 
-An expense claim arrives; a policy band is computed from its amount; a switch
-routes it to one of three terminal outcomes.
+**A deterministic pipeline** (`expense-review`) — a claim arrives, a policy band
+is computed from its amount, a switch routes it to one of three outcomes.
 
 ```
 claim ──▶ policy ──▶ route ──┬──▶ approved    (< 50)    → queue: payouts
@@ -28,12 +28,36 @@ claim ──▶ policy ──▶ route ──┬──▶ approved    (< 50)    
 Thresholds are exclusive (`<`), so exactly 50 and exactly 500 fall into the
 *higher* band — the eval suite pins both boundaries.
 
-## Files
+**A conversational crew** (`expense-desk-crew`) — an Agent-root flow you talk to
+instead of triggering. It answers questions about a claim's band, applying the
+skill and grounded in the knowledge base, under a policy that stops it promising
+approvals.
 
-| Path | What it is |
-|---|---|
-| `flows/expense-review.yaml` | The flow, in the WS7 git-sync layout (`flows/` at the package root, so `tamtree push --dir .` just works) |
-| `eval-suite.yaml` | Five deterministic cases — three bands plus both boundaries |
+## Files — one per git-sync kind
+
+| Path | Kind | What it demonstrates |
+|---|---|---|
+| `flows/expense-review.yaml` | Flow (pipeline) | Triggers, expressions, switch fan-out |
+| `flows/expense-desk-crew.yaml` | Flow (crew) | An Agent-root conversational flow |
+| `agents/expense-desk.yaml` | Agent | The closure hub — refs the five kinds below **by name** |
+| `models/reviewer-model.yaml` | ModelProfile | A `fake`-provider profile: no key, no network |
+| `personas/finance-desk.yaml` | Persona | Reusable voice, separate from task instructions |
+| `skills/expense-policy.md` | Skill | Raw SKILL.md with frontmatter |
+| `policies/no-approval-promises.yaml` | Policy | `mandatory` enforcement — blocks a violating answer |
+| `knowledge/expense-handbook.yaml` | KnowledgeBase | Config-only; ships empty by design (§17.9) |
+| `eval-suite.yaml` | — | Five deterministic cases over the pipeline |
+
+The agent ties it together: every reference in `agents/expense-desk.yaml` is a
+**name**, resolved against the workspace at import. That is why the whole
+directory pushes in one command — and why deleting any one of those files makes
+the push fail with `sync_ref_missing` rather than silently importing a
+half-wired agent.
+
+> **Skills are `.md`, not YAML.** Git sync carries a skill as raw SKILL.md and
+> derives its identity from the frontmatter `name:`, which must equal the slug
+> the agent's `skills:` list uses. Template packages wrap the same content in a
+> YAML envelope under `spec.content_md` — the two formats are not
+> interchangeable, and mixing them up is the single most common push failure.
 
 ---
 
@@ -87,21 +111,26 @@ cd ~/sites/tamtree
 tamtree diff --dir examples/packages/expense-review-kit --context local
 ```
 
-Expect `+ flows/expense-review.yaml — new, a push will create it`. `diff` never
-writes; it exits 1 when there is something to apply, which is what makes it
-usable as a CI drift check.
+Expect eight `+ … — new, a push will create it` lines, one per resource file.
+Lines marked `!` are resources that exist only on the instance — a push never
+deletes, so they are informational. `diff` never writes; it exits 1 when there
+is something to apply, which is what makes it usable as a CI drift check.
 
-### 2. Push the flow
+### 2. Push everything
 
 ```bash
 tamtree push --dir examples/packages/expense-review-kit --context local
 ```
 
-Expect `pushed 1 file(s): 1 created, 0 updated — as drafts`.
+Expect `pushed 8 file(s): 8 created, 0 updated — as drafts`.
 
-**It lands as a draft.** Git sync never activates anything — triggers stay inert
+One command installs the whole closure. The importer resolves the agent's name
+refs inside a single transaction, so either every resource lands or none does —
+you cannot end up with an agent pointing at a skill that never arrived.
+
+**It lands as drafts.** Git sync never activates anything — triggers stay inert
 until a version is published. Re-running the push is safe: it upserts by name
-and reports `0 created, 1 updated`.
+and reports `0 created, 8 updated`.
 
 ### 3. Publish it
 
@@ -182,23 +211,52 @@ other two terminal nodes show none, because an unmatched item is dropped.
 and a failing score blocks publish, turning the CLI gate you ran in step 4 into
 an enforced rule.
 
+### The agent and its closure
+
+One push populates six more pages. Each should show exactly one new row:
+
+| Page | New row | What to check |
+|---|---|---|
+| `/agents` → `expense-desk` | the agent | Its detail page shows the **bound** model profile, persona, skill, knowledge base and policy — proof the name refs resolved |
+| `/models` | `reviewer-model` | Provider `fake`, no credential attached |
+| `/personas` | `finance-desk` | The voice text, reusable across agents |
+| `/skills` | `expense-policy` | The rendered SKILL.md; it passed the WS3 quarantine scan on import (a failing scan aborts the whole sync) |
+| `/policies` | `no-approval-promises` | Enforcement `mandatory` |
+| `/knowledge` | `expense-handbook` | **Zero documents** — config-only by design; ingest your own here |
+
+### The crew — `/flows/<crew id>/edit`
+
+`expense-desk-crew` opens with an **AI crew** canvas rather than a pipeline: a
+single Agent root, no trigger. Use **Test chat** to talk to it. On the seeded
+`fake` model the replies are canned — the point is that the wiring resolves, not
+that the answers are good. Point `models/reviewer-model.yaml` at a real provider
+and the same crew starts answering for real, with the skill, knowledge base and
+policy already attached.
+
 ### Elsewhere
 
-- **`/templates`** — empty for this package; it ships no template (see below).
-- **`/plugins`** — unchanged. Unlike `support-triage-suite`, this kit adds no
-  node types, which is why no restart is needed.
-- **`/models`, `/credentials`** — untouched. Nothing here needs either.
+- **`/templates`** — empty; this package ships no template (see below).
+- **`/plugins`** — unchanged. This kit adds no node types, which is exactly why
+  no instance restart is needed.
+- **`/credentials`** — untouched. Nothing here needs one.
+- **`/guardrails`** — once the crew has run, policy enforcement shows up here as
+  guardrail events.
 
 ---
 
 ## What this package deliberately does not do
 
-- **No `template/`.** Templates exist to bind *slots* — models, plugins, MCP
-  servers, knowledge bases. This kit has none, so a template would be ceremony
-  with nothing to bind. See `support-triage-suite/template/` for the four slot
-  families.
-- **No `plugin/`.** Everything uses built-in nodes, which is what keeps install
-  to a single `push` with no instance restart.
+- **No `template/`.** This kit installs by *git sync*, which is name-based:
+  resources reference each other by their real workspace names and a push
+  upserts by name. Templates solve the other problem — installing into a
+  workspace that has none of those names yet, binding *slots* (models, plugins,
+  MCP servers, knowledge) to whatever the importer already has. See
+  `support-triage-suite/template/` for all four slot families.
+- **No `plugin/` and no `mcp-tool/`.** Everything uses built-in nodes, which is
+  what keeps install to a single `push` with no instance restart.
+- **The eval suite covers the pipeline only.** The crew's answers come from a
+  `fake` model, so asserting on them would pin fixture text rather than
+  behaviour. Deterministic gates belong on deterministic flows.
 
 ## Uninstall
 

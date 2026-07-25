@@ -1,0 +1,13 @@
+apiVersion: tamtree.dev/v1
+kind: KnowledgeBase
+metadata:
+  name: expense-handbook
+spec:
+  # Config only — no documents travel with the package (§17.9). The KB arrives
+  # empty; add your own handbook pages from the Knowledge page and ingest them.
+  description: >-
+    Expense handbook pages the desk agent grounds its answers in. Ships empty by
+    design; populate it after install.
+  retriever_top_k: 5
+  chunk_target_tokens: 800
+  chunk_overlap_pct: 15

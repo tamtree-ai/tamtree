@@ -1,0 +1,27 @@
+apiVersion: tamtree.dev/v1
+kind: Agent
+metadata:
+  name: expense-desk
+spec:
+  instructions: |
+    You answer questions about expense claims: which band a claim falls into,
+    why, and what happens to it next. Apply the `expense-policy` skill for the
+    thresholds — they are exclusive, so state the boundary explicitly when a
+    claim sits on one. Ground any handbook rule you cite in the
+    `expense-handbook` knowledge base rather than recalling it. You explain
+    decisions; you never grant them.
+  memory_mode: long_term
+  allow_general_subagents: false
+  # Every ref below is BY NAME — git sync resolves each against the workspace at
+  # import and refuses the push with `sync_ref_missing` if one is absent. That
+  # is why a single `tamtree push` of this whole directory works: the importer
+  # resolves the closure in one transaction.
+  model_profile: reviewer-model
+  persona: finance-desk
+  skills:
+    - expense-policy
+  knowledge_bases:
+    - expense-handbook
+  policies:
+    - no-approval-promises
+  tools: []

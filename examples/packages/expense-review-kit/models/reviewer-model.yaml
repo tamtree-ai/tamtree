@@ -1,0 +1,14 @@
+apiVersion: tamtree.dev/v1
+kind: ModelProfile
+metadata:
+  name: reviewer-model
+spec:
+  # `fake` is the built-in deterministic provider — it needs no key and no
+  # network, which keeps this whole kit credential-free and CI-safe. Point the
+  # agent at a real profile (openai/anthropic/ollama) once you have one; the
+  # agent references it BY NAME, so swapping providers is a one-line edit here.
+  provider: fake
+  model: fakemodel
+  params: {}
+  is_default: false
+  credential: null

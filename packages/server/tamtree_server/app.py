@@ -47,7 +47,7 @@ from tamtree_server.credentials_api import credentials_router
 from tamtree_server.crypto import EnvelopeCrypto, resolve_root_key
 from tamtree_server.db import create_engine, ensure_default_workspace, require_non_superuser
 from tamtree_server.endusers_api import endusers_router
-from tamtree_server.guardrails_api import guardrails_router
+from tamtree_server.guardrails_api import guardrail_events_router, guardrails_router
 from tamtree_server.insights_api import insights_router
 from tamtree_server.keys_api import keys_router
 from tamtree_server.knowledge_api import knowledge_router
@@ -388,6 +388,7 @@ def create_app(
         organization_router,  # projects/folders/tags CRUD (P9.3)
         routing_rules_router,  # model routing rules (P6.6)
         guardrails_router,  # guardrail rule overrides + judge profile (P7.1)
+        guardrail_events_router,  # guardrail decision log feed (P7.1)
         insights_router,  # spend/quality/activity dashboard rollup (P9.5)
         change_proposals_router,  # trace-to-fix instruction edits (P7.7)
         vector_stores_router,  # vector store inventory (P6.3)

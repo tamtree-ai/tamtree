@@ -6,7 +6,7 @@ metadata:
 spec:
   content_md: |
     ---
-    name: Triage policy
+    name: triage-policy
     description: How to classify, ground, look up orders, and hand off support tickets.
     ---
 

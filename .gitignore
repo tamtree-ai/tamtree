@@ -11,6 +11,11 @@ __pycache__/
 coverage.xml
 htmlcov/
 dist/
+# The support-triage example ships its compiled flows (DP-C/E2): the journey's
+# step-4 determinism gate diffs them, and step 2 validates them before it
+# compiles — so this one dist/ is committed, unlike the generic rule above.
+!examples/packages/support-triage-suite/workflow/dist/
+!examples/packages/support-triage-suite/workflow/dist/**
 build/
 *.egg-info/
 # design-fidelity screenshot output (scripts/design-shots.mjs, overlay-shots.mjs)

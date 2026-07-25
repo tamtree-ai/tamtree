@@ -19,6 +19,7 @@ import { EmptyState } from '../components/ui/empty-state';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { SlidePanel } from '../components/ui/slide-panel';
+import { EnforcementPicker } from '../trust/EnforcementPicker';
 import { formatTimestamp } from '../lib/format';
 import { guardedClose } from '../lib/guarded-close';
 import {
@@ -32,30 +33,6 @@ import { useSession } from '../lib/session';
 import { cn } from '../lib/utils';
 
 const EMPTY_FORM = { name: '', contentMd: '', enforcement: 'advisory' as PolicyEnforcement };
-
-const ENFORCEMENT_CHOICES: {
-  value: PolicyEnforcement;
-  icon: string;
-  title: string;
-  blurb: string;
-  adminOnly: boolean;
-}[] = [
-  {
-    value: 'advisory',
-    icon: '💡',
-    title: 'Advisory',
-    blurb: 'Guidance agents follow; teams can opt an agent out.',
-    adminOnly: false,
-  },
-  {
-    value: 'mandatory',
-    icon: '🔒',
-    title: 'Mandatory',
-    blurb:
-      'Applies to every agent, no opt-out; checked at publish and watched in production.',
-    adminOnly: true,
-  },
-];
 
 function enforcementBadge(enforcement: PolicyEnforcement) {
   const mandatory = enforcement === 'mandatory';
@@ -159,44 +136,11 @@ export function PoliciesPage() {
               />
             </div>
 
-            <fieldset className="flex flex-col gap-1.5">
-              <legend className="text-[12.5px] font-medium text-ink-2">Enforcement</legend>
-              <div className="mt-1 grid gap-2 sm:grid-cols-2">
-                {ENFORCEMENT_CHOICES.map((choice) => {
-                  const blocked = choice.adminOnly && !canGovern;
-                  const selected = form.enforcement === choice.value;
-                  return (
-                    <button
-                      key={choice.value}
-                      type="button"
-                      aria-pressed={selected}
-                      disabled={blocked}
-                      title={
-                        blocked ? 'Only owners and admins can create a mandatory policy' : undefined
-                      }
-                      onClick={() => setForm({ ...form, enforcement: choice.value })}
-                      className={cn(
-                        'rounded-[10px] border p-3 text-left transition-colors',
-                        selected
-                          ? 'border-brand bg-brand-soft'
-                          : 'border-hairline-2 bg-surface hover:bg-hover',
-                        blocked && 'cursor-not-allowed opacity-55',
-                      )}
-                    >
-                      <span className="text-[13px] font-medium text-ink">
-                        <span aria-hidden>{choice.icon}</span> {choice.title}
-                      </span>
-                      <span className="mt-1 block text-[12px] text-ink-3">{choice.blurb}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              {!canGovern && (
-                <p className="text-[12px] text-ink-3">
-                  Only owners and admins can set a policy as mandatory.
-                </p>
-              )}
-            </fieldset>
+            <EnforcementPicker
+              value={form.enforcement}
+              canGovern={canGovern}
+              onChange={(enforcement) => setForm({ ...form, enforcement })}
+            />
 
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="policy-content">Policy text</Label>

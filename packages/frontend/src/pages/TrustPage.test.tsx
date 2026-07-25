@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -71,5 +71,14 @@ describe('TrustPage', () => {
     expect(screen.getByText('What the checks did')).toBeTruthy();
     expect(screen.getByText('Wider protections')).toBeTruthy();
     expect(screen.getByText('Change history')).toBeTruthy();
+  });
+
+  it('opens the add-rule wizard from the header button (T16-18)', async () => {
+    stubApi();
+    mount();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add a rule' }));
+    expect(await screen.findByRole('dialog', { name: 'Add a rule' })).toBeTruthy();
+    expect(screen.getByRole('radiogroup', { name: 'What kind of rule?' })).toBeTruthy();
   });
 });

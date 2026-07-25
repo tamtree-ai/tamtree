@@ -66,7 +66,7 @@ export function errorMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : 'Something went wrong.';
 }
 
-export function RuleGroups() {
+export function RuleGroups({ onAddRule }: { onAddRule: () => void }) {
   const { data: session } = useSession();
   const canGovern = session?.role === 'owner' || session?.role === 'admin';
 
@@ -137,12 +137,26 @@ export function RuleGroups() {
           meta={`${policies.length} ${policies.length === 1 ? 'rule' : 'rules'} · ${
             voiceSteppedIn ?? '—'
           } stepped in`}
+          footer={
+            <button
+              type="button"
+              className="text-[12.5px] font-medium text-brand hover:underline"
+              onClick={onAddRule}
+            >
+              + Add a rule
+            </button>
+          }
         >
           {policies.length === 0 ? (
             <EmptyState
               className="border-0"
               title="No policies yet."
               detail="Rules you write will appear here."
+              action={
+                <Button className="mt-3" variant="soft" size="sm" onClick={onAddRule}>
+                  Add your first rule
+                </Button>
+              }
             />
           ) : (
             policies.map((policy) => (
@@ -217,12 +231,14 @@ function GroupCard({
   title,
   subtitle,
   meta,
+  footer,
   children,
 }: {
   id: string;
   title: string;
   subtitle: string;
   meta: string;
+  footer?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -235,6 +251,7 @@ function GroupCard({
         <span className="shrink-0 text-[12px] text-ink-3">{meta}</span>
       </div>
       {children}
+      {footer && <div className="border-t border-hairline px-4 py-2.5 text-right">{footer}</div>}
     </section>
   );
 }

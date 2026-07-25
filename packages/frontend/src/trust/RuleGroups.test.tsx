@@ -105,12 +105,12 @@ function stubApi(stub: Stub = {}) {
   return fetchMock;
 }
 
-function mount() {
+function mount(onAddRule: () => void = () => {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={['/trust']}>
-        <RuleGroups />
+        <RuleGroups onAddRule={onAddRule} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -303,12 +303,26 @@ describe('RuleGroups', () => {
       expect(link?.getAttribute('href')).toBe('/trust/policies/p1');
     });
 
-    it('shows an honest empty state with no dead call to action when there are no policies', async () => {
+    it('shows an honest empty state, now with a live "add your first rule" CTA (T16-18)', async () => {
       stubApi({ policies: [] });
-      mount();
+      const onAddRule = vi.fn();
+      mount(onAddRule);
 
       expect(await screen.findByText('No policies yet.')).toBeTruthy();
       expect(screen.getByText('Rules you write will appear here.')).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Add your first rule' }));
+      expect(onAddRule).toHaveBeenCalled();
+    });
+
+    it('the "+ Add a rule" footer link under Voice & brand opens the wizard too', async () => {
+      stubApi({ policies: [policy({ id: 'p1', name: 'Tone' })] });
+      const onAddRule = vi.fn();
+      mount(onAddRule);
+
+      await screen.findByText('Tone');
+      fireEvent.click(screen.getByRole('button', { name: '+ Add a rule' }));
+      expect(onAddRule).toHaveBeenCalled();
     });
 
     it('shows the policy_compliance count as the group’s stepped-in number, not a per-policy count', async () => {

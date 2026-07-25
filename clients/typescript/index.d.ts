@@ -621,6 +621,13 @@ export interface components {
             /** Tool Ids */
             tool_ids?: string[];
         };
+        /** AgentKnowledgeSummary */
+        AgentKnowledgeSummary: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
         /** AgentOut */
         AgentOut: {
             /** Allow General Subagents */
@@ -634,6 +641,8 @@ export interface components {
             id: string;
             /** Instructions */
             instructions: string;
+            /** Knowledge */
+            knowledge?: components["schemas"]["AgentKnowledgeSummary"][];
             /** Knowledge Base Ids */
             knowledge_base_ids: string[];
             /** Memory Mode */
@@ -654,8 +663,12 @@ export interface components {
             policy_ids: string[];
             /** Skill Version Ids */
             skill_version_ids: string[];
+            /** Skills */
+            skills?: components["schemas"]["AgentSkillSummary"][];
             /** Tool Ids */
             tool_ids: string[];
+            /** Tools */
+            tools?: components["schemas"]["AgentToolSummary"][];
             /**
              * Updated At
              * Format: date-time
@@ -668,6 +681,38 @@ export interface components {
         AgentPage: {
             /** Items */
             items: components["schemas"]["AgentOut"][];
+        };
+        /** AgentSkillSummary */
+        AgentSkillSummary: {
+            /** Name */
+            name: string;
+            /** Scan Status */
+            scan_status: string;
+            /** Skill Id */
+            skill_id: string;
+            /** Skill Version Id */
+            skill_version_id: string;
+            /** Version */
+            version: number;
+        };
+        /** AgentToolSummary */
+        AgentToolSummary: {
+            /** Description */
+            description: string;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Mcp Server Id */
+            mcp_server_id: string | null;
+            /** Mcp Server Name */
+            mcp_server_name: string | null;
+            /** Name */
+            name: string;
+            /** Review Status */
+            review_status: string;
+            /** Side Effecting */
+            side_effecting: boolean;
         };
         /** AgentUpdate */
         AgentUpdate: {

@@ -103,6 +103,24 @@
         "title": "AgentCreate",
         "type": "object"
       },
+      "AgentKnowledgeSummary": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "AgentKnowledgeSummary",
+        "type": "object"
+      },
       "AgentOut": {
         "properties": {
           "allow_general_subagents": {
@@ -121,6 +139,13 @@
           "instructions": {
             "title": "Instructions",
             "type": "string"
+          },
+          "knowledge": {
+            "items": {
+              "$ref": "#/components/schemas/AgentKnowledgeSummary"
+            },
+            "title": "Knowledge",
+            "type": "array"
           },
           "knowledge_base_ids": {
             "items": {
@@ -206,11 +231,25 @@
             "title": "Skill Version Ids",
             "type": "array"
           },
+          "skills": {
+            "items": {
+              "$ref": "#/components/schemas/AgentSkillSummary"
+            },
+            "title": "Skills",
+            "type": "array"
+          },
           "tool_ids": {
             "items": {
               "type": "string"
             },
             "title": "Tool Ids",
+            "type": "array"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/AgentToolSummary"
+            },
+            "title": "Tools",
             "type": "array"
           },
           "updated_at": {
@@ -259,6 +298,101 @@
           "items"
         ],
         "title": "AgentPage",
+        "type": "object"
+      },
+      "AgentSkillSummary": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "scan_status": {
+            "title": "Scan Status",
+            "type": "string"
+          },
+          "skill_id": {
+            "title": "Skill Id",
+            "type": "string"
+          },
+          "skill_version_id": {
+            "title": "Skill Version Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "skill_version_id",
+          "skill_id",
+          "name",
+          "version",
+          "scan_status"
+        ],
+        "title": "AgentSkillSummary",
+        "type": "object"
+      },
+      "AgentToolSummary": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "mcp_server_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mcp Server Id"
+          },
+          "mcp_server_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mcp Server Name"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "review_status": {
+            "title": "Review Status",
+            "type": "string"
+          },
+          "side_effecting": {
+            "title": "Side Effecting",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "side_effecting",
+          "review_status",
+          "mcp_server_id",
+          "mcp_server_name",
+          "kind"
+        ],
+        "title": "AgentToolSummary",
         "type": "object"
       },
       "AgentUpdate": {

@@ -1,10 +1,18 @@
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar, Union, cast
+from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
+
+from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.agent_knowledge_summary import AgentKnowledgeSummary
+    from ..models.agent_skill_summary import AgentSkillSummary
+    from ..models.agent_tool_summary import AgentToolSummary
+
 
 T = TypeVar("T", bound="AgentOut")
 
@@ -30,6 +38,9 @@ class AgentOut:
         tool_ids (list[str]):
         updated_at (datetime.datetime):
         version (int):
+        knowledge (Union[Unset, list['AgentKnowledgeSummary']]):
+        skills (Union[Unset, list['AgentSkillSummary']]):
+        tools (Union[Unset, list['AgentToolSummary']]):
     """
 
     allow_general_subagents: bool
@@ -49,6 +60,9 @@ class AgentOut:
     tool_ids: list[str]
     updated_at: datetime.datetime
     version: int
+    knowledge: Union[Unset, list["AgentKnowledgeSummary"]] = UNSET
+    skills: Union[Unset, list["AgentSkillSummary"]] = UNSET
+    tools: Union[Unset, list["AgentToolSummary"]] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -91,6 +105,27 @@ class AgentOut:
 
         version = self.version
 
+        knowledge: Union[Unset, list[dict[str, Any]]] = UNSET
+        if not isinstance(self.knowledge, Unset):
+            knowledge = []
+            for knowledge_item_data in self.knowledge:
+                knowledge_item = knowledge_item_data.to_dict()
+                knowledge.append(knowledge_item)
+
+        skills: Union[Unset, list[dict[str, Any]]] = UNSET
+        if not isinstance(self.skills, Unset):
+            skills = []
+            for skills_item_data in self.skills:
+                skills_item = skills_item_data.to_dict()
+                skills.append(skills_item)
+
+        tools: Union[Unset, list[dict[str, Any]]] = UNSET
+        if not isinstance(self.tools, Unset):
+            tools = []
+            for tools_item_data in self.tools:
+                tools_item = tools_item_data.to_dict()
+                tools.append(tools_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -114,11 +149,21 @@ class AgentOut:
                 "version": version,
             }
         )
+        if knowledge is not UNSET:
+            field_dict["knowledge"] = knowledge
+        if skills is not UNSET:
+            field_dict["skills"] = skills
+        if tools is not UNSET:
+            field_dict["tools"] = tools
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.agent_knowledge_summary import AgentKnowledgeSummary
+        from ..models.agent_skill_summary import AgentSkillSummary
+        from ..models.agent_tool_summary import AgentToolSummary
+
         d = dict(src_dict)
         allow_general_subagents = d.pop("allow_general_subagents")
 
@@ -179,6 +224,27 @@ class AgentOut:
 
         version = d.pop("version")
 
+        knowledge = []
+        _knowledge = d.pop("knowledge", UNSET)
+        for knowledge_item_data in _knowledge or []:
+            knowledge_item = AgentKnowledgeSummary.from_dict(knowledge_item_data)
+
+            knowledge.append(knowledge_item)
+
+        skills = []
+        _skills = d.pop("skills", UNSET)
+        for skills_item_data in _skills or []:
+            skills_item = AgentSkillSummary.from_dict(skills_item_data)
+
+            skills.append(skills_item)
+
+        tools = []
+        _tools = d.pop("tools", UNSET)
+        for tools_item_data in _tools or []:
+            tools_item = AgentToolSummary.from_dict(tools_item_data)
+
+            tools.append(tools_item)
+
         agent_out = cls(
             allow_general_subagents=allow_general_subagents,
             created_at=created_at,
@@ -197,6 +263,9 @@ class AgentOut:
             tool_ids=tool_ids,
             updated_at=updated_at,
             version=version,
+            knowledge=knowledge,
+            skills=skills,
+            tools=tools,
         )
 
         agent_out.additional_properties = d

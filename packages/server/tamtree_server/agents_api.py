@@ -104,6 +104,30 @@ class AgentUpdate(BaseModel):
     knowledge_base_ids: list[str] | None = None
 
 
+class AgentToolSummary(BaseModel):
+    id: str
+    name: str
+    description: str
+    side_effecting: bool
+    review_status: str
+    mcp_server_id: str | None
+    mcp_server_name: str | None
+    kind: str
+
+
+class AgentSkillSummary(BaseModel):
+    skill_version_id: str
+    skill_id: str
+    name: str
+    version: int
+    scan_status: str
+
+
+class AgentKnowledgeSummary(BaseModel):
+    id: str
+    name: str
+
+
 class AgentOut(BaseModel):
     id: str
     name: str
@@ -120,6 +144,13 @@ class AgentOut(BaseModel):
     skill_version_ids: list[str]
     tool_ids: list[str]
     knowledge_base_ids: list[str]
+    # D-AI4 resolved attachment summaries, in `attach_order`: one fetch renders
+    # the agent's whole capability surface, including status that decayed after
+    # attach (a suspended tool, a quarantined skill). Additive — the id arrays
+    # above stay the authoritative reference set.
+    tools: list[AgentToolSummary] = Field(default_factory=list)
+    skills: list[AgentSkillSummary] = Field(default_factory=list)
+    knowledge: list[AgentKnowledgeSummary] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
@@ -194,11 +225,90 @@ _SELECT = (
 )
 
 
+_TOOL_SUMMARY_SQL = (
+    "SELECT t.id, t.name, t.description, t.kind::text AS kind, t.side_effecting,"
+    " t.review_status::text AS review_status, t.mcp_server_id,"
+    " s.name AS mcp_server_name"
+    " FROM tools t LEFT JOIN mcp_servers s ON s.id = t.mcp_server_id"
+    " WHERE t.id = ANY(CAST(:ids AS uuid[]))"
+)
+_SKILL_SUMMARY_SQL = (
+    "SELECT v.id, v.skill_id, s.name, v.version, v.scan_status::text AS scan_status"
+    " FROM skill_versions v JOIN skills s ON s.id = v.skill_id"
+    " WHERE v.id = ANY(CAST(:ids AS uuid[]))"
+)
+_KNOWLEDGE_SUMMARY_SQL = "SELECT id, name FROM knowledge_bases WHERE id = ANY(CAST(:ids AS uuid[]))"
+
+
+async def _summaries(conn: AsyncConnection, sql: str, ids: set[str]) -> dict[str, object]:
+    """Map id → row for one attachment kind. RLS keeps this workspace-scoped, so
+    a foreign-workspace id simply resolves to nothing (IA5)."""
+    if not ids:
+        return {}
+    rows = (await conn.execute(text(sql), {"ids": sorted(ids)})).all()
+    return {str(row.id): row for row in rows}
+
+
+async def _hydrate(conn: AsyncConnection, agents: Sequence[AgentOut]) -> None:
+    """Fill the D-AI4 summaries on already-projected agents. Three queries for
+    the whole batch (so the list endpoint stays O(1) in agents, not N+1); the
+    per-agent mapping then replays each agent's own `attach_order`. A reference
+    whose row is gone is skipped here but kept in the id array — the UI shows it
+    as "unavailable" rather than silently dropping it.
+    """
+    if not agents:
+        return
+    tools = await _summaries(
+        conn, _TOOL_SUMMARY_SQL, {tid for agent in agents for tid in agent.tool_ids}
+    )
+    skills = await _summaries(
+        conn, _SKILL_SUMMARY_SQL, {sid for agent in agents for sid in agent.skill_version_ids}
+    )
+    knowledge = await _summaries(
+        conn,
+        _KNOWLEDGE_SUMMARY_SQL,
+        {kid for agent in agents for kid in agent.knowledge_base_ids},
+    )
+    for agent in agents:
+        agent.tools = [
+            AgentToolSummary(
+                id=str(row.id),  # type: ignore[attr-defined]
+                name=str(row.name),  # type: ignore[attr-defined]
+                description=str(row.description or ""),  # type: ignore[attr-defined]
+                side_effecting=bool(row.side_effecting),  # type: ignore[attr-defined]
+                review_status=str(row.review_status),  # type: ignore[attr-defined]
+                mcp_server_id=str(row.mcp_server_id) if row.mcp_server_id else None,  # type: ignore[attr-defined]
+                mcp_server_name=row.mcp_server_name,  # type: ignore[attr-defined]
+                kind=str(row.kind),  # type: ignore[attr-defined]
+            )
+            for row in (tools.get(tool_id) for tool_id in agent.tool_ids)
+            if row is not None
+        ]
+        agent.skills = [
+            AgentSkillSummary(
+                skill_version_id=str(row.id),  # type: ignore[attr-defined]
+                skill_id=str(row.skill_id),  # type: ignore[attr-defined]
+                name=str(row.name),  # type: ignore[attr-defined]
+                version=int(row.version),  # type: ignore[attr-defined]
+                scan_status=str(row.scan_status),  # type: ignore[attr-defined]
+            )
+            for row in (skills.get(version_id) for version_id in agent.skill_version_ids)
+            if row is not None
+        ]
+        agent.knowledge = [
+            AgentKnowledgeSummary(id=str(row.id), name=str(row.name))  # type: ignore[attr-defined]
+            for row in (knowledge.get(kb_id) for kb_id in agent.knowledge_base_ids)
+            if row is not None
+        ]
+
+
 async def _load(conn: AsyncConnection, agent_id: str) -> AgentOut:
     row = (await conn.execute(text(f"{_SELECT} WHERE a.id = :id"), {"id": agent_id})).first()
     if row is None:
         raise ApiError(404, "not_found", f"agent {agent_id} not found")
-    return _agent_out(row)
+    agent = _agent_out(row)
+    await _hydrate(conn, [agent])
+    return agent
 
 
 async def _validate_attachments(conn: AsyncConnection, fields: _VersionFields) -> None:
@@ -282,7 +392,9 @@ async def _insert_join(
 async def list_agents(ctx: WorkspaceDep, deps: DepsDep) -> AgentPage:
     async with _tx(deps, ctx.workspace_id) as conn:
         rows = (await conn.execute(text(f"{_SELECT} ORDER BY a.name"))).all()
-    return AgentPage(items=[_agent_out(row) for row in rows])
+        items = [_agent_out(row) for row in rows]
+        await _hydrate(conn, items)
+    return AgentPage(items=items)
 
 
 @agents_router.get("/{agent_id}")

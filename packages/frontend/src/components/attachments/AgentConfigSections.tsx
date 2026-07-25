@@ -380,7 +380,15 @@ export function AgentConfigSections({
   }
   return (
     <>
-      <div className="grid gap-5" style={{ gridTemplateColumns: '1.2fr 0.8fr' }}>
+      {/* `minmax(0, …)`, not a bare `1.2fr`: a bare fr track takes its *minimum*
+          from the item's min-content width, and an attachment row's one-line
+          description is `nowrap`, so a single long tool description sizes the
+          left track to thousands of pixels and pushes "Model & behaviour" off
+          the screen. Zeroing the minimum is what lets `truncate` truncate. */}
+      <div
+        className="grid gap-5"
+        style={{ gridTemplateColumns: 'minmax(0, 1.2fr) minmax(0, 0.8fr)' }}
+      >
         {capabilities}
         {behaviour}
       </div>

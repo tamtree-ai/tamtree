@@ -150,6 +150,19 @@ describe('AgentDetailPage', () => {
     ).toBeTruthy();
   });
 
+  it('sizes the two columns with a zero minimum, so a long row cannot push one off', async () => {
+    // jsdom does not lay out grids, so this guards the declaration rather than
+    // the pixels: a bare `1.2fr` takes its minimum from the item's min-content,
+    // and an attachment row's `nowrap` description made the left track
+    // thousands of pixels wide, shoving "Model & behaviour" past the viewport.
+    // Verified in the browser at 1440px; keep the `minmax(0, …)`.
+    stubApi();
+    const { container } = mount();
+    await screen.findByText('Support Lead');
+    const grid = container.querySelector<HTMLElement>('div.grid');
+    expect(grid?.style.gridTemplateColumns).toBe('minmax(0, 1.2fr) minmax(0, 0.8fr)');
+  });
+
   it('shows the save bar only once something changed, naming the version it publishes', async () => {
     stubApi();
     mount();

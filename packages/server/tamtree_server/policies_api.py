@@ -121,6 +121,22 @@ class PolicyPage(BaseModel):
     items: list[PolicyOut]
 
 
+class PolicyVersionOut(BaseModel):
+    """One row of a policy's history. `content_md` is carried only by the
+    single-version read — a history list is a table of contents, and policy
+    bodies are unbounded markdown."""
+
+    id: str
+    version: int
+    created_at: datetime
+    is_active: bool
+    content_md: str | None = None
+
+
+class PolicyVersionPage(BaseModel):
+    items: list[PolicyVersionOut]
+
+
 class PolicyRow(Protocol):
     id: object
     name: str
@@ -370,3 +386,75 @@ async def delete_policy(policy_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Res
             )
     await _rescan_workspace_skills(deps, ctx.workspace_id)
     return Response(status_code=204)
+
+
+async def _require_policy(conn: AsyncConnection, policy_id: str) -> None:
+    """404 for both "no such policy" and "not this workspace's" — RLS turns
+    the latter into a no-row, so they are indistinguishable by design."""
+    exists = (
+        await conn.execute(text("SELECT 1 FROM policies WHERE id = :id"), {"id": policy_id})
+    ).first()
+    if exists is None:
+        raise ApiError(404, "not_found", f"policy {policy_id} not found")
+
+
+@policies_router.get("/{policy_id}/versions")
+async def list_policy_versions(
+    policy_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> PolicyVersionPage:
+    """The policy's history, newest first. Versions are append-only: an edit
+    writes a new row, it never rewrites an old one."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _require_policy(conn, policy_id)
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT v.id, v.version, v.created_at,"
+                    " (v.id = p.active_version_id) AS is_active"
+                    " FROM policy_versions v JOIN policies p ON p.id = v.policy_id"
+                    " WHERE v.policy_id = :policy_id"
+                    " ORDER BY v.version DESC"
+                ),
+                {"policy_id": policy_id},
+            )
+        ).all()
+    return PolicyVersionPage(
+        items=[
+            PolicyVersionOut(
+                id=str(row.id),
+                version=int(row.version),
+                created_at=row.created_at,
+                is_active=bool(row.is_active),
+            )
+            for row in rows
+        ]
+    )
+
+
+@policies_router.get("/{policy_id}/versions/{version}")
+async def get_policy_version(
+    policy_id: str, version: int, ctx: WorkspaceDep, deps: DepsDep
+) -> PolicyVersionOut:
+    """One historical version, with its content — what "Restore" reads."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _require_policy(conn, policy_id)
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT v.id, v.version, v.created_at, v.content_md,"
+                    " (v.id = p.active_version_id) AS is_active"
+                    " FROM policy_versions v JOIN policies p ON p.id = v.policy_id"
+                    " WHERE v.policy_id = :policy_id AND v.version = :version"
+                ),
+                {"policy_id": policy_id, "version": version},
+            )
+        ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"policy {policy_id} has no version {version}")
+    return PolicyVersionOut(
+        id=str(row.id),
+        version=int(row.version),
+        created_at=row.created_at,
+        is_active=bool(row.is_active),
+        content_md=str(row.content_md or ""),
+    )

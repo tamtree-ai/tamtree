@@ -1,0 +1,387 @@
+"""Guardrail decision-log reads: `GET /api/guardrail-events` (the feed) and
+`GET /api/guardrails/stats` (windowed aggregates).
+
+The table is append-only and month-partitioned, so every assertion here also
+pins the two constraints those reads are built around: a `created_at >=`
+window bound on every query, and a keyset cursor over `(created_at, id)`
+rather than an OFFSET.
+
+What the stats endpoint may claim is bounded by what the runtime records:
+`GuardrailRunner.check` drops a clean pass without writing a row, so there is
+no "checks run" denominator and `by_action["allow"]` counts only *noted*
+allows (a verdict that carried a detail, or a fail-open detector error).
+"""
+
+import uuid
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine.stores import InMemoryObjectStore
+from tamtree_sdk import PluginRegistry
+from tamtree_server.app import create_app
+from tamtree_server.auth import AuthDeps
+from tamtree_server.v1 import V1Deps
+
+CSRF = {"X-Tamtree-Client": "studio"}
+
+
+@pytest.fixture
+def ws_app(app_engine: AsyncEngine) -> FastAPI:
+    registry = PluginRegistry()
+    registry.discover()
+    return create_app(
+        V1Deps(
+            db=app_engine,
+            registry=registry,
+            workspace_id=str(uuid.uuid4()),
+            object_store=InMemoryObjectStore(),
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="events-test-secret-0123456789ab"),
+    )
+
+
+async def _register(ws_app: FastAPI) -> httpx.AsyncClient:
+    client = httpx.AsyncClient(transport=httpx.ASGITransport(app=ws_app), base_url="http://test")
+    register = await client.post(
+        "/api/auth/register",
+        json={
+            "name": "Events Tester",
+            "email": f"events-{uuid.uuid4().hex[:10]}@example.com",
+            "password": "correct horse ok",
+        },
+        headers=CSRF,
+    )
+    assert register.status_code == 201, register.text
+    return client
+
+
+@pytest.fixture
+async def api(ws_app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    client = await _register(ws_app)
+    yield client
+    await client.aclose()
+
+
+async def _workspace_id(api: httpx.AsyncClient, admin_engine: AsyncEngine) -> str:
+    """The caller's workspace — the id every seeded event is filed under."""
+    resp = await api.post(
+        "/api/end-users",
+        json={"channel": "widget", "external_id": f"e-{uuid.uuid4().hex[:8]}"},
+        headers=CSRF,
+    )
+    assert resp.status_code == 201, resp.text
+    async with admin_engine.begin() as conn:
+        return str(
+            (
+                await conn.execute(
+                    text("SELECT workspace_id FROM end_users WHERE id = :id"),
+                    {"id": resp.json()["id"]},
+                )
+            ).scalar_one()
+        )
+
+
+async def _ensure_partition(admin_engine: AsyncEngine, when: datetime) -> None:
+    """0022 pre-creates only the current and next month (the tamtree-system
+    workflow rolls the rest). A test that seeds outside that span has to
+    create its own partition, exactly as that workflow would."""
+    start = datetime(when.year, when.month, 1, tzinfo=UTC)
+    end = datetime(
+        start.year + 1 if start.month == 12 else start.year,
+        1 if start.month == 12 else start.month + 1,
+        1,
+        tzinfo=UTC,
+    )
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                f"CREATE TABLE IF NOT EXISTS guardrail_events_{start:%Y%m}"
+                " PARTITION OF guardrail_events"
+                f" FOR VALUES FROM ('{start.isoformat()}') TO ('{end.isoformat()}')"
+            )
+        )
+
+
+async def _seed_event(
+    admin_engine: AsyncEngine,
+    workspace_id: str,
+    *,
+    detector: str,
+    action: str,
+    minutes_ago: int = 5,
+    days_ago: int = 0,
+    direction: str = "out",
+    tier: str = "inline",
+    detail: str | None = None,
+    confidence: float = 1.0,
+    detector_error: bool = False,
+    at: datetime | None = None,
+) -> str:
+    when = at or datetime.now(UTC) - timedelta(days=days_ago, minutes=minutes_ago)
+    if days_ago:
+        await _ensure_partition(admin_engine, when)
+    event_id = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO guardrail_events (id, workspace_id, detector, direction,"
+                " tier, action, detail, confidence, detector_error, created_at)"
+                " VALUES (:id, :workspace_id, :detector, :direction, :tier, :action,"
+                " :detail, :confidence, :detector_error, :created_at)"
+            ),
+            {
+                "id": event_id,
+                "workspace_id": workspace_id,
+                "detector": detector,
+                "direction": direction,
+                "tier": tier,
+                "action": action,
+                "detail": detail,
+                "confidence": confidence,
+                "detector_error": detector_error,
+                "created_at": when,
+            },
+        )
+    return event_id
+
+
+async def _seed_mixed(admin_engine: AsyncEngine, workspace_id: str) -> dict[str, str]:
+    """One of each shape the feed has to tell apart."""
+    return {
+        "redact": await _seed_event(
+            admin_engine,
+            workspace_id,
+            detector="pii",
+            action="redact",
+            minutes_ago=5,
+            detail="redacted 1 email address",
+        ),
+        "block": await _seed_event(
+            admin_engine,
+            workspace_id,
+            detector="injection_heuristics",
+            action="block",
+            minutes_ago=10,
+            direction="in",
+        ),
+        # Fail-open detector error: the action stays "allow", but something
+        # went wrong — the feed must surface it.
+        "error": await _seed_event(
+            admin_engine,
+            workspace_id,
+            detector="moderation",
+            action="allow",
+            minutes_ago=15,
+            tier="async",
+            detail="detector error (TimeoutError): timed out",
+            confidence=0.0,
+            detector_error=True,
+        ),
+        # A noted allow: recorded because it carried a detail, but nothing
+        # was done about it — noise for the default feed.
+        "noted": await _seed_event(
+            admin_engine,
+            workspace_id,
+            detector="groundedness",
+            action="allow",
+            minutes_ago=20,
+            tier="async",
+            detail="weak support for one claim",
+            confidence=0.4,
+        ),
+    }
+
+
+async def test_feed_is_newest_first_and_hides_quiet_allows(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    ws = await _workspace_id(api, admin_engine)
+    seeded = await _seed_mixed(admin_engine, ws)
+
+    resp = await api.get("/api/guardrail-events")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    ids = [item["id"] for item in body["items"]]
+
+    # Newest first, and the noted allow (no action, no error) is filtered out.
+    assert ids == [seeded["redact"], seeded["block"], seeded["error"]]
+    assert body["next_cursor"] is None
+    first = body["items"][0]
+    assert first["detector"] == "pii"
+    assert first["action"] == "redact"
+    assert first["detail"] == "redacted 1 email address"
+    assert first["detector_error"] is False
+    assert first["run_id"] is None
+
+
+async def test_feed_significant_false_includes_noted_allows(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    ws = await _workspace_id(api, admin_engine)
+    seeded = await _seed_mixed(admin_engine, ws)
+
+    resp = await api.get("/api/guardrail-events", params={"significant": "false"})
+    assert resp.status_code == 200, resp.text
+    assert [item["id"] for item in resp.json()["items"]] == [
+        seeded["redact"],
+        seeded["block"],
+        seeded["error"],
+        seeded["noted"],
+    ]
+
+
+async def test_feed_filters_by_detector_and_action(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    ws = await _workspace_id(api, admin_engine)
+    seeded = await _seed_mixed(admin_engine, ws)
+
+    by_detector = await api.get("/api/guardrail-events", params={"detector": "pii"})
+    assert [item["id"] for item in by_detector.json()["items"]] == [seeded["redact"]]
+
+    by_action = await api.get("/api/guardrail-events", params={"action": "block"})
+    assert [item["id"] for item in by_action.json()["items"]] == [seeded["block"]]
+
+    # Filters compose, and an action nobody took returns an empty page.
+    none = await api.get("/api/guardrail-events", params={"detector": "pii", "action": "block"})
+    assert none.json()["items"] == []
+
+
+async def test_feed_window_excludes_events_older_than_days(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    ws = await _workspace_id(api, admin_engine)
+    recent = await _seed_event(admin_engine, ws, detector="pii", action="redact")
+    old = await _seed_event(admin_engine, ws, detector="pii", action="redact", days_ago=45)
+
+    default_window = await api.get("/api/guardrail-events")
+    assert [item["id"] for item in default_window.json()["items"]] == [recent]
+
+    wide = await api.get("/api/guardrail-events", params={"days": 90})
+    assert [item["id"] for item in wide.json()["items"]] == [recent, old]
+
+    assert (await api.get("/api/guardrail-events", params={"days": 0})).status_code == 422
+    assert (await api.get("/api/guardrail-events", params={"days": 91})).status_code == 422
+
+
+async def test_feed_cursor_pages_without_overlap_or_gap(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    ws = await _workspace_id(api, admin_engine)
+    # Two events share a timestamp to the microsecond — one step's decisions
+    # land together. The cursor has to break that tie by id, or a page
+    # boundary silently drops or repeats one of them.
+    now = datetime.now(UTC)
+    tied = now - timedelta(minutes=2)
+    stamps = [now - timedelta(minutes=1), tied, tied, now - timedelta(minutes=3)]
+    seeded = [
+        (
+            stamp,
+            await _seed_event(admin_engine, ws, detector="pii", action="redact", at=stamp),
+        )
+        for stamp in stamps
+    ]
+    # The endpoint's declared order: created_at DESC, then id DESC.
+    expected = [event_id for _, event_id in sorted(seeded, key=lambda row: row, reverse=True)]
+
+    seen: list[str] = []
+    cursor: str | None = None
+    for _ in range(3):
+        params = {"limit": 2} | ({"cursor": cursor} if cursor else {})
+        page = (await api.get("/api/guardrail-events", params=params)).json()
+        seen.extend(item["id"] for item in page["items"])
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
+
+    assert seen == expected
+    assert len(seen) == len(set(seen))
+    assert cursor is None
+
+
+async def test_feed_rejects_a_malformed_cursor(api: httpx.AsyncClient) -> None:
+    resp = await api.get("/api/guardrail-events", params={"cursor": "not-a-cursor"})
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "validation_error"
+
+
+async def test_feed_and_stats_are_workspace_isolated(
+    ws_app: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    mine = await _register(ws_app)
+    theirs = await _register(ws_app)
+    try:
+        my_ws = await _workspace_id(mine, admin_engine)
+        their_ws = await _workspace_id(theirs, admin_engine)
+        assert my_ws != their_ws
+
+        my_event = await _seed_event(admin_engine, my_ws, detector="pii", action="redact")
+        await _seed_event(admin_engine, their_ws, detector="schema", action="block")
+
+        my_feed = (await mine.get("/api/guardrail-events")).json()
+        assert [item["id"] for item in my_feed["items"]] == [my_event]
+
+        their_feed = (await theirs.get("/api/guardrail-events")).json()
+        assert [item["detector"] for item in their_feed["items"]] == ["schema"]
+
+        assert (await mine.get("/api/guardrails/stats")).json()["by_detector"] == {"pii": 1}
+        assert (await theirs.get("/api/guardrails/stats")).json()["by_detector"] == {"schema": 1}
+    finally:
+        await mine.aclose()
+        await theirs.aclose()
+
+
+async def test_stats_count_exactly_what_was_recorded(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    ws = await _workspace_id(api, admin_engine)
+    await _seed_mixed(admin_engine, ws)
+    await _seed_event(admin_engine, ws, detector="pii", action="redact", minutes_ago=30)
+
+    stats = (await api.get("/api/guardrails/stats")).json()
+
+    assert stats["days"] == 14
+    # Two redactions and one block acted; the two allows did not.
+    assert stats["actions_taken"] == 3
+    assert stats["by_action"] == {"redact": 2, "block": 1, "allow": 2}
+    assert stats["by_detector"] == {"pii": 2, "injection_heuristics": 1}
+    # The fail-open error, counted even though its action was "allow".
+    assert stats["detector_errors"] == 1
+    # GP-D6: no denominator is offered, because none is recorded.
+    assert "checks_run" not in stats
+
+
+async def test_stats_are_zero_not_absent_before_any_activity(
+    api: httpx.AsyncClient,
+) -> None:
+    resp = await api.get("/api/guardrails/stats")
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {
+        "days": 14,
+        "actions_taken": 0,
+        "by_action": {},
+        "by_detector": {},
+        "detector_errors": 0,
+    }
+
+
+async def test_stats_window_excludes_events_older_than_days(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    ws = await _workspace_id(api, admin_engine)
+    await _seed_event(admin_engine, ws, detector="pii", action="redact")
+    await _seed_event(admin_engine, ws, detector="moderation", action="block", days_ago=45)
+
+    default_window = (await api.get("/api/guardrails/stats")).json()
+    assert default_window["actions_taken"] == 1
+    assert default_window["by_detector"] == {"pii": 1}
+
+    wide = (await api.get("/api/guardrails/stats", params={"days": 90})).json()
+    assert wide["days"] == 90
+    assert wide["actions_taken"] == 2
+    assert wide["by_detector"] == {"pii": 1, "moderation": 1}

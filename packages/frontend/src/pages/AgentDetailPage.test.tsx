@@ -123,15 +123,25 @@ async function patchBody(fetchMock: ReturnType<typeof stubApi>) {
 
 afterEach(() => vi.unstubAllGlobals());
 
+/** Instructions are a WYSIWYG since task 2.2. Its raw-markdown toggle is the
+ *  user-facing way to set the stored string exactly, and the only one a
+ *  `fireEvent.change` can drive — a contenteditable has no value setter. Both
+ *  editors answer to the same accessible name, so `instructionsField()` finds
+ *  whichever is showing. */
+async function editInstructions(value: string) {
+  fireEvent.click(await screen.findByRole('button', { name: 'Raw markdown' }));
+  fireEvent.change(instructionsField(), { target: { value } });
+}
+
+const instructionsField = () => screen.getByRole('textbox', { name: 'Instructions' });
+
 describe('AgentDetailPage', () => {
   it('loads the agent into the edit form', async () => {
     stubApi();
     mount();
     expect(await screen.findByText('Support Lead')).toBeTruthy();
     expect(screen.getByText('v2')).toBeTruthy();
-    expect((screen.getByLabelText('Instructions') as HTMLTextAreaElement).value).toBe(
-      'Help customers.',
-    );
+    expect(instructionsField()).toHaveTextContent('Help customers.');
   });
 
   it('renders what is attached as rows, from the payload’s own summaries (AD2)', async () => {
@@ -166,10 +176,10 @@ describe('AgentDetailPage', () => {
   it('shows the save bar only once something changed, naming the version it publishes', async () => {
     stubApi();
     mount();
-    const instructions = (await screen.findByLabelText('Instructions')) as HTMLTextAreaElement;
+    await screen.findByRole('textbox', { name: 'Instructions' });
     expect(screen.queryByRole('region', { name: 'Unsaved changes' })).toBeNull();
 
-    fireEvent.change(instructions, { target: { value: 'Be brief.' } });
+    await editInstructions('Be brief.');
     expect(screen.getByRole('region', { name: 'Unsaved changes' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Save & publish v3' })).toBeTruthy();
   });
@@ -177,21 +187,17 @@ describe('AgentDetailPage', () => {
   it('discards edits back to the loaded agent', async () => {
     stubApi();
     mount();
-    const instructions = (await screen.findByLabelText('Instructions')) as HTMLTextAreaElement;
-    fireEvent.change(instructions, { target: { value: 'Be brief.' } });
+    await editInstructions('Be brief.');
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
 
-    expect((screen.getByLabelText('Instructions') as HTMLTextAreaElement).value).toBe(
-      'Help customers.',
-    );
+    expect(instructionsField()).toHaveValue('Help customers.');
     expect(screen.queryByRole('region', { name: 'Unsaved changes' })).toBeNull();
   });
 
   it('saves changes as a PATCH with the current selection', async () => {
     const fetchMock = stubApi();
     mount();
-    const instructions = (await screen.findByLabelText('Instructions')) as HTMLTextAreaElement;
-    fireEvent.change(instructions, { target: { value: 'Be brief.' } });
+    await editInstructions('Be brief.');
     fireEvent.click(screen.getByRole('button', { name: 'Save & publish v3' }));
 
     const sent = await patchBody(fetchMock);
@@ -236,8 +242,7 @@ describe('AgentDetailPage', () => {
     stubApi();
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     mount();
-    const instructions = (await screen.findByLabelText('Instructions')) as HTMLTextAreaElement;
-    fireEvent.change(instructions, { target: { value: 'Be brief.' } });
+    await editInstructions('Be brief.');
 
     fireEvent.click(screen.getByRole('button', { name: '← Agents' }));
     expect(confirm).toHaveBeenCalled();

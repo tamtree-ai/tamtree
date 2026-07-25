@@ -90,13 +90,24 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** Instructions are a WYSIWYG since task 2.2. Its raw-markdown toggle is the
+ *  user-facing way to set the stored string exactly, and the only one a
+ *  `fireEvent.change` can drive — a contenteditable has no value setter. Both
+ *  editors answer to the same accessible name, so this finds whichever shows. */
+const instructionsField = () => screen.getByRole('textbox', { name: 'Instructions' });
+
+async function editInstructions(value: string) {
+  fireEvent.click(await screen.findByRole('button', { name: 'Raw markdown' }));
+  fireEvent.change(instructionsField(), { target: { value } });
+}
+
 describe('AgentConfigDrawer', () => {
   it('renders the agent form with an escape hatch to the full editor', async () => {
     stubApi();
     mount(<AgentConfigDrawer agentId="agent_1" facet="tools" onClose={vi.fn()} />);
 
     expect(await screen.findByText('Support Lead')).toBeInTheDocument();
-    expect((await screen.findByLabelText('Instructions')) as HTMLTextAreaElement).toHaveValue(
+    expect(await screen.findByRole('textbox', { name: 'Instructions' })).toHaveTextContent(
       'Be helpful.',
     );
     expect(screen.getByRole('link', { name: 'Open full editor' })).toHaveAttribute(
@@ -113,7 +124,7 @@ describe('AgentConfigDrawer', () => {
       <AgentConfigDrawer agentId="agent_1" facet="guardrails" onClose={vi.fn()} />,
     );
 
-    await screen.findByLabelText('Instructions');
+    await screen.findByRole('textbox', { name: 'Instructions' });
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
     // The scrolled element is the Policies section, not some other card.
     expect(scrollIntoView.mock.instances[0]).toBe(container.ownerDocument.getElementById(
@@ -125,9 +136,7 @@ describe('AgentConfigDrawer', () => {
     const fetchMock = stubApi();
     mount(<AgentConfigDrawer agentId="agent_1" facet="tools" onClose={vi.fn()} />);
 
-    fireEvent.change(await screen.findByLabelText('Instructions'), {
-      target: { value: 'Be brief.' },
-    });
+    await editInstructions('Be brief.');
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
     const patch = await vi.waitFor(() => {
@@ -145,7 +154,7 @@ describe('AgentConfigDrawer', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     mount(<AgentConfigDrawer agentId="agent_1" facet="tools" onClose={onClose} />);
 
-    await screen.findByLabelText('Instructions');
+    await screen.findByRole('textbox', { name: 'Instructions' });
     fireEvent.click(screen.getByRole('button', { name: 'Close' })); // the panel's ✕
     expect(confirm).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalled();
@@ -157,9 +166,7 @@ describe('AgentConfigDrawer', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     mount(<AgentConfigDrawer agentId="agent_1" facet="tools" onClose={onClose} />);
 
-    fireEvent.change(await screen.findByLabelText('Instructions'), {
-      target: { value: 'Be brief.' },
-    });
+    await editInstructions('Be brief.');
     fireEvent.click(screen.getByRole('button', { name: 'Close' })); // the panel's ✕
     expect(confirm).toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();

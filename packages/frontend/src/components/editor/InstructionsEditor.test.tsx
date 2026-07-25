@@ -32,6 +32,15 @@ const toggle = () => screen.getByRole('button', { name: 'Raw markdown' });
 const field = () => screen.getByRole('textbox', { name: 'Instructions' });
 
 describe('InstructionsEditor', () => {
+  it('exposes exactly one labelled textbox, whichever editor is showing', () => {
+    render(<Harness initial="plain" />);
+    expect(field().tagName).toBe('DIV'); // the WYSIWYG, named and role'd
+    expect(field()).toHaveAttribute('aria-multiline', 'true');
+
+    fireEvent.click(toggle());
+    expect(field().tagName).toBe('TEXTAREA');
+  });
+
   it('opens in the visual editor for markdown it round-trips', () => {
     render(<Harness initial={'## Refunds\n\n- check the order\n- then refund'} />);
     expect(toggle()).toHaveAttribute('aria-pressed', 'false');
@@ -86,6 +95,20 @@ describe('InstructionsEditor', () => {
     render(<Harness initial={'This is _italic_.'} />);
     fireEvent.change(field(), { target: { value: 'This is _italic_ still.' } });
     expect(stored()).toBe('This is _italic_ still.');
+  });
+
+  it('clears the notice once the raw text no longer needs it — but stays put', () => {
+    render(<Harness initial={'This is _italic_.'} />);
+    const notice = /formatting the visual editor would change/;
+    expect(screen.getByText(notice)).toBeTruthy();
+
+    fireEvent.change(field(), { target: { value: 'This is plain now.' } });
+    expect(screen.queryByText(notice)).toBeNull();
+    // Fixing the text does not yank the user out of the editor they are in.
+    expect(toggle()).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.change(field(), { target: { value: 'Back to _italic_.' } });
+    expect(screen.getByText(notice)).toBeTruthy();
   });
 
   it('emits markdown, not html, when the visual editor is edited', () => {

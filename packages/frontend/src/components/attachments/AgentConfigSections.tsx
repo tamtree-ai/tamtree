@@ -36,6 +36,7 @@ import { NONE, type AgentFormState } from './agent-form';
 import type { useAttachmentCatalogs } from './useAttachmentCatalogs';
 import type { AgentEditor } from './useAgentEditor';
 import type { Agent } from '../../lib/agents';
+import { InstructionsEditor } from '../editor/InstructionsEditor';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
@@ -47,7 +48,6 @@ import {
   type MemoryMode,
 } from '../../lib/memories';
 import { MODEL_TIERS, MODEL_TIER_HINT, MODEL_TIER_LABEL } from '../../lib/routing';
-import { cn } from '../../lib/utils';
 
 /** Which picker is open, if any — one at a time, by the field it fills. */
 type OpenPicker = 'tool_ids' | 'skill_version_ids' | 'knowledge_base_ids' | null;
@@ -130,19 +130,11 @@ export function AgentConfigSections({
             <Label htmlFor="name">Name</Label>
             <Input id="name" value={form.name} onChange={(e) => set('name', e.target.value)} />
           </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="instructions">Instructions</Label>
-            <textarea
-              id="instructions"
-              rows={variant === 'drawer' ? 8 : 16}
-              value={form.instructions}
-              onChange={(e) => set('instructions', e.target.value)}
-              className={cn(
-                'w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink',
-                'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
-              )}
-            />
-          </div>
+          <InstructionsEditor
+            value={form.instructions}
+            onChange={(markdown) => set('instructions', markdown)}
+            minRows={variant === 'drawer' ? 8 : 16}
+          />
         </div>
       </Section>
 

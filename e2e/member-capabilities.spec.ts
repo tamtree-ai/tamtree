@@ -101,12 +101,16 @@ test('closing the drawer with unsaved edits asks first', async ({ page }) => {
 
   await page.getByRole('link', { name: /^Skills:/ }).click();
   const drawer = page.getByRole('dialog');
-  await drawer.getByLabel('Instructions').fill('Edited but not saved.');
+  // Instructions are a WYSIWYG since task 2.2 — a contenteditable, so it holds
+  // text rather than a value. `getByRole` is what excludes the hidden half of
+  // the field; `getByLabel` would match both editors and go strict-mode.
+  const instructions = drawer.getByRole('textbox', { name: 'Instructions' });
+  await instructions.fill('Edited but not saved.');
 
   page.once('dialog', (d) => void d.dismiss());
   await drawer.getByRole('button', { name: 'Close' }).click();
   await expect(drawer).toBeVisible(); // dismissed → still open, edit intact
-  await expect(drawer.getByLabel('Instructions')).toHaveValue('Edited but not saved.');
+  await expect(instructions).toHaveText('Edited but not saved.');
 
   page.once('dialog', (d) => void d.accept());
   await drawer.getByRole('button', { name: 'Close' }).click();

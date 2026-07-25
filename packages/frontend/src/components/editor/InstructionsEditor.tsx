@@ -8,11 +8,14 @@
  * transient render state, never persisted — the P10.20 `ExpressionModeField`
  * precedent, down to the label-row toggle.
  *
- * The round-trip guard (IA2) runs **once, against the value this mounted with**.
- * If TipTap's markdown of that string would not come back identical, the field
- * opens raw with a notice and an explicit Convert — it never rewrites
- * instructions the user did not touch. See `instructions-markdown.ts` for the
- * law itself and why the pipeline is configured the way it is.
+ * The round-trip guard (IA2) decides **which editor opens** from the value this
+ * mounted with: if TipTap's markdown of that string would not come back
+ * identical, the field opens raw rather than rewriting instructions the user did
+ * not touch. The *notice* tracks the live string instead, so it clears itself as
+ * soon as the user has edited the text it is complaining about — and it can only
+ * ever appear in raw mode, since anything the WYSIWYG emits is lossless by
+ * construction. See `instructions-markdown.ts` for the law itself and why the
+ * pipeline is configured the way it is.
  */
 
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
@@ -28,7 +31,7 @@ import {
   Quote,
   SquareCode,
 } from 'lucide-react';
-import { useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 
 import {
   INSTRUCTIONS_PLACEHOLDER,
@@ -60,9 +63,14 @@ export function InstructionsEditor({
   label = 'Instructions',
   minRows = 16,
 }: InstructionsEditorProps) {
-  /* IA2: judged on the mount value only. Re-judging on every keystroke would
-     drop the user into raw mode the moment they typed a lone `*`. */
-  const [lossy, setLossy] = useState(() => !isLosslessMarkdown(value));
+  /* Whether the *current* string survives the visual editor. Memoized on the
+     string, so it costs one throwaway parse per distinct value — and it can
+     only ever be true in raw mode, because anything the WYSIWYG emits is
+     lossless by construction. Keeping it live is what stops the notice going
+     stale under someone editing the very text it is complaining about. */
+  const lossy = useMemo(() => !isLosslessMarkdown(value), [value]);
+  /* Which editor *opens* is the mount-time judgement, and only that: re-judging
+     would yank the user into raw mode the moment they typed a lone `*`. */
   const [raw, setRaw] = useState(lossy);
   const minHeight = minRows * ROW_PX;
 
@@ -75,6 +83,12 @@ export function InstructionsEditor({
     content: value,
     editorProps: {
       attributes: {
+        /* ProseMirror gives a contenteditable div no role of its own, so
+           assistive tech — and `getByRole('textbox')` — would not see a text
+           field here at all. Naming it makes the same query find whichever of
+           the two editors is showing. */
+        role: 'textbox',
+        'aria-multiline': 'true',
         'aria-label': label,
         class: cn(
           'tiptap-instructions w-full px-[11px] py-[7px] text-[13px] leading-relaxed text-ink',
@@ -131,8 +145,7 @@ export function InstructionsEditor({
    *  edit, so the dirty bar shows it and Discard undoes it. */
   const convert = () => {
     onChange(roundTripMarkdown(value));
-    setLossy(false);
-    setRaw(false);
+    setRaw(false); // `lossy` follows the new value on its own
   };
 
   return (

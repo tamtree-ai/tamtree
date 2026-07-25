@@ -699,7 +699,7 @@ async def _create_kb(conn: AsyncConnection, workspace_id: str, kb: ResourceEnvel
         {
             "id": str(uuid7()),
             "ws": workspace_id,
-            "name": kb.metadata.display_name or kb.metadata.name,
+            "name": kb.metadata.name,
             "description": kb.spec.get("description") or "",
             "ctt": kb.spec.get("chunk_target_tokens") or 800,
             "cop": kb.spec.get("chunk_overlap_pct") or 15,
@@ -840,7 +840,7 @@ async def _upsert_agent(
         agent_id, version = str(uuid7()), 1
         await conn.execute(
             text("INSERT INTO agents (id, workspace_id, name) VALUES (:id, :ws, :name)"),
-            {"id": agent_id, "ws": workspace_id, "name": agent.metadata.display_name or name},
+            {"id": agent_id, "ws": workspace_id, "name": name},
         )
         report.created_("Agent", name)
     version_id = await _insert_version(
@@ -953,7 +953,7 @@ async def _upsert_flow(
             {
                 "id": flow_id,
                 "ws": workspace_id,
-                "name": flow.metadata.display_name or name,
+                "name": name,
                 "flow_type": flow_type,
                 "task_queue": task_queue,
                 "definition": json.dumps(rewritten.model_dump()),

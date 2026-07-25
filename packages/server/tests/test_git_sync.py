@@ -247,6 +247,58 @@ async def test_reimport_updates_by_name_as_new_draft_version(
     assert versions == 2  # the re-import added a new version
 
 
+async def test_display_name_never_becomes_the_identity_name(
+    ws_app: FastAPI, app_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    # These tables carry no display column, so their `name` IS the sync
+    # identity: refs resolve against it and a re-import upserts by it. Writing
+    # `display_name` there instead broke both for any resource whose display
+    # name differs from its slug — the agent's `handbook` ref stopped resolving
+    # (`sync_ref_missing`) and a second import created duplicates.
+    snapshot = _sample_snapshot()
+    snapshot["knowledge/handbook.yaml"] = _env(
+        "KnowledgeBase", "handbook", {"description": "Company handbook"}, display="Company Handbook"
+    )
+    snapshot["agents/helper.yaml"] = _env(
+        "Agent",
+        "helper",
+        {
+            "instructions": "Help the user.",
+            "memory_mode": "long_term",
+            "allow_general_subagents": False,
+            "knowledge_bases": ["handbook"],
+        },
+        display="The Helper",
+    )
+    snapshot["flows/filter-noop.yaml"] = _env(
+        "Flow",
+        "filter-noop",
+        yaml.safe_load(Path(_EXAMPLES / "filter-noop.flow.json").read_text()),
+        display="Filter (no-op)",
+    )
+
+    ws, _ = await _register(ws_app, admin_engine, "d")
+    async with _tx(app_engine, ws) as conn:
+        await import_workspace(conn, ws, registry, snapshot)
+    async with _tx(app_engine, ws) as conn:
+        report = await import_workspace(conn, ws, registry, snapshot)
+
+    # Idempotent by slug: the second pass updates, it does not create duplicates.
+    assert not report.created
+    async with _tx(app_engine, ws) as conn:
+        for table, slug in (
+            ("knowledge_bases", "handbook"),
+            ("agents", "helper"),
+            ("flows", "filter-noop"),
+        ):
+            rows = await conn.execute(
+                text(f"SELECT name FROM {table} WHERE workspace_id = :ws"),
+                {"ws": ws},
+            )
+            names = list(rows.scalars().all())
+            assert names == [slug], f"{table} stored {names!r}, expected the slug {slug!r}"
+
+
 async def test_managed_by_code_round_trips(
     ws_app: FastAPI, app_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
 ) -> None:

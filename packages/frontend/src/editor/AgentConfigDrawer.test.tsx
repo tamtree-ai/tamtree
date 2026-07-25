@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -46,15 +46,16 @@ function stubApi(agent: () => Agent = () => AGENT) {
     const url = String(input);
     if (init?.method === 'PATCH') return json(agent());
     if (url.endsWith('/api/agents/agent_1')) return json(agent());
-    if (url.endsWith('/api/tools')) {
-      return json({
-        items: [
-          { id: 't1', name: 'orders', side_effecting: false },
-          { id: 't2', name: 'refunds', side_effecting: true },
-        ],
-      });
+    if (url.includes('/api/tools')) {
+      // The picker calls this with `q` / `mcp_server_id` / `limit`, so match on
+      // the path rather than the whole URL.
+      const items = [
+        { id: 't1', name: 'orders', side_effecting: false, mcp_server_id: null },
+        { id: 't2', name: 'refunds', side_effecting: true, mcp_server_id: null },
+      ];
+      return json({ items, total: items.length });
     }
-    return json({ items: [] });
+    return json({ items: [], total: 0 });
   });
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
@@ -168,9 +169,14 @@ describe('AgentConfigDrawer', () => {
 
     expect(await screen.findByRole('link', { name: /Tools: 1 tool/ })).toBeInTheDocument();
 
-    // Attach the second tool in the drawer; the refetch reflects it.
+    // Attach the second tool through the picker; the refetch reflects it.
     current = { ...AGENT, tool_ids: ['t1', 't2'] };
-    fireEvent.click(await screen.findByRole('checkbox', { name: /refunds/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Add tool/ }));
+    // By name: the drawer itself is a dialog too.
+    const picker = within(screen.getByRole('dialog', { name: 'Add tools' }));
+    fireEvent.change(picker.getByLabelText('Search tools'), { target: { value: 'refunds' } });
+    fireEvent.click(await picker.findByRole('checkbox', { name: /refunds/ }));
+    fireEvent.click(picker.getByRole('button', { name: 'Add 1 tool' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
     expect(

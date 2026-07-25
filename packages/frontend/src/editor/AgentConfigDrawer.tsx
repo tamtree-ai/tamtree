@@ -36,7 +36,7 @@ export interface AgentConfigDrawerProps {
 }
 
 export function AgentConfigDrawer({ agentId, facet, onClose }: AgentConfigDrawerProps) {
-  const { form, set, toggle, save, agentQuery, dirty } = useAgentEditor(agentId);
+  const { form, set, toggle, attach, picked, save, agentQuery, dirty } = useAgentEditor(agentId);
   const catalogs = useAttachmentCatalogs();
   const body = useRef<HTMLDivElement | null>(null);
 
@@ -102,6 +102,9 @@ export function AgentConfigDrawer({ agentId, facet, onClose }: AgentConfigDrawer
             form={form}
             set={set}
             toggle={toggle}
+            attach={attach}
+            picked={picked}
+            agent={agent}
             catalogs={catalogs}
             variant="drawer"
           />

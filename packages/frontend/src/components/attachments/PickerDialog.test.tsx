@@ -194,7 +194,12 @@ describe('PickerDialog staging', () => {
     expect(screen.getByRole('button', { name: 'Add 2 tools' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Add 2 tools' }));
-    expect(onCommit).toHaveBeenCalledWith(['t1', 't2']);
+    // Whole options, not ids: the caller has to name a brand-new row before the
+    // next load brings its server summary.
+    expect(onCommit).toHaveBeenCalledWith([
+      expect.objectContaining({ id: 't1', name: 'Look up orders' }),
+      expect.objectContaining({ id: 't2', name: 'Issue refunds' }),
+    ]);
     expect(onClose).toHaveBeenCalled();
   });
 

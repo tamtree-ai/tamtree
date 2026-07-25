@@ -99,8 +99,12 @@ export interface PickerDialogProps {
   adapter: PickerAdapter;
   /** Ids already on the agent — shown checked and locked, never re-added. */
   attached: string[];
-  /** The staged ids, handed over in one go when the user commits. */
-  onCommit: (ids: string[]) => void;
+  /**
+   * The staged picks, handed over in one go when the user commits. Whole options,
+   * not just ids: the caller has to render a row for a brand-new attachment
+   * immediately, and only the picker knows its name until the next save reloads.
+   */
+  onCommit: (picked: PickerOption[]) => void;
   title?: string;
   description?: string;
   /** Footer-left escape hatch, e.g. "Can't find it? Connect an MCP server". */
@@ -122,7 +126,9 @@ export function PickerDialog({
 }: PickerDialogProps) {
   const plural = adapter.plural ?? `${adapter.noun}s`;
   const [query, setQuery] = useState('');
-  const [staged, setStaged] = useState<string[]>([]);
+  // Whole options, so a pick survives switching between search and browse — and
+  // so the commit can name what it added.
+  const [staged, setStaged] = useState<PickerOption[]>([]);
   const [expanded, setExpanded] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const settledQuery = useDebouncedValue(query.trim(), debounceMs);
@@ -161,9 +167,11 @@ export function PickerDialog({
     enabled: isOpen && !searching && !groupsQuery && Boolean(browseQuery),
   });
 
-  const toggle = (id: string) =>
+  const toggle = (option: PickerOption) =>
     setStaged((current) =>
-      current.includes(id) ? current.filter((value) => value !== id) : [...current, id],
+      current.some((staged) => staged.id === option.id)
+        ? current.filter((staged) => staged.id !== option.id)
+        : [...current, option],
     );
 
   /** ↑/↓ walk the rows; Space/Enter is the checkbox's own job. */
@@ -327,8 +335,8 @@ function PickerGroupContents({
 }: {
   query: PickerQuery<PickerResult>;
   attached: Set<string>;
-  staged: string[];
-  onToggle: (id: string) => void;
+  staged: PickerOption[];
+  onToggle: (option: PickerOption) => void;
   plural: string;
 }) {
   const contents = useQuery({ queryKey: query.queryKey, queryFn: query.queryFn });
@@ -363,8 +371,8 @@ function OptionList({
 }: {
   options: PickerOption[];
   attached: Set<string>;
-  staged: string[];
-  onToggle: (id: string) => void;
+  staged: PickerOption[];
+  onToggle: (option: PickerOption) => void;
   empty: string;
 }) {
   if (options.length === 0) {
@@ -388,9 +396,9 @@ function OptionList({
               type="checkbox"
               data-picker-option
               className="accent-brand"
-              checked={isAttached || staged.includes(option.id)}
+              checked={isAttached || staged.some((pick) => pick.id === option.id)}
               disabled={disabled}
-              onChange={() => onToggle(option.id)}
+              onChange={() => onToggle(option)}
             />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[13px] text-ink">{option.name}</span>

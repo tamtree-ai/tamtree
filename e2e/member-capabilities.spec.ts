@@ -14,6 +14,8 @@
 
 import { expect, test, type Page } from '@playwright/test';
 
+import { attachFirstTool, detachTool } from './agent-attachments';
+
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
 
@@ -63,15 +65,10 @@ test('a read-through tile configures the lead in place, and the tiles update', a
   await expect(drawer.getByRole('link', { name: 'Open full editor' })).toBeVisible();
   expect(page.url()).toBe(url); // DoD-3, literally
 
-  // Toggle a tool *in the Tools section* — the facet the tile reads. (Toggling
-  // any checkbox in the drawer would edit whichever section happened to come
-  // first, and the tools tile would rightly not move.)
-  const toolBox = drawer
-    .locator('div.scroll-mt-20', { has: page.getByRole('heading', { name: 'Tools', exact: true }) })
-    .locator('input[type=checkbox]')
-    .first();
-  const wasAttached = await toolBox.isChecked();
-  await toolBox.setChecked(!wasAttached);
+  // Attach a tool *in the Tools section* — the facet the tile reads. Since Task
+  // 1.5 that means the section's own "+ Add tool" picker, so this also covers
+  // the picker's lazy per-source browse against real data.
+  const attached = await attachFirstTool(drawer, page);
   await drawer.getByRole('button', { name: 'Save changes' }).click();
   await expect(drawer.getByText('Saved')).toBeVisible();
 
@@ -83,11 +80,7 @@ test('a read-through tile configures the lead in place, and the tiles update', a
   // also proves the round trip a second time, in the other direction.
   await tools.click();
   const reopened = page.getByRole('dialog');
-  await reopened
-    .locator('div.scroll-mt-20', { has: page.getByRole('heading', { name: 'Tools', exact: true }) })
-    .locator('input[type=checkbox]')
-    .first()
-    .setChecked(wasAttached);
+  await detachTool(reopened, page, attached);
   await reopened.getByRole('button', { name: 'Save changes' }).click();
   await expect(reopened.getByText('Saved')).toBeVisible();
   await reopened.getByRole('button', { name: 'Close' }).click();

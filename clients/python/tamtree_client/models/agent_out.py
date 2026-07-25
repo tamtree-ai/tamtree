@@ -1,0 +1,219 @@
+import datetime
+from collections.abc import Mapping
+from typing import Any, TypeVar, Union, cast
+
+from attrs import define as _attrs_define
+from attrs import field as _attrs_field
+from dateutil.parser import isoparse
+
+T = TypeVar("T", bound="AgentOut")
+
+
+@_attrs_define
+class AgentOut:
+    """
+    Attributes:
+        allow_general_subagents (bool):
+        created_at (datetime.datetime):
+        id (str):
+        instructions (str):
+        knowledge_base_ids (list[str]):
+        memory_mode (str):
+        model_profile_id (Union[None, str]):
+        model_profile_name (Union[None, str]):
+        model_tier (Union[None, str]):
+        name (str):
+        persona_id (Union[None, str]):
+        persona_name (Union[None, str]):
+        policy_ids (list[str]):
+        skill_version_ids (list[str]):
+        tool_ids (list[str]):
+        updated_at (datetime.datetime):
+        version (int):
+    """
+
+    allow_general_subagents: bool
+    created_at: datetime.datetime
+    id: str
+    instructions: str
+    knowledge_base_ids: list[str]
+    memory_mode: str
+    model_profile_id: Union[None, str]
+    model_profile_name: Union[None, str]
+    model_tier: Union[None, str]
+    name: str
+    persona_id: Union[None, str]
+    persona_name: Union[None, str]
+    policy_ids: list[str]
+    skill_version_ids: list[str]
+    tool_ids: list[str]
+    updated_at: datetime.datetime
+    version: int
+    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        allow_general_subagents = self.allow_general_subagents
+
+        created_at = self.created_at.isoformat()
+
+        id = self.id
+
+        instructions = self.instructions
+
+        knowledge_base_ids = self.knowledge_base_ids
+
+        memory_mode = self.memory_mode
+
+        model_profile_id: Union[None, str]
+        model_profile_id = self.model_profile_id
+
+        model_profile_name: Union[None, str]
+        model_profile_name = self.model_profile_name
+
+        model_tier: Union[None, str]
+        model_tier = self.model_tier
+
+        name = self.name
+
+        persona_id: Union[None, str]
+        persona_id = self.persona_id
+
+        persona_name: Union[None, str]
+        persona_name = self.persona_name
+
+        policy_ids = self.policy_ids
+
+        skill_version_ids = self.skill_version_ids
+
+        tool_ids = self.tool_ids
+
+        updated_at = self.updated_at.isoformat()
+
+        version = self.version
+
+        field_dict: dict[str, Any] = {}
+        field_dict.update(self.additional_properties)
+        field_dict.update(
+            {
+                "allow_general_subagents": allow_general_subagents,
+                "created_at": created_at,
+                "id": id,
+                "instructions": instructions,
+                "knowledge_base_ids": knowledge_base_ids,
+                "memory_mode": memory_mode,
+                "model_profile_id": model_profile_id,
+                "model_profile_name": model_profile_name,
+                "model_tier": model_tier,
+                "name": name,
+                "persona_id": persona_id,
+                "persona_name": persona_name,
+                "policy_ids": policy_ids,
+                "skill_version_ids": skill_version_ids,
+                "tool_ids": tool_ids,
+                "updated_at": updated_at,
+                "version": version,
+            }
+        )
+
+        return field_dict
+
+    @classmethod
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        d = dict(src_dict)
+        allow_general_subagents = d.pop("allow_general_subagents")
+
+        created_at = isoparse(d.pop("created_at"))
+
+        id = d.pop("id")
+
+        instructions = d.pop("instructions")
+
+        knowledge_base_ids = cast(list[str], d.pop("knowledge_base_ids"))
+
+        memory_mode = d.pop("memory_mode")
+
+        def _parse_model_profile_id(data: object) -> Union[None, str]:
+            if data is None:
+                return data
+            return cast(Union[None, str], data)
+
+        model_profile_id = _parse_model_profile_id(d.pop("model_profile_id"))
+
+        def _parse_model_profile_name(data: object) -> Union[None, str]:
+            if data is None:
+                return data
+            return cast(Union[None, str], data)
+
+        model_profile_name = _parse_model_profile_name(d.pop("model_profile_name"))
+
+        def _parse_model_tier(data: object) -> Union[None, str]:
+            if data is None:
+                return data
+            return cast(Union[None, str], data)
+
+        model_tier = _parse_model_tier(d.pop("model_tier"))
+
+        name = d.pop("name")
+
+        def _parse_persona_id(data: object) -> Union[None, str]:
+            if data is None:
+                return data
+            return cast(Union[None, str], data)
+
+        persona_id = _parse_persona_id(d.pop("persona_id"))
+
+        def _parse_persona_name(data: object) -> Union[None, str]:
+            if data is None:
+                return data
+            return cast(Union[None, str], data)
+
+        persona_name = _parse_persona_name(d.pop("persona_name"))
+
+        policy_ids = cast(list[str], d.pop("policy_ids"))
+
+        skill_version_ids = cast(list[str], d.pop("skill_version_ids"))
+
+        tool_ids = cast(list[str], d.pop("tool_ids"))
+
+        updated_at = isoparse(d.pop("updated_at"))
+
+        version = d.pop("version")
+
+        agent_out = cls(
+            allow_general_subagents=allow_general_subagents,
+            created_at=created_at,
+            id=id,
+            instructions=instructions,
+            knowledge_base_ids=knowledge_base_ids,
+            memory_mode=memory_mode,
+            model_profile_id=model_profile_id,
+            model_profile_name=model_profile_name,
+            model_tier=model_tier,
+            name=name,
+            persona_id=persona_id,
+            persona_name=persona_name,
+            policy_ids=policy_ids,
+            skill_version_ids=skill_version_ids,
+            tool_ids=tool_ids,
+            updated_at=updated_at,
+            version=version,
+        )
+
+        agent_out.additional_properties = d
+        return agent_out
+
+    @property
+    def additional_keys(self) -> list[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties

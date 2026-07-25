@@ -1,0 +1,15 @@
+# The code-first Tamtree project (DP-B) for the support-triage suite.
+# `tamtree compile` imports each build target's entrypoint, compiles the returned
+# Pipeline/Crew builder to canonical §17.10 YAML, and writes it under dist/ in
+# Git-sync layout. Deploy only the compiled artifacts (`tamtree push --dir dist`).
+#
+# Both targets depend on the sentiment node plugin being installed (it provides
+# `nodes.sentiment`), so `pip install -e ../plugin` before `tamtree compile`.
+name: support-triage
+src: src
+dist: dist
+build:
+  - name: intake
+    entrypoint: support_triage.pipeline:build
+  - name: triage-crew
+    entrypoint: support_triage.crew:build

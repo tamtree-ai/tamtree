@@ -115,7 +115,11 @@ class ManualTriggerNode:
     )
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
-        return {"main": [Item()]}
+        # Pass through any payload injected as the trigger's input — an eval
+        # case's staged input, a CLI/editor run's payload — falling back to a
+        # single empty item for a plain no-input manual run (mirrors the webhook
+        # trigger). Without this a manual-trigger flow can never receive input.
+        return {"main": ctx.input_items() or [Item()]}
 
 
 class WebhookTriggerNode:

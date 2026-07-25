@@ -49,9 +49,7 @@ async def test_blob_is_non_transferable_across_credentials(app_engine: AsyncEngi
         assert blob[:1] == _VERSION_AAD
         # Opens under its own row identity.
         assert (
-            await crypto.decrypt(
-                conn, workspace_id, blob, aad=credential_aad(workspace_id, cred_a)
-            )
+            await crypto.decrypt(conn, workspace_id, blob, aad=credential_aad(workspace_id, cred_a))
             == '{"api_key":"secret"}'
         )
         # The same DEK, a different credential id — the AAD binding rejects it.

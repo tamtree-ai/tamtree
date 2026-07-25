@@ -208,6 +208,26 @@ def _retry_policy_for(node: PlanNode) -> RetryPolicy:
     )
 
 
+# DP-C/C7: a node-step activity paused on a breakpoint must not be timed out or
+# retried out from under the debugger. In dev mode the workflow gives it an hour
+# and a single attempt; prod is unchanged. Pure functions of (node, dev_mode) —
+# deterministic, so scheduling replays identically (dev_mode defaults False on
+# replayed histories, i.e. the prod path).
+_DEV_NODE_TIMEOUT = timedelta(hours=1)
+
+
+def _node_step_timeout(node: PlanNode, dev_mode: bool) -> timedelta:
+    return _DEV_NODE_TIMEOUT if dev_mode else timedelta(seconds=node.timeout_s or 120)
+
+
+def _node_step_heartbeat(dev_mode: bool) -> timedelta | None:
+    return None if dev_mode else timedelta(seconds=30)
+
+
+def _node_step_retry(node: PlanNode, dev_mode: bool) -> RetryPolicy:
+    return RetryPolicy(maximum_attempts=1) if dev_mode else _retry_policy_for(node)
+
+
 def _error_code(error: ActivityError) -> str:
     """Surface the §6.7 EXPR_ERROR code; other causes keep their type name."""
     cause = error.cause
@@ -446,9 +466,9 @@ class PipelineWorkflow:
                 results[node.id] = await workflow.execute_activity_method(
                     step_activity,
                     NodeStepInput(run=inp, node_id=node.id),
-                    start_to_close_timeout=timedelta(seconds=node.timeout_s or 120),
-                    heartbeat_timeout=timedelta(seconds=30),
-                    retry_policy=_retry_policy_for(node),
+                    start_to_close_timeout=_node_step_timeout(node, plan.dev_mode),
+                    heartbeat_timeout=_node_step_heartbeat(plan.dev_mode),
+                    retry_policy=_node_step_retry(node, plan.dev_mode),
                 )
             except ActivityError as error:
                 if node.on_error == "stop":

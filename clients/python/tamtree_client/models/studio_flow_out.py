@@ -1,0 +1,234 @@
+import datetime
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, Union, cast
+
+from attrs import define as _attrs_define
+from attrs import field as _attrs_field
+from dateutil.parser import isoparse
+
+from ..models.studio_flow_out_publish_status import StudioFlowOutPublishStatus
+from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.flow_tag_out import FlowTagOut
+    from ..models.studio_flow_out_definition_type_0 import StudioFlowOutDefinitionType0
+
+
+T = TypeVar("T", bound="StudioFlowOut")
+
+
+@_attrs_define
+class StudioFlowOut:
+    """A flow as the editor sees it: the mutable draft, plus the published
+    version number (0 = never published) for the eval-gate status line and
+    the activation state for the Active toggle.
+
+    `publish_status` reflects the latest version's promotion state (P7.5):
+    `idle` (published/none), `pending_gate` (a publish is running its gate),
+    or `blocked` (the last publish attempt failed its gate). The per-suite
+    breakdown lives on `GET /flows/{id}/publish-status`.
+
+        Attributes:
+            created_at (datetime.datetime):
+            definition (Union['StudioFlowOutDefinitionType0', None]):
+            flow_type (str):
+            id (str):
+            is_active (bool):
+            name (str):
+            published_version (int):
+            updated_at (datetime.datetime):
+            folder_id (Union[None, Unset, str]):
+            managed_by (Union[Literal['code'], None, Unset]):
+            publish_status (Union[Unset, StudioFlowOutPublishStatus]):  Default: StudioFlowOutPublishStatus.IDLE.
+            tags (Union[Unset, list['FlowTagOut']]):
+    """
+
+    created_at: datetime.datetime
+    definition: Union["StudioFlowOutDefinitionType0", None]
+    flow_type: str
+    id: str
+    is_active: bool
+    name: str
+    published_version: int
+    updated_at: datetime.datetime
+    folder_id: Union[None, Unset, str] = UNSET
+    managed_by: Union[Literal["code"], None, Unset] = UNSET
+    publish_status: Union[Unset, StudioFlowOutPublishStatus] = StudioFlowOutPublishStatus.IDLE
+    tags: Union[Unset, list["FlowTagOut"]] = UNSET
+    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        from ..models.studio_flow_out_definition_type_0 import StudioFlowOutDefinitionType0
+
+        created_at = self.created_at.isoformat()
+
+        definition: Union[None, dict[str, Any]]
+        if isinstance(self.definition, StudioFlowOutDefinitionType0):
+            definition = self.definition.to_dict()
+        else:
+            definition = self.definition
+
+        flow_type = self.flow_type
+
+        id = self.id
+
+        is_active = self.is_active
+
+        name = self.name
+
+        published_version = self.published_version
+
+        updated_at = self.updated_at.isoformat()
+
+        folder_id: Union[None, Unset, str]
+        if isinstance(self.folder_id, Unset):
+            folder_id = UNSET
+        else:
+            folder_id = self.folder_id
+
+        managed_by: Union[Literal["code"], None, Unset]
+        if isinstance(self.managed_by, Unset):
+            managed_by = UNSET
+        else:
+            managed_by = self.managed_by
+
+        publish_status: Union[Unset, str] = UNSET
+        if not isinstance(self.publish_status, Unset):
+            publish_status = self.publish_status.value
+
+        tags: Union[Unset, list[dict[str, Any]]] = UNSET
+        if not isinstance(self.tags, Unset):
+            tags = []
+            for tags_item_data in self.tags:
+                tags_item = tags_item_data.to_dict()
+                tags.append(tags_item)
+
+        field_dict: dict[str, Any] = {}
+        field_dict.update(self.additional_properties)
+        field_dict.update(
+            {
+                "created_at": created_at,
+                "definition": definition,
+                "flow_type": flow_type,
+                "id": id,
+                "is_active": is_active,
+                "name": name,
+                "published_version": published_version,
+                "updated_at": updated_at,
+            }
+        )
+        if folder_id is not UNSET:
+            field_dict["folder_id"] = folder_id
+        if managed_by is not UNSET:
+            field_dict["managed_by"] = managed_by
+        if publish_status is not UNSET:
+            field_dict["publish_status"] = publish_status
+        if tags is not UNSET:
+            field_dict["tags"] = tags
+
+        return field_dict
+
+    @classmethod
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.flow_tag_out import FlowTagOut
+        from ..models.studio_flow_out_definition_type_0 import StudioFlowOutDefinitionType0
+
+        d = dict(src_dict)
+        created_at = isoparse(d.pop("created_at"))
+
+        def _parse_definition(data: object) -> Union["StudioFlowOutDefinitionType0", None]:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                definition_type_0 = StudioFlowOutDefinitionType0.from_dict(data)
+
+                return definition_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["StudioFlowOutDefinitionType0", None], data)
+
+        definition = _parse_definition(d.pop("definition"))
+
+        flow_type = d.pop("flow_type")
+
+        id = d.pop("id")
+
+        is_active = d.pop("is_active")
+
+        name = d.pop("name")
+
+        published_version = d.pop("published_version")
+
+        updated_at = isoparse(d.pop("updated_at"))
+
+        def _parse_folder_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        folder_id = _parse_folder_id(d.pop("folder_id", UNSET))
+
+        def _parse_managed_by(data: object) -> Union[Literal["code"], None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            managed_by_type_0 = cast(Literal["code"], data)
+            if managed_by_type_0 != "code":
+                raise ValueError(f"managed_by_type_0 must match const 'code', got '{managed_by_type_0}'")
+            return managed_by_type_0
+            return cast(Union[Literal["code"], None, Unset], data)
+
+        managed_by = _parse_managed_by(d.pop("managed_by", UNSET))
+
+        _publish_status = d.pop("publish_status", UNSET)
+        publish_status: Union[Unset, StudioFlowOutPublishStatus]
+        if isinstance(_publish_status, Unset):
+            publish_status = UNSET
+        else:
+            publish_status = StudioFlowOutPublishStatus(_publish_status)
+
+        tags = []
+        _tags = d.pop("tags", UNSET)
+        for tags_item_data in _tags or []:
+            tags_item = FlowTagOut.from_dict(tags_item_data)
+
+            tags.append(tags_item)
+
+        studio_flow_out = cls(
+            created_at=created_at,
+            definition=definition,
+            flow_type=flow_type,
+            id=id,
+            is_active=is_active,
+            name=name,
+            published_version=published_version,
+            updated_at=updated_at,
+            folder_id=folder_id,
+            managed_by=managed_by,
+            publish_status=publish_status,
+            tags=tags,
+        )
+
+        studio_flow_out.additional_properties = d
+        return studio_flow_out
+
+    @property
+    def additional_keys(self) -> list[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties

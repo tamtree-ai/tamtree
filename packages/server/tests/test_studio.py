@@ -163,6 +163,37 @@ async def test_flow_draft_crud_roundtrip(api: httpx.AsyncClient) -> None:
     assert (await api.get(f"/api/flows/{flow['id']}")).status_code == 404
 
 
+async def test_code_managed_flow_requires_override_to_hand_edit(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """DP-B/B4: a `managed_by: code` flow's source of truth is the repo. A draft
+    PUT that changes the definition is refused (409) unless `override_managed`,
+    which the studio sets only after its explicit-override confirm."""
+    flow = await _create_flow(api, name="coded flow")
+    # a push would set this; stamp it directly here (git_sync owns the push path)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE flows SET managed_by = 'code' WHERE id = :id"), {"id": flow["id"]}
+        )
+
+    got = (await api.get(f"/api/flows/{flow['id']}")).json()
+    assert got["managed_by"] == "code"
+
+    changed = dict(DRAFT_DEFINITION, nodes_in_order=["start", "greet"])
+    blocked = await api.put(f"/api/flows/{flow['id']}", json={"definition": changed}, headers=CSRF)
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["error"]["code"] == "managed_by_code"
+
+    overridden = await api.put(
+        f"/api/flows/{flow['id']}",
+        json={"definition": changed, "override_managed": True},
+        headers=CSRF,
+    )
+    assert overridden.status_code == 200, overridden.text
+    # provenance is sticky: a hand-edit doesn't take the flow out of code management
+    assert overridden.json()["managed_by"] == "code"
+
+
 CREW_DEFINITION: dict[str, Any] = {
     "flow_type": "crew",
     "nodes": [{"id": "lead", "type": "tamtree.agent", "position": [0.0, 0.0], "params": {}}],

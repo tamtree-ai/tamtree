@@ -1,0 +1,29 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: triage-crew
+  managed_by: code
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: crew
+  nodes:
+  - id: lead
+    type: tamtree.agent
+    type_version: 1
+    params:
+      agent_id: triage-lead
+    position:
+    - 0.0
+    - 0.0
+    settings:
+      retry_on_fail: false
+      max_retries: 3
+      on_error: stop
+      timeout_s: null
+    credentials: {}
+  connections: []
+  nodes_in_order:
+  - lead
+  pinned_data: {}
+  settings:
+    error_flow_id: null

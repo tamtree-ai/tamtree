@@ -30,7 +30,13 @@ from tamtree_server.auth import generate_api_key
 from tamtree_server.dev_tools import DEV_ACTION_ENTRYPOINT
 from tamtree_server.v1 import _validate_definition
 
-__all__ = ["DEV_EMAIL", "DEV_PASSWORD", "SeedSummary", "default_examples_dir", "seed_dev"]
+__all__ = [
+    "DEV_EMAIL",
+    "DEV_PASSWORD",
+    "SeedSummary",
+    "default_examples_dir",
+    "seed_dev",
+]
 
 DEV_EMAIL = "dev@tamtree.local"
 DEV_PASSWORD = "tamtree dev sandbox"  # ≥ MIN_PASSWORD_CHARS; dev/test only
@@ -446,7 +452,12 @@ async def seed_dev(
                     "name": DEV_API_KEY_NAME,
                     "key_hash": key_hash,
                     "prefix": prefix,
-                    "scopes": ["run:flow", "read:runs", "write:flows"],
+                    # `admin` is required by `POST /v1/sync/import` — i.e. by
+                    # `tamtree push`, the first thing a developer does with this
+                    # key (USER-GUIDE §3.1). Scoped to the local `--dev`
+                    # sandbox workspace only; production keys are minted at
+                    # `/api/keys` with the narrowest scopes that fit the job.
+                    "scopes": ["run:flow", "read:runs", "write:flows", "admin"],
                 },
             )
 

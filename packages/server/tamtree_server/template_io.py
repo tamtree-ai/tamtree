@@ -235,6 +235,49 @@ def scan_package_for_secrets(package: TemplatePackage) -> None:
         )
 
 
+# -- external-dependency slot lint (§17.9 v2: mcp/knowledge slots) --------------
+
+# Keys in a packaged resource spec that bind an external MCP server or KB. Such
+# a binding must name a `requires` slot, never embed an endpoint (DP-D rule:
+# "declare the requirement, bind it at install, never embed an endpoint").
+_SLOT_BINDING_KEY = re.compile(r"mcp|knowledge|kb", re.IGNORECASE)
+_URL_SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*://", re.IGNORECASE)
+
+
+def _walk_slot_urls(value: object, key: str, findings: list[str]) -> None:
+    """Recurse a resource spec; flag raw URLs found under MCP/knowledge keys."""
+    if isinstance(value, dict):
+        for child_key, child in value.items():
+            _walk_slot_urls(child, str(child_key), findings)
+    elif isinstance(value, list):
+        for item in value:
+            _walk_slot_urls(item, key, findings)
+    elif (
+        isinstance(value, str)
+        and _SLOT_BINDING_KEY.search(key)
+        and _URL_SCHEME.match(value.strip())
+    ):
+        findings.append(f"{key} = {value!r}")
+
+
+def lint_external_slot_refs(package: TemplatePackage) -> None:
+    """Packaged resources reference external MCP servers and knowledge bases only
+    by `requires` slot name — a raw endpoint URL in an MCP/KB field is refused."""
+    findings: list[str] = []
+    for path, resource in package.resources:
+        resource_findings: list[str] = []
+        _walk_slot_urls(resource.spec, "", resource_findings)
+        findings.extend(f"{path}: {f}" for f in resource_findings)
+    if findings:
+        raise TemplateError(
+            "external_ref_not_a_slot",
+            "a packaged resource embeds an external MCP/knowledge endpoint URL "
+            "directly; declare it under `spec.requires.mcp` or `spec.requires.knowledge` "
+            "as a slot and reference it by slot name so the importer can bind their own",
+            detail=findings,
+        )
+
+
 # -- plugin requirements (§17.8 fail-fast) --------------------------------------
 
 
@@ -611,6 +654,7 @@ async def export_flow_package(
         resources=resources,
     )
     scan_package_for_secrets(package)  # §17.9: export refuses secret material
+    lint_external_slot_refs(package)  # §17.9 v2: external deps as slots, not URLs
     return package
 
 

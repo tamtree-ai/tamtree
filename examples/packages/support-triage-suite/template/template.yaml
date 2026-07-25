@@ -1,0 +1,42 @@
+apiVersion: tamtree.dev/v1
+kind: Template
+metadata:
+  name: support-triage-suite
+  version: 1.0.0
+  description: >-
+    A complete, hermetic support-triage package that exercises the whole Tamtree
+    developer platform: a custom sentiment node (Path B plugin), an order-lookup
+    MCP tool (Path A), a code-first triage crew + intake pipeline (DP-B), and this
+    template that binds them. Ships zero credentials — every external dependency
+    is a slot the importer binds at install.
+  license: Apache-2.0
+  publisher: tamtree-examples
+spec:
+  requires:
+    # The importer binds each capability slot to their own resource at install;
+    # nothing here names an endpoint, key, or URL (that would fail the package
+    # secret scan and the raw-URL slot lint).
+    models:
+      - capability: chat+tools
+        slot: primary
+      - capability: embeddings
+        slot: embedder
+    plugins:
+      - name: tamtree-nodes-sentiment
+        contracts:
+          plugin: "^1.0"
+    mcp:
+      - slot: orders
+        description: Order-lookup MCP server exposing lookup_order_tool.
+        tools:
+          - lookup_order_tool
+    knowledge:
+      - slot: product-docs
+        description: Product help-center KB the triage lead grounds answers in.
+        embedder: embedder
+  resources:
+    - skills/triage-policy.yaml
+    - knowledge/product-docs.yaml
+    - agents/triage-lead.yaml
+    - flows/intake.yaml
+    - flows/triage-crew.yaml

@@ -130,6 +130,9 @@ class StudioFlowCreate(BaseModel):
 class StudioFlowUpdate(BaseModel):
     name: str | None = None
     definition: FlowDefinition | None = None
+    # DP-B/B4: saving a hand-edit to a `managed_by: code` flow requires an explicit
+    # override — the repo is its source of truth, so the studio confirms first.
+    override_managed: bool = False
 
 
 class StudioTestRunIn(BaseModel):
@@ -167,6 +170,9 @@ class StudioFlowOut(BaseModel):
     publish_status: Literal["idle", "pending_gate", "blocked"] = "idle"
     folder_id: str | None = None  # flow organization (P9.3)
     tags: list[FlowTagOut] = []
+    # DP-B/B4: "code" ⇒ compiled from a code project; the editor shows a banner and
+    # requires an explicit override before saving hand-edits. None = studio-managed.
+    managed_by: Literal["code"] | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -313,7 +319,7 @@ _FLOW_SELECT = (
     "  ORDER BY lv.version DESC LIMIT 1) AS latest_status,"
     " (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', t.id, 'name', t.name)"
     "   ORDER BY t.name), '[]'::jsonb) FROM flow_tags ft JOIN tags t ON t.id = ft.tag_id"
-    "  WHERE ft.flow_id = f.id) AS tags"
+    "  WHERE ft.flow_id = f.id) AS tags, f.managed_by"
     " FROM flows f LEFT JOIN flow_versions v ON v.id = f.active_version_id"
 )
 
@@ -346,6 +352,7 @@ def _flow_out(row: Any) -> StudioFlowOut:
         publish_status=_publish_status(getattr(row, "latest_status", None)),
         folder_id=str(row.folder_id) if row.folder_id is not None else None,
         tags=[FlowTagOut(id=str(t["id"]), name=t["name"]) for t in row.tags],
+        managed_by=row.managed_by,
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -519,7 +526,22 @@ async def update_flow(
     if body.definition is not None:
         _validate_definition(body.definition, deps.registry)
     async with _tx(deps, ctx.workspace_id) as conn:
-        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        current = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        # B4: a code-managed flow's source of truth is the repo. A hand-edit needs an
+        # explicit override (the studio confirms first); without it, refuse rather
+        # than silently clobber what the next `tamtree push` would overwrite.
+        if (
+            body.definition is not None
+            and current.managed_by == "code"
+            and not body.override_managed
+        ):
+            raise ApiError(
+                409,
+                "managed_by_code",
+                "This flow is managed by code — the repository is its source of truth. "
+                "Edit it in code and `tamtree push`, or override to hand-edit "
+                "(your change will be overwritten by the next push).",
+            )
         if body.definition is not None:
             await _check_skill_attachments(conn, body.definition, deps.registry)
         if body.name is not None:
@@ -1172,9 +1194,7 @@ async def test_run(
     _validate_definition(definition, deps.registry)
     # SEC-D3: a draft test-run reaches SubprocessToolRuntime without publishing —
     # gate Code nodes here too (OSS default allows all).
-    await check_compute_entitlements(
-        deps.db, ctx, registry=deps.registry, definition=definition
-    )
+    await check_compute_entitlements(deps.db, ctx, registry=deps.registry, definition=definition)
     start_node_id = body.start_node_id if body is not None else None
     if start_node_id is not None:
         _check_partial_run(definition, deps.registry, start_node_id)

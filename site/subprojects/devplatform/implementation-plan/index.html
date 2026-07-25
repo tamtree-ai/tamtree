@@ -1,0 +1,1423 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Agent-first workflow orchestrator — self-host docs">
+      
+      
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+    
+    
+      
+        <title>Developer Platform — Implementation Plan (executor: Claude Opus) - Tamtree</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../../assets/stylesheets/main.ec1eaa64.min.css">
+      
+        
+        <link rel="stylesheet" href="../../../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="green" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#developer-platform-implementation-plan-executor-claude-opus" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../../.." title="Tamtree" class="md-header__button md-logo" aria-label="Tamtree" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Tamtree
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Developer Platform — Implementation Plan (executor: Claude Opus)
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="green" data-md-color-accent="indigo"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="green" data-md-color-accent="indigo"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/tamtree/tamtree" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../../.." title="Tamtree" class="md-nav__button md-logo" aria-label="Tamtree" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Tamtree
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/tamtree/tamtree" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quickstart (Compose)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../self-hosting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Self-host production guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../authoring-nodes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Authoring nodes & tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../triggers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Triggers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../polling-triggers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Polling triggers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../plugins/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP (client & server)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../widgets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embeddable widget
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../cloud-extensibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cloud extensibility (what runs where)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../api-reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#0-executor-preamble-read-before-any-task" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0. Executor preamble (read before any task)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#wave-1-dp-a-foundations-schema-freeze-scaffolds" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Wave 1 — DP-A foundations (schema freeze + scaffolds)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Wave 1 — DP-A foundations (schema freeze + scaffolds)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a1-manifest-lifecycle-fields" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A1 — Manifest lifecycle fields
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a2-requires-v2-external-dependency-slots" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A2 — requires v2: external dependency slots
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a3-tamtree-new-tool-mcp-scaffold" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A3 — tamtree new tool --mcp scaffold
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a4-generated-client-sdks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A4 — Generated client SDKs
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a5-cloud-extensibility-matrix-r1-docs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A5 — Cloud extensibility matrix (R1, docs)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#wave-2-dp-b-authoring-sdk-tamtree_sdkauthoring" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Wave 2 — DP-B authoring SDK (tamtree_sdk.authoring)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Wave 2 — DP-B authoring SDK (tamtree_sdk.authoring)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#b1-core-builders-compiler" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        B1 — Core builders + compiler
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#b2-node-factories-from-manifests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        B2 — Node factories from manifests
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#b3-python-project-scaffold-determinism-gate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        B3 — Python project scaffold + determinism gate
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#b4-managed_by-code" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        B4 — managed_by: code
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#b5-target-pinned-compilation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        B5 — Target-pinned compilation
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#b6-json-schemas-for-yaml-kinds" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        B6 — JSON Schemas for YAML kinds
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#wave-3-dp-c-developer-loop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Wave 3 — DP-C developer loop
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Wave 3 — DP-C developer loop">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#c1-cli-contexts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C1 — CLI contexts
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#c2-tamtree-dev" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C2 — tamtree dev
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#c3-tamtree-eval-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C3 — tamtree eval run
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#c4-tamtree-replay-run-watch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C4 — tamtree replay + run --watch
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#c5-tamtree-chat" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C5 — tamtree chat
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#c6-tamtree-testkit-package" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C6 — tamtree-testkit package
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#c7-debug-ergonomics-ci-recipe" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C7 — Debug ergonomics + CI recipe
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#wave-4-the-example-package-the-definition-of-done" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Wave 4 — the example package (the definition of done)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Wave 4 — the example package (the definition of done)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#e1-build-examplespackagessupport-triage-suite" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        E1 — Build examples/packages/support-triage-suite/
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#e2-the-journey-script-ci-release-blocking" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        E2 — The journey script (CI, release-blocking)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#e3-walkthrough-doc" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        E3 — Walkthrough doc
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#status-tracker-executor-maintains-the-subprojects-only-tracker" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Status tracker (executor maintains; the subproject's only tracker)
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="developer-platform-implementation-plan-executor-claude-opus">Developer Platform — Implementation Plan (executor: Claude Opus)<a class="headerlink" href="#developer-platform-implementation-plan-executor-claude-opus" title="Permanent link">&para;</a></h1>
+<p><strong>Date:</strong> 2026-07-20 · <strong>Executes in:</strong> product repo <code>~/sites/tamtree</code>, feature branch <code>feat/devplatform-w1</code>
+<strong>Scope:</strong> DP-A (foundations) + DP-B (authoring SDK) + DP-C (developer loop) + the R10 schema
+freeze, capped by a worked <strong>example package</strong> that proves the whole framework end-to-end.
+<strong>Out of scope (later waves):</strong> the registry service (DP-D), Cloud custom-code runtime (DP-E),
+per-tenant deployments (DP-F).</p>
+<hr />
+<h2 id="0-executor-preamble-read-before-any-task">0. Executor preamble (read before any task)<a class="headerlink" href="#0-executor-preamble-read-before-any-task" title="Permanent link">&para;</a></h2>
+<p><strong>Read first, in order:</strong> the gap analysis at
+<code>~/sites/multiagent/changes/2026-07-20-developer-platform/gap-analysis.md</code> (especially §6 DP-B
+guardrails, §7 local dev model, and the <code>requires</code> v2 block in DP-D), then in the product repo:
+<code>UNIFIED-ARCHITECTURE.md</code> §17.8–§17.10, §18.2, §20; <code>packages/sdk/tamtree_sdk/flowdef.py</code>,
+<code>plugin_manifest.py</code>, <code>resources.py</code>; <code>packages/plugin-sdk/</code>; <code>packages/server/tamtree_server/cli.py</code>.</p>
+<p><strong>Setup step (before A1):</strong> copy this plan and <code>gap-analysis.md</code> into the product repo as
+<code>docs/subprojects/devplatform/</code> on branch <code>feat/devplatform-w1</code> (the D8 pattern — the product
+repo carries its own copy of what it implements) and commit. The status tracker you maintain is
+the copy in the <strong>planning repo</strong> (this folder).</p>
+<p><strong>Baseline — what already exists (extend, never recreate):</strong> the CLI
+(<code>packages/server/tamtree_server/cli.py</code>, argparse) already implements <code>api</code>, <code>webhook</code>, <code>db
+upgrade</code>, <code>worker</code>, <code>run</code>, <code>seed</code>, <code>keys</code>, <code>template package|install</code>, <code>login</code> (stores instance
+URL + API key), <code>pull</code>, <code>push</code>, <code>diff</code>, <code>plugin test</code>. The Makefile provides <code>bootstrap</code>,
+<code>infra</code>, <code>dev</code>, <code>worker</code>, <code>gates</code> (= lint + test), <code>kernel-smoke</code>, <code>journey</code>. All new CLI verbs
+join this parser; all new checks join these targets. <strong>Sequencing dependency:</strong> if the P10
+kernel-smoke work is still open when you start, land/verify <code>make kernel-smoke</code> green first —
+this plan's rule 1 depends on it as the baseline.</p>
+<p><strong>Hard rules (violating any of these fails the wave, regardless of green tests):</strong></p>
+<ol>
+<li><strong>No kernel edits for features.</strong> <code>tamtree-kernel-smoke</code> must stay green; adding authoring/
+   CLI features never edits <code>packages/engine</code> or <code>packages/ai</code> (§20.2). New code lives in
+   <code>packages/sdk</code> (models/authoring), <code>packages/server</code> (API), CLI entry points, and new
+   packages (<code>tamtree-testkit</code>).</li>
+<li><strong>DP-B guardrails verbatim</strong> (gap-analysis §6): compile is local-only; no runtime
+   compilation; one canonical artifact (no DSL-only features — schema grows first, via §20.3);
+   deterministic compilation; <code>managed_by: code</code> one-way discipline; target-pinned compile.</li>
+<li><strong>Append-only contracts.</strong> Every model change in <code>packages/sdk</code> adds optional fields with
+   defaults; nothing is renamed or removed; every changed Protocol updates its contract-test
+   base in the same commit (§20.3).</li>
+<li><strong>Secrets never in artifacts.</strong> No task may cause a key, token, or URL-with-credentials to
+   appear in YAML, manifests, or the example package. The secret scan must pass on everything
+   the plan produces.</li>
+<li><strong>Import-linter + license audit stay green</strong> after every task. New deps must satisfy §18.3.</li>
+<li><strong>One commit per task</strong>, message prefixed <code>devplatform:</code>. No AI-attribution trailers.</li>
+<li><strong>Checkpoint protocol</strong> (planning-repo CLAUDE.md): batch = 2–3 tasks; stop and ask
+   Proceed / Stop-&amp;-hand-over between batches; track status in the table at the bottom of this
+   file (this folder is the subproject tracker — do NOT touch the shared ROADMAP.md).</li>
+</ol>
+<p><strong>Gates to run after every task:</strong> <code>make gates</code> (lint + test) · <code>make kernel-smoke</code> (whenever
+<code>packages/sdk</code> or <code>packages/engine</code> is touched) · targeted <code>uv run pytest</code> on the touched
+package for the inner loop. Import-linter and license audit run inside <code>make gates</code>/CI — if
+they don't yet, wiring them in is part of the first task that would violate them.</p>
+<hr />
+<h2 id="wave-1-dp-a-foundations-schema-freeze-scaffolds">Wave 1 — DP-A foundations (schema freeze + scaffolds)<a class="headerlink" href="#wave-1-dp-a-foundations-schema-freeze-scaffolds" title="Permanent link">&para;</a></h2>
+<h3 id="a1-manifest-lifecycle-fields">A1 — Manifest lifecycle fields<a class="headerlink" href="#a1-manifest-lifecycle-fields" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Build:</strong> add optional <code>license: str | None</code> and <code>publisher: str | None</code> (+ <code>homepage</code>,
+  <code>repository</code>) to the plugin manifest model (<code>plugin_manifest.py</code>) and the template manifest
+  model. Surface them in manifest validation errors when malformed (SPDX-id check for
+  <code>license</code>, warn-only).</li>
+<li><strong>Accept:</strong> existing manifests without the fields still validate (append-only test); a
+  manifest with <code>license: "Apache-2.0", publisher: "acme"</code> round-trips; contract-test bases
+  updated in the same commit.</li>
+</ul>
+<h3 id="a2-requires-v2-external-dependency-slots">A2 — <code>requires</code> v2: external dependency slots<a class="headerlink" href="#a2-requires-v2-external-dependency-slots" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Build:</strong> extend the template-manifest <code>requires</code> model with <code>mcp</code> (slot, description,
+  tools list) and <code>knowledge</code> (slot, description, optional embedder slot-ref) exactly as
+  specified in gap-analysis DP-D. Extend the single validation function: slot names unique
+  across families; <code>knowledge.embedder</code> must reference a declared model slot; resources may
+  reference external deps <strong>only by slot name</strong> (lint: no raw URLs in MCP/KB fields of
+  packaged resources).</li>
+<li><strong>Accept:</strong> the worked YAML block from gap-analysis parses to a typed model and re-serializes
+  identically; a package resource containing a raw MCP URL fails validation with a
+  plain-language error naming the slot mechanism.</li>
+</ul>
+<h3 id="a3-tamtree-new-tool-mcp-scaffold">A3 — <code>tamtree new tool --mcp</code> scaffold<a class="headerlink" href="#a3-tamtree-new-tool-mcp-scaffold" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Build:</strong> CLI subcommand rendering an MCP-server project (pyproject, <code>server.py</code>,
+  <code>tools.py</code> with one typed sample tool, pytest skeleton, <code>.vscode/launch.json</code> running the
+  server under debugpy).</li>
+<li><strong>Accept:</strong> scaffolded project's own tests pass in a fresh venv (<code>uv run pytest</code> inside it);
+  the sample server starts and lists its tool over stdio (asserted by a subprocess test).</li>
+</ul>
+<h3 id="a4-generated-client-sdks">A4 — Generated client SDKs<a class="headerlink" href="#a4-generated-client-sdks" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Build:</strong> CI job + <code>make clients</code>: generate <code>tamtree-client</code> (Python, via
+  <code>openapi-python-client</code>, MIT) and <code>@tamtree/client</code> (TS, via <code>openapi-typescript</code>, MIT) from
+  the FastAPI OpenAPI schema into <code>clients/</code>; both generators satisfy §18.3 — do not
+  substitute others without checking the license allowlist. Smoke test = kickoff a seeded
+  flow and read its run status against a dev-loop instance.</li>
+<li><strong>Accept:</strong> <code>make clients &amp;&amp; git diff --exit-code clients/</code> in CI (generation is
+  deterministic and committed); smoke test green in the e2e job.</li>
+</ul>
+<h3 id="a5-cloud-extensibility-matrix-r1-docs">A5 — Cloud extensibility matrix (R1, docs)<a class="headerlink" href="#a5-cloud-extensibility-matrix-r1-docs" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Build:</strong> <code>docs/cloud-extensibility.md</code> in the product repo: the per-rung self-host vs Cloud
+  matrix + the invariant <em>"tenant-authored code never executes in-process in a shared
+  service"</em>; cross-link from SEC-G1 section of the repo's architecture copy.</li>
+<li><strong>Accept:</strong> doc exists, matrix covers all six ladder rungs, invariant quoted verbatim.</li>
+</ul>
+<p><strong>Wave-1 end goal (verify before Wave 2):</strong> <code>packages/sdk</code> contract tests green including new
+fields; a developer can scaffold and debug an MCP tool with F5; the schema every later wave
+depends on is frozen.</p>
+<hr />
+<h2 id="wave-2-dp-b-authoring-sdk-tamtree_sdkauthoring">Wave 2 — DP-B authoring SDK (<code>tamtree_sdk.authoring</code>)<a class="headerlink" href="#wave-2-dp-b-authoring-sdk-tamtree_sdkauthoring" title="Permanent link">&para;</a></h2>
+<h3 id="b1-core-builders-compiler">B1 — Core builders + compiler<a class="headerlink" href="#b1-core-builders-compiler" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Build:</strong> <code>tamtree_sdk/authoring/</code>: <code>Pipeline()</code>, <code>Crew()</code>, <code>Agent()</code>, <code>node(...)</code>,
+  <code>&gt;&gt;</code>-style connection helpers; <code>.compile() -&gt; FlowDefinition</code> computing node ids (stable:
+  slugified var/name, collision-suffixed), <code>nodes_in_order</code> (topological), connections.
+  Compile output validates via the <strong>existing single validation function</strong> — the compiler
+  calls it, never reimplements it.</li>
+<li><strong>Accept:</strong> golden tests — a builder script reproduces the §17.10 worked example
+  (<code>github-issues-to-slack</code>) byte-identical after YAML serialization; compile of the same
+  source twice ⇒ identical bytes (determinism test); an invalid graph (cycle, unknown port)
+  fails with the validator's error, not a compiler-specific one.</li>
+</ul>
+<h3 id="b2-node-factories-from-manifests">B2 — Node factories from manifests<a class="headerlink" href="#b2-node-factories-from-manifests" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Build:</strong> <code>authoring.nodes</code> factory: for every registered <code>NodeManifest</code>, expose a typed
+  constructor (params → keyword args with types from the manifest; unknown param = TypeError
+  at author time). Generation happens at import time from the local registry — no codegen
+  files committed.</li>
+<li><strong>Accept:</strong> <code>nodes.slack(channel=..., text=...)</code> compiles to the correct <code>NodeInstance</code>;
+  passing an undeclared param raises before compile; works for every node in <code>packages/nodes</code>
+  (parametrized test over the registry).</li>
+</ul>
+<h3 id="b3-python-project-scaffold-determinism-gate">B3 — Python project scaffold + determinism gate<a class="headerlink" href="#b3-python-project-scaffold-determinism-gate" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Build:</strong> <code>tamtree new crew --python</code> → project layout per gap-analysis (src/, <code>tamtree.yaml</code>,
+  <code>dist/</code>, testkit test skeleton); <code>tamtree compile</code> writes <code>dist/</code>; <code>tamtree push</code> pushes
+  <code>dist/</code> only.</li>
+<li><strong>Accept:</strong> scaffold compiles out of the box; <code>tamtree compile &amp;&amp; git diff --exit-code dist/</code>
+  passes on the untouched scaffold (the CI recipe from guardrail 4).</li>
+</ul>
+<h3 id="b4-managed_by-code">B4 — <code>managed_by: code</code><a class="headerlink" href="#b4-managed_by-code" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Build:</strong> push from a code project stamps resource metadata <code>managed_by: code</code>; studio flow
+  editor shows a warning banner + explicit-override confirm before saving hand-edits to such a
+  flow; <code>tamtree pull</code> emits YAML unchanged (never Python).</li>
+<li><strong>Accept:</strong> API test — push stamps the field; Playwright test — banner appears and save
+  requires confirm; pull of a code-managed flow yields valid §17.10 YAML.</li>
+</ul>
+<h3 id="b5-target-pinned-compilation">B5 — Target-pinned compilation<a class="headerlink" href="#b5-target-pinned-compilation" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Build:</strong> compiled <code>NodeInstance</code>s carry <code>type_version</code> from the manifests compiled
+  against (already in schema); <code>tamtree validate --against &lt;context&gt;</code> (stub context handling
+  until C1 lands: accepts a URL) checks every pin + <code>apiVersion</code> against the target's
+  registry/API and reports per-node diagnostics.</li>
+<li><strong>Accept:</strong> compiling against a local registry with node v2, validating against a target
+  exposing only v1 ⇒ named, per-node error; matching target ⇒ clean pass.</li>
+</ul>
+<h3 id="b6-json-schemas-for-yaml-kinds">B6 — JSON Schemas for YAML kinds<a class="headerlink" href="#b6-json-schemas-for-yaml-kinds" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Build:</strong> <code>make schemas</code> exports JSON Schema for every §17.10 <code>kind</code> to <code>schemas/</code>;
+  committed, determinism-gated like clients.</li>
+<li><strong>Accept:</strong> <code>examples/</code> YAML validates against the schemas in CI; a deliberately broken
+  fixture fails.</li>
+</ul>
+<p><strong>Wave-2 end goal:</strong> the CrewAI parity journey — <code>tamtree new crew --python</code> → edit → compile →
+run locally → push — works end-to-end with IDE type-checking, and every DP-B guardrail has a
+test proving it (local-only compile is structural: grep-test that server/engine never import
+<code>tamtree_sdk.authoring</code>; add it to import-linter rules).</p>
+<hr />
+<h2 id="wave-3-dp-c-developer-loop">Wave 3 — DP-C developer loop<a class="headerlink" href="#wave-3-dp-c-developer-loop" title="Permanent link">&para;</a></h2>
+<h3 id="c1-cli-contexts">C1 — CLI contexts<a class="headerlink" href="#c1-cli-contexts" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Build:</strong> <code>~/.tamtree/config.yaml</code> with named contexts (url, api key ref, workspace).
+  <strong>Extend the existing <code>tamtree login</code></strong> (URL + API key paste — no device flow; do not build
+  server-side auth) with <code>--context &lt;name&gt;</code>; add <code>tamtree use &lt;name&gt;</code> and a global
+  <code>--context</code> flag on <code>push/pull/diff/run/validate/eval/template</code>. Local is just a context;
+  keys stored via OS keyring when available (<code>keyring</code>, MIT), else file chmod 0600.</li>
+<li><strong>Accept:</strong> two contexts (local + a second local workspace posing as "cloud") switchable in
+  tests; no key material ever printed or written to the project dir.</li>
+</ul>
+<h3 id="c2-tamtree-dev">C2 — <code>tamtree dev</code><a class="headerlink" href="#c2-tamtree-dev" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Build:</strong> watch a Git-sync-layout directory (and <code>dist/</code> of code projects): on change →
+  validate → push draft to the context workspace; debounced; failures print the validator's
+  plain-language errors and keep watching.</li>
+<li><strong>Accept:</strong> e2e — edit a flow YAML, see the draft updated in the workspace via API within 2s;
+  an invalid edit reports the error and does not push.</li>
+</ul>
+<h3 id="c3-tamtree-eval-run">C3 — <code>tamtree eval run</code><a class="headerlink" href="#c3-tamtree-eval-run" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Build:</strong> run a WS4 eval suite headless against a context; <code>--json</code> machine-readable
+  output (per-case scores, gate verdict); nonzero exit on gate failure (the CI primitive).</li>
+<li><strong>Accept:</strong> FakeModel-scripted suite passes/fails deterministically in CI; JSON schema of the
+  output documented + asserted.</li>
+</ul>
+<h3 id="c4-tamtree-replay-run-watch">C4 — <code>tamtree replay</code> + <code>run --watch</code><a class="headerlink" href="#c4-tamtree-replay-run-watch" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Build:</strong> <code>replay &lt;run&gt; --from &lt;step&gt;</code> over WS1 partial execution API; <code>run --watch</code>
+  streams §17.4 SSE events rendered as think/act/observe lines with per-step token/cost.</li>
+<li><strong>Accept:</strong> e2e — a failed seeded run replays from the failing node and completes; <code>--watch</code>
+  output snapshot-tested against a FakeModel run.</li>
+</ul>
+<h3 id="c5-tamtree-chat">C5 — <code>tamtree chat</code><a class="headerlink" href="#c5-tamtree-chat" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Build:</strong> terminal conversational harness for an agent/crew draft in a context workspace
+  (SSE in, messages out; HiL approval prompts inline).</li>
+<li><strong>Accept:</strong> scripted FakeModel conversation e2e including one approve/reject round-trip.</li>
+</ul>
+<h3 id="c6-tamtree-testkit-package">C6 — <code>tamtree-testkit</code> package<a class="headerlink" href="#c6-tamtree-testkit-package" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Build:</strong> new package <code>packages/testkit</code>: pytest fixtures — <code>tamtree_instance</code> (dev-loop
+  or Compose-backed), <code>fake_model</code> (scripted turns incl. tool calls), <code>run_flow(path|compiled)</code>
+  returning a typed result (outputs, events, cost) for assertions. Reuses <code>tamtree seed --dev</code>
+  fixtures — one fixture path, not two.</li>
+<li><strong>Accept:</strong> the B3 scaffold's skeleton test passes using only public testkit API; testkit
+  itself ships contract-style docs-tested examples.</li>
+</ul>
+<h3 id="c7-debug-ergonomics-ci-recipe">C7 — Debug ergonomics + CI recipe<a class="headerlink" href="#c7-debug-ergonomics-ci-recipe" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Build:</strong> <code>--debug</code> flag on worker entry points (debugpy listen; <strong>dev-only — prod boot
+  refuses</strong>, same pattern as <code>TAMTREE_DEV_PLUGINS_DIR</code>); <code>TAMTREE_ENV=dev</code> stretches activity
+  start-to-close timeouts and pins retries to 1; reference GitHub Action
+  (<code>examples/ci/tamtree-ci.yml</code>): compile → determinism gate → validate --against → push →
+  eval gate.</li>
+<li><strong>Accept:</strong> breakpoint-paused node activity does not get retried out from under the debugger
+  in dev mode (integration test with an artificially slow node); prod-mode boot with <code>--debug</code>
+  refuses with a clear error; the Action runs green in this repo's CI against the dev loop.</li>
+</ul>
+<p><strong>Wave-3 end goal:</strong> clone → gated publish entirely headless: a CI job proves
+<code>new --python → compile → test (testkit) → eval run → push --context</code> with zero studio
+interaction.</p>
+<hr />
+<h2 id="wave-4-the-example-package-the-definition-of-done">Wave 4 — the example package (the definition of done)<a class="headerlink" href="#wave-4-the-example-package-the-definition-of-done" title="Permanent link">&para;</a></h2>
+<p>The framework is done when this package exists, works, and is exercised by CI forever after.</p>
+<h3 id="e1-build-examplespackagessupport-triage-suite">E1 — Build <code>examples/packages/support-triage-suite/</code><a class="headerlink" href="#e1-build-examplespackagessupport-triage-suite" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>support-triage-suite/
+├── suite.yaml                          # informative index only (see note below)
+├── plugin/                             # programmatic custom node (Path B)
+│   ├── pyproject.toml                  # entry point: tamtree.nodes → sentiment
+│   ├── tamtree-plugin.toml             # kinds=[&quot;node&quot;], permissions=[], license, publisher
+│   └── src/tamtree_nodes_sentiment/    # pure-Python heuristic sentiment node — no
+│       ├── manifest.py                 #   network, no deps (runs everywhere, incl. CI)
+│       └── node.py
+├── mcp-tool/                           # external tool (Path A)
+│   └── src/orders_mcp/server.py        # lookup_order(order_id) → fixture data
+├── workflow/                           # DP-B code-first project
+│   ├── tamtree.yaml
+│   ├── src/support_triage/
+│   │   ├── crew.py                     # triage Crew: lead agent, knowledge slot
+│   │   │                               #   &quot;product-docs&quot;, MCP slot &quot;orders&quot;,
+│   │   │                               #   delegate member &quot;escalations&quot;
+│   │   ├── pipeline.py                 # intake Pipeline using nodes.sentiment(...)
+│   │   └── skills/triage-policy.md
+│   ├── dist/                           # compiled YAML (determinism-gated)
+│   └── tests/test_suite.py             # testkit + FakeModel scripts
+└── template/
+    ├── template.yaml                   # requires: models(chat+tools primary,
+    │                                   #   embeddings embedder), plugins(sentiment),
+    │                                   #   mcp(orders: tools=[lookup_order]),
+    │                                   #   knowledge(product-docs) — NO credentials
+    └── (resources = symlink/copy of workflow/dist + skills)
+</code></pre></div>
+<p>Design constraints: <strong>zero external credentials</strong> (FakeModel + fixture MCP ⇒ runs in CI);
+exercises every Wave-1–3 deliverable; secret scan clean.</p>
+<p><em><code>suite.yaml</code> note:</em> the suite format is <strong>not</strong> a platform contract in this wave (the registry
+that would consume it is DP-D). Write it as a plain informative index —
+<code>{name, version, parts: {plugin: plugin/, mcp: mcp-tool/, workflow: workflow/, template:
+template/}}</code> — read by <code>journey.sh</code> only. Do not add server or SDK code for it.</p>
+<h3 id="e2-the-journey-script-ci-release-blocking">E2 — The journey script (CI, release-blocking)<a class="headerlink" href="#e2-the-journey-script-ci-release-blocking" title="Permanent link">&para;</a></h3>
+<p><code>examples/packages/support-triage-suite/journey.sh</code> — headless, against the dev loop:
+1. boot + <code>tamtree seed --dev</code>; create context <code>local</code>.
+2. install plugin (editable) → node appears in registry (API assert).
+3. start orders MCP server; register in workspace; bind check sees <code>lookup_order</code>.
+4. <code>tamtree compile</code> in workflow/ → determinism gate.
+5. <code>validate --against local</code> → clean (then: uninstall plugin, validate again → <strong>must fail</strong>
+   with the per-slot plugin error; reinstall).
+6. push; <code>managed_by: code</code> stamped (API assert).
+7. testkit tests green (crew delegates, calls MCP tool, searches the KB; pipeline runs the
+   sentiment node); <code>eval run</code> suite passes its gate.
+8. <code>tamtree template package</code> → secret scan clean → install into a <strong>second</strong> workspace,
+   binding all four slot families → test-run succeeds there.
+9. exit 0 only if every step asserted.</p>
+<ul>
+<li><strong>Accept:</strong> journey green in CI; deliberately breaking any single guardrail (mutate one) is
+  caught by at least one step — spot-check three (raw URL in a resource → step 5; secret in
+  template → step 8; hand-edit dist/ → step 4).</li>
+</ul>
+<h3 id="e3-walkthrough-doc">E3 — Walkthrough doc<a class="headerlink" href="#e3-walkthrough-doc" title="Permanent link">&para;</a></h3>
+<p><code>docs/building-a-package.md</code>: the suite as a narrative tutorial (the plugin-developer journey
+from gap-analysis §7), linking every step to the CLI command the reader runs.</p>
+<p><strong>Overall definition of done (all must hold):</strong>
+- [ ] Journey script green in CI and wired as release-blocking.
+- [ ] Kernel smoke, import-linter (incl. the new no-<code>authoring</code>-in-server rule), license
+      audit, secret scan: all green.
+- [ ] Every DP-B guardrail has a named test.
+- [ ] CrewAI-parity journey reproducible by a human following only <code>docs/building-a-package.md</code>.
+- [ ] All SDK changes append-only (contract tests from the previous release still pass).
+- [ ] Status table below fully updated; planning-repo ROADMAP.md untouched (fold on merge).</p>
+<hr />
+<h2 id="status-tracker-executor-maintains-the-subprojects-only-tracker">Status tracker (executor maintains; the subproject's only tracker)<a class="headerlink" href="#status-tracker-executor-maintains-the-subprojects-only-tracker" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Task</th>
+<th>Status</th>
+<th>Commit</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A1–A5</td>
+<td>pending</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>B1–B6</td>
+<td>pending</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>C1–C7</td>
+<td>pending</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>E1–E3</td>
+<td>pending</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../../..", "features": ["navigation.sections", "navigation.top", "content.code.copy"], "search": "../../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      
+    
+  </body>
+</html>

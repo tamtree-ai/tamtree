@@ -95,6 +95,28 @@ jobs:
       # the smoke itself — the microkernel claim, falsifiable.
       - run: make kernel-smoke
 
+  clients:
+    name: generated client SDKs are committed + current (DP-A/R9)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+      - run: corepack enable
+      # Regenerate both clients from the /v1 OpenAPI schema and fail if the
+      # committed clients/ are stale — deterministic (pinned tool versions).
+      - run: make clients-check
+
+  schemas:
+    name: resource JSON Schemas are committed + current (DP-B/B6)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      # Regenerate the §17.10 kind schemas from the SDK models and fail if the
+      # committed schemas/ are stale — deterministic (pydantic model_json_schema).
+      - run: make schemas-check
+
   docs-build:
     name: mkdocs build --strict (P10.6)
     runs-on: ubuntu-latest

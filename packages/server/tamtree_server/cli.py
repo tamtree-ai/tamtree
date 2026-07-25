@@ -13,7 +13,7 @@ import os
 import re
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -229,6 +229,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
             ws_max_concurrent_heavy=settings.ws_max_concurrent_heavy,
             egress_block_private=settings.egress_block_private_effective(),
             max_poll_response_bytes=settings.max_poll_response_bytes,
+            dev_mode=settings.env == "dev",  # DP-C/C7: debugger-friendly node timeouts
         ),
         object_store=object_store,
         flows=flows,
@@ -257,7 +258,22 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     )
 
 
-def _run_worker(queues: list[str], namespace: str | None) -> None:
+def _start_debugpy(env: str, host: str = "127.0.0.1", port: int = 5678) -> None:
+    """`tamtree worker --debug` (DP-C/C7): attach a debugpy listener so a node
+    activity can be stepped in an IDE. Dev-only — prod boot refuses, the same
+    discipline as `TAMTREE_DEV_PLUGINS_DIR` (SEC-G1) — so a debugger port is never
+    opened on a production worker."""
+    if env == "prod":
+        raise SystemExit("--debug is dev-only and must not be used under TAMTREE_ENV=prod")
+    try:
+        import debugpy
+    except ImportError as exc:
+        raise SystemExit("--debug needs debugpy — install it in the dev env") from exc
+    debugpy.listen((host, port))
+    print(f"[tamtree worker] debugpy listening on {host}:{port} — attach your debugger")
+
+
+def _run_worker(queues: list[str], namespace: str | None, debug: bool = False) -> None:
     import asyncio
 
     from tamtree_engine.temporal import run_worker
@@ -267,6 +283,8 @@ def _run_worker(queues: list[str], namespace: str | None) -> None:
     from tamtree_server.telemetry import configure_telemetry
 
     settings = Settings()
+    if debug:
+        _start_debugpy(settings.env)
     configure_telemetry(settings, component="worker")  # P9.5 OTel (D7: off by default)
     if settings.metrics_port > 0:
         # The worker has no HTTP server of its own; expose its Prometheus
@@ -536,39 +554,61 @@ def _local_snapshot(source: "Path") -> dict[str, bytes]:
     return snapshot
 
 
+def _login(args: "argparse.Namespace") -> int:
+    """`tamtree login <url> [--context NAME]` (DP-C/C1) — store an instance URL +
+    API key as a named context (default: `default`) and switch to it. The key goes
+    to the OS keyring when one is available, else a 0600 config file — never echoed,
+    never written to the project directory."""
+    from tamtree_server import contexts
+
+    key = args.key or os.environ.get("TAMTREE_API_KEY") or input("API key (ttk_...): ").strip()
+    if not key:
+        raise SystemExit("an API key is required")
+    name = args.context or "default"
+    used_keyring = contexts.set_login(name, args.url, key, workspace=args.workspace)
+    where = "the OS keyring" if used_keyring else f"{contexts.config_dir()}/config.yaml (0600)"
+    print(f"logged in to {args.url.rstrip('/')} as context {name!r} — key stored in {where}")
+    return 0
+
+
+def _use(args: "argparse.Namespace") -> int:
+    """`tamtree use <name>` — set the current context (like `kubectl config use-context`)."""
+    from tamtree_server import contexts
+
+    contexts.use(args.name)
+    print(f"switched to context {args.name!r}")
+    return 0
+
+
+def _context_ls(args: "argparse.Namespace") -> int:
+    """`tamtree context ls` — list contexts; the current one is marked with `*`."""
+    from tamtree_server import contexts
+
+    current, ctxs = contexts.list_contexts()
+    if not ctxs:
+        print("no contexts — run `tamtree login <url> --context <name>`")
+        return 0
+    for name, entry in ctxs.items():
+        marker = "*" if name == current else " "
+        ws = f"  workspace={entry['workspace']}" if entry.get("workspace") else ""
+        print(f"{marker} {name}\t{entry.get('url', '')}{ws}")
+    return 0
+
+
 def _sync(args: "argparse.Namespace") -> int:
     """P9.6 `tamtree login|pull|push` — Git sync over HTTP against a running
     instance with a scoped API key (the dev→staging→prod promotion path). The
     endpoints (`/v1/sync/export|import`) require the key's `admin` scope."""
-    import json
     import sys
     import zipfile
     from pathlib import Path
 
     import httpx
 
-    config_path = _sync_config_path()
+    from tamtree_server import contexts
 
-    def _load_config() -> dict[str, str]:
-        if not config_path.exists():
-            raise SystemExit("not logged in — run `tamtree login <url>` first")
-        loaded: dict[str, str] = json.loads(config_path.read_text())
-        return loaded
-
-    if args.sync_command == "login":
-        key = args.key or os.environ.get("TAMTREE_API_KEY") or input("API key (ttk_...): ").strip()
-        if not key:
-            raise SystemExit("an API key is required")
-        config_path.parent.mkdir(parents=True, exist_ok=True)
-        config_path.write_text(
-            json.dumps({"base_url": args.url.rstrip("/"), "api_key": key}, indent=2)
-        )
-        config_path.chmod(0o600)  # the file holds a secret
-        print(f"logged in to {args.url} — config saved to {config_path}")
-        return 0
-
-    config = _load_config()
-    base_url, api_key = config["base_url"], config["api_key"]
+    ctx = contexts.resolve(getattr(args, "context", None))
+    base_url, api_key = ctx.url, ctx.api_key
     headers = {"Authorization": f"Bearer {api_key}"}
 
     try:
@@ -730,12 +770,96 @@ def _report_terminal_run(run: dict[str, Any], wall_start: float) -> int:
     return 0 if status == "succeeded" else 1
 
 
+def _render_event(name: str, data: "dict[str, Any]") -> str | None:
+    """Render one §17.4 SSE run event as a terminal line for `run --watch`
+    (think/act/observe + per-step token/cost). Returns None for events not shown
+    on the CLI (live token deltas, cumulative usage rollups)."""
+    if name == "step_start":
+        node = data.get("node_id") or data.get("node_type") or "?"
+        return f"→ step {node} [{data.get('node_type', '?')}]"
+    if name == "think":
+        return f"  think: {data.get('summary', '')}"
+    if name == "act":
+        verb = "delegate" if data.get("act_type") == "delegate" else "tool"
+        return f"  act: {verb} → {data.get('target', '')}"
+    if name == "observe":
+        return f"  observe: {data.get('summary', '')}"
+    if name == "step_complete":
+        step = str(data.get("step_id", "?"))[:8]
+        return (
+            f"  done {step} {data.get('status', '')} — "
+            f"{data.get('tokens_in', 0)}+{data.get('tokens_out', 0)} tok, "
+            f"${float(data.get('cost_usd', 0)):.4f}, {data.get('duration_ms', 0)}ms"
+        )
+    if name == "awaiting_human":
+        return f"⏸ awaiting {data.get('kind', '')}: {data.get('prompt', '')}"
+    if name == "guardrail":
+        return f"! guardrail {data.get('rule', '')}: {data.get('action', '')}"
+    if name == "run_complete":
+        return (
+            f"● run {data.get('status', '')} — "
+            f"${float(data.get('total_cost_usd', 0)):.4f}, {data.get('duration_ms', 0)}ms"
+        )
+    if name == "run_failed":
+        return f"● run failed [{data.get('error_code', '')}]: {data.get('message', '')}"
+    return None
+
+
+def _iter_sse_events(lines: "Iterable[str]") -> "Iterator[tuple[str, str]]":
+    """Parse an SSE byte/line stream into (event-name, data) pairs. `event:`
+    defaults to `message`; a blank line dispatches; `data:` lines join on `\\n`."""
+    event = "message"
+    data_parts: list[str] = []
+    for raw in lines:
+        line = raw.rstrip("\n").rstrip("\r")
+        if line == "":
+            if data_parts:
+                yield event, "\n".join(data_parts)
+            event, data_parts = "message", []
+            continue
+        if line.startswith(":"):
+            continue  # SSE comment / heartbeat
+        field, _, value = line.partition(":")
+        value = value[1:] if value.startswith(" ") else value
+        if field == "event":
+            event = value.strip()
+        elif field == "data":
+            data_parts.append(value)
+    if data_parts:
+        yield event, "\n".join(data_parts)
+
+
+def _watch_run(client: "httpx.Client", run_id: str) -> int:
+    """Stream a run's §17.4 lifecycle events (`/v1/runs/{id}/stream`, token deltas
+    off) and render them until the terminal frame. Exit 0 iff the run succeeded."""
+    import json
+
+    with client.stream("GET", f"/v1/runs/{run_id}/stream", params={"tokens": "false"}) as response:
+        response.raise_for_status()
+        for name, payload in _iter_sse_events(response.iter_lines()):
+            if name in ("message", "token"):
+                continue
+            try:
+                data = json.loads(payload)
+            except json.JSONDecodeError:
+                continue
+            line = _render_event(name, data)
+            if line:
+                print(line)
+            if name == "run_complete":
+                return 0 if data.get("status") == "succeeded" else 1
+            if name == "run_failed":
+                return 1
+    return 0
+
+
 def _run_remote_flow(
     client: "httpx.Client",
     flow_ref: str,
     *,
     timeout_s: float,
     no_wait: bool,
+    watch: bool = False,
     sleep: Callable[[float], None] = time.sleep,
 ) -> int:
     """Trigger a flow on the logged-in instance and (unless `no_wait`) poll it to
@@ -748,6 +872,10 @@ def _run_remote_flow(
     run = response.json()["run"]
     run_id = run["id"]
     print(f"run {run_id} started")
+    if watch:
+        # stream the §17.4 event feed instead of polling; the stream replays from
+        # the start, so a run already terminal (HTTP 200) still renders in full.
+        return _watch_run(client, run_id)
     if no_wait:
         print(f"run {run_id} {run['status']} — triggered, not waiting")
         return 0
@@ -772,29 +900,350 @@ def _run(args: "argparse.Namespace") -> int:
     """`tamtree run <flow>`: a local flow-definition JSON file runs on an
     ephemeral in-process worker (P1.8); anything else is treated as a flow
     id/name on the logged-in instance and triggered over `/v1` (P9.6)."""
-    import json
     import sys
 
     import httpx
 
+    from tamtree_server import contexts
+
     if Path(args.flow).is_file():
         return _run_flow_file(args.flow)
 
-    config_path = _sync_config_path()
-    if not config_path.exists():
-        raise SystemExit("not logged in — run `tamtree login <url>` first")
-    config: dict[str, str] = json.loads(config_path.read_text())
-    base_url, api_key = config["base_url"], config["api_key"]
+    ctx = contexts.resolve(getattr(args, "context", None))
+    base_url, api_key = ctx.url, ctx.api_key
     headers = {"Authorization": f"Bearer {api_key}"}
     # The POST can legitimately block while the server waits its sync window.
     timeout = httpx.Timeout(10.0, read=120.0)
     try:
         with httpx.Client(base_url=base_url, headers=headers, timeout=timeout) as client:
-            return _run_remote_flow(client, args.flow, timeout_s=args.timeout, no_wait=args.no_wait)
+            return _run_remote_flow(
+                client,
+                args.flow,
+                timeout_s=args.timeout,
+                no_wait=args.no_wait,
+                watch=args.watch,
+            )
     except httpx.HTTPStatusError as error:
         return _report_http_error(error)
     except httpx.HTTPError as error:
         print(f"error: could not reach {base_url}: {error}", file=sys.stderr)
+        return 1
+
+
+def _chat_default_ask(prompt: str) -> str:
+    try:
+        return input(prompt)
+    except EOFError:
+        return ""
+
+
+def _chat_hil_reply(event: "dict[str, Any]", ask: "Callable[[str], str]") -> "dict[str, Any]":
+    """Turn an `awaiting_human` event into the `POST …/message` body: an approval
+    gate maps `approve` / `reject <reason>` / `respond <text>` to a §6.8 decision;
+    an input request just carries the user's text."""
+    prompt = event.get("prompt", "")
+    if event.get("kind") == "approval":
+        reply = ask(f"[approval] {prompt}\n  approve / reject <reason> / respond <text>: ").strip()
+        verb, _, rest = reply.partition(" ")
+        verb = verb.lower()
+        if verb in ("approve", "reject", "respond"):
+            return {"decision": verb, "content": rest.strip()}
+        return {"decision": "respond", "content": reply}  # anything else → a plain reply
+    return {"content": ask(f"{prompt}: ")}
+
+
+def _chat_stream_turn(
+    client: "httpx.Client", conversation_id: str, run_id: str, ask: "Callable[[str], str]"
+) -> int:
+    """Stream one assistant turn: accumulate token deltas into the reply, and when
+    the run parks on `awaiting_human`, prompt inline and POST the decision to the
+    same conversation (the parked run resumes on this same stream). Returns the
+    turn's exit code once the run reaches a terminal frame."""
+    import json
+    import sys
+
+    buffer: list[str] = []
+
+    def _flush() -> None:
+        if buffer:
+            print(f"assistant: {''.join(buffer)}")
+            buffer.clear()
+
+    with client.stream("GET", f"/v1/runs/{run_id}/stream") as response:
+        response.raise_for_status()
+        for name, payload in _iter_sse_events(response.iter_lines()):
+            if name == "message":
+                continue
+            try:
+                data = json.loads(payload)
+            except json.JSONDecodeError:
+                continue
+            if name == "token":
+                buffer.append(str(data.get("delta", "")))
+            elif name == "awaiting_human":
+                _flush()
+                reply = _chat_hil_reply(data, ask)
+                resp = client.post(f"/v1/conversations/{conversation_id}/message", json=reply)
+                resp.raise_for_status()
+            elif name == "run_complete":
+                _flush()
+                return 0 if data.get("status") == "succeeded" else 1
+            elif name == "run_failed":
+                _flush()
+                print(f"run failed: {data.get('message', '')}", file=sys.stderr)
+                return 1
+    _flush()
+    return 0
+
+
+def _chat_loop(client: "httpx.Client", flow_ref: str, ask: "Callable[[str], str]") -> int:
+    """The `tamtree chat` REPL core (client + input injected for tests): open a
+    conversation on a crew flow, then for each user line post a message and stream
+    the assistant's turn until a blank line / EOF ends the session."""
+    import httpx
+
+    flow_id = _resolve_flow_id(client, flow_ref)
+    try:
+        created = client.post("/v1/conversations", json={"flow_id": flow_id})
+        created.raise_for_status()
+    except httpx.HTTPStatusError as error:
+        return _report_http_error(error)
+    conversation_id = created.json()["id"]
+    print(
+        f"chatting with {flow_ref} (conversation {conversation_id}); blank line or Ctrl-D to exit"
+    )
+    while True:
+        try:
+            user = ask("you: ")
+        except KeyboardInterrupt:
+            break
+        if not user.strip():
+            break
+        try:
+            accepted = client.post(
+                f"/v1/conversations/{conversation_id}/message", json={"content": user}
+            )
+            accepted.raise_for_status()
+        except httpx.HTTPStatusError as error:
+            _report_http_error(error)
+            continue
+        _chat_stream_turn(client, conversation_id, accepted.json()["run_id"], ask)
+    print("chat ended")
+    return 0
+
+
+def _chat(args: "argparse.Namespace") -> int:
+    """`tamtree chat <flow>` (DP-C/C5): a terminal conversational harness for a
+    crew flow in a context workspace — SSE in, messages out, with §6.8 approval
+    gates answered inline. The cheap precursor to the Playground."""
+    import sys
+
+    import httpx
+
+    from tamtree_server import contexts
+
+    ctx = contexts.resolve(args.context)
+    headers = {"Authorization": f"Bearer {ctx.api_key}"}
+    timeout = httpx.Timeout(10.0, read=300.0)
+    try:
+        with httpx.Client(base_url=ctx.url, headers=headers, timeout=timeout) as client:
+            return _chat_loop(client, args.flow, _chat_default_ask)
+    except httpx.HTTPStatusError as error:
+        return _report_http_error(error)
+    except httpx.HTTPError as error:
+        print(f"error: could not reach {ctx.url}: {error}", file=sys.stderr)
+        return 1
+
+
+# -- eval run (DP-C/C3) --------------------------------------------------------
+
+_EVAL_TERMINAL = frozenset({"succeeded", "failed"})
+
+
+def _resolve_suite_id(client: "httpx.Client", suite_ref: str) -> str:
+    """A UUID passes through; a name is resolved by listing `/v1/eval-suites`.
+    A key without `read:runs` gets a 403 — tell the user to pass the id."""
+    if _UUID_RE.match(suite_ref):
+        return suite_ref
+    response = client.get("/v1/eval-suites")
+    if response.status_code == 403:
+        raise SystemExit(
+            f"this key can't list eval suites by name — pass the suite id instead of {suite_ref!r}"
+        )
+    response.raise_for_status()
+    items = response.json().get("items", [])
+    matches = [item["id"] for item in items if item["name"] == suite_ref]
+    if not matches:
+        known = ", ".join(sorted(item["name"] for item in items)[:20]) or "none"
+        raise SystemExit(f"no eval suite named {suite_ref!r} — known suites: {known}")
+    if len(matches) > 1:
+        raise SystemExit(f"{suite_ref!r} matches several suites: {', '.join(matches)} — pass an id")
+    return str(matches[0])
+
+
+def _eval_gate_report(
+    eval_run: "dict[str, Any]",
+    *,
+    suite_id: str,
+    flow_id: str,
+    min_score: float,
+    as_json: bool,
+) -> int:
+    """Render an eval run's verdict and return the process exit code: 0 iff the
+    run succeeded and its weighted score met `min_score` (the CI gate). With
+    `--json`, emit a stable machine-readable envelope instead of prose."""
+    import json
+    import sys
+
+    status = eval_run.get("status")
+    score = eval_run.get("score")
+    passed = status == "succeeded" and score is not None and float(score) >= min_score
+    if as_json:
+        print(
+            json.dumps(
+                {
+                    "suite_id": suite_id,
+                    "flow_id": flow_id,
+                    "eval_run_id": eval_run.get("id"),
+                    "status": status,
+                    "score": score,
+                    "min_score": min_score,
+                    "passed": passed,
+                    "error": eval_run.get("error"),
+                    "results": eval_run.get("results", []),
+                },
+                indent=2,
+            )
+        )
+        return 0 if passed else 1
+    if status == "succeeded":
+        verdict = "PASS" if passed else "FAIL"
+        shown = float(score) if score is not None else 0.0
+        print(f"eval {eval_run.get('id')} {verdict} — score {shown:.3f} (gate {min_score:.3f})")
+        results = eval_run.get("results") or []
+        failed = [r for r in results if isinstance(r, dict) and not r.get("passed", True)]
+        for r in failed:
+            print(f"  ✗ case {r.get('case_id', r.get('name', '?'))}", file=sys.stderr)
+    else:
+        print(f"eval {eval_run.get('id')} {status}", file=sys.stderr)
+        if eval_run.get("error"):
+            print(f"  {eval_run['error']}", file=sys.stderr)
+    return 0 if passed else 1
+
+
+def _eval_run_core(
+    client: "httpx.Client",
+    suite_ref: str,
+    flow_ref: str,
+    *,
+    min_score: float,
+    as_json: bool,
+    timeout_s: float,
+    sleep: "Callable[[float], None]" = time.sleep,
+) -> int:
+    """Trigger a suite against a flow, poll to a terminal verdict, apply the
+    `min_score` gate. Factored from `_eval_run` so tests drive it over a
+    MockTransport with an injected `sleep`."""
+    suite_id = _resolve_suite_id(client, suite_ref)
+    flow_id = _resolve_flow_id(client, flow_ref)
+    response = client.post(f"/v1/eval-suites/{suite_id}/run", json={"flow_id": flow_id})
+    response.raise_for_status()
+    eval_run = response.json()
+    eval_run_id = eval_run["id"]
+    if not as_json:
+        print(f"eval run {eval_run_id} started")
+    deadline = time.monotonic() + timeout_s
+    while eval_run.get("status") not in _EVAL_TERMINAL:
+        if time.monotonic() >= deadline:
+            print(
+                f"eval run {eval_run_id} {eval_run.get('status')} — still running after"
+                f" {timeout_s:.0f}s",
+                file=__import__("sys").stderr,
+            )
+            return 1
+        sleep(2)
+        poll = client.get(f"/v1/eval-suites/{suite_id}/runs/{eval_run_id}")
+        poll.raise_for_status()
+        eval_run = poll.json()
+    return _eval_gate_report(
+        eval_run, suite_id=suite_id, flow_id=flow_id, min_score=min_score, as_json=as_json
+    )
+
+
+def _eval_run(args: "argparse.Namespace") -> int:
+    """`tamtree eval run <suite> --flow <flow>` (DP-C/C3): run a WS4 eval suite
+    headless against a context and gate on the weighted score (`--min-score`,
+    default 1.0). `--json` prints a machine-readable verdict; the exit code is
+    the CI primitive — nonzero when the gate fails."""
+    import sys
+
+    import httpx
+
+    from tamtree_server import contexts
+
+    ctx = contexts.resolve(args.context)
+    headers = {"Authorization": f"Bearer {ctx.api_key}"}
+    timeout = httpx.Timeout(10.0, read=120.0)
+    try:
+        with httpx.Client(base_url=ctx.url, headers=headers, timeout=timeout) as client:
+            return _eval_run_core(
+                client,
+                args.suite,
+                args.flow,
+                min_score=args.min_score,
+                as_json=args.json,
+                timeout_s=args.timeout,
+            )
+    except httpx.HTTPStatusError as error:
+        return _report_http_error(error)
+    except httpx.HTTPError as error:
+        print(f"error: could not reach {ctx.url}: {error}", file=sys.stderr)
+        return 1
+
+
+# -- replay (DP-C/C4) ----------------------------------------------------------
+
+
+def _replay(args: "argparse.Namespace") -> int:
+    """`tamtree replay <run> --from <step>` (DP-C/C4): re-run an existing run
+    from one node, feeding the original run's recorded upstream outputs as pinned
+    inputs so the downstream re-executes without redoing the work before it — the
+    fast fix-and-rerun loop for a failed node. `--watch` streams the §17.4 feed."""
+    import sys
+
+    import httpx
+
+    from tamtree_server import contexts
+
+    ctx = contexts.resolve(args.context)
+    headers = {"Authorization": f"Bearer {ctx.api_key}"}
+    timeout = httpx.Timeout(10.0, read=120.0)
+    try:
+        with httpx.Client(base_url=ctx.url, headers=headers, timeout=timeout) as client:
+            wall_start = time.monotonic()
+            response = client.post(
+                f"/v1/runs/{args.run}/replay", json={"from_step": args.from_step}
+            )
+            response.raise_for_status()
+            run = response.json()["run"]
+            run_id = run["id"]
+            print(f"replay run {run_id} started from step {args.from_step!r}")
+            if args.watch:
+                return _watch_run(client, run_id)
+            deadline = time.monotonic() + args.timeout
+            while run["status"] not in _TERMINAL_STATUSES:
+                if time.monotonic() >= deadline:
+                    print(f"replay run {run_id} {run['status']} — still running", file=sys.stderr)
+                    return 1
+                time.sleep(2)
+                poll = client.get(f"/v1/runs/{run_id}")
+                poll.raise_for_status()
+                run = poll.json()
+            return _report_terminal_run(run, wall_start)
+    except httpx.HTTPStatusError as error:
+        return _report_http_error(error)
+    except httpx.HTTPError as error:
+        print(f"error: could not reach {ctx.url}: {error}", file=sys.stderr)
         return 1
 
 
@@ -828,6 +1277,300 @@ def _run_pytest(tests_dir: Path, cwd: Path, env: dict[str, str]) -> int:
         [sys.executable, "-m", "pytest", str(tests_dir), "-q"], cwd=str(cwd), env=env
     )
     return result.returncode
+
+
+def _new(args: "argparse.Namespace") -> int:
+    """`tamtree new tool --mcp <name>` (DP-A/R2) / `new crew --python <name>`
+    (DP-B/B3): scaffold a project. Refuses to overwrite an existing non-empty
+    directory. Exit 2 = bad name, unsupported kind flag, or occupied target."""
+    import sys
+
+    from tamtree_server.scaffold import (
+        ScaffoldError,
+        render_mcp_tool_scaffold,
+        render_python_crew_scaffold,
+    )
+
+    if args.new_command == "tool":
+        if not args.mcp:
+            print("tamtree new tool: pass --mcp (the only tool kind today)", file=sys.stderr)
+            return 2
+        render, kind, hint = render_mcp_tool_scaffold, "MCP tool", "uv sync && uv run pytest"
+    else:  # crew
+        if not args.python:
+            print("tamtree new crew: pass --python (the only crew kind today)", file=sys.stderr)
+            return 2
+        render, kind, hint = render_python_crew_scaffold, "crew", "uv sync && tamtree compile"
+
+    try:
+        files = render(args.name)
+    except ScaffoldError as exc:
+        print(f"cannot scaffold: {exc}", file=sys.stderr)
+        return 2
+
+    root = Path(args.dir or args.name).resolve()
+    if root.exists() and any(root.iterdir()):
+        print(f"cannot scaffold: {root} exists and is not empty", file=sys.stderr)
+        return 2
+    for rel, content in sorted(files.items()):
+        dest = root / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(content)
+    print(f"scaffolded {kind} {args.name!r} in {root}")
+    print(f"next: cd {root.name} && {hint}")
+    return 0
+
+
+def _compile(args: "argparse.Namespace") -> int:
+    """`tamtree compile [path]` (DP-B/B3): compile a code project's flows to
+    `dist/`. Runs the authoring compiler in a **subprocess** — `tamtree_server`
+    must not import `tamtree_authoring` (import-linter Rule 6: no service depends
+    on author code), so compilation crosses a process boundary. The only artifact
+    that outlives the subprocess is the static YAML it writes under `dist/`."""
+    import subprocess
+    import sys
+
+    root = Path(args.path).resolve()
+    result = subprocess.run(
+        [sys.executable, "-m", "tamtree_authoring", "compile", str(root)],
+        check=False,
+    )
+    return result.returncode
+
+
+def _collect_flow_files(root: "Path") -> list["Path"]:
+    """Resolve the validate target to the compiled flow YAML files to check:
+    a single file passes through; a code project validates its committed
+    `dist/flows/*.yaml`; a plain Git-sync tree validates `flows/*.yaml`."""
+    if root.is_file():
+        return [root]
+    for candidate in (root / "dist" / "flows", root / "flows"):
+        if candidate.is_dir():
+            return sorted(candidate.glob("*.yaml"))
+    return []
+
+
+def _resolve_target_key(base_url: str) -> str:
+    """The API key for `validate --against <url>` (B5 stub — C1 replaces this with
+    named contexts): `$TAMTREE_API_KEY`, else the `tamtree login` key stored for
+    exactly that URL. A key for a *different* instance is never reused silently."""
+    import json
+
+    env = os.environ.get("TAMTREE_API_KEY")
+    if env:
+        return env
+    config_path = _sync_config_path()
+    if config_path.exists():
+        config = json.loads(config_path.read_text())
+        if str(config.get("base_url", "")).rstrip("/") == base_url:
+            return str(config["api_key"])
+    raise SystemExit(
+        f"no API key for {base_url} — run `tamtree login {base_url}` first or set $TAMTREE_API_KEY"
+    )
+
+
+def _diagnose_flow(
+    name: str, doc: object, target_api_version: str, target_versions: dict[str, int]
+) -> list[str]:
+    """Per-flow validate diagnostics: the envelope's `apiVersion` must be one the
+    target speaks, and every node's `type` must exist on the target at a manifest
+    version >= its pin (manifests are append-only within a major, so a newer target
+    still runs an older pin — but never the reverse)."""
+    if not isinstance(doc, dict):
+        return [f"{name}: not a resource document (expected apiVersion/kind/metadata/spec)"]
+    issues: list[str] = []
+    api_version = doc.get("apiVersion")
+    if api_version != target_api_version:
+        issues.append(
+            f"{name}: apiVersion {api_version!r} — the target speaks {target_api_version!r}"
+        )
+    spec = doc.get("spec")
+    nodes = spec.get("nodes", []) if isinstance(spec, dict) else []
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        node_type = node.get("type")
+        node_id = node.get("id", "?")
+        pin = node.get("type_version", 1)
+        if node_type not in target_versions:
+            issues.append(
+                f"{name}: node {node_id!r} type {node_type!r} is not installed on the target"
+            )
+        elif target_versions[node_type] < pin:
+            issues.append(
+                f"{name}: node {node_id!r} ({node_type}) pinned at v{pin} "
+                f"but the target has only v{target_versions[node_type]}"
+            )
+    return issues
+
+
+def _validate(args: "argparse.Namespace") -> int:
+    """`tamtree validate --against <url>` (DP-B/B5): check a compiled flow's node
+    `type_version` pins and `apiVersion` against a target instance's registry
+    before a push, reporting per-node diagnostics. Reads only the static compiled
+    YAML — never the author's Python — so it needs no `tamtree_authoring` import."""
+    import sys
+
+    import httpx
+    import yaml
+
+    root = Path(args.path)
+    files = _collect_flow_files(root)
+    if not files:
+        raise SystemExit(f"nothing to validate at {root} — compile first with `tamtree compile`?")
+
+    if getattr(args, "context", None):
+        from tamtree_server import contexts
+
+        ctx = contexts.resolve(args.context)
+        base_url, target_key = ctx.url, ctx.api_key
+    elif args.against:
+        base_url = args.against.rstrip("/")
+        target_key = _resolve_target_key(base_url)
+    else:
+        raise SystemExit("provide a target: --context <name> or --against <url>")
+    headers = {"Authorization": f"Bearer {target_key}"}
+    try:
+        with httpx.Client(base_url=base_url, headers=headers, timeout=30.0) as client:
+            response = client.get("/v1/node-types")
+            response.raise_for_status()
+            catalog = response.json()
+    except httpx.HTTPStatusError as error:
+        return _report_http_error(error)
+    except httpx.HTTPError as error:
+        print(f"error: could not reach {base_url}: {error}", file=sys.stderr)
+        return 1
+
+    target_api_version = str(catalog["api_version"])
+    target_versions = {str(item["type"]): int(item["version"]) for item in catalog["items"]}
+
+    diagnostics: list[str] = []
+    for path in files:
+        doc = yaml.safe_load(path.read_text())
+        diagnostics.extend(_diagnose_flow(path.name, doc, target_api_version, target_versions))
+
+    if not diagnostics:
+        print(
+            f"validated {len(files)} flow(s) against {base_url} — "
+            "every node pin resolves and apiVersion matches"
+        )
+        return 0
+    for issue in diagnostics:
+        print(issue, file=sys.stderr)
+    print(
+        f"\n{len(diagnostics)} problem(s) — as pinned these flow(s) will not run on {base_url}",
+        file=sys.stderr,
+    )
+    return 1
+
+
+def _fetch_catalog(client: "httpx.Client") -> "tuple[str, dict[str, int]]":
+    """The target's node registry as (apiVersion grammar, {type: version}) — the
+    same `/v1/node-types` view `tamtree validate` uses, factored for `tamtree dev`."""
+    response = client.get("/v1/node-types")
+    response.raise_for_status()
+    catalog = response.json()
+    versions = {str(item["type"]): int(item["version"]) for item in catalog["items"]}
+    return str(catalog["api_version"]), versions
+
+
+def _dev_watch_root(source: "Path") -> "Path":
+    """What `tamtree dev` watches and pushes: a code project's compiled `dist/`
+    (where its flows land), else the Git-sync tree at its own root."""
+    dist = source / "dist"
+    return dist if (dist / "flows").is_dir() else source
+
+
+def _dev_fingerprint(root: "Path") -> "dict[str, float]":
+    """(relative path -> mtime) over the pushable resource files — the change
+    signal the poll loop debounces on."""
+    return {name: (root / name).stat().st_mtime for name in _local_snapshot(root)}
+
+
+def _dev_sync_once(client: "httpx.Client", root: "Path") -> "tuple[int, list[str]]":
+    """One dev pass: validate the tree's flows against the target, and push the
+    whole tree as drafts only if they are clean. Returns (files pushed, errors);
+    a non-empty error list means nothing was pushed."""
+    import zipfile
+
+    import yaml
+
+    snapshot = _local_snapshot(root)
+    if not snapshot:
+        return 0, [f"no resource files under {root}/ (expected {_SYNC_DIRS})"]
+    api_version, versions = _fetch_catalog(client)
+    errors: list[str] = []
+    for name, data in snapshot.items():
+        if not (name.startswith("flows/") and name.endswith((".yaml", ".yml"))):
+            continue
+        try:
+            doc = yaml.safe_load(data)
+        except yaml.YAMLError as exc:
+            errors.append(f"{name}: invalid YAML — {exc}")
+            continue
+        errors.extend(_diagnose_flow(name, doc, api_version, versions))
+    if errors:
+        return 0, errors
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name in sorted(snapshot):
+            archive.writestr(name, snapshot[name])
+    body = {"data_base64": base64.b64encode(buffer.getvalue()).decode("ascii")}
+    response = client.post("/v1/sync/import", json=body)
+    response.raise_for_status()
+    return len(snapshot), []
+
+
+def _dev(args: "argparse.Namespace") -> int:
+    """`tamtree dev [dir]` (DP-C/C2): the inner loop against a live workspace —
+    watch a Git-sync tree (or a code project's `dist/`), and on every change
+    validate the flows against the context and live-push them as drafts. Debounced
+    by the poll interval; validation failures print the plain-language errors and
+    keep watching (never a partial push). `--once` runs a single pass for CI."""
+    import sys
+    import time
+
+    import httpx
+
+    from tamtree_server import contexts
+
+    ctx = contexts.resolve(args.context)
+    root = _dev_watch_root(Path(args.dir))
+    headers = {"Authorization": f"Bearer {ctx.api_key}"}
+
+    def _sync(client: httpx.Client) -> bool:
+        try:
+            pushed, errors = _dev_sync_once(client, root)
+        except httpx.HTTPStatusError as error:
+            _report_http_error(error)
+            return False
+        except httpx.HTTPError as error:
+            print(f"error: could not reach {ctx.url}: {error}", file=sys.stderr)
+            return False
+        if errors:
+            for issue in errors:
+                print(f"  ✗ {issue}", file=sys.stderr)
+            print(f"{len(errors)} problem(s) — not pushed; still watching", file=sys.stderr)
+            return False
+        print(f"pushed {pushed} file(s) to context {ctx.name!r} as drafts")
+        return True
+
+    with httpx.Client(base_url=ctx.url, headers=headers, timeout=60.0) as client:
+        if args.once:
+            return 0 if _sync(client) else 1
+        print(f"watching {root}/ → context {ctx.name!r} ({ctx.url}); Ctrl-C to stop")
+        _sync(client)
+        prev = _dev_fingerprint(root)
+        try:
+            while True:
+                time.sleep(args.interval)
+                current = _dev_fingerprint(root)
+                if current != prev:
+                    prev = current
+                    _sync(client)
+        except KeyboardInterrupt:
+            print("\nstopped watching")
+    return 0
 
 
 def _plugin(args: "argparse.Namespace") -> int:
@@ -1060,6 +1803,11 @@ def main(argv: list[str] | None = None) -> int:
         help="comma-separated task queues to serve",
     )
     worker.add_argument("--namespace", default=None, help="Temporal namespace override")
+    worker.add_argument(
+        "--debug",
+        action="store_true",
+        help="attach a debugpy listener (dev-only; refused under TAMTREE_ENV=prod)",
+    )
 
     run = subparsers.add_parser(
         "run", help="run a flow — a local definition file (P1.8) or on the instance (P9.6)"
@@ -1072,6 +1820,12 @@ def main(argv: list[str] | None = None) -> int:
         "--timeout", type=float, default=600, help="seconds to wait for a remote run (default 600)"
     )
     run.add_argument("--no-wait", action="store_true", help="trigger and return without waiting")
+    run.add_argument(
+        "--watch",
+        action="store_true",
+        help="stream the run's think/act/observe events with per-step token/cost (§17.4)",
+    )
+    run.add_argument("--context", default=None, help="CLI context to target (else current)")
 
     seed = subparsers.add_parser("seed", help="install idempotent dev fixtures (P2.9)")
     seed.add_argument("--dev", action="store_true", required=True, help="confirm dev seeding")
@@ -1107,19 +1861,118 @@ def main(argv: list[str] | None = None) -> int:
         help="bind a model slot (repeatable)",
     )
 
-    login = subparsers.add_parser("login", help="store an instance URL + API key for Git sync")
+    login = subparsers.add_parser("login", help="store an instance URL + API key as a context")
     login.add_argument("url", help="base URL of the Tamtree instance, e.g. https://tamtree.example")
     login.add_argument("--key", default=None, help="API key (else $TAMTREE_API_KEY or prompt)")
+    login.add_argument(
+        "--context", default=None, help="context name to store under (default: 'default')"
+    )
+    login.add_argument("--workspace", default=None, help="default workspace for this context")
+    use_p = subparsers.add_parser("use", help="switch the current CLI context (DP-C/C1)")
+    use_p.add_argument("name", help="context name to make current")
+    context_p = subparsers.add_parser("context", help="manage CLI contexts (DP-C/C1)")
+    context_sub = context_p.add_subparsers(dest="context_command", required=True)
+    context_sub.add_parser("ls", help="list contexts (current marked with *)")
     pull = subparsers.add_parser("pull", help="fetch the workspace's config as YAML (P9.6)")
     pull.add_argument("--dir", default="tamtree-workspace", help="target directory")
+    pull.add_argument("--context", default=None, help="CLI context to target (else current)")
     push = subparsers.add_parser(
         "push", help="upsert local YAML into the workspace as drafts (P9.6)"
     )
     push.add_argument("--dir", default="tamtree-workspace", help="source directory")
+    push.add_argument("--context", default=None, help="CLI context to target (else current)")
     diff = subparsers.add_parser(
         "diff", help="show what a push would change on the instance (P9.6)"
     )
     diff.add_argument("--dir", default="tamtree-workspace", help="source directory")
+    diff.add_argument("--context", default=None, help="CLI context to target (else current)")
+
+    new = subparsers.add_parser("new", help="scaffold a project (DP-A, §18.2)")
+    new_sub = new.add_subparsers(dest="new_command", required=True)
+    new_tool = new_sub.add_parser("tool", help="scaffold a custom-tool project")
+    new_tool.add_argument("name", help="project/distribution name, e.g. 'orders-mcp'")
+    new_tool.add_argument(
+        "--mcp", action="store_true", help="render an MCP-server project (the Cloud tool path)"
+    )
+    new_tool.add_argument("--dir", default=None, help="target directory (default: ./<name>)")
+    new_crew = new_sub.add_parser("crew", help="scaffold a code-first crew project (DP-B)")
+    new_crew.add_argument("name", help="project/distribution name, e.g. 'support-crew'")
+    new_crew.add_argument(
+        "--python", action="store_true", help="render a Python authoring project (the only kind)"
+    )
+    new_crew.add_argument("--dir", default=None, help="target directory (default: ./<name>)")
+
+    compile_cmd = subparsers.add_parser(
+        "compile", help="compile a code project's flows to dist/ (DP-B)"
+    )
+    compile_cmd.add_argument("path", nargs="?", default=".", help="project root (default: cwd)")
+
+    validate = subparsers.add_parser(
+        "validate", help="check a compiled flow's node pins + apiVersion against a target (DP-B/B5)"
+    )
+    validate.add_argument(
+        "path",
+        nargs="?",
+        default=".",
+        help="project root (validates dist/flows/), a flows/ dir, or a single flow YAML file",
+    )
+    validate.add_argument(
+        "--against",
+        default=None,
+        metavar="URL",
+        help="target instance URL — uses your `tamtree login` key for it, or $TAMTREE_API_KEY",
+    )
+    validate.add_argument(
+        "--context",
+        default=None,
+        help="CLI context to validate against (alternative to --against)",
+    )
+
+    chat = subparsers.add_parser(
+        "chat", help="terminal chat harness for a crew flow in a context (DP-C/C5)"
+    )
+    chat.add_argument("flow", help="crew flow id or name on the instance")
+    chat.add_argument("--context", default=None, help="CLI context to chat against (else current)")
+
+    dev = subparsers.add_parser(
+        "dev", help="watch a workspace tree; validate + live-push drafts (DP-C/C2)"
+    )
+    dev.add_argument(
+        "dir", nargs="?", default=".", help="Git-sync tree or code project root (default: cwd)"
+    )
+    dev.add_argument("--context", default=None, help="CLI context to push to (else current)")
+    dev.add_argument(
+        "--interval", type=float, default=1.0, help="poll seconds / debounce (default 1.0)"
+    )
+    dev.add_argument("--once", action="store_true", help="one validate+push pass, then exit (CI)")
+
+    eval_p = subparsers.add_parser("eval", help="run WS4 eval suites headless (DP-C/C3)")
+    eval_sub = eval_p.add_subparsers(dest="eval_command", required=True)
+    eval_run = eval_sub.add_parser("run", help="run a suite against a flow and gate on its score")
+    eval_run.add_argument("suite", help="eval suite id or name in the context workspace")
+    eval_run.add_argument("--flow", required=True, help="flow id or name to evaluate (published)")
+    eval_run.add_argument(
+        "--min-score",
+        type=float,
+        default=1.0,
+        help="gate: fail (nonzero exit) below this weighted score (default 1.0)",
+    )
+    eval_run.add_argument("--json", action="store_true", help="machine-readable verdict on stdout")
+    eval_run.add_argument("--context", default=None, help="CLI context to target (else current)")
+    eval_run.add_argument(
+        "--timeout", type=float, default=300.0, help="max seconds to poll (default 300)"
+    )
+
+    replay = subparsers.add_parser("replay", help="re-run a run from one node (DP-C/C4)")
+    replay.add_argument("run", help="the run id to replay")
+    replay.add_argument(
+        "--from", dest="from_step", required=True, help="node id to re-execute from"
+    )
+    replay.add_argument("--watch", action="store_true", help="stream the §17.4 event feed")
+    replay.add_argument("--context", default=None, help="CLI context to target (else current)")
+    replay.add_argument(
+        "--timeout", type=float, default=120.0, help="max seconds to poll (default 120)"
+    )
 
     plugin = subparsers.add_parser("plugin", help="plugin authoring tools (P9.8, §20.5)")
     plugin_sub = plugin.add_subparsers(dest="plugin_command", required=True)
@@ -1142,7 +1995,11 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "all":
         return _run_all()
     elif args.command == "worker":
-        _run_worker([q.strip() for q in args.queues.split(",") if q.strip()], args.namespace)
+        _run_worker(
+            [q.strip() for q in args.queues.split(",") if q.strip()],
+            args.namespace,
+            debug=args.debug,
+        )
     elif args.command == "run":
         return _run(args)
     elif args.command == "seed":
@@ -1151,9 +2008,29 @@ def main(argv: list[str] | None = None) -> int:
         return _rotate_keys(args.keys_command, getattr(args, "workspace", None))
     elif args.command == "template":
         return _template(args)
-    elif args.command in ("login", "pull", "push", "diff"):
+    elif args.command == "login":
+        return _login(args)
+    elif args.command == "use":
+        return _use(args)
+    elif args.command == "context":
+        return _context_ls(args)
+    elif args.command in ("pull", "push", "diff"):
         args.sync_command = args.command
         return _sync(args)
+    elif args.command == "new":
+        return _new(args)
+    elif args.command == "compile":
+        return _compile(args)
+    elif args.command == "validate":
+        return _validate(args)
+    elif args.command == "dev":
+        return _dev(args)
+    elif args.command == "chat":
+        return _chat(args)
+    elif args.command == "eval":
+        return _eval_run(args)
+    elif args.command == "replay":
+        return _replay(args)
     elif args.command == "plugin":
         return _plugin(args)
     return 0

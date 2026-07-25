@@ -1,0 +1,334 @@
+{
+  "$defs": {
+    "BinaryRef": {
+      "description": "Reference to binary payload in the object store \u2014 never inline bytes.",
+      "properties": {
+        "file_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "File Name"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "mime_type": {
+          "title": "Mime Type",
+          "type": "string"
+        },
+        "size_bytes": {
+          "title": "Size Bytes",
+          "type": "integer"
+        },
+        "storage_key": {
+          "title": "Storage Key",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "mime_type",
+        "size_bytes",
+        "storage_key"
+      ],
+      "title": "BinaryRef",
+      "type": "object"
+    },
+    "Connection": {
+      "additionalProperties": false,
+      "properties": {
+        "from_node": {
+          "title": "From Node",
+          "type": "string"
+        },
+        "from_port": {
+          "default": "main",
+          "title": "From Port",
+          "type": "string"
+        },
+        "to_node": {
+          "title": "To Node",
+          "type": "string"
+        },
+        "to_port": {
+          "default": "main",
+          "title": "To Port",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from_node",
+        "to_node"
+      ],
+      "title": "Connection",
+      "type": "object"
+    },
+    "FlowSettings": {
+      "additionalProperties": false,
+      "description": "Flow-level settings (WS7). `error_flow_id` names the pipeline flow to\ninvoke with the error payload when a top-level run of this flow fails\n(P9.2 error workflows); the payload arrives at that flow's Error Trigger\nnode. An error run never dispatches a further error run (no cascades).",
+      "properties": {
+        "error_flow_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error Flow Id"
+        }
+      },
+      "title": "FlowSettings",
+      "type": "object"
+    },
+    "Item": {
+      "description": "One unit of data on a port; `json` carries structured data, `binary` named attachments.",
+      "properties": {
+        "binary": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/BinaryRef"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Binary"
+        },
+        "json": {
+          "additionalProperties": true,
+          "title": "Json",
+          "type": "object"
+        }
+      },
+      "title": "Item",
+      "type": "object"
+    },
+    "NodeInstance": {
+      "additionalProperties": false,
+      "properties": {
+        "credentials": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Credentials",
+          "type": "object"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "params": {
+          "additionalProperties": true,
+          "title": "Params",
+          "type": "object"
+        },
+        "position": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Position",
+          "type": "array"
+        },
+        "settings": {
+          "$ref": "#/$defs/NodeSettings"
+        },
+        "type": {
+          "title": "Type",
+          "type": "string"
+        },
+        "type_version": {
+          "default": 1,
+          "title": "Type Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "position"
+      ],
+      "title": "NodeInstance",
+      "type": "object"
+    },
+    "NodeSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "max_retries": {
+          "default": 3,
+          "maximum": 5,
+          "minimum": 0,
+          "title": "Max Retries",
+          "type": "integer"
+        },
+        "on_error": {
+          "default": "stop",
+          "enum": [
+            "stop",
+            "continue",
+            "error_output"
+          ],
+          "title": "On Error",
+          "type": "string"
+        },
+        "retry_on_fail": {
+          "default": false,
+          "title": "Retry On Fail",
+          "type": "boolean"
+        },
+        "timeout_s": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Timeout S"
+        }
+      },
+      "title": "NodeSettings",
+      "type": "object"
+    }
+  },
+  "$id": "https://tamtree.dev/schemas/Flow.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "const": "tamtree.dev/v1"
+    },
+    "kind": {
+      "const": "Flow"
+    },
+    "metadata": {
+      "additionalProperties": false,
+      "properties": {
+        "display_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Display Name"
+        },
+        "managed_by": {
+          "anyOf": [
+            {
+              "const": "code",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Managed By"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "ResourceMeta",
+      "type": "object"
+    },
+    "spec": {
+      "additionalProperties": false,
+      "properties": {
+        "api_version": {
+          "const": "tamtree.dev/v1",
+          "default": "tamtree.dev/v1",
+          "title": "Api Version",
+          "type": "string"
+        },
+        "connections": {
+          "items": {
+            "$ref": "#/$defs/Connection"
+          },
+          "title": "Connections",
+          "type": "array"
+        },
+        "flow_type": {
+          "enum": [
+            "pipeline",
+            "crew"
+          ],
+          "title": "Flow Type",
+          "type": "string"
+        },
+        "nodes": {
+          "items": {
+            "$ref": "#/$defs/NodeInstance"
+          },
+          "title": "Nodes",
+          "type": "array"
+        },
+        "nodes_in_order": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Nodes In Order",
+          "type": "array"
+        },
+        "pinned_data": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/Item"
+            },
+            "type": "array"
+          },
+          "title": "Pinned Data",
+          "type": "object"
+        },
+        "settings": {
+          "$ref": "#/$defs/FlowSettings"
+        }
+      },
+      "required": [
+        "flow_type",
+        "nodes",
+        "connections",
+        "nodes_in_order"
+      ],
+      "title": "FlowDefinition",
+      "type": "object"
+    }
+  },
+  "required": [
+    "apiVersion",
+    "kind",
+    "metadata"
+  ],
+  "title": "Tamtree Flow resource (\u00a717.10)",
+  "type": "object"
+}

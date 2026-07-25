@@ -72,9 +72,14 @@ function flow(flowType: 'pipeline' | 'crew'): StudioFlow {
     publish_status: 'idle',
     folder_id: null,
     tags: [],
+    managed_by: null,
     created_at: '2026-07-18T00:00:00Z',
     updated_at: '2026-07-18T00:00:00Z',
   };
+}
+
+function codeManaged(flowType: 'pipeline' | 'crew' = 'pipeline'): StudioFlow {
+  return { ...flow(flowType), managed_by: 'code' };
 }
 
 function crewMissingLead(): StudioFlow {
@@ -175,5 +180,58 @@ describe('FlowEditorPage run affordance (Task 1.1, DoD-2)', () => {
     renderEditor();
     expect(await screen.findByText(/add an Agent to this crew/)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled());
+  });
+});
+
+describe('FlowEditorPage code-managed guard (DP-B/B4)', () => {
+  const putCalls = () =>
+    (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.filter(
+      ([input, init]) =>
+        String(input).endsWith('/api/flows/flow-1') && (init as RequestInit | undefined)?.method === 'PUT',
+    );
+
+  it('a studio-managed flow shows no banner', async () => {
+    stubApi(flow('pipeline'));
+    renderEditor();
+    await screen.findByRole('button', { name: 'Save' });
+    expect(screen.queryByText(/managed by code/i)).not.toBeInTheDocument();
+  });
+
+  it('a code-managed flow shows the warning banner', async () => {
+    stubApi(codeManaged('pipeline'));
+    renderEditor();
+    const banner = await screen.findByRole('alert');
+    expect(banner).toHaveTextContent(/managed by code/i);
+    expect(banner).toHaveTextContent(/tamtree push/i);
+  });
+
+  it('Save on a code-managed flow confirms before persisting, then overrides', async () => {
+    stubApi(codeManaged('pipeline'));
+    renderEditor();
+    const save = await screen.findByRole('button', { name: 'Save' });
+
+    // clicking Save opens a confirm dialog — nothing is persisted yet
+    fireEvent.click(save);
+    expect(
+      await screen.findByRole('dialog', { name: /override code-managed/i }),
+    ).toBeInTheDocument();
+    expect(putCalls()).toHaveLength(0);
+
+    // confirming overrides the guard: a single PUT with override_managed: true
+    fireEvent.click(screen.getByRole('button', { name: /override and save/i }));
+    await waitFor(() => expect(putCalls()).toHaveLength(1));
+    const body = JSON.parse(String((putCalls()[0][1] as RequestInit).body));
+    expect(body.override_managed).toBe(true);
+  });
+
+  it('canceling the confirm dialog persists nothing', async () => {
+    stubApi(codeManaged('pipeline'));
+    renderEditor();
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    fireEvent.click(await screen.findByRole('button', { name: /cancel/i }));
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: /override code-managed/i })).not.toBeInTheDocument(),
+    );
+    expect(putCalls()).toHaveLength(0);
   });
 });

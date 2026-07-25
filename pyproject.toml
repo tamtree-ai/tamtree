@@ -13,6 +13,8 @@ dependencies = [
     "tamtree-nodes",
     "tamtree-runner",
     "tamtree-plugin-sdk",
+    "tamtree-authoring",
+    "tamtree-testkit",
 ]
 
 [tool.uv]
@@ -29,6 +31,8 @@ members = [
     "packages/nodes",
     "packages/runner",
     "packages/plugin-sdk",
+    "packages/authoring",
+    "packages/testkit",
 ]
 
 [tool.uv.sources]
@@ -41,6 +45,8 @@ tamtree-evals = { workspace = true }
 tamtree-nodes = { workspace = true }
 tamtree-runner = { workspace = true }
 tamtree-plugin-sdk = { workspace = true }
+tamtree-authoring = { workspace = true }
+tamtree-testkit = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -53,6 +59,7 @@ dev = [
     "import-linter>=2.13",
     "pip-licenses>=5.5.5",
     "hypothesis>=6.156.1",
+    "debugpy>=1.8",  # DP-C/C7: `tamtree worker --debug` attach listener (dev-only)
     "types-jsonschema>=4.26.0.20260518",
     "types-PyYAML>=6.0",
     "qdrant-client>=1.12",  # tamtree-server[qdrant] extra — installed for adapter tests + mypy
@@ -61,7 +68,7 @@ dev = [
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-extend-exclude = ["docs", "demo"]
+extend-exclude = ["docs", "demo", "clients/python", "clients/typescript"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
@@ -80,6 +87,8 @@ mypy_path = [
     "packages/nodes",
     "packages/runner",
     "packages/plugin-sdk",
+    "packages/authoring",
+    "packages/testkit",
 ]
 explicit_package_bases = true
 namespace_packages = true
@@ -168,7 +177,26 @@ forbidden_modules = [
     "tamtree_evals",
     "tamtree_nodes",
     "tamtree_runner",
+    "tamtree_authoring",
 ]
+
+[[tool.importlinter.contracts]]
+name = "Rule 6: authoring is developer-time only — no Tamtree service imports it (DP-B)"
+# Compile is local-only: the only thing that crosses the API is compiled §17.10
+# YAML, never authoring Python. The authoring SDK may reach up to sdk+engine, but
+# nothing in the runtime kernel or services may depend on it.
+type = "forbidden"
+source_modules = [
+    "tamtree_engine",
+    "tamtree_server",
+    "tamtree_ai",
+    "tamtree_guardrails",
+    "tamtree_evals",
+    "tamtree_nodes",
+    "tamtree_runner",
+    "tamtree_sdk",
+]
+forbidden_modules = ["tamtree_authoring"]
 
 [tool.pytest.ini_options]
 testpaths = ["packages"]

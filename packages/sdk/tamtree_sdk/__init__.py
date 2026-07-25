@@ -69,6 +69,7 @@ from tamtree_sdk.hooks import (
 from tamtree_sdk.http_client import SafeHttpClient
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.items import BinaryRef, Item
+from tamtree_sdk.licensing import ManifestWarning, looks_like_spdx
 from tamtree_sdk.manifest import (
     CredentialRequirement,
     HttpOperationSpec,
@@ -93,6 +94,8 @@ from tamtree_sdk.registry import (
 from tamtree_sdk.resources import (
     RESOURCE_API_VERSION,
     CredentialSlot,
+    KnowledgeSlot,
+    McpSlot,
     ModelSlot,
     PluginRequirement,
     ResourceEnvelope,
@@ -167,8 +170,11 @@ __all__ = [
     "IngestContext",
     "Item",
     "JudgeScore",
+    "KnowledgeSlot",
     "KnowledgeSource",
     "LoadedPlugin",
+    "ManifestWarning",
+    "McpSlot",
     "MemoryRecord",
     "MemoryStore",
     "ModelSlot",
@@ -219,6 +225,7 @@ __all__ = [
     "WorkspaceContext",
     "WorkspaceResolver",
     "detector_tier",
+    "looks_like_spdx",
     "rrf_fuse",
     "run_event_adapter",
     "uuid7",

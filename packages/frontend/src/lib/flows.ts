@@ -21,6 +21,10 @@ export interface StudioFlow {
   folder_id: string | null;
   /** P9.3 organization: the tags attached to this flow. */
   tags: { id: string; name: string }[];
+  /** DP-B/B4: `'code'` ⇒ compiled from a code project (repo is source of truth);
+   *  the editor warns and requires an explicit override before saving hand-edits.
+   *  `null` = studio-managed. */
+  managed_by: 'code' | null;
   created_at: string;
   updated_at: string;
 }
@@ -151,8 +155,10 @@ export const createFlow = (
     body: { name, flow_type: flowType, definition },
   });
 
-export const updateFlow = (id: string, body: { name?: string; definition?: FlowDefinition }) =>
-  api<StudioFlow>(`/api/flows/${id}`, { method: 'PUT', body });
+export const updateFlow = (
+  id: string,
+  body: { name?: string; definition?: FlowDefinition; override_managed?: boolean },
+) => api<StudioFlow>(`/api/flows/${id}`, { method: 'PUT', body });
 
 /** P10.21 (G2): clone a flow's draft into a fresh, independent draft flow.
  *  Returns the new flow (`"<name> (copy)"`, no published version, no triggers). */

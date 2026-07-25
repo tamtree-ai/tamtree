@@ -1,0 +1,150 @@
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
+
+from attrs import define as _attrs_define
+from attrs import field as _attrs_field
+
+from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.import_request_credentials import ImportRequestCredentials
+    from ..models.import_request_models import ImportRequestModels
+
+
+T = TypeVar("T", bound="ImportRequest")
+
+
+@_attrs_define
+class ImportRequest:
+    """
+    Attributes:
+        credentials (Union[Unset, ImportRequestCredentials]):
+        data_base64 (Union[None, Unset, str]):
+        gallery (Union[None, Unset, str]):
+        models (Union[Unset, ImportRequestModels]):
+        url (Union[None, Unset, str]):
+    """
+
+    credentials: Union[Unset, "ImportRequestCredentials"] = UNSET
+    data_base64: Union[None, Unset, str] = UNSET
+    gallery: Union[None, Unset, str] = UNSET
+    models: Union[Unset, "ImportRequestModels"] = UNSET
+    url: Union[None, Unset, str] = UNSET
+    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        credentials: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.credentials, Unset):
+            credentials = self.credentials.to_dict()
+
+        data_base64: Union[None, Unset, str]
+        if isinstance(self.data_base64, Unset):
+            data_base64 = UNSET
+        else:
+            data_base64 = self.data_base64
+
+        gallery: Union[None, Unset, str]
+        if isinstance(self.gallery, Unset):
+            gallery = UNSET
+        else:
+            gallery = self.gallery
+
+        models: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.models, Unset):
+            models = self.models.to_dict()
+
+        url: Union[None, Unset, str]
+        if isinstance(self.url, Unset):
+            url = UNSET
+        else:
+            url = self.url
+
+        field_dict: dict[str, Any] = {}
+        field_dict.update(self.additional_properties)
+        field_dict.update({})
+        if credentials is not UNSET:
+            field_dict["credentials"] = credentials
+        if data_base64 is not UNSET:
+            field_dict["data_base64"] = data_base64
+        if gallery is not UNSET:
+            field_dict["gallery"] = gallery
+        if models is not UNSET:
+            field_dict["models"] = models
+        if url is not UNSET:
+            field_dict["url"] = url
+
+        return field_dict
+
+    @classmethod
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.import_request_credentials import ImportRequestCredentials
+        from ..models.import_request_models import ImportRequestModels
+
+        d = dict(src_dict)
+        _credentials = d.pop("credentials", UNSET)
+        credentials: Union[Unset, ImportRequestCredentials]
+        if isinstance(_credentials, Unset):
+            credentials = UNSET
+        else:
+            credentials = ImportRequestCredentials.from_dict(_credentials)
+
+        def _parse_data_base64(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        data_base64 = _parse_data_base64(d.pop("data_base64", UNSET))
+
+        def _parse_gallery(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        gallery = _parse_gallery(d.pop("gallery", UNSET))
+
+        _models = d.pop("models", UNSET)
+        models: Union[Unset, ImportRequestModels]
+        if isinstance(_models, Unset):
+            models = UNSET
+        else:
+            models = ImportRequestModels.from_dict(_models)
+
+        def _parse_url(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        url = _parse_url(d.pop("url", UNSET))
+
+        import_request = cls(
+            credentials=credentials,
+            data_base64=data_base64,
+            gallery=gallery,
+            models=models,
+            url=url,
+        )
+
+        import_request.additional_properties = d
+        return import_request
+
+    @property
+    def additional_keys(self) -> list[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties

@@ -51,6 +51,12 @@ class EngineSettings(BaseModel):
     ws_max_concurrent_heavy: int = 4  # MS4; enforced when heavy activities land (P4)
     egress_block_private: bool = False  # SEC-C1; true in prod (§18.1)
     max_poll_response_bytes: int = 10 * 1024 * 1024  # TR1 poll fetch cap (SEC-E1 mirror)
+    # DP-C/C7: TAMTREE_ENV=dev. Set by the server from its §18.1 Settings (the
+    # engine never reads the environment). When true, node-step activities get a
+    # stretched start-to-close timeout, no heartbeat timeout, and retries pinned
+    # to 1 — so a breakpoint-paused activity is not timed out or retried out from
+    # under the debugger. Never true in prod.
+    dev_mode: bool = False
 
 
 @dataclass(frozen=True)

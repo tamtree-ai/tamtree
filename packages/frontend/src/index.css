@@ -458,3 +458,70 @@ body::before {
   background: transparent;
   color: var(--ink-3);
 }
+
+/* TipTap instructions editor (task 2.1). ProseMirror emits real `h2`/`ul`/`pre`
+   elements and Tailwind's preflight has already flattened those, so the WYSIWYG
+   only looks like its markdown if the block vocabulary is restyled here — on the
+   design tokens, at the 13px body size the field is set in. */
+.tiptap-instructions:focus {
+  outline: none;
+}
+.tiptap-instructions > * + * {
+  margin-top: 0.7em;
+}
+.tiptap-instructions h2 {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.tiptap-instructions h3 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.tiptap-instructions ul,
+.tiptap-instructions ol {
+  padding-left: 1.4em;
+}
+.tiptap-instructions ul {
+  list-style: disc;
+}
+.tiptap-instructions ol {
+  list-style: decimal;
+}
+.tiptap-instructions li > p {
+  margin: 0;
+}
+.tiptap-instructions li > * + * {
+  margin-top: 0.35em;
+}
+.tiptap-instructions blockquote {
+  border-left: 2px solid var(--hairline-2);
+  padding-left: 0.8em;
+  color: var(--ink-2);
+}
+.tiptap-instructions code {
+  border-radius: 4px;
+  background: var(--nested);
+  padding: 0.1em 0.35em;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+}
+.tiptap-instructions pre {
+  overflow-x: auto;
+  border-radius: 8px;
+  background: var(--nested);
+  padding: 0.7em 0.9em;
+}
+.tiptap-instructions pre code {
+  background: none;
+  padding: 0;
+}
+.tiptap-instructions hr {
+  border: none;
+  border-top: 1px solid var(--hairline-2);
+}
+.tiptap-instructions a {
+  color: var(--brand);
+  text-decoration: underline;
+}

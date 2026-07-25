@@ -31,6 +31,50 @@ export async function attachedNames(section: Locator): Promise<string[]> {
  */
 export async function attachFirstTool(scope: Locator, page: Page): Promise<string> {
   await attachmentSection(scope, page, 'Tools').getByRole('button', { name: /Add tool/ }).click();
+  return pickFirstTool(page);
+}
+
+/**
+ * The same move in the crew member inspector, whose Tools group is a labelled
+ * block rather than a titled card — so it has no heading to scope by, just the
+ * one "Add tool" button inside the panel.
+ */
+export async function attachFirstMemberTool(inspector: Locator, page: Page): Promise<string> {
+  await inspector.getByRole('button', { name: /Add tool/ }).click();
+  return pickFirstTool(page);
+}
+
+/**
+ * Attach a *named* tool through the picker's search — for a spec that needs one
+ * specific tool (the side-effecting one, say) rather than whichever happens to
+ * sort first. Search mode is server-side, so this also stays correct in a
+ * workspace with hundreds of tools.
+ */
+export async function attachToolMatching(
+  scope: Locator,
+  page: Page,
+  query: string,
+): Promise<string> {
+  await scope.getByRole('button', { name: /Add tool/ }).click();
+  const picker = page.getByRole('dialog', { name: 'Add tools' });
+  await expect(picker).toBeVisible();
+  await picker.getByRole('searchbox').fill(query);
+  // Search mode drops the browse group headers — their absence is what says the
+  // debounced query has actually landed.
+  await expect(picker.locator('button[aria-expanded]')).toHaveCount(0);
+  await expect(picker.getByText('Looking…')).toHaveCount(0);
+
+  const option = picker.locator('label:has(input[type=checkbox]:not([disabled]))').first();
+  await expect(option).toBeVisible();
+  const name = ((await option.locator('[data-picker-option-name]').textContent()) ?? '').trim();
+  await option.locator('input').check();
+  await picker.getByRole('button', { name: /^Add 1 tool$/ }).click();
+  await expect(picker).toBeHidden();
+  return name;
+}
+
+/** Drive the open picker: expand a source, take the first attachable tool. */
+async function pickFirstTool(page: Page): Promise<string> {
   const picker = page.getByRole('dialog', { name: 'Add tools' });
   await expect(picker).toBeVisible();
 

@@ -95,6 +95,18 @@ export function toggleSkillPatch(member: MemberRecord, skillId: string): Partial
   return { skills: toggle(memberSkillIds(member), skillId) };
 }
 
+/** Patch that appends several tool ids at once — what the picker commits when a
+ *  user stages a few and hits "Add". Toggling them one at a time would compute
+ *  every patch from the same pre-commit member and keep only the last. Ids
+ *  already attached are skipped rather than duplicated. */
+export function attachToolsPatch(
+  member: MemberRecord,
+  toolIds: readonly string[],
+): Partial<MemberRecord> {
+  const current = memberToolIds(member);
+  return { tool_ids: [...current, ...toolIds.filter((id) => !current.includes(id))] };
+}
+
 /** The catalog ids behind a legacy member's `tools` dicts — what the switch
  *  below can carry over. A dict with no `id`, or an id the workspace catalog no
  *  longer has, is dropped: the switch may only produce ids that resolve. */

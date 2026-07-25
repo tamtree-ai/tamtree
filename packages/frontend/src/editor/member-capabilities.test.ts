@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  attachToolsPatch,
   hasLegacyTools,
   memberAgentId,
   memberPersonaId,
@@ -106,6 +107,21 @@ describe('toggle patches', () => {
   it('removes a checked tool', () => {
     expect(toggleToolPatch({ tool_ids: ['t-alpha', 't-beta'] }, 't-alpha')).toEqual({
       tool_ids: ['t-beta'],
+    });
+  });
+
+  it('appends a whole picker commit in one patch, in the order picked', () => {
+    // The picker stages several and commits them together; folding
+    // `toggleToolPatch` over them would compute every patch from the same
+    // pre-commit member and keep only the last.
+    expect(attachToolsPatch({ tool_ids: ['t-alpha'] }, ['t-beta', 't-gamma'])).toEqual({
+      tool_ids: ['t-alpha', 't-beta', 't-gamma'],
+    });
+  });
+
+  it('never duplicates a tool the member already has', () => {
+    expect(attachToolsPatch({ tool_ids: ['t-alpha'] }, ['t-alpha', 't-beta'])).toEqual({
+      tool_ids: ['t-alpha', 't-beta'],
     });
   });
 

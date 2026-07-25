@@ -128,6 +128,13 @@ export function knowledgeItem(kb: AgentKnowledgeSummary | KnowledgeBase): Attach
   };
 }
 
+/** A row for an id whose details are still on their way. Distinct from
+ *  `unavailableItem` on purpose: "no longer exists — remove it" is a claim, and
+ *  making it because a request has not landed yet would be a lie. */
+export function pendingItem(id: string): AttachmentItem {
+  return { id, name: '…', detail: 'Loading' };
+}
+
 /** A row for an id nothing can name — a deleted or no-longer-visible item. */
 export function unavailableItem(id: string): AttachmentItem {
   return {

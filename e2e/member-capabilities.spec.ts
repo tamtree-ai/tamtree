@@ -14,7 +14,7 @@
 
 import { expect, test, type Page } from '@playwright/test';
 
-import { attachFirstTool, detachTool } from './agent-attachments';
+import { attachFirstMemberTool, attachFirstTool, detachTool } from './agent-attachments';
 
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
@@ -151,9 +151,7 @@ test('selecting a member shows its own capability strip (DoD-4)', async ({ page 
   await expect(page.getByRole('link', { name: /^Memory:/ })).toHaveCount(0);
 
   // Equip it, and the strip replaces the sentence with the member's own facets.
-  const rows = inspectorOf(page).locator('label:has(input[type=checkbox])');
-  await expect(rows.first()).toBeVisible();
-  await rows.first().locator('input').check();
+  await attachFirstMemberTool(inspectorOf(page), page);
 
   const tools = page.getByRole('button', { name: /^Tools: 1 tool/ });
   await expect(tools).toBeVisible();
@@ -174,7 +172,7 @@ test('a member tile leads to the control that edits it, without leaving the flow
   await page.getByRole('button', { name: 'Add member' }).click();
   await page.locator('.react-flow__node-member').first().click();
   const inspector = inspectorOf(page);
-  await inspector.locator('label:has(input[type=checkbox])').first().locator('input').check();
+  await attachFirstMemberTool(inspector, page);
 
   // An inline facet is a button, not a link — there is no agent page behind it.
   const skills = page.getByRole('button', { name: /^Skills:/ });
@@ -251,7 +249,7 @@ test('every member tile is reachable on a standard viewport', async ({ page }) =
   await crewWithLead(page);
   await page.getByRole('button', { name: 'Add member' }).click();
   await page.locator('.react-flow__node-member').first().click();
-  await inspectorOf(page).locator('label:has(input[type=checkbox])').first().locator('input').check();
+  await attachFirstMemberTool(inspectorOf(page), page);
 
   for (const facet of ['Model', 'Tools', 'Skills', 'Persona', 'Guardrails']) {
     await expect(page.getByRole('button', { name: new RegExp(`^${facet}:`) })).toBeInViewport({

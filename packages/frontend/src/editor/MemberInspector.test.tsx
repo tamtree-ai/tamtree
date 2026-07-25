@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -8,9 +8,26 @@ import type { MemberFacet } from './member-readthrough';
 import { MemberInspector } from './MemberInspector';
 import type { MemberRecord, SyntheticMemberNode } from './members-projection';
 
+// Shaped like the real payload: an attached row reads `kind` / `review_status` /
+// `description`, not just the name, so a thinner fixture would be testing a row
+// the server can never send.
 const TOOLS = [
-  { id: 't-alpha', name: 'Order lookup', side_effecting: false },
-  { id: 't-beta', name: 'Issue refund', side_effecting: true },
+  {
+    id: 't-alpha',
+    name: 'Order lookup',
+    description: 'Look up an order by id.',
+    kind: 'native',
+    review_status: 'approved',
+    side_effecting: false,
+  },
+  {
+    id: 't-beta',
+    name: 'Issue refund',
+    description: 'Refund a customer.',
+    kind: 'native',
+    review_status: 'approved',
+    side_effecting: true,
+  },
 ];
 const SKILLS = [
   { skill_version_id: 'sv-1', name: 'Tone', version: 2, scan_status: 'clean' },
@@ -46,18 +63,22 @@ function setup(member: MemberRecord, focusFacet?: { facet: MemberFacet; nonce: n
         headers: { 'Content-Type': 'application/json' },
       }),
     );
-  vi.stubGlobal(
-    'fetch',
-    vi.fn().mockImplementation((input: RequestInfo | URL) => {
+  const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.includes('/api/tools')) return json({ items: TOOLS });
+      if (url.includes('/api/tools')) {
+        // Honour `?ids=` the way the server does — a bulk-get that returned the
+        // whole catalog would hide exactly the bug this refactor was fixing.
+        const ids = new URL(url, 'http://x').searchParams.getAll('ids');
+        const items = ids.length ? TOOLS.filter((tool) => ids.includes(tool.id)) : TOOLS;
+        return json({ items, total: items.length });
+      }
       if (url.includes('/api/skills')) return json({ items: SKILLS });
       if (url.includes('/api/personas')) return json({ items: PERSONAS });
       if (url.includes('/api/policies')) return json({ items: POLICIES });
       if (url.includes('/api/agents')) return json({ items: AGENTS });
       return json({ items: [] });
-    }),
-  );
+  });
+  vi.stubGlobal('fetch', fetchMock);
   const onCommitPatch = vi.fn();
   const { rerender } = render(
     <QueryClientProvider client={client}>
@@ -74,7 +95,7 @@ function setup(member: MemberRecord, focusFacet?: { facet: MemberFacet; nonce: n
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  return { onCommitPatch, rerender: (next: { facet: MemberFacet; nonce: number }) =>
+  return { onCommitPatch, fetchMock, rerender: (next: { facet: MemberFacet; nonce: number }) =>
     rerender(
       <QueryClientProvider client={client}>
         <MemoryRouter>
@@ -93,34 +114,52 @@ function setup(member: MemberRecord, focusFacet?: { facet: MemberFacet; nonce: n
 }
 
 describe('MemberInspector capability pickers (CW-MC 1.3)', () => {
-  it('renders the workspace catalogs as pickers, with the member checked in', async () => {
+  it('lists only the tools the member has, and the whole skills catalog', async () => {
     setup({ name: 'Researcher', tool_ids: ['t-alpha'], skills: ['sv-1'] });
 
-    const orderLookup = await screen.findByRole('checkbox', { name: /Order lookup/ });
-    expect(orderLookup).toBeChecked();
-    expect(await screen.findByRole('checkbox', { name: /Issue refund/ })).not.toBeChecked();
+    // AD1/AD2: the tools section shows what this member HAS. The catalog is
+    // behind "Add tool" and lives on the server — the browser never holds it.
+    expect(await screen.findByRole('button', { name: 'Remove Order lookup' })).toBeInTheDocument();
+    expect(screen.queryByText('Issue refund')).not.toBeInTheDocument();
+    // Skills are a small catalog and stay a checkbox list until phase 2.
     expect(await screen.findByRole('checkbox', { name: /Tone/ })).toBeChecked();
   });
 
-  it('badges a side-effecting tool as needing approval (IM6)', async () => {
-    setup({ name: 'Researcher' });
-    expect(await screen.findByText('Needs your approval')).toBeInTheDocument();
-    // ...and only on the side-effecting one.
-    expect(screen.getAllByText('Needs your approval')).toHaveLength(1);
+  it('badges an attached side-effecting tool as needing approval (IM6)', async () => {
+    setup({ name: 'Researcher', tool_ids: ['t-beta'] });
+    expect(await screen.findByText('✋ Approval required')).toBeInTheDocument();
   });
 
-  it('commits one patch per toggle — one undo step', async () => {
+  it('does not fetch the tool catalog for a picker-managed member', async () => {
+    const { fetchMock } = setup({ name: 'Researcher', tool_ids: ['t-alpha'] });
+    await screen.findByRole('button', { name: 'Remove Order lookup' });
+
+    // The regression guard for the whole point of this hook: every /api/tools
+    // call must name the ids it wants. An unqualified one is the 618-row fetch.
+    const toolCalls = fetchMock.mock.calls
+      .map(([input]) => String(input))
+      .filter((url) => url.includes('/api/tools'));
+    expect(toolCalls.length).toBeGreaterThan(0);
+    for (const url of toolCalls) expect(url).toContain('ids=');
+  });
+
+  it('commits every staged pick in one patch — one undo step', async () => {
     const { onCommitPatch } = setup({ name: 'Researcher', tool_ids: ['t-alpha'] });
 
-    fireEvent.click(await screen.findByRole('checkbox', { name: /Issue refund/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add tool' }));
+    const picker = await screen.findByRole('dialog', { name: 'Add tools' });
+    fireEvent.click(await within(picker).findByRole('button', { name: /Built-in/ }));
+    fireEvent.click(await within(picker).findByRole('checkbox', { name: /Issue refund/ }));
+    fireEvent.click(within(picker).getByRole('button', { name: 'Add 1 tool' }));
+
     expect(onCommitPatch).toHaveBeenCalledTimes(1);
     expect(onCommitPatch).toHaveBeenCalledWith({ tool_ids: ['t-alpha', 't-beta'] });
   });
 
-  it('unchecking removes the id', async () => {
+  it('removing a row removes the id', async () => {
     const { onCommitPatch } = setup({ name: 'Researcher', tool_ids: ['t-alpha'] });
 
-    fireEvent.click(await screen.findByRole('checkbox', { name: /Order lookup/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Order lookup' }));
     expect(onCommitPatch).toHaveBeenCalledWith({ tool_ids: [] });
   });
 
@@ -143,14 +182,16 @@ describe('MemberInspector legacy tools', () => {
     tools: [{ id: 't-alpha', type: 'http' }, { id: 't-deleted', type: 'http' }],
   };
 
-  it('shows the JSON-managed note and disables the picker rather than migrating', async () => {
+  it('shows the JSON-managed note and offers no editing rather than migrating', async () => {
     setup(LEGACY);
 
     expect(await screen.findByText("This member's tools are managed as JSON.")).toBeInTheDocument();
-    const orderLookup = await screen.findByRole('checkbox', { name: /Order lookup/ });
-    // Disabled, but still checked — the row shows what the member actually has.
-    expect(orderLookup).toBeDisabled();
-    expect(orderLookup).toBeChecked();
+    // The row is there — it shows what the member actually has — but read-only:
+    // no remove control and no way to add, since the JSON is the source of truth
+    // until the user explicitly switches.
+    expect(await screen.findByText('Order lookup')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove Order lookup' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add tool' })).not.toBeInTheDocument();
   });
 
   it('is honest about what the switch will drop, and only switches on confirm', async () => {
@@ -180,7 +221,9 @@ describe('MemberInspector legacy tools', () => {
   it('a picker-managed member gets no legacy affordance', async () => {
     setup({ name: 'Modern', tool_ids: ['t-alpha'], tools: [{ id: 't-old' }] });
 
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: /Order lookup/ })).toBeEnabled());
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Remove Order lookup' })).toBeEnabled(),
+    );
     expect(screen.queryByText("This member's tools are managed as JSON.")).not.toBeInTheDocument();
   });
 });
@@ -246,7 +289,7 @@ describe('MemberInspector facet focus (CW-MC 3.3)', () => {
 
   it('renders an anchor for every facet a capability tile can point at', async () => {
     setup({ name: 'Researcher' });
-    await screen.findByRole('checkbox', { name: /Order lookup/ });
+    await screen.findByRole('button', { name: 'Add tool' });
 
     // The strip's tiles are useless if these ids are absent — the class of
     // "component tested, never mounted" gap that bit batches 2 and 4.
@@ -266,7 +309,7 @@ describe('MemberInspector facet focus (CW-MC 3.3)', () => {
 
   it('re-focuses when the same tile is clicked again (the nonce, not the facet)', async () => {
     const { rerender } = setup({ name: 'Researcher' }, { facet: 'tools', nonce: 1 });
-    await screen.findByRole('checkbox', { name: /Order lookup/ });
+    await screen.findByRole('button', { name: 'Add tool' });
 
     const tools = document.getElementById(MEMBER_FACET_ANCHORS.tools)!;
     (tools.scrollIntoView as ReturnType<typeof vi.fn>).mockClear();
@@ -277,7 +320,7 @@ describe('MemberInspector facet focus (CW-MC 3.3)', () => {
 
   it('does nothing until a tile asks', async () => {
     setup({ name: 'Researcher' });
-    await screen.findByRole('checkbox', { name: /Order lookup/ });
+    await screen.findByRole('button', { name: 'Add tool' });
 
     const tools = document.getElementById(MEMBER_FACET_ANCHORS.tools)!;
     expect(tools.classList.contains(FACET_FLASH_CLASS)).toBe(false);

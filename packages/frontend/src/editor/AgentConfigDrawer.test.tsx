@@ -7,6 +7,21 @@ import type { Agent } from '../lib/agents';
 import { AgentConfigDrawer } from './AgentConfigDrawer';
 import { AgentReadthrough } from './AgentReadthrough';
 
+/** A D-AI4 attachment summary — what the server sends back beside `tool_ids`,
+ *  and where the read-through strip's approval count comes from. */
+function toolSummary(id: string, name: string, sideEffecting: boolean) {
+  return {
+    id,
+    name,
+    description: '',
+    side_effecting: sideEffecting,
+    review_status: 'approved',
+    mcp_server_id: null,
+    mcp_server_name: null,
+    kind: 'native',
+  };
+}
+
 const AGENT: Agent = {
   id: 'agent_1',
   name: 'Support Lead',
@@ -23,7 +38,7 @@ const AGENT: Agent = {
   skill_version_ids: [],
   tool_ids: ['t1'],
   knowledge_base_ids: [],
-  tools: [],
+  tools: [toolSummary('t1', 'orders', false)],
   skills: [],
   knowledge: [],
   created_at: '',
@@ -169,8 +184,13 @@ describe('AgentConfigDrawer', () => {
 
     expect(await screen.findByRole('link', { name: /Tools: 1 tool/ })).toBeInTheDocument();
 
-    // Attach the second tool through the picker; the refetch reflects it.
-    current = { ...AGENT, tool_ids: ['t1', 't2'] };
+    // Attach the second tool through the picker; the refetch reflects it — ids
+    // and summaries together, as the server sends them.
+    current = {
+      ...AGENT,
+      tool_ids: ['t1', 't2'],
+      tools: [...AGENT.tools, toolSummary('t2', 'refunds', true)],
+    };
     fireEvent.click(screen.getByRole('button', { name: /Add tool/ }));
     // By name: the drawer itself is a dialog too.
     const picker = within(screen.getByRole('dialog', { name: 'Add tools' }));

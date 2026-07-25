@@ -35,6 +35,7 @@ import {
 
 import { useQuery } from '@tanstack/react-query';
 
+import { useAttachedTools } from '../components/attachments/useAttachedTools';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
 import { listTriggerHealth, type TriggerHealth } from '../lib/flows';
 import type { UpstreamRef } from './InsertDataMenu';
@@ -54,6 +55,7 @@ import {
   type FlowLintIssue,
 } from './flow-lint';
 import { canRedo, canUndo, historyReducer, initHistory } from './history';
+import { memberToolIds } from './member-capabilities';
 import { mergeMemberDims, partitionMemberChanges, type MemberDims } from './member-dims';
 import {
   addMember,
@@ -458,11 +460,23 @@ function FlowCanvasInner({
     personas: personaCatalog,
     policies: policyCatalog,
     skills: skillCatalog,
-    tools: toolCatalog,
   } = useAttachmentCatalogs();
   /* The published-agent list, on the same `['agents']` key `AgentReferenceControl`
      already uses — so the lint below adds no fetch either. */
   const agentCatalog = useQuery({ queryKey: ['agents'], queryFn: listAgents });
+
+  /* The tool lint asks one question — "does this id still resolve?" — so it
+     bulk-gets exactly the ids the members reference (D-AI3 `?ids=`) instead of
+     the workspace's whole tool catalog. A crew referencing three tools costs
+     three rows, not the 600 a 40-server workspace holds. */
+  const memberToolRefs = useMemo(() => {
+    if (definition.flow_type !== 'crew') return [];
+    const lead = nodes.find((node) => CREW_LEAD_TYPES.has(node.data.instance.type));
+    const members = lead?.data.instance.params.members;
+    if (!Array.isArray(members)) return [];
+    return [...new Set((members as MemberRecord[]).flatMap(memberToolIds))];
+  }, [definition.flow_type, nodes]);
+  const { tools: referencedTools, resolved: toolRefsResolved } = useAttachedTools(memberToolRefs);
 
   const topologyIssues = useMemo(
     () =>
@@ -489,7 +503,7 @@ function FlowCanvasInner({
     const members = lead?.data.instance.params.members;
     if (!lead || !Array.isArray(members)) return [];
     return memberCapabilityLint(lead.id, members as MemberRecord[], {
-      toolIds: toolCatalog.data?.items.map((tool) => tool.id) ?? null,
+      toolIds: toolRefsResolved ? referencedTools.map((tool) => tool.id) : null,
       skillIds: skillCatalog.data?.items.map((skill) => skill.skill_version_id) ?? null,
       personaIds: personaCatalog.data?.items.map((persona) => persona.id) ?? null,
       policyIds: policyCatalog.data?.items.map((policy) => policy.id) ?? null,
@@ -498,7 +512,8 @@ function FlowCanvasInner({
   }, [
     definition.flow_type,
     nodes,
-    toolCatalog.data,
+    referencedTools,
+    toolRefsResolved,
     skillCatalog.data,
     personaCatalog.data,
     policyCatalog.data,

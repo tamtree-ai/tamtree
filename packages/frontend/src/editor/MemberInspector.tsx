@@ -21,9 +21,21 @@
  * — the inline counterpart of the drawer's scroll-to-section.
  */
 
+import { useQuery } from '@tanstack/react-query';
+import { Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { AttachmentPicker } from '../components/attachments/AttachmentPicker';
+import { AttachmentRow } from '../components/attachments/AttachmentRow';
+import {
+  buildAttachmentItems,
+  itemLookup,
+  pendingItem,
+  toolItem,
+} from '../components/attachments/attachment-items';
+import { PickerDialog, type PickerOption } from '../components/attachments/PickerDialog';
+import { toolPickerAdapter } from '../components/attachments/tool-picker';
+import { useAttachedTools } from '../components/attachments/useAttachedTools';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
 import { Button } from '../components/ui/button';
 import { Label } from '../components/ui/label';
@@ -34,12 +46,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../components/ui/select';
+import { listTools } from '../lib/tools';
 import { cn } from '../lib/utils';
 import { AgentReferenceControl, useAgentName } from './AgentReferenceControl';
 import { CONTROL_CLASS } from './controls';
 import { focusMemberFacet, MEMBER_FACET_ANCHORS } from './inspector-focus';
 import type { MemberFacet } from './member-readthrough';
 import {
+  attachToolsPatch,
   hasLegacyTools,
   hasUnreadableSkills,
   legacyToolIdsInCatalog,
@@ -119,7 +133,8 @@ export function MemberInspector({
   const record = member.member;
   const [confirming, setConfirming] = useState(false);
   const [switching, setSwitching] = useState(false);
-  const { personas, policies, skills, tools } = useAttachmentCatalogs();
+  const { personas, policies, skills } = useAttachmentCatalogs();
+  const [picking, setPicking] = useState(false);
 
   /* Keyed on the nonce alone: clicking the same tile twice must re-focus, and
      the facet is read fresh each time. Catalogs may still be loading, but the
@@ -131,22 +146,35 @@ export function MemberInspector({
     focusMemberFacet(focusTarget);
   }, [focusNonce, focusTarget]);
 
-  const toolItems = tools.data?.items ?? [];
   const skillItems = skills.data?.items ?? [];
   const personaItems = personas.data?.items ?? [];
   const policyItems = policies.data?.items ?? [];
-  const catalogToolIds = toolItems.map((tool) => tool.id);
   const basedOnId = memberAgentId(record);
   const basedOnName = useAgentName(basedOnId);
 
   const legacyTools = hasLegacyTools(record);
   const unreadableSkills = hasUnreadableSkills(record);
-  /* A legacy member's picker is disabled but not blank — showing which catalog
-     rows its dicts correspond to is what makes the switch's effect legible. */
-  const selectedTools = legacyTools
-    ? legacyToolIdsInCatalog(record, catalogToolIds)
-    : memberToolIds(record);
+
+  /* The whole workspace tool catalog, fetched ONLY for a legacy member: deciding
+     which of its inline dicts survive the switch genuinely needs every valid id.
+     Every other member reads its own attached ids instead — that is the D-AI3
+     point, and at 618 tools the difference is 618 rows versus three. */
+  const catalog = useQuery({
+    queryKey: ['tools'],
+    queryFn: () => listTools(),
+    enabled: legacyTools,
+  });
+  const catalogToolIds = (catalog.data?.items ?? []).map((tool) => tool.id);
+  /* A legacy member's rows are read-only but not blank — showing which catalog
+     tools its dicts correspond to is what makes the switch's effect legible. */
+  const toolIds = legacyTools ? legacyToolIdsInCatalog(record, catalogToolIds) : memberToolIds(record);
   const droppedOnSwitch = legacyTools ? legacyToolsLostOnSwitch(record, catalogToolIds) : 0;
+
+  const { tools: attachedTools, resolved: toolsResolved } = useAttachedTools(toolIds);
+  // Until the bulk-get lands, a row says "…", not "no longer exists".
+  const toolRows = toolsResolved
+    ? buildAttachmentItems(toolIds, itemLookup(attachedTools.map(toolItem)))
+    : toolIds.map(pendingItem);
 
   const commit = (patch: Partial<MemberRecord>) => onCommitPatch?.(patch);
 
@@ -254,22 +282,47 @@ export function MemberInspector({
             )}
           </>
         ) : null}
-        <AttachmentPicker
-          choices={toolItems.map((tool) => ({
-            value: tool.id,
-            label: tool.name,
-            disabled: legacyTools,
-          }))}
-          selected={selectedTools}
-          onToggle={(value) => commit(toggleToolPatch(record, value))}
-          empty="No approved tools yet."
-          getBadge={(choice) =>
-            toolItems.find((tool) => tool.id === choice.value)?.side_effecting ? (
-              <span className="rounded-full bg-warning-soft px-1.5 py-0.5 text-[10px] font-semibold text-warning-ink">
-                Needs your approval
-              </span>
-            ) : null
+        {!legacyTools && (
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[12px] text-ink-3">
+              {toolRows.length === 0 ? 'Nothing attached' : `${toolRows.length} attached`}
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setPicking(true)}
+              icon={<Plus className="h-3.5 w-3.5" />}
+            >
+              Add tool
+            </Button>
+          </div>
+        )}
+        {toolRows.length === 0 ? (
+          <p className="text-[12.5px] text-ink-3">
+            No tools yet — this member can only read and write text.
+          </p>
+        ) : (
+          <div className="flex flex-col">
+            {toolRows.map((item) => (
+              <AttachmentRow
+                key={item.id}
+                item={item}
+                onRemove={
+                  legacyTools ? undefined : (id) => commit(toggleToolPatch(record, id))
+                }
+              />
+            ))}
+          </div>
+        )}
+        <PickerDialog
+          isOpen={picking}
+          onClose={() => setPicking(false)}
+          adapter={toolPickerAdapter()}
+          attached={toolIds}
+          onCommit={(picked: PickerOption[]) =>
+            commit(attachToolsPatch(record, picked.map((option) => option.id)))
           }
+          description="Only approved tools can be attached. Search, or browse by where they come from."
         />
       </div>
 

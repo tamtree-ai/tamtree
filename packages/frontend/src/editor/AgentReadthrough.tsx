@@ -10,7 +10,6 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { getAgent } from '../lib/agents';
-import { listTools } from '../lib/tools';
 import {
   agentReadthrough,
   READTHROUGH_EMPTY_MESSAGE,
@@ -38,18 +37,15 @@ export function AgentReadthrough({
     queryFn: () => getAgent(agentId!),
     enabled: Boolean(agentId),
   });
-  const toolsQuery = useQuery({
-    queryKey: ['tools'],
-    queryFn: () => listTools(),
-    enabled: Boolean(agentId),
-  });
-
   if (!agentId) return <ReadthroughNotice>{READTHROUGH_EMPTY_MESSAGE}</ReadthroughNotice>;
 
   const agent = agentQuery.data;
   if (!agent) return null;
 
-  const tiles = agentReadthrough(agent, { tools: toolsQuery.data?.items });
+  // The approval count comes from the agent's own D-AI4 attachment summaries,
+  // which already carry `side_effecting` for exactly the tools it has attached.
+  // This used to fetch the entire workspace tool catalog to look up three ids.
+  const tiles = agentReadthrough(agent, { tools: agent.tools });
   return (
     <ReadthroughStrip
       tiles={tiles}

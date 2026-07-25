@@ -7,6 +7,7 @@
 import { X } from 'lucide-react';
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 
+import { useFocusTrap } from '../../lib/focus-trap';
 import { useBodyScrollLock } from '../../lib/scroll-lock';
 
 export interface SlidePanelProps {
@@ -31,7 +32,9 @@ export function SlidePanel({
 }: SlidePanelProps) {
   const titleId = useId();
   const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   useBodyScrollLock(isOpen);
+  useFocusTrap(isOpen, panelRef);
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (event: KeyboardEvent) => {
@@ -56,6 +59,7 @@ export function SlidePanel({
       onClick={onClose}
     >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal
         aria-labelledby={titleId}

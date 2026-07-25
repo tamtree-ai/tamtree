@@ -1,8 +1,10 @@
 /**
  * WS5 route map: /login /dashboard /flows /flows/{id}/edit /runs /runs/{id}
- * /agents /agents/{id} /tools /models /skills /personas /policies /guardrails
+ * /agents /agents/{id} /tools /models /skills /personas /trust /trust/policies/{id}
  * /knowledge /evals /budgets /settings/* — everything except /login and /register
- * sits behind the session gate inside the studio shell.
+ * sits behind the session gate inside the studio shell. `/policies`,
+ * `/policies/{id}` and `/guardrails` permanently redirect into `/trust`
+ * (TC-D1 — one page for policies and guardrails together).
  */
 
 import { Navigate, Route, Routes } from 'react-router';
@@ -19,7 +21,6 @@ import { EvalsPage } from './pages/EvalsPage';
 import { FeedbackPage } from './pages/FeedbackPage';
 import { FlowEditorPage } from './pages/FlowEditorPage';
 import { FlowsPage } from './pages/FlowsPage';
-import { GuardrailsPage } from './pages/GuardrailsPage';
 import { LoginPage } from './pages/LoginPage';
 import { KnowledgeDetailPage } from './pages/KnowledgeDetailPage';
 import { KnowledgePage } from './pages/KnowledgePage';
@@ -28,8 +29,8 @@ import { ModelsPage } from './pages/ModelsPage';
 import { PersonasPage } from './pages/PersonasPage';
 import { PluginsPage } from './pages/PluginsPage';
 import { Placeholder } from './pages/Placeholder';
-import { PoliciesPage } from './pages/PoliciesPage';
 import { PolicyDetailPage } from './pages/PolicyDetailPage';
+import { PolicyDetailRedirect } from './pages/PolicyDetailRedirect';
 import { ProposalsPage } from './pages/ProposalsPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { RoutingPage } from './pages/RoutingPage';
@@ -39,6 +40,7 @@ import { SettingsPage } from './pages/SettingsPage';
 import { SkillsPage } from './pages/SkillsPage';
 import { TemplatesPage } from './pages/TemplatesPage';
 import { ToolsPage } from './pages/ToolsPage';
+import { TrustPage } from './pages/TrustPage';
 import { WidgetsPage } from './pages/WidgetsPage';
 
 export function App() {
@@ -63,10 +65,12 @@ export function App() {
           <Route path="/routing" element={<RoutingPage />} />
           <Route path="/skills" element={<SkillsPage />} />
           <Route path="/personas" element={<PersonasPage />} />
-          <Route path="/policies" element={<PoliciesPage />} />
-          <Route path="/policies/:id" element={<PolicyDetailPage />} />
+          <Route path="/trust" element={<TrustPage />} />
+          <Route path="/trust/policies/:id" element={<PolicyDetailPage />} />
+          <Route path="/policies" element={<Navigate to="/trust" replace />} />
+          <Route path="/policies/:id" element={<PolicyDetailRedirect />} />
+          <Route path="/guardrails" element={<Navigate to="/trust" replace />} />
           <Route path="/proposals" element={<ProposalsPage />} />
-          <Route path="/guardrails" element={<GuardrailsPage />} />
           <Route path="/knowledge" element={<KnowledgePage />} />
           <Route path="/knowledge/:id" element={<KnowledgeDetailPage />} />
           <Route path="/assets" element={<AssetsPage />} />

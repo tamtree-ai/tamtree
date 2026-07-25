@@ -18,6 +18,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../components/ui/select';
+import { StatTile } from '../components/ui/stat-tile';
 import { getInsightsSummary, type InsightsSummary, type QualityRow } from '../lib/insights';
 
 const RANGES = [
@@ -42,26 +43,6 @@ function weightedQuality(rows: QualityRow[]): { pct: number; samples: number } |
 function shortDay(iso: string): string {
   const [, m, d] = iso.split('-');
   return `${Number(m)}/${Number(d)}`;
-}
-
-function StatTile({
-  label,
-  value,
-  detail,
-}: {
-  label: string;
-  value: React.ReactNode;
-  detail: React.ReactNode;
-}) {
-  return (
-    <div className="rounded border border-hairline bg-surface p-4 shadow-card">
-      <div className="text-[12px] font-medium text-ink-3">{label}</div>
-      <div className="mt-1.5 text-[26px] font-semibold leading-none text-ink tabular-nums">
-        {value}
-      </div>
-      <div className="mt-2 text-[12.5px] text-ink-2">{detail}</div>
-    </div>
-  );
 }
 
 function ChartCard({

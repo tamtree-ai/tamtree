@@ -6,8 +6,9 @@
  */
 
 import { X } from 'lucide-react';
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 
+import { useFocusTrap } from '../../lib/focus-trap';
 import { useBodyScrollLock } from '../../lib/scroll-lock';
 import { cn } from '../../lib/utils';
 
@@ -34,7 +35,9 @@ export function Modal({
   maxWidth = 560,
   bodyClassName,
 }: ModalProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
   useBodyScrollLock(isOpen);
+  useFocusTrap(isOpen, dialogRef);
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (event: KeyboardEvent) => {
@@ -53,6 +56,7 @@ export function Modal({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal
         aria-label={title}

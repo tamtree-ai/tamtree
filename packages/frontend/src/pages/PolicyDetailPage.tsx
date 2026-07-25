@@ -17,6 +17,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
+import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
 import { listEvalSuites } from '../lib/evals';
 import { formatTimestamp } from '../lib/format';
@@ -34,8 +35,8 @@ import { cn } from '../lib/utils';
 
 function BackLink() {
   return (
-    <Link to="/policies" className="text-sm text-brand hover:underline">
-      ← Policies
+    <Link to="/trust" className="text-sm text-brand hover:underline">
+      ← Trust
     </Link>
   );
 }
@@ -43,14 +44,9 @@ function BackLink() {
 function enforcementBadge(policy: Policy) {
   const mandatory = policy.enforcement === 'mandatory';
   return (
-    <span
-      className={cn(
-        'rounded-full px-2 py-0.5 text-[12px] font-semibold',
-        mandatory ? 'bg-critical-soft text-critical-ink' : 'bg-neutral-soft text-ink-2',
-      )}
-    >
+    <Badge tone={mandatory ? 'critical' : 'neutral'}>
       {mandatory ? 'Mandatory' : 'Advisory'} · v{policy.version}
-    </span>
+    </Badge>
   );
 }
 
@@ -203,7 +199,7 @@ export function PolicyDetailPage() {
             <button
               type="button"
               className="self-start text-[12px] text-ink-3 hover:text-critical-ink"
-              onClick={() => navigate('/policies')}
+              onClick={() => navigate('/trust')}
             >
               Manage all policies →
             </button>
@@ -298,14 +294,9 @@ function EnforcementRow({
     <li className="border-b border-hairline py-3 last:border-b-0 last:pb-0">
       <div className="flex items-center justify-between gap-3">
         <span className="text-[12.5px] font-medium text-ink">{title}</span>
-        <span
-          className={cn(
-            'shrink-0 rounded-full px-2 py-0.5 text-[11.5px] font-medium',
-            tone === 'on' ? 'bg-good-soft text-good-ink' : 'bg-neutral-soft text-ink-2',
-          )}
-        >
+        <Badge tone={tone === 'on' ? 'good' : 'neutral'} size="xs" className="shrink-0">
           {state}
-        </span>
+        </Badge>
       </div>
       <p className="mt-0.5 text-[12px] text-ink-3">{children}</p>
     </li>
@@ -394,15 +385,15 @@ function EnforcementPanel({ policy }: { policy: Policy }) {
                 ? ` — ${actionOutcome(compliance.action).toLowerCase()} when one is broken`
                 : ''}
               .{' '}
-              <Link to="/guardrails" className="text-brand hover:underline">
-                Guardrails
+              <Link to="/trust" className="text-brand hover:underline">
+                Trust
               </Link>
             </>
           ) : enabled ? (
             <>
               The policy check is on, but it needs a judge model to run — without one it records a
               check error and lets the reply through.{' '}
-              <Link to="/guardrails" className="text-brand hover:underline">
+              <Link to="/trust" className="text-brand hover:underline">
                 Choose a judge model
               </Link>
             </>
@@ -410,7 +401,7 @@ function EnforcementPanel({ policy }: { policy: Policy }) {
             <>
               The policy check is turned off, so replies aren’t being checked against this in
               production.{' '}
-              <Link to="/guardrails" className="text-brand hover:underline">
+              <Link to="/trust" className="text-brand hover:underline">
                 Turn it on
               </Link>
             </>

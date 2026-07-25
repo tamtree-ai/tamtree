@@ -13,7 +13,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
+import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
+import { EmptyState } from '../components/ui/empty-state';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { SlidePanel } from '../components/ui/slide-panel';
@@ -56,17 +58,9 @@ const ENFORCEMENT_CHOICES: {
 ];
 
 function enforcementBadge(enforcement: PolicyEnforcement) {
-  if (enforcement === 'mandatory') {
-    return (
-      <span className="rounded-full bg-critical-soft px-2 py-0.5 text-[12px] font-semibold text-critical-ink">
-        Mandatory
-      </span>
-    );
-  }
+  const mandatory = enforcement === 'mandatory';
   return (
-    <span className="rounded-full bg-neutral-soft px-2 py-0.5 text-[12px] font-semibold text-ink-2">
-      Advisory
-    </span>
+    <Badge tone={mandatory ? 'critical' : 'neutral'}>{mandatory ? 'Mandatory' : 'Advisory'}</Badge>
   );
 }
 
@@ -235,15 +229,16 @@ export function PoliciesPage() {
       )}
 
       {policies.data && policies.data.items.length === 0 && !adding && (
-        <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-hairline-2 bg-surface px-6 py-16 text-center">
-          <p className="text-sm text-ink-2">No policies yet.</p>
-          <p className="mt-1 text-xs text-ink-3">
-            Add a policy so every agent follows your organisation&apos;s rules.
-          </p>
-          <Button className="mt-4" variant="soft" onClick={openCreate}>
-            Add your first policy
-          </Button>
-        </div>
+        <EmptyState
+          className="mt-6"
+          title="No policies yet."
+          detail="Add a policy so every agent follows your organisation’s rules."
+          action={
+            <Button className="mt-4" variant="soft" onClick={openCreate}>
+              Add your first policy
+            </Button>
+          }
+        />
       )}
 
       {policies.data && policies.data.items.length > 0 && (

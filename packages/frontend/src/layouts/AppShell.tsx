@@ -31,7 +31,7 @@ import {
   Plus,
   Search,
   Settings,
-  Shield,
+  ShieldCheck,
   Sparkles,
   Sun,
   Theater,
@@ -101,8 +101,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       { to: '/evals', label: 'Evaluations', icon: ListChecks },
       { to: '/feedback', label: 'Feedback', icon: MessageSquareHeart },
       { to: '/proposals', label: 'Suggested fixes', icon: Lightbulb },
-      { to: '/guardrails', label: 'Guardrails', icon: Shield },
-      { to: '/policies', label: 'Policies', icon: Boxes },
+      { to: '/trust', label: 'Trust', icon: ShieldCheck },
     ],
   },
   {

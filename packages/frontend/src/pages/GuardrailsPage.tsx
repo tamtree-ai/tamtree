@@ -20,6 +20,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 
 import { Button } from '../components/ui/button';
+import { EmptyState } from '../components/ui/empty-state';
 import {
   Select,
   SelectContent,
@@ -27,6 +28,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../components/ui/select';
+import { StatTile } from '../components/ui/stat-tile';
 import { Switch } from '../components/ui/switch';
 import { relativeTime } from '../lib/format';
 import {
@@ -161,26 +163,6 @@ export function GuardrailsPage() {
           <JudgeCard canGovern={canGovern} />
         </div>
       </div>
-    </div>
-  );
-}
-
-function StatTile({
-  label,
-  value,
-  detail,
-}: {
-  label: string;
-  value: React.ReactNode;
-  detail: React.ReactNode;
-}) {
-  return (
-    <div className="rounded border border-hairline bg-surface p-4 shadow-card">
-      <div className="text-[12px] font-medium text-ink-3">{label}</div>
-      <div className="mt-1.5 text-[26px] font-semibold leading-none text-ink tabular-nums">
-        {value}
-      </div>
-      <div className="mt-2 text-[12.5px] text-ink-2">{detail}</div>
     </div>
   );
 }
@@ -323,7 +305,7 @@ function ProtectionRow({
           {lockedOn && (
             <p className="mt-1.5 text-[12px] text-ink-2">
               Always on while a mandatory policy exists —{' '}
-              <Link to="/policies" className="text-brand hover:underline">
+              <Link to="/trust" className="text-brand hover:underline">
                 see your policies
               </Link>
               .
@@ -535,12 +517,11 @@ function ActivityFeed() {
       )}
 
       {events.data && items.length === 0 && (
-        <div className="mt-4 rounded border border-dashed border-hairline-2 bg-surface px-4 py-10 text-center">
-          <p className="text-sm text-ink-2">Nothing to report.</p>
-          <p className="mt-1 text-xs text-ink-3">
-            Guardrail activity appears here as your agents run.
-          </p>
-        </div>
+        <EmptyState
+          className="mt-4 px-4 py-10"
+          title="Nothing to report."
+          detail="Guardrail activity appears here as your agents run."
+        />
       )}
 
       {items.length > 0 && (

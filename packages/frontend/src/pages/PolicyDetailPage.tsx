@@ -20,7 +20,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { Button } from '../components/ui/button';
 import { listEvalSuites } from '../lib/evals';
 import { formatTimestamp } from '../lib/format';
-import { listGuardrails, actionOutcome } from '../lib/guardrails';
+import { getJudgeProfile, listGuardrails, actionOutcome } from '../lib/guardrails';
 import {
   getPolicyVersion,
   listPolicies,
@@ -325,7 +325,13 @@ function EnforcementPanel({ policy }: { policy: Policy }) {
   const compliance = (guardrails.data?.items ?? []).find(
     (rule) => rule.detector === 'policy_compliance',
   );
-  const watching = compliance?.enabled ?? false;
+  // The policy check is judge-model work: with no judge profile it raises
+  // "no guardrail judge model configured" and fails open, so an enabled
+  // switch alone does not mean replies are being checked.
+  const judge = useQuery({ queryKey: ['guardrail-judge-profile'], queryFn: getJudgeProfile });
+  const hasJudge = Boolean(judge.data?.profile_name);
+  const enabled = compliance?.enabled ?? false;
+  const watching = enabled && hasJudge;
 
   // `gate_suites` skips empty suites, so a policy suite with no cases gates
   // nothing — however mandatory the policy is.
@@ -376,7 +382,7 @@ function EnforcementPanel({ policy }: { policy: Policy }) {
 
         <EnforcementRow
           title="Watched in production"
-          state={watching ? 'Active' : 'Off'}
+          state={watching ? 'Active' : enabled ? 'Needs a judge model' : 'Off'}
           tone={watching ? 'on' : 'off'}
         >
           {guardrails.isLoading ? (
@@ -384,10 +390,20 @@ function EnforcementPanel({ policy }: { policy: Policy }) {
           ) : watching ? (
             <>
               Every reply is checked against your policies
-              {compliance?.action ? ` — ${actionOutcome(compliance.action).toLowerCase()} when one is broken` : ''}
+              {compliance?.action
+                ? ` — ${actionOutcome(compliance.action).toLowerCase()} when one is broken`
+                : ''}
               .{' '}
               <Link to="/guardrails" className="text-brand hover:underline">
                 Guardrails
+              </Link>
+            </>
+          ) : enabled ? (
+            <>
+              The policy check is on, but it needs a judge model to run — without one it records a
+              check error and lets the reply through.{' '}
+              <Link to="/guardrails" className="text-brand hover:underline">
+                Choose a judge model
               </Link>
             </>
           ) : (

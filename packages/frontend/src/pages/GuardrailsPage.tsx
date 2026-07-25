@@ -30,6 +30,7 @@ import {
 import { Switch } from '../components/ui/switch';
 import { relativeTime } from '../lib/format';
 import {
+  ACTION_DEFAULT,
   ACTION_OPTIONS,
   DETECTOR_ORDER,
   actionOutcome,
@@ -205,6 +206,11 @@ function StatsRow({ query }: { query: ReturnType<typeof useQuery<GuardrailStats>
         .sort((a, b) => b[1] - a[1])
         .slice(0, 3)
     : [];
+  // Anything at all was written for this window — including noted allows and
+  // fail-open check errors, neither of which counts as an action taken.
+  const recorded =
+    stats !== undefined &&
+    (Object.keys(stats.by_action).length > 0 || stats.detector_errors > 0);
 
   return (
     <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -214,7 +220,12 @@ function StatsRow({ query }: { query: ReturnType<typeof useQuery<GuardrailStats>
         detail={
           stats && stats.actions_taken > 0
             ? breakdown
-            : 'No guardrail activity yet — events appear here as your agents run.'
+            : // "Nothing was done" and "nothing happened" are different: a
+              // window full of noted allows or check errors is activity, and
+              // claiming otherwise contradicts the tiles beside this one.
+              recorded
+              ? 'Nothing needed acting on in this window.'
+              : 'No guardrail activity yet — events appear here as your agents run.'
         }
       />
       <StatTile
@@ -322,14 +333,14 @@ function ProtectionRow({
 
         <div className="flex shrink-0 items-center gap-2">
           <Select
-            value={rule.action ?? 'allow'}
-            onValueChange={(action) => save.mutate({ action })}
+            // Null means "whatever the detector decided" — see ACTION_DEFAULT.
+            value={rule.action ?? ACTION_DEFAULT}
+            onValueChange={(action) =>
+              save.mutate({ action: action === ACTION_DEFAULT ? null : action })
+            }
             disabled={disabled}
           >
-            <SelectTrigger
-              aria-label={`${copy.name} — what happens`}
-              className="w-[148px]"
-            >
+            <SelectTrigger aria-label={`${copy.name} — what happens`} className="w-[148px]">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -499,12 +510,14 @@ function ActivityFeed() {
             </SelectContent>
           </Select>
           <Select value={action} onValueChange={setAction}>
-            <SelectTrigger aria-label="Filter by outcome" className="h-8 w-[132px]">
+            <SelectTrigger aria-label="Filter by outcome" className="h-8 w-[150px]">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All outcomes</SelectItem>
-              {ACTION_OPTIONS.map((option) => (
+              {/* Every recorded event carries a real action, so the "no
+                  override" sentinel is not a filterable outcome. */}
+              {ACTION_OPTIONS.filter((option) => option.value !== ACTION_DEFAULT).map((option) => (
                 <SelectItem key={option.value} value={option.value}>
                   {option.label}
                 </SelectItem>
@@ -636,8 +649,8 @@ function JudgeCard({ canGovern }: { canGovern: boolean }) {
       {(current === null || missing) && (
         <p className="mt-2 text-[12px] text-warning-ink">
           {missing
-            ? `“${current}” isn’t one of your model profiles any more, so the deep checks are being skipped. Choose another.`
-            : 'Without a judge model the deep checks — prompt-trick review, inappropriate content, grounding and policy compliance — are skipped. The instant checks still run.'}
+            ? `“${current}” isn’t one of your model profiles any more, so the deep checks can’t run — each one records a check error and lets the reply through. Choose another.`
+            : 'Without a judge model the deep checks — prompt-trick review, inappropriate content, grounding and policy compliance — can’t run. Each records a check error and lets the reply through, so they show up under Check health. The instant checks are unaffected.'}
         </p>
       )}
       {save.isError && (

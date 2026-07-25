@@ -22,7 +22,7 @@ const rule = (overrides: Partial<GuardrailRule> & { detector: string }): Guardra
 /** The effective view the server returns: all eight, defaults applied. */
 const EIGHT: GuardrailRule[] = [
   rule({ detector: 'pii' }),
-  rule({ detector: 'injection_heuristics' }),
+  rule({ detector: 'injection' }),
   rule({ detector: 'schema' }),
   rule({ detector: 'size_format' }),
   rule({ detector: 'injection_llm', tier: 'async' }),
@@ -156,7 +156,7 @@ describe('GuardrailsPage', () => {
       expect(screen.getByText(name)).toBeTruthy();
     }
     // The slugs are API vocabulary; they never reach the page.
-    expect(screen.queryByText('injection_heuristics')).toBeNull();
+    expect(screen.queryByText('injection')).toBeNull();
     expect(screen.queryByText('escalate_to_human')).toBeNull();
   });
 
@@ -204,6 +204,45 @@ describe('GuardrailsPage', () => {
           (init as RequestInit)?.method === 'DELETE' && String(url).endsWith('/pii'),
       );
       expect(del).toBeTruthy();
+    });
+  });
+
+  it('shows an un-overridden check as Default, never as Allow', async () => {
+    stubApi({ rules: [rule({ detector: 'pii', action: null })] });
+    mount();
+
+    await screen.findByText('Hide personal data');
+    // A null action means the runner applies the detector's own verdict — for
+    // pii, a redaction. Labelling that "Allow" would tell an admin their
+    // guardrails wave everything through.
+    expect(screen.getByLabelText('Hide personal data — what happens').textContent).toContain(
+      'Default',
+    );
+    expect(
+      screen.getByLabelText('Hide personal data — what happens').textContent,
+    ).not.toContain('Allow');
+  });
+
+  it('clears the override when the action goes back to Default', async () => {
+    Element.prototype.hasPointerCapture = () => false;
+    Element.prototype.releasePointerCapture = () => {};
+    Element.prototype.scrollIntoView = () => {};
+
+    const fetchMock = stubApi({ rules: [rule({ detector: 'pii', action: 'block' })] });
+    mount();
+
+    await screen.findByText('Hide personal data');
+    fireEvent.pointerDown(screen.getByLabelText('Hide personal data — what happens'), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    fireEvent.click(await screen.findByRole('option', { name: 'Default' }));
+
+    await waitFor(() => {
+      const put = fetchMock.mock.calls.find(([, init]) => (init as RequestInit)?.method === 'PUT');
+      expect(put).toBeTruthy();
+      // Back to the detector's own verdict, not to "allow everything".
+      expect(bodyOf(put!).action).toBeNull();
     });
   });
 
@@ -273,7 +312,7 @@ describe('GuardrailsPage', () => {
           detail: '<img src=x onerror=alert(1)> from a customer',
           run_id: 'r1',
         }),
-        event({ id: 'e2', detector: 'injection_heuristics', action: 'block' }),
+        event({ id: 'e2', detector: 'injection', action: 'block' }),
       ],
     });
     mount();
@@ -323,7 +362,7 @@ describe('GuardrailsPage', () => {
         days: 14,
         actions_taken: 61,
         by_action: { redact: 57, block: 3, escalate_to_human: 1, allow: 12 },
-        by_detector: { pii: 57, injection_heuristics: 3, moderation: 1 },
+        by_detector: { pii: 57, injection: 3, moderation: 1 },
         detector_errors: 2,
       },
     });
@@ -337,6 +376,24 @@ describe('GuardrailsPage', () => {
     expect(screen.queryByText(/Checks run/)).toBeNull();
   });
 
+  it('does not claim there was no activity when checks errored', async () => {
+    stubApi({
+      stats: {
+        days: 14,
+        actions_taken: 0,
+        by_action: { allow: 45 },
+        by_detector: {},
+        detector_errors: 45,
+      },
+    });
+    mount();
+
+    // 45 fail-open errors is activity; nothing needed *acting on*. Saying
+    // "no activity yet" beside a Check health of 45 contradicts itself.
+    expect(await screen.findByText('Nothing needed acting on in this window.')).toBeTruthy();
+    expect(screen.queryByText(/No guardrail activity yet/)).toBeNull();
+  });
+
   it('shows zeroed tiles and an empty feed before anything has run', async () => {
     stubApi();
     mount();
@@ -348,11 +405,15 @@ describe('GuardrailsPage', () => {
     expect(await screen.findByText('Nothing to report.')).toBeTruthy();
   });
 
-  it('says deep checks are skipped when no judge model is set', async () => {
+  it('says what really happens when no judge model is set', async () => {
     stubApi({ judge: null });
     mount();
 
-    expect(await screen.findByText(/the deep checks .* are skipped/)).toBeTruthy();
+    // Verified against a live workspace: the judge detectors raise
+    // "no guardrail judge model configured" and fail open — they do not
+    // silently skip, and the errors land in the Check health tile.
+    expect(await screen.findByText(/the deep checks .* can’t run/)).toBeTruthy();
+    expect(screen.getByText(/records a check error and lets the reply through/)).toBeTruthy();
   });
 
   it('flags a judge model that no longer exists', async () => {

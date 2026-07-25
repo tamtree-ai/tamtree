@@ -78,11 +78,15 @@ test('/guardrails shows the protections and takes a change', async ({ page }) =>
     await expect(page.getByText(name, { exact: true })).toBeVisible();
   }
 
-  // The stats row reports recorded activity only — no "checks run" total exists.
+  // The stats row reports recorded activity only — no "checks run" total
+  // exists to report. Exact, or this matches the "instant checks run before…"
+  // sentence in the tier callout.
   await expect(page.getByText(/Actions taken ·/)).toBeVisible();
-  await expect(page.getByText('Checks run')).toHaveCount(0);
+  await expect(page.getByText('Checks run', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Recent activity')).toBeVisible();
-  await expect(page.getByText('Judge model')).toBeVisible();
+  // By role: on a workspace with no judge configured, every feed row's detail
+  // quotes "no guardrail judge model configured" and would match by text.
+  await expect(page.getByRole('heading', { name: 'Judge model' })).toBeVisible();
 
   await page.screenshot({ path: `${SHOTS}/guardrails-light.png`, fullPage: true });
 

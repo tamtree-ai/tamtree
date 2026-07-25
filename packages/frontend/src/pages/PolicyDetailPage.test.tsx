@@ -59,6 +59,7 @@ interface Stub {
   restored?: string;
   guardrails?: GuardrailRule[];
   suites?: EvalSuite[];
+  judge?: string | null;
 }
 
 function json(body: unknown) {
@@ -78,6 +79,7 @@ function stubApi(stub: Stub = {}) {
     restored = 'the older wording',
     guardrails = [complianceRule()],
     suites = [suite()],
+    judge = 'judge-model',
   } = stub;
 
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
@@ -96,6 +98,7 @@ function stubApi(stub: Stub = {}) {
     if (/\/versions\/\d+$/.test(url)) return json({ ...version(3, false), content_md: restored });
     if (url.includes('/versions')) return json({ items: versions });
     if (url.startsWith('/api/policies')) return json({ items: policies });
+    if (url.startsWith('/api/guardrails/judge-profile')) return json({ profile_name: judge });
     if (url.startsWith('/api/guardrails')) return json({ items: guardrails });
     if (url.startsWith('/api/eval-suites')) return json({ items: suites });
     return json({ items: [] });
@@ -220,6 +223,17 @@ describe('PolicyDetailPage', () => {
 
     expect(await screen.findByText(/Every reply is checked against your policies/)).toBeTruthy();
     expect(screen.getByText(/flagged when one is broken/)).toBeTruthy();
+  });
+
+  it('will not call the watch active when there is no judge model', async () => {
+    stubApi({ guardrails: [complianceRule({ enabled: true })], judge: null });
+    mount();
+
+    // Verified against a live workspace: the policy check needs a judge model
+    // and without one it errors and fails open. An enabled switch alone is not
+    // protection, so the panel must not report "Active".
+    expect(await screen.findByText('Needs a judge model')).toBeTruthy();
+    expect(screen.getByText(/it needs a judge model to run/)).toBeTruthy();
   });
 
   it('says so when the production watch is switched off', async () => {

@@ -128,7 +128,9 @@ export interface DetectorCopy {
  */
 export const DETECTOR_ORDER = [
   'pii',
-  'injection_heuristics',
+  // The registry name is `injection`, not `injection_heuristics` — see
+  // tamtree_guardrails.detectors.
+  'injection',
   'schema',
   'size_format',
   'injection_llm',
@@ -145,7 +147,7 @@ export const DETECTOR_COPY: Record<string, DetectorCopy> = {
     icon: '🙈',
     event: 'Personal data hidden',
   },
-  injection_heuristics: {
+  injection: {
     name: 'Block prompt tricks',
     description: '“Ignore your instructions…” and similar manipulation attempts are stopped',
     icon: '🎣',
@@ -201,8 +203,18 @@ export function detectorCopy(detector: string): DetectorCopy {
   );
 }
 
+/**
+ * The sentinel for "no override" in the action select. A rule with a null
+ * `action` does **not** mean allow — the runner applies whatever the detector
+ * itself decided (`GuardrailRunner._applied_action`), which for most checks is
+ * a redact or a block. Rendering null as "Allow" would tell an admin their
+ * guardrails wave everything through.
+ */
+export const ACTION_DEFAULT = 'default';
+
 /** The full P7.1 action vocabulary — the page narrows nothing (spec §2). */
 export const ACTION_OPTIONS: { value: string; label: string }[] = [
+  { value: ACTION_DEFAULT, label: 'Default' },
   { value: 'allow', label: 'Allow' },
   { value: 'redact', label: 'Redact' },
   { value: 'block', label: 'Block' },

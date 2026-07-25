@@ -536,7 +536,12 @@ async def seed_dev(
                     "name": DEV_API_KEY_NAME,
                     "key_hash": key_hash,
                     "prefix": prefix,
-                    "scopes": ["run:flow", "read:runs", "write:flows"],
+                    # `admin` is required by `POST /v1/sync/import` — i.e. by
+                    # `tamtree push`, the first thing a developer does with this
+                    # key (USER-GUIDE §3.1). Scoped to the local `--dev`
+                    # sandbox workspace only; production keys are minted at
+                    # `/api/keys` with the narrowest scopes that fit the job.
+                    "scopes": ["run:flow", "read:runs", "write:flows", "admin"],
                 },
             )
 

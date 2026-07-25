@@ -18,6 +18,7 @@ from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.cli import main as cli_main
 from tamtree_server.seed import (
+    DEV_API_KEY_NAME,
     DEV_EMAIL,
     DEV_PASSWORD,
     SUPPORT_TRIAGE_SUITE,
@@ -172,6 +173,28 @@ async def test_seed_installs_support_triage_suite(
         assert only["type"] == "equals"
         assert only["path"] == "sentiment"
         assert only["value"] in {"positive", "neutral", "negative"}
+
+
+async def test_seeded_key_carries_the_scopes_the_journey_needs(
+    admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    # DP-C/E2: the first thing a developer does with the seeded key is
+    # `tamtree push`, and `POST /v1/sync/import` is gated on `admin` — so a
+    # non-admin seeded key would 403 the journey at step 6 (USER-GUIDE §3.1).
+    summary = await seed_dev(admin_engine, registry, out=io.StringIO())
+
+    async with admin_engine.begin() as conn:
+        scopes = (
+            await conn.execute(
+                text(
+                    "SELECT scopes FROM api_keys WHERE workspace_id = :ws"
+                    " AND name = :name AND revoked_at IS NULL"
+                ),
+                {"ws": summary.workspace_id, "name": DEV_API_KEY_NAME},
+            )
+        ).scalar_one()
+
+    assert set(scopes) == {"admin", "run:flow", "read:runs", "write:flows"}
 
 
 def test_seed_refuses_prod(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -23,6 +23,7 @@ from tamtree_sdk.events import (
     UsageEvent,
     run_event_adapter,
 )
+from tamtree_sdk.extension_manifest import ExtensionManifest, extension_manifest_of
 from tamtree_sdk.extensions import (
     CredentialProvider,
     DetectorVerdict,
@@ -156,6 +157,7 @@ __all__ = [
     "EntitlementGate",
     "EvalJudge",
     "ExecutionContext",
+    "ExtensionManifest",
     "ExtensionTier",
     "FlowDefinition",
     "FlowSettings",
@@ -228,6 +230,7 @@ __all__ = [
     "WorkspaceContext",
     "WorkspaceResolver",
     "detector_tier",
+    "extension_manifest_of",
     "looks_like_spdx",
     "rrf_fuse",
     "run_event_adapter",

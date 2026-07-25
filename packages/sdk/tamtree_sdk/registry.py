@@ -16,6 +16,7 @@ from typing import Literal, cast
 
 from tamtree_sdk._version import CONTRACTS_VERSION
 from tamtree_sdk.context import Node
+from tamtree_sdk.extension_manifest import extension_manifest_of
 from tamtree_sdk.extensions import (
     CredentialProvider,
     EvalJudge,
@@ -45,6 +46,7 @@ from tamtree_sdk.plugin_manifest import (
     PluginManifestError,
 )
 from tamtree_sdk.semver import satisfies
+from tamtree_sdk.tiers import SUPPORTED_TIERS
 from tamtree_sdk.vectorstore import VectorStoreAdapter
 
 HookName = Literal["auth_provider", "workspace_resolver", "entitlement_gate", "audit_sink"]
@@ -210,9 +212,37 @@ class PluginRegistry:
                 f"plugin {plugin!r}: {name!r} does not satisfy the "
                 f"{protocol.__name__} contract for group {group!r}"
             )
+        self._validate_extension_manifest(group, name, implementation, plugin=plugin)
         self._families[group][name] = implementation
         if group == GROUP_NODES:
             self._node_plugins[name] = plugin
+
+    def _validate_extension_manifest(
+        self, group: str, name: str, implementation: object, *, plugin: str
+    ) -> None:
+        """Refuse a declared `ExtensionManifest` that disagrees with reality (§17.8).
+
+        Both checks exist because the manifest is what the inventory, the config
+        form and the resolution point read: a name mismatch makes the extension
+        unresolvable from its own listing, and a tier the family does not support
+        would advertise an authoring path that cannot work. Declaring no manifest
+        stays legal — it means "not yet declared", not "invalid".
+        """
+        manifest = extension_manifest_of(implementation)
+        if manifest is None:
+            return
+        if manifest.name != name:
+            raise PluginRefusedError(
+                f"plugin {plugin!r}: {group!r} registers {name!r} but its "
+                f"ExtensionManifest declares name {manifest.name!r} — the inventory "
+                "would be unresolvable, refused"
+            )
+        supported = SUPPORTED_TIERS.get(group)
+        if supported is not None and manifest.tier not in supported:
+            raise PluginRefusedError(
+                f"plugin {plugin!r}: {name!r} declares tier {manifest.tier!r}, which "
+                f"{group!r} does not support (supported: {sorted(supported)}) — refused"
+            )
 
     def register_hook(self, hook: HookName, implementation: object) -> None:
         protocol = _HOOK_PROTOCOLS[hook]

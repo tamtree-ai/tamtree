@@ -56,6 +56,46 @@ my-guardrail/
 The worked example — a `BannedPhraseDetector` guardrail — ships in-repo at
 [`examples/plugins/tamtree-guardrail-example/`](https://github.com/tamtree/tamtree/tree/main/examples/plugins/tamtree-guardrail-example).
 
+## Declare an `ExtensionManifest`
+
+`tamtree-plugin.toml` describes the *package* — its version, contracts and
+capabilities. An **`ExtensionManifest`** describes the *extension*: the fields a
+user has to fill in, the credential it needs, and the copy the picker renders.
+Without one, your extension appears in the inventory as a bare name and its
+configuration has nowhere to live.
+
+Declare it as a class attribute on the implementation:
+
+```python
+from typing import ClassVar
+from tamtree_sdk import CredentialRequirement, ExtensionManifest, ParamField
+
+class MyVendorAdapter:
+    name = "myvendor"
+    manifest: ClassVar[ExtensionManifest] = ExtensionManifest(
+        name="myvendor",                     # must equal the registered name
+        display_name="MyVendor",
+        description="Managed vector search.",
+        group_label="Bring your own",
+        badges=["remote hybrid"],
+        params=[ParamField(name="endpoint", label="Endpoint", type="string", required=True)],
+        credentials=[CredentialRequirement(type="myvendor_api")],
+        supports_probe=True,
+    )
+```
+
+`params` uses the **same `ParamField`** the node manifest does, so everything the
+node inspector can render, an extension form can render — including
+`display_options.show` for conditional fields and `load_options_method` for
+dropdowns populated at runtime. There is no separate extension field vocabulary
+to learn.
+
+Two things are checked at boot and refuse the plugin if wrong: `manifest.name`
+must equal the name you register under, and `manifest.tier` must be a tier the
+family actually supports (the capability matrix in [§17.8](architecture.md)).
+Omitting the manifest entirely is not an error — it is read as "not yet
+declared".
+
 ## Validate it
 
 ```sh

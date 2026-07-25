@@ -1313,6 +1313,31 @@ Two rules this matrix carries:
 - **No family may be left unstated.** A family added later declares its tiers, and each ❌ carries a one-line reason. A test over `SUPPORTED_TIERS` makes this mechanical: a new entry-point group with no row fails the suite. Ambiguity here is what produces vendor integrations landing in core.
 - **Declarative-first where both exist.** Docs, scaffolds and UI copy lead with the declarative tier; code is presented as the escape hatch, not the default.
 
+#### `ExtensionManifest` — what an extension tells the platform about itself
+
+The half of an extension the *platform* consumes. The inventory endpoint, the config form and the resolution point all read the manifest, never the implementation shape — which is what lets a family gain the declarative tier later without disturbing its code tier, and what finally gives a vendor's connection fields somewhere to live instead of a hardcoded frontend form per vendor.
+
+```python
+class ExtensionManifest(BaseModel):
+    name: str                                 # must match the name it registers/resolves under
+    display_name: str
+    description: str = ""
+    icon: str | None = None
+    tier: ExtensionTier = "code"
+    group_label: str | None = None            # "Built-in" | "Bring your own" — UI sectioning
+    badges: list[str] = []                    # "local hybrid", "remote hybrid", "no keyword search"
+    params: list[ParamField] = []
+    credentials: list[CredentialRequirement] = []
+    supports_probe: bool = False              # exposes POST /api/extensions/{family}/{name}/probe
+    docs_url: str | None = None
+```
+
+It **deliberately reuses `ParamField` / `ParamOption` / `CredentialRequirement`** from the node manifest (§17.2) rather than defining a parallel field vocabulary. Consequence: the studio's existing param renderers work with zero new field types, and `display_options.show` conditional visibility plus `load_options_method` dynamic dropdowns come free for extensions. The cost is coupling the two manifest modules inside the SDK, which is the same package and no new dependency edge.
+
+**How an implementation declares one:** a `manifest` class attribute holding an `ExtensionManifest`. It is *not* declared as a member of the family Protocol, and that is deliberate rather than an oversight — `runtime_checkable` puts every annotated Protocol member into `__protocol_attrs__`, so declaring it there would make the boot-time `isinstance` check refuse every implementation written before the manifest existed. The registry reads it reflectively instead (`extension_manifest_of()`), narrowing on type so a node's `NodeManifest`, which already occupies the same attribute name, is never mistaken for one.
+
+Declaring no manifest stays legal and means "not yet declared": the inventory synthesizes a minimal manifest from the registered name so the extension still appears, flagged so an author can tell it apart from a declared one. What the registry *does* refuse at boot is a manifest that disagrees with reality — a `name` that differs from the registered name (the extension would be unresolvable from its own listing), or a `tier` the family's row in the capability matrix does not include (it would advertise an authoring path that cannot work). That second check is what keeps the matrix operational rather than decorative.
+
 **Extension-family protocols.** Every swappable capability is a Protocol in `packages/sdk` — same style as `VectorStoreAdapter` (§17.5) and `ToolRuntime` (§17.6):
 
 ```python

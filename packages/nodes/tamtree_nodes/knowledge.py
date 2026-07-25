@@ -13,8 +13,10 @@ Registry keys each source by its ``name`` (== its ``kind``), so
 from collections.abc import AsyncIterator
 from typing import Any, ClassVar
 
+from tamtree_sdk.extension_manifest import ExtensionManifest
 from tamtree_sdk.extensions import IngestContext, SourceDocument
 from tamtree_sdk.http_client import SafeHttpClient
+from tamtree_sdk.manifest import ParamField
 
 __all__ = [
     "KNOWLEDGE_SOURCES",
@@ -35,6 +37,19 @@ class UploadKnowledgeSource:
 
     kind: ClassVar[str] = "upload"
     name: ClassVar[str] = "upload"
+    # §17.8: the first declared knowledge-source manifests, so the KB source
+    # picker renders from the manifest instead of a hardcoded list. `upload`
+    # takes no user-typed configuration — `content_ref` and `mime_type` are
+    # written by the document-create API — so `params` is empty and the tier is
+    # `code` only because the source *is* core Python, not because a REST-shaped
+    # source would need to be.
+    manifest: ClassVar[ExtensionManifest] = ExtensionManifest(
+        name="upload",
+        display_name="File upload",
+        description="Documents uploaded through the studio or the API.",
+        tier="code",
+        group_label="Built-in",
+    )
 
     async def fetch(
         self, config: dict[str, Any], ctx: IngestContext
@@ -61,6 +76,26 @@ class UrlKnowledgeSource:
 
     kind: ClassVar[str] = "url"
     name: ClassVar[str] = "url"
+    # Declares only `url` today. The content-extraction params
+    # (`content_selector` / `exclude_selectors`) join this list in the commit
+    # that implements them, not before — a manifest advertising a field the
+    # fetch ignores is worse than no manifest.
+    manifest: ClassVar[ExtensionManifest] = ExtensionManifest(
+        name="url",
+        display_name="Web page",
+        description="Fetch a public URL and index its contents.",
+        tier="code",
+        group_label="Built-in",
+        params=[
+            ParamField(
+                name="url",
+                label="URL",
+                type="string",
+                required=True,
+                description="Must be publicly reachable under the workspace egress policy.",
+            ),
+        ],
+    )
 
     def __init__(self, *, block_private: bool = True, client: SafeHttpClient | None = None) -> None:
         self._block_private = block_private

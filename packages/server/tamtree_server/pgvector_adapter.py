@@ -15,10 +15,12 @@ strings (`[a,b,c]::vector`), so the adapter needs no pgvector Python bindings.
 """
 
 from collections.abc import Sequence
+from typing import ClassVar
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_sdk import PluginRegistry
+from tamtree_sdk.extension_manifest import ExtensionManifest
 from tamtree_sdk.groups import GROUP_VECTOR_STORES
 from tamtree_sdk.vectorstore import (
     RRF_K,
@@ -119,6 +121,21 @@ class PgVectorAdapter(VectorStoreAdapterBase):
     # Keyword is native (tsvector); hybrid is fused natively in SQL (overridden
     # below) rather than through the base class's Python RRF fallback.
     capabilities = AdapterCapabilities(native_hybrid=True, native_keyword=True)
+    # §17.8: what the KB storage picker renders. `params=[]` is the point —
+    # pgvector is the zero-config default, hosted in the database the install
+    # already has, so there is no connection to configure and nothing to probe.
+    manifest: ClassVar[ExtensionManifest] = ExtensionManifest(
+        name="pgvector",
+        display_name="Postgres (pgvector)",
+        description=(
+            "The built-in vector store. Chunks live in your own database "
+            "alongside everything else, with hybrid search fused in SQL."
+        ),
+        tier="code",
+        group_label="Built-in",
+        badges=["local hybrid", "in your database"],
+        supports_probe=False,
+    )
 
     def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine

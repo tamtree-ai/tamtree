@@ -4085,6 +4085,11 @@ export interface components {
         ToolPage: {
             /** Items */
             items: components["schemas"]["ToolOut"][];
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
         };
         /** ToolPatch */
         ToolPatch: {

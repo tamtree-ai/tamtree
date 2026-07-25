@@ -306,6 +306,8 @@ async def _seed_tool(
     name: str,
     side_effecting: bool,
     review_status: str = "approved",
+    description: str = "",
+    mcp_server_id: str | None = None,
 ) -> str:
     tool_id = str(uuid7())
     async with engine.begin() as conn:
@@ -315,10 +317,11 @@ async def _seed_tool(
         await conn.execute(
             text(
                 "INSERT INTO tools ("
-                " id, workspace_id, name, description, kind, side_effecting,"
+                " id, workspace_id, name, description, kind, mcp_server_id, side_effecting,"
                 " endpoint, entrypoint, input_schema, review_status"
                 ") VALUES ("
-                " :id, :ws, :name, '', 'mcp_external', :se, 'https://fixture.test/mcp',"
+                " :id, :ws, :name, :description, 'mcp_external', :server_id, :se,"
+                " 'https://fixture.test/mcp',"
                 ' :name, \'{"type": "object"}\'::jsonb, CAST(:rs AS tool_review_status)'
                 ")"
             ),
@@ -326,6 +329,8 @@ async def _seed_tool(
                 "id": tool_id,
                 "ws": workspace_id,
                 "name": name,
+                "description": description,
+                "server_id": mcp_server_id,
                 "se": side_effecting,
                 "rs": review_status,
             },
@@ -364,6 +369,162 @@ async def test_list_tools_exposes_schema(
     tool = next(item for item in items if item["name"] == "schematic")
     assert tool["input_schema"] == {"type": "object"}
     assert tool["egress_allowlist"] == []
+
+
+@pytest.mark.asyncio
+async def test_list_tools_default_call_is_unchanged(
+    api: tuple[httpx.AsyncClient, str], app_engine: AsyncEngine
+) -> None:
+    """IA1: the picker params are additive — a call with none of them returns
+    every approved tool, name-ordered and unwindowed, exactly as before."""
+    client, workspace_id = api
+    for name in ("beta", "alpha", "gamma"):
+        await _seed_tool(app_engine, workspace_id=workspace_id, name=name, side_effecting=False)
+    body = (await client.get("/api/tools")).json()
+    names = [item["name"] for item in body["items"]]
+    assert names == sorted(names)
+    assert {"alpha", "beta", "gamma"} <= set(names)
+    # `total` mirrors the row count when nothing is windowed.
+    assert body["total"] == len(body["items"])
+
+
+@pytest.mark.asyncio
+async def test_list_tools_search_matches_name_and_description(
+    api: tuple[httpx.AsyncClient, str], app_engine: AsyncEngine
+) -> None:
+    """D-AI3: `q` is a case-insensitive substring over name **and** description,
+    so "refund" finds `issue_credit` when only its description says so."""
+    client, workspace_id = api
+    await _seed_tool(
+        app_engine, workspace_id=workspace_id, name="create_refund", side_effecting=True
+    )
+    await _seed_tool(
+        app_engine,
+        workspace_id=workspace_id,
+        name="issue_credit",
+        side_effecting=True,
+        description="Refund a customer out of band.",
+    )
+    await _seed_tool(
+        app_engine, workspace_id=workspace_id, name="lookup_order", side_effecting=False
+    )
+
+    matched = (await client.get("/api/tools?q=REFUND")).json()
+    assert sorted(item["name"] for item in matched["items"]) == ["create_refund", "issue_credit"]
+    assert matched["total"] == 2
+    assert (await client.get("/api/tools?q=nothing-matches-this")).json()["items"] == []
+
+
+@pytest.mark.asyncio
+async def test_list_tools_windows_with_limit_offset_and_total(
+    api: tuple[httpx.AsyncClient, str], app_engine: AsyncEngine
+) -> None:
+    """`total` is the match count *ignoring* the window — that number is what
+    the picker's "showing the first N of M" copy reports."""
+    client, workspace_id = api
+    for index in range(5):
+        await _seed_tool(
+            app_engine, workspace_id=workspace_id, name=f"paged_{index}", side_effecting=False
+        )
+    first = (await client.get("/api/tools?q=paged_&limit=2")).json()
+    assert [item["name"] for item in first["items"]] == ["paged_0", "paged_1"]
+    assert first["total"] == 5
+
+    second = (await client.get("/api/tools?q=paged_&limit=2&offset=2")).json()
+    assert [item["name"] for item in second["items"]] == ["paged_2", "paged_3"]
+    assert second["total"] == 5
+
+    tail = (await client.get("/api/tools?q=paged_&limit=2&offset=4")).json()
+    assert [item["name"] for item in tail["items"]] == ["paged_4"]
+    assert tail["total"] == 5
+
+    assert (await client.get("/api/tools?limit=0")).status_code == 422
+    assert (await client.get("/api/tools?limit=201")).status_code == 422
+    assert (await client.get("/api/tools?offset=-1")).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_list_tools_filters_by_mcp_server(
+    api: tuple[httpx.AsyncClient, str], app_engine: AsyncEngine
+) -> None:
+    """The picker's browse mode expands one server at a time, so a server scope
+    must be a server-side filter, not a client-side pass over everything."""
+    client, workspace_id = api
+    server_id = str(uuid7())
+    async with app_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO mcp_servers (id, workspace_id, name, url)"
+                " VALUES (:id, :ws, 'Scoped', 'https://scoped.test/mcp')"
+            ),
+            {"id": server_id, "ws": workspace_id},
+        )
+    await _seed_tool(
+        app_engine,
+        workspace_id=workspace_id,
+        name="scoped_tool",
+        side_effecting=False,
+        mcp_server_id=server_id,
+    )
+    await _seed_tool(app_engine, workspace_id=workspace_id, name="loose_tool", side_effecting=False)
+
+    scoped = (await client.get(f"/api/tools?mcp_server_id={server_id}")).json()
+    assert [item["name"] for item in scoped["items"]] == ["scoped_tool"]
+    assert scoped["items"][0]["mcp_server_name"] == "Scoped"
+    assert (await client.get("/api/tools?mcp_server_id=not-a-uuid")).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_list_tools_bulk_get_by_ids(
+    api: tuple[httpx.AsyncClient, str], app_engine: AsyncEngine
+) -> None:
+    """`ids` hydrates a known set in one call, as repeated params or CSV."""
+    client, workspace_id = api
+    wanted = await _seed_tool(
+        app_engine, workspace_id=workspace_id, name="wanted", side_effecting=False
+    )
+    other = await _seed_tool(
+        app_engine, workspace_id=workspace_id, name="other", side_effecting=False
+    )
+    await _seed_tool(app_engine, workspace_id=workspace_id, name="ignored", side_effecting=False)
+
+    repeated = (await client.get(f"/api/tools?ids={wanted}&ids={other}")).json()
+    assert sorted(item["name"] for item in repeated["items"]) == ["other", "wanted"]
+    csv = (await client.get(f"/api/tools?ids={wanted},{other}")).json()
+    assert sorted(item["name"] for item in csv["items"]) == ["other", "wanted"]
+    assert (await client.get("/api/tools?ids=not-a-uuid")).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_list_tools_ids_cannot_reach_another_workspace(
+    tools_app: FastAPI, api: tuple[httpx.AsyncClient, str], app_engine: AsyncEngine
+) -> None:
+    """A bulk-hydration id from another tenant resolves to nothing (RLS, IA5) —
+    never a leaked row and never a 403 that confirms the id exists."""
+    client, _ = api
+    transport = httpx.ASGITransport(app=tools_app)
+    async with httpx.AsyncClient(transport=transport, base_url=PUBLIC_URL) as other:
+        reg = await other.post(
+            "/api/auth/register",
+            json={
+                "name": "Other Tenant",
+                "email": f"other-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "long-enough-password",
+            },
+            headers=CSRF,
+        )
+        reg.raise_for_status()
+        foreign_workspace = reg.json()["workspace_id"]
+    foreign_tool = await _seed_tool(
+        app_engine, workspace_id=foreign_workspace, name="their_secret", side_effecting=False
+    )
+
+    leaked = (await client.get(f"/api/tools?ids={foreign_tool}&status=all")).json()
+    assert leaked["items"] == []
+    assert leaked["total"] == 0
 
 
 def test_require_role_gates_admin_actions() -> None:

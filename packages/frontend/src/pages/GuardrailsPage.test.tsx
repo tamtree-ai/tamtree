@@ -51,6 +51,7 @@ const EMPTY_STATS: GuardrailStats = {
   by_action: {},
   by_detector: {},
   detector_errors: 0,
+  by_bucket: [],
 };
 
 interface Stub {
@@ -364,6 +365,7 @@ describe('GuardrailsPage', () => {
         by_action: { redact: 57, block: 3, escalate_to_human: 1, allow: 12 },
         by_detector: { pii: 57, injection: 3, moderation: 1 },
         detector_errors: 2,
+        by_bucket: [],
       },
     });
     mount();
@@ -384,6 +386,7 @@ describe('GuardrailsPage', () => {
         by_action: { allow: 45 },
         by_detector: {},
         detector_errors: 45,
+        by_bucket: [],
       },
     });
     mount();

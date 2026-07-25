@@ -1,13 +1,15 @@
 /**
  * /trust — the Trust Centre (TC-D1): one page answering "is my AI okay"
  * for policies and guardrails together, replacing the separate /policies
- * and /guardrails screens (both now redirect here). Landing incrementally —
- * this batch is the route, redirects, nav and shared primitives only; the
- * proof-of-safety sections (setup banner, activity, your rules, evidence,
- * wider protections, change history) land over the next few batches.
+ * and /guardrails screens (both now redirect here). Landing incrementally,
+ * proof before config (TC-D2): setup → this week → trend → your rules →
+ * what the checks did → wider protections → change history. This batch adds
+ * the first two — the rest still show as an honest "being built" notice.
  */
 
 import { EmptyState } from '../components/ui/empty-state';
+import { RecentActivity } from '../trust/RecentActivity';
+import { SetupBanner } from '../trust/SetupBanner';
 
 export function TrustPage() {
   return (
@@ -17,10 +19,16 @@ export function TrustPage() {
         Everything your AI is told to do, and everything it&apos;s protected from.
       </p>
 
+      <SetupBanner />
+
+      <div className="mt-6">
+        <RecentActivity />
+      </div>
+
       <EmptyState
         className="mt-6"
-        title="This page is being built."
-        detail="Your policies and guardrails still apply — the unified view lands in the next few updates."
+        title="The rest of this page is being built."
+        detail="Your rules, what the checks did, wider protections and change history land in the next few updates."
       />
     </div>
   );

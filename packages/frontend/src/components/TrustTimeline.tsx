@@ -207,7 +207,12 @@ export function TrustTimeline({ points, bucket, onSelectBucket }: TrustTimelineP
               width={slot}
               height={INNER_H}
               fill="transparent"
-              onMouseEnter={() => setHover(i)}
+              // A real mousemove, not mouseenter — Chromium resynthesizes
+              // hover events after a layout change under a stationary cursor
+              // (e.g. an SPA nav landing new DOM under wherever the mouse
+              // already was), which made mouseenter fire a phantom tooltip
+              // on page load with no actual pointer motion.
+              onMouseMove={() => setHover(i)}
               onMouseLeave={() => setHover(null)}
               onClick={() => onSelectBucket?.(point)}
             />

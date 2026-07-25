@@ -39,10 +39,13 @@ def test_worker_default_queues_include_tq_crew(monkeypatch: pytest.MonkeyPatch) 
     captured: dict[str, object] = {}
     monkeypatch.setattr(
         "tamtree_server.cli._run_worker",
-        lambda queues, namespace: captured.update(queues=queues, namespace=namespace),
+        lambda queues, namespace, debug=False: captured.update(
+            queues=queues, namespace=namespace, debug=debug
+        ),
     )
     assert main(["worker"]) == 0
     assert captured["queues"] == ["tq-default", "tq-crew", "tq-heavy", "tq-io"]
+    assert captured["debug"] is False  # C7's `--debug` stays opt-in
 
 
 def test_all_services_maps_the_six_d14_services() -> None:

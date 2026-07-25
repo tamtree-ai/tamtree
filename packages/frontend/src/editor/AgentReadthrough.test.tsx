@@ -23,6 +23,9 @@ const AGENT: Agent = {
   skill_version_ids: ['s1', 's2'],
   tool_ids: ['orders', 'refunds'],
   knowledge_base_ids: [],
+  tools: [],
+  skills: [],
+  knowledge: [],
   created_at: '2026-07-19T10:00:00',
   updated_at: '2026-07-19T10:00:00',
 };

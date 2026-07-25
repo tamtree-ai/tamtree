@@ -9,6 +9,36 @@ import { api } from './api';
 import type { MemoryMode } from './memories';
 import type { ModelTier } from './routing';
 
+/**
+ * The resolved attachment summaries (D-AI4) the server sends alongside the id
+ * arrays: enough to render the agent's whole capability surface — names,
+ * sources, and any status that decayed after attach — from one payload, with no
+ * catalog download. Ordered by `attach_order`.
+ */
+export interface AgentToolSummary {
+  id: string;
+  name: string;
+  description: string;
+  side_effecting: boolean;
+  review_status: string;
+  mcp_server_id: string | null;
+  mcp_server_name: string | null;
+  kind: string;
+}
+
+export interface AgentSkillSummary {
+  skill_version_id: string;
+  skill_id: string;
+  name: string;
+  version: number;
+  scan_status: string;
+}
+
+export interface AgentKnowledgeSummary {
+  id: string;
+  name: string;
+}
+
 export interface Agent {
   id: string;
   name: string;
@@ -25,6 +55,9 @@ export interface Agent {
   skill_version_ids: string[];
   tool_ids: string[];
   knowledge_base_ids: string[];
+  tools: AgentToolSummary[];
+  skills: AgentSkillSummary[];
+  knowledge: AgentKnowledgeSummary[];
   created_at: string;
   updated_at: string;
 }

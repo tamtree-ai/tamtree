@@ -23,6 +23,9 @@ const AGENT: Agent = {
   skill_version_ids: [],
   tool_ids: ['t1'],
   knowledge_base_ids: [],
+  tools: [],
+  skills: [],
+  knowledge: [],
   created_at: '',
   updated_at: '',
 };

@@ -152,9 +152,16 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     configure_qdrant(url=settings.qdrant_url, api_key=settings.qdrant_api_key)
     from tamtree_server.plugin_boot import build_registry
 
+    # Built before discovery so `registry.host` can carry it (§17.8).
+    object_store = build_object_store(
+        settings.object_store_url,
+        multi_node=settings.multi_node,
+        s3_endpoint_url=settings.s3_endpoint_url,
+        s3_region=settings.s3_region,
+    )
     # SEC-G1 allowlisted discovery + TAMTREE_DEV_PLUGINS_DIR dev installs
     # (prod boot refuses the dev dir) — same secure boot path as the API.
-    registry = build_registry(settings)
+    registry = build_registry(settings, engine=db_engine, object_store=object_store)
     # Hook-recorded audit entries (budget.kill_switch, …) land in audit_log
     # instead of the sdk logging default (P9.5, SEC-H1).
     from tamtree_server.audit_sink import PgAuditSink
@@ -163,12 +170,6 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     for queue in queues:
         if queue not in ALL_TASK_QUEUES:
             raise SystemExit(f"unknown task queue {queue!r}; expected one of {ALL_TASK_QUEUES}")
-    object_store = build_object_store(
-        settings.object_store_url,
-        multi_node=settings.multi_node,
-        s3_endpoint_url=settings.s3_endpoint_url,
-        s3_region=settings.s3_region,
-    )
     flows = PostgresFlowProvider(db_engine)
     models = PostgresModelResolver(db_engine, crypto)
     # The crew harness lives in packages/ai behind the SegmentRunner seam; a

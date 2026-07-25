@@ -96,6 +96,42 @@ family actually supports (the capability matrix in [§17.8](architecture.md)).
 Omitting the manifest entirely is not an error — it is read as "not yet
 declared".
 
+## Reach host resources with `registry.host`
+
+A plugin that needs a credential, an HTTP client, the object store or the usage
+ledger gets them from **`registry.host`** — the reason an adapter no longer has
+to live inside `packages/server` to be useful:
+
+```python
+def register(registry: PluginRegistry) -> None:
+    host = registry.host
+    if host is None:            # ephemeral registry: seed, template, local run
+        return                  # ...so register nothing rather than fail the boot
+    registry.register(
+        "tamtree.vector_stores", "myvendor",
+        MyVendorAdapter(endpoint=host.setting("TAMTREE_MYVENDOR_URL")),
+        plugin="tamtree-vectorstore-myvendor",
+    )
+```
+
+**Always handle `host is None`.** Ephemeral registries — `tamtree seed`, template
+validation, local `tamtree run` — have no service behind them.
+
+| Call | Notes |
+|---|---|
+| `await host.credential(workspace_id, id)` | Scoped: you cannot read another workspace's credential. `KeyError` when absent. |
+| `host.http()` | The egress-policed client. Using a vendor SDK instead bypasses the policy — declare an `egress_allowlist` if you do. |
+| `host.object_store()` | `put_bytes` / `get_bytes` / `put_json` / `get_json`. |
+| `await host.ledger(UsageEntry(...))` | Best-effort; never raises at you. |
+| `host.setting(key)` | **Allowlisted keys only** — anything else is `None`, never an error. |
+| `host.db()` | The `AsyncEngine`. **Requires `permissions = ["database"]`.** |
+
+`database` is the one permission that is more than paperwork in practice: a raw
+engine can defeat row-level security, so `db()` refuses unless your
+`tamtree-plugin.toml` declares it, and the refusal names you. Be honest with
+yourself about needing it — a plugin that declares `database` is installable only
+on self-host or a verified image, never on Cloud.
+
 ## Validate it
 
 ```sh

@@ -239,7 +239,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     configure_pgvector(engine=engine)
     configure_pgvector_memory(engine=engine)
     configure_qdrant(url=settings.qdrant_url, api_key=settings.qdrant_api_key)
-    registry = build_registry(settings)
+    # Built here rather than at V1Deps so `registry.host` can carry it (§17.8);
+    # the same instance is handed to /v1 below.
+    from tamtree_server.objectstore import build_object_store
+
+    object_store = build_object_store(
+        settings.object_store_url,
+        multi_node=settings.multi_node,
+        s3_endpoint_url=settings.s3_endpoint_url,
+        s3_region=settings.s3_region,
+    )
+    registry = build_registry(settings, engine=engine, object_store=object_store)
     # Session auth replaces the OSS default hooks (P2.2, §17.7).
     registry.register_hook("auth_provider", SessionAuthProvider())
     registry.register_hook("workspace_resolver", SessionWorkspaceResolver())
@@ -273,7 +283,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             from tamtree_engine.temporal import connect
 
             from tamtree_server.events import RedisRunEventStream
-            from tamtree_server.objectstore import build_object_store
 
             try:
                 temporal = await connect(
@@ -315,12 +324,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 temporal=temporal,
                 temporal_system=temporal_system,
                 events=RedisRunEventStream(Redis.from_url(settings.redis_url)),
-                object_store=build_object_store(
-                    settings.object_store_url,
-                    multi_node=settings.multi_node,
-                    s3_endpoint_url=settings.s3_endpoint_url,
-                    s3_region=settings.s3_region,
-                ),
+                object_store=object_store,
                 crypto=crypto,
             )
             # P9.7: per-key limit enforcement for the `/v1` gate (fail-open —

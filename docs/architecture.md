@@ -1338,6 +1338,30 @@ It **deliberately reuses `ParamField` / `ParamOption` / `CredentialRequirement`*
 
 Declaring no manifest stays legal and means "not yet declared": the inventory synthesizes a minimal manifest from the registered name so the extension still appears, flagged so an author can tell it apart from a declared one. What the registry *does* refuse at boot is a manifest that disagrees with reality — a `name` that differs from the registered name (the extension would be unresolvable from its own listing), or a `tier` the family's row in the capability matrix does not include (it would advertise an authoring path that cannot work). That second check is what keeps the matrix operational rather than decorative.
 
+#### `HostServices` — reaching host resources from outside `packages/server`
+
+The reason no vendor adapter or credential-bearing source could live outside the server. `pgvector_adapter.configure(engine=…)` sets a **module global** inside `tamtree_server`, read by `register(registry)`; `qdrant_adapter` does the same with its URL and API key. The pattern works only because boot can import those modules directly — an out-of-tree distribution has no such hook, and so no way to obtain the DB engine, credential decryption, egress-policed HTTP, the object store or the usage ledger.
+
+```python
+class HostServices(Protocol):
+    async def credential(self, workspace_id: str, credential_id: str) -> dict[str, str]: ...
+    def http(self) -> SafeHttpClient: ...           # the egress-policed client
+    def object_store(self) -> ObjectStoreHandle: ...
+    async def ledger(self, entry: UsageEntry) -> None: ...
+    def setting(self, key: str) -> str | None: ...  # allowlisted keys only
+    def db(self) -> Any: ...                        # AsyncEngine — requires `database`
+```
+
+It arrives as a **keyword argument on `PluginRegistry`** and is read as `registry.host`, *not* as a second parameter on `register()`. `register(registry)` is the published entry-point contract that four first-party modules and every third-party plugin written to date implement; widening it would break all of them. New plugins read `registry.host`; old ones never look.
+
+**`registry.host` is `None` on the ephemeral registries** — `seed`, `template`, local `run`, `engine.local` — so every consumer must tolerate absence. That is the posture `qdrant_adapter.register` already takes when its URL is unset: return without registering rather than fail the boot.
+
+`credential()` takes `workspace_id` explicitly and the provider enforces it, so a plugin cannot resolve a credential outside the workspace it was handed. `setting()` is **allowlisted rather than open**, because `Settings` also holds the root key, the JWT secret and every database URL — an open settings reader would be a secret reader. `ledger()` is best-effort by contract: losing a cost row must never be the reason a step fails.
+
+**The `database` permission.** Capability declarations become `network | secrets | filesystem | database`. Handing a plugin an `AsyncEngine` is the one host service that can defeat FORCE RLS, since a superuser connection ignores it — so `db()` is refused unless the calling plugin's manifest declares `database`. Enforcement is at the call boundary, not only at boot, because a boot-time check cannot see a call made later; the caller is attributed by mapping its module to the root import package that discovery recorded against each manifest. An unattributable caller is refused, and core server code gets no exemption.
+
+Stated as honestly as SEC-G1 does: this is an install-time declaration and an accurate inventory for review, **not a runtime jail** — an in-process plugin determined to reach an engine could import its way to one. What the permission buys is that the boot inventory and the marketplace listing tell the truth about which plugins asked for it. `database` plugins are a **self-host / R7-verified-image** mechanism and never reach an untrusted Cloud tenant.
+
 **Extension-family protocols.** Every swappable capability is a Protocol in `packages/sdk` — same style as `VectorStoreAdapter` (§17.5) and `ToolRuntime` (§17.6):
 
 ```python
@@ -1431,7 +1455,7 @@ kinds = ["guardrail"]                       # which entry-point groups it popula
 sdk = "^1.0"                                # semver of the SDK contracts it was built against
 
 [capabilities]
-permissions = ["network"]                   # explicit: network | secrets | filesystem
+permissions = ["network"]                   # explicit: network | secrets | filesystem | database
 egress_allowlist = ["https://api.presidio.example"]
 
 [entry_points]

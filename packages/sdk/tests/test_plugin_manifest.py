@@ -145,3 +145,23 @@ def test_unknown_permission_refused() -> None:
             permissions = ["root"]
             """
         )
+
+
+def test_database_permission_parses() -> None:
+    """D-G3: `database` gates `HostServices.db()`, the one service that can
+    defeat FORCE RLS. It is a declaration, so it lives in the manifest."""
+    manifest = PluginManifest.from_toml(
+        """
+        [plugin]
+        name = "x"
+        version = "1.0"
+        kinds = ["vector_store"]
+
+        [contracts]
+        sdk = "^1.0"
+
+        [capabilities]
+        permissions = ["database"]
+        """
+    )
+    assert manifest.capabilities.permissions == ["database"]

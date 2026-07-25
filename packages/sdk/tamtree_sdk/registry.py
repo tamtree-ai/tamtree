@@ -40,6 +40,7 @@ from tamtree_sdk.groups import (
     RESERVED_ENTRY_POINT_GROUPS,
 )
 from tamtree_sdk.hooks import AuditSink, AuthProvider, EntitlementGate, WorkspaceResolver
+from tamtree_sdk.host import HostServices
 from tamtree_sdk.plugin_manifest import (
     KIND_BY_GROUP,
     PluginManifest,
@@ -112,13 +113,25 @@ class PluginRegistry:
         *,
         contracts_version: str = CONTRACTS_VERSION,
         allowed_plugins: frozenset[str] | None = None,
+        host: HostServices | None = None,
     ) -> None:
         self._contracts_version = contracts_version
         self._allowed_plugins = allowed_plugins
+        self._host = host
         self._families: dict[str, dict[str, object]] = {g: {} for g in ENTRY_POINT_GROUPS}
         self._hooks: dict[str, object] = {}
         self._plugins: dict[str, LoadedPlugin] = {}
         self._node_plugins: dict[str, str] = {}
+        self._plugin_by_root_package: dict[str, str] = {}
+
+    @property
+    def host(self) -> HostServices | None:
+        """Host resources for plugins (§17.8, D-G1), or `None`.
+
+        `None` on the ephemeral registries — `seed`, `template`, local `run`,
+        `engine.local` — which have no service behind them. Consumers must
+        tolerate that rather than assume a host is present."""
+        return self._host
 
     # -- discovery ---------------------------------------------------------
 
@@ -146,6 +159,10 @@ class PluginRegistry:
 
         loaded = self._plugins.setdefault(manifest.name, LoadedPlugin(manifest=manifest))
         loaded.groups.append(group)
+        # Records which import package each plugin ships under, so a call made
+        # later can be attributed back to the manifest that declared its
+        # permissions (`plugin_for_module`).
+        self._plugin_by_root_package[root_package] = manifest.name
 
         target = entry_point.load()
         if group == GROUP_PLUGINS:
@@ -261,6 +278,16 @@ class PluginRegistry:
     def node_plugins(self) -> dict[str, str]:
         """Map registered node name → owning plugin manifest name."""
         return dict(self._node_plugins)
+
+    def plugin_for_module(self, module: str) -> LoadedPlugin | None:
+        """The discovered plugin that ships `module`, or `None` if none does.
+
+        How a call-time capability check finds the manifest that declared the
+        permissions (D-G3): the caller's module name maps to its root import
+        package, which discovery recorded against the manifest. `None` means the
+        caller is not a discovered plugin — core code, a test, or something that
+        was never validated at boot."""
+        return self._plugins.get(self._plugin_by_root_package.get(module.split(".")[0], ""))
 
     def nodes(self) -> dict[str, Node]:
         return cast(dict[str, Node], dict(self._families[GROUP_NODES]))

@@ -16,8 +16,11 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_sdk import PluginRegistry
+from tamtree_sdk.host import ObjectStoreHandle
 
+from tamtree_server.host_services import ServerHostServices
 from tamtree_server.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -92,10 +95,30 @@ def install_dev_plugins(
     return [str(target) for target in targets]
 
 
-def build_registry(settings: Settings) -> PluginRegistry:
+def build_registry(
+    settings: Settings,
+    *,
+    engine: AsyncEngine | None = None,
+    object_store: ObjectStoreHandle | None = None,
+) -> PluginRegistry:
     """The single secure boot path: dev-plugin install (or prod refusal),
-    then allowlisted discovery (§17.8) — a refused plugin stops the boot."""
+    then allowlisted discovery (§17.8) — a refused plugin stops the boot.
+
+    With an `engine`, the registry also carries `host` (D-G1) so a plugin can
+    reach credentials, HTTP, the object store, the usage ledger, allowlisted
+    settings and — if its manifest declares `database` — the engine itself.
+    Without one (tests, ephemeral callers) `registry.host` is `None`, which every
+    consumer must tolerate.
+    """
     install_dev_plugins(settings)
-    registry = PluginRegistry(allowed_plugins=parse_allowlist(settings.plugins_allowed))
+    host = (
+        ServerHostServices(settings=settings, engine=engine, object_store=object_store)
+        if engine is not None
+        else None
+    )
+    registry = PluginRegistry(allowed_plugins=parse_allowlist(settings.plugins_allowed), host=host)
+    if host is not None:
+        # Bound before discover() so a plugin's register() can already use it.
+        host.bind(registry)
     registry.discover()
     return registry

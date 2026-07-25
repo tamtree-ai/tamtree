@@ -15,4 +15,12 @@ from typing import Final
 # curated-CLI tool family (ffmpeg Media node and future image-gen etc.) executed
 # behind `CuratedCliToolRuntime`. A new enum member is backward-compatible for
 # existing plugins (they never emit it); `^1.x` pins still load.
-CONTRACTS_VERSION: Final = "1.4.0"
+# 1.5.0 (DP-G batch 1): additive — the two-tier extension model. `tiers`
+# (`ExtensionTier`, `SUPPORTED_TIERS`), `ExtensionManifest` +
+# `extension_manifest_of`, `HostServices` / `UsageEntry` / `ObjectStoreHandle`
+# reached through the new keyword-only `PluginRegistry(host=…)`, and the
+# `database` permission (§17.8, D-G1…D-G3). Every piece is optional with a
+# default: an existing `register(registry)` never looks at `registry.host`, an
+# implementation that declares no `ExtensionManifest` still registers, and no
+# family Protocol gained a member — so `^1.x` pins load unchanged.
+CONTRACTS_VERSION: Final = "1.5.0"

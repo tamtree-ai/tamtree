@@ -93,7 +93,16 @@ def _dense_sql(dim: int, filter_clause: str = "") -> str:
 
 
 def configure(*, engine: AsyncEngine) -> None:
-    """Called from API/worker boot before ``registry.discover()``."""
+    """Called from API/worker boot before ``registry.discover()``.
+
+    Legacy handoff (§20.3, deprecated): a module global set by boot code that can
+    import this module directly. Only works because the adapter lives inside
+    `tamtree_server`; an out-of-tree distribution has no such hook, which is what
+    `registry.host` exists to fix (§17.8, M1). pgvector deliberately stays on
+    `configure` — it is core-hosted, owns `kb_chunks` and the migration-0017
+    partial HNSW indexes, and is not moving out. A vendor adapter should read
+    `registry.host` instead; Qdrant switches when it is extracted.
+    """
     global _engine
     _engine = engine
 

@@ -62,7 +62,15 @@ _api_key: str | None = None
 
 def configure(*, url: str | None, api_key: str | None = None) -> None:
     """Called from API/worker boot before ``registry.discover()`` (mirrors
-    `pgvector_adapter.configure`). A falsy `url` leaves Qdrant unregistered."""
+    `pgvector_adapter.configure`). A falsy `url` leaves Qdrant unregistered.
+
+    Deprecated (§17.8 M1, §20.3): these module globals only work because this
+    file sits inside `tamtree_server` and boot can import it directly. Once the
+    adapter is extracted to its own distribution it reads
+    `registry.host.setting()` for `TAMTREE_QDRANT_URL` / `TAMTREE_QDRANT_API_KEY`
+    instead — both are on the host settings allowlist for exactly that reason.
+    Kept until then so the extraction is one behaviour-neutral change, not two.
+    """
     global _url, _api_key
     _url = url or None
     _api_key = api_key or None

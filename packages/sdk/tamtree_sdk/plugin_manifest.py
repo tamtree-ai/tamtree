@@ -25,7 +25,12 @@ from tamtree_sdk.groups import (
 )
 from tamtree_sdk.licensing import warn_if_not_spdx
 
-Permission = Literal["network", "secrets", "filesystem"]
+# `database` (D-G3) gates `HostServices.db()`, the one host service that can
+# defeat FORCE RLS — a superuser connection ignores it. Like the other three it
+# is an install-time declaration, not a runtime jail (SEC-G1); what it buys is
+# that the boot inventory and the marketplace listing tell the truth about which
+# plugins asked for raw database access.
+Permission = Literal["network", "secrets", "filesystem", "database"]
 
 KIND_BY_GROUP: dict[str, str] = {
     GROUP_NODES: "node",

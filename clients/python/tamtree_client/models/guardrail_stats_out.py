@@ -1,10 +1,13 @@
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, Union
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
+    from ..models.guardrail_bucket_out import GuardrailBucketOut
     from ..models.guardrail_stats_out_by_action import GuardrailStatsOutByAction
     from ..models.guardrail_stats_out_by_detector import GuardrailStatsOutByDetector
 
@@ -28,6 +31,7 @@ class GuardrailStatsOut:
             by_detector (GuardrailStatsOutByDetector):
             days (int):
             detector_errors (int):
+            by_bucket (Union[Unset, list['GuardrailBucketOut']]):
     """
 
     actions_taken: int
@@ -35,6 +39,7 @@ class GuardrailStatsOut:
     by_detector: "GuardrailStatsOutByDetector"
     days: int
     detector_errors: int
+    by_bucket: Union[Unset, list["GuardrailBucketOut"]] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -48,6 +53,13 @@ class GuardrailStatsOut:
 
         detector_errors = self.detector_errors
 
+        by_bucket: Union[Unset, list[dict[str, Any]]] = UNSET
+        if not isinstance(self.by_bucket, Unset):
+            by_bucket = []
+            for by_bucket_item_data in self.by_bucket:
+                by_bucket_item = by_bucket_item_data.to_dict()
+                by_bucket.append(by_bucket_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -59,11 +71,14 @@ class GuardrailStatsOut:
                 "detector_errors": detector_errors,
             }
         )
+        if by_bucket is not UNSET:
+            field_dict["by_bucket"] = by_bucket
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.guardrail_bucket_out import GuardrailBucketOut
         from ..models.guardrail_stats_out_by_action import GuardrailStatsOutByAction
         from ..models.guardrail_stats_out_by_detector import GuardrailStatsOutByDetector
 
@@ -78,12 +93,20 @@ class GuardrailStatsOut:
 
         detector_errors = d.pop("detector_errors")
 
+        by_bucket = []
+        _by_bucket = d.pop("by_bucket", UNSET)
+        for by_bucket_item_data in _by_bucket or []:
+            by_bucket_item = GuardrailBucketOut.from_dict(by_bucket_item_data)
+
+            by_bucket.append(by_bucket_item)
+
         guardrail_stats_out = cls(
             actions_taken=actions_taken,
             by_action=by_action,
             by_detector=by_detector,
             days=days,
             detector_errors=detector_errors,
+            by_bucket=by_bucket,
         )
 
         guardrail_stats_out.additional_properties = d

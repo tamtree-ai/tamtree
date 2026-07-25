@@ -265,6 +265,7 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # -- policies (P4.7/P7.2) — the mandatory-policy gate stays in-handler ----
     ("GET", "/api/policies"): _VIEWER,
     ("POST", "/api/policies"): _EDITOR,
+    ("POST", "/api/policies/preview"): _EDITOR,
     ("DELETE", "/api/policies/{policy_id}"): _EDITOR,
     ("PATCH", "/api/policies/{policy_id}"): _EDITOR,
     ("GET", "/api/policies/{policy_id}/versions"): _VIEWER,

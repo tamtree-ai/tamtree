@@ -6,6 +6,7 @@ denied — writes an `audit_log` row (§13). Advisory-only changes keep the
 original any-editor behavior, unaudited.
 """
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -15,12 +16,15 @@ from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
+from tamtree_sdk import GuardrailContext
 from tamtree_sdk.hooks import WorkspaceContext
 from tamtree_sdk.ids import uuid7
 
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+
+logger = logging.getLogger(__name__)
 
 __all__ = ["policies_router"]
 
@@ -119,6 +123,23 @@ class PolicyOut(BaseModel):
 
 class PolicyPage(BaseModel):
     items: list[PolicyOut]
+
+
+class PolicyPreviewIn(BaseModel):
+    """T2 (Trust Centre TC-D6): the wizard's "test it" step — a dry run of
+    `policy_compliance` against a pasted reply, before the rule is saved."""
+
+    name: str = Field(min_length=1, max_length=200)
+    content_md: str = Field(min_length=1, max_length=20_000)
+    enforcement: PolicyEnforcement = "advisory"
+    sample_reply: str = Field(min_length=1, max_length=4_000)
+
+
+class PolicyPreviewOut(BaseModel):
+    violated: bool
+    action: str  # the canonical action vocabulary, as the detector returned it
+    reason: str | None  # the detector's own detail, clipped
+    confidence: float
 
 
 class PolicyVersionOut(BaseModel):
@@ -248,6 +269,58 @@ async def create_policy(body: PolicyCreate, ctx: WorkspaceDep, deps: DepsDep) ->
         raise ApiError(500, "internal", "policy create failed")
     await _rescan_workspace_skills(deps, ctx.workspace_id)
     return _policy_out(row)
+
+
+@policies_router.post("/preview")
+async def preview_policy(
+    body: PolicyPreviewIn, ctx: WorkspaceDep, deps: DepsDep
+) -> PolicyPreviewOut:
+    """Run the real `policy_compliance` detector against a pasted reply
+    before the rule is saved (TC-D6). No `guardrail_event` is recorded —
+    this is a preview, never a decision.
+
+    Reaches the detector through the plugin registry (`deps.registry`,
+    §20.2), the same seam `GET /api/guardrails` uses, rather than importing
+    `tamtree_guardrails` — the registry is the one path core packages resolve
+    an extension family through, so a check here is never a concrete import.
+    """
+    detector = deps.registry.guardrails().get("policy_compliance")
+    if detector is None:
+        raise ApiError(
+            503, "unavailable", "the policy compliance check isn't available on this deployment"
+        )
+    if deps.crypto is None:
+        raise ApiError(503, "unavailable", "AI checks aren't configured on this deployment.")
+    from tamtree_server.guardrail_gateway import PgGuardrailGateway
+    from tamtree_server.modelresolver import PostgresModelResolver
+
+    gateway = PgGuardrailGateway(deps.db, models=PostgresModelResolver(deps.db, deps.crypto))
+    judge = await gateway.judge(ctx.workspace_id)
+    if judge is None:
+        raise ApiError(409, "judge_not_configured", "Set up a judge model to test a rule.")
+    guardrail_ctx = GuardrailContext(
+        workspace_id=ctx.workspace_id,
+        direction="out",
+        config={
+            "policies": [
+                {"name": body.name, "content": body.content_md, "enforcement": body.enforcement}
+            ]
+        },
+        judge=judge,
+    )
+    try:
+        verdict = await detector.check(body.sample_reply, guardrail_ctx)
+    except Exception as error:  # TI-7: a provider error must not carry its payload
+        logger.warning("policy preview judge call failed", exc_info=True)
+        raise ApiError(
+            502, "upstream_error", "The model couldn't be reached. Try again in a moment."
+        ) from error
+    return PolicyPreviewOut(
+        violated=verdict.action != "allow",
+        action=verdict.action,
+        reason=verdict.detail,
+        confidence=verdict.confidence,
+    )
 
 
 @policies_router.patch("/{policy_id}")

@@ -3210,6 +3210,41 @@
         "title": "GateResultOut",
         "type": "object"
       },
+      "GuardrailBucketOut": {
+        "description": "One point on the Trust Centre timeline (TC-D13): a fixed-width slice\nof the window, gap-filled to zero so the line never has holes.",
+        "properties": {
+          "blocked": {
+            "title": "Blocked",
+            "type": "integer"
+          },
+          "errored": {
+            "title": "Errored",
+            "type": "integer"
+          },
+          "start": {
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          },
+          "stepped_in": {
+            "title": "Stepped In",
+            "type": "integer"
+          },
+          "to_human": {
+            "title": "To Human",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start",
+          "stepped_in",
+          "blocked",
+          "to_human",
+          "errored"
+        ],
+        "title": "GuardrailBucketOut",
+        "type": "object"
+      },
       "GuardrailEventOut": {
         "properties": {
           "action": {
@@ -3463,6 +3498,13 @@
             },
             "title": "By Action",
             "type": "object"
+          },
+          "by_bucket": {
+            "items": {
+              "$ref": "#/components/schemas/GuardrailBucketOut"
+            },
+            "title": "By Bucket",
+            "type": "array"
           },
           "by_detector": {
             "additionalProperties": {
@@ -6102,6 +6144,80 @@
           "items"
         ],
         "title": "PolicyPage",
+        "type": "object"
+      },
+      "PolicyPreviewIn": {
+        "description": "T2 (Trust Centre TC-D6): the wizard's \"test it\" step \u2014 a dry run of\n`policy_compliance` against a pasted reply, before the rule is saved.",
+        "properties": {
+          "content_md": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Content Md",
+            "type": "string"
+          },
+          "enforcement": {
+            "default": "advisory",
+            "enum": [
+              "advisory",
+              "mandatory"
+            ],
+            "title": "Enforcement",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "sample_reply": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Sample Reply",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "content_md",
+          "sample_reply"
+        ],
+        "title": "PolicyPreviewIn",
+        "type": "object"
+      },
+      "PolicyPreviewOut": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "confidence": {
+            "title": "Confidence",
+            "type": "number"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "violated": {
+            "title": "Violated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "violated",
+          "action",
+          "reason",
+          "confidence"
+        ],
+        "title": "PolicyPreviewOut",
         "type": "object"
       },
       "PolicyUpdate": {

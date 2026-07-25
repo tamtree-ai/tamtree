@@ -367,6 +367,7 @@ async def test_stats_are_zero_not_absent_before_any_activity(
         "by_action": {},
         "by_detector": {},
         "detector_errors": 0,
+        "by_bucket": [],
     }
 
 
@@ -385,3 +386,134 @@ async def test_stats_window_excludes_events_older_than_days(
     assert wide["days"] == 90
     assert wide["actions_taken"] == 2
     assert wide["by_detector"] == {"pii": 1, "moderation": 1}
+
+
+# -- T1: bucketed series (TC-D13 timeline) ---------------------------------
+
+
+async def test_stats_bucket_omitted_leaves_the_response_unchanged(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    ws = await _workspace_id(api, admin_engine)
+    await _seed_event(admin_engine, ws, detector="pii", action="redact")
+
+    stats = (await api.get("/api/guardrails/stats")).json()
+    assert stats["by_bucket"] == []
+
+
+async def test_stats_bucket_gap_fills_a_quiet_window_to_zero(
+    api: httpx.AsyncClient,
+) -> None:
+    """R7: a quiet workspace still plots a real zero line, not a blank box."""
+    stats = (await api.get("/api/guardrails/stats", params={"days": 1, "bucket": "hour"})).json()
+    assert len(stats["by_bucket"]) >= 24
+    assert all(
+        point["stepped_in"] == 0
+        and point["blocked"] == 0
+        and point["to_human"] == 0
+        and point["errored"] == 0
+        for point in stats["by_bucket"]
+    )
+    starts = [point["start"] for point in stats["by_bucket"]]
+    assert starts == sorted(starts)
+
+
+async def test_stats_bucket_totals_agree_with_the_hero_tiles(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """TC-D13: the tiles and the line share one predicate (`action <> 'allow'`)
+    so they can never disagree — summing the series must equal the tile."""
+    ws = await _workspace_id(api, admin_engine)
+    await _seed_event(admin_engine, ws, detector="pii", action="redact", minutes_ago=5)
+    await _seed_event(admin_engine, ws, detector="injection", action="block", minutes_ago=10)
+    await _seed_event(
+        admin_engine, ws, detector="moderation", action="escalate_to_human", minutes_ago=15
+    )
+    await _seed_event(
+        admin_engine,
+        ws,
+        detector="groundedness",
+        action="allow",
+        minutes_ago=20,
+        detector_error=True,
+    )
+
+    stats = (await api.get("/api/guardrails/stats", params={"days": 1, "bucket": "hour"})).json()
+    assert sum(p["stepped_in"] for p in stats["by_bucket"]) == stats["actions_taken"] == 3
+    assert sum(p["blocked"] for p in stats["by_bucket"]) == 1  # redact isn't block/retract
+    assert sum(p["to_human"] for p in stats["by_bucket"]) == 1
+    assert sum(p["errored"] for p in stats["by_bucket"]) == stats["detector_errors"] == 1
+
+
+async def test_stats_bucket_day_covers_a_wider_window(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    ws = await _workspace_id(api, admin_engine)
+    await _seed_event(admin_engine, ws, detector="pii", action="redact", days_ago=6)
+
+    stats = (await api.get("/api/guardrails/stats", params={"days": 7, "bucket": "day"})).json()
+    assert len(stats["by_bucket"]) >= 7
+    assert sum(p["stepped_in"] for p in stats["by_bucket"]) == 1
+
+
+async def test_stats_bucket_hour_is_capped_at_two_days(api: httpx.AsyncClient) -> None:
+    ok = await api.get("/api/guardrails/stats", params={"days": 2, "bucket": "hour"})
+    assert ok.status_code == 200, ok.text
+
+    too_wide = await api.get("/api/guardrails/stats", params={"days": 3, "bucket": "hour"})
+    assert too_wide.status_code == 422
+    assert too_wide.json()["error"]["code"] == "validation_error"
+
+
+async def test_stats_bucket_rejects_an_unknown_value(api: httpx.AsyncClient) -> None:
+    resp = await api.get("/api/guardrails/stats", params={"bucket": "week"})
+    assert resp.status_code == 422
+
+
+# -- T1: from/to on the feed (TC-D8 — clickable timeline spots) ------------
+
+
+async def test_feed_from_and_to_narrow_to_a_bucket(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    ws = await _workspace_id(api, admin_engine)
+    now = datetime.now(UTC)
+    inside = await _seed_event(admin_engine, ws, detector="pii", action="redact", at=now)
+    before = await _seed_event(
+        admin_engine, ws, detector="pii", action="redact", at=now - timedelta(hours=3)
+    )
+    after = await _seed_event(
+        admin_engine, ws, detector="pii", action="redact", at=now + timedelta(hours=3)
+    )
+
+    resp = await api.get(
+        "/api/guardrail-events",
+        params={
+            "from": (now - timedelta(minutes=30)).isoformat(),
+            "to": (now + timedelta(minutes=30)).isoformat(),
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    ids = [item["id"] for item in resp.json()["items"]]
+    assert ids == [inside]
+    assert before not in ids
+    assert after not in ids
+
+
+async def test_feed_from_and_to_compose_with_other_filters(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    ws = await _workspace_id(api, admin_engine)
+    now = datetime.now(UTC)
+    await _seed_event(admin_engine, ws, detector="pii", action="redact", at=now)
+    await _seed_event(admin_engine, ws, detector="injection", action="block", at=now)
+
+    resp = await api.get(
+        "/api/guardrail-events",
+        params={
+            "from": (now - timedelta(minutes=5)).isoformat(),
+            "to": (now + timedelta(minutes=5)).isoformat(),
+            "detector": "pii",
+        },
+    )
+    assert [item["detector"] for item in resp.json()["items"]] == ["pii"]

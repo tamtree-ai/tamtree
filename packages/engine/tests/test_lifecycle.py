@@ -24,6 +24,7 @@ from tamtree_engine.lifecycle import RunLifecycleStatus
 from tamtree_sdk import ExecutionContext, FlowDefinition, Item, NodeManifest, PluginRegistry
 from tamtree_sdk.events import RunEvent, TokenEvent
 from tamtree_sdk.groups import GROUP_NODES
+from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 from temporalio.testing import ActivityEnvironment
 
 from .poll_store_stubs import PollStoreStubs
@@ -248,8 +249,15 @@ async def test_failing_node_records_failed_step_and_run() -> None:
 
     await env.run(activities.load_execution_plan, RUN)
     await env.run(activities.run_node, NodeStepInput(run=RUN, node_id="emit"))
-    with pytest.raises(RuntimeError, match="boom"):
+    # A node raising is a handled domain event, so `run_node` re-raises it as a
+    # BENIGN ApplicationError (`c5ebbee`) — Temporal logs it at DEBUG instead of
+    # flooding the worker log. The wrap preserves what the rest of the system
+    # reads: `type` is the original exception's name and `message` its text.
+    with pytest.raises(ApplicationError) as raised:
         await env.run(activities.run_node, NodeStepInput(run=RUN, node_id="boom"))
+    assert raised.value.type == "RuntimeError"
+    assert raised.value.message == "boom"
+    assert raised.value.category is ApplicationErrorCategory.BENIGN
     await env.run(
         activities.finalize_run,
         FinalizeRunInput(run=RUN, status="failed", failed_node_id="boom", error="boom"),

@@ -29,6 +29,14 @@ async def test_manual_trigger_emits_one_empty_item() -> None:
     assert [item.json_ for item in outputs["main"]] == [{}]
 
 
+async def test_manual_trigger_passes_injected_items_through() -> None:
+    # An eval case / CLI / editor run stages a payload as the trigger's input;
+    # the manual trigger must pass it through, not discard it.
+    ctx = NodeTestContext(inputs={"main": _items({"body": "hello"})})
+    outputs = await ManualTriggerNode().execute(ctx)
+    assert [item.json_ for item in outputs["main"]] == [{"body": "hello"}]
+
+
 async def test_webhook_trigger_passes_injected_items_through() -> None:
     ctx = NodeTestContext(inputs={"main": _items({"body": {"order": 1}})})
     outputs = await WebhookTriggerNode().execute(ctx)

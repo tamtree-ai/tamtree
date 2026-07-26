@@ -184,9 +184,17 @@ in the image.
 
 In practice that means:
 
-- **Self-host:** rebuild, redeploy, restart. Plan it as a deployment, not as an
-  install. An in-flight run keeps using the code it started with; the next run
-  picks up the new version.
+- **Self-host:** rebuild, redeploy, restart — three tracked steps now, not a
+  manual ceremony. An operator declares the new version in the **plugin set**
+  (`POST /api/admin/plugin-set`, owner-only — declaring executes nothing, code
+  still arrives at image build), runs `make plugins-recycle` (or a `helm upgrade`
+  carrying the new set hash), and reads `tamtree plugin rollout` to confirm every
+  component came back running it. Still plan it as a deployment — but one that
+  drops no runs: *the process restarts; your service doesn't.* The full flow, and
+  why in-flight runs survive, is in
+  [Updating plugins without downtime](self-hosting.md#updating-plugins-without-downtime).
+  An in-flight run keeps using the code it started with; the next run picks up
+  the new version.
 - **Cloud:** you do not upgrade a plugin, because in-process plugins are not a
   Cloud mechanism at all — see
   [Cloud extensibility](cloud-extensibility.md). Verified plugins (R7) will move

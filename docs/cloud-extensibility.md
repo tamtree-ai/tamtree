@@ -119,3 +119,11 @@ never conflict — the SEC-G1 controls (boot-only load, `TAMTREE_PLUGINS_ALLOWED
 allowlist, audited boot inventory) are sufficient because there is no other tenant
 to isolate from. Cloud carries the extra isolation burden, and answers it with the
 postures above rather than by weakening the plugin trust model.
+
+The declared **plugin set** and its drain-and-recycle rollout
+([Updating plugins without downtime](self-hosting.md#updating-plugins-without-downtime))
+belong entirely to that self-host lane, with exactly one Cloud role beside it: it
+is how *Tamtree* rolls an R7-verified plugin into the shared image with no dropped
+runs. It is never a tenant-facing surface on shared Cloud — those endpoints are
+refused outright on the hosted profile — and the tenant lane remains the
+declarative tier (rung 4″).

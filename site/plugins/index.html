@@ -1349,9 +1349,17 @@ runtime would undo the property that plugins come only from what an operator put
 in the image.</p>
 <p>In practice that means:</p>
 <ul>
-<li><strong>Self-host:</strong> rebuild, redeploy, restart. Plan it as a deployment, not as an
-  install. An in-flight run keeps using the code it started with; the next run
-  picks up the new version.</li>
+<li><strong>Self-host:</strong> rebuild, redeploy, restart — three tracked steps now, not a
+  manual ceremony. An operator declares the new version in the <strong>plugin set</strong>
+  (<code>POST /api/admin/plugin-set</code>, owner-only — declaring executes nothing, code
+  still arrives at image build), runs <code>make plugins-recycle</code> (or a <code>helm upgrade</code>
+  carrying the new set hash), and reads <code>tamtree plugin rollout</code> to confirm every
+  component came back running it. Still plan it as a deployment — but one that
+  drops no runs: <em>the process restarts; your service doesn't.</em> The full flow, and
+  why in-flight runs survive, is in
+  <a href="../self-hosting/#updating-plugins-without-downtime">Updating plugins without downtime</a>.
+  An in-flight run keeps using the code it started with; the next run picks up
+  the new version.</li>
 <li><strong>Cloud:</strong> you do not upgrade a plugin, because in-process plugins are not a
   Cloud mechanism at all — see
   <a href="../cloud-extensibility/">Cloud extensibility</a>. Verified plugins (R7) will move

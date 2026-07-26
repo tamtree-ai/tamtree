@@ -17,11 +17,19 @@ eval → package → install flow headlessly against a dev-loop instance and is
 wired as release-blocking CI. See `docs/building-a-package.md` for the narrated
 walkthrough.
 
-Its last step puts the **two extension tiers side by side**, which is the
-clearest thing this package demonstrates: `plugin/` is code and is not usable
-until the instance restarts; `template/knowledge-sources/acme-tickets.yaml` is
-data and is usable the moment its package installs — no operator, no restart, and
-it works on Tamtree Cloud. `docs/building-a-plugin.md` walks both.
+Step 9 puts the **two extension tiers side by side**, which is the clearest thing
+this package demonstrates: `plugin/` is code and is not usable until the instance
+restarts; `template/knowledge-sources/acme-tickets.yaml` is data and is usable the
+moment its package installs — no operator, no restart, and it works on Tamtree
+Cloud. `docs/building-a-plugin.md` walks both.
+
+Step 10 then shows that the restart the code tier needs **costs nothing**: it
+declares a plugin set, recycles the deployment into it, and asserts that a durable
+run mid-flight across the recycle completed *and resumed rather than restarted*,
+while the newly declared plugin appears in the inventory. It needs
+`$TAMTREE_RECYCLE_CMD` (on Compose: `make plugins-recycle`) or
+`$TAMTREE_RELOAD_CMD`, and skips loudly with neither. See `docs/self-hosting.md`
+§ *Updating plugins without downtime*.
 
 ## Quick start
 

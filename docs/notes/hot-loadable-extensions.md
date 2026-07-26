@@ -21,9 +21,25 @@ written. What has moved since:
   `declarative_extensions`. That is problem **C**, for one family. Its
   versioning discipline landed as DP-H H1 (`docs/architecture.md` §17.8).
 - **Palette wiring — the part of §6.1 that would let a declarative *node* reach
-  the canvas — is not shipped**, and is planned as DP-H H6.
-- **§8 item 4 (O2, drain-and-recycle) is owned**, as DP-H batch 5. It is problem
-  **A**, and needs none of **B** — as this note argued.
+  the canvas — shipped** as DP-H H6: a workspace's declarative nodes are
+  `Node`-family rows that appear in the palette and execute through the generic
+  runtime, with `{item.*}` as their one additional templating namespace.
+- **§5 / §8 item 4 (O2, drain-and-recycle) is built**, as DP-H batch 5
+  (H11–H13), and close to as specified here: a `plugin_set` revision table
+  written over an admin API is the desired state, reconciliation is
+  `make plugins-recycle` on Compose or a pod-template annotation +
+  `helm upgrade` on K8s, and convergence is inventory-hash equality read off the
+  boot inventory this note pointed at. Two commitments were made explicit in the
+  building: writing a revision can never cause code execution (so the API is
+  safe to expose without touching SEC-G1's boot-only load), and a divergent
+  component reports rather than refuses (a refusing old image would deadlock the
+  rollout that fixes it). The one deliberate deferral is the watcher/controller
+  — the operator's CD pipeline or a cron closes the loop. That is problem **A**,
+  and it needed none of **B**, as this note argued. The claim is asserted per
+  release by the journey's step 10: a durable run mid-flight across the recycle
+  completes and resumed rather than restarted, and the newly declared plugin is
+  in the inventory. Operator-facing docs: `docs/self-hosting.md` §*Updating
+  plugins without downtime*.
 - **§8 items 1–3 (fine-grained scopes, app identity + install lifecycle, event
   subscriptions) remain open and unowned.**
 - **§6.2's host-callback table turned out to be real**: `HostServices` (DP-G G3)

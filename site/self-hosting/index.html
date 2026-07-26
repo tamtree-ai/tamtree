@@ -455,6 +455,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#updating-plugins-without-downtime" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Updating plugins without downtime
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#secrets-transport" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1003,6 +1014,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#updating-plugins-without-downtime" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Updating plugins without downtime
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#secrets-transport" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1223,13 +1245,26 @@ install or upload API</strong> (SEC-G1), and the dev-only <code>TAMTREE_DEV_PLUG
 bypassed by pointing it at arbitrary code.</p>
 <p>Two steps, both required:</p>
 <ol>
-<li><strong>Pin the plugin in <code>deploy/docker/third-party-plugins.txt</code></strong> and build the
-   image. It is an ordinary pip requirements file consumed by a dedicated
-   Dockerfile stage; pin exactly (<code>==</code>) and prefer a <code>--hash</code>, or the image you
-   tested is not the image you shipped. The file is empty in a stock build.</li>
+<li><strong>Declare the plugin in the plugin set</strong>, then render the build input and
+   build the image. The desired state is data — an append-only revision written
+   over the admin API — and <code>deploy/docker/third-party-plugins.txt</code> is
+   <em>generated</em> from it rather than hand-edited:</li>
 </ol>
-<div class="highlight"><pre><span></span><code>acme-tamtree-confluence==1.2.0
+<div class="highlight"><pre><span></span><code><span class="c1"># An owner declares it (studio session; owner-only, self-host only):</span>
+curl<span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$TAMTREE_URL</span><span class="s2">/api/admin/plugin-set&quot;</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s1">&#39;X-Tamtree-Client: studio&#39;</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">&#39;Content-Type: application/json&#39;</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--cookie<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$SESSION</span><span class="s2">&quot;</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-d<span class="w"> </span><span class="s1">&#39;{&quot;requirements&quot;:[&quot;acme-tamtree-confluence==1.2.0&quot;],&quot;note&quot;:&quot;add confluence&quot;}&#39;</span>
+
+<span class="c1"># ...and the build input is rendered from what was declared:</span>
+tamtree<span class="w"> </span>plugin<span class="w"> </span>export-requirements<span class="w"> </span>--out<span class="w"> </span>deploy/docker/third-party-plugins.txt
 </code></pre></div>
+<p>Every line must be an exact pin (<code>name==version</code>); an unpinned line is refused
+   with a 422, because the image you tested would not be the image you shipped
+   and the set hash would mean nothing across builds. The file is a pip
+   requirements file consumed by a dedicated Dockerfile stage, and is empty in a
+   stock build. Writing a revision <strong>installs nothing</strong> — see <em>Updating plugins
+   without downtime</em> for what turns a declaration into running code.</p>
 <ol>
 <li><strong>Name it in <code>TAMTREE_PLUGINS_ALLOWED</code></strong> (comma-separated plugin manifest
    names). Installed-but-unlisted is refused at boot, by design: the allowlist is
@@ -1258,6 +1293,81 @@ alone. It is now an extra: after upgrading, <code>pip install
 with a message naming the extra. Nothing about the adapter's behaviour or your
 stored data changed. pgvector, the default, is unaffected.</p>
 </blockquote>
+<h2 id="updating-plugins-without-downtime">Updating plugins without downtime<a class="headerlink" href="#updating-plugins-without-downtime" title="Permanent link">&para;</a></h2>
+<p>Boot-time loading is the right posture, but taken literally it makes every plugin
+change an operator ceremony: edit a file, rebuild, redeploy, then hope every
+process came back with the same thing. Three pieces remove the ceremony without
+touching the posture. The honest framing, and the one worth remembering:</p>
+<blockquote>
+<p><strong>The process restarts; your service doesn't.</strong></p>
+</blockquote>
+<p><strong>1. Declare.</strong> The desired plugin set is an append-only table of pinned
+requirement lines, written by an <strong>owner</strong> over the admin API:</p>
+<div class="highlight"><pre><span></span><code>GET  /api/admin/plugin-set            the current revision + recent history
+POST /api/admin/plugin-set            append a revision
+GET  /api/admin/plugin-set/rollout    which components are running it yet
+</code></pre></div>
+<p>Writing a revision <strong>cannot cause code execution</strong>, and that is exactly why the
+API is safe to expose to a self-host admin: a revision is data. Code still
+arrives only when an image is built from it — outside the running service,
+precisely where SEC-G1 has always put it. The endpoints are refused outright on
+the hosted multi-tenant profile: a tenant does not declare a shared image's
+contents.</p>
+<p>Refusals you will meet, each for a reason: an unpinned line (a set hash across
+builds would mean nothing), a distribution missing from <code>TAMTREE_PLUGINS_ALLOWED</code>
+(boot would refuse to load what you declared, so the rollout could never
+converge), and a distribution declared twice.</p>
+<p><strong>2. Recycle.</strong> On Compose:</p>
+<div class="highlight"><pre><span></span><code>make<span class="w"> </span>plugins-recycle
+</code></pre></div>
+<p>which exports the declared set, rebuilds the image, recreates <strong>only</strong> the app
+services (<code>--no-deps</code> — Postgres, Redis, Temporal and MinIO are deliberately left
+alone; recreating them is where a rolling recycle becomes a restart of
+everything), then waits for convergence. For the split shape, name the services:</p>
+<div class="highlight"><pre><span></span><code>make<span class="w"> </span>plugins-recycle<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="nv">PLUGIN_COMPOSE</span><span class="o">=</span><span class="s2">&quot;docker compose -f deploy/docker/docker-compose.scale.yml&quot;</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="nv">PLUGIN_SERVICES</span><span class="o">=</span><span class="s2">&quot;api webhook worker-runs worker-system&quot;</span>
+</code></pre></div>
+<p>On Kubernetes there is no controller and there deliberately never was one — the
+chart puts the set hash on every Tamtree Deployment's pod template, so a Helm
+upgrade rolls each Deployment with Kubernetes' own drain-and-replace:</p>
+<div class="highlight"><pre><span></span><code>tamtree<span class="w"> </span>plugin<span class="w"> </span>export-requirements<span class="w"> </span>--out<span class="w"> </span>deploy/docker/third-party-plugins.txt
+<span class="c1"># ...your CI builds and pushes the image from that file, then:</span>
+helm<span class="w"> </span>upgrade<span class="w"> </span>tamtree<span class="w"> </span>deploy/helm/tamtree<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--set<span class="w"> </span>image.tag<span class="o">=</span>&lt;new-tag&gt;<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--set<span class="w"> </span>plugins.setHash<span class="o">=</span>&lt;<span class="nb">hash</span><span class="w"> </span>from<span class="w"> </span>GET<span class="w"> </span>/api/admin/plugin-set&gt;
+</code></pre></div>
+<p>Automating those three steps is your CD pipeline's job (or a cron). Tamtree ships
+no plugin controller: the loop is short, your pipeline already builds images, and
+a controller would be a component to operate in exchange for a <code>helm upgrade</code>
+you can write in one line. If demand proves otherwise that decision gets
+revisited — it is a deferral, not a principle.</p>
+<p><strong>3. Verify.</strong> Convergence is proven, not assumed. Every component adds the hash
+of its installed third-party distributions to the boot inventory it already
+writes, and the rollout view compares those against the declared hash:</p>
+<div class="highlight"><pre><span></span><code>tamtree<span class="w"> </span>plugin<span class="w"> </span>rollout<span class="w">            </span><span class="c1"># exits non-zero while any component differs</span>
+tamtree<span class="w"> </span>plugin<span class="w"> </span>rollout<span class="w"> </span>--wait<span class="w">     </span><span class="c1"># ...and polls until they don&#39;t</span>
+</code></pre></div>
+<p>A component whose hash differs keeps serving and <strong>is never refused a boot</strong> —
+an old image can never match a set declared after it started, so refusing would
+deadlock the very rollout that fixes it. Divergence is information, not an
+outage. A component that has never reported reads as <em>not converged</em>, because no
+evidence is not the same as agreement.</p>
+<p><strong>Why in-flight runs survive.</strong> Trust in this is the feature, so here is the
+whole argument: Temporal activities are at-least-once with retries, so an
+activity interrupted mid-flight is retried on the replacement worker; workflows
+resume from history rather than from the top; the crew harness resumes from its
+last durable checkpoint (§6.4.1) instead of re-running the segment; durable
+timers (a Wait node) are held by Temporal, not by the worker process; and the API
+sits behind the load balancer, so a rolling replace is invisible to callers. The
+journey (<code>examples/packages/support-triage-suite/journey.sh</code>, step 10) asserts
+both halves of the claim on every release: a run that was mid-flight across a
+recycle completes <strong>and</strong> its step history shows it resumed rather than started
+again, while the newly declared plugin appears in the inventory.</p>
+<p>What this does <strong>not</strong> do: per-workspace self-service on a shared multi-tenant
+deployment. Code plugins remain a self-host / verified-image mechanism; the
+tenant-facing extension path is the declarative tier
+(<a href="../cloud-extensibility/">Cloud extensibility</a>).</p>
 <h2 id="secrets-transport">Secrets &amp; transport<a class="headerlink" href="#secrets-transport" title="Permanent link">&para;</a></h2>
 <ul>
 <li><code>TAMTREE_ROOT_KEY</code> (credential encryption) and <code>TAMTREE_JWT_SECRET</code> (sessions)

@@ -138,7 +138,9 @@ describe('ActivityFeed', () => {
     expect(screen.queryByText('Allowed')).toBeNull();
   });
 
-  it('appends the next page of events on load more', async () => {
+  // C3: cursor Prev/Next (decision 0c) replaces the page in place — it does
+  // not accumulate like the old "Load more" did.
+  it('replaces the page with the next one via the pager, and back again', async () => {
     stubApi({
       events: [event({ id: 'e1' })],
       nextCursor: 'cursor-2',
@@ -147,10 +149,14 @@ describe('ActivityFeed', () => {
     mount();
 
     expect(await screen.findByText('Personal data hidden')).toBeTruthy();
-    fireEvent.click(screen.getByText('Load more'));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
 
     expect(await screen.findByText('Inappropriate content found')).toBeTruthy();
-    expect(screen.getByText('Personal data hidden')).toBeTruthy();
+    expect(screen.queryByText('Personal data hidden')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Prev' }));
+    expect(await screen.findByText('Personal data hidden')).toBeTruthy();
+    expect(screen.queryByText('Inappropriate content found')).toBeNull();
   });
 
   it('shows an empty feed before anything has run', async () => {

@@ -18,6 +18,11 @@
  * (`useInView`), not on page render, so opening /trust never pulls event
  * rows a reader may never scroll to. `Skeleton` rows stand in until then.
  *
+ * C3 — one page at a time via the shared `Pager` (decision 0c: cursor
+ * Prev/Next, not numbered pages or "Load more" accumulation). Every filter
+ * or window change resets back to the first page, since a cursor from the
+ * old filter set means nothing under the new one.
+ *
  * C5 — grouped repeat rows: a run of consecutive events that are the same
  * *kind* of thing (same detector, same action, same errored-ness) collapses
  * into one "Personal data hidden ×9" row instead of nine identical-looking
@@ -26,14 +31,14 @@
  * order the rest of the feed relies on.
  */
 
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
 import { EmptyState } from '../components/ui/empty-state';
 import { IconChip } from '../components/ui/icon-chip';
+import { Pager } from '../components/ui/pager';
 import {
   Select,
   SelectContent,
@@ -56,6 +61,7 @@ import {
   listGuardrailEvents,
   type GuardrailEvent,
 } from '../lib/guardrails';
+import { useCursorPager } from '../lib/use-cursor-pager';
 import { useInView } from '../lib/use-in-view';
 import { cn } from '../lib/utils';
 
@@ -94,16 +100,28 @@ export function ActivityFeed({ days = DEFAULT_WINDOW_DAYS, activeWindow, onClear
     ...(action === 'all' ? {} : { action }),
   };
 
-  const events = useInfiniteQuery({
-    queryKey: ['guardrail-events', detector, action, days, activeWindow?.from, activeWindow?.to],
-    queryFn: ({ pageParam }) =>
-      listGuardrailEvents({ ...filters, cursor: pageParam ?? undefined }),
-    initialPageParam: null as string | null,
-    getNextPageParam: (last) => last.next_cursor,
+  // C3: a cursor from the previous filter set means nothing under a new
+  // one, so any filter/window change goes back to page one.
+  const pager = useCursorPager();
+  useEffect(() => {
+    pager.reset();
+  }, [detector, action, days, activeWindow?.from, activeWindow?.to, pager.reset]);
+
+  const events = useQuery({
+    queryKey: [
+      'guardrail-events',
+      detector,
+      action,
+      days,
+      activeWindow?.from,
+      activeWindow?.to,
+      pager.cursor,
+    ],
+    queryFn: () => listGuardrailEvents({ ...filters, cursor: pager.cursor }),
     // C2: nothing is requested until the section is near the viewport.
     enabled: inView,
   });
-  const items: GuardrailEvent[] = events.data?.pages.flatMap((page) => page.items) ?? [];
+  const items: GuardrailEvent[] = events.data?.items ?? [];
 
   const errorCount = items.filter((event) => event.detector_error).length;
   const hideErrors = !hasJudge && !showErrors;
@@ -188,6 +206,15 @@ export function ActivityFeed({ days = DEFAULT_WINDOW_DAYS, activeWindow, onClear
               <GroupedFeedRow key={group[0].id} events={group} />
             ),
           )}
+          {(pager.hasPrev || events.data?.next_cursor) && (
+            <Pager
+              onPrev={pager.prev}
+              onNext={() => pager.next(events.data?.next_cursor)}
+              hasPrev={pager.hasPrev}
+              hasNext={Boolean(events.data?.next_cursor)}
+              loading={events.isFetching}
+            />
+          )}
         </Card>
       )}
 
@@ -201,19 +228,6 @@ export function ActivityFeed({ days = DEFAULT_WINDOW_DAYS, activeWindow, onClear
             ? `Hide ${errorCount} ${errorCount === 1 ? 'check' : 'checks'} that couldn’t run`
             : `… ${errorCount} ${errorCount === 1 ? 'check' : 'checks'} couldn’t run — show them`}
         </button>
-      )}
-
-      {events.hasNextPage && (
-        <div className="mt-3 flex justify-center">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => void events.fetchNextPage()}
-            disabled={events.isFetchingNextPage}
-          >
-            {events.isFetchingNextPage ? 'Loading…' : 'Load more'}
-          </Button>
-        </div>
       )}
     </section>
   );

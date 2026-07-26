@@ -21,9 +21,9 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -825,11 +825,23 @@ async def list_audit(
     ctx: WorkspaceDep,
     limit: int = DEFAULT_AUDIT_LIMIT,
     before: datetime | None = None,
+    target_type: Annotated[list[str] | None, Query()] = None,
 ) -> AuditPage:
     """Newest-first `audit_log` page; keyset-paginate with `?before=` (the
-    previous page's `next_before`)."""
+    previous page's `next_before`). `target_type` (additive, TC-C4) filters
+    server-side — without it, a caller paginating a narrow subset (e.g. the
+    Trust page's policy/guardrail preview) would page through a raw window
+    that's mostly rows it's about to discard client-side, so a page could
+    read as empty even when relevant entries exist further back."""
     limit = max(1, min(limit, MAX_AUDIT_LIMIT))
-    where = " AND a.created_at < :before" if before is not None else ""
+    clauses = ["a.workspace_id = :ws"]
+    params: dict[str, Any] = {"ws": ctx.workspace_id, "limit": limit}
+    if before is not None:
+        clauses.append("a.created_at < :before")
+        params["before"] = before
+    if target_type:
+        clauses.append("a.target_type = ANY(CAST(:target_types AS text[]))")
+        params["target_types"] = target_type
     async with _tx(deps, ctx.workspace_id) as conn:
         rows = (
             await conn.execute(
@@ -838,11 +850,10 @@ async def list_audit(
                     " a.target_id, a.outcome, a.metadata, a.created_at,"
                     " u.display_name AS actor_name"
                     " FROM audit_log a LEFT JOIN users u ON u.id = a.actor_user_id"
-                    f" WHERE a.workspace_id = :ws{where}"
+                    f" WHERE {' AND '.join(clauses)}"
                     " ORDER BY a.created_at DESC LIMIT :limit"
                 ),
-                {"ws": ctx.workspace_id, "limit": limit}
-                | ({"before": before} if before is not None else {}),
+                params,
             )
         ).all()
     return AuditPage(

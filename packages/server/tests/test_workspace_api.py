@@ -315,3 +315,35 @@ async def test_workspace_settings_and_audit_surface(
     assert len(page["items"]) == 1 and page["next_before"] is not None
     rest = (await studio.get("/api/audit", params={"before": page["next_before"]})).json()
     assert page["items"][0]["id"] not in {e["id"] for e in rest["items"]}
+
+
+async def test_audit_target_type_filter(
+    owner: tuple[httpx.AsyncClient, str], app_engine: AsyncEngine
+) -> None:
+    """C4 (trust-experience-uplift): `target_type` filters server-side, so
+    the Trust page's policy/guardrail preview can paginate the *relevant*
+    rows directly instead of paging through a raw window that's mostly
+    workspace/invite noise it would just discard client-side."""
+    from tamtree_sdk.hooks import WorkspaceContext
+    from tamtree_server.audit import record_audit
+
+    studio, workspace_id = owner
+    await _invite(studio, _email("noise"))  # an "workspace_invite" row, not policy/guardrail
+
+    async with app_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        ctx = WorkspaceContext(workspace_id=workspace_id, principal="", role="owner", scopes=[])
+        await record_audit(conn, ctx, action="policy.create", target_type="policy", target_id="p1")
+        await record_audit(
+            conn, ctx, action="guardrail.disable", target_type="guardrail", target_id="pii"
+        )
+
+    filtered = await studio.get("/api/audit", params={"target_type": ["policy", "guardrail"]})
+    assert filtered.status_code == 200, filtered.text
+    kinds = {e["target_type"] for e in filtered.json()["items"]}
+    assert kinds == {"policy", "guardrail"}
+
+    unfiltered = await studio.get("/api/audit")
+    assert "workspace_invite" in {e["target_type"] for e in unfiltered.json()["items"]}

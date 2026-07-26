@@ -18,6 +18,7 @@ import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 
+import { Card } from '../components/ui/card';
 import { IconChip } from '../components/ui/icon-chip';
 import { getCodeEgressPolicy } from '../lib/codeEgress';
 import { listEvalSuites } from '../lib/evals';
@@ -45,7 +46,7 @@ export function WiderProtections() {
         Safeguards that live outside guardrails and policies, but still shape what your AI can do.
       </p>
 
-      <div className="mt-4 overflow-hidden rounded border border-hairline bg-surface shadow-card">
+      <Card className="mt-4 overflow-hidden">
         <ProtectionRow icon={QUALITY_GATES_ICON} title="Quality gates" href="/evals" linkLabel="Evals">
           {suites.isLoading
             ? 'Loading…'
@@ -64,7 +65,7 @@ export function WiderProtections() {
                     egress.data.allowed_hosts.length === 1 ? 'website' : 'websites'
                   } allowed${egress.data.allow_full ? ' · full access available per node' : ''}.`}
         </ProtectionRow>
-      </div>
+      </Card>
     </section>
   );
 }

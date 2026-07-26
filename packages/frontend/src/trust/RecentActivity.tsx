@@ -11,6 +11,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { TrustTimeline } from '../components/TrustTimeline';
+import { Card } from '../components/ui/card';
 import { StatTile } from '../components/ui/stat-tile';
 import { cn } from '../lib/utils';
 import { RANGES, type RangeKey } from '../lib/trust';
@@ -139,9 +140,9 @@ export function RecentActivity({ range: controlledRange, onRangeChange, onSelect
         />
       </div>
 
-      <div className="mt-4 rounded border border-hairline bg-surface p-4 shadow-card">
+      <Card className="mt-4 p-4">
         <TrustTimeline points={points} bucket={active.bucket} onSelectBucket={selectBucket} />
-      </div>
+      </Card>
     </section>
   );
 }

@@ -5,9 +5,15 @@ import { cn } from '../../lib/utils';
 /* Design-system `.card` metrics (P2.1b): 16px radius (via the Phase 1 rounded
    token), hairline border, flat token shadow (no hover lift — the verdict went
    flat); header 20x16 padding with a hairline divider, titles 15px/semibold. */
-export const Card = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>>(
-  ({ className, ...props }, ref) => (
-    <div
+export interface CardProps extends HTMLAttributes<HTMLDivElement> {
+  /** `section` for a real landmark boundary (e.g. one of /trust's grouped
+   * sections) — same styling either way. Defaults to `div`. */
+  as?: 'div' | 'section';
+}
+
+export const Card = forwardRef<HTMLDivElement, CardProps>(
+  ({ className, as: Tag = 'div', ...props }, ref) => (
+    <Tag
       ref={ref}
       className={cn('rounded border border-hairline bg-surface shadow-card', className)}
       {...props}

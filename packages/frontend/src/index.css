@@ -71,6 +71,16 @@
   --sidebar-w: 240px;
   --header-h: 60px;
   --panel-w: 600px;
+
+  /* A5 — material (floating layers only, decision 0a) + motion. */
+  --glass-bg: rgba(255, 255, 255, 0.72);
+  --glass-blur: 14px;
+  --elev-1: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --elev-2: 0 4px 12px rgba(0, 0, 0, 0.08);
+  --elev-3: 0 8px 30px rgba(0, 0, 0, 0.1);
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --ease: cubic-bezier(0.2, 0, 0.2, 1);
 }
 
 /* Dark theme — applies when the OS prefers dark (unless the user forced light
@@ -116,6 +126,10 @@
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
     --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
     --shadow-lg: 0 8px 30px rgba(0, 0, 0, 0.5);
+    --glass-bg: rgba(28, 22, 20, 0.72);
+    --elev-1: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --elev-2: 0 4px 12px rgba(0, 0, 0, 0.4);
+    --elev-3: 0 8px 30px rgba(0, 0, 0, 0.5);
   }
 }
 :root[data-theme='dark'] {
@@ -155,6 +169,10 @@
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
   --shadow-lg: 0 8px 30px rgba(0, 0, 0, 0.5);
+  --glass-bg: rgba(28, 22, 20, 0.72);
+  --elev-1: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --elev-2: 0 4px 12px rgba(0, 0, 0, 0.4);
+  --elev-3: 0 8px 30px rgba(0, 0, 0, 0.5);
 }
 
 @theme inline {
@@ -235,6 +253,18 @@
 }
 @utility bg-brand-gradient {
   background: var(--brand-gradient);
+}
+
+/* A5 — collapses every transition/animation to effectively-instant for
+   anyone who's asked for it at the OS level. No such rule existed anywhere
+   in this file before; it's global, not /trust-only. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 body {
@@ -339,6 +369,43 @@ body::before {
   }
   to {
     transform: rotate(360deg);
+  }
+}
+@keyframes skeleton-sweep {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* A4 — Skeleton: a loading placeholder, sized by the caller's own width/
+   height utilities. Mirrors the mockup's `.shimmer`. */
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--surface-2);
+}
+.skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, var(--brand-soft-2), transparent);
+  animation: skeleton-sweep 1.1s infinite;
+}
+
+/* A5 — shared glass-surface treatment for floating layers only (decision
+   0a): Modal, SlidePanel, Toast, Tooltip, the Ask drawer header. A flat
+   fallback where backdrop-filter isn't supported, so this is one place to
+   get that right rather than every future consumer re-deriving it. */
+.glass {
+  background: var(--glass-bg);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+}
+@supports not (backdrop-filter: blur(1px)) {
+  .glass {
+    background: var(--popover);
   }
 }
 

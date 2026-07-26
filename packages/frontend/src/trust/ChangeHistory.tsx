@@ -23,6 +23,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 
 import { Badge, type BadgeTone } from '../components/ui/badge';
+import { Card } from '../components/ui/card';
 import { relativeTime } from '../lib/format';
 import { detectorCopy } from '../lib/guardrails';
 import { useSession } from '../lib/session';
@@ -80,17 +81,17 @@ export function ChangeHistory() {
 
   if (!canGovern) {
     return (
-      <section className="rounded border border-hairline bg-surface p-4 shadow-card">
+      <Card as="section" className="p-4">
         <h2 className="text-[15px] font-semibold text-ink">Change history</h2>
         <p className="mt-1 text-[12.5px] text-ink-3">Only workspace admins can see this.</p>
-      </section>
+      </Card>
     );
   }
 
   const entries = (audit.data?.items ?? []).filter(isTrustRelevant);
 
   return (
-    <section className="rounded border border-hairline bg-surface shadow-card">
+    <Card as="section">
       <button
         type="button"
         aria-expanded={open}
@@ -140,6 +141,6 @@ export function ChangeHistory() {
           )}
         </div>
       )}
-    </section>
+    </Card>
   );
 }

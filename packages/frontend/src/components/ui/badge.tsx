@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 import { cn } from '../../lib/utils';
 
-export type BadgeTone = 'neutral' | 'brand' | 'good' | 'warning' | 'critical';
+export type BadgeTone = 'neutral' | 'brand' | 'good' | 'warning' | 'critical' | 'serious';
 
 const TONE_CLASSES: Record<BadgeTone, string> = {
   neutral: 'bg-neutral-soft text-ink-2',
@@ -10,6 +10,9 @@ const TONE_CLASSES: Record<BadgeTone, string> = {
   good: 'bg-good-soft text-good-ink',
   warning: 'bg-warning-soft text-warning-ink',
   critical: 'bg-critical-soft text-critical-ink',
+  // Stronger than warning, short of critical — a real consequence (e.g. a
+  // mandatory policy) that isn't broken or unsafe.
+  serious: 'bg-serious-soft text-serious-ink',
 };
 
 export interface BadgeProps {

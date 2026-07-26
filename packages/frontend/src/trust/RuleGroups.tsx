@@ -24,6 +24,7 @@ import { Link } from 'react-router';
 
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
+import { Card } from '../components/ui/card';
 import { EmptyState } from '../components/ui/empty-state';
 import { IconChip } from '../components/ui/icon-chip';
 import {
@@ -252,7 +253,7 @@ function GroupCard({
   children: ReactNode;
 }) {
   return (
-    <section id={id} className="overflow-hidden rounded border border-hairline bg-surface shadow-card">
+    <Card as="section" id={id} className="overflow-hidden">
       <div className="flex flex-wrap items-start justify-between gap-2 border-b border-hairline px-4 py-3">
         <div>
           <h3 className="text-[14px] font-semibold text-ink">{title}</h3>
@@ -262,7 +263,7 @@ function GroupCard({
       </div>
       {children}
       {footer && <div className="border-t border-hairline px-4 py-2.5 text-right">{footer}</div>}
-    </section>
+    </Card>
   );
 }
 
@@ -359,7 +360,7 @@ function PolicyRow({ policy, canGovern }: { policy: Policy; canGovern: boolean }
             <span className="text-[13.5px] font-medium text-ink group-hover:text-brand">
               {policy.name}
             </span>
-            <Badge tone={mandatory ? 'critical' : 'neutral'}>
+            <Badge tone={mandatory ? 'serious' : 'neutral'}>
               {enforcementLabel(policy.enforcement)}
             </Badge>
           </div>

@@ -17,6 +17,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 
 import { Button } from '../components/ui/button';
+import { Card } from '../components/ui/card';
 import { EmptyState } from '../components/ui/empty-state';
 import { IconChip } from '../components/ui/icon-chip';
 import {
@@ -151,11 +152,11 @@ export function ActivityFeed({ days = DEFAULT_WINDOW_DAYS, activeWindow, onClear
       )}
 
       {visible.length > 0 && (
-        <div className="mt-4 overflow-hidden rounded border border-hairline bg-surface shadow-card">
+        <Card className="mt-4 overflow-hidden">
           {visible.map((event) => (
             <FeedRow key={event.id} event={event} />
           ))}
-        </div>
+        </Card>
       )}
 
       {!hasJudge && errorCount > 0 && (

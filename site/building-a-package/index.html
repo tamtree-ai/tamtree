@@ -14,7 +14,7 @@
         <link rel="prev" href="../cloud-extensibility/">
       
       
-        <link rel="next" href="../api-reference/">
+        <link rel="next" href="../building-a-plugin/">
       
       
         
@@ -773,6 +773,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../building-a-plugin/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building a plugin (both tiers)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -993,6 +1021,15 @@
 
 
 <h1 id="building-a-package">Building a package<a class="headerlink" href="#building-a-package" title="Permanent link">&para;</a></h1>
+<blockquote>
+<p><strong>Packages carry extensions too.</strong> A template package can ship a <em>declarative
+extension</em> — a knowledge source, for instance — as an ordinary resource: YAML,
+no Python, installable at runtime on Cloud. The worked example is
+<code>knowledge-sources/acme-tickets.yaml</code> in
+<a href="https://github.com/tamtree/tamtree/tree/main/examples/packages/support-triage-suite"><code>examples/packages/support-triage-suite/</code></a>,
+and <a href="../building-a-plugin/">Building a plugin</a> walks it end to end alongside the
+code tier.</p>
+</blockquote>
 <p>This is the plugin-developer journey end to end: you will build a complete
 support-triage package — a custom node, an external tool, a code-first crew, and
 the template that binds them — and prove it works headlessly. It uses <strong>zero

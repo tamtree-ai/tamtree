@@ -2,13 +2,16 @@
 
 `embed_texts` is the single place that turns text into vectors via a resolved
 `model_profiles` row — the fake profile (§13) stays deterministic and offline,
-real profiles go through the LiteLLM Router. KB ingestion calls it behind the
-engine's `Ingestor` seam so the engine never imports the AI stack (§20.2).
+a registered `tamtree.embedding_providers` implementation runs in-process (D-G7),
+and everything else goes through the LiteLLM Router. KB ingestion calls it behind
+the engine's `Ingestor` seam so the engine never imports the AI stack (§20.2).
 """
 
 import hashlib
 import struct
 from typing import Any
+
+from tamtree_sdk import PluginRegistry
 
 from tamtree_ai.models import FAKE_PROVIDER, ModelProfile, build_router
 
@@ -46,10 +49,35 @@ class EmbeddingBatch:
         self.tokens = tokens
 
 
-async def embed_texts(profile_data: dict[str, Any], texts: list[str]) -> EmbeddingBatch:
+async def embed_texts(
+    profile_data: dict[str, Any],
+    texts: list[str],
+    *,
+    registry: PluginRegistry | None = None,
+) -> EmbeddingBatch:
     """Embed `texts` with a resolved `model_profiles` row (the dict shape the
-    engine's `ModelResolver.resolve_profile` returns, credential decrypted)."""
+    engine's `ModelResolver.resolve_profile` returns, credential decrypted).
+
+    `registry` is the D-G7 seam: when the profile's `provider` names a registered
+    `tamtree.embedding_providers` implementation, the batch is embedded
+    **in-process** by that provider — the one case a LiteLLM route cannot express
+    (a bundled ONNX model, a local runtime). Everything else takes the router path
+    unchanged, and a caller with no registry to hand keeps the v1 behaviour
+    exactly (BC-A). Reached as a parameter rather than an import: `packages/ai`
+    resolves extension families only through the registry (Rule 4).
+    """
     profile = ModelProfile.model_validate(profile_data)
+    provider = None if registry is None else registry.embedding_providers().get(profile.provider)
+    if provider is not None:
+        vectors = [] if not texts else [list(vector) for vector in await provider.embed(texts)]
+        return EmbeddingBatch(
+            vectors,
+            provider=profile.provider,
+            model=profile.model,
+            # In-process embedding buys no tokens from anyone; a fabricated count
+            # would put a cost against a call that never left the worker.
+            tokens=0,
+        )
     if not texts:
         return EmbeddingBatch([], provider=profile.provider, model=profile.model, tokens=0)
     if profile.provider == FAKE_PROVIDER:

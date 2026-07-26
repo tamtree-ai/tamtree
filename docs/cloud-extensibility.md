@@ -32,6 +32,7 @@ The ladder: visual editor → `{{ }}` expressions → code nodes → Python SDK
 | **3. Code nodes** (sandboxed Python/JS) | ✅ subprocess sandbox (SEC-D1) + egress policy (D-CN8) | ✅ **same sandbox** — the first blessed tenant-code path on Cloud |
 | **4. Python SDK** (custom nodes & tools / plugins, §17.8) | ✅ `pip install` into the image/venv at boot (SEC-G1) | ⛔ **never in-process.** Custom tools on Cloud = **your MCP server** (rung 4′, below); managed tools via `ToolRuntime` (R3) and verified in-image plugins (R7) follow |
 | **4′. MCP servers** (tenant-hosted) | ✅ register a local/remote MCP server as tools | ✅ **the official Cloud custom-tool path** — your code runs as *your* process; Tamtree only calls the protocol (`tamtree new tool --mcp`) |
+| **4″. Declarative extensions** (§17.8 declarative tier) | ✅ imported like any template package | ✅ **available today** — the extension is *data*: a spec a generic core runtime interprets, shipped as YAML in a template package |
 | **5. Git sync + CLI** | ✅ config-as-code | ✅ identical — the artifact is data; the local→cloud move is a re-bind (§17.9 slots), never a rewrite |
 | **6. Full REST API** | ✅ `/v1` + typed clients | ✅ identical — `/v1`, SSE, MCP-server surface, typed clients |
 
@@ -50,6 +51,25 @@ Cloud by three isolation postures, in order of arrival:
    community plugins baked into the shared image after review (n8n model), and
    dedicated tenant worker pools that pip-install the tenant's plugins into their
    own image on tenant-scoped task queues.
+
+### Rung 4″: the declarative tier
+
+Rung 4″ is not a fourth isolation posture — it isolates nothing, because there is
+nothing to isolate. A declarative extension (§17.8) is a **spec interpreted by a
+generic core runtime**: the runtime is first-party code that already ships in the
+image, and the tenant contributes only configuration. So it needs no sandbox, no
+pod, no operator and no restart — it flows through the same template-import
+pipeline as any other package, with the same secret scan, draft install and
+promotion gate.
+
+That makes it the **only** extension path a Cloud tenant can take without waiting
+for R3 or R7 — and every family that gains a declarative tier gains a Cloud story
+on the day it lands. Which families those are is the capability matrix in §17.8;
+where a family is code-only, the matrix says so and gives the reason.
+
+This is an **addition** to the ladder, not a softening of the invariant above.
+Rung 4 is exactly as closed on Cloud as it was: tenant-authored *code* still never
+executes in-process in a shared service. Rung 4″ does not carry tenant code.
 
 ## Why self-host can do more
 

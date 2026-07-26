@@ -1,0 +1,96 @@
+/**
+ * `/api/extensions` mirrors (G9, §17.8) — the generic extension inventory and
+ * connection probe. Field names match the server's Pydantic models; the JSON is
+ * the contract, as in `knowledge.ts`.
+ *
+ * This is what replaces per-vendor endpoints and per-vendor forms. Anything the
+ * UI needs to render a connection form is on `manifest`, so adding a store or a
+ * source is a manifest, not a release.
+ */
+
+import type { CredentialRequirement, ParamField } from '../editor/types';
+import { api } from './api';
+
+/** URL family names — the entry-point group without its `tamtree.` prefix. */
+export const EXTENSION_FAMILIES = [
+  'nodes',
+  'tools',
+  'guardrails',
+  'eval_judges',
+  'memory_stores',
+  'skill_sources',
+  'knowledge_sources',
+  'vector_stores',
+  'embedding_providers',
+  'rerankers',
+  'credential_providers',
+  'credential_types',
+] as const;
+export type ExtensionFamily = (typeof EXTENSION_FAMILIES)[number];
+
+/** Which authoring tier answered. The UI shows this as provenance and must not
+ *  branch on it for anything else — that is the whole point of the two-tier
+ *  model (§17.8). */
+export type ExtensionTier = 'declarative' | 'code';
+
+export interface ExtensionManifest {
+  name: string;
+  display_name: string;
+  description: string;
+  icon: string | null;
+  tier: ExtensionTier;
+  /** "Built-in" | "Bring your own" — UI sectioning, from the manifest rather
+   *  than a hardcoded list of vendors per section. */
+  group_label: string | null;
+  badges: string[];
+  params: ParamField[];
+  credentials: CredentialRequirement[];
+  supports_probe: boolean;
+  docs_url: string | null;
+}
+
+export interface Extension {
+  name: string;
+  family: string;
+  tier: ExtensionTier;
+  manifest: ExtensionManifest;
+  /** False when the manifest was synthesized because the implementation
+   *  declares none — "not yet declared", not "declared minimally". */
+  declared: boolean;
+  capabilities: Record<string, unknown> | null;
+  plugin: string | null;
+  enabled: boolean;
+}
+
+export interface ExtensionPage {
+  items: Extension[];
+}
+
+export interface ProbeRequest {
+  config: Record<string, unknown>;
+  credential_id?: string | null;
+}
+
+export interface ProbeResult {
+  ok: boolean;
+  detail: string;
+  capabilities: Record<string, unknown> | null;
+}
+
+export function listExtensions(family: ExtensionFamily | string): Promise<ExtensionPage> {
+  return api<ExtensionPage>(`/api/extensions?family=${encodeURIComponent(family)}`);
+}
+
+/** Validate a candidate connection before it is saved. Only offered when the
+ *  manifest declares `supports_probe`; anything else is a 404 rather than a
+ *  green tick nobody earned. */
+export function probeExtension(
+  family: string,
+  name: string,
+  body: ProbeRequest,
+): Promise<ProbeResult> {
+  return api<ProbeResult>(
+    `/api/extensions/${encodeURIComponent(family)}/${encodeURIComponent(name)}/probe`,
+    { method: 'POST', body },
+  );
+}

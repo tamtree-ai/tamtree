@@ -159,3 +159,66 @@ async def test_dek_rotation_old_rows_still_decrypt(
         ciphertext = AESGCM(old_dek).encrypt(nonce, b'{"api_key":"old"}', None)
         old_blob = _VERSION_LEGACY + nonce + ciphertext
         assert await crypto.decrypt(conn, workspace_id, old_blob) == '{"api_key":"old"}'
+
+
+async def test_a_contributed_credential_type_is_listed_and_usable(
+    app_engine: AsyncEngine, crypto: EnvelopeCrypto
+) -> None:
+    """D-G6 end to end: a plugin's credential type reaches the picker and can
+    hold a secret, with no core commit adding it to `CREDENTIAL_TYPES`."""
+    from tamtree_sdk import CredentialFieldSpec, CredentialTypeSpec
+    from tamtree_sdk.groups import GROUP_CREDENTIAL_TYPES
+
+    configure_credentials(engine=app_engine, crypto=crypto)
+    registry = PluginRegistry()
+    registry.discover()
+    registry.register(
+        GROUP_CREDENTIAL_TYPES,
+        "acme_api",
+        CredentialTypeSpec(
+            type="acme_api",
+            display_name="Acme API",
+            description="Token for the Acme API.",
+            auth_kind="bearer",
+            fields=[CredentialFieldSpec(name="token", label="Token", secret=True)],
+        ),
+        plugin="tamtree-acme",
+    )
+    app = create_app(
+        V1Deps(
+            db=app_engine,
+            registry=registry,
+            workspace_id=str(uuid.uuid4()),
+            crypto=crypto,
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="credentials-test-secret-0123456789ab"),
+    )
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        register = await client.post(
+            "/api/auth/register",
+            json={
+                "name": "Contrib Tester",
+                "email": f"contrib-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert register.status_code == 201, register.text
+
+        items = (await client.get("/api/credentials/types")).json()["items"]
+        by_type = {item["type"]: item for item in items}
+        assert "api_key" in by_type, "the built-ins must not be displaced"
+        contributed = by_type["acme_api"]
+        assert contributed["display_name"] == "Acme API"
+        assert [field["name"] for field in contributed["fields"]] == ["token"]
+        assert contributed["fields"][0]["secret"] is True
+
+        created = await client.post(
+            "/api/credentials",
+            json={"name": "Acme", "type": "acme_api", "data": {"token": "t0ken"}},
+            headers=CSRF,
+        )
+        assert created.status_code == 201, created.text
+        assert created.json()["type"] == "acme_api"
+        assert "token" not in created.text

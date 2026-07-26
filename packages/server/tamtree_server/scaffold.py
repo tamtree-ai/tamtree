@@ -20,6 +20,7 @@ __all__ = [
     "render_mcp_tool_scaffold",
     "render_python_crew_scaffold",
     "slug_to_package",
+    "validate_name",
 ]
 
 
@@ -35,7 +36,8 @@ def slug_to_package(name: str) -> str:
     return name.replace("-", "_")
 
 
-def _validate_name(name: str) -> None:
+def validate_name(name: str) -> None:
+    """Refuse a name that is not usable as both a project and a package name."""
     if not _NAME.match(name):
         raise ScaffoldError(
             f"{name!r} is not a valid project name — use lowercase letters, digits, "
@@ -49,7 +51,7 @@ def _fill(template: str, *, name: str, pkg: str) -> str:
 
 def render_mcp_tool_scaffold(name: str) -> dict[str, str]:
     """Return {relative path: file content} for an MCP-server project."""
-    _validate_name(name)
+    validate_name(name)
     pkg = slug_to_package(name)
 
     def fill(template: str) -> str:
@@ -83,7 +85,7 @@ def render_python_crew_scaffold(name: str) -> dict[str, str]:
     constant below from `to_yaml(Crew(...).agent("assistant", name="assistant"),
     managed_by="code")` — the round-trip test in the server suite guards this.
     """
-    _validate_name(name)
+    validate_name(name)
     pkg = slug_to_package(name)
 
     def fill(template: str) -> str:

@@ -1,5 +1,13 @@
 # Building a package
 
+> **Packages carry extensions too.** A template package can ship a *declarative
+> extension* — a knowledge source, for instance — as an ordinary resource: YAML,
+> no Python, installable at runtime on Cloud. The worked example is
+> `knowledge-sources/acme-tickets.yaml` in
+> [`examples/packages/support-triage-suite/`](https://github.com/tamtree/tamtree/tree/main/examples/packages/support-triage-suite),
+> and [Building a plugin](building-a-plugin.md) walks it end to end alongside the
+> code tier.
+
 This is the plugin-developer journey end to end: you will build a complete
 support-triage package — a custom node, an external tool, a code-first crew, and
 the template that binds them — and prove it works headlessly. It uses **zero

@@ -16,6 +16,9 @@ from typing import Literal, cast
 
 from tamtree_sdk._version import CONTRACTS_VERSION
 from tamtree_sdk.context import Node
+from tamtree_sdk.credential_types import CredentialTypeSpec
+from tamtree_sdk.embeddings import EmbeddingProvider
+from tamtree_sdk.extension_manifest import extension_manifest_of
 from tamtree_sdk.extensions import (
     CredentialProvider,
     EvalJudge,
@@ -27,24 +30,30 @@ from tamtree_sdk.extensions import (
 from tamtree_sdk.groups import (
     ENTRY_POINT_GROUPS,
     GROUP_CREDENTIAL_PROVIDERS,
+    GROUP_CREDENTIAL_TYPES,
+    GROUP_EMBEDDING_PROVIDERS,
     GROUP_EVAL_JUDGES,
     GROUP_GUARDRAILS,
     GROUP_KNOWLEDGE_SOURCES,
     GROUP_MEMORY_STORES,
     GROUP_NODES,
     GROUP_PLUGINS,
+    GROUP_RERANKERS,
     GROUP_SKILL_SOURCES,
     GROUP_TOOLS,
     GROUP_VECTOR_STORES,
     RESERVED_ENTRY_POINT_GROUPS,
 )
 from tamtree_sdk.hooks import AuditSink, AuthProvider, EntitlementGate, WorkspaceResolver
+from tamtree_sdk.host import HostServices
 from tamtree_sdk.plugin_manifest import (
     KIND_BY_GROUP,
     PluginManifest,
     PluginManifestError,
 )
+from tamtree_sdk.reranker import Reranker
 from tamtree_sdk.semver import satisfies
+from tamtree_sdk.tiers import SUPPORTED_TIERS
 from tamtree_sdk.vectorstore import VectorStoreAdapter
 
 HookName = Literal["auth_provider", "workspace_resolver", "entitlement_gate", "audit_sink"]
@@ -64,10 +73,44 @@ _FAMILY_PROTOCOLS: dict[str, type] = {
     GROUP_SKILL_SOURCES: SkillSource,
     GROUP_KNOWLEDGE_SOURCES: KnowledgeSource,
     GROUP_VECTOR_STORES: VectorStoreAdapter,
+    GROUP_EMBEDDING_PROVIDERS: EmbeddingProvider,
+    GROUP_RERANKERS: Reranker,
     GROUP_CREDENTIAL_PROVIDERS: CredentialProvider,
 }
 
 _GROUPS_REQUIRING_SECRETS = frozenset({GROUP_CREDENTIAL_PROVIDERS})
+
+
+def _missing_members(protocol: type, implementation: object) -> str:
+    """The half of a failed `isinstance` the author actually needs: *which*
+    member is absent.
+
+    mypy already produces exactly this fact (`missing following "KnowledgeSource"
+    protocol member: fetch`) and the registry has the same information — it just
+    discarded it, leaving the boot error the least useful signal in the chain.
+
+    Two constraints held here. `__protocol_attrs__` is a CPython 3.12
+    implementation detail rather than public `typing` API, so it is read
+    defensively and a future rename degrades the message instead of breaking the
+    boot. And the empty diff is reported honestly: `isinstance` can fail with
+    every member present — a non-`runtime_checkable` protocol, or a member
+    shadowed by a falsy class attribute — and printing an empty list there would
+    imply nothing is wrong.
+
+    Called only from the two refusal branches, which abort the boot, so it has no
+    cost on any success path.
+    """
+    attrs = getattr(protocol, "__protocol_attrs__", None)
+    if not attrs:
+        return ""
+    missing = sorted(attr for attr in attrs if not hasattr(implementation, attr))
+    if not missing:
+        return (
+            " — every declared member is present, so the mismatch is structural: "
+            "check that the protocol is runtime_checkable and that no member is "
+            "shadowed by a falsy class attribute"
+        )
+    return f" — missing: {', '.join(missing)}"
 
 
 class PluginError(Exception):
@@ -110,13 +153,29 @@ class PluginRegistry:
         *,
         contracts_version: str = CONTRACTS_VERSION,
         allowed_plugins: frozenset[str] | None = None,
+        host: HostServices | None = None,
     ) -> None:
         self._contracts_version = contracts_version
         self._allowed_plugins = allowed_plugins
+        self._host = host
         self._families: dict[str, dict[str, object]] = {g: {} for g in ENTRY_POINT_GROUPS}
         self._hooks: dict[str, object] = {}
         self._plugins: dict[str, LoadedPlugin] = {}
         self._node_plugins: dict[str, str] = {}
+        # (group, name) -> owning plugin manifest name, for every family. The
+        # node-only map above predates it and stays for its existing callers.
+        self._family_plugins: dict[tuple[str, str], str] = {}
+        self._plugin_by_root_package: dict[str, str] = {}
+        self._credential_type_plugins: dict[str, str] = {}
+
+    @property
+    def host(self) -> HostServices | None:
+        """Host resources for plugins (§17.8, D-G1), or `None`.
+
+        `None` on the ephemeral registries — `seed`, `template`, local `run`,
+        `engine.local` — which have no service behind them. Consumers must
+        tolerate that rather than assume a host is present."""
+        return self._host
 
     # -- discovery ---------------------------------------------------------
 
@@ -144,6 +203,10 @@ class PluginRegistry:
 
         loaded = self._plugins.setdefault(manifest.name, LoadedPlugin(manifest=manifest))
         loaded.groups.append(group)
+        # Records which import package each plugin ships under, so a call made
+        # later can be attributed back to the manifest that declared its
+        # permissions (`plugin_for_module`).
+        self._plugin_by_root_package[root_package] = manifest.name
 
         target = entry_point.load()
         if group == GROUP_PLUGINS:
@@ -204,15 +267,87 @@ class PluginRegistry:
     def register(self, group: str, name: str, implementation: object, *, plugin: str) -> None:
         if group not in ENTRY_POINT_GROUPS:
             raise PluginRefusedError(f"unknown entry-point group {group!r}")
+        if group == GROUP_CREDENTIAL_TYPES:
+            self._register_credential_type(name, implementation, plugin=plugin)
+            return
         protocol = _FAMILY_PROTOCOLS.get(group)
         if protocol is not None and not isinstance(implementation, protocol):
             raise PluginRefusedError(
                 f"plugin {plugin!r}: {name!r} does not satisfy the "
                 f"{protocol.__name__} contract for group {group!r}"
+                f"{_missing_members(protocol, implementation)}"
             )
+        self._validate_extension_manifest(group, name, implementation, plugin=plugin)
         self._families[group][name] = implementation
+        self._family_plugins[(group, name)] = plugin
         if group == GROUP_NODES:
             self._node_plugins[name] = plugin
+
+    def _register_credential_type(self, name: str, spec: object, *, plugin: str) -> None:
+        """Register a `CredentialTypeSpec` — data, so no Protocol check applies.
+
+        The one family where a name clash is an **error rather than a
+        precedence**. Sources have a privilege ordering to appeal to (an
+        operator-installed plugin outranks tenant data); credential types do not,
+        because both carriers are equally authoritative. So a silent shadow would
+        mean a user's secret landing in a differently-shaped store than the form
+        they filled in, and ambiguity has to stop the boot instead (D-G6).
+        """
+        if not isinstance(spec, CredentialTypeSpec):
+            raise PluginRefusedError(
+                f"plugin {plugin!r}: {GROUP_CREDENTIAL_TYPES!r} entry {name!r} is a "
+                f"{type(spec).__name__}, not a CredentialTypeSpec — this group carries "
+                "data, not an implementation"
+            )
+        if spec.type != name:
+            raise PluginRefusedError(
+                f"plugin {plugin!r}: {GROUP_CREDENTIAL_TYPES!r} registers {name!r} but the "
+                f"spec declares type {spec.type!r} — the credential form would be unresolvable"
+            )
+        existing = self._credential_type_plugins.get(name)
+        if existing is not None and existing != plugin:
+            raise PluginRefusedError(
+                f"credential type {name!r} is contributed by both {existing!r} and "
+                f"{plugin!r} — refused at boot. A shadowed credential type would store a "
+                "user's secret in a differently-shaped record than the form they filled in; "
+                "rename one of them."
+            )
+        self._families[GROUP_CREDENTIAL_TYPES][name] = spec
+        self._family_plugins[(GROUP_CREDENTIAL_TYPES, name)] = plugin
+        self._credential_type_plugins[name] = plugin
+
+    def _validate_extension_manifest(
+        self, group: str, name: str, implementation: object, *, plugin: str
+    ) -> None:
+        """Refuse a declared `ExtensionManifest` that disagrees with reality (§17.8).
+
+        Both checks exist because the manifest is what the inventory, the config
+        form and the resolution point read: a name mismatch makes the extension
+        unresolvable from its own listing, and a tier the family does not support
+        would advertise an authoring path that cannot work. Declaring no manifest
+        stays legal — it means "not yet declared", not "invalid".
+        """
+        manifest = extension_manifest_of(implementation)
+        if manifest is None:
+            return
+        if manifest.name != name:
+            raise PluginRefusedError(
+                f"plugin {plugin!r}: {group!r} registers {name!r} but its "
+                f"ExtensionManifest declares name {manifest.name!r} — the inventory "
+                "would be unresolvable, refused"
+            )
+        supported = SUPPORTED_TIERS.get(group)
+        if supported is not None and manifest.tier not in supported:
+            raise PluginRefusedError(
+                f"plugin {plugin!r}: {name!r} declares tier {manifest.tier!r}, which "
+                f"{group!r} does not support (supported: {sorted(supported)}) — refused"
+            )
+        if manifest.supports_probe and not callable(getattr(implementation, "probe", None)):
+            raise PluginRefusedError(
+                f"plugin {plugin!r}: {name!r} declares supports_probe but has no callable "
+                "probe(config, *, credential) — the inventory would offer a "
+                "'Test connection' button that cannot be answered, refused"
+            )
 
     def register_hook(self, hook: HookName, implementation: object) -> None:
         protocol = _HOOK_PROTOCOLS[hook]
@@ -220,6 +355,7 @@ class PluginRegistry:
             raise PluginRefusedError(
                 f"hook {hook!r}: {type(implementation).__name__} does not satisfy "
                 f"the {protocol.__name__} contract"
+                f"{_missing_members(protocol, implementation)}"
             )
         self._hooks[hook] = implementation
 
@@ -231,6 +367,35 @@ class PluginRegistry:
     def node_plugins(self) -> dict[str, str]:
         """Map registered node name → owning plugin manifest name."""
         return dict(self._node_plugins)
+
+    def provider_plugin(self, group: str, name: str) -> str | None:
+        """The plugin that registered `name` in `group`, or `None`.
+
+        Needed wherever an error has to name what a caller collided with: a guess
+        derived from the implementation's module path is wrong often enough to be
+        harmful when the message says which plugin to uninstall."""
+        return self._family_plugins.get((group, name))
+
+    def plugin_for_module(self, module: str) -> LoadedPlugin | None:
+        """The discovered plugin that ships `module`, or `None` if none does.
+
+        How a call-time capability check finds the manifest that declared the
+        permissions (D-G3): the caller's module name maps to its root import
+        package, which discovery recorded against the manifest. `None` means the
+        caller is not a discovered plugin — core code, a test, or something that
+        was never validated at boot."""
+        return self._plugins.get(self._plugin_by_root_package.get(module.split(".")[0], ""))
+
+    def families(self, group: str) -> dict[str, object]:
+        """Everything registered in one group, untyped.
+
+        The typed lookups below stay the way core code resolves an
+        implementation — they say what you get back. This is for the code that
+        is generic *over* families by construction (the `/api/extensions`
+        inventory), where a per-family branch would be a list to keep in sync
+        with `ENTRY_POINT_GROUPS` and would silently omit any family added
+        later."""
+        return dict(self._families.get(group, {}))
 
     def nodes(self) -> dict[str, Node]:
         return cast(dict[str, Node], dict(self._families[GROUP_NODES]))
@@ -256,8 +421,28 @@ class PluginRegistry:
     def vector_stores(self) -> dict[str, VectorStoreAdapter]:
         return cast(dict[str, VectorStoreAdapter], dict(self._families[GROUP_VECTOR_STORES]))
 
+    def embedding_providers(self) -> dict[str, EmbeddingProvider]:
+        """In-process embedders (D-G7). Empty on every instance that has not
+        installed one, which is the normal case — hosted APIs are a
+        `ModelProfile`, and `embed_texts` only consults this map first."""
+        return cast(dict[str, EmbeddingProvider], dict(self._families[GROUP_EMBEDDING_PROVIDERS]))
+
+    def rerankers(self) -> dict[str, Reranker]:
+        return cast(dict[str, Reranker], dict(self._families[GROUP_RERANKERS]))
+
     def credential_providers(self) -> dict[str, CredentialProvider]:
         return cast(dict[str, CredentialProvider], dict(self._families[GROUP_CREDENTIAL_PROVIDERS]))
+
+    def credential_types(self) -> dict[str, CredentialTypeSpec]:
+        """Contributed `CredentialTypeSpec`s — data, not implementations (D-G6).
+
+        Not `_FAMILY_PROTOCOLS`-checked, because there is no Protocol to satisfy:
+        the merge with the server's built-in set is what consumes these."""
+        return cast(dict[str, CredentialTypeSpec], dict(self._families[GROUP_CREDENTIAL_TYPES]))
+
+    def credential_type_plugins(self) -> dict[str, str]:
+        """Map contributed credential type name → owning plugin manifest name."""
+        return dict(self._credential_type_plugins)
 
     def auth_provider(self) -> AuthProvider:
         return cast(AuthProvider, self._hooks["auth_provider"])

@@ -298,6 +298,10 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("POST", "/api/tools/{tool_id}/test"): _EDITOR,
     # -- vector stores (P6.3) ----------------------------------------------------
     ("GET", "/api/vector-stores"): _VIEWER,
+    # -- extensions (G9, §17.8) — listing matches /api/vector-stores. A probe
+    # opens a connection using a workspace credential, so it is admin. ---------
+    ("GET", "/api/extensions"): _VIEWER,
+    ("POST", "/api/extensions/{family}/{name}/probe"): _ADMIN,
     # -- workspace administration (P9.3) — owner rules enforced in-handler ----
     ("GET", "/api/audit"): _ADMIN,
     ("GET", "/api/workspaces"): _VIEWER,

@@ -13,6 +13,19 @@ checks at boot.
 """
 
 from tamtree_sdk import CONTRACTS_VERSION as CONTRACTS_VERSION
+from tamtree_sdk import ENTRY_POINT_GROUPS as ENTRY_POINT_GROUPS
+from tamtree_sdk import GROUP_CREDENTIAL_PROVIDERS as GROUP_CREDENTIAL_PROVIDERS
+from tamtree_sdk import GROUP_CREDENTIAL_TYPES as GROUP_CREDENTIAL_TYPES
+from tamtree_sdk import GROUP_EMBEDDING_PROVIDERS as GROUP_EMBEDDING_PROVIDERS
+from tamtree_sdk import GROUP_EVAL_JUDGES as GROUP_EVAL_JUDGES
+from tamtree_sdk import GROUP_GUARDRAILS as GROUP_GUARDRAILS
+from tamtree_sdk import GROUP_KNOWLEDGE_SOURCES as GROUP_KNOWLEDGE_SOURCES
+from tamtree_sdk import GROUP_MEMORY_STORES as GROUP_MEMORY_STORES
+from tamtree_sdk import GROUP_NODES as GROUP_NODES
+from tamtree_sdk import GROUP_RERANKERS as GROUP_RERANKERS
+from tamtree_sdk import GROUP_SKILL_SOURCES as GROUP_SKILL_SOURCES
+from tamtree_sdk import GROUP_TOOLS as GROUP_TOOLS
+from tamtree_sdk import GROUP_VECTOR_STORES as GROUP_VECTOR_STORES
 from tamtree_sdk import AdapterCapabilities as AdapterCapabilities
 from tamtree_sdk import AssetInfo as AssetInfo
 from tamtree_sdk import AssetSource as AssetSource
@@ -20,13 +33,19 @@ from tamtree_sdk import AssetStore as AssetStore
 from tamtree_sdk import AuditEntry as AuditEntry
 from tamtree_sdk import AuditSink as AuditSink
 from tamtree_sdk import AuthProvider as AuthProvider
+from tamtree_sdk import BinaryPutter as BinaryPutter
 from tamtree_sdk import BinaryRef as BinaryRef
 from tamtree_sdk import Chunk as Chunk
+from tamtree_sdk import CredentialFieldSpec as CredentialFieldSpec
 from tamtree_sdk import CredentialProvider as CredentialProvider
+from tamtree_sdk import CredentialRequirement as CredentialRequirement
+from tamtree_sdk import CredentialTypeSpec as CredentialTypeSpec
 from tamtree_sdk import DetectorVerdict as DetectorVerdict
+from tamtree_sdk import EmbeddingProvider as EmbeddingProvider
 from tamtree_sdk import EntitlementGate as EntitlementGate
 from tamtree_sdk import EvalJudge as EvalJudge
 from tamtree_sdk import ExecutionContext as ExecutionContext
+from tamtree_sdk import ExtensionManifest as ExtensionManifest
 from tamtree_sdk import GuardrailContext as GuardrailContext
 from tamtree_sdk import GuardrailDetector as GuardrailDetector
 from tamtree_sdk import IdempotencyStore as IdempotencyStore
@@ -44,8 +63,10 @@ from tamtree_sdk import PluginCapabilities as PluginCapabilities
 from tamtree_sdk import PluginContracts as PluginContracts
 from tamtree_sdk import PluginManifest as PluginManifest
 from tamtree_sdk import PluginManifestError as PluginManifestError
+from tamtree_sdk import PluginRegistry as PluginRegistry
 from tamtree_sdk import PortSpec as PortSpec
 from tamtree_sdk import ProgrammaticNode as ProgrammaticNode
+from tamtree_sdk import Reranker as Reranker
 from tamtree_sdk import ScoredChunk as ScoredChunk
 from tamtree_sdk import SkillDocument as SkillDocument
 from tamtree_sdk import SkillSource as SkillSource
@@ -61,6 +82,19 @@ from tamtree_sdk import WorkspaceResolver as WorkspaceResolver
 
 __all__ = [
     "CONTRACTS_VERSION",
+    "ENTRY_POINT_GROUPS",
+    "GROUP_CREDENTIAL_PROVIDERS",
+    "GROUP_CREDENTIAL_TYPES",
+    "GROUP_EMBEDDING_PROVIDERS",
+    "GROUP_EVAL_JUDGES",
+    "GROUP_GUARDRAILS",
+    "GROUP_KNOWLEDGE_SOURCES",
+    "GROUP_MEMORY_STORES",
+    "GROUP_NODES",
+    "GROUP_RERANKERS",
+    "GROUP_SKILL_SOURCES",
+    "GROUP_TOOLS",
+    "GROUP_VECTOR_STORES",
     "AdapterCapabilities",
     "AssetInfo",
     "AssetSource",
@@ -68,13 +102,19 @@ __all__ = [
     "AuditEntry",
     "AuditSink",
     "AuthProvider",
+    "BinaryPutter",
     "BinaryRef",
     "Chunk",
+    "CredentialFieldSpec",
     "CredentialProvider",
+    "CredentialRequirement",
+    "CredentialTypeSpec",
     "DetectorVerdict",
+    "EmbeddingProvider",
     "EntitlementGate",
     "EvalJudge",
     "ExecutionContext",
+    "ExtensionManifest",
     "GuardrailContext",
     "GuardrailDetector",
     "IdempotencyStore",
@@ -92,8 +132,10 @@ __all__ = [
     "PluginContracts",
     "PluginManifest",
     "PluginManifestError",
+    "PluginRegistry",
     "PortSpec",
     "ProgrammaticNode",
+    "Reranker",
     "ScoredChunk",
     "SkillDocument",
     "SkillSource",

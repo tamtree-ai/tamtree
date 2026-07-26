@@ -12,6 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from tamtree_sdk.groups import (
     GROUP_CREDENTIAL_PROVIDERS,
+    GROUP_CREDENTIAL_TYPES,
+    GROUP_EMBEDDING_PROVIDERS,
     GROUP_EVAL_JUDGES,
     GROUP_GUARDRAILS,
     GROUP_KNOWLEDGE_SOURCES,
@@ -19,13 +21,19 @@ from tamtree_sdk.groups import (
     GROUP_MODEL_PROVIDERS,
     GROUP_NODES,
     GROUP_PLUGINS,
+    GROUP_RERANKERS,
     GROUP_SKILL_SOURCES,
     GROUP_TOOLS,
     GROUP_VECTOR_STORES,
 )
 from tamtree_sdk.licensing import warn_if_not_spdx
 
-Permission = Literal["network", "secrets", "filesystem"]
+# `database` (D-G3) gates `HostServices.db()`, the one host service that can
+# defeat FORCE RLS — a superuser connection ignores it. Like the other three it
+# is an install-time declaration, not a runtime jail (SEC-G1); what it buys is
+# that the boot inventory and the marketplace listing tell the truth about which
+# plugins asked for raw database access.
+Permission = Literal["network", "secrets", "filesystem", "database"]
 
 KIND_BY_GROUP: dict[str, str] = {
     GROUP_NODES: "node",
@@ -36,7 +44,10 @@ KIND_BY_GROUP: dict[str, str] = {
     GROUP_SKILL_SOURCES: "skill_source",
     GROUP_KNOWLEDGE_SOURCES: "knowledge_source",
     GROUP_VECTOR_STORES: "vector_store",
+    GROUP_EMBEDDING_PROVIDERS: "embedding_provider",
+    GROUP_RERANKERS: "reranker",
     GROUP_CREDENTIAL_PROVIDERS: "credential_provider",
+    GROUP_CREDENTIAL_TYPES: "credential_type",
     GROUP_MODEL_PROVIDERS: "model_provider",
     GROUP_PLUGINS: "plugin",
 }

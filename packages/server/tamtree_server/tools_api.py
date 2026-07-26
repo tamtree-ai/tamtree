@@ -388,7 +388,7 @@ async def create_mcp_server(
     except ValueError as error:
         raise ApiError(422, "validation_error", str(error)) from error
     if body.auth_type != "none":
-        _validate_payload(body.auth_type, body.auth)
+        _validate_payload(deps, body.auth_type, body.auth)
 
     server_id = str(uuid7())
     credential_id: str | None = None

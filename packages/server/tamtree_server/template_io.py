@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -46,7 +47,14 @@ from tamtree_sdk import (
     ToolRequirement,
     uuid7,
 )
+from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES
+from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec
 from tamtree_sdk.semver import satisfies
+
+from tamtree_server.declarative_extensions import (
+    DeclarativeExtensionClash,
+    upsert_declarative_extension,
+)
 
 MANIFEST_PATH = "template.yaml"
 MAX_PACKAGE_BYTES = 5 * 1024 * 1024  # compressed and per decompressed member
@@ -59,6 +67,7 @@ _KIND_DIRS = {
     "Persona": "personas",
     "Policy": "policies",
     "KnowledgeBase": "knowledge",
+    "KnowledgeSource": "knowledge-sources",
 }
 
 # The kb columns a template carries — config only, never documents (§17.9).
@@ -101,6 +110,8 @@ class InstallResult:
     personas: dict[str, str] = field(default_factory=dict)
     knowledge_bases: dict[str, str] = field(default_factory=dict)
     policies: dict[str, str] = field(default_factory=dict)
+    # G5: declarative extensions installed from the package (name -> row id).
+    knowledge_sources: dict[str, str] = field(default_factory=dict)
 
 
 # -- slugs / serialization -----------------------------------------------------
@@ -262,11 +273,21 @@ def _walk_slot_urls(value: object, key: str, findings: list[str]) -> None:
 
 def lint_external_slot_refs(package: TemplatePackage) -> None:
     """Packaged resources reference external MCP servers and knowledge bases only
-    by `requires` slot name — a raw endpoint URL in an MCP/KB field is refused."""
+    by `requires` slot name — a raw endpoint URL in an MCP/KB field is refused.
+
+    The A2 rule applies to a resource *referencing* a dependency by slot, not to
+    the dependency's own *declaration*. A `KnowledgeSource` resource is the
+    declaration: its `operation` block is the endpoint, which is the entire point
+    of it, so that subtree is exempt. Everything else about the resource is
+    linted as normal — a KnowledgeSource may not embed an MCP endpoint either.
+    """
     findings: list[str] = []
     for path, resource in package.resources:
         resource_findings: list[str] = []
-        _walk_slot_urls(resource.spec, "", resource_findings)
+        spec = resource.spec
+        if resource.kind == "KnowledgeSource":
+            spec = {key: value for key, value in spec.items() if key != "operation"}
+        _walk_slot_urls(spec, "", resource_findings)
         findings.extend(f"{path}: {f}" for f in resource_findings)
     if findings:
         raise TemplateError(
@@ -456,6 +477,34 @@ async def export_flow_package(
         " FROM knowledge_bases WHERE id = ANY(CAST(:ids AS uuid[]))",
         kb_ids,
     )
+    # G5 export closure: a declarative knowledge source travels when one of the
+    # exported KBs actually uses it. Keyed through `kb_documents.source_kind`
+    # rather than exporting every row in the workspace — a package should carry
+    # what it needs, not the workspace's whole extension inventory. Config only,
+    # as ever: the documents themselves never travel (§17.9).
+    source_kind_rows = await _rows(
+        "SELECT DISTINCT source_kind FROM kb_documents WHERE kb_id = ANY(CAST(:ids AS uuid[]))",
+        kb_ids,
+    )
+    used_source_kinds = [str(row.source_kind) for row in source_kind_rows]
+    # No workspace filter: the transaction is already RLS-scoped, as every other
+    # query in this function relies on.
+    declarative_source_rows = (
+        list(
+            (
+                await conn.execute(
+                    text(
+                        "SELECT name, spec, managed_by FROM declarative_extensions"
+                        " WHERE family = :family AND name = ANY(CAST(:names AS text[]))"
+                        " ORDER BY name"
+                    ),
+                    {"family": GROUP_KNOWLEDGE_SOURCES, "names": used_source_kinds},
+                )
+            ).all()
+        )
+        if used_source_kinds
+        else []
+    )
     policy_rows = await _rows(
         "SELECT p.id, p.name, p.enforcement::text AS enforcement, v.content_md"
         " FROM policies p JOIN policy_versions v ON v.id = p.active_version_id"
@@ -591,6 +640,9 @@ async def export_flow_package(
         # embedding profiles are environment-specific — the importer's default
         # applies and they re-ingest their own documents (config-only, §17.9)
         _add("KnowledgeBase", kb_slugs[str(kb.id)], kb.name, spec)
+    for source in declarative_source_rows:
+        raw = source.spec if isinstance(source.spec, dict) else json.loads(source.spec)
+        _add("KnowledgeSource", _slugify(str(source.name)), str(source.name), raw)
     for agent_id, agent in agents.items():
         model_slot = None
         if agent.model_profile_id is not None:
@@ -880,6 +932,33 @@ async def _install_template_package(
             },
         )
         result.knowledge_bases[kb.metadata.name] = kb_id
+
+    for source in package.by_kind("KnowledgeSource"):
+        # A declarative extension: validated here so a malformed spec fails the
+        # install rather than the first ingest, and refused outright when a code
+        # plugin already owns the kind (D-G5 — code wins, and the clash is
+        # surfaced at the moment the author can still rename it).
+        try:
+            source_spec = KnowledgeSourceSpec.model_validate(source.spec)
+        except ValidationError as error:
+            raise TemplateError(
+                "template_invalid",
+                f"KnowledgeSource {source.metadata.name!r} is not a valid spec",
+                detail=str(error),
+            ) from error
+        try:
+            row_id = await upsert_declarative_extension(
+                conn,
+                workspace_id=workspace_id,
+                family=GROUP_KNOWLEDGE_SOURCES,
+                name=source_spec.kind,
+                spec=source.spec,
+                registry=registry,
+                managed_by=source.metadata.managed_by,
+            )
+        except DeclarativeExtensionClash as error:
+            raise TemplateError("declarative_extension_clash", str(error)) from error
+        result.knowledge_sources[source.metadata.name] = row_id
 
     from tamtree_server.agents_api import _insert_version, _VersionFields
 

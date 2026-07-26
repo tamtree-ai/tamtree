@@ -15,10 +15,12 @@ strings (`[a,b,c]::vector`), so the adapter needs no pgvector Python bindings.
 """
 
 from collections.abc import Sequence
+from typing import ClassVar
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_sdk import PluginRegistry
+from tamtree_sdk.extension_manifest import ExtensionManifest
 from tamtree_sdk.groups import GROUP_VECTOR_STORES
 from tamtree_sdk.vectorstore import (
     RRF_K,
@@ -91,7 +93,16 @@ def _dense_sql(dim: int, filter_clause: str = "") -> str:
 
 
 def configure(*, engine: AsyncEngine) -> None:
-    """Called from API/worker boot before ``registry.discover()``."""
+    """Called from API/worker boot before ``registry.discover()``.
+
+    Legacy handoff (§20.3, deprecated): a module global set by boot code that can
+    import this module directly. Only works because the adapter lives inside
+    `tamtree_server`; an out-of-tree distribution has no such hook, which is what
+    `registry.host` exists to fix (§17.8, M1). pgvector deliberately stays on
+    `configure` — it is core-hosted, owns `kb_chunks` and the migration-0017
+    partial HNSW indexes, and is not moving out. A vendor adapter should read
+    `registry.host` instead; Qdrant switches when it is extracted.
+    """
     global _engine
     _engine = engine
 
@@ -119,6 +130,21 @@ class PgVectorAdapter(VectorStoreAdapterBase):
     # Keyword is native (tsvector); hybrid is fused natively in SQL (overridden
     # below) rather than through the base class's Python RRF fallback.
     capabilities = AdapterCapabilities(native_hybrid=True, native_keyword=True)
+    # §17.8: what the KB storage picker renders. `params=[]` is the point —
+    # pgvector is the zero-config default, hosted in the database the install
+    # already has, so there is no connection to configure and nothing to probe.
+    manifest: ClassVar[ExtensionManifest] = ExtensionManifest(
+        name="pgvector",
+        display_name="Postgres (pgvector)",
+        description=(
+            "The built-in vector store. Chunks live in your own database "
+            "alongside everything else, with hybrid search fused in SQL."
+        ),
+        tier="code",
+        group_label="Built-in",
+        badges=["local hybrid", "in your database"],
+        supports_probe=False,
+    )
 
     def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine

@@ -1505,6 +1505,25 @@
         "title": "CredentialPage",
         "type": "object"
       },
+      "CredentialRequirement": {
+        "additionalProperties": false,
+        "properties": {
+          "required": {
+            "default": true,
+            "title": "Required",
+            "type": "boolean"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "CredentialRequirement",
+        "type": "object"
+      },
       "CredentialSlotOut": {
         "properties": {
           "slot": {
@@ -1540,6 +1559,8 @@
         "type": "object"
       },
       "CredentialTypeSpec": {
+        "additionalProperties": false,
+        "description": "What a credential of this type asks the user for (\u00a77).\n\n`extra=\"forbid\"` so a typo in a contributed spec is refused at boot rather\nthan silently dropping a field the author expected to be collected.",
         "properties": {
           "auth_kind": {
             "title": "Auth Kind",
@@ -2443,6 +2464,177 @@
           }
         },
         "title": "EvalSuiteUpdate",
+        "type": "object"
+      },
+      "ExtensionManifest": {
+        "additionalProperties": false,
+        "description": "What an extension tells the platform about itself (\u00a717.8).",
+        "properties": {
+          "badges": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Badges",
+            "type": "array"
+          },
+          "credentials": {
+            "items": {
+              "$ref": "#/components/schemas/CredentialRequirement"
+            },
+            "title": "Credentials",
+            "type": "array"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "docs_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Docs Url"
+          },
+          "group_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Label"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "params": {
+            "items": {
+              "$ref": "#/components/schemas/ParamField"
+            },
+            "title": "Params",
+            "type": "array"
+          },
+          "supports_probe": {
+            "default": false,
+            "title": "Supports Probe",
+            "type": "boolean"
+          },
+          "tier": {
+            "default": "code",
+            "enum": [
+              "declarative",
+              "code"
+            ],
+            "title": "Tier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "display_name"
+        ],
+        "title": "ExtensionManifest",
+        "type": "object"
+      },
+      "ExtensionOut": {
+        "properties": {
+          "capabilities": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Family-specific facts the UI needs beyond the manifest \u2014 AdapterCapabilities for vector stores, `dim` for embedding providers. Absent where a family has none.",
+            "title": "Capabilities"
+          },
+          "declared": {
+            "description": "False when the implementation declares no ExtensionManifest and the one above was synthesized from its registered name. An author reading the inventory can tell 'not yet declared' from 'declared minimally'.",
+            "title": "Declared",
+            "type": "boolean"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "family": {
+            "title": "Family",
+            "type": "string"
+          },
+          "manifest": {
+            "$ref": "#/components/schemas/ExtensionManifest"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "plugin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin"
+          },
+          "tier": {
+            "title": "Tier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "family",
+          "tier",
+          "manifest",
+          "declared"
+        ],
+        "title": "ExtensionOut",
+        "type": "object"
+      },
+      "ExtensionPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ExtensionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ExtensionPage",
         "type": "object"
       },
       "FeedbackCreate": {
@@ -5829,6 +6021,124 @@
         "title": "PackageSetPage",
         "type": "object"
       },
+      "ParamField": {
+        "additionalProperties": false,
+        "properties": {
+          "default": {
+            "title": "Default"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "display_options": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": {
+                    "items": {},
+                    "type": "array"
+                  },
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Options"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "load_options_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Load Options Method"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ParamOption"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          },
+          "required": {
+            "default": false,
+            "title": "Required",
+            "type": "boolean"
+          },
+          "type": {
+            "enum": [
+              "string",
+              "number",
+              "boolean",
+              "options",
+              "multi_options",
+              "json",
+              "code",
+              "credential",
+              "agent_reference",
+              "notice",
+              "collection"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "type"
+        ],
+        "title": "ParamField",
+        "type": "object"
+      },
+      "ParamOption": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "ParamOption",
+        "type": "object"
+      },
       "PasswordChangeBody": {
         "properties": {
           "current_password": {
@@ -6386,6 +6696,58 @@
           "thread_erase_dispatched"
         ],
         "title": "PrivacyEraseResult",
+        "type": "object"
+      },
+      "ProbeRequest": {
+        "properties": {
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
+          },
+          "credential_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          }
+        },
+        "title": "ProbeRequest",
+        "type": "object"
+      },
+      "ProbeResult": {
+        "properties": {
+          "capabilities": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capabilities"
+          },
+          "detail": {
+            "default": "",
+            "title": "Detail",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "ProbeResult",
         "type": "object"
       },
       "ProjectIn": {

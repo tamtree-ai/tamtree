@@ -27,7 +27,17 @@ class VectorStorePage(BaseModel):
     items: list[VectorStoreOut]
 
 
-@vector_stores_router.get("/vector-stores")
+@vector_stores_router.get(
+    "/vector-stores",
+    deprecated=True,
+    description=(
+        "Deprecated — use `GET /api/extensions?family=vector_stores` (§17.8, G9), which "
+        "returns the same stores plus their `ExtensionManifest`, tier and owning plugin, "
+        "and works identically for every other extension family. Kept as a "
+        "superset-compatible alias while the frontend migrates; the three fields below "
+        "are unchanged."
+    ),
+)
 async def list_vector_stores(deps: DepsDep) -> VectorStorePage:
     stores = deps.registry.vector_stores()
     items = [

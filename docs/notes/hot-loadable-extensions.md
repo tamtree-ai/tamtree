@@ -33,15 +33,15 @@ required to deliver either A or C.** That is the central finding of this note.
 Worth stating up front, because it inverts the intuition:
 
 - `PluginRegistry.register(group, name, impl, *, plugin=...)` is already a
-  **public, runtime-callable method** ([registry.py:204](../../packages/sdk/tamtree_sdk/registry.py#L204)).
+  **public, runtime-callable method** ([registry.py:204](https://github.com/tamtree/tamtree/blob/main/packages/sdk/tamtree_sdk/registry.py#L204)).
 - Every lookup returns a **fresh copy** built at call time —
-  `dict(self._families[GROUP_NODES])` ([registry.py:235-236](../../packages/sdk/tamtree_sdk/registry.py#L235-L236)).
+  `dict(self._families[GROUP_NODES])` ([registry.py:235-236](https://github.com/tamtree/tamtree/blob/main/packages/sdk/tamtree_sdk/registry.py#L235-L236)).
 - Node dispatch is a **per-step lookup**, not a boot-time binding:
   `impl = self._ctx.registry.nodes().get(node.type)`
-  ([pipeline.py:577](../../packages/engine/tamtree_engine/activities/pipeline.py#L577)).
+  ([pipeline.py:577](https://github.com/tamtree/tamtree/blob/main/packages/engine/tamtree_engine/activities/pipeline.py#L577)).
 - There is already a **per-workspace runtime gate** consulted at the step
   boundary — `PluginGate.disabled_plugins()`
-  ([stores.py:338-346](../../packages/engine/tamtree_engine/stores.py#L338-L346)) — whose docstring
+  ([stores.py:338-346](https://github.com/tamtree/tamtree/blob/main/packages/engine/tamtree_engine/stores.py#L338-L346)) — whose docstring
   explicitly contemplates the plugin set changing *while a run is in flight*.
 
 So mutating the live registry and having the very next step see it is
@@ -50,7 +50,7 @@ mechanically trivial today. Nothing caches a node implementation across steps.
 The obstacles are elsewhere:
 
 1. **Python cannot unload.** `discover()` calls `entry_point.load()` and
-   *instantiates* the class immediately ([registry.py:158-166](../../packages/sdk/tamtree_sdk/registry.py#L158-L166)).
+   *instantiates* the class immediately ([registry.py:158-166](https://github.com/tamtree/tamtree/blob/main/packages/sdk/tamtree_sdk/registry.py#L158-L166)).
    Once a module is in `sys.modules`, the process cannot forget it. **Install is
    re-scannable; uninstall and upgrade are not.** A hot-load that silently
    no-ops on upgrade is worse than no hot-load, because it will be trusted.
@@ -78,10 +78,10 @@ design. Neither required weakening SEC-G1.
 ### 3.1 MCP servers — restart-free connectors, shipped
 
 A user registers an MCP server by URL into the `mcp_servers` table over
-`/api/tools` at runtime ([tools_api.py:420](../../packages/server/tamtree_server/tools_api.py#L420)); its
+`/api/tools` at runtime ([tools_api.py:420](https://github.com/tamtree/tamtree/blob/main/packages/server/tamtree_server/tools_api.py#L420)); its
 tools appear in the picker; `McpHttpToolRuntime` calls it per invocation, with
 auth **resolved fresh on every call** from the stored credential rather than
-captured on the spec ([tool_runtime_wiring.py:35-60](../../packages/server/tamtree_server/tool_runtime_wiring.py#L35-L60)).
+captured on the spec ([tool_runtime_wiring.py:35-60](https://github.com/tamtree/tamtree/blob/main/packages/server/tamtree_server/tool_runtime_wiring.py#L35-L60)).
 
 No restart. No in-process tenant code. The tenant's connector runs as the
 tenant's own process. **For the "connector" half of the ask, this is already the
@@ -94,13 +94,13 @@ rules are worth copying verbatim:
 
 - Packages are declared per Code node; validated and **hashed into a set** at
   **save time**, not run time. From
-  [code_packages.py:9-12](../../packages/server/tamtree_server/code_packages.py#L9-L12):
+  [code_packages.py:9-12](https://github.com/tamtree/tamtree/blob/main/packages/server/tamtree_server/code_packages.py#L9-L12):
   > Resolution deliberately happens **here, at save time**, not at run time. Run
   > time would mean a registry fetch inside the sandbox's own step — the exact
   > implicit network grant D-CN3 exists to avoid. By the time a run starts, a set
   > is either warm or it is an honest error.
 - Install and execute are **separate privilege domains**
-  ([code_package_store.py:2-6](../../packages/server/tamtree_server/code_package_store.py#L2-L6)):
+  ([code_package_store.py:2-6](https://github.com/tamtree/tamtree/blob/main/packages/server/tamtree_server/code_package_store.py#L2-L6)):
   install runs in the worker with network and a timeout; execution runs in the
   SEC-D1 sandbox with **no network at all** and the cache mounted read-only.
 - Cache keyed by `set_hash`, so a version change is a *different directory* and
@@ -150,7 +150,7 @@ dropped runs, zero manual steps.** Concretely:
    the API and worker deployments. On K8s this is a Deployment annotation bump;
    on Compose it's `up -d --force-recreate` per service.
 3. Workers already emit their boot inventory to `audit_log`
-   ([audit_sink.py:97-103](../../packages/server/tamtree_server/audit_sink.py#L97-L103)) — reconciliation
+   ([audit_sink.py:97-103](https://github.com/tamtree/tamtree/blob/main/packages/server/tamtree_server/audit_sink.py#L97-L103)) — reconciliation
    is complete when every component's inventory hash matches the desired set.
 
 This preserves SEC-G1 exactly (load is still boot-only, allowlist still applies,
@@ -179,9 +179,9 @@ nice param panel." That can be data, not code:
 - `registry.nodes()` gains a **dynamic overlay**: the boot-time entry-point map,
   shadowed by workspace-scoped dynamic types resolved per step. Because dispatch
   is already a per-step dict lookup (§2), this is a small change at
-  [pipeline.py:577](../../packages/engine/tamtree_engine/activities/pipeline.py#L577) and at the
-  manifest sources ([pipeline.py:252](../../packages/engine/tamtree_engine/activities/pipeline.py#L252),
-  [crew.py:122](../../packages/engine/tamtree_engine/activities/crew.py#L122)).
+  [pipeline.py:577](https://github.com/tamtree/tamtree/blob/main/packages/engine/tamtree_engine/activities/pipeline.py#L577) and at the
+  manifest sources ([pipeline.py:252](https://github.com/tamtree/tamtree/blob/main/packages/engine/tamtree_engine/activities/pipeline.py#L252),
+  [crew.py:122](https://github.com/tamtree/tamtree/blob/main/packages/engine/tamtree_engine/activities/crew.py#L122)).
 
 **No new trust surface at all** — every executor is one that already exists and
 is already sandboxed or already out-of-process. Zero tenant code in-process.
@@ -194,7 +194,7 @@ contracts; the plugin consumes them.* Model it as the exact sibling of
 `ToolRuntime` (§17.6).
 
 **Today, a node gets rich in-process capabilities.** `_NodeExecutionContext`
-([pipeline.py:601-620](../../packages/engine/tamtree_engine/activities/pipeline.py#L601-L620)) hands it
+([pipeline.py:601-620](https://github.com/tamtree/tamtree/blob/main/packages/engine/tamtree_engine/activities/pipeline.py#L601-L620)) hands it
 the workspace-scoped object store, the model resolver, the event publisher, the
 credential provider, the Asset Library handle, and egress settings. **Those seams
 *are* the service contract** — they just need to become a wire protocol instead
@@ -287,9 +287,9 @@ Two development modes, deliberately different:
 | Pillar | Tamtree today | Gap |
 |---|---|---|
 | App manifest declaring scopes | `tamtree-plugin.toml` capabilities; template `requires` slots | No *app* identity distinct from a plugin; capabilities are declarations, not grants |
-| Per-shop install/uninstall lifecycle | Per-workspace `mcp_servers` registration ([tools_api.py:420](../../packages/server/tamtree_server/tools_api.py#L420)); slot binding at template import | No lifecycle events (install/upgrade/uninstall), no app-issued credential |
+| Per-shop install/uninstall lifecycle | Per-workspace `mcp_servers` registration ([tools_api.py:420](https://github.com/tamtree/tamtree/blob/main/packages/server/tamtree_server/tools_api.py#L420)); slot binding at template import | No lifecycle events (install/upgrade/uninstall), no app-issued credential |
 | **Platform → app calls** | **MCP tool invocation — works today** | Synchronous request/response only; no event subscriptions |
-| **App → platform calls** | `/v1` + scoped API keys | **Scopes far too coarse** — only `run:flow`, `read:runs`, `write:flows`, `admin` ([v1.py:139](../../packages/server/tamtree_server/v1.py#L139)); `admin` is what sync/import needs, so an app would demand it |
+| **App → platform calls** | `/v1` + scoped API keys | **Scopes far too coarse** — only `run:flow`, `read:runs`, `write:flows`, `admin` ([v1.py:139](https://github.com/tamtree/tamtree/blob/main/packages/server/tamtree_server/v1.py#L139)); `admin` is what sync/import needs, so an app would demand it |
 | Supply-chain review | **SEC-F4 ships today** — HTTPS-only, tool list snapshotted, changed name/description/schema flagged for re-approval (rug-pull detection), MCP tools default `side_effecting=true` | Marketplace/registry reserved post-v1 |
 
 Platform→app is the strongest existing piece. App→platform is the weakest, and
@@ -297,7 +297,7 @@ is the smallest, best-bounded fix.
 
 ### 7.2 Which extension points can actually be remote
 
-**The entry-point group list ([groups.py](../../packages/sdk/tamtree_sdk/groups.py)) is already the
+**The entry-point group list ([groups.py](https://github.com/tamtree/tamtree/blob/main/packages/sdk/tamtree_sdk/groups.py)) is already the
 extension-point catalog.** Making it Shopify-shaped means asking, per Protocol,
 whether it survives becoming a remote contract. Not all do:
 
@@ -394,11 +394,11 @@ solved the same way, not by weakening the plugin trust model.
    the self-host performance case, never for Cloud isolation.
 5. **Removal semantics.** Even out-of-process, a workspace disabling a node
    mid-run needs the existing `PluginGate` step-boundary behavior
-   ([stores.py:338-346](../../packages/engine/tamtree_engine/stores.py#L338-L346)) extended to dynamic
+   ([stores.py:338-346](https://github.com/tamtree/tamtree/blob/main/packages/engine/tamtree_engine/stores.py#L338-L346)) extended to dynamic
    types. That pattern already exists and should be reused, not reinvented.
 6. **Audit honesty.** The `plugin.inventory` row is currently *per boot* and is
    "the record of what code the instance was actually running"
-   ([audit_sink.py:97-103](../../packages/server/tamtree_server/audit_sink.py#L97-L103)). Dynamic node
+   ([audit_sink.py:97-103](https://github.com/tamtree/tamtree/blob/main/packages/server/tamtree_server/audit_sink.py#L97-L103)). Dynamic node
    types and installed apps make that record incomplete unless activation is
    itself audited per event. Non-negotiable if the audit log is to keep meaning
    what it says.
@@ -407,7 +407,7 @@ solved the same way, not by weakening the plugin trust model.
    (`knowledge:search`)? Getting this wrong is expensive: scopes are a public
    contract that third-party apps pin against, so the first cut is close to
    permanent. Note `V1_SCOPES` is currently asserted against at every route
-   ([v1.py:207](../../packages/server/tamtree_server/v1.py#L207)), which makes the mechanical
+   ([v1.py:207](https://github.com/tamtree/tamtree/blob/main/packages/server/tamtree_server/v1.py#L207)), which makes the mechanical
    migration cheap — it is the *taxonomy* that needs care, not the plumbing.
 8. **Who is liable when a tenant-hosted component is down?** A Shopify app that
    is down degrades itself. A remote node that is down fails a durable run that

@@ -10,3 +10,4 @@ parts:
   mcp: mcp-tool/
   workflow: workflow/
   template: template/
+  fixture_api: fixture-api/

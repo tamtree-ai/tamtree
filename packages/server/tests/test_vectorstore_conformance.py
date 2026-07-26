@@ -20,7 +20,11 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_sdk.vectorstore import Chunk, VectorStoreAdapter
 from tamtree_server.pgvector_adapter import PgVectorAdapter
-from tamtree_server.qdrant_adapter import QdrantAdapter
+
+# G11 moved this out of `packages/server` into its own distribution. The import
+# path is the only line in this file that changed — no assertion did, which is
+# the acceptance criterion for the extraction.
+from tamtree_vectorstore_qdrant import QdrantAdapter
 
 
 class VectorStoreHarness(ABC):

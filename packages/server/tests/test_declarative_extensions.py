@@ -1,0 +1,512 @@
+"""G5 — declarative extensions: storage, tenant isolation, and resolution (D-G5).
+
+Cross-workspace assertions run on `app_engine` (`tamtree_app`, NOBYPASSRLS), never
+the dev superuser: on a `rolbypassrls` connection RLS is not enforcing, so an
+isolation test there proves nothing.
+"""
+
+import json
+import uuid
+from typing import Any
+
+import httpx
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_sdk import PluginRegistry
+from tamtree_sdk.extensions import IngestContext
+from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES
+from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec
+from tamtree_sdk.testing import FakeIngestContext
+from tamtree_server.declarative_extensions import (
+    DeclarativeExtensionClash,
+    DeclarativeKnowledgeSource,
+    declarative_source_specs,
+    resolve_knowledge_source,
+    upsert_declarative_extension,
+    warn_on_shadowed_declarative_extensions,
+)
+
+SPEC: dict[str, Any] = {
+    "kind": "acme-tickets",
+    "display_name": "Acme Tickets",
+    "params": [{"name": "project", "label": "Project", "type": "string", "required": True}],
+    "credentials": [{"type": "api_key"}],
+    "operation": {
+        "url": "https://api.acme.example/v2/projects/{param.project}/tickets",
+        "auth": {"kind": "bearer", "credential_field": "api_key"},
+        "response": {"record_path": "data.items"},
+    },
+    "records": {"id_key": "id", "embed_keys": ["subject", "body"], "metadata_keys": ["status"]},
+}
+
+
+async def _workspace(engine: AsyncEngine, label: str) -> str:
+    workspace_id = str(uuid.uuid4())
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :name, :slug)"),
+            {"id": workspace_id, "name": label, "slug": f"{label}-{uuid.uuid4().hex[:10]}"},
+        )
+    return workspace_id
+
+
+async def _install(
+    engine: AsyncEngine,
+    workspace_id: str,
+    spec: dict[str, Any] | None = None,
+    *,
+    registry: PluginRegistry | None = None,
+    managed_by: str | None = None,
+) -> str:
+    payload = spec or SPEC
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        return await upsert_declarative_extension(
+            conn,
+            workspace_id=workspace_id,
+            family=GROUP_KNOWLEDGE_SOURCES,
+            name=payload["kind"],
+            spec=payload,
+            registry=registry,
+            managed_by=managed_by,
+        )
+
+
+class _Ctx(FakeIngestContext):
+    """The SDK's `IngestContext` v2 fake, plus the raw-bytes log these tests read."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(workspace_id="ws", kb_id="kb", **kwargs)
+        self.stored: list[bytes] = []
+
+    async def put_object(self, data: bytes, mime_type: str) -> str:
+        self.stored.append(data)
+        return f"obj-{len(self.stored)}"
+
+
+class _StubHttp:
+    def __init__(self, *responses: httpx.Response) -> None:
+        self._responses = list(responses)
+        self.requests: list[dict[str, Any]] = []
+
+    async def request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        self.requests.append({"method": method, "url": url, **kwargs})
+        return self._responses.pop(0) if self._responses else httpx.Response(200, json=[])
+
+    async def aclose(self) -> None:
+        return None
+
+
+# -- storage + tenant isolation ------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_an_installed_source_is_readable_in_its_workspace(app_engine: AsyncEngine) -> None:
+    workspace_id = await _workspace(app_engine, "declown")
+    await _install(app_engine, workspace_id)
+
+    specs = await declarative_source_specs(app_engine, workspace_id)
+    assert specs["acme-tickets"].display_name == "Acme Tickets"
+
+
+@pytest.mark.asyncio
+async def test_a_source_does_not_leak_across_workspaces(app_engine: AsyncEngine) -> None:
+    """BC-D: `declarative_extensions` joins the tenant-leakage surface."""
+    owner = await _workspace(app_engine, "declowner")
+    intruder = await _workspace(app_engine, "declintruder")
+    await _install(app_engine, owner)
+
+    assert await declarative_source_specs(app_engine, owner)
+    assert await declarative_source_specs(app_engine, intruder) == {}
+
+
+@pytest.mark.asyncio
+async def test_installing_the_same_kind_twice_updates_in_place(app_engine: AsyncEngine) -> None:
+    workspace_id = await _workspace(app_engine, "declupsert")
+    await _install(app_engine, workspace_id)
+    renamed = {**SPEC, "display_name": "Acme Tickets v2"}
+    await _install(app_engine, workspace_id, renamed)
+
+    specs = await declarative_source_specs(app_engine, workspace_id)
+    assert list(specs) == ["acme-tickets"]
+    assert specs["acme-tickets"].display_name == "Acme Tickets v2"
+
+
+@pytest.mark.asyncio
+async def test_managed_by_code_is_recorded(app_engine: AsyncEngine) -> None:
+    """B4 parity with flows: a git-sync'd extension records that a repo owns it."""
+    workspace_id = await _workspace(app_engine, "declmanaged")
+    await _install(app_engine, workspace_id, managed_by="code")
+    async with app_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        value = (
+            await conn.execute(
+                text("SELECT managed_by FROM declarative_extensions WHERE workspace_id = :ws"),
+                {"ws": workspace_id},
+            )
+        ).scalar_one()
+    assert value == "code"
+
+
+# -- precedence: code wins, and the clash is surfaced (D-G5) -------------------
+
+
+class _CodeSource:
+    kind = "acme-tickets"
+    name = "acme-tickets"
+
+    async def fetch(self, config: dict[str, Any], ctx: IngestContext) -> Any: ...
+
+
+def _registry_with_code_source() -> PluginRegistry:
+    registry = PluginRegistry()
+    registry.register(GROUP_KNOWLEDGE_SOURCES, "acme-tickets", _CodeSource(), plugin="tamtree-acme")
+    return registry
+
+
+@pytest.mark.asyncio
+async def test_installing_over_a_code_plugin_is_refused_at_the_write(
+    app_engine: AsyncEngine,
+) -> None:
+    """Refused where the author can still rename it, and the message names the
+    plugin so they know what they collided with."""
+    workspace_id = await _workspace(app_engine, "declclash")
+    with pytest.raises(DeclarativeExtensionClash) as excinfo:
+        await _install(app_engine, workspace_id, registry=_registry_with_code_source())
+    assert "tamtree-acme" in str(excinfo.value)
+    assert "acme-tickets" in str(excinfo.value)
+
+
+@pytest.mark.asyncio
+async def test_a_plugin_installed_after_the_row_shadows_it_with_a_warning(
+    app_engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The write-time check cannot see a plugin installed later, and silently
+    changing which implementation a workspace gets is the surprise D-G5 forbids.
+    Warn rather than fail: one workspace's data must not stop the instance."""
+    workspace_id = await _workspace(app_engine, "declshadow")
+    await _install(app_engine, workspace_id)
+
+    with caplog.at_level("WARNING"):
+        shadowed = await warn_on_shadowed_declarative_extensions(
+            app_engine, _registry_with_code_source(), workspace_id
+        )
+    assert shadowed == ["acme-tickets"]
+    assert "shadowed by the code plugin" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_code_wins_at_the_resolution_point(app_engine: AsyncEngine) -> None:
+    workspace_id = await _workspace(app_engine, "declwins")
+    await _install(app_engine, workspace_id)
+
+    resolved = await resolve_knowledge_source(
+        _registry_with_code_source(),
+        workspace_id=workspace_id,
+        kind="acme-tickets",
+        engine=app_engine,
+    )
+    assert isinstance(resolved, _CodeSource)
+
+
+# -- resolution ----------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_declarative_source_resolves_when_no_plugin_provides_it(
+    app_engine: AsyncEngine,
+) -> None:
+    workspace_id = await _workspace(app_engine, "declresolve")
+    await _install(app_engine, workspace_id)
+
+    resolved = await resolve_knowledge_source(
+        PluginRegistry(), workspace_id=workspace_id, kind="acme-tickets", engine=app_engine
+    )
+    assert isinstance(resolved, DeclarativeKnowledgeSource)
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_kind_raises(app_engine: AsyncEngine) -> None:
+    workspace_id = await _workspace(app_engine, "declmissing")
+    with pytest.raises(KeyError):
+        await resolve_knowledge_source(
+            PluginRegistry(), workspace_id=workspace_id, kind="nope", engine=app_engine
+        )
+
+
+@pytest.mark.asyncio
+async def test_resolution_works_with_no_engine_at_all() -> None:
+    """An ephemeral caller still resolves the code tier; the declarative half is
+    simply absent rather than an error."""
+    resolved = await resolve_knowledge_source(
+        _registry_with_code_source(), workspace_id="ws", kind="acme-tickets"
+    )
+    assert isinstance(resolved, _CodeSource)
+
+
+# -- the declarative adapter ---------------------------------------------------
+
+
+async def test_it_maps_records_to_documents_through_the_runtime() -> None:
+    """The mapping half of the adapter, driven by the same runtime `fetch` uses."""
+    from tamtree_nodes.declarative import execute_operation
+    from tamtree_server.declarative_extensions import _record_to_document
+
+    spec = KnowledgeSourceSpec.model_validate(SPEC)
+    ctx = _Ctx()
+    http = _StubHttp(
+        httpx.Response(
+            200,
+            json={
+                "data": {
+                    "items": [
+                        {"id": 1, "subject": "Broken", "body": "It broke", "status": "open"},
+                        {"id": 2, "subject": "Slow", "body": "It lags", "status": "closed"},
+                    ]
+                }
+            },
+        )
+    )
+    docs = [
+        await _record_to_document(record, spec, ctx)
+        async for record in execute_operation(
+            spec.operation,
+            params={"project": "ACME"},
+            credential={"api_key": "k"},
+            http=http,  # type: ignore[arg-type]
+        )
+    ]
+    assert [doc.metadata["record_id"] for doc in docs] == ["1", "2"]
+    assert [doc.metadata["status"] for doc in docs] == ["open", "closed"]
+    # embed_keys are joined into the indexed text; metadata_keys are not.
+    assert ctx.stored[0] == b"Broken\n\nIt broke"
+    assert b"open" not in ctx.stored[0]
+    assert docs[0].uri == "acme-tickets:1"
+
+
+async def test_fetch_returns_an_iterator_rather_than_being_a_generator() -> None:
+    """`KnowledgeSourceContract` awaits `fetch(...)`; an async *generator* would
+    raise there, so the coroutine-returning-iterator shape is load-bearing."""
+    source = DeclarativeKnowledgeSource(KnowledgeSourceSpec.model_validate(SPEC))
+    ctx = _Ctx(credentials={"cred-1": {"api_key": "t"}})
+    iterator = await source.fetch({"project": "ACME", "credential_id": "cred-1"}, ctx)
+    assert hasattr(iterator, "__anext__")
+
+
+async def test_a_record_missing_its_id_key_is_a_clear_error() -> None:
+    from tamtree_server.declarative_extensions import _record_to_document
+
+    spec = KnowledgeSourceSpec.model_validate(SPEC)
+    with pytest.raises(ValueError, match="cannot be identified stably"):
+        await _record_to_document({"subject": "no id"}, spec, _Ctx())
+
+
+async def test_a_non_object_record_names_the_likely_cause() -> None:
+    from tamtree_server.declarative_extensions import _record_to_document
+
+    spec = KnowledgeSourceSpec.model_validate(SPEC)
+    with pytest.raises(ValueError, match="record_path"):
+        await _record_to_document("just a string", spec, _Ctx())
+
+
+@pytest.mark.asyncio
+async def test_the_stored_spec_survives_a_round_trip_through_jsonb(
+    app_engine: AsyncEngine,
+) -> None:
+    workspace_id = await _workspace(app_engine, "declroundtrip")
+    await _install(app_engine, workspace_id)
+    specs = await declarative_source_specs(app_engine, workspace_id)
+    assert json.loads(specs["acme-tickets"].model_dump_json()) == json.loads(
+        KnowledgeSourceSpec.model_validate(SPEC).model_dump_json()
+    )
+
+
+# -- end to end: ingest through a declarative source ---------------------------
+
+
+_FAKE_PROFILE: dict[str, Any] = {
+    "id": "11111111-1111-1111-1111-111111111111",
+    "name": "fake",
+    "provider": "fake",
+    "model": "fakemodel",
+    "params": {},
+    "api_key": None,
+    "is_default": True,
+}
+
+
+class _FakeModels:
+    """Deterministic offline embeddings, matching the KB ingest suite's fake."""
+
+    async def resolve_profile(
+        self, workspace_id: str, name: str | None = None
+    ) -> dict[str, Any] | None:
+        return _FAKE_PROFILE
+
+    async def resolve_route(
+        self, workspace_id: str, *, tier: str | None = None, profile_name: str | None = None
+    ) -> list[dict[str, Any]]:
+        return [_FAKE_PROFILE]
+
+    async def test_connection(self, workspace_id: str, profile_id: str) -> dict[str, Any]:
+        return {"ok": True, "message": "connected", "latency_ms": 0}
+
+    async def resolve_pricing(self, provider: str, model: str) -> dict[str, Any] | None:
+        return None
+
+
+async def _seed_kb(engine: AsyncEngine, workspace_id: str) -> tuple[str, str]:
+    """A KB plus one document whose `source_kind` names the declarative source."""
+    kb_id, document_id = str(uuid.uuid4()), str(uuid.uuid4())
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile,"
+                " chunk_target_tokens, chunk_overlap_pct)"
+                " VALUES (:id, :ws, 'KB', 'fake', 40, 25)"
+            ),
+            {"id": kb_id, "ws": workspace_id},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, source_config)"
+                " VALUES (:id, :ws, :kb, 'acme-tickets', CAST(:cfg AS jsonb))"
+            ),
+            {"id": document_id, "ws": workspace_id, "kb": kb_id, "cfg": '{"project": "ACME"}'},
+        )
+    return kb_id, document_id
+
+
+@pytest.mark.asyncio
+async def test_a_declarative_source_ingests_end_to_end(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The point of the whole tier: a YAML-only source is fetched, chunked,
+    embedded and upserted with no plugin installed and no tenant code executed."""
+    from tamtree_engine.stores import InMemoryObjectStore
+    from tamtree_sdk.http_client import SafeHttpClient
+    from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor
+    from tamtree_server.pgvector_adapter import PgVectorAdapter
+    from tamtree_server.pgvector_adapter import configure as configure_pgvector
+
+    workspace_id = await _workspace(admin_engine, "declingest")
+    kb_id, document_id = await _seed_kb(admin_engine, workspace_id)
+    # No `auth`: a declarative source cannot resolve a credential until
+    # `IngestContext` gains `credential()` (G8). Public endpoints work today.
+    public = {
+        **SPEC,
+        "credentials": [],
+        "operation": {
+            "url": SPEC["operation"]["url"],
+            "response": {"record_path": "data.items"},
+        },
+    }
+    await _install(admin_engine, workspace_id, public)
+
+    configure_pgvector(engine=engine_role_engine)
+    registry = PluginRegistry()
+    registry.discover()
+
+    # Stub the transport, never the policy: the spec still goes through
+    # `SafeHttpClient`, so the egress rules are the real ones.
+    pages = [
+        httpx.Response(
+            200,
+            json={
+                "data": {
+                    "items": [
+                        {"id": n, "subject": f"Ticket {n}", "body": " ".join(["word"] * 60)}
+                        for n in range(3)
+                    ]
+                }
+            },
+        )
+    ]
+    seen: list[str] = []
+
+    async def _fake_request(self: Any, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        seen.append(url)
+        return pages.pop(0) if pages else httpx.Response(200, json={"data": {"items": []}})
+
+    monkeypatch.setattr(SafeHttpClient, "request", _fake_request)
+
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(workspace_id, document_id)
+    assert plan.source_kind == "acme-tickets"
+
+    result = await ServerIngestor(
+        engine=engine_role_engine,
+        registry=registry,
+        object_store=InMemoryObjectStore(),
+        models=_FakeModels(),
+    ).ingest(plan)
+
+    # The `{param.project}` in the spec resolved from the document's config.
+    assert seen == ["https://api.acme.example/v2/projects/ACME/tickets"]
+    assert result.chunk_count > 0
+    adapter = PgVectorAdapter(engine_role_engine)
+    assert await adapter.keyword_search(workspace_id, kb_id, "word", k=10)
+
+
+async def test_a_credential_is_taken_from_the_context() -> None:
+    """A declarative source declares *which* credential type it needs; resolving
+    one is the context's job, which `IngestContext` v2 (G8) is what made real."""
+    from tamtree_nodes.declarative import execute_operation
+
+    class _CtxWithCredential(_Ctx):
+        def __init__(self) -> None:
+            super().__init__(credentials={"cred-1": {"api_key": "resolved-token"}})
+            self.asked_for: list[str] = []
+
+        async def credential(self, credential_id: str) -> dict[str, str]:
+            self.asked_for.append(credential_id)
+            return await super().credential(credential_id)
+
+    from tamtree_server.declarative_extensions import _resolve_credential
+
+    spec = KnowledgeSourceSpec.model_validate(SPEC)
+    ctx = _CtxWithCredential()
+    params = {"project": "ACME", "credential_id": "cred-1"}
+    credential = await _resolve_credential(spec, params, ctx)
+
+    assert ctx.asked_for == ["cred-1"]
+    assert credential == {"api_key": "resolved-token"}
+    # `credential_id` is plumbing, not a template param — it must not leak into
+    # the request as one.
+    assert "credential_id" not in params
+
+    http = _StubHttp(httpx.Response(200, json={"data": {"items": [{"id": 1, "subject": "s"}]}}))
+    records = [
+        record
+        async for record in execute_operation(
+            spec.operation,
+            params=params,
+            credential=credential,
+            http=http,  # type: ignore[arg-type]
+        )
+    ]
+    assert records == [{"id": 1, "subject": "s"}]
+    assert http.requests[0]["headers"]["Authorization"] == "Bearer resolved-token"
+
+
+async def test_a_source_with_no_auth_needs_no_credential() -> None:
+    from tamtree_server.declarative_extensions import _resolve_credential
+
+    spec = KnowledgeSourceSpec.model_validate(
+        {**SPEC, "credentials": [], "operation": {"url": "https://api.acme.example/x"}}
+    )
+    assert await _resolve_credential(spec, {}, _Ctx()) == {}
+
+
+async def test_an_authenticating_source_with_nothing_bound_says_so() -> None:
+    """Sending the request unauthenticated would surface as a 401 the author has
+    to work backwards from; this names what is actually wrong."""
+    from tamtree_server.declarative_extensions import _resolve_credential
+
+    spec = KnowledgeSourceSpec.model_validate(SPEC)
+    with pytest.raises(ValueError, match="binds no `credential_id`"):
+        await _resolve_credential(spec, {"project": "ACME"}, _Ctx())

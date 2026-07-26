@@ -17,7 +17,10 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
-from tamtree_server.credential_types import CREDENTIAL_TYPES, CredentialTypeSpec
+from tamtree_server.credential_types import (
+    CredentialTypeSpec,
+    merged_credential_types,
+)
 from tamtree_server.credentials import EnvelopeEncryptionProvider, test_connection
 from tamtree_server.crypto import EnvelopeCrypto
 from tamtree_server.oauth import oauth_status
@@ -130,8 +133,13 @@ def _credential_out(row: Any, *, oauth_status_value: str | None = None) -> Crede
     )
 
 
-def _validate_payload(type_: str, data: dict[str, str]) -> None:
-    spec = CREDENTIAL_TYPES.get(type_)
+def _validate_payload(deps: V1Deps, type_: str, data: dict[str, str]) -> None:
+    """Validate against the *merged* vocabulary, not just the built-ins (D-G6).
+
+    Reading `CREDENTIAL_TYPES` directly here would make a contributed type
+    listable but unusable — visible in the picker and rejected on save.
+    """
+    spec = merged_credential_types(deps.registry).get(type_)
     if spec is None:
         raise ApiError(422, "validation_error", f"unknown credential type {type_!r}")
     skip = {"access_token", "refresh_token", "expires_at"} if type_ == "oauth2" else set()
@@ -156,8 +164,12 @@ async def _fetch(conn: AsyncConnection, workspace_id: str, credential_id: str) -
 
 
 @credentials_router.get("/types")
-async def list_credential_types() -> CredentialTypePage:
-    return CredentialTypePage(items=list(CREDENTIAL_TYPES.values()))
+async def list_credential_types(deps: DepsDep) -> CredentialTypePage:
+    """Built-in types plus every contributed one (D-G6).
+
+    A clash between contributors already refused the boot, so this merge can
+    never be where a type is silently shadowed."""
+    return CredentialTypePage(items=list(merged_credential_types(deps.registry).values()))
 
 
 @credentials_router.get("")
@@ -181,7 +193,7 @@ async def list_credentials(ctx: WorkspaceDep, deps: DepsDep) -> CredentialPage:
 async def create_credential(
     body: CredentialCreate, ctx: WorkspaceDep, deps: DepsDep
 ) -> CredentialOut:
-    _validate_payload(body.type, body.data)
+    _validate_payload(deps, body.type, body.data)
     provider = _provider(deps)
     async with _tx(deps, ctx.workspace_id) as conn:
         existing = (
@@ -227,7 +239,7 @@ async def update_credential(
                 {"name": body.name, "id": credential_id, "ws": ctx.workspace_id},
             )
         if body.data is not None:
-            _validate_payload(row.type, body.data)
+            _validate_payload(deps, row.type, body.data)
             await provider.put(ctx.workspace_id, credential_id, body.data)
         row = await _fetch(conn, ctx.workspace_id, credential_id)
     status = await _oauth_status_for_row(provider, ctx.workspace_id, row)
@@ -259,6 +271,7 @@ async def test_credential(
         type_=row.type,
         data=data,
         block_private=settings.egress_block_private_effective(),
+        types=merged_credential_types(deps.registry),
     )
     return TestConnectionResult(ok=ok, message=message, latency_ms=latency_ms)
 

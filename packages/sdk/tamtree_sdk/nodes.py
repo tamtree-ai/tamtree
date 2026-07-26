@@ -1,7 +1,10 @@
 """Programmatic connector base (WS2, P5.1).
 
-Declarative ``HttpOperationSpec`` execution is deferred to v1.1 (OC3, §14.1);
-v1.0 launch connectors subclass ``ProgrammaticNode`` and implement ``execute``.
+The launch connectors subclass ``ProgrammaticNode`` and implement ``execute``.
+Declarative ``HttpOperationSpec`` execution is no longer deferred: the spec and
+its runtime ship (§17.3, ``tamtree_nodes.declarative``) and serve the declarative
+tier. What remains is wiring declarative *nodes* into the palette, so a node still
+arrives here.
 """
 
 from typing import ClassVar

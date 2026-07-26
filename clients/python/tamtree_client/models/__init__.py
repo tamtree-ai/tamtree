@@ -43,6 +43,7 @@ from .credential_create_data import CredentialCreateData
 from .credential_field_spec import CredentialFieldSpec
 from .credential_out import CredentialOut
 from .credential_page import CredentialPage
+from .credential_requirement import CredentialRequirement
 from .credential_slot_out import CredentialSlotOut
 from .credential_type_page import CredentialTypePage
 from .credential_type_spec import CredentialTypeSpec
@@ -74,6 +75,11 @@ from .eval_suite_create import EvalSuiteCreate
 from .eval_suite_out import EvalSuiteOut
 from .eval_suite_page import EvalSuitePage
 from .eval_suite_update import EvalSuiteUpdate
+from .extension_manifest import ExtensionManifest
+from .extension_manifest_tier import ExtensionManifestTier
+from .extension_out import ExtensionOut
+from .extension_out_capabilities_type_0 import ExtensionOutCapabilitiesType0
+from .extension_page import ExtensionPage
 from .feedback_create import FeedbackCreate
 from .feedback_list_out import FeedbackListOut
 from .feedback_out import FeedbackOut
@@ -205,6 +211,11 @@ from .package_out import PackageOut
 from .package_set_out import PackageSetOut
 from .package_set_out_status import PackageSetOutStatus
 from .package_set_page import PackageSetPage
+from .param_field import ParamField
+from .param_field_display_options_type_0 import ParamFieldDisplayOptionsType0
+from .param_field_display_options_type_0_additional_property import ParamFieldDisplayOptionsType0AdditionalProperty
+from .param_field_type import ParamFieldType
+from .param_option import ParamOption
 from .password_change_body import PasswordChangeBody
 from .persona_create import PersonaCreate
 from .persona_out import PersonaOut
@@ -229,6 +240,10 @@ from .policy_version_out import PolicyVersionOut
 from .policy_version_page import PolicyVersionPage
 from .privacy_erase_request import PrivacyEraseRequest
 from .privacy_erase_result import PrivacyEraseResult
+from .probe_request import ProbeRequest
+from .probe_request_config import ProbeRequestConfig
+from .probe_result import ProbeResult
+from .probe_result_capabilities_type_0 import ProbeResultCapabilitiesType0
 from .project_in import ProjectIn
 from .project_list import ProjectList
 from .project_out import ProjectOut
@@ -368,6 +383,7 @@ __all__ = (
     "CredentialFieldSpec",
     "CredentialOut",
     "CredentialPage",
+    "CredentialRequirement",
     "CredentialSlotOut",
     "CredentialTypePage",
     "CredentialTypeSpec",
@@ -399,6 +415,11 @@ __all__ = (
     "EvalSuiteOut",
     "EvalSuitePage",
     "EvalSuiteUpdate",
+    "ExtensionManifest",
+    "ExtensionManifestTier",
+    "ExtensionOut",
+    "ExtensionOutCapabilitiesType0",
+    "ExtensionPage",
     "FeedbackCreate",
     "FeedbackListOut",
     "FeedbackOut",
@@ -530,6 +551,11 @@ __all__ = (
     "PackageSetOut",
     "PackageSetOutStatus",
     "PackageSetPage",
+    "ParamField",
+    "ParamFieldDisplayOptionsType0",
+    "ParamFieldDisplayOptionsType0AdditionalProperty",
+    "ParamFieldType",
+    "ParamOption",
     "PasswordChangeBody",
     "PersonaCreate",
     "PersonaOut",
@@ -554,6 +580,10 @@ __all__ = (
     "PolicyVersionPage",
     "PrivacyEraseRequest",
     "PrivacyEraseResult",
+    "ProbeRequest",
+    "ProbeRequestConfig",
+    "ProbeResult",
+    "ProbeResultCapabilitiesType0",
     "ProjectIn",
     "ProjectList",
     "ProjectOut",

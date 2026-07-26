@@ -656,7 +656,7 @@ Principle: **the moat is hosted convenience and enterprise management, not agent
 Graph model — the canonical **`FlowDefinition`** schema (§17.10; node instances, connections, stored execution order, JSONB) + validation (topology, cycles, port types) · items data model (§17.1) · expression sandbox (§6.7) · `PipelineWorkflow`/`CrewWorkflow` + activity catalog (§6.3–6.5) · partial execution + pinned data (editor "run from node X": pinned upstream outputs stored on the draft, injected as pre-completed `StepResult`s) · `conversations` index + thread routing (§6.9) · versioning: `flows.draft_definition` is mutable; **publish** copies it into an immutable `flow_versions` row and moves `active_version_id` (promotion gate checked here, WS4); runs pin `{flow_id, flow_version}`.
 
 ### WS2 — Connectors & tools (`packages/nodes`, `packages/sdk`)
-Two authoring styles: **programmatic** (Python class implementing `execute(ctx) -> outputs`) — the v1.0 path used by all launch connectors — and **declarative** (`NodeManifest.http` operation specs → generic HTTP executor: URL/method/query/body templates with `{param}` / `{credential.field}` placeholders, auth injection, pagination hints, output shaping) — **deferred to v1.1 (OC3, §14.1)**: the `http` manifest field ships in the §17.2 schema now so the format is frozen, but the generic executor lands when the community-connector story needs it; the ~10 launch connectors are built programmatically (they exercise `NodeTestKit` and the SDK just as well). Manifests (§17.2) drive the editor param panel. Credential types: API key/basic/bearer/**OAuth2** (managed redirect + auto-refresh + mock-IdP tests; callback path `/api/oauth/callback/{credential_id}`). `NodeTestKit`: in-process harness with recorded request/response cassettes — a connector contract test is ~10 lines. **MCP client** (external MCP servers registered by URL; their tools appear in the agent tool picker; registration controls + rug-pull detection per SEC-F4, §7.1) and **MCP server** (published flows exposed as MCP tools at `/v1/mcp`). Community nodes as pip packages via `tamtree.nodes` entry points with a `tamtree-plugin.toml` manifest (§17.8). **Launch connectors (curated):** HTTP Request, Webhook, Slack, Gmail/SMTP, Google Sheets, GitHub, Postgres, S3, Telegram, Notion — plus utility nodes: If, Switch, Merge, Loop, Split, Set/Edit Fields, Code, **Wait (durable timer)**, Filter, Aggregate, Execute Sub-workflow, Respond to Webhook.
+Two authoring styles: **programmatic** (Python class implementing `execute(ctx) -> outputs`) — the v1.0 path used by all launch connectors — and **declarative** (`HttpOperationSpec` → generic HTTP executor: URL/method/query/body templates with `{param.x}` / `{credential.y}` placeholders, auth injection, pagination, record extraction, per-item execution) — **the spec and its executor now ship (§17.3)**, pulled forward from v1.1 because a declarative extension is the only kind a Cloud tenant can install (§17.8), so OC3 stopped being an authoring convenience and became the Cloud extension path. The ~10 launch connectors remain programmatic; what is still outstanding is wiring declarative nodes into the *palette*, which is a follow-on — the runtime itself is live and serves declarative knowledge sources today. Manifests (§17.2) drive the editor param panel. Credential types: API key/basic/bearer/**OAuth2** (managed redirect + auto-refresh + mock-IdP tests; callback path `/api/oauth/callback/{credential_id}`). `NodeTestKit`: in-process harness with recorded request/response cassettes — a connector contract test is ~10 lines. **MCP client** (external MCP servers registered by URL; their tools appear in the agent tool picker; registration controls + rug-pull detection per SEC-F4, §7.1) and **MCP server** (published flows exposed as MCP tools at `/v1/mcp`). Community nodes as pip packages via `tamtree.nodes` entry points with a `tamtree-plugin.toml` manifest (§17.8). **Launch connectors (curated):** HTTP Request, Webhook, Slack, Gmail/SMTP, Google Sheets, GitHub, Postgres, S3, Telegram, Notion — plus utility nodes: If, Switch, Merge, Loop, Split, Set/Edit Fields, Code, **Wait (durable timer)**, Filter, Aggregate, Execute Sub-workflow, Respond to Webhook.
 
 ### WS3 — AI & personalization (`packages/ai`)
 
@@ -1037,7 +1037,7 @@ The prior reviews' headline advice was "ship a small, sharp v0.1"; this cut line
 | Durable execution + editor + triggers (P1–P3) | Policy→guardrail/eval compilation (advisory/mandatory prompt modules stay v1.0, OC2) |
 | Crews, threads, HiL, cost ledger (P4) | Online evals + drift alerts (offline evals + promotion gates stay v1.0) |
 | MCP client/server + ~10 programmatic connectors (P5) | Chroma + OpenSearch adapters (pgvector + Qdrant stay; §17.5 Protocol unchanged) |
-| Knowledge/RAG on pgvector (P6) | Declarative HTTP connector executor (OC3; `http` manifest field ships v1.0) |
+| Knowledge/RAG on pgvector (P6) | ~~Declarative HTTP connector executor (OC3)~~ — **pulled into v1** (§17.3); only declarative-node *palette* wiring remains |
 | Guardrails (two tiers) + offline evals + gates (P7) | Skill `git` source (inline stays; `SkillSource` seam holds) |
 | Chat widget (P8) | Form/button widgets |
 
@@ -1176,6 +1176,35 @@ class Node(Protocol):
 
 `ctx.http()` returns the **`SafeHttpClient`** (SEC-C1/C2, §7.1) — scheme check, DNS resolution pinning, private-range denial, per-hop redirect re-validation, egress-allowlist enforcement on resolved hosts, timeout and size caps. Because every node reaches the network through this seam, the SSRF policy carries to all six URL-fetching features automatically; raw `httpx` for user-supplied URLs is prohibited anywhere in the tree (§19.4).
 
+#### The declarative operation spec and its runtime (OC3)
+
+The counterpart of the above: what a **declarative** extension ships instead of a class. `HttpOperationSpec` is no longer a placeholder and OC3 is no longer deferred to v1.1 — it is the shared runtime of the declarative tier (§17.8), consumed by declarative knowledge sources today and declarative nodes later. **One spec, one executor:** a second near-identical runtime per family is precisely the duplication the two-tier model exists to prevent.
+
+```python
+class HttpOperationSpec(BaseModel):
+    url: str                                   # supports {param.x} and {credential.y}
+    method: Literal["GET","POST","PUT","PATCH","DELETE"] = "GET"
+    headers: dict[str, str] = {}               # names and values templated
+    query: dict[str, str] = {}
+    body: dict[str, Any] | None = None
+    auth: HttpAuthSpec | None = None           # header | query | basic | bearer
+    pagination: HttpPaginationSpec = ...       # none | page | offset | cursor
+    response: HttpResponseSpec = ...           # format + record_path
+    per_item: bool = False                     # §6.6 per-item execution
+```
+
+`HttpPaginationSpec` carries the mode's parameter names, `page_size`, `cursor_path` and `max_pages`, **capped at 50** by the schema — a spec asking for more is refused where its author can see it, not silently clamped on a server they cannot inspect. `HttpResponseSpec` selects `json | jsonl | csv | text | bytes` plus a dot-path `record_path`. A `record_path` that does not resolve is an **error**: "the API returned nothing" and "your path is wrong" are different problems, and collapsing them makes a misconfigured source look permanently empty.
+
+**Templating rules (normative — this is the security surface).** Interpolation is **value substitution, never string concatenation into a URL**. The template is split into its components first, then each position is rendered with the encoder that position requires, so a param carrying `../`, `?x=1` or `#frag` lands as an opaque path segment instead of restructuring the request.
+
+- `{param.<name>}` interpolates a validated config param; `{credential.<field>}` a decrypted credential field. `{{` / `}}` are literal braces, and a stray brace is an error rather than literal text — a typo must not reach the wire as something the author believes was substituted.
+- An unresolved or unknown placeholder is an **error, never an empty string.** A silently empty credential field means an unauthenticated request the author believes is authenticated, and the 401 that follows points at the wrong thing. The same rule covers a missing `auth` credential field.
+- **CR and LF in a substituted value are rejected outright**, wherever they appear.
+- `{credential.*}` may appear in `headers`, `query`, `body`, `auth` and a URL's *path* — but **never in a URL's scheme or host**, so a credential cannot be exfiltrated by pointing the request elsewhere. Refused at validation, before anything executes.
+- Every request goes through `SafeHttpClient` under the workspace egress policy, and **the declarative tier gets no private-range exception** — that remains a code-tier, explicitly-gated decision.
+
+The spec and the templating rules live in `packages/sdk`, because they must be enforceable at *validation* time; the executor lives in `packages/nodes` alongside the other node implementations, and `packages/engine` reaches it only through the registry. Wiring declarative nodes into the palette — making `NodeManifest.http` executable from the canvas — is a separate follow-on; the spec and its runtime are what land here.
+
 ### 17.4 Run events (SSE contract; discriminated on `event`)
 
 ```python
@@ -1284,6 +1313,84 @@ Plugins register via entry point group `tamtree.plugins`; core resolves at start
 
 ### 17.8 Plugin system: protocols, entry points, manifest, registry
 
+#### Two authoring tiers
+
+An extension is always an **`ExtensionManifest` plus an implementation**. The tiers differ only in what "implementation" means:
+
+- **Declarative tier** — the implementation is a **spec interpreted by a generic core runtime**. It ships as YAML inside a template package (§17.9), so it installs at runtime through the existing template-import pipeline: no pip, no wheel, no boot restart. Because nothing tenant-authored executes, **this is the one extension path that works on Tamtree Cloud** (`cloud-extensibility.md`), and it inherits the trust machinery templates already have — secret scan, draft install, promotion gate.
+- **Code tier** — the implementation is a **Python class behind an SDK Protocol**, discovered via entry points at boot and run in-process. SEC-G1 applies unchanged: self-host / R7-verified-image only. The rest of this section specifies this tier.
+
+Both tiers share the same manifest, the same inventory endpoint, the same config form and the same resolution point. Consequently **a family can gain the declarative tier later without disturbing its code tier** — what the platform consumes is the manifest, not the implementation shape.
+
+**Family capability matrix** (normative — the machine-readable half is `SUPPORTED_TIERS` in `tamtree_sdk.tiers`; rows marked *planned* name the group a later task adds):
+
+| Family | Declarative (YAML) | Code (plugin) | Why |
+|---|---|---|---|
+| Model / embedding profile | ✅ **primary** — `ModelProfile` over LiteLLM | ✅ `tamtree.embedding_providers` | config covers every remote API; code is needed only for **in-process** execution LiteLLM cannot express (bundled ONNX, local runtimes) |
+| Reranker | ✅ `ModelProfile` with `modality: rerank` | ✅ `tamtree.rerankers` | same split as above |
+| Knowledge source | ✅ `KnowledgeSource` resource kind *(planned)* | ✅ `tamtree.knowledge_sources` | REST/HTTP shapes are pure config; SDK-shaped vendors (S3 pagination, OAuth refresh, native-format export) need code |
+| Node / connector | ✅ `HttpOperationSpec` (§17.3); palette wiring is a follow-on | ✅ `tamtree.nodes` | already this document's stated intent: "declarative manifest or programmatic class" (§14.1) |
+| Credential type | ✅ `spec.credential_types` on a template package | ✅ `tamtree.credential_types` | data only, no behaviour — either carrier works |
+| **Vector store** | ❌ **code-only** | ✅ `tamtree.vector_stores` | wire protocols, client libraries, index lifecycle and hybrid-fusion semantics are not expressible in config |
+| Guardrail · eval judge · memory store · skill source | ❌ code-only (v1) | ✅ `tamtree.guardrails` / `.eval_judges` / `.memory_stores` / `.skill_sources` | out of scope for v1; the matrix records the honest answer rather than leaving it ambiguous |
+| Tool | ❌ code-only | ✅ `tamtree.tools` | tools execute; the Cloud answer is MCP (rung 4′) or `ToolRuntime` (R3), not a spec |
+| Credential provider | ❌ code-only | ✅ `tamtree.credential_providers` | a storage backend is behaviour — Vault / External Secrets clients, not config |
+| Chat model provider | ✅ **only** — `ModelProfile` over LiteLLM | ⛔ `tamtree.model_providers` stays **RESERVED** (D9) | LiteLLM fully serves chat; no in-process case exists, so the group stays reserved |
+
+Two rules this matrix carries:
+
+- **No family may be left unstated.** A family added later declares its tiers, and each ❌ carries a one-line reason. A test over `SUPPORTED_TIERS` makes this mechanical: a new entry-point group with no row fails the suite. Ambiguity here is what produces vendor integrations landing in core.
+- **Declarative-first where both exist.** Docs, scaffolds and UI copy lead with the declarative tier; code is presented as the escape hatch, not the default.
+
+#### `ExtensionManifest` — what an extension tells the platform about itself
+
+The half of an extension the *platform* consumes. The inventory endpoint, the config form and the resolution point all read the manifest, never the implementation shape — which is what lets a family gain the declarative tier later without disturbing its code tier, and what finally gives a vendor's connection fields somewhere to live instead of a hardcoded frontend form per vendor.
+
+```python
+class ExtensionManifest(BaseModel):
+    name: str                                 # must match the name it registers/resolves under
+    display_name: str
+    description: str = ""
+    icon: str | None = None
+    tier: ExtensionTier = "code"
+    group_label: str | None = None            # "Built-in" | "Bring your own" — UI sectioning
+    badges: list[str] = []                    # "local hybrid", "remote hybrid", "no keyword search"
+    params: list[ParamField] = []
+    credentials: list[CredentialRequirement] = []
+    supports_probe: bool = False              # exposes POST /api/extensions/{family}/{name}/probe
+    docs_url: str | None = None
+```
+
+It **deliberately reuses `ParamField` / `ParamOption` / `CredentialRequirement`** from the node manifest (§17.2) rather than defining a parallel field vocabulary. Consequence: the studio's existing param renderers work with zero new field types, and `display_options.show` conditional visibility plus `load_options_method` dynamic dropdowns come free for extensions. The cost is coupling the two manifest modules inside the SDK, which is the same package and no new dependency edge.
+
+**How an implementation declares one:** a `manifest` class attribute holding an `ExtensionManifest`. It is *not* declared as a member of the family Protocol, and that is deliberate rather than an oversight — `runtime_checkable` puts every annotated Protocol member into `__protocol_attrs__`, so declaring it there would make the boot-time `isinstance` check refuse every implementation written before the manifest existed. The registry reads it reflectively instead (`extension_manifest_of()`), narrowing on type so a node's `NodeManifest`, which already occupies the same attribute name, is never mistaken for one.
+
+Declaring no manifest stays legal and means "not yet declared": the inventory synthesizes a minimal manifest from the registered name so the extension still appears, flagged so an author can tell it apart from a declared one. What the registry *does* refuse at boot is a manifest that disagrees with reality — a `name` that differs from the registered name (the extension would be unresolvable from its own listing), or a `tier` the family's row in the capability matrix does not include (it would advertise an authoring path that cannot work). That second check is what keeps the matrix operational rather than decorative.
+
+#### `HostServices` — reaching host resources from outside `packages/server`
+
+The reason no vendor adapter or credential-bearing source could live outside the server. `pgvector_adapter.configure(engine=…)` sets a **module global** inside `tamtree_server`, read by `register(registry)`; `qdrant_adapter` does the same with its URL and API key. The pattern works only because boot can import those modules directly — an out-of-tree distribution has no such hook, and so no way to obtain the DB engine, credential decryption, egress-policed HTTP, the object store or the usage ledger.
+
+```python
+class HostServices(Protocol):
+    async def credential(self, workspace_id: str, credential_id: str) -> dict[str, str]: ...
+    def http(self) -> SafeHttpClient: ...           # the egress-policed client
+    def object_store(self) -> ObjectStoreHandle: ...
+    async def ledger(self, entry: UsageEntry) -> None: ...
+    def setting(self, key: str) -> str | None: ...  # allowlisted keys only
+    def db(self) -> Any: ...                        # AsyncEngine — requires `database`
+```
+
+It arrives as a **keyword argument on `PluginRegistry`** and is read as `registry.host`, *not* as a second parameter on `register()`. `register(registry)` is the published entry-point contract that four first-party modules and every third-party plugin written to date implement; widening it would break all of them. New plugins read `registry.host`; old ones never look.
+
+**`registry.host` is `None` on the ephemeral registries** — `seed`, `template`, local `run`, `engine.local` — so every consumer must tolerate absence. That is the posture `qdrant_adapter.register` already takes when its URL is unset: return without registering rather than fail the boot.
+
+`credential()` takes `workspace_id` explicitly and the provider enforces it, so a plugin cannot resolve a credential outside the workspace it was handed. `setting()` is **allowlisted rather than open**, because `Settings` also holds the root key, the JWT secret and every database URL — an open settings reader would be a secret reader. `ledger()` is best-effort by contract: losing a cost row must never be the reason a step fails.
+
+**The `database` permission.** Capability declarations become `network | secrets | filesystem | database`. Handing a plugin an `AsyncEngine` is the one host service that can defeat FORCE RLS, since a superuser connection ignores it — so `db()` is refused unless the calling plugin's manifest declares `database`. Enforcement is at the call boundary, not only at boot, because a boot-time check cannot see a call made later; the caller is attributed by mapping its module to the root import package that discovery recorded against each manifest. An unattributable caller is refused, and core server code gets no exemption.
+
+Stated as honestly as SEC-G1 does: this is an install-time declaration and an accurate inventory for review, **not a runtime jail** — an in-process plugin determined to reach an engine could import its way to one. What the permission buys is that the boot inventory and the marketplace listing tell the truth about which plugins asked for it. `database` plugins are a **self-host / R7-verified-image** mechanism and never reach an untrusted Cloud tenant.
+
 **Extension-family protocols.** Every swappable capability is a Protocol in `packages/sdk` — same style as `VectorStoreAdapter` (§17.5) and `ToolRuntime` (§17.6):
 
 ```python
@@ -1321,6 +1428,15 @@ class SourceDocument(BaseModel):
     uri: str; mime_type: str; content_ref: str           # object-store key
     metadata: dict[str, Any] = {}
 
+class IngestContext(Protocol):           # v2 (D-G8) — what a source may rely on
+    workspace_id: str
+    kb_id: str
+    async def put_object(self, data: bytes, mime_type: str) -> str: ...   # content_ref
+    async def credential(self, credential_id: str) -> dict[str, str]: ...  # no workspace_id (BC-D)
+    def http(self) -> SafeHttpClient: ...          # egress-policed; a vendor SDK bypasses it
+    async def report_stage(self, stage: str) -> None: ...  # best-effort; never fails an ingest
+    async def emit_child(self, doc: SourceDocument) -> str: ...  # discovery; idempotent on uri
+
 class KnowledgeSource(Protocol):
     kind: ClassVar[str]                     # "upload" | "url" | plugin-defined
     async def fetch(self, config: dict[str, Any],
@@ -1333,6 +1449,17 @@ class SkillSource(Protocol):
     kind: ClassVar[str]                     # "inline" | "git" | plugin-defined
     async def fetch(self, config: dict[str, Any]) -> list[SkillDocument]: ...
     # All fetched skills enter scan_status=pending quarantine (WS3) — the source cannot bypass it.
+
+class EmbeddingProvider(Protocol):       # tamtree.embedding_providers (D-G7)
+    name: ClassVar[str]
+    dim: ClassVar[int]                   # per-width pgvector index; not discoverable at call time
+    async def embed(self, texts: Sequence[str]) -> list[list[float]]: ...
+
+class Reranker(Protocol):                # tamtree.rerankers (D-G7)
+    name: ClassVar[str]
+    async def rerank(self, workspace_id: str, query: str, candidates: list[ScoredChunk],
+                     *, top_n: int, profile: dict | None) -> list[ScoredChunk]: ...
+    # Subset of `candidates`, capped at top_n, scores non-increasing. May drop; never invents.
 
 class CredentialProvider(Protocol):
     async def get(self, workspace_id: str, credential_id: str) -> dict[str, str]: ...
@@ -1358,7 +1485,17 @@ tamtree.memory_stores          MemoryStore implementations
 tamtree.skill_sources          SkillSource implementations
 tamtree.knowledge_sources      KnowledgeSource implementations
 tamtree.vector_stores          VectorStoreAdapter implementations (§17.5)
+tamtree.embedding_providers    EmbeddingProvider implementations — the IN-PROCESS case only
+                               (bundled ONNX, local runtimes); every hosted embedding API is
+                               a ModelProfile over LiteLLM (D-G7)
+tamtree.rerankers              Reranker implementations — same split, plus a pipeline
+                               position (over-fetch -> rerank -> cut to k) that the platform
+                               has to invoke rather than configure
 tamtree.credential_providers   CredentialProvider implementations
+tamtree.credential_types       CredentialTypeSpec values — DATA, not an implementation:
+                               no Protocol, no _FAMILY_PROTOCOLS entry; read through
+                               registry.credential_types(). A duplicate type name is
+                               refused at boot naming both contributors (see below).
 tamtree.model_providers        RESERVED — not implemented in v1 (D9: LiteLLM is the only
                                provider layer; the group exists so the manifest format
                                never changes if that decision is revisited)
@@ -1377,7 +1514,7 @@ kinds = ["guardrail"]                       # which entry-point groups it popula
 sdk = "^1.0"                                # semver of the SDK contracts it was built against
 
 [capabilities]
-permissions = ["network"]                   # explicit: network | secrets | filesystem
+permissions = ["network"]                   # explicit: network | secrets | filesystem | database
 egress_allowlist = ["https://api.presidio.example"]
 
 [entry_points]
@@ -1385,6 +1522,20 @@ egress_allowlist = ["https://api.presidio.example"]
 ```
 
 **`PluginRegistry`** (one class, `packages/sdk`): discovers all entry-point groups at startup, validates each plugin's manifest — **contract-semver mismatch ⇒ fail fast, plugin refused with a clear error** (never a runtime surprise) — enforces declared capabilities (a plugin without `network` gets no egress; undeclared `secrets` access is refused), and exposes typed lookups (`registry.guardrails()`, `registry.judges()`, `registry.memory_stores()`, …). It is the **only** code that imports plugin modules; core packages resolve everything through it via `RuntimeContext` (§6.5). Built-in implementations (`packages/guardrails`, `packages/evals`, `packages/nodes`) register through the same mechanism — first-party code gets no private path.
+
+**One resolution point per family, two tiers behind it (D-G5).** `ServerIngestor` resolves a knowledge source through `resolve_knowledge_source()`, which checks the registry first and then the workspace's declarative rows, returning one handle either way. Nothing downstream knows which tier answered — the property that lets a family gain the declarative tier without disturbing its code tier.
+
+**Code wins a name clash**, and the clash is always surfaced, never silent: a 422 on the resource write naming the conflicting plugin, and a boot warning for a row that predates the plugin. An operator-installed plugin is a more privileged, more deliberate act than a row of tenant data, so letting the row shadow it would be a privilege inversion. Warn rather than refuse on the boot path, because one workspace's data must not be able to stop the instance.
+
+**One inventory and one probe for every family (G9).** `GET /api/extensions?family=<group short name>` merges both tiers into one list — `{name, family, tier, manifest, declared, capabilities, plugin, enabled}` — and `POST /api/extensions/{family}/{name}/probe` validates a candidate connection *before* it is saved. The UI branches on `tier` only to show provenance; it never branches on vendor, because **the manifest is the API**: `manifest.params` and `manifest.credentials` are `ParamField` / `CredentialRequirement` (D-G2), so one React component (`ExtensionConfigForm`) renders every extension's config using the same field renderers the node inspector uses. Adding a vendor therefore ships no frontend code. Three rules: a disabled plugin's extensions do not appear at all (the same treatment `GET /v1/node-types` gives its nodes); an implementation that declares no manifest gets a synthesized one and `declared: false`, so an author can tell "not yet declared" from "declared minimally"; and a probe on an extension that does not declare `supports_probe` is a **404, not a silent success** — enforceable because `register` refuses a manifest that declares `supports_probe` without a callable `probe`. `/api/vector-stores` remains as a superset-compatible, deprecated alias while the frontend migrates.
+
+**`IngestContext` v2 is what makes real knowledge sources buildable (D-G8).** v1 handed a source `{workspace_id, kb_id, put_object}` and nothing else, which is why every credential-bearing or discovery-shaped source had to be written *inside* `packages/server`, reaching past the contract to the server's own tables: an S3 source needs a credential, a Drive source needs a credential and OAuth refresh, a crawl needs to create child documents, a long fetch needs to say where it has got to. The four additions above close that, with two properties worth stating. `credential()` takes **no `workspace_id`** — the context is already scoped, and accepting one would invite a source to pass someone else's; `HostServices.credential` enforces the scope regardless (BC-D). `emit_child()` owns keying, dedupe, status rows and pruning on the platform's side, idempotent on `(parent, uri)`, so the discovery pattern is a contract rather than something each source reimplements. Additive for the *source* side (BC-A) — `upload` and `url` call none of it and produce byte-identical output — but a context providing only `put_object` is no longer an `IngestContext`, which is the honest reading: the contract is what a source may rely on.
+
+**Why embedding and rerank get a code tier and chat does not (D-G7).** D9 reserved `tamtree.model_providers` so *"the manifest format never changes if that decision is revisited"*; this is **not** that revision. The distinction is one specific, statable thing: **in-process execution.** A chat model is always an HTTP endpoint, so LiteLLM plus a `ModelProfile` covers every provider and there is no chat case configuration cannot express — CrewAI, which ships native SDKs for six providers, still exposes no custom-LLM extension point at all. An *embedder* is sometimes not an endpoint: a bundled ONNX model or a local runtime executes inside the worker process, and there is nothing for a gateway to call. A reranker inherits that argument and adds one more — its position in the retrieval pipeline (over-fetch → rerank → cut to `k`) is platform behaviour, which needs something to invoke. `embed_texts` consults `registry.embedding_providers()` before the router path, so a profile naming a registered provider runs in-process and everything else is unchanged.
+
+**Credential types are data, and both carriers are allowed.** `CredentialTypeSpec` describes fields and an auth kind — no behaviour — so it travels either as an entry-point contribution from a code package or as `spec.credential_types` on a template package. Deliberately *not* an eighth `ResourceKind`: a credential type is install-time vocabulary, not something a user CRUDs, and a kind would imply a resource surface we do not want. The merge is built-in → registry → declarative, and it is the *whole* vocabulary — listing, create validation and test-connection all resolve against it, so a contributed type is never listable-but-unusable.
+
+**A duplicate type name is refused at boot**, naming both contributors, rather than last-write-wins. Note the deliberate asymmetry with knowledge sources, where **code wins** a name clash: a source has a privilege ordering to appeal to — an operator-installed plugin is the more deliberate act than tenant data — and a credential type does not, because both carriers are equally authoritative. A silently shadowed credential type would mean a user's secret landing in a differently-shaped record than the form they filled in, so ambiguity has to be an error.
 
 **Plugin trust model (SEC-G1 — stated honestly):** in-process Python plugins cannot be sandboxed; the capability manifest is a *declaration*, enforceable only at install/boot time, never a runtime jail. The real controls: plugins load **only** from packages installed in the image/venv at boot (no runtime install/upload API in v1); optional `TAMTREE_PLUGINS_ALLOWED` (comma-separated names, §18.1) — when set, the registry refuses anything not listed; the boot-time plugin inventory (name, version, manifest hash) is written to `audit_log`.
 *Accept:* unexpected plugin with the allowlist set → refused at boot with a clear error; plugin inventory appears in `audit_log` after boot.
@@ -1459,7 +1610,7 @@ Validation (one function, used by editor save, publish, Git-sync pull, template 
 
 ```yaml
 apiVersion: tamtree.dev/v1
-kind: Flow                     # Flow | Agent | Skill | Persona | Policy | ModelProfile | Trigger | Widget
+kind: Flow                     # Flow | Agent | Skill | Persona | Policy | KnowledgeBase | ModelProfile | KnowledgeSource | Trigger | Widget
 metadata:
   name: support-triage         # workspace-unique slug per kind
   displayName: Support triage
@@ -1478,6 +1629,11 @@ Per-kind `spec` → §10.2 mapping (normative):
 | ModelProfile | provider, model, params, `credential: {secretRef}` — **refs only, never keys** | `model_profiles` |
 | Trigger | `type: api\|webhook\|schedule\|chat` + config — **imports disabled** | `triggers` |
 | Widget | widget config + origin allowlist | `widgets` |
+| KnowledgeSource | `KnowledgeSourceSpec` — declared `params`/`credentials` + an `HttpOperationSpec` (§17.3) + a record mapping | `declarative_extensions` |
+
+**`KnowledgeSource` is the first kind that carries an *extension* rather than content** (§17.8, declarative tier). Its `params` / `credentials` / `display_name` block *is* an `ExtensionManifest` in YAML form, materialized on install with `tier` **forced** to `declarative` — a resource cannot claim to be a code extension whatever it says. It installs at runtime through the existing template pipeline, so it inherits the secret scan, draft install and promotion gate, and no tenant code ever executes.
+
+Two rules meet awkwardly in this resource and both must hold. The A2 lint that bans a raw endpoint in a packaged resource applies to a resource *referencing* a dependency by slot, **not** to the dependency's own declaration — a `KnowledgeSource`'s `operation.url` is legitimately a literal endpoint, so that subtree is exempt while the rest of the resource is linted normally. The secret scan is *not* relaxed: `{credential.*}` is the correct way to author auth and passes, while a literal token pasted into `operation.headers` is caught, which is the obvious authoring mistake. Credential *binding* rides the existing `TemplateRequires.credentials` slot mechanism — no new machinery.
 
 **3. Worked example — Flow (pipeline), the golden-file shape** (`examples/` files are exactly this):
 

@@ -12,12 +12,19 @@ from tamtree_nodes.knowledge import (
     parse_document,
 )
 from tamtree_sdk import PluginRegistry
+from tamtree_sdk.extension_manifest import extension_manifest_of
+from tamtree_sdk.testing import FakeIngestContext as SdkFakeIngestContext
 
 
-class FakeIngestContext:
+class FakeIngestContext(SdkFakeIngestContext):
+    """The SDK's v2 fake, plus the `(data, mime_type)` log these tests assert on.
+
+    Subclassed rather than re-implemented now that `IngestContext` is v2 (G8): a
+    hand-rolled v1-shaped context no longer satisfies the Protocol, and a second
+    copy of the four new methods here would drift from the real one."""
+
     def __init__(self) -> None:
-        self.workspace_id = "ws-1"
-        self.kb_id = "kb-1"
+        super().__init__(workspace_id="ws-1", kb_id="kb-1")
         self.stored: list[tuple[bytes, str]] = []
 
     async def put_object(self, data: bytes, mime_type: str) -> str:
@@ -97,3 +104,31 @@ def test_registry_discovers_both_kinds() -> None:
     sources: dict[str, Any] = registry.knowledge_sources()
     assert "upload" in sources
     assert "url" in sources
+
+
+def test_both_kinds_declare_an_extension_manifest() -> None:
+    """§17.8: the manifest is what the source picker renders from."""
+    registry = PluginRegistry()
+    registry.discover()
+    for kind in ("upload", "url"):
+        manifest = extension_manifest_of(registry.knowledge_sources()[kind])
+        assert manifest is not None, f"{kind} declares no ExtensionManifest"
+        # register() would have refused a mismatch; assert it anyway so the
+        # relationship is stated where a reader of the backfill will see it.
+        assert manifest.name == kind
+        assert manifest.tier == "code"
+        assert manifest.display_name
+
+
+def test_url_declares_the_field_it_actually_reads() -> None:
+    manifest = extension_manifest_of(UrlKnowledgeSource())
+    assert manifest is not None
+    assert [param.name for param in manifest.params] == ["url"]
+    assert manifest.params[0].required is True
+
+
+def test_upload_declares_no_user_facing_params() -> None:
+    """`content_ref`/`mime_type` come from the document-create API, not a form."""
+    manifest = extension_manifest_of(UploadKnowledgeSource())
+    assert manifest is not None
+    assert manifest.params == []

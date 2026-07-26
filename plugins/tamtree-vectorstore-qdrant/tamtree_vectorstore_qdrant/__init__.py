@@ -1,11 +1,23 @@
-"""P6.3 Qdrant `VectorStoreAdapter` (§17.5) — an external, horizontally-scalable
-vector store a workspace can point a KB at instead of the built-in pgvector.
+"""Qdrant `VectorStoreAdapter` (§17.5) — the code tier's worked reference (G11).
 
-Registered as a first-party plugin via `tamtree.plugins`, but only when
-`configure(url=...)` has run at boot AND `qdrant-client` is importable
-(shipped as the optional `tamtree-server[qdrant]` extra). When either is absent
-`register()` is a no-op, so the default pgvector-only install is unaffected and
-`qdrant-client` never imports at module load — the entry point stays cheap.
+An external, horizontally-scalable vector store a workspace can point a KB at
+instead of the built-in pgvector. It lives in its own distribution rather than in
+`packages/server` to prove the §17.8 contracts are sufficient: everything it
+needs — settings, and a place to be discovered — it gets through the SDK and
+`registry.host`, and import-linter Rule 7 forbids the core from reaching back.
+
+This is a **move, not a rewrite.** Behaviour is identical to the in-server
+version, and the existing `test_vectorstore_conformance.py` parametrization —
+including `test_tenant_leakage_impossible` — runs against it with no change to
+any assertion. That is the acceptance criterion: if the contracts had been
+insufficient, the suite would have needed edits.
+
+**Installed as an extra**, not by default: `pip install tamtree-server[qdrant]`.
+A default install boots with pgvector only, which is what keeps the D10
+microkernel claim literally true. `register()` returns quietly when there is no
+host, when `TAMTREE_QDRANT_URL` is unset, or when `qdrant-client` is absent — the
+same three no-ops the in-server version had, now read from the host instead of
+module globals.
 
 **Tenant isolation is by construction.** Postgres RLS does not reach an external
 store, so isolation is enforced through the collection namespace: every KB lives
@@ -34,13 +46,15 @@ from __future__ import annotations
 import re
 import uuid
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
-from tamtree_sdk import PluginRegistry
-from tamtree_sdk.groups import GROUP_VECTOR_STORES
-from tamtree_sdk.vectorstore import (
+from tamtree_plugin_sdk import (
+    GROUP_VECTOR_STORES,
     AdapterCapabilities,
     Chunk,
+    ExtensionManifest,
+    ParamField,
+    PluginRegistry,
     ScoredChunk,
     VectorStoreAdapterBase,
 )
@@ -48,7 +62,9 @@ from tamtree_sdk.vectorstore import (
 if TYPE_CHECKING:
     from qdrant_client import AsyncQdrantClient
 
-__all__ = ["QdrantAdapter", "configure", "register"]
+__all__ = ["QdrantAdapter", "register"]
+
+PLUGIN_NAME = "tamtree-vectorstore-qdrant"
 
 # Stable namespace for chunk-id -> Qdrant point-id (uuid5) mapping. Fixed for all
 # time: changing it would orphan every previously-written point.
@@ -56,20 +72,29 @@ _POINT_NS = uuid.UUID("6f9b8d2e-1c3a-5e47-9a10-7d2f4b8c1e30")
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
-_url: str | None = None
-_api_key: str | None = None
-
-
-def configure(*, url: str | None, api_key: str | None = None) -> None:
-    """Called from API/worker boot before ``registry.discover()`` (mirrors
-    `pgvector_adapter.configure`). A falsy `url` leaves Qdrant unregistered."""
-    global _url, _api_key
-    _url = url or None
-    _api_key = api_key or None
-
 
 def register(registry: PluginRegistry) -> None:
-    if _url is None:
+    """Register the adapter, or return quietly. Three reasons not to register:
+
+    - **no host** — the ephemeral registries (`seed`, template validation, local
+      `run`) have no service behind them and no settings to read. Failing here
+      would break commands that never touch a vector store.
+    - **no URL** — `TAMTREE_QDRANT_URL` unset means the operator has not
+      configured Qdrant, which is the default and not an error.
+    - **no client** — `qdrant-client` is the extra's dependency; if the package
+      was installed some other way, an ImportError at boot would be a worse
+      failure than an absent adapter.
+
+    Settings come from `host.setting()` rather than module globals, which is the
+    whole point of the extraction: a plugin outside `packages/server` cannot be
+    handed configuration by boot code, so it asks the host. Both keys are on the
+    §17.8 host settings allowlist for exactly this.
+    """
+    host = registry.host
+    if host is None:
+        return
+    url = host.setting("TAMTREE_QDRANT_URL")
+    if not url:
         return
     try:  # optional extra — absent in the default install
         import qdrant_client  # noqa: F401
@@ -78,8 +103,8 @@ def register(registry: PluginRegistry) -> None:
     registry.register(
         GROUP_VECTOR_STORES,
         "qdrant",
-        QdrantAdapter(_url, _api_key),
-        plugin="tamtree-server",
+        QdrantAdapter(url, host.setting("TAMTREE_QDRANT_API_KEY") or None),
+        plugin=PLUGIN_NAME,
     )
 
 
@@ -94,6 +119,28 @@ class QdrantAdapter(VectorStoreAdapterBase):
 
     name = "qdrant"
     capabilities = AdapterCapabilities(native_hybrid=False, native_keyword=False)
+    # §17.8: what the inventory and the connection form render. `native_keyword`
+    # is False and the badge says so — a filter-grade keyword path is not BM25,
+    # and a user choosing a store deserves to know that before they index.
+    manifest: ClassVar[ExtensionManifest] = ExtensionManifest(
+        name="qdrant",
+        display_name="Qdrant",
+        description=(
+            "External vector store. Dense search is native; keyword is "
+            "filter-grade and hybrid fuses the two with RRF in-process."
+        ),
+        group_label="Bring your own",
+        badges=["local hybrid (RRF)", "filter-grade keyword"],
+        params=[
+            ParamField(
+                name="url",
+                label="Endpoint",
+                type="string",
+                required=True,
+                description="Set instance-wide with TAMTREE_QDRANT_URL.",
+            )
+        ],
+    )
 
     def __init__(self, url: str, api_key: str | None) -> None:
         self._url = url

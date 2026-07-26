@@ -47,6 +47,7 @@ from tamtree_server.credentials_api import credentials_router
 from tamtree_server.crypto import EnvelopeCrypto, resolve_root_key
 from tamtree_server.db import create_engine, ensure_default_workspace, require_non_superuser
 from tamtree_server.endusers_api import endusers_router
+from tamtree_server.extensions_api import extensions_router
 from tamtree_server.guardrails_api import guardrail_events_router, guardrails_router
 from tamtree_server.insights_api import insights_router
 from tamtree_server.keys_api import keys_router
@@ -234,12 +235,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     configure_credentials(engine=engine, crypto=crypto)
     from tamtree_server.pgvector_adapter import configure as configure_pgvector
     from tamtree_server.pgvector_memory import configure as configure_pgvector_memory
-    from tamtree_server.qdrant_adapter import configure as configure_qdrant
 
     configure_pgvector(engine=engine)
     configure_pgvector_memory(engine=engine)
-    configure_qdrant(url=settings.qdrant_url, api_key=settings.qdrant_api_key)
-    registry = build_registry(settings)
+    # Built here rather than at V1Deps so `registry.host` can carry it (§17.8);
+    # the same instance is handed to /v1 below.
+    from tamtree_server.objectstore import build_object_store
+
+    object_store = build_object_store(
+        settings.object_store_url,
+        multi_node=settings.multi_node,
+        s3_endpoint_url=settings.s3_endpoint_url,
+        s3_region=settings.s3_region,
+    )
+    registry = build_registry(settings, engine=engine, object_store=object_store)
     # Session auth replaces the OSS default hooks (P2.2, §17.7).
     registry.register_hook("auth_provider", SessionAuthProvider())
     registry.register_hook("workspace_resolver", SessionWorkspaceResolver())
@@ -273,7 +282,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             from tamtree_engine.temporal import connect
 
             from tamtree_server.events import RedisRunEventStream
-            from tamtree_server.objectstore import build_object_store
 
             try:
                 temporal = await connect(
@@ -315,12 +323,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 temporal=temporal,
                 temporal_system=temporal_system,
                 events=RedisRunEventStream(Redis.from_url(settings.redis_url)),
-                object_store=build_object_store(
-                    settings.object_store_url,
-                    multi_node=settings.multi_node,
-                    s3_endpoint_url=settings.s3_endpoint_url,
-                    s3_region=settings.s3_region,
-                ),
+                object_store=object_store,
                 crypto=crypto,
             )
             # P9.7: per-key limit enforcement for the `/v1` gate (fail-open —
@@ -395,7 +398,8 @@ def create_app(
         guardrail_events_router,  # guardrail decision log feed (P7.1)
         insights_router,  # spend/quality/activity dashboard rollup (P9.5)
         change_proposals_router,  # trace-to-fix instruction edits (P7.7)
-        vector_stores_router,  # vector store inventory (P6.3)
+        vector_stores_router,  # vector store inventory (P6.3) — superseded by extensions_router
+        extensions_router,  # generic extension inventory + probe (G9, §17.8)
         agents_router,  # agents CRUD (P-AGENTS)
         widgets_router,  # embeddable widget builder CRUD (P8.4, WS6)
     ]

@@ -5,7 +5,7 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: bootstrap infra infra-down dev worker provision-roles gates test lint kernel-smoke security-smoke clients clients-check schemas schemas-check journey clean
+.PHONY: bootstrap infra infra-down dev worker provision-roles gates test lint kernel-smoke security-smoke clients clients-check schemas schemas-check journey docs docs-build clean
 
 # Local dev runs the api/worker as the non-owner NOBYPASSRLS roles — the api as
 # `tamtree_app`, the worker as `tamtree_engine` (+ `tamtree_threads` for its
@@ -84,6 +84,14 @@ schemas-check: schemas ## fail if the committed schemas/ are stale (CI determini
 
 journey: ## P2.8 build → run → inspect (needs infra + `make dev` + `uv run tamtree worker`)
 	pnpm --filter @tamtree/e2e journey
+
+# mkdocs is not a project dependency — `uv run --with` fetches it per-invocation,
+# exactly as the P10.6 docs job in CI does. Port 8001 because `make dev` owns 8000.
+docs: ## serve docs/ with hot reload on http://127.0.0.1:8001
+	uv run --with mkdocs-material mkdocs serve -a 127.0.0.1:8001
+
+docs-build: ## P10.6 release gate: build the docs into site/ the way CI does
+	uv run --with mkdocs-material mkdocs build --strict
 
 lint:
 	uv run ruff check .

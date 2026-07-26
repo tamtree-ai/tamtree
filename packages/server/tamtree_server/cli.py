@@ -145,16 +145,21 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     configure_credentials(engine=db_engine, crypto=crypto)
     from tamtree_server.pgvector_adapter import configure as configure_pgvector
     from tamtree_server.pgvector_memory import configure as configure_pgvector_memory
-    from tamtree_server.qdrant_adapter import configure as configure_qdrant
 
     configure_pgvector(engine=db_engine)
     configure_pgvector_memory(engine=db_engine)
-    configure_qdrant(url=settings.qdrant_url, api_key=settings.qdrant_api_key)
     from tamtree_server.plugin_boot import build_registry
 
+    # Built before discovery so `registry.host` can carry it (§17.8).
+    object_store = build_object_store(
+        settings.object_store_url,
+        multi_node=settings.multi_node,
+        s3_endpoint_url=settings.s3_endpoint_url,
+        s3_region=settings.s3_region,
+    )
     # SEC-G1 allowlisted discovery + TAMTREE_DEV_PLUGINS_DIR dev installs
     # (prod boot refuses the dev dir) — same secure boot path as the API.
-    registry = build_registry(settings)
+    registry = build_registry(settings, engine=db_engine, object_store=object_store)
     # Hook-recorded audit entries (budget.kill_switch, …) land in audit_log
     # instead of the sdk logging default (P9.5, SEC-H1).
     from tamtree_server.audit_sink import PgAuditSink
@@ -163,12 +168,6 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     for queue in queues:
         if queue not in ALL_TASK_QUEUES:
             raise SystemExit(f"unknown task queue {queue!r}; expected one of {ALL_TASK_QUEUES}")
-    object_store = build_object_store(
-        settings.object_store_url,
-        multi_node=settings.multi_node,
-        s3_endpoint_url=settings.s3_endpoint_url,
-        s3_region=settings.s3_region,
-    )
     flows = PostgresFlowProvider(db_engine)
     models = PostgresModelResolver(db_engine, crypto)
     # The crew harness lives in packages/ai behind the SegmentRunner seam; a
@@ -243,7 +242,11 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         crew=crew,
         knowledge=PostgresKbStore(db_engine),
         ingestor=ServerIngestor(
-            engine=db_engine, registry=registry, object_store=object_store, models=models
+            engine=db_engine,
+            registry=registry,
+            object_store=object_store,
+            models=models,
+            block_private=settings.egress_block_private_effective(),
         ),
         guardrails=guardrails,
         evals=evals,
@@ -1281,8 +1284,11 @@ def _run_pytest(tests_dir: Path, cwd: Path, env: dict[str, str]) -> int:
 
 def _new(args: "argparse.Namespace") -> int:
     """`tamtree new tool --mcp <name>` (DP-A/R2) / `new crew --python <name>`
-    (DP-B/B3): scaffold a project. Refuses to overwrite an existing non-empty
-    directory. Exit 2 = bad name, unsupported kind flag, or occupied target."""
+    (DP-B/B3) / `new plugin|extension --family <family>` (G10): scaffold a
+    project. Refuses to overwrite an existing non-empty directory. Exit 2 = bad
+    name, unsupported kind flag, wrong tier for the family, or occupied
+    target."""
+    import functools
     import sys
 
     from tamtree_server.scaffold import (
@@ -1290,17 +1296,34 @@ def _new(args: "argparse.Namespace") -> int:
         render_mcp_tool_scaffold,
         render_python_crew_scaffold,
     )
+    from tamtree_server.scaffold_extension import (
+        render_declarative_extension_scaffold,
+        render_plugin_scaffold,
+    )
 
+    render: Callable[[str], dict[str, str]]
     if args.new_command == "tool":
         if not args.mcp:
             print("tamtree new tool: pass --mcp (the only tool kind today)", file=sys.stderr)
             return 2
         render, kind, hint = render_mcp_tool_scaffold, "MCP tool", "uv sync && uv run pytest"
-    else:  # crew
+    elif args.new_command == "crew":
         if not args.python:
             print("tamtree new crew: pass --python (the only crew kind today)", file=sys.stderr)
             return 2
         render, kind, hint = render_python_crew_scaffold, "crew", "uv sync && tamtree compile"
+    elif args.new_command == "plugin":
+        render = functools.partial(render_plugin_scaffold, family=args.family)
+        kind, hint = f"{args.family} plugin", "uv sync && tamtree plugin test ."
+    else:  # extension
+        if not args.declarative:
+            print(
+                "tamtree new extension: pass --declarative (the code tier is `tamtree new plugin`)",
+                file=sys.stderr,
+            )
+            return 2
+        render = functools.partial(render_declarative_extension_scaffold, family=args.family)
+        kind, hint = f"declarative {args.family} extension", "tamtree template validate ."
 
     try:
         files = render(args.name)
@@ -1901,6 +1924,26 @@ def main(argv: list[str] | None = None) -> int:
         "--python", action="store_true", help="render a Python authoring project (the only kind)"
     )
     new_crew.add_argument("--dir", default=None, help="target directory (default: ./<name>)")
+    # The two extension tiers (G10). Which families accept which tier comes from
+    # §17.8's capability matrix, so the choices are not enumerated here — asking
+    # for a family/tier pair the matrix forbids is refused with its reason.
+    new_plugin = new_sub.add_parser("plugin", help="scaffold a code-tier extension (G10)")
+    new_plugin.add_argument("name", help="distribution name, e.g. 'acme-tickets'")
+    new_plugin.add_argument(
+        "--family", required=True, help="extension family, e.g. 'knowledge_sources'"
+    )
+    new_plugin.add_argument("--dir", default=None, help="target directory (default: ./<name>)")
+    new_extension = new_sub.add_parser(
+        "extension", help="scaffold a declarative-tier extension (G10)"
+    )
+    new_extension.add_argument("name", help="extension name, e.g. 'acme-tickets'")
+    new_extension.add_argument(
+        "--declarative", action="store_true", help="render YAML (the only extension tier here)"
+    )
+    new_extension.add_argument(
+        "--family", required=True, help="extension family, e.g. 'knowledge_sources'"
+    )
+    new_extension.add_argument("--dir", default=None, help="target directory (default: ./<name>)")
 
     compile_cmd = subparsers.add_parser(
         "compile", help="compile a code project's flows to dist/ (DP-B)"

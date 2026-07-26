@@ -7,6 +7,8 @@ in `tamtree-plugin.toml`, §17.8); append-only within a major (§20.3).
 from tamtree_sdk._version import CONTRACTS_VERSION
 from tamtree_sdk.assets import AssetInfo, AssetSource, AssetStore
 from tamtree_sdk.context import ExecutionContext, Node
+from tamtree_sdk.credential_types import CredentialFieldSpec, CredentialTypeSpec
+from tamtree_sdk.embeddings import EmbeddingProvider
 from tamtree_sdk.events import (
     ActEvent,
     AwaitingHumanEvent,
@@ -23,6 +25,7 @@ from tamtree_sdk.events import (
     UsageEvent,
     run_event_adapter,
 )
+from tamtree_sdk.extension_manifest import ExtensionManifest, extension_manifest_of
 from tamtree_sdk.extensions import (
     CredentialProvider,
     DetectorVerdict,
@@ -48,6 +51,18 @@ from tamtree_sdk.flowdef import (
 )
 from tamtree_sdk.groups import (
     ENTRY_POINT_GROUPS,
+    GROUP_CREDENTIAL_PROVIDERS,
+    GROUP_CREDENTIAL_TYPES,
+    GROUP_EMBEDDING_PROVIDERS,
+    GROUP_EVAL_JUDGES,
+    GROUP_GUARDRAILS,
+    GROUP_KNOWLEDGE_SOURCES,
+    GROUP_MEMORY_STORES,
+    GROUP_NODES,
+    GROUP_RERANKERS,
+    GROUP_SKILL_SOURCES,
+    GROUP_TOOLS,
+    GROUP_VECTOR_STORES,
     RESERVED_ENTRY_POINT_GROUPS,
 )
 from tamtree_sdk.guardrails import (
@@ -66,13 +81,19 @@ from tamtree_sdk.hooks import (
     WorkspaceContext,
     WorkspaceResolver,
 )
+from tamtree_sdk.host import HostServices, ObjectStoreHandle, UsageEntry
 from tamtree_sdk.http_client import SafeHttpClient
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.items import BinaryRef, Item
+from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec, RecordMapping
 from tamtree_sdk.licensing import ManifestWarning, looks_like_spdx
 from tamtree_sdk.manifest import (
+    MAX_PAGES_CAP,
     CredentialRequirement,
+    HttpAuthSpec,
     HttpOperationSpec,
+    HttpPaginationSpec,
+    HttpResponseSpec,
     NodeManifest,
     ParamField,
     ParamOption,
@@ -91,6 +112,7 @@ from tamtree_sdk.registry import (
     PluginRefusedError,
     PluginRegistry,
 )
+from tamtree_sdk.reranker import Reranker
 from tamtree_sdk.resources import (
     RESOURCE_API_VERSION,
     CredentialSlot,
@@ -107,6 +129,8 @@ from tamtree_sdk.resources import (
     TemplateSpec,
     ToolRequirement,
 )
+from tamtree_sdk.templating import TemplateError, render_template, validate_template
+from tamtree_sdk.tiers import SUPPORTED_TIERS, ExtensionTier
 from tamtree_sdk.tools import (
     BinaryPutter,
     BinaryStore,
@@ -130,9 +154,23 @@ __version__ = "0.1.0.dev0"
 __all__ = [
     "CONTRACTS_VERSION",
     "ENTRY_POINT_GROUPS",
+    "GROUP_CREDENTIAL_PROVIDERS",
+    "GROUP_CREDENTIAL_TYPES",
+    "GROUP_EMBEDDING_PROVIDERS",
+    "GROUP_EVAL_JUDGES",
+    "GROUP_GUARDRAILS",
+    "GROUP_KNOWLEDGE_SOURCES",
+    "GROUP_MEMORY_STORES",
+    "GROUP_NODES",
+    "GROUP_RERANKERS",
+    "GROUP_SKILL_SOURCES",
+    "GROUP_TOOLS",
+    "GROUP_VECTOR_STORES",
+    "MAX_PAGES_CAP",
     "RESERVED_ENTRY_POINT_GROUPS",
     "RESOURCE_API_VERSION",
     "RRF_K",
+    "SUPPORTED_TIERS",
     "ActEvent",
     "AdapterCapabilities",
     "AssetInfo",
@@ -147,13 +185,18 @@ __all__ = [
     "BinaryStore",
     "Chunk",
     "Connection",
+    "CredentialFieldSpec",
     "CredentialProvider",
     "CredentialRequirement",
     "CredentialSlot",
+    "CredentialTypeSpec",
     "DetectorVerdict",
+    "EmbeddingProvider",
     "EntitlementGate",
     "EvalJudge",
     "ExecutionContext",
+    "ExtensionManifest",
+    "ExtensionTier",
     "FlowDefinition",
     "FlowSettings",
     "GuardrailContext",
@@ -164,7 +207,11 @@ __all__ = [
     "GuardrailOutcome",
     "GuardrailRule",
     "GuardrailRunner",
+    "HostServices",
+    "HttpAuthSpec",
     "HttpOperationSpec",
+    "HttpPaginationSpec",
+    "HttpResponseSpec",
     "HumanMessageEvent",
     "IdempotencyStore",
     "IngestContext",
@@ -172,6 +219,7 @@ __all__ = [
     "JudgeScore",
     "KnowledgeSlot",
     "KnowledgeSource",
+    "KnowledgeSourceSpec",
     "LoadedPlugin",
     "ManifestWarning",
     "McpSlot",
@@ -182,6 +230,7 @@ __all__ = [
     "NodeInstance",
     "NodeManifest",
     "NodeSettings",
+    "ObjectStoreHandle",
     "ObserveEvent",
     "ParamField",
     "ParamOption",
@@ -195,6 +244,8 @@ __all__ = [
     "PluginRequirement",
     "PortSpec",
     "ProgrammaticNode",
+    "RecordMapping",
+    "Reranker",
     "ResourceEnvelope",
     "ResourceKind",
     "ResourceMeta",
@@ -208,6 +259,7 @@ __all__ = [
     "SourceDocument",
     "StepCompleteEvent",
     "StepStartEvent",
+    "TemplateError",
     "TemplateManifest",
     "TemplateMeta",
     "TemplateRequires",
@@ -219,14 +271,18 @@ __all__ = [
     "ToolResult",
     "ToolRuntime",
     "ToolSpec",
+    "UsageEntry",
     "UsageEvent",
     "VectorStoreAdapter",
     "VectorStoreAdapterBase",
     "WorkspaceContext",
     "WorkspaceResolver",
     "detector_tier",
+    "extension_manifest_of",
     "looks_like_spdx",
+    "render_template",
     "rrf_fuse",
     "run_event_adapter",
     "uuid7",
+    "validate_template",
 ]

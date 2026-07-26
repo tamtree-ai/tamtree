@@ -15,4 +15,32 @@ from typing import Final
 # curated-CLI tool family (ffmpeg Media node and future image-gen etc.) executed
 # behind `CuratedCliToolRuntime`. A new enum member is backward-compatible for
 # existing plugins (they never emit it); `^1.x` pins still load.
-CONTRACTS_VERSION: Final = "1.4.0"
+# 1.5.0 (DP-G batch 1): additive — the two-tier extension model. `tiers`
+# (`ExtensionTier`, `SUPPORTED_TIERS`), `ExtensionManifest` +
+# `extension_manifest_of`, `HostServices` / `UsageEntry` / `ObjectStoreHandle`
+# reached through the new keyword-only `PluginRegistry(host=…)`, and the
+# `database` permission (§17.8, D-G1…D-G3). Every piece is optional with a
+# default: an existing `register(registry)` never looks at `registry.host`, an
+# implementation that declares no `ExtensionManifest` still registers, and no
+# family Protocol gained a member — so `^1.x` pins load unchanged.
+# 1.6.0 (DP-G batches 2-3): additive — everything the SDK gained after 1.5.0.
+# Batch 2: the declarative runtime and its vocabulary (`HttpOperationSpec` and
+# friends, `templating`, `KnowledgeSourceSpec` / `RecordMapping`, the
+# `tamtree.credential_types` group and `TemplateSpec.credential_types`).
+# Batch 3: the two in-process families `tamtree.embedding_providers` and
+# `tamtree.rerankers` — `EmbeddingProvider` / `Reranker` Protocols, their
+# contract bases, and `registry.embedding_providers()` / `.rerankers()` (D-G7).
+# New groups and new optional surfaces only; no existing Protocol gained a
+# member, so `^1.x` pins load unchanged.
+# 1.7.0 (DP-G batch 4): additive — the authoring surface caught up with the
+# families that already existed. `tamtree_plugin_sdk` re-exports `PluginRegistry`,
+# the `GROUP_*` constants, `BinaryPutter`, `CredentialFieldSpec` and
+# `CredentialTypeSpec`, which G10's scaffolds and G11's extracted Qdrant plugin
+# each turned out to need — an author using the facade could not previously type
+# a `register(registry)` parameter, name the group they register into, or author a
+# credential-type or tool-runtime plugin at all. Facade additions only: every name
+# is the same object `tamtree_sdk` already exported, no Protocol gained a member,
+# and the runtime behaviour change in this batch (a refused registration now names
+# the missing protocol member) is a message, not a contract. `^1.x` pins load
+# unchanged.
+CONTRACTS_VERSION: Final = "1.7.0"

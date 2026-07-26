@@ -23,6 +23,7 @@ from pydantic import BaseModel
 from tamtree_sdk import (
     RESOURCE_API_VERSION,
     FlowDefinition,
+    KnowledgeSourceSpec,
     ResourceKind,
     ResourceMeta,
     SkillDocument,
@@ -32,7 +33,11 @@ SCHEMAS_DIR = Path(__file__).resolve().parent.parent / "schemas"
 
 # Kinds whose `spec` has a canonical pydantic model; the rest get an open object
 # (they serialize ad-hoc config dicts — §17.10 — with no single spec model).
-_SPEC_MODELS: dict[str, type[BaseModel]] = {"Flow": FlowDefinition, "Skill": SkillDocument}
+_SPEC_MODELS: dict[str, type[BaseModel]] = {
+    "Flow": FlowDefinition,
+    "Skill": SkillDocument,
+    "KnowledgeSource": KnowledgeSourceSpec,
+}
 
 
 def _hoist_defs(schema: dict[str, Any], root_defs: dict[str, Any]) -> dict[str, Any]:

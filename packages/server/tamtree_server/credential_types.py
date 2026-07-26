@@ -1,14 +1,32 @@
-"""§7 credential types — the editor-facing registry for `/api/credentials`."""
+"""§7 credential types — the built-in set behind `/api/credentials`.
 
-from pydantic import BaseModel, Field
+The **specs** moved to `tamtree_sdk.credential_types` (D-G6) so a plugin can
+contribute its own type without a core commit; they are re-exported here so no
+import breaks and both names refer to the same class. What stays is the built-in
+vocabulary — `CREDENTIAL_TYPES` — and its LiteLLM glue, which are shipped content
+rather than contracts.
+"""
+
+from collections.abc import Iterable
+
+from tamtree_sdk import PluginRegistry
+from tamtree_sdk.credential_types import CredentialFieldSpec, CredentialTypeSpec
 
 __all__ = [
     "AWS_SIGV4_RUNTIME_KEYS",
     "CREDENTIAL_TYPES",
     "CredentialFieldSpec",
+    "CredentialTypeClash",
     "CredentialTypeSpec",
     "aws_credential_params",
+    "merged_credential_types",
+    "refuse_credential_type_clashes",
 ]
+
+
+class CredentialTypeClash(RuntimeError):
+    """Two contributors declare the same credential type name (D-G6)."""
+
 
 # The subset of a decrypted `aws_sigv4` payload that becomes LiteLLM per-call
 # params. Excludes the reserved AssumeRole fields (`aws_role_arn`,
@@ -25,24 +43,6 @@ def aws_credential_params(payload: dict[str, str]) -> dict[str, str]:
     """The runtime SigV4 params from a decrypted `aws_sigv4` payload: the
     four LiteLLM keys, empties dropped, reserved fields excluded."""
     return {key: payload[key] for key in AWS_SIGV4_RUNTIME_KEYS if payload.get(key)}
-
-
-class CredentialFieldSpec(BaseModel):
-    name: str
-    label: str
-    secret: bool = False
-    required: bool = True
-    placeholder: str | None = None
-
-
-class CredentialTypeSpec(BaseModel):
-    type: str
-    display_name: str
-    description: str
-    icon: str | None = None
-    auth_kind: str  # api_key | basic | bearer | oauth2
-    fields: list[CredentialFieldSpec] = Field(default_factory=list)
-    test_url_field: str | None = None  # optional field holding a probe URL
 
 
 CREDENTIAL_TYPES: dict[str, CredentialTypeSpec] = {
@@ -266,3 +266,42 @@ _CONNECTOR_TYPES: dict[str, CredentialTypeSpec] = {
 }
 
 CREDENTIAL_TYPES.update(_CONNECTOR_TYPES)
+
+
+def merged_credential_types(
+    registry: PluginRegistry | None = None,
+    *,
+    declarative: Iterable[CredentialTypeSpec] = (),
+) -> dict[str, CredentialTypeSpec]:
+    """The full credential-type vocabulary: built-in, then contributed (D-G6).
+
+    Ordering is built-ins first so the shipped types stay at the top of the
+    picker; contributions follow in registration order. Nothing overwrites
+    anything — `refuse_credential_type_clashes` has already made a clash a boot
+    failure, so a merge here can never be the place a type is silently shadowed.
+    """
+    merged = dict(CREDENTIAL_TYPES)
+    if registry is not None:
+        merged.update(registry.credential_types())
+    for spec in declarative:
+        merged[spec.type] = spec
+    return merged
+
+
+def refuse_credential_type_clashes(registry: PluginRegistry) -> None:
+    """Stop the boot if a plugin contributes a type name that already exists.
+
+    The registry refuses plugin-vs-plugin clashes itself; this is the other half
+    — plugin-vs-built-in. Deliberately not last-write-wins, and deliberately
+    asymmetric with knowledge sources, where code *does* win a clash: a source
+    has a privilege ordering to appeal to, a credential type does not. Shadowing
+    one would store a user's secret in a differently-shaped record than the form
+    they filled in, so the ambiguity has to stop the boot.
+    """
+    contributors = registry.credential_type_plugins()
+    for name in sorted(set(registry.credential_types()) & set(CREDENTIAL_TYPES)):
+        raise CredentialTypeClash(
+            f"plugin {contributors.get(name, '?')!r} contributes credential type {name!r}, "
+            "which is already a built-in type — refused at boot. Rename the contributed "
+            "type; a shadowed credential type would store a secret in the wrong shape."
+        )

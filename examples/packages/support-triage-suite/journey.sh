@@ -38,6 +38,35 @@ node_type_present() {
   tamtree validate "$HERE/workflow/dist" --context local >/dev/null 2>&1
 }
 
+# Resolve a flow's id by name over /v1 (needs a write:flows key).
+#
+# Pages with `next_cursor` rather than asking for one big page: `/v1/flows` has
+# no name filter, and a single `?limit=200` silently misses the flow on any
+# instance that has accumulated more than 200 of them — which a long-lived dev
+# workspace does. The old form failed as a bare `StopIteration` traceback, so it
+# also cost a debugging session to recognise. Fails with the name it was looking
+# for instead.
+flow_id_by_name() {
+  local name="$1" cursor="" url body id
+  for _ in $(seq 1 50); do
+    url="$TAMTREE_URL/v1/flows?limit=100"
+    [ -n "$cursor" ] && url="$url&cursor=$cursor"
+    body="$(curl -fsS -H "Authorization: Bearer $TAMTREE_API_KEY" "$url")" || return 1
+    id="$(printf '%s' "$body" | python3 -c "
+import sys, json
+page = json.load(sys.stdin)
+print(next((f['id'] for f in page['items'] if f['name'] == '$name'), ''))
+")"
+    [ -n "$id" ] && { printf '%s' "$id"; return 0; }
+    cursor="$(printf '%s' "$body" | python3 -c "
+import sys, json
+print(json.load(sys.stdin).get('next_cursor') or '')
+")"
+    [ -z "$cursor" ] && break
+  done
+  fail "no flow named '$name' on $TAMTREE_URL (pushed? published to the right workspace?)"
+}
+
 MCP_PID=""
 FIXTURE_PID=""
 cleanup() {
@@ -218,9 +247,7 @@ provision_closure
 echo "closure pushed (triage-lead + triage-policy + product-docs)"
 tamtree push --dir "$HERE/workflow/dist" --context local
 echo "pushed drafts"
-INTAKE_ID="$(curl -fsS -H "Authorization: Bearer $TAMTREE_API_KEY" \
-  "$TAMTREE_URL/v1/flows?limit=200" \
-  | python3 -c "import sys,json; print(next(f['id'] for f in json.load(sys.stdin)['items'] if f['name']=='intake'))")"
+INTAKE_ID="$(flow_id_by_name intake)"
 PUBLISH_STATUS="$(curl -fsS -X POST -H "Authorization: Bearer $TAMTREE_API_KEY" \
   "$TAMTREE_URL/v1/flows/$INTAKE_ID/publish" \
   | python3 -c "import sys,json; print(json.load(sys.stdin)['status'])")"
@@ -243,10 +270,7 @@ echo "testkit + eval gate green"
 step "8. template package (secret scan) + install into a second workspace"
 : "${TAMTREE_WORKSPACE_ID:?set TAMTREE_WORKSPACE_ID to the dev workspace id}"
 OUT="$(mktemp -d)"
-# Resolve the pushed crew flow's id by name over /v1 (needs a write:flows key).
-FLOW_ID="$(curl -fsS -H "Authorization: Bearer $TAMTREE_API_KEY" \
-  "$TAMTREE_URL/v1/flows?limit=200" \
-  | python3 -c "import sys,json; print(next(f['id'] for f in json.load(sys.stdin)['items'] if f['name']=='triage-crew'))")"
+FLOW_ID="$(flow_id_by_name triage-crew)"
 tamtree template package "$FLOW_ID" --workspace "$TAMTREE_WORKSPACE_ID" -o "$OUT/support-triage-suite.zip"
 echo "packaged (secret scan clean) → $OUT/support-triage-suite.zip"
 # Install into a fresh workspace binding all four slot families (models, plugin,

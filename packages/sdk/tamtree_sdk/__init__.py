@@ -8,6 +8,12 @@ from tamtree_sdk._version import CONTRACTS_VERSION
 from tamtree_sdk.assets import AssetInfo, AssetSource, AssetStore
 from tamtree_sdk.context import ExecutionContext, Node
 from tamtree_sdk.credential_types import CredentialFieldSpec, CredentialTypeSpec
+from tamtree_sdk.declarative_node_spec import (
+    NODE_TYPE_PREFIX,
+    DeclarativeNodeSpec,
+    NodeOutputSpec,
+)
+from tamtree_sdk.declarative_spec import DeclarativeExtensionSpec
 from tamtree_sdk.embeddings import EmbeddingProvider
 from tamtree_sdk.events import (
     ActEvent,
@@ -169,6 +175,7 @@ __all__ = [
     "GROUP_TOOLS",
     "GROUP_VECTOR_STORES",
     "MAX_PAGES_CAP",
+    "NODE_TYPE_PREFIX",
     "RESERVED_ENTRY_POINT_GROUPS",
     "RESOURCE_API_VERSION",
     "RRF_K",
@@ -192,6 +199,8 @@ __all__ = [
     "CredentialRequirement",
     "CredentialSlot",
     "CredentialTypeSpec",
+    "DeclarativeExtensionSpec",
+    "DeclarativeNodeSpec",
     "DetectorVerdict",
     "EmbeddingProvider",
     "EntitlementGate",
@@ -232,6 +241,7 @@ __all__ = [
     "Node",
     "NodeInstance",
     "NodeManifest",
+    "NodeOutputSpec",
     "NodeSettings",
     "ObjectStoreHandle",
     "ObserveEvent",

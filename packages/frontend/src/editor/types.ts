@@ -82,6 +82,13 @@ export interface NodeManifest {
   display_name: string;
   description: string;
   category: string;
+  /** §17.2 manifest version; a saved node pins it as `type_version` (DP-B/B5).
+   *  Optional so older fixtures without one still typecheck. */
+  version?: number;
+  /** §17.8/H6 provenance: `declarative` marks a node authored as YAML in this
+   *  workspace rather than installed as code. The palette badges it; nothing
+   *  else branches on it (G9's rule). Absent on older fixtures ⇒ `code`. */
+  tier?: 'code' | 'declarative';
   kind: 'action' | 'trigger' | 'ai_root' | 'ai_sub';
   inputs: PortSpec[];
   outputs: PortSpec[];

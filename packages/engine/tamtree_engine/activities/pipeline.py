@@ -77,6 +77,7 @@ from tamtree_engine.models import (
 from tamtree_engine.polling import PER_ITEM_RUN_CAP, FeedTooLargeError, diff_poll_items
 from tamtree_engine.runtime import TQ_DEFAULT, RuntimeContext
 from tamtree_engine.stores import (
+    DeclarativeNodeGate,
     FlowProvider,
     ModelResolver,
     ObjectStore,
@@ -248,8 +249,36 @@ class PipelineActivities:
             raise ApplicationError("worker booted without a flow provider", non_retryable=True)
         return self._ctx.flows
 
-    def _manifests(self) -> dict[str, NodeManifest]:
-        return {name: impl.manifest for name, impl in self._ctx.registry.nodes().items()}
+    async def _manifests(self, workspace_id: str) -> dict[str, NodeManifest]:
+        """The node catalog this workspace sees: the registry, plus its own
+        declarative nodes (H6).
+
+        Workspace-scoped because half of it is tenant data — which is also why
+        this is `async` and takes an id, where it used to be a plain registry
+        read. **Code wins a name clash** (D-G5): `setdefault` leaves an installed
+        implementation in place, so a plugin installed after a row was written
+        takes precedence rather than the row shadowing it."""
+        manifests = {name: impl.manifest for name, impl in self._ctx.registry.nodes().items()}
+        if self._ctx.declarative_nodes is None:
+            return manifests
+        for name, raw in (await self._ctx.declarative_nodes.node_manifests(workspace_id)).items():
+            manifests.setdefault(name, NodeManifest.model_validate(raw))
+        return manifests
+
+    def _node_impl(self, node_type: str, manifest: NodeManifest) -> Any:
+        """The implementation for one step, across both tiers.
+
+        Registry first, then the declarative overlay — the same order and the
+        same precedence as every other resolution point (D-G5). The declarative
+        answer is an adapter satisfying the node's own `execute` shape, so
+        everything downstream of here — the guardrail in-pass, the step record,
+        the usage ledger, the error envelope — is unchanged and unaware."""
+        impl = self._ctx.registry.nodes().get(node_type)
+        if impl is not None:
+            return impl
+        if manifest.tier == "declarative" and self._ctx.declarative_nodes is not None:
+            return _DeclarativeNode(self._ctx.declarative_nodes, manifest)
+        return None
 
     @staticmethod
     def _step_id(run: RunInput, node_id: str) -> str:
@@ -417,7 +446,7 @@ class PipelineActivities:
         start node always executes, pin or not — that is what was asked for.
         """
         definition = await self._definition(run)
-        manifests = self._manifests()
+        manifests = await self._manifests(run.workspace_id)
         plan = ExecutionPlan(definition, manifests)  # validates per §17.10
         start_node_id = await self._start_node_id(run)
         included = {node.id for node in definition.nodes}
@@ -572,9 +601,10 @@ class PipelineActivities:
     ) -> StepResult:
         activity.heartbeat()
         definition = await self._definition(inp.run)
-        manifests = self._manifests()
+        manifests = await self._manifests(inp.run.workspace_id)
         node = next(n for n in definition.nodes if n.id == inp.node_id)
-        impl = self._ctx.registry.nodes().get(node.type)
+        manifest = manifests.get(node.type)
+        impl = None if manifest is None else self._node_impl(node.type, manifest)
         if impl is None:
             raise ApplicationError(
                 f"no node implementation registered for {node.type!r}", non_retryable=True
@@ -1034,7 +1064,8 @@ class PipelineActivities:
         error` so the node fails through its on_error matrix without ever
         starting the child."""
         definition = await self._definition(inp.run)
-        items = (await self._load_inputs(inp.run, definition, self._manifests(), inp.node_id)).get(
+        manifests = await self._manifests(inp.run.workspace_id)
+        items = (await self._load_inputs(inp.run, definition, manifests, inp.node_id)).get(
             "main", []
         )
         child = await self._flows().load(inp.run.workspace_id, inp.flow_id, inp.flow_version)
@@ -1258,6 +1289,63 @@ class PipelineActivities:
             if items is not None:
                 node_items[node.id] = items
         return node_items
+
+
+class _DeclarativeNode:
+    """A workspace declarative node, wearing the `Node` protocol's clothes (H6).
+
+    The whole design of the declarative tier is that nothing downstream of the
+    resolution point knows which tier answered, and this is where that is paid
+    for on the canvas: it exposes `manifest` + `execute(ctx)`, so `_execute_step`
+    plans it, guards it, records it and prices it through exactly the code path a
+    registry node takes. There is no declarative branch in the step machinery,
+    and that is the property worth keeping.
+
+    Everything it needs comes off the context the step already built — params
+    (expression-resolved), the bound credential, the input items, and the
+    egress-policed client. The gate does the one thing this side of the §20.2
+    rule-4 boundary cannot: interpret the spec.
+    """
+
+    def __init__(self, gate: "DeclarativeNodeGate", manifest: NodeManifest) -> None:
+        self.manifest = manifest
+        self._gate = gate
+
+    async def execute(self, ctx: Any) -> dict[str, list[Item]]:
+        params = {param.name: ctx.param(param.name) for param in self.manifest.params}
+        credential = await self._credential(ctx)
+        records = await self._gate.run_node_operation(
+            ctx.workspace_id,
+            self.manifest.name,
+            params=params,
+            credential=credential,
+            items=[item.json_ for item in ctx.input_items("main")],
+            # The step's own client, so the workspace egress policy applies
+            # exactly as it does to the code-tier node beside it (BC-F). In
+            # production this *is* a SafeHttpClient — `ctx.http()` widens the
+            # return type for the §17.3 surface, and this narrows it back.
+            http=cast(SafeHttpClient, ctx.http()),
+        )
+        return {"main": [Item(json=record) for record in records]}
+
+    async def _credential(self, ctx: Any) -> dict[str, str] | None:
+        """The one credential the operation's `auth` draws from, if any.
+
+        One, not a list: `HttpAuthSpec` names a single credential field set, so a
+        second declared requirement would have nowhere to go. An *optional*
+        requirement with nothing bound resolves to `None` and the runtime refuses
+        the request itself if the spec actually authenticates — the same refusal
+        a declarative knowledge source gives, and for the same reason: a silently
+        unauthenticated request produces a 401 the author works backwards from."""
+        requirement = next(iter(self.manifest.credentials), None)
+        if requirement is None:
+            return None
+        try:
+            return cast(dict[str, str], await ctx.credential(requirement.type))
+        except KeyError:
+            if requirement.required:
+                raise
+            return None
 
 
 class _NodeExecutionContext:

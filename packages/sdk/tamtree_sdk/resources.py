@@ -31,6 +31,8 @@ RESOURCE_API_VERSION: Final = "tamtree.dev/v1"
 # `KnowledgeSource` (DP-G/G5) is the first kind that carries an *extension*
 # rather than content: a knowledge source authored as YAML, interpreted by the
 # generic §17.3 runtime. It is what makes a YAML-only extension possible at all.
+# `Node` (DP-H/H6) is the second, and the one most people mean by "add an
+# integration": the same spec shape and the same runtime, landing on the canvas.
 ResourceKind = Literal[
     "Flow",
     "Agent",
@@ -40,6 +42,7 @@ ResourceKind = Literal[
     "KnowledgeBase",
     "ModelProfile",
     "KnowledgeSource",
+    "Node",
 ]
 
 

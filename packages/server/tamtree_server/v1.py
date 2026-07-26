@@ -55,6 +55,7 @@ from tamtree_sdk import RESOURCE_API_VERSION, FlowDefinition, Item, PluginRegist
 from tamtree_sdk.events import HumanMessageEvent
 from tamtree_sdk.hooks import WorkspaceContext
 from tamtree_sdk.ids import uuid7
+from tamtree_sdk.manifest import NodeManifest
 from temporalio.client import Client as TemporalClient
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
@@ -78,7 +79,13 @@ try:
 except ModuleNotFoundError:  # kernel-only boot (§20.1) — no `mcp` SDK installed
     pass
 
-__all__ = ["ApiError", "V1Deps", "route_conversation_message", "router"]
+__all__ = [
+    "ApiError",
+    "V1Deps",
+    "route_conversation_message",
+    "router",
+    "validate_definition_for_workspace",
+]
 
 router = APIRouter(prefix="/v1")
 if _mcp_http_endpoint is not None:
@@ -344,8 +351,24 @@ class RunDetail(BaseModel):
 # -- helpers ----------------------------------------------------------------
 
 
-def _validate_definition(definition: FlowDefinition, registry: PluginRegistry) -> None:
+def _validate_definition(
+    definition: FlowDefinition,
+    registry: PluginRegistry,
+    *,
+    extra_manifests: dict[str, NodeManifest] | None = None,
+) -> None:
+    """Validate a flow against the node catalog (§17.10).
+
+    `extra_manifests` carries the workspace's declarative nodes (H6). It is a
+    parameter rather than a lookup because this function is called from nine
+    places, several of which — the seed, a git-sync import — have no workspace to
+    scope a query to; the ones that do resolve it and pass it, through
+    `validate_definition_for_workspace` below. `setdefault` keeps D-G5's
+    precedence: an installed plugin is never displaced by a row.
+    """
     manifests = {name: impl.manifest for name, impl in registry.nodes().items()}
+    for name, manifest in (extra_manifests or {}).items():
+        manifests.setdefault(name, manifest)
     try:
         validate_flow(definition, manifests)
     except FlowValidationError as error:
@@ -355,6 +378,32 @@ def _validate_definition(definition: FlowDefinition, registry: PluginRegistry) -
             "flow definition is invalid",
             detail=[str(issue) for issue in error.issues],
         ) from error
+
+
+async def validate_definition_for_workspace(
+    definition: FlowDefinition,
+    registry: PluginRegistry,
+    *,
+    engine: AsyncEngine,
+    workspace_id: str,
+) -> None:
+    """`_validate_definition`, with this workspace's declarative nodes in scope.
+
+    Every write path a *user* reaches goes through here — save, publish, a change
+    proposal, a template or git import — because a flow that could be saved but
+    not published (or published but not re-imported) would make a declarative node
+    feel like a half-feature. The paths that stay on the plain call are the ones
+    with no workspace to ask about: the first-party seed.
+    """
+    from tamtree_server.declarative_extensions import resolve_node_manifests
+
+    _validate_definition(
+        definition,
+        registry,
+        extra_manifests=await resolve_node_manifests(
+            registry, workspace_id=workspace_id, engine=engine
+        ),
+    )
 
 
 def _pinned_skill_versions(definition: FlowDefinition, registry: PluginRegistry) -> list[str]:
@@ -668,7 +717,9 @@ async def create_flow(body: FlowCreate, deps: DepsDep) -> FlowOut:
     the gate passes."""
     from tamtree_server.publishing import dispatch_promotion, stage_publish
 
-    _validate_definition(body.definition, deps.registry)
+    await validate_definition_for_workspace(
+        body.definition, deps.registry, engine=deps.db, workspace_id=deps.workspace_id
+    )
     flow_id = str(uuid7())
     async with _tx(deps) as conn:
         await conn.execute(
@@ -730,14 +781,23 @@ async def list_node_types(deps: DepsDep) -> NodeTypesOut:
     this workspace has disabled (a pin on a disabled node would fail at run, so
     validate must see it as absent). `tamtree validate --against <url>` reads
     this to check a compiled flow's `type_version` pins + `apiVersion` before a
-    push, without a studio round-trip."""
+    push, without a studio round-trip.
+
+    Workspace-scoped since H6, because half the catalog now is: a declarative
+    node is a row in the workspace's own `declarative_extensions`, and a flow
+    validated against a target has to see it or every pin on one reads as "not
+    installed on the target". Another tenant's nodes are invisible here."""
+    from tamtree_server.declarative_extensions import resolve_node_manifests
     from tamtree_server.plugins_api import disabled_plugins
 
     disabled = await disabled_plugins(deps, deps.workspace_id)
+    manifests = await resolve_node_manifests(
+        deps.registry, workspace_id=deps.workspace_id, engine=deps.db
+    )
     node_plugins = deps.registry.node_plugins()
     items = [
-        NodeTypeOut(type=name, version=impl.manifest.version)
-        for name, impl in sorted(deps.registry.nodes().items())
+        NodeTypeOut(type=name, version=manifest.version)
+        for name, manifest in sorted(manifests.items())
         if node_plugins.get(name) not in disabled
     ]
     return NodeTypesOut(api_version=RESOURCE_API_VERSION, items=items)
@@ -757,7 +817,9 @@ async def update_flow(flow_id: str, body: FlowUpdate, deps: DepsDep) -> FlowOut:
     published version until `POST /flows/{id}/publish` promotes the draft
     through the gate."""
     if body.definition is not None:
-        _validate_definition(body.definition, deps.registry)
+        await validate_definition_for_workspace(
+            body.definition, deps.registry, engine=deps.db, workspace_id=deps.workspace_id
+        )
     async with _tx(deps) as conn:
         await _fetch_flow(conn, flow_id)
         if body.definition is not None:

@@ -19,6 +19,13 @@ in the same commit that adds the group — `tests/test_tiers.py` fails otherwise
 Ambiguity about which tier a family supports is what produced the
 vendor-integrations-in-core problem this table exists to prevent.
 
+**Nodes carry both tiers in full since H6.** The declarative half is the `Node`
+resource kind: a workspace-scoped row that appears on the palette and executes
+through the §17.3 runtime, fenced to `kind: "action"` with one `main` port each
+way (D-H5). Before that the row here said "declarative" while nothing wired a
+spec onto the canvas — the exact ambiguity this table exists to prevent, which is
+why it is worth naming that it is now true.
+
 **Triggers are the one family stated only in the prose matrix.** A trigger is a
 `NodeManifest.kind`, not an entry-point group, so it has no row *here* — but the
 rule above is about the documented answer, not about this dict, and §17.8's

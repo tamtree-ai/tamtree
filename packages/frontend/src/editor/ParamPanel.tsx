@@ -27,6 +27,7 @@ import { Switch } from '../components/ui/switch';
 import { cn } from '../lib/utils';
 import { CodeEditor, type CodeLanguage } from './CodeEditor';
 import { CodeGenSection, useCodeGen } from './CodeGenSection';
+import { DeclarativeNodeTest } from './DeclarativeNodeTest';
 import { CodeRunSection, useCodeRun } from './CodeRunSection';
 import { assetKindLabel, listAssets } from '../lib/assets';
 import { importSnippet, listFlowPackages, type PackageSet } from '../lib/packages';
@@ -1107,6 +1108,16 @@ export function ParamPanel({
             {...codeRun}
             runButtonRef={runButtonRef}
             onFixWithAi={codeGen.disabled ? undefined : () => codeGen.start('fix')}
+          />
+        )}
+        {manifest.tier === 'declarative' && (
+          // H6: a declarative node's implementation is a spec, so the generic
+          // runtime can run it once and show what came back — the same probe
+          // the extension config form offers (H4), on the canvas.
+          <DeclarativeNodeTest
+            nodeType={manifest.name}
+            params={values}
+            credentialId={Object.values(instance.credentials)[0] ?? null}
           />
         )}
         {health && <TriggerActivity health={health} />}

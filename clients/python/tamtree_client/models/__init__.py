@@ -258,6 +258,7 @@ from .privacy_erase_request import PrivacyEraseRequest
 from .privacy_erase_result import PrivacyEraseResult
 from .probe_request import ProbeRequest
 from .probe_request_config import ProbeRequestConfig
+from .probe_request_item_type_0 import ProbeRequestItemType0
 from .probe_result import ProbeResult
 from .probe_result_capabilities_type_0 import ProbeResultCapabilitiesType0
 from .project_in import ProjectIn
@@ -614,6 +615,7 @@ __all__ = (
     "PrivacyEraseResult",
     "ProbeRequest",
     "ProbeRequestConfig",
+    "ProbeRequestItemType0",
     "ProbeResult",
     "ProbeResultCapabilitiesType0",
     "ProjectIn",

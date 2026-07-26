@@ -3793,7 +3793,7 @@
       },
       "HttpOperationSpec": {
         "additionalProperties": false,
-        "description": "Declarative connector operation (WS2/OC3, \u00a717.3) \u2014 the implementation half\nof a declarative extension, interpreted by a generic core runtime.\n\nOne spec, one runtime, consumed by declarative knowledge sources and (later)\ndeclarative nodes: the shape is deliberately family-agnostic, because a\nsecond near-identical executor per family is exactly the duplication the\ntwo-tier model exists to prevent.\n\nEvery string field supports `{param.x}` / `{credential.y}` templating\n(`templating.py`), validated here at parse time so a malformed or unsafe spec\nis refused before anything executes.",
+        "description": "Declarative connector operation (WS2/OC3, \u00a717.3) \u2014 the implementation half\nof a declarative extension, interpreted by a generic core runtime.\n\nOne spec, one runtime, consumed by declarative knowledge sources (G5) and\ndeclarative nodes (H6): the shape is deliberately family-agnostic, because a\nsecond near-identical executor per family is exactly the duplication the\ntwo-tier model exists to prevent.\n\nEvery string field supports `{param.x}` / `{credential.y}` templating\n(`templating.py`), validated here at parse time so a malformed or unsafe spec\nis refused before anything executes.\n\n**Which namespaces are in scope is the embedding spec's call, not this one's.**\nAn operation is family-agnostic, and `{item.x}` is meaningful only where there\n*is* an input item (a declarative node, \u00a76.6 `per_item`). So this validator\nchecks the templates are well *formed* against every known namespace, and each\nembedding spec re-walks the same strings with the namespaces it actually\nadmits \u2014 `DeclarativeNodeSpec` allows `item` in its operation, and\n`KnowledgeSourceSpec` and `LoadOptionsSpec` refuse it. Both checks are parse\ntime, so no spec that references an item it will never have can reach storage.",
         "properties": {
           "auth": {
             "anyOf": [
@@ -7069,6 +7069,19 @@
               }
             ],
             "title": "Credential Id"
+          },
+          "item": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A sample input item for a declarative node whose operation is `per_item` and references `{item.*}` (H6). Without one such an operation cannot be rendered, and the probe says so rather than substituting an empty value.",
+            "title": "Item"
           }
         },
         "title": "ProbeRequest",
@@ -10205,7 +10218,7 @@
     },
     "/v1/node-types": {
       "get": {
-        "description": "The target's node registry for target-pinned validation (DP-B/B5): every\nregistered node type and its current manifest `version`, minus any plugin\nthis workspace has disabled (a pin on a disabled node would fail at run, so\nvalidate must see it as absent). `tamtree validate --against <url>` reads\nthis to check a compiled flow's `type_version` pins + `apiVersion` before a\npush, without a studio round-trip.",
+        "description": "The target's node registry for target-pinned validation (DP-B/B5): every\nregistered node type and its current manifest `version`, minus any plugin\nthis workspace has disabled (a pin on a disabled node would fail at run, so\nvalidate must see it as absent). `tamtree validate --against <url>` reads\nthis to check a compiled flow's `type_version` pins + `apiVersion` before a\npush, without a studio round-trip.\n\nWorkspace-scoped since H6, because half the catalog now is: a declarative\nnode is a row in the workspace's own `declarative_extensions`, and a flow\nvalidated against a target has to see it or every pin on one reads as \"not\ninstalled on the target\". Another tenant's nodes are invisible here.",
         "operationId": "list_node_types_v1_node_types_get",
         "responses": {
           "200": {

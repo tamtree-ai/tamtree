@@ -15,12 +15,13 @@ to `"declarative"` there — a resource cannot claim to be a code extension.
 **Every declarative spec model carries `version`** (D-H1) — this one, and the
 node and trigger specs that follow it. It is the field that makes a spec edit
 visible to the consumers of the thing being edited, so a new spec model without
-one silently reintroduces the gap for its own family. Copy it when you copy this
-file.
+one silently reintroduces the gap for its own family. H6 turned that instruction
+into `DeclarativeExtensionSpec`, the base below.
 """
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from tamtree_sdk.declarative_spec import DeclarativeExtensionSpec
 from tamtree_sdk.extension_manifest import ExtensionManifest
 from tamtree_sdk.manifest import CredentialRequirement, HttpOperationSpec, ParamField
 
@@ -51,7 +52,7 @@ class RecordMapping(BaseModel):
         return self
 
 
-class KnowledgeSourceSpec(BaseModel):
+class KnowledgeSourceSpec(DeclarativeExtensionSpec):
     """The `spec` of a `KnowledgeSource` resource (§17.10)."""
 
     model_config = ConfigDict(extra="forbid")
@@ -60,10 +61,6 @@ class KnowledgeSourceSpec(BaseModel):
     display_name: str
     description: str = ""
     icon: str | None = None
-    # D-H1. Author-declared: a declarative extension is a *file* — git-sync'd,
-    # packaged into templates — so a server-side counter would diverge from the
-    # thing the author owns. Editing the spec without raising this is a 422.
-    version: int = Field(default=1, ge=1)
     params: list[ParamField] = Field(default_factory=list)
     credentials: list[CredentialRequirement] = Field(default_factory=list)
     operation: HttpOperationSpec
@@ -77,6 +74,11 @@ class KnowledgeSourceSpec(BaseModel):
         Caught here rather than at fetch time because this is exactly the class of
         mistake that otherwise surfaces as a confusing runtime error on someone
         else's instance, days after install.
+
+        This is also where `{item.*}` is refused (D-H5): the walk below uses the
+        default namespaces, and a knowledge source has no input item to resolve one
+        against. The refusal is the templating module's, so the scope rule is
+        stated once and enforced everywhere the same way.
         """
         from tamtree_sdk.templating import NAMESPACE_PARAM, placeholders
 

@@ -34,6 +34,7 @@ from tamtree_sdk.groups import (
     GROUP_CREDENTIAL_PROVIDERS,
     GROUP_EMBEDDING_PROVIDERS,
     GROUP_KNOWLEDGE_SOURCES,
+    GROUP_NODES,
     GROUP_VECTOR_STORES,
 )
 from tamtree_sdk.ids import uuid7
@@ -240,7 +241,11 @@ async def api(ext_app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
 
 
 async def _install_declarative(
-    engine: AsyncEngine, workspace_id: str, spec: dict[str, Any] | None = None
+    engine: AsyncEngine,
+    workspace_id: str,
+    spec: dict[str, Any] | None = None,
+    *,
+    family: str = GROUP_KNOWLEDGE_SOURCES,
 ) -> None:
     payload = spec or SOURCE_SPEC
     async with engine.begin() as conn:
@@ -255,7 +260,7 @@ async def _install_declarative(
             {
                 "id": str(uuid7()),
                 "ws": workspace_id,
-                "family": GROUP_KNOWLEDGE_SOURCES,
+                "family": family,
                 "name": payload["kind"],
                 "spec": json.dumps(payload),
             },
@@ -943,3 +948,108 @@ async def test_a_code_extension_can_carry_a_dropdown_spec_too(
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["options"] == [{"value": "eu", "label": "Europe"}]
+
+
+# -- declarative nodes on the palette (H6) -------------------------------------
+
+NODE_SPEC: dict[str, Any] = {
+    "kind": "custom.acme-tickets",
+    "display_name": "Acme Tickets",
+    "description": "Tickets from the Acme API.",
+    "version": 3,
+    "params": [{"name": "project", "label": "Project", "type": "string", "required": True}],
+    "credentials": [{"type": "api_key"}],
+    "operation": {
+        "url": "https://api.acme.example/v2/projects/{param.project}/tickets",
+        "auth": {"kind": "bearer", "credential_field": "api_key"},
+        "response": {"record_path": "data.items"},
+    },
+}
+
+
+async def test_a_declarative_node_is_on_the_palette_with_its_tier_and_version(
+    api: httpx.AsyncClient, ext_app: FastAPI, app_engine: AsyncEngine
+) -> None:
+    """The editor's catalog is what makes the §17.8 matrix row true."""
+    await _install_declarative(
+        app_engine, _current_workspace(ext_app), NODE_SPEC, family=GROUP_NODES
+    )
+
+    resp = await api.get("/api/node-types")
+    assert resp.status_code == 200, resp.text
+    entry = _by_name(resp.json())["custom.acme-tickets"]
+    assert entry["tier"] == "declarative"
+    assert entry["version"] == 3
+    assert entry["kind"] == "action"
+    assert [port["name"] for port in entry["outputs"]] == ["main", "error"]
+    # D-G2's payoff: the params arrive in the vocabulary the panel already reads.
+    assert [param["name"] for param in entry["params"]] == ["project"]
+
+
+async def test_an_installed_node_reports_the_code_tier(api: httpx.AsyncClient) -> None:
+    """The badge is provenance, so every shipped node states its side of it."""
+    resp = await api.get("/api/node-types")
+    entry = _by_name(resp.json())["tamtree.wait"]
+    assert entry["tier"] == "code"
+
+
+async def test_another_workspaces_node_is_not_on_the_palette(
+    api: httpx.AsyncClient, ext_app: FastAPI, app_engine: AsyncEngine
+) -> None:
+    await _install_declarative(
+        app_engine, _current_workspace(ext_app), NODE_SPEC, family=GROUP_NODES
+    )
+    await _register(ext_app, api, "paletteintruder")
+
+    resp = await api.get("/api/node-types")
+    assert "custom.acme-tickets" not in _by_name(resp.json())
+
+
+async def test_a_declarative_node_is_probeable_from_the_inspector(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    """H4's probe, pointed at the node family — one implementation, two surfaces."""
+    state, url = vendor
+    state["payload"] = {"data": {"items": [{"id": "t-1"}]}}
+    spec = {
+        **NODE_SPEC,
+        "credentials": [],
+        "operation": {"url": url, "response": {"record_path": "data.items"}},
+    }
+    await _install_declarative(app_engine, _current_workspace(ext_app), spec, family=GROUP_NODES)
+
+    resp = await api.post(
+        "/api/extensions/nodes/custom.acme-tickets/probe",
+        json={"config": {"project": "atlas"}},
+        headers=CSRF,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is True
+    assert body["sample_records"] == [{"id": "t-1"}]
+
+
+async def test_probing_a_per_item_node_without_an_item_says_so(
+    api: httpx.AsyncClient, ext_app: FastAPI, app_engine: AsyncEngine
+) -> None:
+    """A per-item node's request is shaped by the item it runs for, so the probe
+    explains what to do rather than inheriting a placeholder error."""
+    spec = {
+        "kind": "custom.acme-enrich",
+        "display_name": "Acme Enrich",
+        "operation": {"url": "https://api.acme.example/t/{item.id}", "per_item": True},
+    }
+    await _install_declarative(app_engine, _current_workspace(ext_app), spec, family=GROUP_NODES)
+
+    resp = await api.post(
+        "/api/extensions/nodes/custom.acme-enrich/probe",
+        json={"config": {}},
+        headers=CSRF,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is False
+    assert "sample item" in body["detail"]

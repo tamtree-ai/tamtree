@@ -175,3 +175,134 @@ async def test_reinstalling_a_bumped_package_upgrades_in_place(
     specs = await declarative_source_specs(app_engine, workspace_id)
     assert specs["acme-tickets"].version == 2
     assert specs["acme-tickets"].display_name == "Acme v2"
+
+
+# -- H6: a `Node` travels the same pipeline ------------------------------------
+
+_NODE_SPEC: dict[str, Any] = {
+    "kind": "custom.acme-tickets",
+    "display_name": "Acme Tickets",
+    "params": [{"name": "project", "label": "Project", "type": "string", "required": True}],
+    "credentials": [{"type": "api_key"}],
+    "operation": {
+        "url": "https://api.acme.example/v2/projects/{param.project}/tickets",
+        "auth": {"kind": "bearer", "credential_field": "api_key"},
+        "response": {"record_path": "data.items"},
+    },
+}
+
+_FLOW_USING_THE_NODE: dict[str, Any] = {
+    "flow_type": "pipeline",
+    "nodes": [
+        {
+            "id": "tickets",
+            "type": "custom.acme-tickets",
+            "position": [0.0, 0.0],
+            "params": {"project": "atlas"},
+        }
+    ],
+    "connections": [],
+    "nodes_in_order": ["tickets"],
+}
+
+
+def _node_and_flow_package() -> TemplatePackage:
+    """A package that installs a node *and* a flow that steps through it.
+
+    The interesting case: both land in one transaction, so the flow's validation
+    has to see a node the same import is introducing."""
+    return TemplatePackage(
+        manifest=TemplateManifest(metadata=TemplateMeta(name="acme"), spec=TemplateSpec()),
+        resources=[
+            (
+                "nodes/acme-tickets.yaml",
+                ResourceEnvelope(
+                    kind="Node",
+                    metadata=ResourceMeta(name="acme-tickets"),
+                    # No credential slot: binding one is the credential-mapping
+                    # machinery's job and is covered elsewhere; what this package
+                    # is here to prove is that the *node type* resolves.
+                    spec={
+                        **_NODE_SPEC,
+                        "credentials": [],
+                        "operation": {
+                            "url": "https://api.acme.example/v2/projects/{param.project}/tickets",
+                            "response": {"record_path": "data.items"},
+                        },
+                    },
+                ),
+            ),
+            (
+                "flows/ticket-sync.yaml",
+                ResourceEnvelope(
+                    kind="Flow",
+                    metadata=ResourceMeta(name="ticket-sync"),
+                    spec=_FLOW_USING_THE_NODE,
+                ),
+            ),
+        ],
+    )
+
+
+def test_a_declarative_nodes_own_endpoint_passes_the_slot_lint() -> None:
+    """Same exemption as a knowledge source's, for the same reason: the
+    operation's URL *is* the dependency declaration."""
+    lint_external_slot_refs(_package(_NODE_SPEC, kind="Node"))
+    scan_package_for_secrets(_package(_NODE_SPEC, kind="Node"))
+
+
+@pytest.mark.asyncio
+async def test_a_package_installs_a_node_and_a_flow_that_uses_it(
+    app_engine: AsyncEngine,
+) -> None:
+    from tamtree_server.declarative_extensions import declarative_node_specs
+
+    workspace_id = await _workspace(app_engine, "tplnode")
+    async with app_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        result = await install_template_package(
+            conn,
+            workspace_id,
+            PluginRegistry(),
+            _node_and_flow_package(),
+            credential_map={},
+            model_map={},
+        )
+
+    assert "acme-tickets" in result.nodes
+    assert "ticket-sync" in result.flows
+    specs = await declarative_node_specs(app_engine, workspace_id)
+    assert specs["custom.acme-tickets"].display_name == "Acme Tickets"
+
+
+@pytest.mark.asyncio
+async def test_a_flow_naming_a_node_nobody_installs_is_refused(
+    app_engine: AsyncEngine,
+) -> None:
+    """The overlay widens the catalog; it does not make it permissive."""
+    from tamtree_server.v1 import ApiError
+
+    workspace_id = await _workspace(app_engine, "tplnodemissing")
+    package = TemplatePackage(
+        manifest=TemplateManifest(metadata=TemplateMeta(name="acme"), spec=TemplateSpec()),
+        resources=[
+            (
+                "flows/ticket-sync.yaml",
+                ResourceEnvelope(
+                    kind="Flow",
+                    metadata=ResourceMeta(name="ticket-sync"),
+                    spec=_FLOW_USING_THE_NODE,
+                ),
+            )
+        ],
+    )
+    async with app_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        with pytest.raises(ApiError):
+            await install_template_package(
+                conn, workspace_id, PluginRegistry(), package, credential_map={}, model_map={}
+            )

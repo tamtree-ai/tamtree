@@ -123,6 +123,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.agentresolver import PostgresAgentResolver
     from tamtree_server.crypto import EnvelopeCrypto, resolve_root_key
     from tamtree_server.db import create_engine
+    from tamtree_server.declarative_extensions import PostgresDeclarativeNodeGate
     from tamtree_server.events import RedisRunEventStream
     from tamtree_server.flowprovider import PostgresFlowProvider
     from tamtree_server.guardrail_gateway import PgGuardrailGateway
@@ -234,6 +235,10 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         flows=flows,
         runs=PostgresRunStore(db_engine),
         plugins=PostgresPluginGate(db_engine),
+        # H6: the workspace's declarative nodes. The engine plans and dispatches
+        # them like any other step; this is the seam that interprets the spec,
+        # on the side of §20.2 rule 4 where `tamtree_nodes` may be imported.
+        declarative_nodes=PostgresDeclarativeNodeGate(db_engine, registry=registry),
         events=events,
         # Same root key as the API (§7): the worker decrypts model credentials
         # sealed by /api/models. With an ephemeral dev key both processes must

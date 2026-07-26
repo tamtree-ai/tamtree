@@ -112,6 +112,15 @@ class ExtensionPage(BaseModel):
 class ProbeRequest(BaseModel):
     config: dict[str, Any] = Field(default_factory=dict)
     credential_id: str | None = None
+    item: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "A sample input item for a declarative node whose operation is "
+            "`per_item` and references `{item.*}` (H6). Without one such an "
+            "operation cannot be rendered, and the probe says so rather than "
+            "substituting an empty value."
+        ),
+    )
 
 
 class OptionsRequest(BaseModel):
@@ -307,6 +316,20 @@ async def _resolve_probe_credential(
         ) from error
 
 
+def _needs_an_item(spec: Any) -> bool:
+    """True when the spec's operation cannot be rendered without an input item."""
+    from tamtree_sdk.templating import KNOWN_NAMESPACES, NAMESPACE_ITEM, placeholders
+
+    operation = getattr(spec, "operation", None)
+    if operation is None or not operation.per_item:
+        return False
+    return any(
+        namespace == NAMESPACE_ITEM
+        for text, where in operation.templated_strings()
+        for namespace, _ in placeholders(text, where=where, namespaces=KNOWN_NAMESPACES)
+    )
+
+
 async def _probe_declarative(
     deps: V1Deps, group: str, family: str, name: str, body: ProbeRequest, workspace_id: str
 ) -> ProbeResult:
@@ -335,8 +358,21 @@ async def _probe_declarative(
         spec.operation,
         params=dict(body.config),
         credential=credential,
+        item=body.item,
         block_private=Settings().egress_block_private_effective(),
     )
+    if not outcome.ok and body.item is None and _needs_an_item(spec):
+        # A per-item node's request is shaped by the item it runs for, so a probe
+        # with no item cannot render it. Saying *that* is worth more than the
+        # unresolved-placeholder message it would otherwise inherit.
+        return ProbeResult(
+            ok=False,
+            detail=(
+                "This node runs once per input item and its request references "
+                "`{item.…}`, so testing it needs a sample item. Pin an upstream "
+                "step's output and use ▶ Run from here to see it execute for real."
+            ),
+        )
     return ProbeResult(
         ok=outcome.ok,
         detail=outcome.detail or "",

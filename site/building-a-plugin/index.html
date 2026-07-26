@@ -1078,6 +1078,65 @@ else's instance days after install:</p>
 <li><code>{{</code> and <code>}}</code> escape literal braces, and a stray brace is an error rather than
   text that reaches the wire looking substituted.</li>
 </ul>
+<h2 id="give-a-field-a-real-dropdown">Give a field a real dropdown<a class="headerlink" href="#give-a-field-a-real-dropdown" title="Permanent link">&para;</a></h2>
+<p>A param whose choices come from the vendor — "which project", "which channel" —
+declares how to fetch them instead of asking the user for an opaque id:</p>
+<div class="highlight"><pre><span></span><code><span class="w">  </span><span class="nt">params</span><span class="p">:</span>
+<span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">project</span>
+<span class="w">      </span><span class="nt">label</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Project</span>
+<span class="w">      </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">options</span>
+<span class="w">      </span><span class="nt">load_options</span><span class="p">:</span>
+<span class="w">        </span><span class="nt">operation</span><span class="p">:</span>
+<span class="w">          </span><span class="nt">url</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">https://api.acme.example/v2/projects</span>
+<span class="w">          </span><span class="nt">response</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">record_path</span><span class="p">:</span><span class="w"> </span><span class="nv">values</span><span class="p p-Indicator">}</span>
+<span class="w">        </span><span class="nt">value_key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">id</span><span class="w">           </span><span class="c1"># the record field stored in the config</span>
+<span class="w">        </span><span class="nt">label_key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">name</span><span class="w">         </span><span class="c1"># the record field the user reads</span>
+</code></pre></div>
+<p>The form posts its <strong>current values</strong> to resolve it, so one field can depend on
+an earlier answer:</p>
+<div class="highlight"><pre><span></span><code><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">board</span>
+<span class="w">      </span><span class="nt">label</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Board</span>
+<span class="w">      </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">options</span>
+<span class="w">      </span><span class="nt">load_options</span><span class="p">:</span>
+<span class="w">        </span><span class="nt">operation</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">url</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;https://api.acme.example/v2/projects/{param.project}/boards&quot;</span><span class="p p-Indicator">}</span>
+<span class="w">        </span><span class="nt">value_key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">id</span>
+<span class="w">        </span><span class="nt">label_key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">name</span>
+</code></pre></div>
+<p>Pick a different project and the board list re-fetches; type in an unrelated
+field and it does not. <code>{param.x}</code> must name a declared param, checked when the
+spec is parsed like everywhere else. Pagination is capped at three pages — a list
+that long wants a searchable field, not more pages — and the response is capped
+at 500 options. Records missing <code>value_key</code> or <code>label_key</code> are skipped and
+<em>counted</em>, and the count is shown, because a silently short list sends you
+looking in the wrong place. So does an empty one after a failed fetch, which is
+why a failure renders as an error and never as an empty dropdown.</p>
+<p><code>load_options_method</code> still exists and is not deprecated: it names a loader
+compiled into Tamtree's own frontend, which is the right tool for listing
+Tamtree's own objects (<code>listKnowledgeBases</code>). <code>load_options</code> is the tool for
+listing the vendor's. Static <code>options</code> beat both.</p>
+<h2 id="see-a-response-before-you-ship-it">See a response before you ship it<a class="headerlink" href="#see-a-response-before-you-ship-it" title="Permanent link">&para;</a></h2>
+<p>Press <strong>Test connection</strong> on the source's config form, or call the endpoint
+directly:</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span>/api/extensions/knowledge_sources/acme-tickets/probe<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-d<span class="w"> </span><span class="s1">&#39;{&quot;config&quot;: {&quot;project&quot;: &quot;SUP&quot;}, &quot;credential_id&quot;: &quot;...&quot;}&#39;</span>
+</code></pre></div>
+<p>It runs <strong>your operation</strong>, one page, through the same runtime an ingest uses —
+not a separate validator that could disagree with it — and hands back up to five
+records:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">&quot;ok&quot;</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;status&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">200</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;record_count_on_page&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">37</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">&quot;sample_records&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">&quot;id&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;subject&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;...&quot;</span><span class="p">}]}</span>
+</code></pre></div>
+<p>Get <code>record_path</code> wrong — everybody does, the first time — and it says so with
+the keys that are actually there:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">&quot;ok&quot;</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;status&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">200</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">&quot;detail&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;response: record_path &#39;data.items&#39; does not resolve — no &#39;data&#39; in</span>
+<span class="s2">            the response (available keys there: meta, results)&quot;</span><span class="p">}</span>
+</code></pre></div>
+<p>Pagination is forced to one page, so testing a source configured for ten makes
+exactly one request. The URL goes through the same egress policy a real run
+does: a probe is a normal call, not a way around it, and a private-range address
+is refused here too. Samples are capped at five records and 16 KiB, with a
+trailing <code>"...truncated"</code> marker when the list was shortened — never silently.</p>
 <h2 id="install-it">Install it<a class="headerlink" href="#install-it" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code>tamtree<span class="w"> </span>template<span class="w"> </span>package<span class="w"> </span>.
 tamtree<span class="w"> </span>template<span class="w"> </span>install<span class="w"> </span>&lt;package&gt;<span class="w">      </span><span class="c1"># into any workspace</span>

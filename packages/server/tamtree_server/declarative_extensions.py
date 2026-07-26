@@ -34,12 +34,15 @@ from typing import Any, Protocol, runtime_checkable
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_sdk import PluginRegistry
+from tamtree_sdk.declarative_node_spec import DeclarativeNodeSpec
+from tamtree_sdk.declarative_spec import DeclarativeExtensionSpec
 from tamtree_sdk.extension_manifest import extension_manifest_of
 from tamtree_sdk.extensions import IngestContext, SourceDocument
-from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES
+from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES, GROUP_NODES
 from tamtree_sdk.http_client import SafeHttpClient
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec
+from tamtree_sdk.manifest import NodeManifest
 
 logger = logging.getLogger(__name__)
 
@@ -47,13 +50,16 @@ __all__ = [
     "DECLARATIVE_SPEC_MODELS",
     "DeclarativeExtensionClash",
     "DeclarativeKnowledgeSource",
+    "PostgresDeclarativeNodeGate",
     "ResolvedKnowledgeSource",
     "ResolvedSource",
     "SpecVersionError",
     "check_version_bump",
     "declarative_extension_rows",
+    "declarative_node_specs",
     "declarative_source_specs",
     "resolve_knowledge_source",
+    "resolve_node_manifests",
     "spec_version",
     "upsert_declarative_extension",
     "warn_on_shadowed_declarative_extensions",
@@ -64,8 +70,9 @@ __all__ = [
 # minimal manifest rather than dropped, so a spec that outlives its validator is
 # visible instead of silently missing. Also what `check_version_bump` normalizes
 # through, so key order and omitted defaults never read as a content change.
-DECLARATIVE_SPEC_MODELS: dict[str, type[KnowledgeSourceSpec]] = {
+DECLARATIVE_SPEC_MODELS: dict[str, type[DeclarativeExtensionSpec]] = {
     GROUP_KNOWLEDGE_SOURCES: KnowledgeSourceSpec,
+    GROUP_NODES: DeclarativeNodeSpec,
 }
 
 
@@ -279,23 +286,74 @@ async def declarative_source_specs(
     engine: AsyncEngine, workspace_id: str
 ) -> dict[str, KnowledgeSourceSpec]:
     """Every declarative knowledge source installed in this workspace."""
-    async with engine.begin() as conn:
+    return {
+        name: KnowledgeSourceSpec.model_validate(raw)
+        for name, raw in (
+            await declarative_extension_rows(engine, workspace_id, GROUP_KNOWLEDGE_SOURCES)
+        ).items()
+    }
+
+
+async def declarative_node_manifests_on(conn: Any, workspace_id: str) -> dict[str, NodeManifest]:
+    """This workspace's declarative node manifests, read on an open connection.
+
+    The import paths (template install, git sync) write `Node` resources and the
+    flows that use them in **one** transaction, so they must read the catalog
+    through the same connection — a separate engine read would not see the node
+    the package just installed, and importing a package containing both would
+    fail on the flow with "unknown node type". Committed rows are visible here
+    too, so an import that uses an already-installed node works the same way.
+    """
+    rows = (
         await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            text(
+                "SELECT name, spec FROM declarative_extensions"
+                " WHERE workspace_id = :ws AND family = :family ORDER BY name"
+            ),
+            {"ws": workspace_id, "family": GROUP_NODES},
         )
-        rows = (
-            await conn.execute(
-                text(
-                    "SELECT name, spec FROM declarative_extensions"
-                    " WHERE workspace_id = :ws AND family = :family ORDER BY name"
-                ),
-                {"ws": workspace_id, "family": GROUP_KNOWLEDGE_SOURCES},
-            )
-        ).all()
-    specs: dict[str, KnowledgeSourceSpec] = {}
+    ).all()
+    manifests: dict[str, NodeManifest] = {}
     for row in rows:
         raw = row.spec if isinstance(row.spec, dict) else json.loads(row.spec)
-        specs[str(row.name)] = KnowledgeSourceSpec.model_validate(raw)
+        try:
+            manifests[str(row.name)] = DeclarativeNodeSpec.model_validate(raw).node_manifest()
+        except Exception:
+            logger.warning(
+                "declarative node %r in workspace %s does not validate and is omitted",
+                row.name,
+                workspace_id,
+                exc_info=True,
+            )
+    return manifests
+
+
+async def declarative_node_specs(
+    engine: AsyncEngine, workspace_id: str, *, skip_invalid: bool = False
+) -> dict[str, DeclarativeNodeSpec]:
+    """Every declarative node installed in this workspace (H6).
+
+    `skip_invalid` is for the read paths that serve a *whole flow* — the palette
+    and the engine's manifest overlay. There, one row whose spec no longer parses
+    (a spec written against a later build, an operation whose validation tightened)
+    must not take every other step down with it: the bad row goes missing and is
+    logged, and every good one still resolves. The write paths never pass it —
+    an invalid spec must fail loudly at the moment someone is installing it.
+    """
+    specs: dict[str, DeclarativeNodeSpec] = {}
+    for name, raw in (await declarative_extension_rows(engine, workspace_id, GROUP_NODES)).items():
+        try:
+            specs[name] = DeclarativeNodeSpec.model_validate(raw)
+        except Exception:
+            if not skip_invalid:
+                raise
+            logger.warning(
+                "declarative node %r in workspace %s does not validate against this build "
+                "and is omitted from the catalog",
+                name,
+                workspace_id,
+                exc_info=True,
+            )
     return specs
 
 
@@ -430,7 +488,14 @@ async def upsert_declarative_extension(
 
 def _code_plugin_for(registry: PluginRegistry, family: str, name: str) -> str | None:
     """The plugin providing `name` in `family`, if the code tier already has it."""
-    if family == GROUP_KNOWLEDGE_SOURCES and name in registry.knowledge_sources():
+    installed = (
+        name in registry.knowledge_sources()
+        if family == GROUP_KNOWLEDGE_SOURCES
+        else name in registry.nodes()
+        if family == GROUP_NODES
+        else False
+    )
+    if installed:
         # `provider_plugin` rather than a guess from the module path: this name
         # goes into a message telling someone which plugin to uninstall.
         return registry.provider_plugin(family, name) or "an installed plugin"
@@ -471,6 +536,120 @@ async def resolve_knowledge_source(
     raise KeyError(f"no knowledge source for kind {kind!r}")
 
 
+async def resolve_node_manifests(
+    registry: PluginRegistry,
+    *,
+    workspace_id: str,
+    engine: AsyncEngine | None = None,
+) -> dict[str, NodeManifest]:
+    """The node catalog for one workspace, across both tiers (H6).
+
+    The node family's counterpart to `resolve_knowledge_source`, and shaped
+    differently for a reason: a knowledge source is resolved one kind at a time
+    at ingest, while nodes are resolved a *catalog* at a time — the palette, the
+    validator and the engine's overlay each need the whole set, and asking
+    per-type would be one query per step.
+
+    Registry first, so **code wins a name clash** (D-G5) exactly as it does at
+    every other resolution point: `setdefault` cannot overwrite an installed
+    node, and the clash is separately surfaced by the write refusal and the boot
+    warning rather than silently applied here.
+    """
+    manifests = {name: impl.manifest for name, impl in registry.nodes().items()}
+    if engine is not None:
+        for name, spec in (
+            await declarative_node_specs(engine, workspace_id, skip_invalid=True)
+        ).items():
+            manifests.setdefault(name, spec.node_manifest())
+    return manifests
+
+
+class PostgresDeclarativeNodeGate:
+    """The engine's `DeclarativeNodeGate`, backed by `declarative_extensions` (H6).
+
+    Lives here rather than in `runstore.py` beside `PostgresPluginGate` because
+    it is *this* module's other half: the same table, the same precedence rule,
+    the same spec models — the only difference is which process is asking. It is
+    the seam that lets the engine dispatch a declarative node without importing
+    `tamtree_nodes` (§20.2 rule 4), the same trick `ServerIngestor` plays for the
+    declarative knowledge source.
+
+    Note what it does **not** hold: an HTTP client. The client comes in per call
+    from the step's own context, so the workspace egress policy that applies to
+    the code-tier node in the next step applies here identically (BC-F).
+    """
+
+    def __init__(self, engine: AsyncEngine, *, registry: PluginRegistry) -> None:
+        self._engine = engine
+        self._registry = registry
+
+    async def node_manifests(self, workspace_id: str) -> dict[str, dict[str, Any]]:
+        """This workspace's declarative node manifests, as JSON.
+
+        Only the declarative half: the engine already has the registry, and
+        sending it back would be one wire copy of data it is holding. Rows a code
+        plugin shadows are omitted, so the overlay can never win a clash even if
+        a future caller merged it the other way round."""
+        specs = await declarative_node_specs(self._engine, workspace_id, skip_invalid=True)
+        installed = self._registry.nodes()
+        return {
+            name: spec.node_manifest().model_dump(mode="json")
+            for name, spec in specs.items()
+            if name not in installed
+        }
+
+    async def run_node_operation(
+        self,
+        workspace_id: str,
+        node_type: str,
+        *,
+        params: dict[str, Any],
+        credential: dict[str, str] | None,
+        items: list[dict[str, Any]],
+        http: SafeHttpClient,
+    ) -> list[dict[str, Any]]:
+        """Run the node's operation and shape its records into output items.
+
+        The spec is re-read here rather than carried from planning: a step may
+        execute minutes after the plan was built, and the row it names is the one
+        that should run. Re-reading also means the version discipline (D-H1) has
+        exactly one meaning — what is stored is what executes.
+        """
+        from tamtree_nodes.declarative import execute_operation_for_items
+
+        specs = await declarative_node_specs(self._engine, workspace_id)
+        spec = specs.get(node_type)
+        if spec is None:
+            raise KeyError(f"no declarative node {node_type!r} in this workspace")
+        records = [
+            record
+            async for record in execute_operation_for_items(
+                spec.operation,
+                items=items,
+                params=params,
+                credential=credential,
+                http=http,
+            )
+        ]
+        return [_record_to_item_json(record, spec) for record in records]
+
+
+def _record_to_item_json(record: Any, spec: DeclarativeNodeSpec) -> dict[str, Any]:
+    """One fetched record as one output item's `json` (§17.1).
+
+    A record that is not an object still becomes an item — a CSV row read as
+    text, a line of a `format: text` body — because it is data the flow asked
+    for, and refusing it would make a working operation look broken. `scalar_key`
+    names where it lands rather than leaving it to a convention nobody declared.
+    """
+    output = spec.output
+    if not isinstance(record, dict):
+        return {output.scalar_key: record}
+    if not output.include_keys:
+        return dict(record)
+    return {key: record[key] for key in output.include_keys if key in record}
+
+
 async def warn_on_shadowed_declarative_extensions(
     engine: AsyncEngine, registry: PluginRegistry, workspace_id: str
 ) -> list[str]:
@@ -482,16 +661,18 @@ async def warn_on_shadowed_declarative_extensions(
     would let one workspace's data stop the whole instance.
     """
     shadowed: list[str] = []
-    for name in await declarative_source_specs(engine, workspace_id):
-        owner = _code_plugin_for(registry, GROUP_KNOWLEDGE_SOURCES, name)
-        if owner is not None:
-            shadowed.append(name)
-            logger.warning(
-                "declarative knowledge source %r in workspace %s is shadowed by the code "
-                "plugin %r, which takes precedence (D-G5). Rename the resource or uninstall "
-                "the plugin.",
-                name,
-                workspace_id,
-                owner,
-            )
+    for family in (GROUP_KNOWLEDGE_SOURCES, GROUP_NODES):
+        for name in await declarative_extension_rows(engine, workspace_id, family):
+            owner = _code_plugin_for(registry, family, name)
+            if owner is not None:
+                shadowed.append(name)
+                logger.warning(
+                    "declarative %s %r in workspace %s is shadowed by the code plugin %r, "
+                    "which takes precedence (D-G5). Rename the resource or uninstall the "
+                    "plugin.",
+                    family,
+                    name,
+                    workspace_id,
+                    owner,
+                )
     return shadowed

@@ -92,12 +92,12 @@ from tamtree_server.v1 import (
     _check_skill_attachments,
     _page_query,
     _run_out,
-    _validate_definition,
     check_budget,
     check_compute_entitlements,
     check_concurrency,
     create_conversation,
     post_conversation_message,
+    validate_definition_for_workspace,
 )
 
 __all__ = ["studio_flows_router"]
@@ -404,7 +404,9 @@ async def _fetch_run(conn: AsyncConnection, workspace_id: str, run_id: str) -> A
 
 @studio_flows_router.post("/flows", status_code=201)
 async def create_flow(body: StudioFlowCreate, ctx: WorkspaceDep, deps: DepsDep) -> StudioFlowOut:
-    _validate_definition(body.definition, deps.registry)
+    await validate_definition_for_workspace(
+        body.definition, deps.registry, engine=deps.db, workspace_id=ctx.workspace_id
+    )
     flow_type, task_queue = _flow_routing(body.definition)
     flow_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
@@ -524,7 +526,9 @@ async def update_flow(
     flow_id: str, body: StudioFlowUpdate, ctx: WorkspaceDep, deps: DepsDep
 ) -> StudioFlowOut:
     if body.definition is not None:
-        _validate_definition(body.definition, deps.registry)
+        await validate_definition_for_workspace(
+            body.definition, deps.registry, engine=deps.db, workspace_id=ctx.workspace_id
+        )
     async with _tx(deps, ctx.workspace_id) as conn:
         current = await _fetch_flow(conn, ctx.workspace_id, flow_id)
         # B4: a code-managed flow's source of truth is the repo. A hand-edit needs an
@@ -1191,7 +1195,9 @@ async def test_run(
         # A skill scan may have flipped since the draft was saved (P4.8).
         await _check_skill_attachments(conn, definition, deps.registry)
         await check_budget(conn, ctx.workspace_id)  # P4.9: 402 before the run
-    _validate_definition(definition, deps.registry)
+    await validate_definition_for_workspace(
+        definition, deps.registry, engine=deps.db, workspace_id=ctx.workspace_id
+    )
     # SEC-D3: a draft test-run reaches SubprocessToolRuntime without publishing —
     # gate Code nodes here too (OSS default allows all).
     await check_compute_entitlements(deps.db, ctx, registry=deps.registry, definition=definition)

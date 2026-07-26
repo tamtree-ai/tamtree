@@ -107,6 +107,7 @@ async def run_operation_once(
     params: dict[str, Any],
     credential: dict[str, str] | None,
     block_private: bool,
+    item: dict[str, Any] | None = None,
     limit: int = MAX_SAMPLE_RECORDS,
     max_bytes: int = MAX_SAMPLE_BYTES,
     sample: bool = True,
@@ -127,7 +128,11 @@ async def run_operation_once(
         from tamtree_nodes.declarative import execute_operation
 
         async for record in execute_operation(
-            single_page(operation), params=params, credential=credential, http=client
+            single_page(operation),
+            params=params,
+            credential=credential,
+            item=item,
+            http=client,
         ):
             records.append(record)
             if not sample and len(records) > limit:

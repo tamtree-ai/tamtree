@@ -8,6 +8,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.probe_request_config import ProbeRequestConfig
+    from ..models.probe_request_item_type_0 import ProbeRequestItemType0
 
 
 T = TypeVar("T", bound="ProbeRequest")
@@ -19,13 +20,19 @@ class ProbeRequest:
     Attributes:
         config (Union[Unset, ProbeRequestConfig]):
         credential_id (Union[None, Unset, str]):
+        item (Union['ProbeRequestItemType0', None, Unset]): A sample input item for a declarative node whose operation
+            is `per_item` and references `{item.*}` (H6). Without one such an operation cannot be rendered, and the probe
+            says so rather than substituting an empty value.
     """
 
     config: Union[Unset, "ProbeRequestConfig"] = UNSET
     credential_id: Union[None, Unset, str] = UNSET
+    item: Union["ProbeRequestItemType0", None, Unset] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.probe_request_item_type_0 import ProbeRequestItemType0
+
         config: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.config, Unset):
             config = self.config.to_dict()
@@ -36,6 +43,14 @@ class ProbeRequest:
         else:
             credential_id = self.credential_id
 
+        item: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.item, Unset):
+            item = UNSET
+        elif isinstance(self.item, ProbeRequestItemType0):
+            item = self.item.to_dict()
+        else:
+            item = self.item
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -43,12 +58,15 @@ class ProbeRequest:
             field_dict["config"] = config
         if credential_id is not UNSET:
             field_dict["credential_id"] = credential_id
+        if item is not UNSET:
+            field_dict["item"] = item
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.probe_request_config import ProbeRequestConfig
+        from ..models.probe_request_item_type_0 import ProbeRequestItemType0
 
         d = dict(src_dict)
         _config = d.pop("config", UNSET)
@@ -67,9 +85,27 @@ class ProbeRequest:
 
         credential_id = _parse_credential_id(d.pop("credential_id", UNSET))
 
+        def _parse_item(data: object) -> Union["ProbeRequestItemType0", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                item_type_0 = ProbeRequestItemType0.from_dict(data)
+
+                return item_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["ProbeRequestItemType0", None, Unset], data)
+
+        item = _parse_item(d.pop("item", UNSET))
+
         probe_request = cls(
             config=config,
             credential_id=credential_id,
+            item=item,
         )
 
         probe_request.additional_properties = d

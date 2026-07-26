@@ -1331,7 +1331,7 @@ Both tiers share the same manifest, the same inventory endpoint, the same config
 | Model / embedding profile | ✅ **primary** — `ModelProfile` over LiteLLM | ✅ `tamtree.embedding_providers` | config covers every remote API; code is needed only for **in-process** execution LiteLLM cannot express (bundled ONNX, local runtimes) |
 | Reranker | ✅ `ModelProfile` with `modality: rerank` | ✅ `tamtree.rerankers` | same split as above |
 | Knowledge source | ✅ `KnowledgeSource` resource kind | ✅ `tamtree.knowledge_sources` | REST/HTTP shapes are pure config; SDK-shaped vendors (S3 pagination, OAuth refresh, native-format export) need code |
-| Node / connector | ✅ `HttpOperationSpec` (§17.3); palette wiring is a follow-on | ✅ `tamtree.nodes` | already this document's stated intent: "declarative manifest or programmatic class" (§14.1) |
+| Node / connector | ✅ `Node` resource kind — a workspace-scoped row that appears on the palette and executes through the §17.3 runtime (D-H5); `kind: "action"` only, one `main` port each way | ✅ `tamtree.nodes` | already this document's stated intent: "declarative manifest or programmatic class" (§14.1) |
 | Trigger node | ❌ declarative (v1) — polling dedupe/cursor semantics not yet specced (planned: DP-H H8) | ✅ code via `tamtree.nodes`, `kind: "trigger"` | the spec needs state (cursor persistence, dedupe keys) that `HttpOperationSpec` deliberately does not carry |
 | Credential type | ✅ `spec.credential_types` on a template package | ✅ `tamtree.credential_types` | data only, no behaviour — either carrier works |
 | **Vector store** | ❌ **code-only** | ✅ `tamtree.vector_stores` | wire protocols, client libraries, index lifecycle and hybrid-fusion semantics are not expressible in config |
@@ -1630,7 +1630,7 @@ Validation (one function, used by editor save, publish, Git-sync pull, template 
 
 ```yaml
 apiVersion: tamtree.dev/v1
-kind: Flow                     # Flow | Agent | Skill | Persona | Policy | KnowledgeBase | ModelProfile | KnowledgeSource | Trigger | Widget
+kind: Flow                     # Flow | Agent | Skill | Persona | Policy | KnowledgeBase | ModelProfile | KnowledgeSource | Node | Trigger | Widget
 metadata:
   name: support-triage         # workspace-unique slug per kind
   displayName: Support triage
@@ -1650,10 +1650,17 @@ Per-kind `spec` → §10.2 mapping (normative):
 | Trigger | `type: api\|webhook\|schedule\|chat` + config — **imports disabled** | `triggers` |
 | Widget | widget config + origin allowlist | `widgets` |
 | KnowledgeSource | `KnowledgeSourceSpec` — declared `params`/`credentials` + an `HttpOperationSpec` (§17.3) + a record mapping | `declarative_extensions` |
+| Node | `DeclarativeNodeSpec` — declared `params`/`credentials` + an `HttpOperationSpec` (§17.3) + an output mapping; `kind` namespaced `custom.*` | `declarative_extensions` (`family = tamtree.nodes`) |
 
 **`KnowledgeSource` is the first kind that carries an *extension* rather than content** (§17.8, declarative tier). Its `params` / `credentials` / `display_name` block *is* an `ExtensionManifest` in YAML form, materialized on install with `tier` **forced** to `declarative` — a resource cannot claim to be a code extension whatever it says. It installs at runtime through the existing template pipeline, so it inherits the secret scan, draft install and promotion gate, and no tenant code ever executes.
 
 Two rules meet awkwardly in this resource and both must hold. The A2 lint that bans a raw endpoint in a packaged resource applies to a resource *referencing* a dependency by slot, **not** to the dependency's own declaration — a `KnowledgeSource`'s `operation.url` is legitimately a literal endpoint, so that subtree is exempt while the rest of the resource is linted normally. The secret scan is *not* relaxed: `{credential.*}` is the correct way to author auth and passes, while a literal token pasted into `operation.headers` is caught, which is the obvious authoring mistake. Credential *binding* rides the existing `TemplateRequires.credentials` slot mechanism — no new machinery.
+
+**`Node` is the second such kind, and the one most people mean by "add an integration"** (D-H5). It is the same spec shape and the same runtime, landing on the canvas: a row in `declarative_extensions` under `family = tamtree.nodes`, materialized into an ordinary §17.2 `NodeManifest` so the palette lists it, the existing param panel renders it with **zero** new field types, and the engine plans and dispatches it exactly as it does an installed node. `NodeManifest.tier` is the only thing that marks it out, and it is provenance for a palette badge — never a behavioural branch.
+
+Four fences are normative, because each is something the model could express and deliberately does not. **`kind: "action"` only** — a trigger needs the cursor state and dedupe keys `HttpOperationSpec` does not carry (that is the Trigger-node row above). **One `main` port each way**, plus the standard `error` port; custom topologies are a graph-semantics change, not a connector one. **`{item.*}` resolves one dot level**, and only inside a declarative node's operation — a `KnowledgeSource` or a `load_options` dropdown referencing it is a *parse* error, since neither has an input item. And **no new trust surface**: the operation executes through the step's own `SafeHttpClient` under the workspace egress policy, with the same parse-time templating rules, so a declarative node can reach nothing a code node could not.
+
+Precedence is D-G5's, verbatim: **code wins a name clash**, refused on write with the owning plugin named, and warned at boot for a row that predates the plugin. The `custom.` prefix on the `kind` exists for the same reason — a row that could be called `tamtree-nodes.slack` would read, in a stored flow definition, exactly like the shipped node it is not.
 
 **3. Worked example — Flow (pipeline), the golden-file shape** (`examples/` files are exactly this):
 

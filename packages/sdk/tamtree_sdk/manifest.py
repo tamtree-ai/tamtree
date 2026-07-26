@@ -4,7 +4,13 @@ from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from tamtree_sdk.templating import NAMESPACE_CREDENTIAL, placeholders, validate_template
+from tamtree_sdk.templating import (
+    KNOWN_NAMESPACES,
+    NAMESPACE_CREDENTIAL,
+    placeholders,
+    validate_template,
+)
+from tamtree_sdk.tiers import ExtensionTier
 
 # Server-enforced ceiling on a declarative operation's page walk. A spec is free
 # to ask for fewer; asking for more is refused at parse time (§17.3).
@@ -112,14 +118,23 @@ class HttpOperationSpec(BaseModel):
     """Declarative connector operation (WS2/OC3, §17.3) — the implementation half
     of a declarative extension, interpreted by a generic core runtime.
 
-    One spec, one runtime, consumed by declarative knowledge sources and (later)
-    declarative nodes: the shape is deliberately family-agnostic, because a
+    One spec, one runtime, consumed by declarative knowledge sources (G5) and
+    declarative nodes (H6): the shape is deliberately family-agnostic, because a
     second near-identical executor per family is exactly the duplication the
     two-tier model exists to prevent.
 
     Every string field supports `{param.x}` / `{credential.y}` templating
     (`templating.py`), validated here at parse time so a malformed or unsafe spec
     is refused before anything executes.
+
+    **Which namespaces are in scope is the embedding spec's call, not this one's.**
+    An operation is family-agnostic, and `{item.x}` is meaningful only where there
+    *is* an input item (a declarative node, §6.6 `per_item`). So this validator
+    checks the templates are well *formed* against every known namespace, and each
+    embedding spec re-walks the same strings with the namespaces it actually
+    admits — `DeclarativeNodeSpec` allows `item` in its operation, and
+    `KnowledgeSourceSpec` and `LoadOptionsSpec` refuse it. Both checks are parse
+    time, so no spec that references an item it will never have can reach storage.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -137,7 +152,7 @@ class HttpOperationSpec(BaseModel):
     @model_validator(mode="after")
     def _templates_are_well_formed_and_safe(self) -> "HttpOperationSpec":
         for text, where in self.templated_strings():
-            validate_template(text, where=where)
+            validate_template(text, where=where, namespaces=KNOWN_NAMESPACES)
         self._refuse_credentials_in_the_url_authority()
         return self
 
@@ -162,7 +177,9 @@ class HttpOperationSpec(BaseModel):
         mistyped URL exfiltrate the secret itself, so it is refused outright —
         credentials belong in headers, query, body or `auth`."""
         authority = self.url.split("/", 3)[:3]  # scheme:, '', host[:port]
-        for namespace, name in placeholders("/".join(authority), where="url"):
+        for namespace, name in placeholders(
+            "/".join(authority), where="url", namespaces=KNOWN_NAMESPACES
+        ):
             if namespace == NAMESPACE_CREDENTIAL:
                 raise ValueError(
                     f"url: {{credential.{name}}} appears in the scheme or host — refused. "
@@ -298,6 +315,12 @@ class NodeManifest(BaseModel):
     icon: str | None = None
     version: int = 1
     abstract: bool = False  # True = base manifest only; not registered in the palette
+    # H6/G9: provenance for the palette, never behaviour. A workspace's
+    # declarative node and an installed code node are dispatched, validated and
+    # pinned identically; the badge exists so someone reading the palette knows
+    # which of the two they are looking at, which is exactly G9's rule for the
+    # inventory. Defaulted, so every code manifest ever written is unchanged.
+    tier: ExtensionTier = "code"
     kind: Literal["action", "trigger", "ai_root", "ai_sub"]
     inputs: list[PortSpec]
     outputs: list[PortSpec]

@@ -24,6 +24,7 @@ from tamtree_engine.lifecycle import RunLifecycleStatus
 if TYPE_CHECKING:
     from tamtree_sdk.events import RunEvent, TokenEvent
     from tamtree_sdk.guardrails import GuardrailEventRecord, GuardrailRule
+    from tamtree_sdk.http_client import SafeHttpClient
 
     from tamtree_engine.models import (
         CodePackageResolveResult,
@@ -331,6 +332,56 @@ class RunStore(Protocol):
         baseline, an unchanged feed (`ok`), a gated skip (`skipped`), or a
         failed poll (`error`, sanitized message). Own best-effort transaction:
         observability never blocks execution (I8/P7.6)."""
+        ...
+
+
+@runtime_checkable
+class DeclarativeNodeGate(Protocol):
+    """§17.8/H6 the workspace's declarative nodes, as the engine sees them.
+
+    A declarative node is a row of tenant data, not an installed implementation,
+    so `registry.nodes()` cannot answer for it — and the generic §17.3 runtime
+    that executes one lives in `packages/nodes`, which the engine may not import
+    (§20.2 rule 4). This seam is how both facts are honoured at once: the engine
+    plans and dispatches the step, and the *implementation* of "run this spec"
+    stays on the other side of the boundary, exactly as `Ingestor` does for the
+    declarative knowledge source.
+
+    A worker booted without this gate (the CLI local runner, the kernel smoke
+    test, any registry-only boot) simply has no declarative nodes — the palette
+    and the dispatch degrade to the registry, which is the pre-H6 behaviour.
+    """
+
+    async def node_manifests(self, workspace_id: str) -> dict[str, dict[str, Any]]:
+        """`{type: NodeManifest-as-JSON}` for this workspace's declarative nodes.
+
+        Plain dicts rather than models so the seam carries data, not a shared
+        class; the engine validates them into `NodeManifest` on arrival. A row
+        whose spec no longer parses is omitted rather than raising — one bad row
+        must not stop every other step in the flow from planning."""
+        ...
+
+    async def run_node_operation(
+        self,
+        workspace_id: str,
+        node_type: str,
+        *,
+        params: dict[str, Any],
+        credential: dict[str, str] | None,
+        items: list[dict[str, Any]],
+        http: "SafeHttpClient",
+    ) -> list[dict[str, Any]]:
+        """Execute one declarative node's operation and return its output records.
+
+        Already shaped by the node's `output` spec — objects, one per output
+        item — so the engine wraps each in an `Item` and nothing else. Shaping
+        belongs beside the spec that declares it, not in two places.
+
+        `http` is **the step's own client** (`ctx.http()`), not one the gate
+        builds: BC-F says a declarative node introduces no new trust surface, and
+        the cheapest way to mean it is to give it the same egress-policed client
+        the code-tier node in the next step is using. A second client here would
+        be a second place for the policy to drift."""
         ...
 
 

@@ -259,6 +259,11 @@ export interface paths {
          *     validate must see it as absent). `tamtree validate --against <url>` reads
          *     this to check a compiled flow's `type_version` pins + `apiVersion` before a
          *     push, without a studio round-trip.
+         *
+         *     Workspace-scoped since H6, because half the catalog now is: a declarative
+         *     node is a row in the workspace's own `declarative_extensions`, and a flow
+         *     validated against a target has to see it or every pin on one reads as "not
+         *     installed on the target". Another tenant's nodes are invisible here.
          */
         get: operations["list_node_types_v1_node_types_get"];
         put?: never;
@@ -2021,14 +2026,23 @@ export interface components {
          * @description Declarative connector operation (WS2/OC3, §17.3) — the implementation half
          *     of a declarative extension, interpreted by a generic core runtime.
          *
-         *     One spec, one runtime, consumed by declarative knowledge sources and (later)
-         *     declarative nodes: the shape is deliberately family-agnostic, because a
+         *     One spec, one runtime, consumed by declarative knowledge sources (G5) and
+         *     declarative nodes (H6): the shape is deliberately family-agnostic, because a
          *     second near-identical executor per family is exactly the duplication the
          *     two-tier model exists to prevent.
          *
          *     Every string field supports `{param.x}` / `{credential.y}` templating
          *     (`templating.py`), validated here at parse time so a malformed or unsafe spec
          *     is refused before anything executes.
+         *
+         *     **Which namespaces are in scope is the embedding spec's call, not this one's.**
+         *     An operation is family-agnostic, and `{item.x}` is meaningful only where there
+         *     *is* an input item (a declarative node, §6.6 `per_item`). So this validator
+         *     checks the templates are well *formed* against every known namespace, and each
+         *     embedding spec re-walks the same strings with the namespaces it actually
+         *     admits — `DeclarativeNodeSpec` allows `item` in its operation, and
+         *     `KnowledgeSourceSpec` and `LoadOptionsSpec` refuse it. Both checks are parse
+         *     time, so no spec that references an item it will never have can reach storage.
          */
         HttpOperationSpec: {
             auth?: components["schemas"]["HttpAuthSpec"] | null;
@@ -3305,6 +3319,13 @@ export interface components {
             };
             /** Credential Id */
             credential_id?: string | null;
+            /**
+             * Item
+             * @description A sample input item for a declarative node whose operation is `per_item` and references `{item.*}` (H6). Without one such an operation cannot be rendered, and the probe says so rather than substituting an empty value.
+             */
+            item?: {
+                [key: string]: unknown;
+            } | null;
         };
         /** ProbeResult */
         ProbeResult: {

@@ -64,4 +64,13 @@ from typing import Final
 # An `options` field can now be satisfied by `load_options` as well as by
 # `options` or `load_options_method` — a loosened requirement, so no manifest
 # that validated before fails now. `^1.x` pins load unchanged.
-CONTRACTS_VERSION: Final = "1.9.0"
+# 1.10.0 (DP-H batch 3): additive — declarative nodes on the canvas. H6 adds
+# `DeclarativeNodeSpec` / `NodeOutputSpec`, the `DeclarativeExtensionSpec` base
+# both declarative spec models now share, the `Node` resource kind, the
+# `{item.*}` templating namespace (opt-in through the new `namespaces=` argument,
+# so every existing caller keeps exactly the two it had), and `NodeManifest.tier`
+# — defaulted to `"code"`, so every manifest ever written still validates, and
+# the field is provenance the palette reads rather than behaviour. H7 (`tamtree
+# extension eject`) is CLI surface and adds no contract. No Protocol gained a
+# member; `^1.x` pins load unchanged.
+CONTRACTS_VERSION: Final = "1.10.0"

@@ -43,12 +43,14 @@ from tamtree_sdk import (
     ResourceMeta,
     uuid7,
 )
-from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES
+from tamtree_sdk.declarative_node_spec import DeclarativeNodeSpec
+from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES, GROUP_NODES
 from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec
 
 from tamtree_server.declarative_extensions import (
     DeclarativeExtensionClash,
     SpecVersionError,
+    declarative_node_manifests_on,
     upsert_declarative_extension,
 )
 from tamtree_server.template_io import (
@@ -71,6 +73,7 @@ _KIND_DIRS = {
     "Persona": "personas",
     "KnowledgeBase": "knowledge",
     "KnowledgeSource": "knowledge-sources",
+    "Node": "nodes",
 }
 _SKILLS_DIR = "skills"
 
@@ -298,14 +301,16 @@ async def export_workspace(conn: AsyncConnection, registry: PluginRegistry) -> W
     declarative_rows = (
         await conn.execute(
             text(
-                "SELECT name, spec FROM declarative_extensions WHERE family = :family ORDER BY name"
+                "SELECT name, spec, family FROM declarative_extensions"
+                " WHERE family = ANY(CAST(:families AS text[])) ORDER BY family, name"
             ),
-            {"family": GROUP_KNOWLEDGE_SOURCES},
+            {"families": [GROUP_KNOWLEDGE_SOURCES, GROUP_NODES]},
         )
     ).all()
     for source in declarative_rows:
         raw = source.spec if isinstance(source.spec, dict) else json.loads(source.spec)
-        _add("KnowledgeSource", str(source.name), str(source.name), raw)
+        kind = "Node" if str(source.family) == GROUP_NODES else "KnowledgeSource"
+        _add(kind, str(source.name), str(source.name), raw)
     for profile in profile_rows:
         _add(
             "ModelProfile",
@@ -551,33 +556,40 @@ async def import_workspace(
             await _create_profile(conn, workspace_id, name, cols)
             report.created_("ModelProfile", name)
 
-    # --- declarative knowledge sources (G5) ---
-    for _, source in _envelopes(snapshot, "KnowledgeSource"):
-        try:
-            source_spec = KnowledgeSourceSpec.model_validate(source.spec)
-        except ValidationError as error:
-            raise TemplateError(
-                "sync_invalid",
-                f"KnowledgeSource {source.metadata.name!r} is not a valid spec: {error}",
-            ) from error
-        try:
-            await upsert_declarative_extension(
-                conn,
-                workspace_id=workspace_id,
-                family=GROUP_KNOWLEDGE_SOURCES,
-                name=source_spec.kind,
-                spec=source.spec,
-                registry=registry,
-                managed_by="code",
-            )
-        except DeclarativeExtensionClash as error:
-            raise TemplateError("declarative_extension_clash", str(error)) from error
-        except SpecVersionError as error:
-            # D-H1 applies to git sync identically: a repo is just another author,
-            # and "it came from the repo" is not a licence to change behaviour
-            # under flows that already resolve this name.
-            raise TemplateError("spec_version_not_bumped", str(error)) from error
-        report.updated_("KnowledgeSource", source.metadata.name)
+    # --- declarative extensions: knowledge sources (G5) and nodes (H6) ---
+    # Before flows, deliberately: a sync that adds a node and a flow using it
+    # must install the node first or the flow fails validation on a type the
+    # same commit is introducing.
+    for kind, family, model in (
+        ("KnowledgeSource", GROUP_KNOWLEDGE_SOURCES, KnowledgeSourceSpec),
+        ("Node", GROUP_NODES, DeclarativeNodeSpec),
+    ):
+        for _, resource in _envelopes(snapshot, kind):
+            try:
+                spec_model = model.model_validate(resource.spec)
+            except ValidationError as error:
+                raise TemplateError(
+                    "sync_invalid",
+                    f"{kind} {resource.metadata.name!r} is not a valid spec: {error}",
+                ) from error
+            try:
+                await upsert_declarative_extension(
+                    conn,
+                    workspace_id=workspace_id,
+                    family=family,
+                    name=spec_model.kind,
+                    spec=resource.spec,
+                    registry=registry,
+                    managed_by="code",
+                )
+            except DeclarativeExtensionClash as error:
+                raise TemplateError("declarative_extension_clash", str(error)) from error
+            except SpecVersionError as error:
+                # D-H1 applies to git sync identically: a repo is just another
+                # author, and "it came from the repo" is not a licence to change
+                # behaviour under flows that already resolve this name.
+                raise TemplateError("spec_version_not_bumped", str(error)) from error
+            report.updated_(kind, resource.metadata.name)
 
     # --- agents (refs resolved by name) ---
     id_maps = {
@@ -967,7 +979,13 @@ async def _upsert_flow(
             node["credentials"][cred_type] = credentials.get(str(cred_ref), str(cred_ref))
 
     rewritten = FlowDefinition.model_validate(data)
-    _validate_definition(rewritten, registry)
+    # On this connection: a sync applies `Node` resources and the flows that use
+    # them in the same transaction (H6).
+    _validate_definition(
+        rewritten,
+        registry,
+        extra_manifests=await declarative_node_manifests_on(conn, workspace_id),
+    )
     await _check_skill_attachments(conn, rewritten, registry)
     flow_type, task_queue = _flow_routing(rewritten)
 

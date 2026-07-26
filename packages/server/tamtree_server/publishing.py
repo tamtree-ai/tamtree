@@ -118,9 +118,9 @@ async def stage_publish(
     from tamtree_server.v1 import (
         ApiError,
         _check_skill_attachments,
-        _validate_definition,
         check_budget,
         check_compute_entitlements,
+        validate_definition_for_workspace,
     )
 
     flow = (
@@ -138,7 +138,9 @@ async def stage_publish(
     if not draft:
         raise ApiError(409, "conflict", f"flow {flow_id} has no draft definition")
     definition = FlowDefinition.model_validate(draft)
-    _validate_definition(definition, registry)
+    await validate_definition_for_workspace(
+        definition, registry, engine=db, workspace_id=workspace_id
+    )
     # SEC-D3: refuse to publish a Code-node flow the workspace tier forbids
     # before it can be triggered on shared compute (OSS default allows all).
     await check_compute_entitlements(db, ctx, registry=registry, definition=definition)

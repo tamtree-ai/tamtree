@@ -103,7 +103,7 @@ export function RecentActivity({ range: controlledRange, onRangeChange, onSelect
         </p>
       )}
 
-      <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="mt-4 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         <StatTile
           label="Stepped in"
           value={data ? data.actions_taken : '—'}
@@ -128,6 +128,7 @@ export function RecentActivity({ range: controlledRange, onRangeChange, onSelect
         <StatTile
           label="Couldn’t run"
           value={hasJudge ? (data ? data.detector_errors : '—') : '—'}
+          tone={!hasJudge ? 'muted' : data && data.detector_errors > 0 ? 'alert' : undefined}
           detail={
             !hasJudge
               ? 'Set a judge model above to enable the deep checks.'

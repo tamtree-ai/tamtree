@@ -804,8 +804,8 @@ snake_case; plural table names; PK `id uuid` (UUIDv7); `created_at/updated_at ti
 
 | Migration owner (package) | Tables | Write grants (roles) |
 |---|---|---|
-| engine | `flows`, `flow_versions`, `triggers`, `webhooks`, `runs`, `run_steps` | `tamtree_engine`; `runs`/`run_steps` also `tamtree_ai` (agent/crew activities persist steps — single logical writer path via the SDK `StepWriter`) |
-| ai | `agents` + `agent_*` joins, `model_profiles`, `model_pricing`, `conversations`, `end_users`, `agent_memories`, `personas`, `policies`, `skills`, `skill_versions`, `tools`, `idempotency_keys` | `tamtree_ai` |
+| engine | `flows`, `flow_versions`, `triggers`, `webhooks`, `runs`, `run_steps` | `tamtree_engine`; `runs`/`run_steps` also `tamtree_ai` (agent/crew activities persist steps — single logical writer path via the SDK `StepWriter`); **admission** also `tamtree_app` (see below) |
+| ai | `agents` + `agent_*` joins, `model_profiles`, `model_pricing`, `conversations`, `end_users`, `agent_memories`, `personas`, `policies`, `skills`, `skill_versions`, `tools`, `idempotency_keys` | `tamtree_ai`; `conversations` **admission** also `tamtree_app` |
 | knowledge (batch) | `knowledge_bases`, `kb_documents`, `kb_chunks`, `kb_ingestions` | `tamtree_batch` |
 | evals (batch) | `eval_suites`, `eval_cases`, `eval_runs`, `promotion_gates`, `feedback`, `online_eval_samples`, `quality_rollups`, `change_proposals` | `tamtree_batch`; `feedback` also `tamtree_app` (API writes user feedback) |
 | guardrails | `guardrail_events` | append-only: `INSERT` for `tamtree_ai` (inline tier) + `tamtree_batch` (async tier); no `UPDATE`/`DELETE` for anyone |
@@ -813,7 +813,9 @@ snake_case; plural table names; PK `id uuid` (UUIDv7); `created_at/updated_at ti
 | shared append | `usage_ledger` | append-only: `INSERT` for all worker roles via the SDK ledger contract; no `UPDATE`/`DELETE` |
 | ai (isolated schema) | `threads.*` (checkpointer tables, §10.3) | `tamtree_threads` — granted **only** to ai-workers |
 
-*Validation:* a grants test connects as each role and asserts a write to a non-owned table fails at the DB layer; adding a table without an ownership row fails a CI schema-inventory check (§19.4).
+**Admission is an API write (normative, migration 0053).** The API is the *admission* writer for engine- and ai-owned rows, and the split is by verb, not by table: the request path creates the row, the worker moves it through its lifecycle. `tamtree_app` therefore holds `INSERT` on `runs` (every entry surface — `/v1/flows/{id}/run`, the studio test run, the webhook receiver, the MCP server, a chat message), `conversations` (studio test chat, widget), `flow_versions` (publish stages the immutable candidate), and `triggers`/`trigger_state`/`webhooks` (registration follows publish); `DELETE` on `flows`/`triggers`/`webhooks`; and a **column-scoped** `UPDATE` on `flows` (`name`, `folder_id`, `is_active`, `active_version_id`, `updated_at`, plus `draft_definition`/`flow_type`/`task_queue` from 0037 and `managed_by` from 0050), `conversations` (`current_workflow_id`, `last_active_at`, `updated_at`, `end_user_id`), and `triggers` (`temporal_schedule_id`). What stays out of reach is the point: the app role cannot write a run's `status`, a `run_steps` row, a `flow_versions` `definition`, or any row's `workspace_id`. The API process connects on exactly one engine (`runtime_database_url()`), so there is no second role to fall back on — an ungranted request-path write is a 500, not a downgrade.
+
+*Validation:* a grants test connects as each role and asserts a write to a non-owned table fails at the DB layer; the app role's full admission matrix (positive *and* denied) is exercised as `tamtree_app` in `test_app_role_admission_grants.py`, because the rest of the suite connects as the schema owner, where a missing grant is invisible. Adding a table without an ownership row fails a CI schema-inventory check (§19.4).
 
 ### 10.2 Core tables (column-level, normative)
 

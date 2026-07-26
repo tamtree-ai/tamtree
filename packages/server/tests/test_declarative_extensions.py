@@ -17,6 +17,7 @@ from tamtree_sdk import PluginRegistry
 from tamtree_sdk.extensions import IngestContext
 from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES
 from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec
+from tamtree_sdk.testing import FakeIngestContext
 from tamtree_server.declarative_extensions import (
     DeclarativeExtensionClash,
     DeclarativeKnowledgeSource,
@@ -74,12 +75,11 @@ async def _install(
         )
 
 
-class _Ctx:
-    """Minimal `IngestContext`."""
+class _Ctx(FakeIngestContext):
+    """The SDK's `IngestContext` v2 fake, plus the raw-bytes log these tests read."""
 
-    def __init__(self) -> None:
-        self.workspace_id = "ws"
-        self.kb_id = "kb"
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(workspace_id="ws", kb_id="kb", **kwargs)
         self.stored: list[bytes] = []
 
     async def put_object(self, data: bytes, mime_type: str) -> str:
@@ -293,7 +293,8 @@ async def test_fetch_returns_an_iterator_rather_than_being_a_generator() -> None
     """`KnowledgeSourceContract` awaits `fetch(...)`; an async *generator* would
     raise there, so the coroutine-returning-iterator shape is load-bearing."""
     source = DeclarativeKnowledgeSource(KnowledgeSourceSpec.model_validate(SPEC))
-    iterator = await source.fetch({"project": "ACME"}, _Ctx())
+    ctx = _Ctx(credentials={"cred-1": {"api_key": "t"}})
+    iterator = await source.fetch({"project": "ACME", "credential_id": "cred-1"}, ctx)
     assert hasattr(iterator, "__anext__")
 
 
@@ -451,23 +452,19 @@ async def test_a_declarative_source_ingests_end_to_end(
     assert await adapter.keyword_search(workspace_id, kb_id, "word", k=10)
 
 
-async def test_a_credential_is_taken_from_the_context_once_one_exists() -> None:
-    """Forward compatibility with `IngestContext` v2 (G8).
-
-    A declarative source declares *which* credential type it needs; resolving one
-    is the context's job. v1 has no `credential()`, so the adapter duck-types it —
-    this asserts the wiring, so G8 is a context change and not a source change.
-    """
+async def test_a_credential_is_taken_from_the_context() -> None:
+    """A declarative source declares *which* credential type it needs; resolving
+    one is the context's job, which `IngestContext` v2 (G8) is what made real."""
     from tamtree_nodes.declarative import execute_operation
 
     class _CtxWithCredential(_Ctx):
         def __init__(self) -> None:
-            super().__init__()
+            super().__init__(credentials={"cred-1": {"api_key": "resolved-token"}})
             self.asked_for: list[str] = []
 
         async def credential(self, credential_id: str) -> dict[str, str]:
             self.asked_for.append(credential_id)
-            return {"api_key": "resolved-token"}
+            return await super().credential(credential_id)
 
     from tamtree_server.declarative_extensions import _resolve_credential
 
@@ -503,3 +500,13 @@ async def test_a_source_with_no_auth_needs_no_credential() -> None:
         {**SPEC, "credentials": [], "operation": {"url": "https://api.acme.example/x"}}
     )
     assert await _resolve_credential(spec, {}, _Ctx()) == {}
+
+
+async def test_an_authenticating_source_with_nothing_bound_says_so() -> None:
+    """Sending the request unauthenticated would surface as a 401 the author has
+    to work backwards from; this names what is actually wrong."""
+    from tamtree_server.declarative_extensions import _resolve_credential
+
+    spec = KnowledgeSourceSpec.model_validate(SPEC)
+    with pytest.raises(ValueError, match="binds no `credential_id`"):
+        await _resolve_credential(spec, {"project": "ACME"}, _Ctx())

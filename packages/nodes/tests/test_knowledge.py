@@ -13,12 +13,18 @@ from tamtree_nodes.knowledge import (
 )
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.extension_manifest import extension_manifest_of
+from tamtree_sdk.testing import FakeIngestContext as SdkFakeIngestContext
 
 
-class FakeIngestContext:
+class FakeIngestContext(SdkFakeIngestContext):
+    """The SDK's v2 fake, plus the `(data, mime_type)` log these tests assert on.
+
+    Subclassed rather than re-implemented now that `IngestContext` is v2 (G8): a
+    hand-rolled v1-shaped context no longer satisfies the Protocol, and a second
+    copy of the four new methods here would drift from the real one."""
+
     def __init__(self) -> None:
-        self.workspace_id = "ws-1"
-        self.kb_id = "kb-1"
+        super().__init__(workspace_id="ws-1", kb_id="kb-1")
         self.stored: list[tuple[bytes, str]] = []
 
     async def put_object(self, data: bytes, mime_type: str) -> str:

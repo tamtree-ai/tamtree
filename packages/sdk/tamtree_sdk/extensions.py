@@ -9,6 +9,8 @@ from typing import Any, ClassVar, Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
 
+from tamtree_sdk.http_client import SafeHttpClient
+
 
 class GuardrailContext(BaseModel):
     """Context handed to detectors for one check pass.
@@ -91,12 +93,64 @@ class SourceDocument(BaseModel):
 
 @runtime_checkable
 class IngestContext(Protocol):
-    """Object-store access handed to knowledge sources during ingestion."""
+    """What the platform hands a knowledge source during ingestion (v2, D-G8).
+
+    v1 was `{workspace_id, kb_id, put_object}` — object-store access and nothing
+    else. That is why every credential-bearing or discovery-shaped source had to
+    be written *inside* `packages/server`, reaching past this contract to the
+    server's internals: an S3 source needs a credential, a Drive source needs a
+    credential and OAuth refresh, a crawl needs to create child documents, and a
+    long fetch needs to say where it has got to. None of it was reachable.
+
+    The four additions below close that. They are additive for the *source* side
+    (BC-A): a source written against v1 calls none of them and is unaffected, and
+    `upload` / `url` produce byte-identical output. They are **not** optional on
+    the *context* side — a context that provides only `put_object` no longer
+    satisfies this Protocol, which is the honest reading: the contract is what a
+    source may rely on, and a source may now rely on all five.
+    """
 
     workspace_id: str
     kb_id: str
 
     async def put_object(self, data: bytes, mime_type: str) -> str: ...  # returns content_ref
+
+    async def credential(self, credential_id: str) -> dict[str, str]:
+        """Decrypt one of this workspace's credentials.
+
+        **No `workspace_id` argument, deliberately.** The context is already
+        workspace-scoped, and taking one would invite a source to pass someone
+        else's; enforcement stays with `HostServices.credential` (BC-D). Raises
+        `KeyError` when there is no such credential here — a cross-workspace id
+        is indistinguishable from a missing one."""
+        ...
+
+    def http(self) -> SafeHttpClient:
+        """The egress-policed client (SEC-C1/C2).
+
+        A source that prefers a vendor SDK (boto3, google-api-python-client) may
+        use one and rely on credential gating as the control — but an SDK client
+        **bypasses egress policy**, so that choice belongs in the plugin's
+        declared `egress_allowlist`, not in a comment."""
+        ...
+
+    async def report_stage(self, stage: str) -> None:
+        """Record how far a long fetch has got, for live progress.
+
+        Best-effort **by contract**: a failure here never fails an ingest. A
+        source that has already downloaded 40 GB must not lose it because a
+        progress write lost a race."""
+        ...
+
+    async def emit_child(self, doc: SourceDocument) -> str:
+        """Emit a child document under the one being ingested; returns its id.
+
+        The discovery pattern — one parent document, one child per remote object
+        — as a contract rather than something each source reimplements against
+        the server's tables. Keying, dedupe, status rows and pruning are the
+        platform's; the source just yields. Idempotent on `doc.uri` within the
+        parent, so a re-fetch updates rather than duplicates."""
+        ...
 
 
 @runtime_checkable

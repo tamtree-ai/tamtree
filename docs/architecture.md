@@ -1428,6 +1428,15 @@ class SourceDocument(BaseModel):
     uri: str; mime_type: str; content_ref: str           # object-store key
     metadata: dict[str, Any] = {}
 
+class IngestContext(Protocol):           # v2 (D-G8) — what a source may rely on
+    workspace_id: str
+    kb_id: str
+    async def put_object(self, data: bytes, mime_type: str) -> str: ...   # content_ref
+    async def credential(self, credential_id: str) -> dict[str, str]: ...  # no workspace_id (BC-D)
+    def http(self) -> SafeHttpClient: ...          # egress-policed; a vendor SDK bypasses it
+    async def report_stage(self, stage: str) -> None: ...  # best-effort; never fails an ingest
+    async def emit_child(self, doc: SourceDocument) -> str: ...  # discovery; idempotent on uri
+
 class KnowledgeSource(Protocol):
     kind: ClassVar[str]                     # "upload" | "url" | plugin-defined
     async def fetch(self, config: dict[str, Any],
@@ -1517,6 +1526,8 @@ egress_allowlist = ["https://api.presidio.example"]
 **One resolution point per family, two tiers behind it (D-G5).** `ServerIngestor` resolves a knowledge source through `resolve_knowledge_source()`, which checks the registry first and then the workspace's declarative rows, returning one handle either way. Nothing downstream knows which tier answered — the property that lets a family gain the declarative tier without disturbing its code tier.
 
 **Code wins a name clash**, and the clash is always surfaced, never silent: a 422 on the resource write naming the conflicting plugin, and a boot warning for a row that predates the plugin. An operator-installed plugin is a more privileged, more deliberate act than a row of tenant data, so letting the row shadow it would be a privilege inversion. Warn rather than refuse on the boot path, because one workspace's data must not be able to stop the instance.
+
+**`IngestContext` v2 is what makes real knowledge sources buildable (D-G8).** v1 handed a source `{workspace_id, kb_id, put_object}` and nothing else, which is why every credential-bearing or discovery-shaped source had to be written *inside* `packages/server`, reaching past the contract to the server's own tables: an S3 source needs a credential, a Drive source needs a credential and OAuth refresh, a crawl needs to create child documents, a long fetch needs to say where it has got to. The four additions above close that, with two properties worth stating. `credential()` takes **no `workspace_id`** — the context is already scoped, and accepting one would invite a source to pass someone else's; `HostServices.credential` enforces the scope regardless (BC-D). `emit_child()` owns keying, dedupe, status rows and pruning on the platform's side, idempotent on `(parent, uri)`, so the discovery pattern is a contract rather than something each source reimplements. Additive for the *source* side (BC-A) — `upload` and `url` call none of it and produce byte-identical output — but a context providing only `put_object` is no longer an `IngestContext`, which is the honest reading: the contract is what a source may rely on.
 
 **Why embedding and rerank get a code tier and chat does not (D-G7).** D9 reserved `tamtree.model_providers` so *"the manifest format never changes if that decision is revisited"*; this is **not** that revision. The distinction is one specific, statable thing: **in-process execution.** A chat model is always an HTTP endpoint, so LiteLLM plus a `ModelProfile` covers every provider and there is no chat case configuration cannot express — CrewAI, which ships native SDKs for six providers, still exposes no custom-LLM extension point at all. An *embedder* is sometimes not an endpoint: a bundled ONNX model or a local runtime executes inside the worker process, and there is nothing for a gateway to call. A reranker inherits that argument and adds one more — its position in the retrieval pipeline (over-fetch → rerank → cut to `k`) is platform behaviour, which needs something to invoke. `embed_texts` consults `registry.embedding_providers()` before the router path, so a profile naming a registered provider runs in-process and everything else is unchanged.
 

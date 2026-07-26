@@ -5,6 +5,7 @@ the nodes/AI stacks (§20.2); this module composes them here in the server.
 """
 
 import json
+import logging
 from typing import Any
 
 from sqlalchemy import text
@@ -12,15 +13,25 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.models import IngestPlan, IngestResult
 from tamtree_engine.stores import ModelResolver, ObjectStore
 from tamtree_sdk import PluginRegistry
+from tamtree_sdk.extensions import SourceDocument
+from tamtree_sdk.host import HostServices
+from tamtree_sdk.http_client import SafeHttpClient
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.vectorstore import Chunk, VectorStoreAdapter
 
 from tamtree_server.declarative_extensions import resolve_knowledge_source
 from tamtree_server.vectorstores import resolve_adapter
 
+logger = logging.getLogger(__name__)
+
 __all__ = ["PostgresKbStore", "ServerIngestor"]
 
 _MAX_ERROR_LEN = 500
+_MAX_STAGE_LEN = 200
+# Children carry the parent's bytes by reference; the kind names where they came
+# from so a later pass (and the studio) can tell a discovered row from an
+# authored one.
+_CHILD_SOURCE_KIND = "child"
 
 
 def _as_dict(value: Any) -> dict[str, Any]:
@@ -119,18 +130,139 @@ class PostgresKbStore:
 
 
 class _IngestContext:
-    """`IngestContext` for a KnowledgeSource: writes fetched bytes to the object
-    store under a per-(workspace, kb) key."""
+    """`IngestContext` v2 (D-G8) — everything a knowledge source may reach.
 
-    def __init__(self, object_store: ObjectStore, workspace_id: str, kb_id: str) -> None:
+    v1 handed a source the object store and nothing else, which is why every
+    credential-bearing or discovery-shaped source had to be written inside this
+    package, reaching past the contract to the server's own tables. The four
+    additions below are that contract instead: credentials through the host
+    (BC-D), egress-policed HTTP, stage reporting, and child emission with the
+    keying and dedupe owned here rather than by each source.
+
+    `document_id` is the parent being ingested. It is **not** on the Protocol: a
+    source has no business knowing its own document id, and `emit_child` /
+    `report_stage` are the two things that would have needed it.
+    """
+
+    def __init__(
+        self,
+        object_store: ObjectStore,
+        workspace_id: str,
+        kb_id: str,
+        *,
+        document_id: str = "",
+        engine: AsyncEngine | None = None,
+        host: HostServices | None = None,
+        block_private: bool = True,
+    ) -> None:
         self.workspace_id = workspace_id
         self.kb_id = kb_id
         self._store = object_store
+        self._document_id = document_id
+        self._engine = engine
+        self._host = host
+        self._block_private = block_private
 
     async def put_object(self, data: bytes, mime_type: str) -> str:
         key = f"kb/{self.workspace_id}/{self.kb_id}/{uuid7()}"
         await self._store.put_bytes(key, data)
         return key
+
+    async def credential(self, credential_id: str) -> dict[str, str]:
+        """Decrypt one of *this workspace's* credentials.
+
+        The workspace comes from the context, never from the caller — a source
+        cannot ask for someone else's, and `HostServices.credential` enforces the
+        scope regardless (BC-D). `KeyError` when the host is absent too: an
+        ephemeral registry that cannot decrypt anything must look the same to a
+        source as a credential that does not exist, not silently succeed with {}.
+        """
+        if self._host is None:
+            raise KeyError(f"credential {credential_id!r} is not resolvable without a host")
+        return await self._host.credential(self.workspace_id, credential_id)
+
+    def http(self) -> SafeHttpClient:
+        """The egress-policed client. The workspace's private-range posture
+        travels here, so a source gets no exception the declarative tier lacks."""
+        return SafeHttpClient(block_private=self._block_private)
+
+    async def report_stage(self, stage: str) -> None:
+        """Best-effort progress. Never raises: a source that has already pulled
+        gigabytes must not lose them because a progress write lost a race."""
+        if self._engine is None or not self._document_id:
+            return
+        try:
+            async with self._engine.begin() as conn:
+                await conn.execute(
+                    text("SELECT set_config('app.workspace_id', :ws, true)"),
+                    {"ws": self.workspace_id},
+                )
+                await conn.execute(
+                    text(
+                        "UPDATE kb_documents SET ingest_stage = :stage, updated_at = now()"
+                        " WHERE id = :doc AND workspace_id = :ws"
+                    ),
+                    {
+                        "stage": stage[:_MAX_STAGE_LEN],
+                        "doc": self._document_id,
+                        "ws": self.workspace_id,
+                    },
+                )
+        except Exception:
+            logger.warning(
+                "ingest stage %r for document %s could not be recorded; the ingest continues",
+                stage,
+                self._document_id,
+                exc_info=True,
+            )
+
+    async def emit_child(self, doc: SourceDocument) -> str:
+        """Create or update one child document under the parent; returns its id.
+
+        Idempotent on `(parent, uri)` via 0052's partial unique index, so a
+        re-fetch that rediscovers the same remote object updates its row instead
+        of adding a second one. Children land `status='pending'`: they are
+        discovered here, not yet parsed or embedded.
+        """
+        if self._engine is None or not self._document_id:
+            raise RuntimeError("emit_child needs a database and a parent document")
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"),
+                {"ws": self.workspace_id},
+            )
+            child_id = (
+                await conn.execute(
+                    text(
+                        "INSERT INTO kb_documents"
+                        " (id, workspace_id, kb_id, parent_document_id, source_kind,"
+                        "  source_config, uri, mime_type, status)"
+                        " VALUES (:id, :ws, :kb, :parent, :kind,"
+                        "  CAST(:config AS jsonb), :uri, :mime, 'pending')"
+                        " ON CONFLICT (workspace_id, kb_id, parent_document_id, uri)"
+                        " WHERE parent_document_id IS NOT NULL DO UPDATE"
+                        " SET mime_type = EXCLUDED.mime_type,"
+                        "     source_config = EXCLUDED.source_config,"
+                        "     updated_at = now()"
+                        " RETURNING id"
+                    ),
+                    {
+                        "id": str(uuid7()),
+                        "ws": self.workspace_id,
+                        "kb": self.kb_id,
+                        "parent": self._document_id,
+                        "kind": _CHILD_SOURCE_KIND,
+                        # The content the parent already wrote to the object
+                        # store; a later pass reads it back by this key.
+                        "config": json.dumps(
+                            {"content_ref": doc.content_ref, "metadata": doc.metadata}
+                        ),
+                        "uri": doc.uri,
+                        "mime": doc.mime_type,
+                    },
+                )
+            ).scalar_one()
+        return str(child_id)
 
 
 class ServerIngestor:
@@ -197,7 +329,19 @@ class ServerIngestor:
         except KeyError as exc:
             raise RuntimeError(f"no knowledge source for kind {plan.source_kind!r}") from exc
         adapter = await self._adapter(plan.workspace_id, plan.kb_id)
-        ctx = _IngestContext(self._object_store, plan.workspace_id, plan.kb_id)
+        # v2 (D-G8): the context carries credentials, HTTP, stage reporting and
+        # child emission. `registry.host` is `None` on ephemeral registries, and
+        # the context degrades honestly rather than pretending — `credential`
+        # raises `KeyError` there, exactly as a missing credential would.
+        ctx = _IngestContext(
+            self._object_store,
+            plan.workspace_id,
+            plan.kb_id,
+            document_id=plan.document_id,
+            engine=self._engine,
+            host=self._registry.host,
+            block_private=self._block_private,
+        )
 
         texts: list[str] = []
         iterator = await source.fetch(plan.source_config, ctx)

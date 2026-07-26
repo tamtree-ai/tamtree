@@ -126,21 +126,25 @@ async def _resolve_credential(
     """The decrypted credential fields the operation's `auth` needs.
 
     A declarative source declares *which* credential type it needs; resolving one
-    is the ingest context's job. `IngestContext` v1 has no `credential()`, so this
-    duck-types the v2 method and is a no-op until it lands — a source with no
-    `auth` block works today, and one with `auth` fails with the runtime's
-    "missing or empty" refusal rather than silently sending an unauthenticated
-    request. `credential_id` travels in the document's own config, since that is
-    where the binding a user made actually lives.
+    is the ingest context's job, and `IngestContext` v2 (G8) is where that landed.
+    `credential_id` travels in the *document's own config* — that is where the
+    binding a user made actually lives, and it is plumbing rather than a template
+    param, so it is popped before the operation ever sees it.
+
+    An `auth` block with nothing bound to it is refused here rather than sent
+    unauthenticated: the request would fail at the vendor with a 401 the author
+    has to work backwards from, and this says the actual thing that is wrong.
     """
     if spec.operation.auth is None:
         return {}
     credential_id = str(params.pop("credential_id", "") or "")
-    resolver = getattr(ctx, "credential", None)
-    if resolver is None or not credential_id:
-        return {}
-    resolved: dict[str, str] = await resolver(credential_id)
-    return resolved
+    if not credential_id:
+        raise ValueError(
+            f"{spec.kind}: this source authenticates, but the document's config binds no "
+            "`credential_id`. Set one to a credential of type "
+            f"{[c.type for c in spec.credentials] or 'the source declares'}."
+        )
+    return await ctx.credential(credential_id)
 
 
 async def _record_to_document(

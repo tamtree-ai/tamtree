@@ -11,6 +11,8 @@ import httpx
 
 from tamtree_sdk.assets import AssetInfo, AssetSource, detect_kind
 from tamtree_sdk.events import RunEvent
+from tamtree_sdk.extensions import SourceDocument
+from tamtree_sdk.http_client import SafeHttpClient
 from tamtree_sdk.items import BinaryRef, Item
 
 
@@ -265,14 +267,48 @@ class FakeExecutionContext:
 
 
 class FakeIngestContext:
-    """In-memory `IngestContext` (§17.8) for exercising knowledge sources."""
+    """In-memory `IngestContext` v2 (§17.8, D-G8) for exercising knowledge sources.
 
-    def __init__(self, *, workspace_id: str = "ws_test", kb_id: str = "kb_test") -> None:
+    Every v2 method is observable — `credentials` seeds what `credential()`
+    resolves, and `stages` / `children` record what the source reported and
+    emitted — so a source's use of the context is assertable without a server.
+    """
+
+    def __init__(
+        self,
+        *,
+        workspace_id: str = "ws_test",
+        kb_id: str = "kb_test",
+        credentials: dict[str, dict[str, str]] | None = None,
+    ) -> None:
         self.workspace_id = workspace_id
         self.kb_id = kb_id
         self.objects: dict[str, bytes] = {}
+        self.credentials = credentials or {}
+        self.stages: list[str] = []
+        self.children: list[SourceDocument] = []
 
     async def put_object(self, data: bytes, mime_type: str) -> str:
         content_ref = f"ws/{self.workspace_id}/kb/{self.kb_id}/obj_{len(self.objects)}"
         self.objects[content_ref] = data
         return content_ref
+
+    async def credential(self, credential_id: str) -> dict[str, str]:
+        """`KeyError` on a miss, matching the real context: a credential in
+        another workspace is indistinguishable from one that does not exist."""
+        return dict(self.credentials[credential_id])
+
+    def http(self) -> SafeHttpClient:
+        return SafeHttpClient()
+
+    async def report_stage(self, stage: str) -> None:
+        self.stages.append(stage)
+
+    async def emit_child(self, doc: SourceDocument) -> str:
+        """Idempotent on `uri` within the parent, as the server implementation is."""
+        for index, existing in enumerate(self.children):
+            if existing.uri == doc.uri:
+                self.children[index] = doc
+                return f"child_{index}"
+        self.children.append(doc)
+        return f"child_{len(self.children) - 1}"

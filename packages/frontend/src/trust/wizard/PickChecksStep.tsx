@@ -1,6 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { EmptyState } from '../../components/ui/empty-state';
+import { IconChip } from '../../components/ui/icon-chip';
+import { detectorIcon } from '../../lib/icons';
 import { detectorCopy, listGuardrails, tierLabel, type GuardrailRule } from '../../lib/guardrails';
 import { cn } from '../../lib/utils';
 
@@ -59,9 +61,7 @@ export function PickChecksStep({
               checked ? 'border-brand bg-brand-soft' : 'border-hairline-2 bg-surface hover:bg-hover',
             )}
           >
-            <span aria-hidden className="text-[18px] leading-6">
-              {copy.icon}
-            </span>
+            <IconChip icon={detectorIcon(rule.detector)} size={28} />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[13.5px] font-medium text-ink">{copy.name}</span>

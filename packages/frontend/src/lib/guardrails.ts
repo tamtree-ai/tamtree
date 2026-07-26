@@ -134,7 +134,6 @@ export interface DetectorCopy {
   name: string;
   /** One honest line: what it does, in the customer's terms. */
   description: string;
-  icon: string;
   /** Past-tense headline for a feed row — what happened when this fired. */
   event: string;
 }
@@ -163,60 +162,52 @@ export const DETECTOR_COPY: Record<string, DetectorCopy> = {
     name: 'Hide personal data',
     description:
       'Emails, phone numbers and card numbers are redacted before the model or customer sees them',
-    icon: '🙈',
     event: 'Personal data hidden',
   },
   injection: {
     name: 'Block prompt tricks',
     description: '“Ignore your instructions…” and similar manipulation attempts are stopped',
-    icon: '🎣',
     event: 'Prompt trick caught',
   },
   schema: {
     name: 'Keep structured replies valid',
     description: 'Malformed structured outputs get one retry, then are blocked',
-    icon: '🧩',
     event: 'Malformed structured reply',
   },
   size_format: {
     name: 'Oversized inputs',
     description: 'Suspiciously large messages are rejected before they cost anything',
-    icon: '📏',
     event: 'Oversized message rejected',
   },
   injection_llm: {
     name: 'Deep prompt-trick check',
     description: 'An AI reviewer double-checks for manipulation the quick check can miss',
-    icon: '🕵️',
     event: 'Manipulation attempt found',
   },
   moderation: {
     name: 'Inappropriate content',
     description: 'Harmful or off-brand replies are pulled back and a human is notified',
-    icon: '🚦',
     event: 'Inappropriate content found',
   },
   groundedness: {
     name: 'Answers must match your documents',
     description: 'Replies that claim things your knowledge bases don’t say get flagged',
-    icon: '📚',
     event: 'Answer didn’t match the documents',
   },
   policy_compliance: {
     name: 'Follows your policies',
     description: 'Replies are checked against your workspace policies',
-    icon: '⚖️',
     event: 'Reply broke a policy',
   },
 };
 
-/** Copy for any detector, including one this build has never heard of. */
+/** Copy for any detector, including one this build has never heard of. Its
+ * icon comes from `lib/icons.ts`'s `detectorIcon`, not from here (A2). */
 export function detectorCopy(detector: string): DetectorCopy {
   return (
     DETECTOR_COPY[detector] ?? {
       name: detector,
       description: 'A check added by an installed plugin.',
-      icon: '🛡️',
       event: `${detector} fired`,
     }
   );

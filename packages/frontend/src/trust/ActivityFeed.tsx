@@ -18,6 +18,7 @@ import { Link } from 'react-router';
 
 import { Button } from '../components/ui/button';
 import { EmptyState } from '../components/ui/empty-state';
+import { IconChip } from '../components/ui/icon-chip';
 import {
   Select,
   SelectContent,
@@ -26,6 +27,7 @@ import {
   SelectValue,
 } from '../components/ui/select';
 import { relativeTime } from '../lib/format';
+import { detectorIcon } from '../lib/icons';
 import {
   ACTION_DEFAULT,
   ACTION_OPTIONS,
@@ -185,12 +187,9 @@ export function ActivityFeed({ days = DEFAULT_WINDOW_DAYS, activeWindow, onClear
 }
 
 function FeedRow({ event }: { event: GuardrailEvent }) {
-  const copy = detectorCopy(event.detector);
   return (
     <div className="flex items-start gap-3 border-b border-hairline p-3.5 last:border-b-0">
-      <span aria-hidden className="text-[15px] leading-5">
-        {copy.icon}
-      </span>
+      <IconChip icon={detectorIcon(event.detector)} />
       <div className="min-w-0 flex-1">
         <div className="text-[13px] font-medium text-ink">{eventHeadline(event)}</div>
         {/* Detector-authored and it can quote the customer's own words, so it

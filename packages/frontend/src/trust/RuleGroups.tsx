@@ -25,6 +25,7 @@ import { Link } from 'react-router';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
 import { EmptyState } from '../components/ui/empty-state';
+import { IconChip } from '../components/ui/icon-chip';
 import {
   Select,
   SelectContent,
@@ -34,6 +35,7 @@ import {
 } from '../components/ui/select';
 import { Switch } from '../components/ui/switch';
 import { relativeTime } from '../lib/format';
+import { POLICY_ICON, detectorIcon } from '../lib/icons';
 import {
   ACTION_DEFAULT,
   ACTION_OPTIONS,
@@ -351,9 +353,7 @@ function PolicyRow({ policy, canGovern }: { policy: Policy; canGovern: boolean }
   return (
     <div className="border-b border-hairline p-4 last:border-b-0">
       <div className="flex items-start gap-3">
-        <span aria-hidden className="text-[16px] leading-6">
-          ⚖️
-        </span>
+        <IconChip icon={POLICY_ICON} />
         <Link to={`/trust/policies/${policy.id}`} className="group min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[13.5px] font-medium text-ink group-hover:text-brand">
@@ -428,9 +428,7 @@ export function ProtectionRow({
   return (
     <div className="border-b border-hairline p-4 last:border-b-0">
       <div className="flex items-start gap-3">
-        <span aria-hidden className="text-[18px] leading-6">
-          {copy.icon}
-        </span>
+        <IconChip icon={detectorIcon(rule.detector)} tone={rule.enabled ? 'brand' : 'off'} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[13.5px] font-medium text-ink">{copy.name}</span>

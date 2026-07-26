@@ -43,4 +43,16 @@ from typing import Final
 # and the runtime behaviour change in this batch (a refused registration now names
 # the missing protocol member) is a message, not a contract. `^1.x` pins load
 # unchanged.
-CONTRACTS_VERSION: Final = "1.7.0"
+# 1.8.0 (DP-H batch 1): additive — versions and declared settings.
+# H1: `ExtensionManifest.version` and `KnowledgeSourceSpec.version`, both
+# defaulted to 1, so every manifest and spec written before them still validates
+# and materializes. H3: `PluginCapabilities.settings` (default empty) with the
+# `plugin_settings_prefix` helper, plus `registry.plugin_settings()`.
+# Two behaviour changes ride along and are worth naming, because neither is
+# reachable by a plugin pinned to `^1.x` that does not opt in: a *declarative*
+# extension whose spec content changes without a version bump is now refused
+# (D-H1 — it is a data-authoring rule, not a Protocol), and a manifest declaring
+# a settings key that is misnamespaced or secret-shaped is refused at parse
+# (D-H2 — only reachable by declaring the new field). No Protocol gained a
+# member; `^1.x` pins load unchanged.
+CONTRACTS_VERSION: Final = "1.8.0"

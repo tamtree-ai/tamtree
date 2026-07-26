@@ -102,7 +102,15 @@ class HostServices(Protocol):
         Deliberately not a general settings reader: `Settings` holds the root
         key, the JWT secret and every database URL, and a plugin that could read
         arbitrary keys could read those. The allowlist lives server-side and is
-        covered by a test that refuses to let a secret-shaped key onto it."""
+        covered by a test that refuses to let a secret-shaped key onto it.
+
+        Two sources answer (D-H2). A short **core** allowlist of first-party
+        keys, and the settings a plugin **declared** in its own manifest under
+        `[capabilities] settings`, which resolve from the process environment.
+        Declaring is how a third party's deployment config stops needing a
+        commit to core. Declared keys must sit under
+        `plugin_settings_prefix(name)` and must not be secret-shaped — a secret
+        belongs in the credential system, not an env var."""
         ...
 
     def db(self) -> Any:

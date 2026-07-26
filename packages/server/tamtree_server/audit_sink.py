@@ -98,9 +98,15 @@ async def record_plugin_inventory(
     sink: AuditSink, registry: PluginRegistry, *, component: str
 ) -> None:
     """SEC-G1: one instance-level `plugin.inventory` row per boot listing
-    every loaded plugin's name, version, and manifest hash — the record of
-    what code the instance was actually running. `component` names the boot
-    surface (`api` | `worker`)."""
+    every loaded plugin's name, version, manifest hash and declared settings
+    keys — the record of what code the instance was actually running, and what
+    deployment config it was reading. `component` names the boot surface
+    (`api` | `worker`).
+
+    Settings are recorded by **name only, never value** (D-H2): the point is an
+    honest record of what a plugin is configured by, and writing the values into
+    an audit row would turn the inventory itself into a config leak.
+    """
     plugins = [
         {
             "name": loaded.manifest.name,
@@ -108,6 +114,7 @@ async def record_plugin_inventory(
             "manifest_sha256": hashlib.sha256(
                 loaded.manifest.model_dump_json().encode()
             ).hexdigest(),
+            "settings": sorted(loaded.manifest.capabilities.settings),
         }
         for loaded in sorted(registry.plugins().values(), key=lambda p: p.manifest.name)
     ]

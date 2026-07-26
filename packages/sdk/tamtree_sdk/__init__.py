@@ -105,6 +105,7 @@ from tamtree_sdk.plugin_manifest import (
     PluginContracts,
     PluginManifest,
     PluginManifestError,
+    plugin_settings_prefix,
 )
 from tamtree_sdk.registry import (
     LoadedPlugin,
@@ -280,6 +281,7 @@ __all__ = [
     "detector_tier",
     "extension_manifest_of",
     "looks_like_spdx",
+    "plugin_settings_prefix",
     "render_template",
     "rrf_fuse",
     "run_event_adapter",

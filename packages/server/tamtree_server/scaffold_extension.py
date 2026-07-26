@@ -55,7 +55,7 @@ from tamtree_sdk.groups import (
     GROUP_VECTOR_STORES,
     RESERVED_ENTRY_POINT_GROUPS,
 )
-from tamtree_sdk.plugin_manifest import KIND_BY_GROUP
+from tamtree_sdk.plugin_manifest import KIND_BY_GROUP, plugin_settings_prefix
 from tamtree_sdk.tiers import ExtensionTier
 
 from tamtree_server.scaffold import ScaffoldError, slug_to_package, validate_name
@@ -703,6 +703,9 @@ def render_plugin_scaffold(name: str, *, family: str) -> dict[str, str]:
             .replace("__PROTOCOL__", spec.protocol)
             .replace("__CONTRACT__", spec.contract)
             .replace("__FACTORY__", spec.factory)
+            # Derived from the same helper the manifest validator uses, so the
+            # commented example a scaffold hands out is one that would validate.
+            .replace("__SETTINGS_PREFIX__", plugin_settings_prefix(name))
             .replace("__NAME__", name)
         )
 
@@ -822,6 +825,15 @@ kinds = ["__KIND__"]
 # credentials, `database` gates `host.db()` and is refused unless declared —
 # a plugin that declares `database` is self-host / verified-image only.
 permissions = __PERMISSIONS__
+
+# Deployment config this plugin reads through `host.setting()` — your service's
+# URL, a timeout, a feature toggle. Declaring a key is what puts it on the
+# allowlist; undeclared keys read as None. Every key must start with
+# `__SETTINGS_PREFIX__` (your plugin's namespace), and none may look like a
+# secret — no KEY, SECRET, TOKEN, PASSWORD or DSN in the name. Secrets belong in
+# the credential system, which encrypts them and audits every decrypt; these are
+# read from the environment and listed by name in the boot inventory.
+# settings = ["__SETTINGS_PREFIX__ENDPOINT", "__SETTINGS_PREFIX__TIMEOUT_S"]
 
 [contracts]
 sdk = "^1.0"

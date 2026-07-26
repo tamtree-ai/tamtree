@@ -1521,10 +1521,15 @@ sdk = "^1.0"                                # semver of the SDK contracts it was
 [capabilities]
 permissions = ["network"]                   # explicit: network | secrets | filesystem | database
 egress_allowlist = ["https://api.presidio.example"]
+settings = ["TAMTREE_PLUGIN_TAMTREE_GUARDRAIL_PRESIDIO_ENDPOINT"]   # deployment config it reads
 
 [entry_points]
 "tamtree.guardrails" = "tamtree_guardrail_presidio:DETECTORS"
 ```
+
+**Declared settings are how a third party gets deployment config (D-H2).** `host.setting()`'s allowlist was a frozenset of first-party keys inside `packages/server`, so a third-party plugin's service URL or feature toggle needed a core commit — the M1 pattern in miniature, with the de-facto workaround (reading `os.environ` directly, which in-process code can) invisible to both the inventory and the docs. A plugin now declares its keys in its own manifest; declared keys join the allowlist at discovery and resolve from the **process environment**, never from `Settings` — promoting one into `Settings` would restore the core-commit-per-plugin problem, and a test asserts none is. Three refusals at parse: a key outside `plugin_settings_prefix(name)` (`TAMTREE_PLUGIN_<SLUG>_`), which stops a plugin claiming a core key or colliding with a peer; a key whose name contains `KEY`, `SECRET`, `TOKEN`, `PASSWORD` or `DSN`, because env vars are not encrypted at rest and are never decrypt-audited, so a secret belongs in the credential system; and, at registry level, one key declared by two plugins — an error naming both, the D-G6 posture rather than a precedence, since neither declaration is more authoritative. Declared key *names* are written into the boot inventory (never values), keeping that record honest about what configures an instance. **Three homes, and the confusion between them is what this exists to prevent:** params are workspace config, credentials are secrets, declared settings are deployment config.
+
+The core allowlist stays as it is, and is not a template for new entries: `TAMTREE_QDRANT_URL` / `TAMTREE_QDRANT_API_KEY` are first-party `Settings` fields kept for the BC1 fallback, carry no plugin prefix, and the second would fail the secret-shape rule a third party's declaration must pass. A new vendor key belongs in that vendor's manifest.
 
 **`PluginRegistry`** (one class, `packages/sdk`): discovers all entry-point groups at startup, validates each plugin's manifest — **contract-semver mismatch ⇒ fail fast, plugin refused with a clear error** (never a runtime surprise) — enforces declared capabilities (a plugin without `network` gets no egress; undeclared `secrets` access is refused), and exposes typed lookups (`registry.guardrails()`, `registry.judges()`, `registry.memory_stores()`, …). It is the **only** code that imports plugin modules; core packages resolve everything through it via `RuntimeContext` (§6.5). Built-in implementations (`packages/guardrails`, `packages/evals`, `packages/nodes`) register through the same mechanism — first-party code gets no private path.
 

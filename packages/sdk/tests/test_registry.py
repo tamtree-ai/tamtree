@@ -97,3 +97,34 @@ def test_reserved_group_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     registry = PluginRegistry()
     with pytest.raises(PluginRefusedError, match="reserved"):
         registry.discover(lambda: [reserved_ep])
+
+
+# -- declared plugin settings (D-H2 / H3) --------------------------------------
+
+SETTINGS_A_EP = EntryPoint(
+    name="settings-a", value="tamtree_settings_a:register", group="tamtree.plugins"
+)
+SETTINGS_B_EP = EntryPoint(
+    name="settings-b", value="tamtree_settings_b:register", group="tamtree.plugins"
+)
+
+
+def test_declared_settings_are_recorded_at_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(DATA / "settings_clash_plugin_a"))
+    registry = PluginRegistry()
+    registry.discover(lambda: [SETTINGS_A_EP])
+    assert registry.plugin_settings() == {"TAMTREE_PLUGIN_ACME_SOURCE_ENDPOINT": "acme-source"}
+
+
+def test_two_plugins_claiming_one_setting_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The manifest's prefix rule makes this reachable only when two plugin
+    *names* normalize to the same slug — `acme-source` and `acme.source`. No
+    ordering exists between them, so it is an error naming both rather than a
+    precedence that would hand one plugin the other's configuration."""
+    monkeypatch.syspath_prepend(str(DATA / "settings_clash_plugin_a"))
+    monkeypatch.syspath_prepend(str(DATA / "settings_clash_plugin_b"))
+    registry = PluginRegistry()
+    with pytest.raises(PluginRefusedError) as excinfo:
+        registry.discover(lambda: [SETTINGS_A_EP, SETTINGS_B_EP])
+    assert "acme-source" in str(excinfo.value)
+    assert "acme.source" in str(excinfo.value)

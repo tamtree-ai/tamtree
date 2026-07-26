@@ -62,7 +62,53 @@ function mount() {
 
 afterEach(() => vi.unstubAllGlobals());
 
+// C2: the global jsdom shim (src/test/setup.ts) fires every observer
+// immediately, which is right for every other test here — they're testing
+// feed behaviour, not lazy-loading. This one test needs to hold the
+// intersection back on purpose, so it swaps in its own controllable mock
+// that only fires when told to.
+class ControllableIntersectionObserver implements IntersectionObserver {
+  static instances: ControllableIntersectionObserver[] = [];
+  readonly root = null;
+  readonly rootMargin = '';
+  readonly scrollMargin = '';
+  readonly thresholds: ReadonlyArray<number> = [];
+  constructor(private readonly callback: IntersectionObserverCallback) {
+    ControllableIntersectionObserver.instances.push(this);
+  }
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+  takeRecords(): IntersectionObserverEntry[] {
+    return [];
+  }
+  fire() {
+    this.callback([{ isIntersecting: true } as IntersectionObserverEntry], this);
+  }
+}
+
 describe('ActivityFeed', () => {
+  describe('C2: lazy load', () => {
+    it('does not request events until the section approaches the viewport', async () => {
+      ControllableIntersectionObserver.instances = [];
+      vi.stubGlobal('IntersectionObserver', ControllableIntersectionObserver);
+      const fetchMock = stubApi({ events: [event({ id: 'e1' })] });
+      mount();
+
+      // The judge-profile query (shared/dedup'd across the page) is allowed
+      // to fire; the event log itself must not.
+      expect(fetchMock.mock.calls.some((call) => String(call[0]).startsWith('/api/guardrail-events'))).toBe(
+        false,
+      );
+      expect(screen.queryByText('Personal data hidden')).toBeNull();
+
+      ControllableIntersectionObserver.instances[0]?.fire();
+
+      expect(await screen.findByText('Personal data hidden')).toBeTruthy();
+    });
+  });
+
+
   it('renders the decision feed and escapes detector-authored detail', async () => {
     stubApi({
       events: [

@@ -88,7 +88,7 @@ describe('TrustPage', () => {
     expect(screen.getByText('Voice & brand')).toBeTruthy();
     expect(screen.getByText('Safety & privacy')).toBeTruthy();
     expect(screen.getByText('Quality & accuracy')).toBeTruthy();
-    expect(screen.getByText('What the checks did')).toBeTruthy();
+    expect(screen.getByText('Activity log')).toBeTruthy();
     expect(screen.getByText('Wider protections')).toBeTruthy();
     expect(screen.getByText('Change history')).toBeTruthy();
   });

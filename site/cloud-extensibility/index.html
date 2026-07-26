@@ -14,7 +14,7 @@
         <link rel="prev" href="../widgets/">
       
       
-        <link rel="next" href="../api-reference/">
+        <link rel="next" href="../building-a-package/">
       
       
         
@@ -640,6 +640,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="The matrix (per ladder rung)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#rung-4-the-declarative-tier" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rung 4″: the declarative tier
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -657,6 +674,34 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../building-a-package/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building a package (end to end)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -796,6 +841,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="The matrix (per ladder rung)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#rung-4-the-declarative-tier" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rung 4″: the declarative tier
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -883,6 +945,11 @@ statically, on the laptop and on Cloud alike.</p>
 <td>✅ <strong>the official Cloud custom-tool path</strong> — your code runs as <em>your</em> process; Tamtree only calls the protocol (<code>tamtree new tool --mcp</code>)</td>
 </tr>
 <tr>
+<td><strong>4″. Declarative extensions</strong> (§17.8 declarative tier)</td>
+<td>✅ imported like any template package</td>
+<td>✅ <strong>available today</strong> — the extension is <em>data</em>: a spec a generic core runtime interprets, shipped as YAML in a template package</td>
+</tr>
+<tr>
 <td><strong>5. Git sync + CLI</strong></td>
 <td>✅ config-as-code</td>
 <td>✅ identical — the artifact is data; the local→cloud move is a re-bind (§17.9 slots), never a rewrite</td>
@@ -910,6 +977,21 @@ Cloud by three isolation postures, in order of arrival:</p>
    dedicated tenant worker pools that pip-install the tenant's plugins into their
    own image on tenant-scoped task queues.</li>
 </ol>
+<h3 id="rung-4-the-declarative-tier">Rung 4″: the declarative tier<a class="headerlink" href="#rung-4-the-declarative-tier" title="Permanent link">&para;</a></h3>
+<p>Rung 4″ is not a fourth isolation posture — it isolates nothing, because there is
+nothing to isolate. A declarative extension (§17.8) is a <strong>spec interpreted by a
+generic core runtime</strong>: the runtime is first-party code that already ships in the
+image, and the tenant contributes only configuration. So it needs no sandbox, no
+pod, no operator and no restart — it flows through the same template-import
+pipeline as any other package, with the same secret scan, draft install and
+promotion gate.</p>
+<p>That makes it the <strong>only</strong> extension path a Cloud tenant can take without waiting
+for R3 or R7 — and every family that gains a declarative tier gains a Cloud story
+on the day it lands. Which families those are is the capability matrix in §17.8;
+where a family is code-only, the matrix says so and gives the reason.</p>
+<p>This is an <strong>addition</strong> to the ladder, not a softening of the invariant above.
+Rung 4 is exactly as closed on Cloud as it was: tenant-authored <em>code</em> still never
+executes in-process in a shared service. Rung 4″ does not carry tenant code.</p>
 <h2 id="why-self-host-can-do-more">Why self-host can do more<a class="headerlink" href="#why-self-host-can-do-more" title="Permanent link">&para;</a></h2>
 <p>A self-host operator <em>is</em> the tenant, so "in-process plugin" and "shared service"
 never conflict — the SEC-G1 controls (boot-only load, <code>TAMTREE_PLUGINS_ALLOWED</code>

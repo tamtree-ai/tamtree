@@ -578,6 +578,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../building-a-package/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building a package (end to end)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1451,6 +1479,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="17.3 Execution context (what a programmatic node sees)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-declarative-operation-spec-and-its-runtime-oc3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The declarative operation spec and its runtime (OC3)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
         
           <li class="md-nav__item">
@@ -1505,6 +1550,45 @@
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="17.8 Plugin system: protocols, entry points, manifest, registry">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#two-authoring-tiers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Two authoring tiers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#extensionmanifest-what-an-extension-tells-the-platform-about-itself" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ExtensionManifest — what an extension tells the platform about itself
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#hostservices-reaching-host-resources-from-outside-packagesserver" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        HostServices — reaching host resources from outside packages/server
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
         
@@ -2531,6 +2615,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="17.3 Execution context (what a programmatic node sees)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-declarative-operation-spec-and-its-runtime-oc3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The declarative operation spec and its runtime (OC3)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
         
           <li class="md-nav__item">
@@ -2585,6 +2686,45 @@
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="17.8 Plugin system: protocols, entry points, manifest, registry">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#two-authoring-tiers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Two authoring tiers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#extensionmanifest-what-an-extension-tells-the-platform-about-itself" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ExtensionManifest — what an extension tells the platform about itself
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#hostservices-reaching-host-resources-from-outside-packagesserver" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        HostServices — reaching host resources from outside packages/server
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
         
@@ -4086,7 +4226,7 @@ visual editor → <code>{{ }}</code> expressions → code nodes (sandboxed Pytho
 <h3 id="ws1-engine-packagesengine">WS1 — Engine (<code>packages/engine</code>)<a class="headerlink" href="#ws1-engine-packagesengine" title="Permanent link">&para;</a></h3>
 <p>Graph model — the canonical <strong><code>FlowDefinition</code></strong> schema (§17.10; node instances, connections, stored execution order, JSONB) + validation (topology, cycles, port types) · items data model (§17.1) · expression sandbox (§6.7) · <code>PipelineWorkflow</code>/<code>CrewWorkflow</code> + activity catalog (§6.3–6.5) · partial execution + pinned data (editor "run from node X": pinned upstream outputs stored on the draft, injected as pre-completed <code>StepResult</code>s) · <code>conversations</code> index + thread routing (§6.9) · versioning: <code>flows.draft_definition</code> is mutable; <strong>publish</strong> copies it into an immutable <code>flow_versions</code> row and moves <code>active_version_id</code> (promotion gate checked here, WS4); runs pin <code>{flow_id, flow_version}</code>.</p>
 <h3 id="ws2-connectors-tools-packagesnodes-packagessdk">WS2 — Connectors &amp; tools (<code>packages/nodes</code>, <code>packages/sdk</code>)<a class="headerlink" href="#ws2-connectors-tools-packagesnodes-packagessdk" title="Permanent link">&para;</a></h3>
-<p>Two authoring styles: <strong>programmatic</strong> (Python class implementing <code>execute(ctx) -&gt; outputs</code>) — the v1.0 path used by all launch connectors — and <strong>declarative</strong> (<code>NodeManifest.http</code> operation specs → generic HTTP executor: URL/method/query/body templates with <code>{param}</code> / <code>{credential.field}</code> placeholders, auth injection, pagination hints, output shaping) — <strong>deferred to v1.1 (OC3, §14.1)</strong>: the <code>http</code> manifest field ships in the §17.2 schema now so the format is frozen, but the generic executor lands when the community-connector story needs it; the ~10 launch connectors are built programmatically (they exercise <code>NodeTestKit</code> and the SDK just as well). Manifests (§17.2) drive the editor param panel. Credential types: API key/basic/bearer/<strong>OAuth2</strong> (managed redirect + auto-refresh + mock-IdP tests; callback path <code>/api/oauth/callback/{credential_id}</code>). <code>NodeTestKit</code>: in-process harness with recorded request/response cassettes — a connector contract test is ~10 lines. <strong>MCP client</strong> (external MCP servers registered by URL; their tools appear in the agent tool picker; registration controls + rug-pull detection per SEC-F4, §7.1) and <strong>MCP server</strong> (published flows exposed as MCP tools at <code>/v1/mcp</code>). Community nodes as pip packages via <code>tamtree.nodes</code> entry points with a <code>tamtree-plugin.toml</code> manifest (§17.8). <strong>Launch connectors (curated):</strong> HTTP Request, Webhook, Slack, Gmail/SMTP, Google Sheets, GitHub, Postgres, S3, Telegram, Notion — plus utility nodes: If, Switch, Merge, Loop, Split, Set/Edit Fields, Code, <strong>Wait (durable timer)</strong>, Filter, Aggregate, Execute Sub-workflow, Respond to Webhook.</p>
+<p>Two authoring styles: <strong>programmatic</strong> (Python class implementing <code>execute(ctx) -&gt; outputs</code>) — the v1.0 path used by all launch connectors — and <strong>declarative</strong> (<code>HttpOperationSpec</code> → generic HTTP executor: URL/method/query/body templates with <code>{param.x}</code> / <code>{credential.y}</code> placeholders, auth injection, pagination, record extraction, per-item execution) — <strong>the spec and its executor now ship (§17.3)</strong>, pulled forward from v1.1 because a declarative extension is the only kind a Cloud tenant can install (§17.8), so OC3 stopped being an authoring convenience and became the Cloud extension path. The ~10 launch connectors remain programmatic; what is still outstanding is wiring declarative nodes into the <em>palette</em>, which is a follow-on — the runtime itself is live and serves declarative knowledge sources today. Manifests (§17.2) drive the editor param panel. Credential types: API key/basic/bearer/<strong>OAuth2</strong> (managed redirect + auto-refresh + mock-IdP tests; callback path <code>/api/oauth/callback/{credential_id}</code>). <code>NodeTestKit</code>: in-process harness with recorded request/response cassettes — a connector contract test is ~10 lines. <strong>MCP client</strong> (external MCP servers registered by URL; their tools appear in the agent tool picker; registration controls + rug-pull detection per SEC-F4, §7.1) and <strong>MCP server</strong> (published flows exposed as MCP tools at <code>/v1/mcp</code>). Community nodes as pip packages via <code>tamtree.nodes</code> entry points with a <code>tamtree-plugin.toml</code> manifest (§17.8). <strong>Launch connectors (curated):</strong> HTTP Request, Webhook, Slack, Gmail/SMTP, Google Sheets, GitHub, Postgres, S3, Telegram, Notion — plus utility nodes: If, Switch, Merge, Loop, Split, Set/Edit Fields, Code, <strong>Wait (durable timer)</strong>, Filter, Aggregate, Execute Sub-workflow, Respond to Webhook.</p>
 <h3 id="ws3-ai-personalization-packagesai">WS3 — AI &amp; personalization (<code>packages/ai</code>)<a class="headerlink" href="#ws3-ai-personalization-packagesai" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>Model layer:</strong> <code>model_profiles</code> (LiteLLM Router built from DB; API + local models identical to flows); routing/fallback rules; <strong>cascades</strong> (ordered profile list; escalate when a confidence check or judge fails); <code>model_pricing</code> seeded with common providers, editable.</li>
@@ -4640,7 +4780,7 @@ GET  /api/flows/{id}/export           flow + dependency closure → template pac
 </tr>
 <tr>
 <td>Knowledge/RAG on pgvector (P6)</td>
-<td>Declarative HTTP connector executor (OC3; <code>http</code> manifest field ships v1.0)</td>
+<td>~~Declarative HTTP connector executor (OC3)~~ — <strong>pulled into v1</strong> (§17.3); only declarative-node <em>palette</em> wiring remains</td>
 </tr>
 <tr>
 <td>Guardrails (two tiers) + offline evals + gates (P7)</td>
@@ -4809,6 +4949,29 @@ GET  /api/flows/{id}/export           flow + dependency closure → template pac
     <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">execute</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">ctx</span><span class="p">:</span> <span class="n">ExecutionContext</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">list</span><span class="p">[</span><span class="n">Item</span><span class="p">]]:</span> <span class="o">...</span>  <span class="c1"># port -&gt; items</span>
 </code></pre></div>
 <p><code>ctx.http()</code> returns the <strong><code>SafeHttpClient</code></strong> (SEC-C1/C2, §7.1) — scheme check, DNS resolution pinning, private-range denial, per-hop redirect re-validation, egress-allowlist enforcement on resolved hosts, timeout and size caps. Because every node reaches the network through this seam, the SSRF policy carries to all six URL-fetching features automatically; raw <code>httpx</code> for user-supplied URLs is prohibited anywhere in the tree (§19.4).</p>
+<h4 id="the-declarative-operation-spec-and-its-runtime-oc3">The declarative operation spec and its runtime (OC3)<a class="headerlink" href="#the-declarative-operation-spec-and-its-runtime-oc3" title="Permanent link">&para;</a></h4>
+<p>The counterpart of the above: what a <strong>declarative</strong> extension ships instead of a class. <code>HttpOperationSpec</code> is no longer a placeholder and OC3 is no longer deferred to v1.1 — it is the shared runtime of the declarative tier (§17.8), consumed by declarative knowledge sources today and declarative nodes later. <strong>One spec, one executor:</strong> a second near-identical runtime per family is precisely the duplication the two-tier model exists to prevent.</p>
+<div class="highlight"><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">HttpOperationSpec</span><span class="p">(</span><span class="n">BaseModel</span><span class="p">):</span>
+    <span class="n">url</span><span class="p">:</span> <span class="nb">str</span>                                   <span class="c1"># supports {param.x} and {credential.y}</span>
+    <span class="n">method</span><span class="p">:</span> <span class="n">Literal</span><span class="p">[</span><span class="s2">&quot;GET&quot;</span><span class="p">,</span><span class="s2">&quot;POST&quot;</span><span class="p">,</span><span class="s2">&quot;PUT&quot;</span><span class="p">,</span><span class="s2">&quot;PATCH&quot;</span><span class="p">,</span><span class="s2">&quot;DELETE&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;GET&quot;</span>
+    <span class="n">headers</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>               <span class="c1"># names and values templated</span>
+    <span class="n">query</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>
+    <span class="n">body</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">auth</span><span class="p">:</span> <span class="n">HttpAuthSpec</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>           <span class="c1"># header | query | basic | bearer</span>
+    <span class="n">pagination</span><span class="p">:</span> <span class="n">HttpPaginationSpec</span> <span class="o">=</span> <span class="o">...</span>       <span class="c1"># none | page | offset | cursor</span>
+    <span class="n">response</span><span class="p">:</span> <span class="n">HttpResponseSpec</span> <span class="o">=</span> <span class="o">...</span>           <span class="c1"># format + record_path</span>
+    <span class="n">per_item</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span>                     <span class="c1"># §6.6 per-item execution</span>
+</code></pre></div>
+<p><code>HttpPaginationSpec</code> carries the mode's parameter names, <code>page_size</code>, <code>cursor_path</code> and <code>max_pages</code>, <strong>capped at 50</strong> by the schema — a spec asking for more is refused where its author can see it, not silently clamped on a server they cannot inspect. <code>HttpResponseSpec</code> selects <code>json | jsonl | csv | text | bytes</code> plus a dot-path <code>record_path</code>. A <code>record_path</code> that does not resolve is an <strong>error</strong>: "the API returned nothing" and "your path is wrong" are different problems, and collapsing them makes a misconfigured source look permanently empty.</p>
+<p><strong>Templating rules (normative — this is the security surface).</strong> Interpolation is <strong>value substitution, never string concatenation into a URL</strong>. The template is split into its components first, then each position is rendered with the encoder that position requires, so a param carrying <code>../</code>, <code>?x=1</code> or <code>#frag</code> lands as an opaque path segment instead of restructuring the request.</p>
+<ul>
+<li><code>{param.&lt;name&gt;}</code> interpolates a validated config param; <code>{credential.&lt;field&gt;}</code> a decrypted credential field. <code>{{</code> / <code>}}</code> are literal braces, and a stray brace is an error rather than literal text — a typo must not reach the wire as something the author believes was substituted.</li>
+<li>An unresolved or unknown placeholder is an <strong>error, never an empty string.</strong> A silently empty credential field means an unauthenticated request the author believes is authenticated, and the 401 that follows points at the wrong thing. The same rule covers a missing <code>auth</code> credential field.</li>
+<li><strong>CR and LF in a substituted value are rejected outright</strong>, wherever they appear.</li>
+<li><code>{credential.*}</code> may appear in <code>headers</code>, <code>query</code>, <code>body</code>, <code>auth</code> and a URL's <em>path</em> — but <strong>never in a URL's scheme or host</strong>, so a credential cannot be exfiltrated by pointing the request elsewhere. Refused at validation, before anything executes.</li>
+<li>Every request goes through <code>SafeHttpClient</code> under the workspace egress policy, and <strong>the declarative tier gets no private-range exception</strong> — that remains a code-tier, explicitly-gated decision.</li>
+</ul>
+<p>The spec and the templating rules live in <code>packages/sdk</code>, because they must be enforceable at <em>validation</em> time; the executor lives in <code>packages/nodes</code> alongside the other node implementations, and <code>packages/engine</code> reaches it only through the registry. Wiring declarative nodes into the palette — making <code>NodeManifest.http</code> executable from the canvas — is a separate follow-on; the spec and its runtime are what land here.</p>
 <h3 id="174-run-events-sse-contract-discriminated-on-event">17.4 Run events (SSE contract; discriminated on <code>event</code>)<a class="headerlink" href="#174-run-events-sse-contract-discriminated-on-event" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">_Base</span><span class="p">(</span><span class="n">BaseModel</span><span class="p">):</span>
     <span class="n">event</span><span class="p">:</span> <span class="nb">str</span><span class="p">;</span> <span class="n">run_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">;</span> <span class="n">seq</span><span class="p">:</span> <span class="nb">int</span><span class="p">;</span> <span class="n">ts</span><span class="p">:</span> <span class="n">datetime</span>
@@ -4899,6 +5062,124 @@ GET  /api/flows/{id}/export           flow + dependency closure → template pac
 </code></pre></div>
 <p>Plugins register via entry point group <code>tamtree.plugins</code>; core resolves at startup through the §17.8 registry (last registration wins; OSS defaults otherwise).</p>
 <h3 id="178-plugin-system-protocols-entry-points-manifest-registry">17.8 Plugin system: protocols, entry points, manifest, registry<a class="headerlink" href="#178-plugin-system-protocols-entry-points-manifest-registry" title="Permanent link">&para;</a></h3>
+<h4 id="two-authoring-tiers">Two authoring tiers<a class="headerlink" href="#two-authoring-tiers" title="Permanent link">&para;</a></h4>
+<p>An extension is always an <strong><code>ExtensionManifest</code> plus an implementation</strong>. The tiers differ only in what "implementation" means:</p>
+<ul>
+<li><strong>Declarative tier</strong> — the implementation is a <strong>spec interpreted by a generic core runtime</strong>. It ships as YAML inside a template package (§17.9), so it installs at runtime through the existing template-import pipeline: no pip, no wheel, no boot restart. Because nothing tenant-authored executes, <strong>this is the one extension path that works on Tamtree Cloud</strong> (<code>cloud-extensibility.md</code>), and it inherits the trust machinery templates already have — secret scan, draft install, promotion gate.</li>
+<li><strong>Code tier</strong> — the implementation is a <strong>Python class behind an SDK Protocol</strong>, discovered via entry points at boot and run in-process. SEC-G1 applies unchanged: self-host / R7-verified-image only. The rest of this section specifies this tier.</li>
+</ul>
+<p>Both tiers share the same manifest, the same inventory endpoint, the same config form and the same resolution point. Consequently <strong>a family can gain the declarative tier later without disturbing its code tier</strong> — what the platform consumes is the manifest, not the implementation shape.</p>
+<p><strong>Family capability matrix</strong> (normative — the machine-readable half is <code>SUPPORTED_TIERS</code> in <code>tamtree_sdk.tiers</code>; rows marked <em>planned</em> name the group a later task adds):</p>
+<table>
+<thead>
+<tr>
+<th>Family</th>
+<th>Declarative (YAML)</th>
+<th>Code (plugin)</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Model / embedding profile</td>
+<td>✅ <strong>primary</strong> — <code>ModelProfile</code> over LiteLLM</td>
+<td>✅ <code>tamtree.embedding_providers</code> <em>(planned)</em></td>
+<td>config covers every remote API; code is needed only for <strong>in-process</strong> execution LiteLLM cannot express (bundled ONNX, local runtimes)</td>
+</tr>
+<tr>
+<td>Reranker</td>
+<td>✅ <code>ModelProfile</code> with <code>modality: rerank</code></td>
+<td>✅ <code>tamtree.rerankers</code> <em>(planned)</em></td>
+<td>same split as above</td>
+</tr>
+<tr>
+<td>Knowledge source</td>
+<td>✅ <code>KnowledgeSource</code> resource kind <em>(planned)</em></td>
+<td>✅ <code>tamtree.knowledge_sources</code></td>
+<td>REST/HTTP shapes are pure config; SDK-shaped vendors (S3 pagination, OAuth refresh, native-format export) need code</td>
+</tr>
+<tr>
+<td>Node / connector</td>
+<td>✅ <code>HttpOperationSpec</code> (§17.3); palette wiring is a follow-on</td>
+<td>✅ <code>tamtree.nodes</code></td>
+<td>already this document's stated intent: "declarative manifest or programmatic class" (§14.1)</td>
+</tr>
+<tr>
+<td>Credential type</td>
+<td>✅ <code>spec.credential_types</code> on a template package</td>
+<td>✅ <code>tamtree.credential_types</code></td>
+<td>data only, no behaviour — either carrier works</td>
+</tr>
+<tr>
+<td><strong>Vector store</strong></td>
+<td>❌ <strong>code-only</strong></td>
+<td>✅ <code>tamtree.vector_stores</code></td>
+<td>wire protocols, client libraries, index lifecycle and hybrid-fusion semantics are not expressible in config</td>
+</tr>
+<tr>
+<td>Guardrail · eval judge · memory store · skill source</td>
+<td>❌ code-only (v1)</td>
+<td>✅ <code>tamtree.guardrails</code> / <code>.eval_judges</code> / <code>.memory_stores</code> / <code>.skill_sources</code></td>
+<td>out of scope for v1; the matrix records the honest answer rather than leaving it ambiguous</td>
+</tr>
+<tr>
+<td>Tool</td>
+<td>❌ code-only</td>
+<td>✅ <code>tamtree.tools</code></td>
+<td>tools execute; the Cloud answer is MCP (rung 4′) or <code>ToolRuntime</code> (R3), not a spec</td>
+</tr>
+<tr>
+<td>Credential provider</td>
+<td>❌ code-only</td>
+<td>✅ <code>tamtree.credential_providers</code></td>
+<td>a storage backend is behaviour — Vault / External Secrets clients, not config</td>
+</tr>
+<tr>
+<td>Chat model provider</td>
+<td>✅ <strong>only</strong> — <code>ModelProfile</code> over LiteLLM</td>
+<td>⛔ <code>tamtree.model_providers</code> stays <strong>RESERVED</strong> (D9)</td>
+<td>LiteLLM fully serves chat; no in-process case exists, so the group stays reserved</td>
+</tr>
+</tbody>
+</table>
+<p>Two rules this matrix carries:</p>
+<ul>
+<li><strong>No family may be left unstated.</strong> A family added later declares its tiers, and each ❌ carries a one-line reason. A test over <code>SUPPORTED_TIERS</code> makes this mechanical: a new entry-point group with no row fails the suite. Ambiguity here is what produces vendor integrations landing in core.</li>
+<li><strong>Declarative-first where both exist.</strong> Docs, scaffolds and UI copy lead with the declarative tier; code is presented as the escape hatch, not the default.</li>
+</ul>
+<h4 id="extensionmanifest-what-an-extension-tells-the-platform-about-itself"><code>ExtensionManifest</code> — what an extension tells the platform about itself<a class="headerlink" href="#extensionmanifest-what-an-extension-tells-the-platform-about-itself" title="Permanent link">&para;</a></h4>
+<p>The half of an extension the <em>platform</em> consumes. The inventory endpoint, the config form and the resolution point all read the manifest, never the implementation shape — which is what lets a family gain the declarative tier later without disturbing its code tier, and what finally gives a vendor's connection fields somewhere to live instead of a hardcoded frontend form per vendor.</p>
+<div class="highlight"><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">ExtensionManifest</span><span class="p">(</span><span class="n">BaseModel</span><span class="p">):</span>
+    <span class="n">name</span><span class="p">:</span> <span class="nb">str</span>                                 <span class="c1"># must match the name it registers/resolves under</span>
+    <span class="n">display_name</span><span class="p">:</span> <span class="nb">str</span>
+    <span class="n">description</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;&quot;</span>
+    <span class="n">icon</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">tier</span><span class="p">:</span> <span class="n">ExtensionTier</span> <span class="o">=</span> <span class="s2">&quot;code&quot;</span>
+    <span class="n">group_label</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>            <span class="c1"># &quot;Built-in&quot; | &quot;Bring your own&quot; — UI sectioning</span>
+    <span class="n">badges</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>                    <span class="c1"># &quot;local hybrid&quot;, &quot;remote hybrid&quot;, &quot;no keyword search&quot;</span>
+    <span class="n">params</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="n">ParamField</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="n">credentials</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="n">CredentialRequirement</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="n">supports_probe</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span>              <span class="c1"># exposes POST /api/extensions/{family}/{name}/probe</span>
+    <span class="n">docs_url</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+</code></pre></div>
+<p>It <strong>deliberately reuses <code>ParamField</code> / <code>ParamOption</code> / <code>CredentialRequirement</code></strong> from the node manifest (§17.2) rather than defining a parallel field vocabulary. Consequence: the studio's existing param renderers work with zero new field types, and <code>display_options.show</code> conditional visibility plus <code>load_options_method</code> dynamic dropdowns come free for extensions. The cost is coupling the two manifest modules inside the SDK, which is the same package and no new dependency edge.</p>
+<p><strong>How an implementation declares one:</strong> a <code>manifest</code> class attribute holding an <code>ExtensionManifest</code>. It is <em>not</em> declared as a member of the family Protocol, and that is deliberate rather than an oversight — <code>runtime_checkable</code> puts every annotated Protocol member into <code>__protocol_attrs__</code>, so declaring it there would make the boot-time <code>isinstance</code> check refuse every implementation written before the manifest existed. The registry reads it reflectively instead (<code>extension_manifest_of()</code>), narrowing on type so a node's <code>NodeManifest</code>, which already occupies the same attribute name, is never mistaken for one.</p>
+<p>Declaring no manifest stays legal and means "not yet declared": the inventory synthesizes a minimal manifest from the registered name so the extension still appears, flagged so an author can tell it apart from a declared one. What the registry <em>does</em> refuse at boot is a manifest that disagrees with reality — a <code>name</code> that differs from the registered name (the extension would be unresolvable from its own listing), or a <code>tier</code> the family's row in the capability matrix does not include (it would advertise an authoring path that cannot work). That second check is what keeps the matrix operational rather than decorative.</p>
+<h4 id="hostservices-reaching-host-resources-from-outside-packagesserver"><code>HostServices</code> — reaching host resources from outside <code>packages/server</code><a class="headerlink" href="#hostservices-reaching-host-resources-from-outside-packagesserver" title="Permanent link">&para;</a></h4>
+<p>The reason no vendor adapter or credential-bearing source could live outside the server. <code>pgvector_adapter.configure(engine=…)</code> sets a <strong>module global</strong> inside <code>tamtree_server</code>, read by <code>register(registry)</code>; <code>qdrant_adapter</code> does the same with its URL and API key. The pattern works only because boot can import those modules directly — an out-of-tree distribution has no such hook, and so no way to obtain the DB engine, credential decryption, egress-policed HTTP, the object store or the usage ledger.</p>
+<div class="highlight"><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">HostServices</span><span class="p">(</span><span class="n">Protocol</span><span class="p">):</span>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">credential</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">workspace_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">credential_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]:</span> <span class="o">...</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">http</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">SafeHttpClient</span><span class="p">:</span> <span class="o">...</span>           <span class="c1"># the egress-policed client</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">object_store</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">ObjectStoreHandle</span><span class="p">:</span> <span class="o">...</span>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">ledger</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">entry</span><span class="p">:</span> <span class="n">UsageEntry</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span> <span class="o">...</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">setting</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">key</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span> <span class="o">...</span>  <span class="c1"># allowlisted keys only</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">db</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Any</span><span class="p">:</span> <span class="o">...</span>                        <span class="c1"># AsyncEngine — requires `database`</span>
+</code></pre></div>
+<p>It arrives as a <strong>keyword argument on <code>PluginRegistry</code></strong> and is read as <code>registry.host</code>, <em>not</em> as a second parameter on <code>register()</code>. <code>register(registry)</code> is the published entry-point contract that four first-party modules and every third-party plugin written to date implement; widening it would break all of them. New plugins read <code>registry.host</code>; old ones never look.</p>
+<p><strong><code>registry.host</code> is <code>None</code> on the ephemeral registries</strong> — <code>seed</code>, <code>template</code>, local <code>run</code>, <code>engine.local</code> — so every consumer must tolerate absence. That is the posture <code>qdrant_adapter.register</code> already takes when its URL is unset: return without registering rather than fail the boot.</p>
+<p><code>credential()</code> takes <code>workspace_id</code> explicitly and the provider enforces it, so a plugin cannot resolve a credential outside the workspace it was handed. <code>setting()</code> is <strong>allowlisted rather than open</strong>, because <code>Settings</code> also holds the root key, the JWT secret and every database URL — an open settings reader would be a secret reader. <code>ledger()</code> is best-effort by contract: losing a cost row must never be the reason a step fails.</p>
+<p><strong>The <code>database</code> permission.</strong> Capability declarations become <code>network | secrets | filesystem | database</code>. Handing a plugin an <code>AsyncEngine</code> is the one host service that can defeat FORCE RLS, since a superuser connection ignores it — so <code>db()</code> is refused unless the calling plugin's manifest declares <code>database</code>. Enforcement is at the call boundary, not only at boot, because a boot-time check cannot see a call made later; the caller is attributed by mapping its module to the root import package that discovery recorded against each manifest. An unattributable caller is refused, and core server code gets no exemption.</p>
+<p>Stated as honestly as SEC-G1 does: this is an install-time declaration and an accurate inventory for review, <strong>not a runtime jail</strong> — an in-process plugin determined to reach an engine could import its way to one. What the permission buys is that the boot inventory and the marketplace listing tell the truth about which plugins asked for it. <code>database</code> plugins are a <strong>self-host / R7-verified-image</strong> mechanism and never reach an untrusted Cloud tenant.</p>
 <p><strong>Extension-family protocols.</strong> Every swappable capability is a Protocol in <code>packages/sdk</code> — same style as <code>VectorStoreAdapter</code> (§17.5) and <code>ToolRuntime</code> (§17.6):</p>
 <div class="highlight"><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">DetectorVerdict</span><span class="p">(</span><span class="n">BaseModel</span><span class="p">):</span>
     <span class="n">action</span><span class="p">:</span> <span class="n">Literal</span><span class="p">[</span><span class="s2">&quot;allow&quot;</span><span class="p">,</span> <span class="s2">&quot;redact&quot;</span><span class="p">,</span> <span class="s2">&quot;block&quot;</span><span class="p">,</span> <span class="s2">&quot;regenerate&quot;</span><span class="p">,</span> <span class="s2">&quot;escalate_to_human&quot;</span><span class="p">]</span>
@@ -4969,6 +5250,10 @@ tamtree.skill_sources          SkillSource implementations
 tamtree.knowledge_sources      KnowledgeSource implementations
 tamtree.vector_stores          VectorStoreAdapter implementations (§17.5)
 tamtree.credential_providers   CredentialProvider implementations
+tamtree.credential_types       CredentialTypeSpec values — DATA, not an implementation:
+                               no Protocol, no _FAMILY_PROTOCOLS entry; read through
+                               registry.credential_types(). A duplicate type name is
+                               refused at boot naming both contributors (see below).
 tamtree.model_providers        RESERVED — not implemented in v1 (D9: LiteLLM is the only
                                provider layer; the group exists so the manifest format
                                never changes if that decision is revisited)
@@ -4984,13 +5269,17 @@ tamtree.plugins                ee/ hook implementations (§17.7)
 <span class="n">sdk</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;^1.0&quot;</span><span class="w">                                </span><span class="c1"># semver of the SDK contracts it was built against</span>
 
 <span class="k">[capabilities]</span>
-<span class="n">permissions</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;network&quot;</span><span class="p">]</span><span class="w">                   </span><span class="c1"># explicit: network | secrets | filesystem</span>
+<span class="n">permissions</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;network&quot;</span><span class="p">]</span><span class="w">                   </span><span class="c1"># explicit: network | secrets | filesystem | database</span>
 <span class="n">egress_allowlist</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;https://api.presidio.example&quot;</span><span class="p">]</span>
 
 <span class="k">[entry_points]</span>
 <span class="s2">&quot;tamtree.guardrails&quot;</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;tamtree_guardrail_presidio:DETECTORS&quot;</span>
 </code></pre></div>
 <p><strong><code>PluginRegistry</code></strong> (one class, <code>packages/sdk</code>): discovers all entry-point groups at startup, validates each plugin's manifest — <strong>contract-semver mismatch ⇒ fail fast, plugin refused with a clear error</strong> (never a runtime surprise) — enforces declared capabilities (a plugin without <code>network</code> gets no egress; undeclared <code>secrets</code> access is refused), and exposes typed lookups (<code>registry.guardrails()</code>, <code>registry.judges()</code>, <code>registry.memory_stores()</code>, …). It is the <strong>only</strong> code that imports plugin modules; core packages resolve everything through it via <code>RuntimeContext</code> (§6.5). Built-in implementations (<code>packages/guardrails</code>, <code>packages/evals</code>, <code>packages/nodes</code>) register through the same mechanism — first-party code gets no private path.</p>
+<p><strong>One resolution point per family, two tiers behind it (D-G5).</strong> <code>ServerIngestor</code> resolves a knowledge source through <code>resolve_knowledge_source()</code>, which checks the registry first and then the workspace's declarative rows, returning one handle either way. Nothing downstream knows which tier answered — the property that lets a family gain the declarative tier without disturbing its code tier.</p>
+<p><strong>Code wins a name clash</strong>, and the clash is always surfaced, never silent: a 422 on the resource write naming the conflicting plugin, and a boot warning for a row that predates the plugin. An operator-installed plugin is a more privileged, more deliberate act than a row of tenant data, so letting the row shadow it would be a privilege inversion. Warn rather than refuse on the boot path, because one workspace's data must not be able to stop the instance.</p>
+<p><strong>Credential types are data, and both carriers are allowed.</strong> <code>CredentialTypeSpec</code> describes fields and an auth kind — no behaviour — so it travels either as an entry-point contribution from a code package or as <code>spec.credential_types</code> on a template package. Deliberately <em>not</em> an eighth <code>ResourceKind</code>: a credential type is install-time vocabulary, not something a user CRUDs, and a kind would imply a resource surface we do not want. The merge is built-in → registry → declarative, and it is the <em>whole</em> vocabulary — listing, create validation and test-connection all resolve against it, so a contributed type is never listable-but-unusable.</p>
+<p><strong>A duplicate type name is refused at boot</strong>, naming both contributors, rather than last-write-wins. Note the deliberate asymmetry with knowledge sources, where <strong>code wins</strong> a name clash: a source has a privilege ordering to appeal to — an operator-installed plugin is the more deliberate act than tenant data — and a credential type does not, because both carriers are equally authoritative. A silently shadowed credential type would mean a user's secret landing in a differently-shaped record than the form they filled in, so ambiguity has to be an error.</p>
 <p><strong>Plugin trust model (SEC-G1 — stated honestly):</strong> in-process Python plugins cannot be sandboxed; the capability manifest is a <em>declaration</em>, enforceable only at install/boot time, never a runtime jail. The real controls: plugins load <strong>only</strong> from packages installed in the image/venv at boot (no runtime install/upload API in v1); optional <code>TAMTREE_PLUGINS_ALLOWED</code> (comma-separated names, §18.1) — when set, the registry refuses anything not listed; the boot-time plugin inventory (name, version, manifest hash) is written to <code>audit_log</code>.
 <em>Accept:</em> unexpected plugin with the allowlist set → refused at boot with a clear error; plugin inventory appears in <code>audit_log</code> after boot.</p>
 <h3 id="179-template-manifest-templateyaml">17.9 Template manifest (<code>template.yaml</code>)<a class="headerlink" href="#179-template-manifest-templateyaml" title="Permanent link">&para;</a></h3>
@@ -5050,7 +5339,7 @@ tamtree.plugins                ee/ hook implementations (§17.7)
 <p>Validation (one function, used by editor save, publish, Git-sync pull, template import, and <code>tamtree validate</code> identically): unique node ids; every connection references existing nodes and manifest-declared ports; <code>nodes_in_order</code> is a valid topological order covering every node; no cycles through <code>main</code> ports; <code>params</code> keys exist in the manifest; credential slots resolve.</p>
 <p><strong>2. The YAML resource envelope</strong> (Git sync WS7, templates §17.9, CLI §18.2, <code>examples/</code>): K8s-style, one resource per file, <code>spec</code> = the canonical model's serialization:</p>
 <div class="highlight"><pre><span></span><code><span class="nt">apiVersion</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">tamtree.dev/v1</span>
-<span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Flow</span><span class="w">                     </span><span class="c1"># Flow | Agent | Skill | Persona | Policy | ModelProfile | Trigger | Widget</span>
+<span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Flow</span><span class="w">                     </span><span class="c1"># Flow | Agent | Skill | Persona | Policy | KnowledgeBase | ModelProfile | KnowledgeSource | Trigger | Widget</span>
 <span class="nt">metadata</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">support-triage</span><span class="w">         </span><span class="c1"># workspace-unique slug per kind</span>
 <span class="w">  </span><span class="nt">displayName</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Support triage</span>
@@ -5106,8 +5395,15 @@ tamtree.plugins                ee/ hook implementations (§17.7)
 <td>widget config + origin allowlist</td>
 <td><code>widgets</code></td>
 </tr>
+<tr>
+<td>KnowledgeSource</td>
+<td><code>KnowledgeSourceSpec</code> — declared <code>params</code>/<code>credentials</code> + an <code>HttpOperationSpec</code> (§17.3) + a record mapping</td>
+<td><code>declarative_extensions</code></td>
+</tr>
 </tbody>
 </table>
+<p><strong><code>KnowledgeSource</code> is the first kind that carries an <em>extension</em> rather than content</strong> (§17.8, declarative tier). Its <code>params</code> / <code>credentials</code> / <code>display_name</code> block <em>is</em> an <code>ExtensionManifest</code> in YAML form, materialized on install with <code>tier</code> <strong>forced</strong> to <code>declarative</code> — a resource cannot claim to be a code extension whatever it says. It installs at runtime through the existing template pipeline, so it inherits the secret scan, draft install and promotion gate, and no tenant code ever executes.</p>
+<p>Two rules meet awkwardly in this resource and both must hold. The A2 lint that bans a raw endpoint in a packaged resource applies to a resource <em>referencing</em> a dependency by slot, <strong>not</strong> to the dependency's own declaration — a <code>KnowledgeSource</code>'s <code>operation.url</code> is legitimately a literal endpoint, so that subtree is exempt while the rest of the resource is linted normally. The secret scan is <em>not</em> relaxed: <code>{credential.*}</code> is the correct way to author auth and passes, while a literal token pasted into <code>operation.headers</code> is caught, which is the obvious authoring mistake. Credential <em>binding</em> rides the existing <code>TemplateRequires.credentials</code> slot mechanism — no new machinery.</p>
 <p><strong>3. Worked example — Flow (pipeline), the golden-file shape</strong> (<code>examples/</code> files are exactly this):</p>
 <div class="highlight"><pre><span></span><code><span class="nt">apiVersion</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">tamtree.dev/v1</span>
 <span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Flow</span>

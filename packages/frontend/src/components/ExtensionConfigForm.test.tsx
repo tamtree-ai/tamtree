@@ -4,7 +4,12 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Credential } from '../lib/credentials';
-import type { Extension, ExtensionManifest, ProbeResult } from '../lib/extensions';
+import type {
+  Extension,
+  ExtensionManifest,
+  OptionsResult,
+  ProbeResult,
+} from '../lib/extensions';
 import type { ParamField } from '../editor/types';
 import { ExtensionConfigForm, type ExtensionConfigValue } from './ExtensionConfigForm';
 import { LOAD_OPTIONS_METHODS } from './fields/paramFields';
@@ -46,13 +51,17 @@ interface FormOptions {
   /** A partial `ProbeResult` — the server always sends every key, but a test
    *  naming only the ones it cares about reads better. */
   probe?: Partial<ProbeResult> & { ok: boolean; detail: string };
+  /** What `POST .../options/{param}` returns (H5). */
+  options?: OptionsResult;
+  /** Make that endpoint fail, with this message. */
+  optionsFail?: string;
 }
 
 function form(ext: Extension, options: FormOptions = {}) {
-  const json = (body: unknown) =>
+  const json = (body: unknown, status = 200) =>
     Promise.resolve(
       new Response(JSON.stringify(body), {
-        status: 200,
+        status,
         headers: { 'Content-Type': 'application/json' },
       }),
     );
@@ -60,6 +69,15 @@ function form(ext: Extension, options: FormOptions = {}) {
     const url = String(input);
     if (url.includes('/probe')) {
       return json(options.probe ?? { ok: true, detail: 'connected', capabilities: null });
+    }
+    if (url.includes('/options/')) {
+      if (options.optionsFail) {
+        return json(
+          { error: { code: 'validation_error', message: options.optionsFail } },
+          422,
+        );
+      }
+      return json(options.options ?? { options: [], skipped: 0, truncated: false });
     }
     if (url.endsWith('/api/credentials')) return json({ items: options.credentials ?? [] });
     return json({ items: [] });
@@ -69,14 +87,22 @@ function form(ext: Extension, options: FormOptions = {}) {
   const onChange = vi.fn();
   const value = options.value ?? { config: {}, credentials: {} };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const result = render(
+  const tree = (next: ExtensionConfigValue) => (
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <ExtensionConfigForm extension={ext} value={value} onChange={onChange} />
+        <ExtensionConfigForm extension={ext} value={next} onChange={onChange} />
       </MemoryRouter>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
-  return { ...result, onChange, fetchMock };
+  const result = render(tree(value));
+  return {
+    ...result,
+    onChange,
+    fetchMock,
+    /** Re-render with new form values — what the parent does on every edit, and
+     *  what a `load_options` query has to react to. */
+    rerender: (next: ExtensionConfigValue) => result.rerender(tree(next)),
+  };
 }
 
 afterEach(() => {
@@ -153,6 +179,100 @@ describe('ExtensionConfigForm', () => {
     // "Loading choices…" placeholder is what says the fetch resolved.
     await waitFor(() =>
       expect(screen.queryByText(/loading choices/i)).not.toBeInTheDocument(),
+    );
+  });
+
+  // -- H5: dynamic options as a spec (D-H4) ------------------------------------
+
+  const DROPDOWN: ParamField = {
+    name: 'project',
+    label: 'Project',
+    type: 'options',
+    load_options: {
+      operation: { url: 'https://api.acme.example/projects' },
+      value_key: 'key',
+      label_key: 'title',
+    },
+  };
+
+  it('resolves load_options through the server, not a compiled-in loader', async () => {
+    const { fetchMock } = form(extension({ params: [DROPDOWN] }), {
+      options: { options: [{ value: 'SUP', label: 'Support' }], skipped: 0, truncated: false },
+    });
+    await waitFor(() =>
+      expect(screen.queryByText(/loading choices/i)).not.toBeInTheDocument(),
+    );
+    const call = fetchMock.mock.calls.find((c) => String(c[0]).includes('/options/'));
+    expect(call?.[0]).toBe('/api/extensions/vector_stores/acmevector/options/project');
+  });
+
+  it('prefers static options over a spec, and a spec over the registry', async () => {
+    // D-H4's precedence, asserted in one place because it is the rule most
+    // likely to be "simplified" later by someone who sees three sources.
+    LOAD_OPTIONS_METHODS.listProjects = () =>
+      Promise.resolve([{ value: 'registry', label: 'From registry' }]);
+    const both: ParamField = {
+      ...DROPDOWN,
+      options: [{ value: 'static', label: 'From static' }],
+      load_options_method: 'listProjects',
+    };
+    const { fetchMock, unmount } = form(extension({ params: [both] }));
+    // Static wins outright: no server call, no registry call.
+    expect(fetchMock.mock.calls.find((c) => String(c[0]).includes('/options/'))).toBeUndefined();
+    unmount();
+
+    const specWins = form(
+      extension({ params: [{ ...DROPDOWN, load_options_method: 'listProjects' }] }),
+      { options: { options: [{ value: 'spec', label: 'From spec' }], skipped: 0, truncated: false } },
+    );
+    await waitFor(() =>
+      expect(
+        specWins.fetchMock.mock.calls.find((c) => String(c[0]).includes('/options/')),
+      ).toBeDefined(),
+    );
+  });
+
+  it('re-fetches when a param the operation references changes', async () => {
+    const dependent: ParamField = {
+      name: 'board',
+      label: 'Board',
+      type: 'options',
+      load_options: {
+        operation: { url: 'https://api.acme.example/{param.project}/boards' },
+        value_key: 'key',
+        label_key: 'title',
+      },
+    };
+    const { fetchMock, rerender } = form(
+      extension({ params: [FIELDS.string, dependent] }),
+      { value: { config: { project: 'SUP' }, credentials: {} } },
+    );
+    const optionCalls = () =>
+      fetchMock.mock.calls.filter((c) => String(c[0]).includes('/options/')).length;
+    await waitFor(() => expect(optionCalls()).toBe(1));
+
+    // An unrelated field changing must not re-hit the vendor's API...
+    rerender({ config: { project: 'SUP', endpoint: 'https://x' }, credentials: {} });
+    await waitFor(() => expect(optionCalls()).toBe(1));
+    // ...but the one the operation names must.
+    rerender({ config: { project: 'OPS', endpoint: 'https://x' }, credentials: {} });
+    await waitFor(() => expect(optionCalls()).toBe(2));
+  });
+
+  it('shows a failed options fetch as an error, never as an empty dropdown', async () => {
+    // An empty list reads as "the vendor has none" and sends the author looking
+    // in entirely the wrong place.
+    form(extension({ params: [DROPDOWN] }), { optionsFail: 'credential expired' });
+    await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
+    expect(screen.getByText(/could not load choices/i)).toBeInTheDocument();
+  });
+
+  it('reports records the vendor returned without the declared keys', async () => {
+    form(extension({ params: [DROPDOWN] }), {
+      options: { options: [{ value: 'SUP', label: 'Support' }], skipped: 2, truncated: false },
+    });
+    await waitFor(() =>
+      expect(screen.getByText(/2 results skipped — no key\/title/i)).toBeInTheDocument(),
     );
   });
 

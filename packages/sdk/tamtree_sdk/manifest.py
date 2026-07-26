@@ -9,6 +9,9 @@ from tamtree_sdk.templating import NAMESPACE_CREDENTIAL, placeholders, validate_
 # Server-enforced ceiling on a declarative operation's page walk. A spec is free
 # to ask for fewer; asking for more is refused at parse time (§17.3).
 MAX_PAGES_CAP: Final = 50
+# A dropdown is not a sync (D-H4): three pages is generous for something a human
+# scrolls, and the cap is enforced at parse time where the author can see it.
+_LOAD_OPTIONS_MAX_PAGES: Final = 3
 
 PortType = Literal[
     "main",
@@ -199,6 +202,53 @@ class ParamOption(BaseModel):
     label: str
 
 
+class LoadOptionsSpec(BaseModel):
+    """A dropdown populated by calling the vendor's own API (D-H4).
+
+    The declarative answer to "pick a Slack channel", "list my projects". Before
+    this, dynamic options existed only as `load_options_method` — a *string* naming
+    a loader compiled into the frontend bundle — so no third-party extension in
+    either tier could ever have one, and the fallback was a text field labelled
+    "Channel ID". That is the difference between a connector and a form.
+
+    Both mechanisms stay, and they are for different things: the registry is
+    right for first-party lookups against Tamtree's own API, this is right for
+    third-party lookups against the vendor's. See `ParamField.load_options`.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    # May reference *other* declared params, so one field can depend on an
+    # earlier answer: pick a project, then list that project's boards.
+    operation: HttpOperationSpec
+    value_key: str  # record field → the option's stored value
+    label_key: str  # record field → what the user reads
+
+    @model_validator(mode="after")
+    def _a_dropdown_does_not_paginate_far(self) -> "LoadOptionsSpec":
+        """At most three pages, refused at parse rather than clamped at runtime.
+
+        A dropdown fetching fifty pages is a design smell — the field wants a
+        search-as-you-type, not more pages — and refusing it here is the only
+        place the author can see it.
+
+        Only when pagination actually walks: `max_pages` keeps its default of 10
+        under `mode: none`, where the runtime makes exactly one request and the
+        number is inert. Reading it there would refuse every dropdown that simply
+        never set pagination, which is most of them.
+        """
+        if self.operation.pagination.mode == "none":
+            return self
+        if self.operation.pagination.max_pages > _LOAD_OPTIONS_MAX_PAGES:
+            raise ValueError(
+                f"load_options: pagination.max_pages is "
+                f"{self.operation.pagination.max_pages}, above the "
+                f"{_LOAD_OPTIONS_MAX_PAGES}-page limit for a dropdown. A list this long "
+                "wants a searchable field, not more pages"
+            )
+        return self
+
+
 class ParamField(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -210,7 +260,11 @@ class ParamField(BaseModel):
     description: str | None = None
     options: list[ParamOption] | None = None  # for options/multi_options
     display_options: dict[str, dict[str, list[Any]]] | None = None  # {"show": {"resource": [...]}}
-    load_options_method: str | None = None  # dynamic dropdown hook
+    load_options_method: str | None = None  # dynamic dropdown hook (frontend registry)
+    # D-H4. Precedence in the renderer is static `options` → `load_options` →
+    # `load_options_method`; the registry is **not** deprecated by this, it is
+    # the right tool for a first-party lookup against Tamtree's own API.
+    load_options: LoadOptionsSpec | None = None
 
     @model_validator(mode="after")
     def _choice_types_need_options(self) -> "ParamField":
@@ -218,10 +272,11 @@ class ParamField(BaseModel):
             self.type in ("options", "multi_options")
             and not self.options
             and not self.load_options_method
+            and not self.load_options
         ):
             raise ValueError(
-                f"param {self.name!r}: type {self.type!r} requires `options` "
-                "or `load_options_method`"
+                f"param {self.name!r}: type {self.type!r} requires `options`, "
+                "`load_options` or `load_options_method`"
             )
         return self
 

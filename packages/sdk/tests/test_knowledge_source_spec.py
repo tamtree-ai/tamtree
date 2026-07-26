@@ -160,3 +160,132 @@ def test_a_key_cannot_be_both_indexed_text_and_metadata() -> None:
 def test_duplicate_embed_keys_are_refused() -> None:
     with pytest.raises(ValidationError, match="duplicates"):
         _spec(records={"id_key": "id", "embed_keys": ["subject", "subject"]})
+
+
+# -- dynamic options as a spec (D-H4 / H5) -------------------------------------
+
+
+def _dropdown(**overrides: Any) -> dict[str, Any]:
+    spec: dict[str, Any] = {
+        "operation": {"url": "https://api.acme.example/projects"},
+        "value_key": "id",
+        "label_key": "name",
+    }
+    spec.update(overrides)
+    return spec
+
+
+def test_a_param_can_declare_a_dropdown_spec() -> None:
+    field = _spec(
+        params=[
+            {
+                "name": "project",
+                "label": "Project",
+                "type": "options",
+                "load_options": _dropdown(),
+            }
+        ],
+        operation={"url": "https://api.acme.example/tickets"},
+        credentials=[],
+    ).params[0]
+    assert field.load_options is not None
+    assert field.load_options.value_key == "id"
+
+
+def test_an_options_field_is_satisfied_by_load_options_alone() -> None:
+    """Static `options` and the frontend registry were the only two ways to
+    satisfy an `options` field; the spec is now a third."""
+    _spec(
+        params=[
+            {
+                "name": "project",
+                "label": "Project",
+                "type": "options",
+                "load_options": _dropdown(),
+            }
+        ],
+        operation={"url": "https://api.acme.example/tickets"},
+        credentials=[],
+    )
+
+
+def test_a_dropdown_may_not_paginate_far() -> None:
+    """A list this long wants a searchable field, not more pages — and the
+    refusal belongs where the author can see it."""
+    with pytest.raises(ValidationError, match="page limit for a dropdown"):
+        _spec(
+            params=[
+                {
+                    "name": "project",
+                    "label": "Project",
+                    "type": "options",
+                    "load_options": _dropdown(
+                        operation={
+                            "url": "https://api.acme.example/projects",
+                            "pagination": {"mode": "page", "page_param": "p", "max_pages": 20},
+                        }
+                    ),
+                }
+            ],
+            operation={"url": "https://api.acme.example/tickets"},
+            credentials=[],
+        )
+
+
+def test_a_dropdown_may_reference_another_declared_param() -> None:
+    """The dependent-dropdown case: pick a project, then list its boards."""
+    spec = _spec(
+        params=[
+            {"name": "project", "label": "Project", "type": "string"},
+            {
+                "name": "board",
+                "label": "Board",
+                "type": "options",
+                "load_options": _dropdown(
+                    operation={"url": "https://api.acme.example/{param.project}/boards"}
+                ),
+            },
+        ],
+        operation={"url": "https://api.acme.example/tickets"},
+        credentials=[],
+    )
+    assert spec.params[1].load_options is not None
+
+
+def test_a_dropdown_referencing_an_undeclared_param_is_refused() -> None:
+    """Same rule as the main operation, and it has to reach in here too — the
+    dropdown is where a dependent field's typo actually lives."""
+    with pytest.raises(ValidationError, match="not a declared param"):
+        _spec(
+            params=[
+                {
+                    "name": "board",
+                    "label": "Board",
+                    "type": "options",
+                    "load_options": _dropdown(
+                        operation={"url": "https://api.acme.example/{param.projct}/boards"}
+                    ),
+                }
+            ],
+            operation={"url": "https://api.acme.example/tickets"},
+            credentials=[],
+        )
+
+
+def test_a_dropdown_operations_own_security_rules_still_apply() -> None:
+    """The embedded operation is an `HttpOperationSpec` first: a credential in
+    the URL authority is refused here exactly as it is anywhere else."""
+    with pytest.raises(ValidationError, match="scheme or host"):
+        _spec(
+            params=[
+                {
+                    "name": "project",
+                    "label": "Project",
+                    "type": "options",
+                    "load_options": _dropdown(
+                        operation={"url": "https://{credential.api_key}.acme.example/projects"}
+                    ),
+                }
+            ],
+            operation={"url": "https://api.acme.example/tickets"},
+        )

@@ -55,4 +55,13 @@ from typing import Final
 # a settings key that is misnamespaced or secret-shaped is refused at parse
 # (D-H2 — only reachable by declaring the new field). No Protocol gained a
 # member; `^1.x` pins load unchanged.
-CONTRACTS_VERSION: Final = "1.8.0"
+# 1.9.0 (DP-H batch 2): additive — the declarative inner loop. H5 adds
+# `LoadOptionsSpec` and `ParamField.load_options` (default `None`), which is what
+# finally lets a third-party extension in *either* tier populate a dropdown from
+# the vendor's own API. H4 adds no SDK type; its one contract-visible change is
+# that a materialized declarative manifest now reports `supports_probe: true`,
+# which widens what the platform offers rather than what a plugin must provide.
+# An `options` field can now be satisfied by `load_options` as well as by
+# `options` or `load_options_method` — a loosened requirement, so no manifest
+# that validated before fails now. `^1.x` pins load unchanged.
+CONTRACTS_VERSION: Final = "1.9.0"

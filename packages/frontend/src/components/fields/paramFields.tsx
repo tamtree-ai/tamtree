@@ -23,6 +23,7 @@ import { Link } from 'react-router';
 import { CONTROL_CLASS, toText } from '../../editor/controls';
 import type { ParamField } from '../../editor/types';
 import { listCredentials, oauthAuthorizeUrl } from '../../lib/credentials';
+import { loadParamOptions } from '../../lib/extensions';
 import { cn } from '../../lib/utils';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 
@@ -68,27 +69,108 @@ interface ControlProps {
   onChange: (value: unknown) => void;
 }
 
-/** Options / load-options selects share Radix Select. A `load_options_method`
- *  resolves through the registry above; static `options` win when both exist. */
-export function SelectControl({ field, value, onChange }: ControlProps) {
-  const dynamicLoader = field.options?.length ? undefined : loadOptionsMethod(field.load_options_method);
+/** What a `load_options` spec needs in order to be resolved (H5/D-H4).
+ *
+ *  Optional wherever `SelectControl` is used: the node inspector passes none and
+ *  behaves exactly as before, so the spec path is additive rather than a second
+ *  rendering mode. */
+export interface LoadOptionsContext {
+  family: string;
+  name: string;
+  /** The form's current values, posted so an operation can depend on an earlier
+   *  answer. */
+  values: Record<string, unknown>;
+  credentialId?: string | null;
+}
+
+/** Which sibling params a `load_options` operation references.
+ *
+ *  A scan for **cache-keying only** — the query has to re-fetch when "project"
+ *  changes and not when an unrelated field does. It deliberately does not
+ *  validate anything: `{param.x}` enforcement lives server-side in
+ *  `templating.py`, which G4 made the single point, and a second implementation
+ *  of those rules here is exactly the drift that would rot. */
+export function referencedParams(spec: { operation: unknown }): string[] {
+  const found = new Set<string>();
+  for (const match of JSON.stringify(spec.operation ?? {}).matchAll(/\{param\.([A-Za-z0-9_]+)\}/g)) {
+    found.add(match[1]);
+  }
+  return [...found].sort();
+}
+
+/** Options / load-options selects share Radix Select.
+ *
+ *  Precedence (D-H4): static `options` → `load_options` (a spec, resolved by the
+ *  server against the vendor's API) → `load_options_method` (the frontend
+ *  registry). The registry is **not** deprecated by the spec — it stays the
+ *  right tool for a first-party lookup against Tamtree's own API, while the spec
+ *  is the only tool a third-party extension has ever had. */
+export function SelectControl({
+  field,
+  value,
+  onChange,
+  loadOptionsContext,
+}: ControlProps & { loadOptionsContext?: LoadOptionsContext }) {
+  const hasStatic = Boolean(field.options?.length);
+  const spec = !hasStatic && loadOptionsContext ? (field.load_options ?? null) : null;
+  const dynamicLoader = hasStatic || spec ? undefined : loadOptionsMethod(field.load_options_method);
+
+  const dependencies = spec ? referencedParams(spec) : [];
+  const fromSpec = useQuery({
+    queryKey: [
+      'load-options-spec',
+      loadOptionsContext?.family,
+      loadOptionsContext?.name,
+      field.name,
+      // Only the values the operation actually reads: an unrelated keystroke
+      // elsewhere in the form must not re-hit the vendor's API.
+      dependencies.map((dep) => loadOptionsContext?.values[dep]),
+      loadOptionsContext?.credentialId ?? null,
+    ],
+    queryFn: () =>
+      loadParamOptions(loadOptionsContext!.family, loadOptionsContext!.name, field.name, {
+        values: loadOptionsContext!.values,
+        credential_id: loadOptionsContext!.credentialId ?? null,
+      }),
+    enabled: Boolean(spec),
+  });
   const loaded = useQuery({
     queryKey: ['load-options', field.load_options_method],
     queryFn: () => (dynamicLoader as LoadOptionsFn)(),
     enabled: Boolean(dynamicLoader),
   });
-  const options = field.options?.length ? field.options : (loaded.data ?? []);
-  // The placeholder says "loading" whenever the field declares a dynamic method
-  // and no choices have arrived — including when no loader is registered for it
-  // yet, which is the state the panel has shown since P2.6 and the one an author
-  // wiring a new method sees first.
-  const dynamic = Boolean(field.load_options_method) && options.length === 0;
-  return (
+
+  const options = hasStatic
+    ? field.options!
+    : spec
+      ? (fromSpec.data?.options ?? [])
+      : (loaded.data ?? []);
+  // Loading, failed and genuinely-empty have to look different for the spec
+  // path: an errored fetch rendered as an empty dropdown reads as "the vendor
+  // has none", which is the most misleading thing this control could say.
+  //
+  // The registry path keeps its original single state exactly — "Loading
+  // choices…" whenever a method is declared and nothing has arrived, *including*
+  // when no loader is registered for it yet. That is the state the panel has
+  // shown since P2.6 and the one an author wiring a new method sees first;
+  // "No choices available" would tell them their loader ran and found nothing.
+  const failed = Boolean(spec) && fromSpec.isError;
+  const placeholder = failed
+    ? 'Could not load choices'
+    : spec
+      ? fromSpec.isPending
+        ? 'Loading choices…'
+        : options.length === 0
+          ? 'No choices available'
+          : `Choose ${field.label.toLowerCase()}`
+      : Boolean(field.load_options_method) && options.length === 0
+        ? 'Loading choices…'
+        : `Choose ${field.label.toLowerCase()}`;
+
+  const select = (
     <Select value={value == null ? undefined : String(value)} onValueChange={onChange}>
       <SelectTrigger aria-label={field.label}>
-        <SelectValue
-          placeholder={dynamic ? 'Loading choices…' : `Choose ${field.label.toLowerCase()}`}
-        />
+        <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent>
         {options.map((option) => (
@@ -98,6 +180,29 @@ export function SelectControl({ field, value, onChange }: ControlProps) {
         ))}
       </SelectContent>
     </Select>
+  );
+
+  const skipped = fromSpec.data?.skipped ?? 0;
+  // Returned bare unless there is genuinely something to say beneath it. A
+  // wrapper on every select would change the node inspector's DOM for a feature
+  // it does not use — the inspector renders no `load_options` spec and its
+  // markup must be untouched by this.
+  if (!failed && !skipped) return select;
+  return (
+    <div className="flex flex-col gap-1">
+      {select}
+      {failed && (
+        <p role="alert" className="text-[11px] text-critical-ink">
+          {fromSpec.error instanceof Error ? fromSpec.error.message : 'Could not load choices.'}
+        </p>
+      )}
+      {skipped > 0 && (
+        <p className="text-[11px] text-ink-2">
+          {skipped} result{skipped === 1 ? '' : 's'} skipped — no{' '}
+          {field.load_options?.value_key}/{field.load_options?.label_key}.
+        </p>
+      )}
+    </div>
   );
 }
 

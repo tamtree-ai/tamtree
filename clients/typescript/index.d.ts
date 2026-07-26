@@ -1996,6 +1996,125 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /**
+         * HttpAuthSpec
+         * @description Where a credential field is injected into the request (§17.3).
+         */
+        HttpAuthSpec: {
+            /**
+             * Credential Field
+             * @default api_key
+             */
+            credential_field: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "header" | "query" | "basic" | "bearer";
+            /** Name */
+            name?: string | null;
+            /** Password Field */
+            password_field?: string | null;
+        };
+        /**
+         * HttpOperationSpec
+         * @description Declarative connector operation (WS2/OC3, §17.3) — the implementation half
+         *     of a declarative extension, interpreted by a generic core runtime.
+         *
+         *     One spec, one runtime, consumed by declarative knowledge sources and (later)
+         *     declarative nodes: the shape is deliberately family-agnostic, because a
+         *     second near-identical executor per family is exactly the duplication the
+         *     two-tier model exists to prevent.
+         *
+         *     Every string field supports `{param.x}` / `{credential.y}` templating
+         *     (`templating.py`), validated here at parse time so a malformed or unsafe spec
+         *     is refused before anything executes.
+         */
+        HttpOperationSpec: {
+            auth?: components["schemas"]["HttpAuthSpec"] | null;
+            /** Body */
+            body?: {
+                [key: string]: unknown;
+            } | null;
+            /** Headers */
+            headers?: {
+                [key: string]: string;
+            };
+            /**
+             * Method
+             * @default GET
+             * @enum {string}
+             */
+            method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+            pagination?: components["schemas"]["HttpPaginationSpec"];
+            /**
+             * Per Item
+             * @default false
+             */
+            per_item: boolean;
+            /** Query */
+            query?: {
+                [key: string]: string;
+            };
+            response?: components["schemas"]["HttpResponseSpec"];
+            /** Url */
+            url: string;
+        };
+        /**
+         * HttpPaginationSpec
+         * @description How to walk past the first page (§17.3).
+         *
+         *     `max_pages` is capped at `MAX_PAGES_CAP` by the schema rather than clamped at
+         *     runtime: a spec asking for more is refused where the author can see it, not
+         *     silently truncated on a server they cannot inspect.
+         */
+        HttpPaginationSpec: {
+            /** Cursor Param */
+            cursor_param?: string | null;
+            /** Cursor Path */
+            cursor_path?: string | null;
+            /**
+             * Max Pages
+             * @default 10
+             */
+            max_pages: number;
+            /**
+             * Mode
+             * @default none
+             * @enum {string}
+             */
+            mode: "none" | "page" | "offset" | "cursor";
+            /** Offset Param */
+            offset_param?: string | null;
+            /** Page Param */
+            page_param?: string | null;
+            /**
+             * Page Size
+             * @default 100
+             */
+            page_size: number;
+            /** Size Param */
+            size_param?: string | null;
+            /**
+             * Start Page
+             * @default 1
+             */
+            start_page: number;
+        };
+        /**
+         * HttpResponseSpec
+         * @description How to read the body, and where the records live inside it (§17.3).
+         */
+        HttpResponseSpec: {
+            /**
+             * Format
+             * @default json
+             * @enum {string}
+             */
+            format: "json" | "jsonl" | "csv" | "text" | "bytes";
+            /** Record Path */
+            record_path?: string | null;
+        };
         /** IdentityOut */
         IdentityOut: {
             /** Channel */
@@ -2387,6 +2506,27 @@ export interface components {
         LeftWorkspace: {
             /** Workspaces Remaining */
             workspaces_remaining: number;
+        };
+        /**
+         * LoadOptionsSpec
+         * @description A dropdown populated by calling the vendor's own API (D-H4).
+         *
+         *     The declarative answer to "pick a Slack channel", "list my projects". Before
+         *     this, dynamic options existed only as `load_options_method` — a *string* naming
+         *     a loader compiled into the frontend bundle — so no third-party extension in
+         *     either tier could ever have one, and the fallback was a text field labelled
+         *     "Channel ID". That is the difference between a connector and a form.
+         *
+         *     Both mechanisms stay, and they are for different things: the registry is
+         *     right for first-party lookups against Tamtree's own API, this is right for
+         *     third-party lookups against the vendor's. See `ParamField.load_options`.
+         */
+        LoadOptionsSpec: {
+            /** Label Key */
+            label_key: string;
+            operation: components["schemas"]["HttpOperationSpec"];
+            /** Value Key */
+            value_key: string;
         };
         /** LoginBody */
         LoginBody: {
@@ -2815,6 +2955,39 @@ export interface components {
              */
             sample_pct: number;
         };
+        /** OptionOut */
+        OptionOut: {
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
+        };
+        /** OptionsRequest */
+        OptionsRequest: {
+            /** Credential Id */
+            credential_id?: string | null;
+            /** Values */
+            values?: {
+                [key: string]: unknown;
+            };
+        };
+        /** OptionsResult */
+        OptionsResult: {
+            /** Options */
+            options: components["schemas"]["OptionOut"][];
+            /**
+             * Skipped
+             * @description Records dropped because they carried no value_key or label_key. Reported rather than swallowed: a silently short dropdown is the declarative tier's version of the unauthenticated-request problem.
+             * @default 0
+             */
+            skipped: number;
+            /**
+             * Truncated
+             * @description True when the vendor returned more than 500.
+             * @default false
+             */
+            truncated: boolean;
+        };
         /**
          * PackageOut
          * @description One declared package and what it resolved to (CN6).
@@ -2874,6 +3047,7 @@ export interface components {
             } | null;
             /** Label */
             label: string;
+            load_options?: components["schemas"]["LoadOptionsSpec"] | null;
             /** Load Options Method */
             load_options_method?: string | null;
             /** Name */

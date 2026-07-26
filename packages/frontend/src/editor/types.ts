@@ -50,9 +50,24 @@ export interface ParamField {
   /** §17.2: `{ show: { <paramName>: [<value>, …] } }` — render this field only
    *  when the named sibling param currently holds one of the listed values. */
   display_options?: { show?: Record<string, unknown[]> } | null;
-  /** Names a server hook that supplies the dropdown's options dynamically
-   *  (P2.6 wires the fetch; the panel renders it as a dynamic select today). */
+  /** Names a loader in the frontend's `LOAD_OPTIONS_METHODS` registry. Still
+   *  the right tool for a first-party lookup against Tamtree's own API; see
+   *  `load_options` for third-party ones. */
   load_options_method?: string | null;
+  /** §17.8/D-H4: a dropdown populated by calling the *vendor's* API, declared
+   *  as a spec and resolved server-side. Opaque here — the browser never
+   *  interprets it, it posts the form's current values and gets back options,
+   *  which is what keeps templating enforcement in one server-side place. */
+  load_options?: LoadOptionsSpec | null;
+}
+
+/** The declarative dynamic-dropdown spec (D-H4), as the browser sees it. Only
+ *  `operation` is inspected client-side, and only to work out which sibling
+ *  params it references so the query re-fetches when one of them changes. */
+export interface LoadOptionsSpec {
+  operation: Record<string, unknown>;
+  value_key: string;
+  label_key: string;
 }
 
 /** §17.2: a connector's account slot — `NodeInstance.credentials` maps the

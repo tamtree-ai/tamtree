@@ -63,6 +63,11 @@ _FAMILIES: dict[str, str] = {
 # gains the tier in one place and not the other.
 _DECLARATIVE_SPECS = DECLARATIVE_SPEC_MODELS
 
+# A dropdown a human scrolls. The spec-level `max_pages <= 3` bound already keeps
+# the fetch small; this bounds what reaches the browser when a vendor's page size
+# is large.
+MAX_OPTIONS = 500
+
 
 def family_group(family: str) -> str:
     """The entry-point group a URL family name refers to."""
@@ -107,6 +112,33 @@ class ExtensionPage(BaseModel):
 class ProbeRequest(BaseModel):
     config: dict[str, Any] = Field(default_factory=dict)
     credential_id: str | None = None
+
+
+class OptionsRequest(BaseModel):
+    # The form's *current* state, so an operation can depend on an earlier
+    # answer — pick a project, then list that project's boards.
+    values: dict[str, Any] = Field(default_factory=dict)
+    credential_id: str | None = None
+
+
+class OptionOut(BaseModel):
+    value: str
+    label: str
+
+
+class OptionsResult(BaseModel):
+    options: list[OptionOut]
+    skipped: int = Field(
+        default=0,
+        description=(
+            "Records dropped because they carried no value_key or label_key. "
+            "Reported rather than swallowed: a silently short dropdown is the "
+            "declarative tier's version of the unauthenticated-request problem."
+        ),
+    )
+    truncated: bool = Field(
+        default=False, description=f"True when the vendor returned more than {MAX_OPTIONS}."
+    )
 
 
 class ProbeResult(BaseModel):
@@ -234,23 +266,29 @@ async def list_extensions(family: str, ctx: WorkspaceDep, deps: DepsDep) -> Exte
     return ExtensionPage(items=sorted(items, key=lambda item: (item.tier, item.name)))
 
 
-async def _declarative_spec(
-    deps: V1Deps, group: str, family: str, name: str, workspace_id: str
-) -> Any:
-    """This workspace's declarative spec for `name`, validated, or a 404.
+async def _declarative_spec_or_none(deps: V1Deps, group: str, name: str, workspace_id: str) -> Any:
+    """This workspace's declarative spec for `name`, validated, or `None`.
 
     Workspace-scoped by the same query the inventory uses, so another tenant's
-    extension is not probeable here even by exact name."""
+    extension is invisible here even to someone who knows the exact name."""
     model = DECLARATIVE_SPEC_MODELS.get(group)
     rows = await declarative_extension_rows(deps.db, workspace_id, group)
     raw = rows.get(name)
-    if model is None or raw is None:
+    return None if model is None or raw is None else model.model_validate(raw)
+
+
+async def _declarative_spec(
+    deps: V1Deps, group: str, family: str, name: str, workspace_id: str
+) -> Any:
+    """As above, but a missing one is the probe's 404."""
+    spec = await _declarative_spec_or_none(deps, group, name, workspace_id)
+    if spec is None:
         raise ApiError(
             404,
             "not_found",
             f"{name!r} in family {family!r} does not offer a connection probe",
         )
-    return model.model_validate(raw)
+    return spec
 
 
 async def _resolve_probe_credential(
@@ -351,3 +389,82 @@ async def probe_extension(
         raise ApiError(500, "internal", f"{name!r} declares supports_probe but has no probe()")
     result = await probe(dict(body.config), credential=credential)
     return ProbeResult.model_validate(result if isinstance(result, dict) else {"ok": bool(result)})
+
+
+def _manifest_for(
+    deps: V1Deps, group: str, name: str, declarative: Any
+) -> ExtensionManifest | None:
+    """The manifest for `name`, whichever tier provides it.
+
+    Tier-blind on purpose (G9's rule): a *code* extension's declared manifest may
+    carry `load_options` too, and an endpoint that only served the declarative
+    tier would make the spec a second-class citizen of its own vocabulary.
+    """
+    implementation = deps.registry.families(group).get(name)
+    if implementation is not None:
+        return extension_manifest_of(implementation)
+    return None if declarative is None else declarative.extension_manifest()
+
+
+@extensions_router.post("/extensions/{family}/{name}/options/{param}")
+async def load_param_options(
+    family: str,
+    name: str,
+    param: str,
+    body: OptionsRequest,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+) -> OptionsResult:
+    """Populate one param's dropdown by calling the vendor's own API (D-H4).
+
+    Before this, dynamic options existed only as `load_options_method`, a string
+    naming a loader compiled into the frontend bundle — so no third-party
+    extension in either tier could have one, and every vendor list degraded to a
+    text field labelled "Channel ID".
+
+    Authz is the router's `require_workspace`: the config form is used by any
+    member configuring a KB or source, which is the same level the corresponding
+    save carries, and the same level G9's probe settled on. Egress applies
+    (BC-H) — this executes an author-supplied spec at a user's request.
+    """
+    group = family_group(family)
+    declarative = None
+    if deps.registry.families(group).get(name) is None:
+        declarative = await _declarative_spec_or_none(deps, group, name, ctx.workspace_id)
+    manifest = _manifest_for(deps, group, name, declarative)
+    field = next((p for p in manifest.params if p.name == param), None) if manifest else None
+    if field is None or field.load_options is None:
+        # Also the answer for another workspace's extension: not found is not
+        # found, and knowing the exact name buys nothing.
+        raise ApiError(
+            404,
+            "not_found",
+            f"param {param!r} of {name!r} does not load its options dynamically",
+        )
+    spec = field.load_options
+    credential = await _resolve_probe_credential(deps, ctx.workspace_id, body.credential_id)
+    outcome = await run_operation_once(
+        spec.operation,
+        params=dict(body.values),
+        credential=credential,
+        block_private=Settings().egress_block_private_effective(),
+        limit=MAX_OPTIONS,
+        sample=False,
+    )
+    if not outcome.ok:
+        # An errored fetch must never look like an empty list — an empty dropdown
+        # reads as "the vendor has none", which sends the author looking in
+        # entirely the wrong place.
+        raise ApiError(422, "validation_error", outcome.detail or "could not load options")
+    options: list[OptionOut] = []
+    skipped = 0
+    for record in outcome.records[:MAX_OPTIONS]:
+        value = record.get(spec.value_key) if isinstance(record, dict) else None
+        label = record.get(spec.label_key) if isinstance(record, dict) else None
+        if value is None or label is None:
+            skipped += 1
+            continue
+        options.append(OptionOut(value=str(value), label=str(label)))
+    return OptionsResult(
+        options=options, skipped=skipped, truncated=len(outcome.records) > MAX_OPTIONS
+    )

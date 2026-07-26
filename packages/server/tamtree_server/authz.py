@@ -302,6 +302,14 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # opens a connection using a workspace credential, so it is admin. ---------
     ("GET", "/api/extensions"): _VIEWER,
     ("POST", "/api/extensions/{family}/{name}/probe"): _ADMIN,
+    # H5: filling a dropdown is part of *configuring* a source, and the save it
+    # feeds — `POST /api/knowledge-bases/{kb_id}/documents` — is editor. Admin
+    # here would leave an editor staring at a required field they could populate
+    # only by typing an opaque id, which is the state this endpoint exists to
+    # end. Unlike the probe it returns no vendor data, only the value/label pairs
+    # of a list the editor is about to choose from — and reingest already spends
+    # the same credential at editor level.
+    ("POST", "/api/extensions/{family}/{name}/options/{param}"): _EDITOR,
     # -- workspace administration (P9.3) — owner rules enforced in-handler ----
     ("GET", "/api/audit"): _ADMIN,
     ("GET", "/api/workspaces"): _VIEWER,

@@ -81,18 +81,29 @@ class KnowledgeSourceSpec(BaseModel):
         from tamtree_sdk.templating import NAMESPACE_PARAM, placeholders
 
         declared = {param.name for param in self.params}
-        for text, where in self.operation.templated_strings():
-            for namespace, name in placeholders(text, where=where):
-                if namespace == NAMESPACE_PARAM and name not in declared:
-                    raise ValueError(
-                        f"operation.{where}: {{param.{name}}} is not a declared param — "
-                        f"add it to `params` (declared: {sorted(declared)})"
-                    )
-                if namespace != NAMESPACE_PARAM and not self.credentials:
-                    raise ValueError(
-                        f"operation.{where}: {{credential.{name}}} is used but the source "
-                        "declares no credential — add one to `credentials`"
-                    )
+        # The operation itself, plus every dropdown's operation (H5) — a
+        # `load_options` spec may reference *other* declared params, which is what
+        # makes "pick a project, then list its boards" expressible, and is exactly
+        # why its references need checking against the same declared set.
+        sources = [("operation", self.operation)]
+        sources += [
+            (f"params[{param.name!r}].load_options.operation", param.load_options.operation)
+            for param in self.params
+            if param.load_options is not None
+        ]
+        for prefix, operation in sources:
+            for text, where in operation.templated_strings():
+                for namespace, name in placeholders(text, where=where):
+                    if namespace == NAMESPACE_PARAM and name not in declared:
+                        raise ValueError(
+                            f"{prefix}.{where}: {{param.{name}}} is not a declared param — "
+                            f"add it to `params` (declared: {sorted(declared)})"
+                        )
+                    if namespace != NAMESPACE_PARAM and not self.credentials:
+                        raise ValueError(
+                            f"{prefix}.{where}: {{credential.{name}}} is used but the source "
+                            "declares no credential — add one to `credentials`"
+                        )
         return self
 
     def extension_manifest(self) -> ExtensionManifest:

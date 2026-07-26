@@ -24,6 +24,7 @@ import { cn } from '../lib/utils';
 import {
   CredentialControl,
   JsonControl,
+  type LoadOptionsContext,
   SelectControl,
   isFieldVisible,
 } from './fields/paramFields';
@@ -50,10 +51,14 @@ function ParamControl({
   field,
   value,
   onChange,
+  loadOptionsContext,
 }: {
   field: ParamField;
   value: unknown;
   onChange: (value: unknown) => void;
+  /** Threaded through for `load_options` (H5): the spec is resolved server-side
+   *  against the extension it belongs to, with the form's current values. */
+  loadOptionsContext?: LoadOptionsContext;
 }) {
   if (field.type === 'boolean') {
     return (
@@ -73,8 +78,15 @@ function ParamControl({
       />
     );
   }
-  if (field.type === 'options' || field.load_options_method) {
-    return <SelectControl field={field} value={value} onChange={onChange} />;
+  if (field.type === 'options' || field.load_options_method || field.load_options) {
+    return (
+      <SelectControl
+        field={field}
+        value={value}
+        onChange={onChange}
+        loadOptionsContext={loadOptionsContext}
+      />
+    );
   }
   if (field.type === 'multi_options') {
     const selected = Array.isArray(value) ? (value as unknown[]) : [];
@@ -191,6 +203,12 @@ export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe 
               field={field}
               value={value.config[field.name] ?? field.default}
               onChange={(next) => setParam(field.name, next)}
+              loadOptionsContext={{
+                family: extension.family,
+                name: extension.name,
+                values: value.config,
+                credentialId: Object.values(value.credentials)[0] ?? null,
+              }}
             />
             {field.description && <p className="text-[12px] text-ink-3">{field.description}</p>}
           </div>

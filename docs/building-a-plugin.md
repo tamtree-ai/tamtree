@@ -229,6 +229,51 @@ else's instance days after install:
 - `{{` and `}}` escape literal braces, and a stray brace is an error rather than
   text that reaches the wire looking substituted.
 
+## Give a field a real dropdown
+
+A param whose choices come from the vendor — "which project", "which channel" —
+declares how to fetch them instead of asking the user for an opaque id:
+
+```yaml
+  params:
+    - name: project
+      label: Project
+      type: options
+      load_options:
+        operation:
+          url: https://api.acme.example/v2/projects
+          response: {record_path: values}
+        value_key: id           # the record field stored in the config
+        label_key: name         # the record field the user reads
+```
+
+The form posts its **current values** to resolve it, so one field can depend on
+an earlier answer:
+
+```yaml
+    - name: board
+      label: Board
+      type: options
+      load_options:
+        operation: {url: "https://api.acme.example/v2/projects/{param.project}/boards"}
+        value_key: id
+        label_key: name
+```
+
+Pick a different project and the board list re-fetches; type in an unrelated
+field and it does not. `{param.x}` must name a declared param, checked when the
+spec is parsed like everywhere else. Pagination is capped at three pages — a list
+that long wants a searchable field, not more pages — and the response is capped
+at 500 options. Records missing `value_key` or `label_key` are skipped and
+*counted*, and the count is shown, because a silently short list sends you
+looking in the wrong place. So does an empty one after a failed fetch, which is
+why a failure renders as an error and never as an empty dropdown.
+
+`load_options_method` still exists and is not deprecated: it names a loader
+compiled into Tamtree's own frontend, which is the right tool for listing
+Tamtree's own objects (`listKnowledgeBases`). `load_options` is the tool for
+listing the vendor's. Static `options` beat both.
+
 ## See a response before you ship it
 
 Press **Test connection** on the source's config form, or call the endpoint

@@ -23,6 +23,9 @@ from tamtree_sdk import (
     AdapterCapabilities,
     CredentialRequirement,
     ExtensionManifest,
+    HttpOperationSpec,
+    HttpResponseSpec,
+    LoadOptionsSpec,
     ParamField,
     PluginRefusedError,
     PluginRegistry,
@@ -109,6 +112,40 @@ class _UndeclaredStore(_ProbeableStore):
     name: ClassVar[str] = "legacyvector"
     manifest = None  # type: ignore[assignment]
     capabilities = AdapterCapabilities(native_hybrid=False, native_keyword=False)
+
+
+class _RegionStore(_ProbeableStore):
+    """A *code* extension whose manifest declares a `load_options` dropdown.
+
+    The tier-blindness case (H5): `load_options` is manifest vocabulary, not
+    declarative-tier vocabulary, and an endpoint that served only the declarative
+    tier would make the spec a second-class citizen of its own field type.
+    """
+
+    name: ClassVar[str] = "regionvector"
+
+    def __init__(self, url: str) -> None:
+        self.manifest = ExtensionManifest(  # type: ignore[misc]
+            name="regionvector",
+            display_name="RegionVector",
+            supports_probe=False,
+            params=[
+                ParamField(
+                    name="region",
+                    label="Region",
+                    type="options",
+                    load_options=LoadOptionsSpec(
+                        operation=HttpOperationSpec(
+                            url=url, response=HttpResponseSpec(record_path="rows")
+                        ),
+                        value_key="key",
+                        label_key="title",
+                    ),
+                )
+            ],
+        )
+
+    probe = None  # type: ignore[assignment]
 
 
 class _LocalEmbedder:
@@ -707,3 +744,202 @@ async def test_another_workspaces_declarative_extension_is_not_probeable(
         "/api/extensions/knowledge_sources/acme-tickets/probe", json={"config": {}}, headers=CSRF
     )
     assert resp.status_code == 404
+
+
+# -- H5: dynamic options as a spec ----------------------------------------------
+
+
+def _spec_with_dropdown(url: str, operation: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The source, with a `project` dropdown fed by the vendor's own API."""
+    return {
+        **SOURCE_SPEC,
+        "credentials": [],
+        "operation": {"url": url, "response": {"record_path": "data.items"}},
+        "params": [
+            {
+                "name": "project",
+                "label": "Project",
+                "type": "options",
+                "load_options": {
+                    "operation": operation or {"url": url, "response": {"record_path": "rows"}},
+                    "value_key": "key",
+                    "label_key": "title",
+                },
+            }
+        ],
+    }
+
+
+async def test_options_come_from_the_vendors_own_api(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    """U5 closed: before this, no third-party extension in either tier could
+    populate a dropdown at all."""
+    state, url = vendor
+    state["payload"] = {
+        "rows": [{"key": "SUP", "title": "Support"}, {"key": "OPS", "title": "Ops"}]
+    }
+    await _install_declarative(app_engine, _current_workspace(ext_app), _spec_with_dropdown(url))
+
+    resp = await api.post(
+        "/api/extensions/knowledge_sources/acme-tickets/options/project",
+        json={"values": {}},
+        headers=CSRF,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["options"] == [
+        {"value": "SUP", "label": "Support"},
+        {"value": "OPS", "label": "Ops"},
+    ]
+
+
+async def test_an_operation_may_depend_on_an_earlier_answer(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    """ "Pick a project, then list its boards" — the case a static list cannot
+    express and the reason `values` is the request body."""
+    state, url = vendor
+    state["payload"] = {"rows": [{"key": "b1", "title": "Board One"}]}
+    spec = _spec_with_dropdown(
+        url,
+        operation={"url": f"{url}?project={{param.project}}", "response": {"record_path": "rows"}},
+    )
+    spec["params"].insert(0, {"name": "project", "label": "Project", "type": "string"})
+    spec["params"][1]["name"] = "board"
+    await _install_declarative(app_engine, _current_workspace(ext_app), spec)
+
+    resp = await api.post(
+        "/api/extensions/knowledge_sources/acme-tickets/options/board",
+        json={"values": {"project": "SUP"}},
+        headers=CSRF,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["options"] == [{"value": "b1", "label": "Board One"}]
+    assert "project=SUP" in state["requests"][-1]
+
+
+async def test_records_missing_the_declared_keys_are_counted_not_swallowed(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    """A silently short dropdown is this tier's version of the
+    unauthenticated-request problem — it sends the author looking elsewhere."""
+    state, url = vendor
+    state["payload"] = {"rows": [{"key": "SUP", "title": "Support"}, {"key": "OPS"}, {}]}
+    await _install_declarative(app_engine, _current_workspace(ext_app), _spec_with_dropdown(url))
+
+    body = (
+        await api.post(
+            "/api/extensions/knowledge_sources/acme-tickets/options/project",
+            json={"values": {}},
+            headers=CSRF,
+        )
+    ).json()
+    assert len(body["options"]) == 1
+    assert body["skipped"] == 2
+
+
+async def test_a_param_without_a_dropdown_spec_is_404(
+    api: httpx.AsyncClient, ext_app: FastAPI, app_engine: AsyncEngine
+) -> None:
+    await _install_declarative(app_engine, _current_workspace(ext_app))
+    resp = await api.post(
+        "/api/extensions/knowledge_sources/acme-tickets/options/project",
+        json={"values": {}},
+        headers=CSRF,
+    )
+    assert resp.status_code == 404, resp.text
+
+
+async def test_a_failed_options_fetch_is_an_error_not_an_empty_list(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    """An empty dropdown reads as "the vendor has none", which is the wrong
+    thing to tell someone whose credential just expired."""
+    state, url = vendor
+    state["status"] = 500
+    await _install_declarative(app_engine, _current_workspace(ext_app), _spec_with_dropdown(url))
+
+    resp = await api.post(
+        "/api/extensions/knowledge_sources/acme-tickets/options/project",
+        json={"values": {}},
+        headers=CSRF,
+    )
+    assert resp.status_code == 422
+    assert "500" in resp.text
+
+
+async def test_loading_options_is_not_an_egress_bypass(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BC-H, this endpoint. Same shape as the probe: an author-supplied spec run
+    on the server at a user's request."""
+    monkeypatch.setenv("TAMTREE_EGRESS_BLOCK_PRIVATE", "true")
+    spec = _spec_with_dropdown(
+        "https://api.acme.example/tickets",
+        operation={"url": "http://169.254.169.254/latest/meta-data/"},
+    )
+    await _install_declarative(app_engine, _current_workspace(ext_app), spec)
+
+    resp = await api.post(
+        "/api/extensions/knowledge_sources/acme-tickets/options/project",
+        json={"values": {}},
+        headers=CSRF,
+    )
+    assert resp.status_code == 422
+    assert "blocked" in resp.text
+
+
+async def test_another_workspaces_extension_has_no_options(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    _state, url = vendor
+    await _install_declarative(app_engine, _current_workspace(ext_app), _spec_with_dropdown(url))
+    await _register(ext_app, api, "optintruder")
+
+    resp = await api.post(
+        "/api/extensions/knowledge_sources/acme-tickets/options/project",
+        json={"values": {}},
+        headers=CSRF,
+    )
+    assert resp.status_code == 404
+
+
+async def test_a_code_extension_can_carry_a_dropdown_spec_too(
+    api: httpx.AsyncClient, registry: PluginRegistry, vendor: tuple[dict[str, Any], str]
+) -> None:
+    """Tier-blindness (G9's rule): the endpoint reads a manifest, and a code
+    extension's manifest may declare `load_options` exactly as a spec does."""
+    state, url = vendor
+    state["payload"] = {"rows": [{"key": "eu", "title": "Europe"}]}
+    registry.register(
+        GROUP_VECTOR_STORES,
+        "regionvector",
+        _RegionStore(url),
+        plugin="tamtree-acme",
+    )
+
+    resp = await api.post(
+        "/api/extensions/vector_stores/regionvector/options/region",
+        json={"values": {}},
+        headers=CSRF,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["options"] == [{"value": "eu", "label": "Europe"}]

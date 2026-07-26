@@ -119,6 +119,17 @@ from .guardrail_rule_upsert_tier_override_type_0 import GuardrailRuleUpsertTierO
 from .guardrail_stats_out import GuardrailStatsOut
 from .guardrail_stats_out_by_action import GuardrailStatsOutByAction
 from .guardrail_stats_out_by_detector import GuardrailStatsOutByDetector
+from .http_auth_spec import HttpAuthSpec
+from .http_auth_spec_kind import HttpAuthSpecKind
+from .http_operation_spec import HttpOperationSpec
+from .http_operation_spec_body_type_0 import HttpOperationSpecBodyType0
+from .http_operation_spec_headers import HttpOperationSpecHeaders
+from .http_operation_spec_method import HttpOperationSpecMethod
+from .http_operation_spec_query import HttpOperationSpecQuery
+from .http_pagination_spec import HttpPaginationSpec
+from .http_pagination_spec_mode import HttpPaginationSpecMode
+from .http_response_spec import HttpResponseSpec
+from .http_response_spec_format import HttpResponseSpecFormat
 from .http_validation_error import HTTPValidationError
 from .identity_out import IdentityOut
 from .import_request import ImportRequest
@@ -159,6 +170,7 @@ from .key_created import KeyCreated
 from .key_list import KeyList
 from .key_out import KeyOut
 from .left_workspace import LeftWorkspace
+from .load_options_spec import LoadOptionsSpec
 from .login_body import LoginBody
 from .mcp_server_create import McpServerCreate
 from .mcp_server_create_auth import McpServerCreateAuth
@@ -207,6 +219,10 @@ from .node_settings_on_error import NodeSettingsOnError
 from .node_type_out import NodeTypeOut
 from .node_types_out import NodeTypesOut
 from .online_eval_config import OnlineEvalConfig
+from .option_out import OptionOut
+from .options_request import OptionsRequest
+from .options_request_values import OptionsRequestValues
+from .options_result import OptionsResult
 from .package_out import PackageOut
 from .package_set_out import PackageSetOut
 from .package_set_out_status import PackageSetOutStatus
@@ -459,6 +475,17 @@ __all__ = (
     "GuardrailStatsOut",
     "GuardrailStatsOutByAction",
     "GuardrailStatsOutByDetector",
+    "HttpAuthSpec",
+    "HttpAuthSpecKind",
+    "HttpOperationSpec",
+    "HttpOperationSpecBodyType0",
+    "HttpOperationSpecHeaders",
+    "HttpOperationSpecMethod",
+    "HttpOperationSpecQuery",
+    "HttpPaginationSpec",
+    "HttpPaginationSpecMode",
+    "HttpResponseSpec",
+    "HttpResponseSpecFormat",
     "HTTPValidationError",
     "IdentityOut",
     "ImportRequest",
@@ -499,6 +526,7 @@ __all__ = (
     "KeyList",
     "KeyOut",
     "LeftWorkspace",
+    "LoadOptionsSpec",
     "LoginBody",
     "McpServerCreate",
     "McpServerCreateAuth",
@@ -547,6 +575,10 @@ __all__ = (
     "NodeTypeOut",
     "NodeTypesOut",
     "OnlineEvalConfig",
+    "OptionOut",
+    "OptionsRequest",
+    "OptionsRequestValues",
+    "OptionsResult",
     "PackageOut",
     "PackageSetOut",
     "PackageSetOutStatus",

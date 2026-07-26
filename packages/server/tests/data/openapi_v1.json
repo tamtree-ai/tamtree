@@ -3743,6 +3743,252 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HttpAuthSpec": {
+        "additionalProperties": false,
+        "description": "Where a credential field is injected into the request (\u00a717.3).",
+        "properties": {
+          "credential_field": {
+            "default": "api_key",
+            "title": "Credential Field",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "header",
+              "query",
+              "basic",
+              "bearer"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "password_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Field"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "HttpAuthSpec",
+        "type": "object"
+      },
+      "HttpOperationSpec": {
+        "additionalProperties": false,
+        "description": "Declarative connector operation (WS2/OC3, \u00a717.3) \u2014 the implementation half\nof a declarative extension, interpreted by a generic core runtime.\n\nOne spec, one runtime, consumed by declarative knowledge sources and (later)\ndeclarative nodes: the shape is deliberately family-agnostic, because a\nsecond near-identical executor per family is exactly the duplication the\ntwo-tier model exists to prevent.\n\nEvery string field supports `{param.x}` / `{credential.y}` templating\n(`templating.py`), validated here at parse time so a malformed or unsafe spec\nis refused before anything executes.",
+        "properties": {
+          "auth": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HttpAuthSpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "body": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Headers",
+            "type": "object"
+          },
+          "method": {
+            "default": "GET",
+            "enum": [
+              "GET",
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE"
+            ],
+            "title": "Method",
+            "type": "string"
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/HttpPaginationSpec"
+          },
+          "per_item": {
+            "default": false,
+            "title": "Per Item",
+            "type": "boolean"
+          },
+          "query": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Query",
+            "type": "object"
+          },
+          "response": {
+            "$ref": "#/components/schemas/HttpResponseSpec"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "HttpOperationSpec",
+        "type": "object"
+      },
+      "HttpPaginationSpec": {
+        "additionalProperties": false,
+        "description": "How to walk past the first page (\u00a717.3).\n\n`max_pages` is capped at `MAX_PAGES_CAP` by the schema rather than clamped at\nruntime: a spec asking for more is refused where the author can see it, not\nsilently truncated on a server they cannot inspect.",
+        "properties": {
+          "cursor_param": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor Param"
+          },
+          "cursor_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor Path"
+          },
+          "max_pages": {
+            "default": 10,
+            "exclusiveMinimum": 0.0,
+            "maximum": 50.0,
+            "title": "Max Pages",
+            "type": "integer"
+          },
+          "mode": {
+            "default": "none",
+            "enum": [
+              "none",
+              "page",
+              "offset",
+              "cursor"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "offset_param": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset Param"
+          },
+          "page_param": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Param"
+          },
+          "page_size": {
+            "default": 100,
+            "exclusiveMinimum": 0.0,
+            "maximum": 1000.0,
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "size_param": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Param"
+          },
+          "start_page": {
+            "default": 1,
+            "title": "Start Page",
+            "type": "integer"
+          }
+        },
+        "title": "HttpPaginationSpec",
+        "type": "object"
+      },
+      "HttpResponseSpec": {
+        "additionalProperties": false,
+        "description": "How to read the body, and where the records live inside it (\u00a717.3).",
+        "properties": {
+          "format": {
+            "default": "json",
+            "enum": [
+              "json",
+              "jsonl",
+              "csv",
+              "text",
+              "bytes"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "record_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Record Path"
+          }
+        },
+        "title": "HttpResponseSpec",
+        "type": "object"
+      },
       "IdentityOut": {
         "properties": {
           "channel": {
@@ -4895,6 +5141,30 @@
         "title": "LeftWorkspace",
         "type": "object"
       },
+      "LoadOptionsSpec": {
+        "additionalProperties": false,
+        "description": "A dropdown populated by calling the vendor's own API (D-H4).\n\nThe declarative answer to \"pick a Slack channel\", \"list my projects\". Before\nthis, dynamic options existed only as `load_options_method` \u2014 a *string* naming\na loader compiled into the frontend bundle \u2014 so no third-party extension in\neither tier could ever have one, and the fallback was a text field labelled\n\"Channel ID\". That is the difference between a connector and a form.\n\nBoth mechanisms stay, and they are for different things: the registry is\nright for first-party lookups against Tamtree's own API, this is right for\nthird-party lookups against the vendor's. See `ParamField.load_options`.",
+        "properties": {
+          "label_key": {
+            "title": "Label Key",
+            "type": "string"
+          },
+          "operation": {
+            "$ref": "#/components/schemas/HttpOperationSpec"
+          },
+          "value_key": {
+            "title": "Value Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation",
+          "value_key",
+          "label_key"
+        ],
+        "title": "LoadOptionsSpec",
+        "type": "object"
+      },
       "LoginBody": {
         "properties": {
           "email": {
@@ -5929,6 +6199,74 @@
         "title": "OnlineEvalConfig",
         "type": "object"
       },
+      "OptionOut": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "OptionOut",
+        "type": "object"
+      },
+      "OptionsRequest": {
+        "properties": {
+          "credential_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "values": {
+            "additionalProperties": true,
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "title": "OptionsRequest",
+        "type": "object"
+      },
+      "OptionsResult": {
+        "properties": {
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/OptionOut"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "skipped": {
+            "default": 0,
+            "description": "Records dropped because they carried no value_key or label_key. Reported rather than swallowed: a silently short dropdown is the declarative tier's version of the unauthenticated-request problem.",
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "truncated": {
+            "default": false,
+            "description": "True when the vendor returned more than 500.",
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "options"
+        ],
+        "title": "OptionsResult",
+        "type": "object"
+      },
       "PackageOut": {
         "description": "One declared package and what it resolved to (CN6).",
         "properties": {
@@ -6065,6 +6403,16 @@
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "load_options": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoadOptionsSpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "load_options_method": {
             "anyOf": [

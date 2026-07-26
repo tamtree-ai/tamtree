@@ -12,6 +12,7 @@ from tamtree_sdk.testing import AuditSinkContract as AuditSinkContract
 from tamtree_sdk.testing import AuthProviderContract as AuthProviderContract
 from tamtree_sdk.testing import Cassette as Cassette
 from tamtree_sdk.testing import CredentialProviderContract as CredentialProviderContract
+from tamtree_sdk.testing import EmbeddingProviderContract as EmbeddingProviderContract
 from tamtree_sdk.testing import EntitlementGateContract as EntitlementGateContract
 from tamtree_sdk.testing import EvalJudgeContract as EvalJudgeContract
 from tamtree_sdk.testing import FakeContext as FakeContext
@@ -24,6 +25,7 @@ from tamtree_sdk.testing import MemoryStoreContract as MemoryStoreContract
 from tamtree_sdk.testing import NodeContract as NodeContract
 from tamtree_sdk.testing import NodeTestKit as NodeTestKit
 from tamtree_sdk.testing import RecordingTransport as RecordingTransport
+from tamtree_sdk.testing import RerankerContract as RerankerContract
 from tamtree_sdk.testing import SkillSourceContract as SkillSourceContract
 from tamtree_sdk.testing import ToolRuntimeContract as ToolRuntimeContract
 from tamtree_sdk.testing import VectorStoreAdapterContract as VectorStoreAdapterContract
@@ -35,6 +37,7 @@ __all__ = [
     "AuthProviderContract",
     "Cassette",
     "CredentialProviderContract",
+    "EmbeddingProviderContract",
     "EntitlementGateContract",
     "EvalJudgeContract",
     "FakeContext",
@@ -47,6 +50,7 @@ __all__ = [
     "NodeContract",
     "NodeTestKit",
     "RecordingTransport",
+    "RerankerContract",
     "SkillSourceContract",
     "ToolRuntimeContract",
     "VectorStoreAdapterContract",

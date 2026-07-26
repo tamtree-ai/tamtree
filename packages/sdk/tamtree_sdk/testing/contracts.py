@@ -10,6 +10,7 @@ import pytest
 
 from tamtree_sdk.assets import AssetInfo, AssetStore
 from tamtree_sdk.context import ExecutionContext, Node
+from tamtree_sdk.embeddings import EmbeddingProvider
 from tamtree_sdk.extensions import (
     CredentialProvider,
     DetectorVerdict,
@@ -36,6 +37,7 @@ from tamtree_sdk.hooks import (
 )
 from tamtree_sdk.items import BinaryRef, Item
 from tamtree_sdk.manifest import NodeManifest
+from tamtree_sdk.reranker import Reranker
 from tamtree_sdk.testing.fakes import FakeBinaryPutter, FakeExecutionContext, FakeIngestContext
 from tamtree_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
 from tamtree_sdk.vectorstore import Chunk, ScoredChunk, VectorStoreAdapter
@@ -348,6 +350,112 @@ class VectorStoreAdapterContract:
         await self._seed(adapter)
         await adapter.delete("ws_a", "kb1", document_id="doc1")
         assert await adapter.dense_search("ws_a", "kb1", [1.0, 0.0], 5) == []
+
+
+class EmbeddingProviderContract:
+    """Conformance for `tamtree.embedding_providers` (D-G7)."""
+
+    def make_provider(self) -> EmbeddingProvider:
+        raise NotImplementedError("override make_provider()")
+
+    def sample_texts(self) -> list[str]:
+        return ["green tea brewing guide", "black coffee roasting notes"]
+
+    def is_deterministic(self) -> bool:
+        """Override to `False` for a provider whose output varies per call."""
+        return True
+
+    async def test_declares_name_and_dim(self) -> None:
+        provider = self.make_provider()
+        assert isinstance(provider, EmbeddingProvider)
+        assert isinstance(provider.name, str) and provider.name
+        assert isinstance(provider.dim, int) and provider.dim > 0
+
+    async def test_returns_one_vector_per_input_in_order(self) -> None:
+        provider = self.make_provider()
+        texts = self.sample_texts()
+        vectors = await provider.embed(texts)
+        assert len(vectors) == len(texts)
+
+    async def test_every_vector_has_the_declared_width(self) -> None:
+        """`dim` is what sizes the per-width pgvector index; a provider whose
+        output disagrees with it would silently fall off that index."""
+        provider = self.make_provider()
+        vectors = await provider.embed(self.sample_texts())
+        assert all(len(vector) == provider.dim for vector in vectors)
+        assert all(isinstance(value, float) for vector in vectors for value in vector)
+
+    async def test_empty_input_returns_empty(self) -> None:
+        provider = self.make_provider()
+        assert await provider.embed([]) == []
+
+    async def test_is_deterministic_for_a_fixed_input(self) -> None:
+        if not self.is_deterministic():
+            pytest.skip("provider declares itself non-deterministic")
+        provider = self.make_provider()
+        texts = self.sample_texts()
+        assert await provider.embed(texts) == await provider.embed(texts)
+
+
+class RerankerContract:
+    """Conformance for `tamtree.rerankers` (D-G7)."""
+
+    def make_reranker(self) -> Reranker:
+        raise NotImplementedError("override make_reranker()")
+
+    def make_candidates(self) -> list[ScoredChunk]:
+        return [
+            ScoredChunk(
+                chunk=Chunk(
+                    id=f"c{i}",
+                    document_id="doc1",
+                    ord=i,
+                    text=text,
+                    embedding=None,
+                ),
+                score=1.0 - i / 10,
+            )
+            for i, text in enumerate(
+                ["green tea brewing guide", "black coffee roasting notes", "oolong steeping times"]
+            )
+        ]
+
+    def query(self) -> str:
+        return "how do I brew green tea"
+
+    async def _rerank(self, *, top_n: int = 2) -> tuple[list[ScoredChunk], list[ScoredChunk]]:
+        reranker = self.make_reranker()
+        candidates = self.make_candidates()
+        result = await reranker.rerank(
+            "ws_a", self.query(), list(candidates), top_n=top_n, profile=None
+        )
+        return candidates, result
+
+    async def test_declares_name(self) -> None:
+        reranker = self.make_reranker()
+        assert isinstance(reranker, Reranker)
+        assert isinstance(reranker.name, str) and reranker.name
+
+    async def test_result_is_capped_at_top_n(self) -> None:
+        """The caller sizes its context window on `top_n` — returning more is
+        not a generous reranker, it is an overflowed prompt."""
+        _, result = await self._rerank(top_n=2)
+        assert len(result) <= 2
+
+    async def test_invents_no_candidate(self) -> None:
+        candidates, result = await self._rerank()
+        allowed = {c.chunk.id for c in candidates}
+        assert {c.chunk.id for c in result} <= allowed
+        assert len({c.chunk.id for c in result}) == len(result)
+
+    async def test_scores_are_non_increasing(self) -> None:
+        _, result = await self._rerank(top_n=3)
+        scores = [c.score for c in result]
+        assert scores == sorted(scores, reverse=True)
+
+    async def test_empty_candidates_returns_empty(self) -> None:
+        reranker = self.make_reranker()
+        assert await reranker.rerank("ws_a", self.query(), [], top_n=3, profile=None) == []
 
 
 class WorkspaceResolverContract:

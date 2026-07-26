@@ -10,6 +10,12 @@ GROUP_MEMORY_STORES: Final = "tamtree.memory_stores"
 GROUP_SKILL_SOURCES: Final = "tamtree.skill_sources"
 GROUP_KNOWLEDGE_SOURCES: Final = "tamtree.knowledge_sources"
 GROUP_VECTOR_STORES: Final = "tamtree.vector_stores"
+# The code tier for embedding and reranking (D-G7). Both exist for the one case a
+# `ModelProfile` over LiteLLM cannot express — **in-process execution** (a bundled
+# ONNX model, a local runtime). That distinction is exactly what keeps
+# GROUP_MODEL_PROVIDERS reserved below: a chat model is always an endpoint.
+GROUP_EMBEDDING_PROVIDERS: Final = "tamtree.embedding_providers"
+GROUP_RERANKERS: Final = "tamtree.rerankers"
 GROUP_CREDENTIAL_PROVIDERS: Final = "tamtree.credential_providers"
 # Unlike every other family this group carries **data, not an implementation**:
 # its entry points yield `CredentialTypeSpec` values, so there is no Protocol to
@@ -30,6 +36,8 @@ ENTRY_POINT_GROUPS: Final[frozenset[str]] = frozenset(
         GROUP_SKILL_SOURCES,
         GROUP_KNOWLEDGE_SOURCES,
         GROUP_VECTOR_STORES,
+        GROUP_EMBEDDING_PROVIDERS,
+        GROUP_RERANKERS,
         GROUP_CREDENTIAL_PROVIDERS,
         GROUP_CREDENTIAL_TYPES,
         GROUP_MODEL_PROVIDERS,

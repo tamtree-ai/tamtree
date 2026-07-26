@@ -23,10 +23,13 @@ from tamtree_sdk import AuthProvider as AuthProvider
 from tamtree_sdk import BinaryRef as BinaryRef
 from tamtree_sdk import Chunk as Chunk
 from tamtree_sdk import CredentialProvider as CredentialProvider
+from tamtree_sdk import CredentialRequirement as CredentialRequirement
 from tamtree_sdk import DetectorVerdict as DetectorVerdict
+from tamtree_sdk import EmbeddingProvider as EmbeddingProvider
 from tamtree_sdk import EntitlementGate as EntitlementGate
 from tamtree_sdk import EvalJudge as EvalJudge
 from tamtree_sdk import ExecutionContext as ExecutionContext
+from tamtree_sdk import ExtensionManifest as ExtensionManifest
 from tamtree_sdk import GuardrailContext as GuardrailContext
 from tamtree_sdk import GuardrailDetector as GuardrailDetector
 from tamtree_sdk import IdempotencyStore as IdempotencyStore
@@ -46,6 +49,7 @@ from tamtree_sdk import PluginManifest as PluginManifest
 from tamtree_sdk import PluginManifestError as PluginManifestError
 from tamtree_sdk import PortSpec as PortSpec
 from tamtree_sdk import ProgrammaticNode as ProgrammaticNode
+from tamtree_sdk import Reranker as Reranker
 from tamtree_sdk import ScoredChunk as ScoredChunk
 from tamtree_sdk import SkillDocument as SkillDocument
 from tamtree_sdk import SkillSource as SkillSource
@@ -71,10 +75,13 @@ __all__ = [
     "BinaryRef",
     "Chunk",
     "CredentialProvider",
+    "CredentialRequirement",
     "DetectorVerdict",
+    "EmbeddingProvider",
     "EntitlementGate",
     "EvalJudge",
     "ExecutionContext",
+    "ExtensionManifest",
     "GuardrailContext",
     "GuardrailDetector",
     "IdempotencyStore",
@@ -94,6 +101,7 @@ __all__ = [
     "PluginManifestError",
     "PortSpec",
     "ProgrammaticNode",
+    "Reranker",
     "ScoredChunk",
     "SkillDocument",
     "SkillSource",

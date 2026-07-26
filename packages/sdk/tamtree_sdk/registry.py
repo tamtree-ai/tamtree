@@ -17,6 +17,7 @@ from typing import Literal, cast
 from tamtree_sdk._version import CONTRACTS_VERSION
 from tamtree_sdk.context import Node
 from tamtree_sdk.credential_types import CredentialTypeSpec
+from tamtree_sdk.embeddings import EmbeddingProvider
 from tamtree_sdk.extension_manifest import extension_manifest_of
 from tamtree_sdk.extensions import (
     CredentialProvider,
@@ -30,12 +31,14 @@ from tamtree_sdk.groups import (
     ENTRY_POINT_GROUPS,
     GROUP_CREDENTIAL_PROVIDERS,
     GROUP_CREDENTIAL_TYPES,
+    GROUP_EMBEDDING_PROVIDERS,
     GROUP_EVAL_JUDGES,
     GROUP_GUARDRAILS,
     GROUP_KNOWLEDGE_SOURCES,
     GROUP_MEMORY_STORES,
     GROUP_NODES,
     GROUP_PLUGINS,
+    GROUP_RERANKERS,
     GROUP_SKILL_SOURCES,
     GROUP_TOOLS,
     GROUP_VECTOR_STORES,
@@ -48,6 +51,7 @@ from tamtree_sdk.plugin_manifest import (
     PluginManifest,
     PluginManifestError,
 )
+from tamtree_sdk.reranker import Reranker
 from tamtree_sdk.semver import satisfies
 from tamtree_sdk.tiers import SUPPORTED_TIERS
 from tamtree_sdk.vectorstore import VectorStoreAdapter
@@ -69,6 +73,8 @@ _FAMILY_PROTOCOLS: dict[str, type] = {
     GROUP_SKILL_SOURCES: SkillSource,
     GROUP_KNOWLEDGE_SOURCES: KnowledgeSource,
     GROUP_VECTOR_STORES: VectorStoreAdapter,
+    GROUP_EMBEDDING_PROVIDERS: EmbeddingProvider,
+    GROUP_RERANKERS: Reranker,
     GROUP_CREDENTIAL_PROVIDERS: CredentialProvider,
 }
 
@@ -363,6 +369,15 @@ class PluginRegistry:
 
     def vector_stores(self) -> dict[str, VectorStoreAdapter]:
         return cast(dict[str, VectorStoreAdapter], dict(self._families[GROUP_VECTOR_STORES]))
+
+    def embedding_providers(self) -> dict[str, EmbeddingProvider]:
+        """In-process embedders (D-G7). Empty on every instance that has not
+        installed one, which is the normal case — hosted APIs are a
+        `ModelProfile`, and `embed_texts` only consults this map first."""
+        return cast(dict[str, EmbeddingProvider], dict(self._families[GROUP_EMBEDDING_PROVIDERS]))
+
+    def rerankers(self) -> dict[str, Reranker]:
+        return cast(dict[str, Reranker], dict(self._families[GROUP_RERANKERS]))
 
     def credential_providers(self) -> dict[str, CredentialProvider]:
         return cast(dict[str, CredentialProvider], dict(self._families[GROUP_CREDENTIAL_PROVIDERS]))

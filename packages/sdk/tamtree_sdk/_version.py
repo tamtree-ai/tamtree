@@ -23,4 +23,13 @@ from typing import Final
 # default: an existing `register(registry)` never looks at `registry.host`, an
 # implementation that declares no `ExtensionManifest` still registers, and no
 # family Protocol gained a member — so `^1.x` pins load unchanged.
-CONTRACTS_VERSION: Final = "1.5.0"
+# 1.6.0 (DP-G batches 2-3): additive — everything the SDK gained after 1.5.0.
+# Batch 2: the declarative runtime and its vocabulary (`HttpOperationSpec` and
+# friends, `templating`, `KnowledgeSourceSpec` / `RecordMapping`, the
+# `tamtree.credential_types` group and `TemplateSpec.credential_types`).
+# Batch 3: the two in-process families `tamtree.embedding_providers` and
+# `tamtree.rerankers` — `EmbeddingProvider` / `Reranker` Protocols, their
+# contract bases, and `registry.embedding_providers()` / `.rerankers()` (D-G7).
+# New groups and new optional surfaces only; no existing Protocol gained a
+# member, so `^1.x` pins load unchanged.
+CONTRACTS_VERSION: Final = "1.6.0"

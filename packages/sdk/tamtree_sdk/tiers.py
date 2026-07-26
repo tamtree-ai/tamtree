@@ -25,11 +25,13 @@ from typing import Final, Literal
 from tamtree_sdk.groups import (
     GROUP_CREDENTIAL_PROVIDERS,
     GROUP_CREDENTIAL_TYPES,
+    GROUP_EMBEDDING_PROVIDERS,
     GROUP_EVAL_JUDGES,
     GROUP_GUARDRAILS,
     GROUP_KNOWLEDGE_SOURCES,
     GROUP_MEMORY_STORES,
     GROUP_NODES,
+    GROUP_RERANKERS,
     GROUP_SKILL_SOURCES,
     GROUP_TOOLS,
     GROUP_VECTOR_STORES,
@@ -43,6 +45,12 @@ SUPPORTED_TIERS: Final[dict[str, frozenset[ExtensionTier]]] = {
     GROUP_KNOWLEDGE_SOURCES: frozenset({"declarative", "code"}),
     # Data, no behaviour — either carrier expresses it fully (D-G6).
     GROUP_CREDENTIAL_TYPES: frozenset({"declarative", "code"}),
+    # Declarative is **primary** for both (D-G7): a `ModelProfile` over LiteLLM
+    # covers every hosted embedding/rerank API. The code tier exists for
+    # in-process execution alone — a bundled ONNX model or a local runtime, which
+    # LiteLLM has no endpoint to call.
+    GROUP_EMBEDDING_PROVIDERS: frozenset({"declarative", "code"}),
+    GROUP_RERANKERS: frozenset({"declarative", "code"}),
     # Code-only. Each ❌ carries its one-line reason in §17.8's matrix: wire
     # protocols and index lifecycle for vector stores; the rest are out of scope
     # for v1 and recorded honestly rather than left ambiguous.

@@ -8,6 +8,7 @@ from tamtree_sdk._version import CONTRACTS_VERSION
 from tamtree_sdk.assets import AssetInfo, AssetSource, AssetStore
 from tamtree_sdk.context import ExecutionContext, Node
 from tamtree_sdk.credential_types import CredentialFieldSpec, CredentialTypeSpec
+from tamtree_sdk.embeddings import EmbeddingProvider
 from tamtree_sdk.events import (
     ActEvent,
     AwaitingHumanEvent,
@@ -99,6 +100,7 @@ from tamtree_sdk.registry import (
     PluginRefusedError,
     PluginRegistry,
 )
+from tamtree_sdk.reranker import Reranker
 from tamtree_sdk.resources import (
     RESOURCE_API_VERSION,
     CredentialSlot,
@@ -165,6 +167,7 @@ __all__ = [
     "CredentialSlot",
     "CredentialTypeSpec",
     "DetectorVerdict",
+    "EmbeddingProvider",
     "EntitlementGate",
     "EvalJudge",
     "ExecutionContext",
@@ -218,6 +221,7 @@ __all__ = [
     "PortSpec",
     "ProgrammaticNode",
     "RecordMapping",
+    "Reranker",
     "ResourceEnvelope",
     "ResourceKind",
     "ResourceMeta",

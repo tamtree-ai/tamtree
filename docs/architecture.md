@@ -1326,8 +1326,8 @@ Both tiers share the same manifest, the same inventory endpoint, the same config
 
 | Family | Declarative (YAML) | Code (plugin) | Why |
 |---|---|---|---|
-| Model / embedding profile | ✅ **primary** — `ModelProfile` over LiteLLM | ✅ `tamtree.embedding_providers` *(planned)* | config covers every remote API; code is needed only for **in-process** execution LiteLLM cannot express (bundled ONNX, local runtimes) |
-| Reranker | ✅ `ModelProfile` with `modality: rerank` | ✅ `tamtree.rerankers` *(planned)* | same split as above |
+| Model / embedding profile | ✅ **primary** — `ModelProfile` over LiteLLM | ✅ `tamtree.embedding_providers` | config covers every remote API; code is needed only for **in-process** execution LiteLLM cannot express (bundled ONNX, local runtimes) |
+| Reranker | ✅ `ModelProfile` with `modality: rerank` | ✅ `tamtree.rerankers` | same split as above |
 | Knowledge source | ✅ `KnowledgeSource` resource kind *(planned)* | ✅ `tamtree.knowledge_sources` | REST/HTTP shapes are pure config; SDK-shaped vendors (S3 pagination, OAuth refresh, native-format export) need code |
 | Node / connector | ✅ `HttpOperationSpec` (§17.3); palette wiring is a follow-on | ✅ `tamtree.nodes` | already this document's stated intent: "declarative manifest or programmatic class" (§14.1) |
 | Credential type | ✅ `spec.credential_types` on a template package | ✅ `tamtree.credential_types` | data only, no behaviour — either carrier works |
@@ -1441,6 +1441,17 @@ class SkillSource(Protocol):
     async def fetch(self, config: dict[str, Any]) -> list[SkillDocument]: ...
     # All fetched skills enter scan_status=pending quarantine (WS3) — the source cannot bypass it.
 
+class EmbeddingProvider(Protocol):       # tamtree.embedding_providers (D-G7)
+    name: ClassVar[str]
+    dim: ClassVar[int]                   # per-width pgvector index; not discoverable at call time
+    async def embed(self, texts: Sequence[str]) -> list[list[float]]: ...
+
+class Reranker(Protocol):                # tamtree.rerankers (D-G7)
+    name: ClassVar[str]
+    async def rerank(self, workspace_id: str, query: str, candidates: list[ScoredChunk],
+                     *, top_n: int, profile: dict | None) -> list[ScoredChunk]: ...
+    # Subset of `candidates`, capped at top_n, scores non-increasing. May drop; never invents.
+
 class CredentialProvider(Protocol):
     async def get(self, workspace_id: str, credential_id: str) -> dict[str, str]: ...
     async def put(self, workspace_id: str, credential_id: str, data: dict[str, str]) -> None: ...
@@ -1465,6 +1476,12 @@ tamtree.memory_stores          MemoryStore implementations
 tamtree.skill_sources          SkillSource implementations
 tamtree.knowledge_sources      KnowledgeSource implementations
 tamtree.vector_stores          VectorStoreAdapter implementations (§17.5)
+tamtree.embedding_providers    EmbeddingProvider implementations — the IN-PROCESS case only
+                               (bundled ONNX, local runtimes); every hosted embedding API is
+                               a ModelProfile over LiteLLM (D-G7)
+tamtree.rerankers              Reranker implementations — same split, plus a pipeline
+                               position (over-fetch -> rerank -> cut to k) that the platform
+                               has to invoke rather than configure
 tamtree.credential_providers   CredentialProvider implementations
 tamtree.credential_types       CredentialTypeSpec values — DATA, not an implementation:
                                no Protocol, no _FAMILY_PROTOCOLS entry; read through
@@ -1500,6 +1517,8 @@ egress_allowlist = ["https://api.presidio.example"]
 **One resolution point per family, two tiers behind it (D-G5).** `ServerIngestor` resolves a knowledge source through `resolve_knowledge_source()`, which checks the registry first and then the workspace's declarative rows, returning one handle either way. Nothing downstream knows which tier answered — the property that lets a family gain the declarative tier without disturbing its code tier.
 
 **Code wins a name clash**, and the clash is always surfaced, never silent: a 422 on the resource write naming the conflicting plugin, and a boot warning for a row that predates the plugin. An operator-installed plugin is a more privileged, more deliberate act than a row of tenant data, so letting the row shadow it would be a privilege inversion. Warn rather than refuse on the boot path, because one workspace's data must not be able to stop the instance.
+
+**Why embedding and rerank get a code tier and chat does not (D-G7).** D9 reserved `tamtree.model_providers` so *"the manifest format never changes if that decision is revisited"*; this is **not** that revision. The distinction is one specific, statable thing: **in-process execution.** A chat model is always an HTTP endpoint, so LiteLLM plus a `ModelProfile` covers every provider and there is no chat case configuration cannot express — CrewAI, which ships native SDKs for six providers, still exposes no custom-LLM extension point at all. An *embedder* is sometimes not an endpoint: a bundled ONNX model or a local runtime executes inside the worker process, and there is nothing for a gateway to call. A reranker inherits that argument and adds one more — its position in the retrieval pipeline (over-fetch → rerank → cut to `k`) is platform behaviour, which needs something to invoke. `embed_texts` consults `registry.embedding_providers()` before the router path, so a profile naming a registered provider runs in-process and everything else is unchanged.
 
 **Credential types are data, and both carriers are allowed.** `CredentialTypeSpec` describes fields and an auth kind — no behaviour — so it travels either as an entry-point contribution from a code package or as `spec.credential_types` on a template package. Deliberately *not* an eighth `ResourceKind`: a credential type is install-time vocabulary, not something a user CRUDs, and a kind would imply a resource surface we do not want. The merge is built-in → registry → declarative, and it is the *whole* vocabulary — listing, create validation and test-connection all resolve against it, so a contributed type is never listable-but-unusable.
 

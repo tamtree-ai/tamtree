@@ -108,3 +108,63 @@ async def test_a_v1_source_still_works_against_a_v2_context() -> None:
     documents = [doc async for doc in await V1Source().fetch({}, ctx)]
     assert [d.uri for d in documents] == ["upload://handbook.md"]
     assert ctx.stages == [] and ctx.children == []
+
+
+# -- I1: the discovered shape ----------------------------------------------------
+
+
+def test_a_source_document_may_be_discovered_rather_than_fetched() -> None:
+    """`content_ref` is optional now, so enumeration without download is
+    expressible at all — the whole point of I1."""
+    doc = SourceDocument(uri="s3://bucket/a.pdf", mime_type="application/pdf")
+    assert doc.content_ref is None
+    assert doc.source_kind is None
+    assert doc.source_config == {}
+
+
+def test_the_fetched_shape_is_unchanged() -> None:
+    """Pre-I1 construction still means exactly what it meant."""
+    doc = SourceDocument(uri="s3://a", mime_type="text/plain", content_ref="obj-1")
+    assert doc.content_ref == "obj-1"
+    assert doc.source_kind is None
+
+
+async def test_the_fake_refuses_a_discovered_child_with_no_kind() -> None:
+    """The fake enforces what the server enforces. If it did not, a source's tests
+    would pass and its real ingest would strand documents at `pending` — the fake
+    being laxer than production is worse than having no fake."""
+    ctx = FakeIngestContext()
+    with pytest.raises(ValueError, match="no source_kind"):
+        await ctx.emit_child(SourceDocument(uri="https://example.invalid/a", mime_type="text/html"))
+
+
+async def test_the_fake_records_a_discovered_child() -> None:
+    ctx = FakeIngestContext()
+    await ctx.emit_child(
+        SourceDocument(
+            uri="https://example.invalid/a",
+            mime_type="text/html",
+            source_kind="url",
+            source_config={"content_selector": "main"},
+        )
+    )
+    assert [c.uri for c in ctx.children] == ["https://example.invalid/a"]
+    assert ctx.children[0].source_config == {"content_selector": "main"}
+
+
+async def test_the_fake_checks_known_kinds_when_asked() -> None:
+    """Opt-in: most source tests care about what was emitted, not about the
+    instance's plugin inventory, so an unseeded fake accepts any kind."""
+    strict = FakeIngestContext(known_kinds=["url"])
+    await strict.emit_child(
+        SourceDocument(uri="https://example.invalid/a", mime_type="text/html", source_kind="url")
+    )
+    with pytest.raises(ValueError, match="'s3'"):
+        await strict.emit_child(
+            SourceDocument(uri="s3://bucket/a", mime_type="text/plain", source_kind="s3")
+        )
+
+    lax = FakeIngestContext()
+    await lax.emit_child(
+        SourceDocument(uri="s3://bucket/a", mime_type="text/plain", source_kind="s3")
+    )

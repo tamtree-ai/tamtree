@@ -19,7 +19,10 @@ from tamtree_sdk.http_client import SafeHttpClient
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.vectorstore import Chunk, VectorStoreAdapter
 
-from tamtree_server.declarative_extensions import resolve_knowledge_source
+from tamtree_server.declarative_extensions import (
+    declarative_source_specs,
+    resolve_knowledge_source,
+)
 from tamtree_server.vectorstores import resolve_adapter
 
 logger = logging.getLogger(__name__)
@@ -28,10 +31,30 @@ __all__ = ["PostgresKbStore", "ServerIngestor"]
 
 _MAX_ERROR_LEN = 500
 _MAX_STAGE_LEN = 200
-# Children carry the parent's bytes by reference; the kind names where they came
-# from so a later pass (and the studio) can tell a discovered row from an
-# authored one.
+# The fallback kind for a child whose emitter named none — which, post-I1, means
+# a *fetched* child: its bytes are already stored, so nothing needs to route it.
+# Deliberately served by no registered source, so it cannot be re-ingested; a
+# child that must be is the case `SourceDocument.source_kind` exists for.
 _CHILD_SOURCE_KIND = "child"
+
+
+def _child_source_config(doc: SourceDocument) -> dict[str, Any]:
+    """The child row's `source_config`: the source's own keys, then ours.
+
+    `content_ref` is **omitted entirely** when the child was discovered rather
+    than fetched, rather than written as `null`. That is the whole distinction
+    between "not yet fetched" and "fetched and the bytes went missing": a reader
+    tests for the key, and a null would collapse the two into one ambiguous state
+    that the progress UI and retry logic would both have to guess about.
+
+    The source's `source_config` goes in first so the platform's keys win a clash
+    — a source cannot forge the content pointer its later ingest reads.
+    """
+    config: dict[str, Any] = dict(doc.source_config)
+    config["metadata"] = doc.metadata
+    if doc.content_ref is not None:
+        config["content_ref"] = doc.content_ref
+    return config
 
 
 def _as_dict(value: Any) -> dict[str, Any]:
@@ -153,6 +176,7 @@ class _IngestContext:
         document_id: str = "",
         engine: AsyncEngine | None = None,
         host: HostServices | None = None,
+        registry: PluginRegistry | None = None,
         block_private: bool = True,
     ) -> None:
         self.workspace_id = workspace_id
@@ -161,6 +185,14 @@ class _IngestContext:
         self._document_id = document_id
         self._engine = engine
         self._host = host
+        # Only `emit_child` needs it, to check a caller-declared `source_kind`
+        # against what this instance actually serves (BC5 — never a hardcoded
+        # vendor list). Optional so every existing construction still works;
+        # absent, the check is skipped rather than failing closed, because a
+        # context with no registry cannot distinguish "unknown kind" from
+        # "nothing registered yet" and refusing both would break ephemeral use.
+        self._registry = registry
+        self._known_kinds: frozenset[str] | None = None
         self._block_private = block_private
 
     async def put_object(self, data: bytes, mime_type: str) -> str:
@@ -216,16 +248,58 @@ class _IngestContext:
                 exc_info=True,
             )
 
+    async def _kinds_served_here(self) -> frozenset[str]:
+        """Every `source_kind` this workspace can actually ingest — both tiers.
+
+        Cached per context: a crawl emits up to a hundred children in one pass and
+        a database round-trip each to re-read the same declarative inventory would
+        be paid for nothing. One read per ingest run is the right granularity —
+        a source installed mid-crawl is not a case worth serving.
+        """
+        if self._known_kinds is not None:
+            return self._known_kinds
+        kinds = set(self._registry.knowledge_sources()) if self._registry is not None else set()
+        if self._engine is not None:
+            # Declarative sources are workspace-scoped rows, so a kind can be
+            # valid here and unknown on the next instance. That asymmetry is the
+            # reason this is not a module-level constant.
+            kinds |= set(await declarative_source_specs(self._engine, self.workspace_id))
+        self._known_kinds = frozenset(kinds)
+        return self._known_kinds
+
     async def emit_child(self, doc: SourceDocument) -> str:
         """Create or update one child document under the parent; returns its id.
 
-        Idempotent on `(parent, uri)` via 0052's partial unique index, so a
-        re-fetch that rediscovers the same remote object updates its row instead
-        of adding a second one. Children land `status='pending'`: they are
-        discovered here, not yet parsed or embedded.
+        Idempotent on `(parent, uri)` via 0052's partial unique index, so
+        re-discovery of the same remote object updates its row instead of adding a
+        second one. Children land `status='pending'`: they are discovered here, not
+        yet parsed or embedded.
+
+        A child may be **fetched** (`content_ref` set — its bytes are already in
+        the object store) or **discovered** (`content_ref` `None` — enumeration
+        found it and a later per-child ingest will read it). I1 added the second
+        shape; before it, a bucket listing or a sitemap crawl had to download
+        everything just to enumerate it.
+
+        Two refusals, both at emit time rather than at dispatch, so a caller bug
+        surfaces where it was made instead of as a document stuck at `pending`:
+        a discovered child with no `source_kind` (nothing would ingest it), and a
+        `source_kind` this instance does not serve.
         """
         if self._engine is None or not self._document_id:
             raise RuntimeError("emit_child needs a database and a parent document")
+        if doc.content_ref is None and not doc.source_kind:
+            raise ValueError(
+                f"discovered child {doc.uri!r} has no content_ref and no source_kind — "
+                "nothing would ingest it later; name the source that should"
+            )
+        if doc.source_kind:
+            served = await self._kinds_served_here()
+            if served and doc.source_kind not in served:
+                raise ValueError(
+                    f"source_kind {doc.source_kind!r} is not registered in this workspace "
+                    f"(serves: {', '.join(sorted(served))}) — the child would be unroutable"
+                )
         async with self._engine.begin() as conn:
             await conn.execute(
                 text("SELECT set_config('app.workspace_id', :ws, true)"),
@@ -242,6 +316,7 @@ class _IngestContext:
                         " ON CONFLICT (workspace_id, kb_id, parent_document_id, uri)"
                         " WHERE parent_document_id IS NOT NULL DO UPDATE"
                         " SET mime_type = EXCLUDED.mime_type,"
+                        "     source_kind = EXCLUDED.source_kind,"
                         "     source_config = EXCLUDED.source_config,"
                         "     updated_at = now()"
                         " RETURNING id"
@@ -251,12 +326,10 @@ class _IngestContext:
                         "ws": self.workspace_id,
                         "kb": self.kb_id,
                         "parent": self._document_id,
-                        "kind": _CHILD_SOURCE_KIND,
-                        # The content the parent already wrote to the object
-                        # store; a later pass reads it back by this key.
-                        "config": json.dumps(
-                            {"content_ref": doc.content_ref, "metadata": doc.metadata}
-                        ),
+                        # No kind declared keeps the platform's marker, which is
+                        # what every pre-I1 caller gets — byte-identical.
+                        "kind": doc.source_kind or _CHILD_SOURCE_KIND,
+                        "config": json.dumps(_child_source_config(doc)),
                         "uri": doc.uri,
                         "mime": doc.mime_type,
                     },
@@ -370,12 +443,23 @@ class ServerIngestor:
             document_id=plan.document_id,
             engine=self._engine,
             host=self._registry.host,
+            registry=self._registry,
             block_private=self._block_private,
         )
 
         texts: list[str] = []
         iterator = await source.fetch(plan.source_config, ctx)
         async for doc in iterator:
+            # `fetch` must yield *fetched* documents: the pipeline parses and
+            # chunks them right here, so there is nothing to defer to. The
+            # discovered shape (I1) exists for `emit_child`, whose rows a later
+            # per-child ingest picks up — saying so plainly beats a `get_bytes(None)`
+            # further down, which is what a source author would otherwise debug.
+            if doc.content_ref is None:
+                raise RuntimeError(
+                    f"source yielded {doc.uri!r} with no content_ref; `fetch` must return fetched "
+                    "documents — use `ctx.emit_child` to record something discovered but unread"
+                )
             data = await self._object_store.get_bytes(doc.content_ref)
             if data is None:
                 raise RuntimeError(f"content {doc.content_ref!r} missing from the object store")

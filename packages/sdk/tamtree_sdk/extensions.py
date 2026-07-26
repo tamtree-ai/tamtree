@@ -85,10 +85,41 @@ class MemoryStore(Protocol):
 
 
 class SourceDocument(BaseModel):
+    """One document a knowledge source produces — fetched, or merely discovered.
+
+    Two shapes, distinguished by `content_ref`:
+
+    - **Fetched** (`content_ref` set) — the bytes are in the object store. This is
+      what `fetch()` must yield, because the ingest pipeline parses and chunks
+      them immediately.
+    - **Discovered** (`content_ref` `None`) — the source knows the document
+      *exists* but has not read it. Only `emit_child` accepts this: the child row
+      lands `pending` and a later per-child ingest does the fetching.
+
+    The discovered shape is what makes enumeration-without-download expressible
+    (I1). A crawl lists URLs from a sitemap, a glob walk lists paths, a bucket
+    listing yields keys — in each case the point is to *not* fetch yet, and
+    requiring content here forced a choice between downloading everything to
+    enumerate it and writing `kb_documents` directly.
+    """
+
     uri: str
     mime_type: str
-    content_ref: str  # object-store key
+    # `None` means "discovered, not yet fetched" — never "fetched and the bytes
+    # went missing". The two must stay distinguishable: the server records the
+    # key's *absence* rather than a null, so a discovery row cannot be misread as
+    # a broken fetch by the progress UI or by retry logic.
+    content_ref: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+    # Which registered `KnowledgeSource` ingests this child later. `None` leaves
+    # the platform's internal marker in place, which is right for a child whose
+    # bytes are already stored and wrong for a discovered one — dispatch keys on
+    # this, so a discovered child with no kind would be unroutable.
+    source_kind: str | None = None
+    # What that later ingest will need: DOM selectors for a crawled page, an
+    # object key and ETag for a bucket entry, a file id for a Drive export. The
+    # platform merges its own keys over this rather than replacing it.
+    source_config: dict[str, Any] = Field(default_factory=dict)
 
 
 @runtime_checkable
@@ -147,9 +178,19 @@ class IngestContext(Protocol):
 
         The discovery pattern — one parent document, one child per remote object
         — as a contract rather than something each source reimplements against
-        the server's tables. Keying, dedupe, status rows and pruning are the
-        platform's; the source just yields. Idempotent on `doc.uri` within the
-        parent, so a re-fetch updates rather than duplicates."""
+        the server's tables. Keying, dedupe and status rows are the platform's;
+        the source just yields. Idempotent on `doc.uri` within the parent, so
+        re-discovery updates rather than duplicates. Pruning is **not** here: only
+        the source knows what "disappeared" means for its vendor.
+
+        `doc` may be **discovered rather than fetched** — `content_ref` `None`
+        (I1). Then `source_kind` says which registered source ingests it later and
+        `source_config` carries what that ingest needs; a discovered child with no
+        `source_kind` is refused, because dispatch keys on it and the row would be
+        unroutable.
+
+        **Not best-effort**, unlike `report_stage`: a dropped progress write costs
+        nothing, a dropped child is lost data. This returns an id and may raise."""
         ...
 
 

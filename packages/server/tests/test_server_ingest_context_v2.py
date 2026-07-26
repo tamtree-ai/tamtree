@@ -6,14 +6,15 @@ would prove nothing — the known-environment caveat this subproject carries.
 """
 
 import uuid
-from typing import Any
+from collections.abc import AsyncIterator
+from typing import Any, ClassVar
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_sdk import IngestContext, PluginRegistry, SourceDocument
-from tamtree_sdk.groups import GROUP_CREDENTIAL_PROVIDERS
+from tamtree_sdk.groups import GROUP_CREDENTIAL_PROVIDERS, GROUP_KNOWLEDGE_SOURCES
 from tamtree_sdk.http_client import SafeHttpClient
 from tamtree_sdk.ids import uuid7
 from tamtree_server.credentials import EnvelopeEncryptionProvider
@@ -325,3 +326,253 @@ async def test_emit_child_needs_a_parent(app_engine: AsyncEngine) -> None:
     ctx = _IngestContext(InMemoryObjectStore(), "ws", "kb", engine=app_engine)
     with pytest.raises(RuntimeError, match="parent document"):
         await ctx.emit_child(_child("s3://bucket/a.pdf"))
+
+
+# -- I1: discovery without content -----------------------------------------------
+
+
+def _discovered(uri: str, *, kind: str = "url", **config: Any) -> SourceDocument:
+    """A child the source found but has not read — no `content_ref`."""
+    return SourceDocument(uri=uri, mime_type="text/html", source_kind=kind, source_config=config)
+
+
+class _StubSource:
+    """The minimum that satisfies the `KnowledgeSource` Protocol at registration."""
+
+    kind: ClassVar[str] = ""
+
+    async def fetch(
+        self, config: dict[str, Any], ctx: IngestContext
+    ) -> AsyncIterator[SourceDocument]:  # pragma: no cover - registration only
+        raise NotImplementedError
+
+
+def _registry_serving(*kinds: str) -> PluginRegistry:
+    """A registry that really serves `kinds`, registered through the real API.
+
+    Goes through `register()` rather than poking `_families` so the boot-time
+    Protocol check runs — otherwise this fixture could vouch for a shape the
+    platform would refuse at boot, and the test would prove the wrong thing.
+    """
+    registry = PluginRegistry()
+    for kind in kinds:
+        source = type(f"Source_{kind}", (_StubSource,), {"kind": kind})
+        registry.register(GROUP_KNOWLEDGE_SOURCES, kind, source(), plugin="tests")
+    return registry
+
+
+async def test_a_discovered_child_lands_pending_with_its_kind_and_config(
+    app_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """Acceptance 1: enumeration without download. A crawl lists URLs it has not
+    fetched; each becomes a routable `pending` row carrying what the later
+    per-child ingest needs (here, the inherited DOM selectors)."""
+    workspace_id, kb_id, document_id = await _seed_kb(admin_engine, "discover")
+    ctx = _context(app_engine, workspace_id, kb_id, document_id)
+
+    child_id = await ctx.emit_child(
+        _discovered("https://example.invalid/a", content_selector="main", exclude_selectors=["nav"])
+    )
+
+    async with app_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT source_kind, status, source_config, parent_document_id"
+                    " FROM kb_documents WHERE id = :id"
+                ),
+                {"id": child_id},
+            )
+        ).first()
+    assert row is not None
+    # Routable: the dispatch keys on `source_kind`, and `child` is served by nobody.
+    assert row.source_kind == "url"
+    assert row.status == "pending"
+    assert str(row.parent_document_id) == document_id
+    assert row.source_config["content_selector"] == "main"
+    assert row.source_config["exclude_selectors"] == ["nav"]
+
+
+async def test_a_discovered_child_is_distinguishable_from_a_failed_fetch(
+    app_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """Acceptance 4. `content_ref` is *absent*, not null: a reader tests for the
+    key, so "not yet fetched" cannot be misread as "fetched and the bytes went
+    missing" — which the progress UI and retry logic would otherwise have to guess."""
+    workspace_id, kb_id, document_id = await _seed_kb(admin_engine, "discovervsfail")
+    ctx = _context(app_engine, workspace_id, kb_id, document_id)
+
+    discovered = await ctx.emit_child(_discovered("https://example.invalid/a"))
+    fetched = await ctx.emit_child(_child("https://example.invalid/b", ref="obj-9"))
+
+    async with app_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        rows = {
+            str(r.id): r.source_config
+            for r in (
+                await conn.execute(
+                    text(
+                        "SELECT id, source_config FROM kb_documents WHERE parent_document_id = :p"
+                    ),
+                    {"p": document_id},
+                )
+            ).all()
+        }
+    assert "content_ref" not in rows[discovered]
+    assert rows[fetched]["content_ref"] == "obj-9"
+
+
+async def test_a_fetched_child_is_unchanged_by_i1(
+    app_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """Acceptance 3: byte-identical for every pre-I1 caller. A source that passes
+    a `content_ref` and names no kind still gets the platform's `child` marker and
+    the same `source_config` shape — asserted, not assumed."""
+    workspace_id, kb_id, document_id = await _seed_kb(admin_engine, "fetchedsame")
+    ctx = _context(app_engine, workspace_id, kb_id, document_id)
+
+    child_id = await ctx.emit_child(_child("s3://bucket/a.pdf", ref="obj-1"))
+
+    async with app_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        row = (
+            await conn.execute(
+                text("SELECT source_kind, source_config FROM kb_documents WHERE id = :id"),
+                {"id": child_id},
+            )
+        ).first()
+    assert row is not None
+    assert row.source_kind == "child"
+    assert row.source_config == {"content_ref": "obj-1", "metadata": {"etag": "v1"}}
+
+
+async def test_a_discovered_child_must_name_a_source(
+    app_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """No content and no kind means nothing would ever ingest the row. Refused at
+    emit time, where the caller's bug is, rather than leaving a document stuck at
+    `pending` for someone to diagnose later."""
+    workspace_id, kb_id, document_id = await _seed_kb(admin_engine, "nokind")
+    ctx = _context(app_engine, workspace_id, kb_id, document_id)
+
+    with pytest.raises(ValueError, match="no source_kind"):
+        await ctx.emit_child(SourceDocument(uri="https://example.invalid/a", mime_type="text/html"))
+
+
+async def test_an_unserved_source_kind_is_refused_naming_the_kind(
+    app_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """Acceptance 5, and BC5: validated against the registry, never a hardcoded
+    vendor list. The message names the kind because the caller typed it."""
+    workspace_id, kb_id, document_id = await _seed_kb(admin_engine, "badkind")
+    ctx = _IngestContext(
+        InMemoryObjectStore(),
+        workspace_id,
+        kb_id,
+        document_id=document_id,
+        engine=app_engine,
+        registry=_registry_serving("url", "upload"),
+    )
+
+    with pytest.raises(ValueError, match="'s3'"):
+        await ctx.emit_child(_discovered("s3://bucket/a.pdf", kind="s3"))
+    # ...and the kinds it does serve are accepted.
+    assert await ctx.emit_child(_discovered("https://example.invalid/a", kind="url"))
+
+
+async def test_re_discovery_updates_the_kind_and_config(
+    app_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """Acceptance 2 for the discovered shape: the partial unique index keys on
+    `(parent, uri)`, so a second sweep that finds the same page with new selectors
+    updates it rather than adding a duplicate."""
+    workspace_id, kb_id, document_id = await _seed_kb(admin_engine, "rediscover")
+    ctx = _context(app_engine, workspace_id, kb_id, document_id)
+
+    first = await ctx.emit_child(_discovered("https://example.invalid/a", content_selector="main"))
+    again = await ctx.emit_child(
+        _discovered("https://example.invalid/a", content_selector="article")
+    )
+
+    assert first == again
+    async with app_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        count = (
+            await conn.execute(
+                text("SELECT count(*) FROM kb_documents WHERE parent_document_id = :p"),
+                {"p": document_id},
+            )
+        ).scalar_one()
+        row = (
+            await conn.execute(
+                text("SELECT source_config FROM kb_documents WHERE id = :id"), {"id": first}
+            )
+        ).first()
+    assert count == 1
+    assert row is not None
+    assert row.source_config["content_selector"] == "article"
+
+
+async def test_a_source_cannot_forge_the_content_pointer(
+    app_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """The platform's keys win a clash in `source_config`. A source that put its
+    own `content_ref` in there would otherwise choose which bytes the later ingest
+    reads — including another document's."""
+    workspace_id, kb_id, document_id = await _seed_kb(admin_engine, "noforge")
+    ctx = _context(app_engine, workspace_id, kb_id, document_id)
+
+    child_id = await ctx.emit_child(
+        SourceDocument(
+            uri="s3://bucket/a.pdf",
+            mime_type="application/pdf",
+            content_ref="obj-real",
+            source_config={"content_ref": "obj-someone-elses"},
+        )
+    )
+
+    async with app_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        row = (
+            await conn.execute(
+                text("SELECT source_config FROM kb_documents WHERE id = :id"), {"id": child_id}
+            )
+        ).first()
+    assert row is not None
+    assert row.source_config["content_ref"] == "obj-real"
+
+
+async def test_a_discovered_child_lands_in_the_parents_workspace_only(
+    app_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """Acceptance 6, on `app_engine` where RLS is actually enforcing. The child's
+    workspace comes from the context, never from the caller, so a source cannot
+    plant a discovered row in someone else's KB — and the neighbouring workspace
+    sees nothing."""
+    workspace_id, kb_id, document_id = await _seed_kb(admin_engine, "discoveriso")
+    neighbour_ws, _, _ = await _seed_kb(admin_engine, "discoverneighbour")
+    ctx = _context(app_engine, workspace_id, kb_id, document_id)
+
+    child_id = await ctx.emit_child(_discovered("https://example.invalid/a"))
+
+    async with app_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": neighbour_ws}
+        )
+        visible = (
+            await conn.execute(
+                text("SELECT count(*) FROM kb_documents WHERE id = :id"), {"id": child_id}
+            )
+        ).scalar_one()
+    assert visible == 0

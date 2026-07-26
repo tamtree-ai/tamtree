@@ -85,4 +85,21 @@ from typing import Final
 # Read best-effort from `EntryPoint.dist`, so a hand-built registry still loads
 # with both fields `None` and every consumer tolerates that. No Protocol gained
 # a member; `^1.x` pins load unchanged.
-CONTRACTS_VERSION: Final = "1.11.0"
+# 1.12.0 (I1, ingest-discovery-contract): additive — `SourceDocument` can now
+# describe a document that was *discovered* rather than fetched. `content_ref`
+# becomes `str | None` (a widening, so every value that validated before still
+# does), and `source_kind` / `source_config` arrive defaulted so a caller that
+# names neither gets byte-identical behaviour, the platform's `child` marker
+# included. This closes the half of D-G8's M2 that `emit_child` left open: a crawl
+# listing a sitemap, a glob walk over a mounted volume and an S3 bucket listing all
+# enumerate without reading, and each previously had to choose between downloading
+# everything and writing `kb_documents` directly — which a `plugins/*` distribution
+# cannot do at all.
+# Two refusals are new, and neither is reachable without opting in: a discovered
+# child that names no `source_kind` (nothing would ingest it) and a `source_kind`
+# the instance does not serve (BC5 — checked against the registry and this
+# workspace's declarative sources, never a hardcoded list). One tightening on the
+# *consuming* side: `fetch` now rejects a yielded document with no `content_ref`,
+# which was previously a `get_bytes(None)` further down the pipeline. `^1.x` pins
+# load unchanged.
+CONTRACTS_VERSION: Final = "1.12.0"

@@ -280,6 +280,7 @@ class FakeIngestContext:
         workspace_id: str = "ws_test",
         kb_id: str = "kb_test",
         credentials: dict[str, dict[str, str]] | None = None,
+        known_kinds: Sequence[str] = (),
     ) -> None:
         self.workspace_id = workspace_id
         self.kb_id = kb_id
@@ -287,6 +288,11 @@ class FakeIngestContext:
         self.credentials = credentials or {}
         self.stages: list[str] = []
         self.children: list[SourceDocument] = []
+        # What `emit_child` will accept as a `source_kind`. Empty means "do not
+        # check": most source tests care about what was emitted, not about this
+        # instance's plugin inventory, and a fake that demanded the inventory be
+        # declared would be friction with no defect behind it.
+        self.known_kinds = frozenset(known_kinds)
 
     async def put_object(self, data: bytes, mime_type: str) -> str:
         content_ref = f"ws/{self.workspace_id}/kb/{self.kb_id}/obj_{len(self.objects)}"
@@ -305,7 +311,23 @@ class FakeIngestContext:
         self.stages.append(stage)
 
     async def emit_child(self, doc: SourceDocument) -> str:
-        """Idempotent on `uri` within the parent, as the server implementation is."""
+        """Idempotent on `uri` within the parent, as the server implementation is.
+
+        Refuses a *discovered* child (no `content_ref`) that names no
+        `source_kind`, exactly as the server does: such a row is unroutable, and a
+        fake that accepted it would let a source's tests pass and its real ingest
+        strand documents at `pending` forever.
+        """
+        if doc.content_ref is None and not doc.source_kind:
+            raise ValueError(
+                f"discovered child {doc.uri!r} has no content_ref and no source_kind — "
+                "nothing would ingest it later"
+            )
+        if doc.source_kind and self.known_kinds and doc.source_kind not in self.known_kinds:
+            raise ValueError(
+                f"source_kind {doc.source_kind!r} is not registered here "
+                f"(known: {sorted(self.known_kinds)})"
+            )
         for index, existing in enumerate(self.children):
             if existing.uri == doc.uri:
                 self.children[index] = doc

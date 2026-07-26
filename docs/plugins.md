@@ -364,6 +364,49 @@ sources and skill sources, registration and resolution read different attributes
 registers under the entry-point name and every lookup by canonical id misses,
 with no error at any point.
 
+#### Enumerating without downloading
+
+A source that lists many remote objects should not read them all to list them. A
+bucket listing yields keys, a sitemap yields URLs, a glob walk yields paths — in
+each case the point of the listing is to *avoid* fetching. Emit those as **child
+documents with no `content_ref`**, and a later per-child ingest reads each one:
+
+```python
+async def fetch(self, config, ctx) -> AsyncIterator[SourceDocument]:
+    for key, etag in await self._list(config):          # metadata only
+        await ctx.emit_child(
+            SourceDocument(
+                uri=f"s3://{config['bucket']}/{key}",
+                mime_type=guess_type(key),
+                source_kind="s3",                       # who ingests it later
+                source_config={"key": key, "etag": etag},
+            )
+        )
+
+    async def generate() -> AsyncIterator[SourceDocument]:
+        return
+        yield  # the parent contributes no chunks of its own
+
+    return generate()
+```
+
+Three things to know:
+
+- **`source_kind` is required when there is no `content_ref`.** Dispatch keys on
+  it, so a discovered child without one is unroutable; `emit_child` refuses it at
+  emit time rather than leaving a row stuck at `pending`. It must name a source
+  this instance actually serves.
+- **`source_config` is yours** — whatever the later fetch needs. The platform
+  merges its own keys over it, so you cannot set `content_ref` through it.
+- **Emission is idempotent on `(parent, uri)`.** Re-running discovery updates each
+  child rather than duplicating it, so a re-sync needs no diffing on your side.
+  Deciding what *disappeared* is still yours: only you know what that means for
+  your vendor.
+
+`fetch` itself must always yield the **fetched** shape — those documents are parsed
+and chunked immediately, so there is nothing to defer to, and one with no
+`content_ref` is an error.
+
 ### The `ee/` hooks
 
 Four `tamtree.plugins` hooks, registered with `registry.register_hook(...)` rather

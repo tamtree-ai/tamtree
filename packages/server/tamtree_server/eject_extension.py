@@ -419,6 +419,10 @@ async def test_the_ejected_source_produces_what_the_spec_did() -> None:
     document = documents[0]
     assert document.uri == EXPECTED["uri"]
     assert document.metadata == EXPECTED["metadata"]
+    # `fetch` yields *fetched* documents, so this is always set. The discovered
+    # shape (`content_ref is None`) belongs to `ctx.emit_child`, for a source that
+    # enumerates without reading — see the SDK's `SourceDocument`.
+    assert document.content_ref is not None
     assert ctx.objects[document.content_ref].decode() == EXPECTED["text"]
 '''
 

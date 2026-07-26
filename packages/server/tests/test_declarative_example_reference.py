@@ -174,6 +174,9 @@ async def test_the_first_document_carries_the_declared_mapping(http: _FixtureHtt
     assert first.uri == ticket["html_url"]  # uri_key
     assert first.metadata["status"] == ticket["status"]  # metadata_keys
     assert first.metadata["priority"] == ticket["priority"]
+    # A declarative source fetches as it yields, so `fetch` always produces the
+    # *fetched* shape — the discovered one (I1) belongs to `emit_child` alone.
+    assert first.content_ref is not None
     body = ctx.objects[first.content_ref]
     assert str(ticket["subject"]).encode() in body  # embed_keys, concatenated
     assert str(ticket["body"]).encode() in body

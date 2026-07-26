@@ -17,6 +17,13 @@
  * C2 — lazy: the query is gated on the section approaching the viewport
  * (`useInView`), not on page render, so opening /trust never pulls event
  * rows a reader may never scroll to. `Skeleton` rows stand in until then.
+ *
+ * C5 — grouped repeat rows: a run of consecutive events that are the same
+ * *kind* of thing (same detector, same action, same errored-ness) collapses
+ * into one "Personal data hidden ×9" row instead of nine identical-looking
+ * ones, expandable back to the individual entries. Only adjacent events
+ * group — merging non-adjacent ones would misrepresent the newest-first
+ * order the rest of the feed relies on.
  */
 
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
@@ -174,9 +181,13 @@ export function ActivityFeed({ days = DEFAULT_WINDOW_DAYS, activeWindow, onClear
 
       {visible.length > 0 && (
         <Card className="mt-4 overflow-hidden">
-          {visible.map((event) => (
-            <FeedRow key={event.id} event={event} />
-          ))}
+          {groupFeedEvents(visible).map((group) =>
+            group.length === 1 ? (
+              <FeedRow key={group[0].id} event={group[0]} />
+            ) : (
+              <GroupedFeedRow key={group[0].id} events={group} />
+            ),
+          )}
         </Card>
       )}
 
@@ -219,6 +230,97 @@ function LogSkeleton() {
         <Skeleton key={width} className={cn('h-3.5', width, index > 0 && 'mt-2.5')} />
       ))}
     </Card>
+  );
+}
+
+/**
+ * C5: chunks a newest-first list into runs of consecutive events that share
+ * a detector, action and errored-ness — the same three fields `eventHeadline`
+ * and `actionTone` key off, so a group is exactly "rows a reader can't tell
+ * apart at a glance". Every input event appears in exactly one output group,
+ * so `groups.flat()` always reconstructs `events` and the displayed counts
+ * can't drift from the ungrouped total.
+ */
+export function groupFeedEvents(events: GuardrailEvent[]): GuardrailEvent[][] {
+  const groups: GuardrailEvent[][] = [];
+  for (const event of events) {
+    const last = groups.at(-1);
+    const lastEvent = last?.[0];
+    if (
+      lastEvent &&
+      lastEvent.detector === event.detector &&
+      lastEvent.action === event.action &&
+      lastEvent.detector_error === event.detector_error
+    ) {
+      last.push(event);
+    } else {
+      groups.push([event]);
+    }
+  }
+  return groups;
+}
+
+/** The same "reply held back / went out unchecked" copy `FeedRow` uses for
+ * an errored check — every event in the group shares it, since it depends
+ * only on the action and errored-ness a group is keyed on, not on any one
+ * event's own detail. */
+function groupDetail(first: GuardrailEvent): string | null {
+  if (first.detector_error) {
+    return first.action === 'block'
+      ? 'The reply was held back while this check is being fixed.'
+      : 'The reply went out unchecked while this check is being fixed.';
+  }
+  return detectorCopy(first.detector).description;
+}
+
+function GroupedFeedRow({ events }: { events: GuardrailEvent[] }) {
+  const [expanded, setExpanded] = useState(false);
+  const first = events[0];
+
+  return (
+    <div className="border-b border-hairline last:border-b-0">
+      <div className="flex items-start gap-3 p-3.5">
+        <IconChip icon={detectorIcon(first.detector)} />
+        <div className="min-w-0 flex-1">
+          <div className="text-[13px] font-medium text-ink">
+            {eventHeadline(first)} <span className="text-ink-3">×{events.length}</span>
+          </div>
+          <p className="mt-0.5 break-words text-[12px] text-ink-3">{groupDetail(first)}</p>
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-[11.5px] text-ink-3">
+            <span>{relativeTime(first.created_at)}</span>
+            <button type="button" className="text-brand hover:underline" onClick={() => setExpanded((v) => !v)}>
+              {expanded ? 'Hide each one' : 'Show each one'}
+            </button>
+          </div>
+        </div>
+        <span
+          className={cn('shrink-0 rounded-full px-2 py-0.5 text-[11.5px] font-medium', actionTone(first))}
+        >
+          {first.detector_error ? 'Check errored' : actionOutcome(first.action)}
+        </span>
+      </div>
+      {expanded && (
+        <div className="border-t border-hairline bg-neutral-soft/40 pl-[52px]">
+          {events.map((event) => (
+            <div key={event.id} className="border-b border-hairline py-2.5 pr-3.5 last:border-b-0">
+              {event.detector_error ? (
+                <p className="break-words text-[12px] text-ink-3">{groupDetail(event)}</p>
+              ) : (
+                event.detail && <p className="break-words text-[12px] text-ink-3">{event.detail}</p>
+              )}
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-[11.5px] text-ink-3">
+                <span>{relativeTime(event.created_at)}</span>
+                {event.run_id && (
+                  <Link to={`/runs/${event.run_id}`} className="text-brand hover:underline">
+                    View run
+                  </Link>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

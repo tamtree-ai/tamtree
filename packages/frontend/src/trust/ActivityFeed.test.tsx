@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { GuardrailEvent } from '../lib/guardrails';
-import { ActivityFeed } from './ActivityFeed';
+import { ActivityFeed, groupFeedEvents } from './ActivityFeed';
 
 const event = (overrides: Partial<GuardrailEvent> & { id: string }): GuardrailEvent => ({
   run_id: null,
@@ -236,5 +236,62 @@ describe('ActivityFeed', () => {
     expect(
       await screen.findByText('The reply went out unchecked while this check is being fixed.'),
     ).toBeTruthy();
+  });
+
+  describe('C5: grouped repeat rows', () => {
+    it('chunks consecutive same-kind events and leaves distinct ones alone', () => {
+      const e1 = event({ id: 'e1', detector: 'pii', action: 'redact' });
+      const e2 = event({ id: 'e2', detector: 'pii', action: 'redact' });
+      const e3 = event({ id: 'e3', detector: 'pii', action: 'redact' });
+      const e4 = event({ id: 'e4', detector: 'moderation', action: 'block' });
+      const e5 = event({ id: 'e5', detector: 'pii', action: 'redact' });
+
+      const groups = groupFeedEvents([e1, e2, e3, e4, e5]);
+
+      expect(groups).toEqual([[e1, e2, e3], [e4], [e5]]);
+      // Every input event lands in exactly one group — the displayed counts
+      // can never drift from the ungrouped total.
+      expect(groups.flat()).toEqual([e1, e2, e3, e4, e5]);
+    });
+
+    it('renders a run of identical-kind events as one row with a count', async () => {
+      stubApi({
+        events: [
+          event({ id: 'e1', detector: 'pii', action: 'redact', detail: 'Card ending 1234 redacted.' }),
+          event({ id: 'e2', detector: 'pii', action: 'redact', detail: 'Email address redacted.' }),
+          event({ id: 'e3', detector: 'pii', action: 'redact', detail: 'Phone number redacted.' }),
+        ],
+      });
+      mount();
+
+      expect(await screen.findByText('×3')).toBeTruthy();
+      // Only the group row renders until expanded — the per-event detail
+      // text isn't shown three times over.
+      expect(screen.queryByText('Card ending 1234 redacted.')).toBeNull();
+
+      fireEvent.click(screen.getByText('Show each one'));
+
+      expect(await screen.findByText('Card ending 1234 redacted.')).toBeTruthy();
+      expect(screen.getByText('Email address redacted.')).toBeTruthy();
+      expect(screen.getByText('Phone number redacted.')).toBeTruthy();
+
+      fireEvent.click(screen.getByText('Hide each one'));
+      expect(screen.queryByText('Card ending 1234 redacted.')).toBeNull();
+    });
+
+    it('does not group events of the same detector under different actions', async () => {
+      stubApi({
+        events: [
+          event({ id: 'e1', detector: 'pii', action: 'redact' }),
+          event({ id: 'e2', detector: 'pii', action: 'block' }),
+        ],
+      });
+      mount();
+
+      expect(await screen.findAllByText('Personal data hidden')).toHaveLength(2);
+      expect(screen.queryByText('×2')).toBeNull();
+      expect(screen.getByText('Redacted')).toBeTruthy();
+      expect(screen.getByText('Blocked')).toBeTruthy();
+    });
   });
 });

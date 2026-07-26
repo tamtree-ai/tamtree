@@ -50,7 +50,7 @@ export function TrustPage() {
     <div className="p-8">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-ink">Trust</h1>
+          <h1 className="font-display text-xl font-semibold text-ink">Trust</h1>
           <p className="mt-1 max-w-3xl text-sm text-ink-3">
             Everything your AI is told to do, and everything it&apos;s protected from.
           </p>

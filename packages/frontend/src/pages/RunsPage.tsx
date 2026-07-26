@@ -54,7 +54,7 @@ export function RunsPage() {
     <div className="p-8">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-ink">Runs</h1>
+          <h1 className="font-display text-xl font-semibold text-ink">Runs</h1>
           <p className="mt-1 text-sm text-ink-3">
             Every time a workflow does its job, it shows up here — click any run to see what
             happened, step by step.

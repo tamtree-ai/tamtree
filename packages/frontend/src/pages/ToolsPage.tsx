@@ -230,7 +230,7 @@ export function ToolsPage() {
     <div className="p-8">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold text-ink">Tools &amp; MCP</h1>
+          <h1 className="font-display text-xl font-semibold text-ink">Tools &amp; MCP</h1>
           <p className="mt-1 max-w-2xl text-sm text-ink-3">
             Everything your agents can do — look things up, send messages, update records. Use
             built-in tools, turn a workflow into a tool, or plug in any MCP server.

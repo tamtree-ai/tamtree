@@ -100,7 +100,7 @@ export function DashboardPage() {
     <div className="p-8">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold text-ink">Home</h1>
+          <h1 className="font-display text-xl font-semibold text-ink">Home</h1>
           <p className="mt-1 text-sm text-ink-3">
             Spend, quality, and activity across your workspace.
           </p>

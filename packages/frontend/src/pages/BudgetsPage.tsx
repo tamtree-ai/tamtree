@@ -235,7 +235,7 @@ export function BudgetsPage() {
   return (
     <div className="p-8">
       <div>
-        <h1 className="text-xl font-semibold text-ink">Budgets</h1>
+        <h1 className="font-display text-xl font-semibold text-ink">Budgets</h1>
         <p className="mt-1 text-sm text-ink-3">
           See what this workspace has spent on AI this month and set a monthly cap so new runs pause
           when you reach it.

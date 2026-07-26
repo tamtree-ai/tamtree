@@ -166,7 +166,7 @@ export function ModelsPage() {
     <div className="p-8">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-ink">Models</h1>
+          <h1 className="font-display text-xl font-semibold text-ink">Models</h1>
           <p className="mt-1 text-sm text-ink-3">
             The AI models your workflows and agents can use. Keys are stored encrypted and
             never shown again.

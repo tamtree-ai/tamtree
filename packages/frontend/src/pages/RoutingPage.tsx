@@ -45,7 +45,7 @@ export function RoutingPage() {
   return (
     <div className="p-8">
       <div>
-        <h1 className="text-xl font-semibold text-ink">Routing</h1>
+        <h1 className="font-display text-xl font-semibold text-ink">Routing</h1>
         <p className="mt-1 text-sm text-ink-3">
           Group your models into three tiers. Agents and workflow steps pick a tier instead of a
           single model — a tier tries its models in order, moving to the next if one fails.

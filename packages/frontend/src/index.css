@@ -208,8 +208,12 @@
   --text-2xl: 28px;
   --text-3xl: 32px;
 
+  /* Trust experience uplift (A1): Raleway for page titles + hero numerals,
+     DM Sans for everything else. Global rename — every page moves off
+     Outfit, not just /trust. */
+  --font-display: 'Raleway Variable', 'Raleway', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-sans:
-    'Outfit Variable', 'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI',
+    'DM Sans Variable', 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI',
     sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
 }

@@ -365,7 +365,7 @@ export function TemplatesPage() {
     <div className="p-8">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-ink">Templates</h1>
+          <h1 className="font-display text-xl font-semibold text-ink">Templates</h1>
           <p className="mt-1 text-sm text-ink-3">
             Ready-made setups — install one, connect your own credentials and models, then make
             it yours. Everything arrives as drafts.

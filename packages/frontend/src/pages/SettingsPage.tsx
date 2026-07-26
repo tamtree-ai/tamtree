@@ -1042,7 +1042,7 @@ function AuditTab() {
 function AdminOnly() {
   return (
     <div className="p-8">
-      <h1 className="text-xl font-semibold text-ink">Settings</h1>
+      <h1 className="font-display text-xl font-semibold text-ink">Settings</h1>
       <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-hairline-2 bg-surface px-6 py-16 text-center">
         <p className="text-sm text-ink-2">Workspace settings are admin-only.</p>
         <p className="mt-1 max-w-md text-[13px] text-ink-3">
@@ -1068,7 +1068,7 @@ export function SettingsPage() {
   return (
     <div className="p-8">
       <div>
-        <h1 className="text-xl font-semibold text-ink">Settings</h1>
+        <h1 className="font-display text-xl font-semibold text-ink">Settings</h1>
         <p className="mt-1 text-sm text-ink-3">
           Workspace, people and keys — the controls that keep everything safe and affordable.
         </p>

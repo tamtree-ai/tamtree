@@ -50,7 +50,7 @@ export function PluginsPage() {
     <div className="p-8">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-ink">Community nodes</h1>
+          <h1 className="font-display text-xl font-semibold text-ink">Community nodes</h1>
           <p className="mt-1 text-sm text-ink-3">
             Extra step types installed alongside Tamtree. Turned-off plugins are hidden from the
             workflow editor.

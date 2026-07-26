@@ -86,7 +86,7 @@ export function SkillsPage() {
     <div className="p-8">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-ink">Skills</h1>
+          <h1 className="font-display text-xl font-semibold text-ink">Skills</h1>
           <p className="mt-1 text-sm text-ink-3">
             Reusable prompt modules your agents can attach — written as SKILL.md, scanned before
             they can be used.

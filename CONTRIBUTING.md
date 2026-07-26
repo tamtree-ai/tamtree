@@ -42,13 +42,19 @@ monorepo checkout needed (§20.5):
 
 ```sh
 pip install tamtree-plugin-sdk      # re-exported Protocols + manifest schema + contract-test bases
+tamtree new plugin my-ext --family knowledge_sources   # scaffold the distribution
 # implement the Protocol, write tamtree-plugin.toml, then:
 tamtree plugin test .               # validate the manifest and run the SDK contract tests
 ```
 
-Copy [`examples/plugins/tamtree-guardrail-example/`](examples/plugins/tamtree-guardrail-example)
-as a starting point — a complete `GuardrailDetector` with manifest, entry
-point, and a contract-test subclass. Users `pip install` your wheel and the
+`tamtree new plugin` renders the whole distribution with the two silent traps
+already avoided (see [docs/plugins.md](docs/plugins.md#the-interfaces)); or copy
+[`examples/plugins/tamtree-guardrail-example/`](examples/plugins/tamtree-guardrail-example)
+by hand — a complete `GuardrailDetector` with manifest, entry
+point, and a contract-test subclass. If your extension is a REST endpoint plus a
+mapping from its response to records, `tamtree new extension --declarative`
+renders YAML instead: no Python, and it installs at runtime on Cloud.
+Users `pip install` your wheel and the
 `PluginRegistry` discovers and validates it at boot (contract-semver and
 declared capabilities are enforced; an unlisted plugin under
 `TAMTREE_PLUGINS_ALLOWED` is refused).
@@ -73,9 +79,10 @@ checkbox in the same commit (executor protocol, §19).
 
 - Coverage gates (§13): engine ≥ 90 %, ai/guardrails/evals/sdk ≥ 85 %,
   server/nodes ≥ 80 %, frontend ≥ 70 % (from P0.8 CI).
-- Import boundaries (§20.2): `uv run lint-imports` — e.g. nothing imports
-  `ee/`, only `packages/ai` touches deepagents/langchain, the kernel never
-  imports a concrete extension.
+- Import boundaries (§20.2): `uv run lint-imports` — **7 contracts**: e.g.
+  nothing imports `ee/`, only `packages/ai` touches deepagents/langchain, the
+  kernel never imports a concrete extension, and no core package imports
+  anything under [`plugins/`](plugins/) (Rule 7 — vendor neutrality).
 - License policy (§18.3): MIT/Apache-2.0/BSD/ISC/PSF-family only; GPL/LGPL/
   AGPL/SSPL/BUSL/fair-code are refused in CI.
 - No telemetry, no n8n code or packages, no payloads through Temporal

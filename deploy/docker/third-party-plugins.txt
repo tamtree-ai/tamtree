@@ -1,0 +1,27 @@
+# Third-party Tamtree plugins baked into the image (G10, SEC-G1).
+#
+# Plugin install is a **build-time** action, never a runtime one: the image is
+# the unit that gets reviewed, signed and rolled back, and a plugin runs
+# in-process with the kernel. There is deliberately no runtime install/upload
+# API and no production plugin directory — `TAMTREE_DEV_PLUGINS_DIR` exists for
+# local iteration and a prod boot with it set refuses to start.
+#
+# This is an ordinary pip requirements file, installed into the venv in the
+# builder stage of `deploy/docker/Dockerfile`. Two rules:
+#
+#   1. **Pin exactly** (`==`) and prefer a hash. A floating version means the
+#      image you tested is not the image you shipped.
+#   2. **Name every plugin in `TAMTREE_PLUGINS_ALLOWED`** (the plugin's manifest
+#      name from its `tamtree-plugin.toml`, not the distribution name if they
+#      differ). Installed-but-unlisted is refused at boot; that is the point —
+#      the allowlist is what makes the set of loadable code an explicit,
+#      reviewable decision rather than a consequence of the venv's contents.
+#
+# Example:
+#   acme-tamtree-confluence==1.2.0 \
+#       --hash=sha256:0000000000000000000000000000000000000000000000000000000000000000
+#
+# Then, in your deployment env:
+#   TAMTREE_PLUGINS_ALLOWED=acme-tamtree-confluence
+#
+# Empty by default — a stock image ships no third-party code.

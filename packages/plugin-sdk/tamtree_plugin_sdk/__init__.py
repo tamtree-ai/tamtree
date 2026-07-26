@@ -20,10 +20,13 @@ from tamtree_sdk import AssetStore as AssetStore
 from tamtree_sdk import AuditEntry as AuditEntry
 from tamtree_sdk import AuditSink as AuditSink
 from tamtree_sdk import AuthProvider as AuthProvider
+from tamtree_sdk import BinaryPutter as BinaryPutter
 from tamtree_sdk import BinaryRef as BinaryRef
 from tamtree_sdk import Chunk as Chunk
+from tamtree_sdk import CredentialFieldSpec as CredentialFieldSpec
 from tamtree_sdk import CredentialProvider as CredentialProvider
 from tamtree_sdk import CredentialRequirement as CredentialRequirement
+from tamtree_sdk import CredentialTypeSpec as CredentialTypeSpec
 from tamtree_sdk import DetectorVerdict as DetectorVerdict
 from tamtree_sdk import EmbeddingProvider as EmbeddingProvider
 from tamtree_sdk import EntitlementGate as EntitlementGate
@@ -72,10 +75,13 @@ __all__ = [
     "AuditEntry",
     "AuditSink",
     "AuthProvider",
+    "BinaryPutter",
     "BinaryRef",
     "Chunk",
+    "CredentialFieldSpec",
     "CredentialProvider",
     "CredentialRequirement",
+    "CredentialTypeSpec",
     "DetectorVerdict",
     "EmbeddingProvider",
     "EntitlementGate",

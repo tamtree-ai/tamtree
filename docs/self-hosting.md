@@ -112,6 +112,66 @@ identity** shared by the whole install.
 > requires **per-workspace** AWS credentials, attached to the model profile in
 > the encrypted credential store.
 
+## Installing plugins
+
+Tamtree has two extension tiers and they install completely differently. Getting
+this distinction right saves most of the operator questions:
+
+| | Declarative extension | Code plugin |
+|---|---|---|
+| Ships as | YAML inside a template package | a Python distribution (a wheel) |
+| Installed by | a **workspace admin**, at runtime, through template import | **you**, at image-build time |
+| Needs a restart | no | yes — discovery is boot-time |
+| Needs you at all | no | yes |
+
+**Declarative extensions need nothing from an operator.** They are data: they go
+through the normal template import pipeline (secret-scanned, draft-installed,
+slot-bound, promotion-gated) and become available in the workspace that imported
+them. Nothing below applies to them.
+
+**Code plugins are installed into the image, at build time.** This is the whole
+posture, and it is deliberate: a plugin runs in-process with the kernel, so the
+set of loadable code belongs to the artifact you review, sign and roll back —
+not to the state of a running container. Tamtree therefore ships **no runtime
+install or upload API** (SEC-G1), and the dev-only `TAMTREE_DEV_PLUGINS_DIR`
+**refuses to boot under `TAMTREE_ENV=prod`** so that the allowlist can never be
+bypassed by pointing it at arbitrary code.
+
+Two steps, both required:
+
+1. **Pin the plugin in `deploy/docker/third-party-plugins.txt`** and build the
+   image. It is an ordinary pip requirements file consumed by a dedicated
+   Dockerfile stage; pin exactly (`==`) and prefer a `--hash`, or the image you
+   tested is not the image you shipped. The file is empty in a stock build.
+
+   ```
+   acme-tamtree-confluence==1.2.0
+   ```
+
+2. **Name it in `TAMTREE_PLUGINS_ALLOWED`** (comma-separated plugin manifest
+   names). Installed-but-unlisted is refused at boot, by design: the allowlist is
+   what makes the loadable set an explicit decision rather than a side effect of
+   what happens to be in the venv.
+
+   ```
+   TAMTREE_PLUGINS_ALLOWED=acme-tamtree-confluence
+   ```
+
+   Leaving it empty means "every installed plugin is allowed" — acceptable for a
+   single-operator self-host, but set it explicitly in anything shared.
+
+At boot the registry validates each plugin's `tamtree-plugin.toml`: contract
+semver against this build, declared kinds against the groups it registers into,
+and declared permissions against what it calls. Any mismatch **refuses the boot
+with a named reason** rather than degrading — a plugin that half-loads is worse
+than one that does not load.
+
+First-party optional integrations (for example the Qdrant vector store) are not
+third-party plugins: they live in the repo's `plugins/` directory and are
+published as extras of the server distribution — `pip install
+tamtree-server[qdrant]`. They are still boot-time code, so the same restart rule
+applies; what differs is that they are ours, versioned with the release.
+
 ## Secrets & transport
 
 - `TAMTREE_ROOT_KEY` (credential encryption) and `TAMTREE_JWT_SECRET` (sessions)

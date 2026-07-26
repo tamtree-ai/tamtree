@@ -35,7 +35,15 @@ checkout is needed (§20.5).
 
 ```sh
 pip install tamtree-plugin-sdk
+tamtree new plugin my-ext --family knowledge_sources   # or scaffold the whole thing
 ```
+
+`tamtree new plugin` renders a complete distribution for any family — manifest,
+entry point, a stub with a declared `ExtensionManifest`, and a contract-test
+subclass — with the two silent traps in [The interfaces](#the-interfaces) already
+avoided. Asking for a family that does not accept the code tier is refused with
+the capability matrix's reason. `tamtree new extension --declarative` renders the
+YAML equivalent.
 
 `tamtree-plugin-sdk` re-exports the authoring Protocols, the `tamtree-plugin.toml`
 manifest schema (§17.8), and the contract-test bases (via
@@ -161,3 +169,188 @@ bypassable.
 Prompt-bearing content that enters through a plugin — skills from a skill source,
 imported agent instructions — is scanned and held in **quarantine until clean**
 (D6). A source cannot bypass the scan.
+
+## Reference
+
+### The interfaces
+
+Two things to know before reading any entry below.
+
+**Protocols are structural.** There is no base class to inherit and no IDE
+"implement members" affordance — your class satisfies the Protocol by having the
+right attributes and nothing announces when it does not. This page and the SDK
+source are the only discovery paths, which is why the page exists.
+
+**The boot check verifies presence, not shape.** `PluginRegistry.register` runs
+`isinstance` against the Protocol, so a missing member is refused at boot and
+*named* in the error. A member with the wrong signature passes boot and fails at
+use. The `*Contract` base in the last column is what catches that — subclass it,
+override its factory, and let mypy see the pair. `tamtree new plugin` renders
+both by default for this reason.
+
+**Registry key** is the column people get wrong. Registration always keys on
+`getattr(instance, "name", <entry-point name>)`, but three families *resolve* by a
+different attribute. Where the two differ, set `name` to the resolving id or every
+lookup misses in silence.
+
+| Group | Protocol | Members | Registry key | Contract base |
+|---|---|---|---|---|
+| `tamtree.nodes` | `Node` | `execute`, `manifest` | `manifest.name` — **set `name` to match** | `NodeContract` |
+| `tamtree.knowledge_sources` | `KnowledgeSource` | `fetch`, `kind` | `kind` — **set `name` to match** | `KnowledgeSourceContract` |
+| `tamtree.skill_sources` | `SkillSource` | `fetch`, `kind` | `kind` — **set `name` to match** | `SkillSourceContract` |
+| `tamtree.guardrails` | `GuardrailDetector` | `check`, `name`, `passes` | `name` (a Protocol member) | `GuardrailDetectorContract` |
+| `tamtree.eval_judges` | `EvalJudge` | `name`, `score` | `name` (a Protocol member) | `EvalJudgeContract` |
+| `tamtree.embedding_providers` | `EmbeddingProvider` | `dim`, `embed`, `name` | `name` (a Protocol member) | `EmbeddingProviderContract` |
+| `tamtree.rerankers` | `Reranker` | `name`, `rerank` | `name` (a Protocol member) | `RerankerContract` |
+| `tamtree.memory_stores` | `MemoryStore` | `erase`, `recall`, `write` | the entry-point name | `MemoryStoreContract` |
+| `tamtree.vector_stores` | `VectorStoreAdapter` | `capabilities`, `delete`, `dense_search`, `ensure_collection`, `hybrid_search`, `keyword_search`, `upsert` | the entry-point name | `VectorStoreAdapterContract` |
+| `tamtree.credential_providers` | `CredentialProvider` | `delete`, `get`, `put` | the entry-point name | `CredentialProviderContract` |
+| `tamtree.tools` | `ToolRuntime` | `execute` | the entry-point name | `ToolRuntimeContract` |
+| `tamtree.credential_types` | *(none — data)* | — | `spec.type`, which must equal it | *(none)* |
+
+⚠️ **`tamtree.tools` gets no boot check.** It is the one live family absent from
+the registry's protocol table, so a runtime that does not satisfy `ToolRuntime`
+registers happily and fails when something calls it. Its contract suite is not
+optional in the way the others' merely are.
+
+#### Signatures
+
+```python
+# tamtree.nodes — Node
+manifest: ClassVar[NodeManifest]          # a NodeManifest, *not* an ExtensionManifest
+async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]: ...
+
+# tamtree.knowledge_sources — KnowledgeSource
+kind: ClassVar[str]
+async def fetch(
+    self, config: dict[str, Any], ctx: IngestContext
+) -> AsyncIterator[SourceDocument]: ...   # a coroutine RETURNING an iterator (see below)
+
+# tamtree.skill_sources — SkillSource
+kind: ClassVar[str]
+async def fetch(self, config: dict[str, Any]) -> list[SkillDocument]: ...
+
+# tamtree.guardrails — GuardrailDetector
+name: ClassVar[str]
+passes: ClassVar[frozenset[Literal["in", "out"]]]
+async def check(self, text: str, ctx: GuardrailContext) -> DetectorVerdict: ...
+
+# tamtree.eval_judges — EvalJudge
+name: ClassVar[str]
+async def score(
+    self, rubric: str, input: str, output: str, context: dict[str, Any]
+) -> JudgeScore: ...
+
+# tamtree.embedding_providers — EmbeddingProvider
+name: ClassVar[str]
+dim: ClassVar[int]                        # per-width pgvector indexes depend on this
+async def embed(self, texts: Sequence[str]) -> list[list[float]]: ...
+
+# tamtree.rerankers — Reranker
+name: ClassVar[str]
+async def rerank(
+    self, workspace_id: str, query: str, candidates: list[ScoredChunk],
+    *, top_n: int, profile: dict[str, Any] | None,
+) -> list[ScoredChunk]: ...               # a subset of candidates, capped at top_n
+
+# tamtree.memory_stores — MemoryStore
+async def write(self, workspace_id: str, record: MemoryRecord) -> None: ...
+async def recall(
+    self, workspace_id: str, scope: str, scope_key: str,
+    query_embedding: list[float], k: int,
+) -> list[MemoryRecord]: ...
+async def erase(self, workspace_id: str, *, scope_key: str | None = None) -> None: ...
+
+# tamtree.vector_stores — VectorStoreAdapter
+capabilities: AdapterCapabilities
+async def ensure_collection(self, workspace_id: str, kb_id: str, dim: int) -> None: ...
+async def upsert(self, workspace_id: str, kb_id: str, chunks: list[Chunk]) -> None: ...
+async def delete(
+    self, workspace_id: str, kb_id: str,
+    *, document_id: str | None = None, chunk_ids: list[str] | None = None,
+) -> None: ...
+async def dense_search(
+    self, workspace_id: str, kb_id: str, embedding: list[float], k: int,
+    filters: dict[str, Any] | None = None,
+) -> list[ScoredChunk]: ...
+async def keyword_search(
+    self, workspace_id: str, kb_id: str, query: str, k: int,
+    filters: dict[str, Any] | None = None,
+) -> list[ScoredChunk]: ...
+async def hybrid_search(
+    self, workspace_id: str, kb_id: str, query: str, embedding: list[float], k: int,
+    filters: dict[str, Any] | None = None,
+) -> list[ScoredChunk]: ...               # VectorStoreAdapterBase supplies an RRF default
+
+# tamtree.credential_providers — CredentialProvider
+async def get(
+    self, workspace_id: str, credential_id: str, *, run_id: str | None = None
+) -> dict[str, str]: ...                  # missing credential ⇒ KeyError, by contract
+async def put(self, workspace_id: str, credential_id: str, data: dict[str, str]) -> None: ...
+async def delete(self, workspace_id: str, credential_id: str) -> None: ...
+
+# tamtree.tools — ToolRuntime
+async def execute(
+    self, tool: ToolSpec, input: dict[str, Any],
+    *, workspace_id: str, idempotency_key: str | None, limits: ToolLimits,
+    binary_store: BinaryPutter | None = None,
+) -> ToolResult: ...
+
+# tamtree.credential_types — a CredentialTypeSpec value, not a class
+CREDENTIAL_TYPE = CredentialTypeSpec(type=..., display_name=..., auth_kind=..., fields=[...])
+```
+
+#### Two mistakes that pass boot and fail at use
+
+**`fetch` is a coroutine that returns an async iterator.** The obvious
+implementation — `async def fetch(...)` with a bare `yield` — is an async
+*generator*, and the caller does `await source.fetch(...)`, which raises
+`TypeError: object async_generator can't be used in 'await' expression`. Do the
+awaits in the outer coroutine and return an inner generator:
+
+```python
+async def fetch(self, config, ctx) -> AsyncIterator[SourceDocument]:
+    content_ref = await ctx.put_object(data, "text/plain")
+
+    async def generate() -> AsyncIterator[SourceDocument]:
+        yield SourceDocument(uri=..., mime_type=..., content_ref=content_ref)
+
+    return generate()
+```
+
+**The canonical-id families need an explicit `name`.** For nodes, knowledge
+sources and skill sources, registration and resolution read different attributes
+(see the table). Without `name = kind` / `name = MANIFEST.name` the extension
+registers under the entry-point name and every lookup by canonical id misses,
+with no error at any point.
+
+### The `ee/` hooks
+
+Four `tamtree.plugins` hooks, registered with `registry.register_hook(...)` rather
+than by family. Same boot check, same presence-not-shape caveat.
+
+| Hook | Protocol | Members | Contract base |
+|---|---|---|---|
+| `auth_provider` | `AuthProvider` | `authenticate`, `routers` | `AuthProviderContract` |
+| `workspace_resolver` | `WorkspaceResolver` | `resolve` | `WorkspaceResolverContract` |
+| `entitlement_gate` | `EntitlementGate` | `check` | `EntitlementGateContract` |
+| `audit_sink` | `AuditSink` | `record` | `AuditSinkContract` |
+
+```python
+# AuthProvider
+def routers(self) -> list[APIRouter]: ...
+async def authenticate(self, request: Request) -> WorkspaceContext | None: ...
+
+# WorkspaceResolver
+async def resolve(self, request: Request) -> WorkspaceContext: ...   # raises 401/403
+
+# EntitlementGate
+async def check(self, workspace_id: str, feature: str) -> bool: ...  # OSS default: True
+
+# AuditSink
+async def record(self, entry: AuditEntry) -> None: ...               # OSS default: audit_log
+```
+
+> The member lists in both tables are checked against the live Protocols by
+> `packages/server/tests/test_docs_interface_reference.py`, so this page fails CI
+> rather than rotting.

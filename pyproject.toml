@@ -198,6 +198,33 @@ source_modules = [
 ]
 forbidden_modules = ["tamtree_authoring"]
 
+[[tool.importlinter.contracts]]
+name = "Rule 7: core packages never import plugins (vendor neutrality)"
+# `plugins/*` is a sibling of `packages/*`, and this is what that placement means:
+# a first-party optional integration may be absent from an install without
+# changing kernel behaviour, so no core package may reach for one. The other
+# direction is not policeable by lint — a plugin reaches the platform through the
+# SDK and `registry.host`, which `plugins/README.md` states and review enforces.
+#
+# import-linter's wildcards match whole module-name components, so plugins cannot
+# be matched by pattern: each one is listed below *and* in `root_packages` above,
+# by hand. `test_plugins_home.py` asserts that every `plugins/*` distribution
+# appears in both, so a forgotten entry fails CI instead of leaving the plugin
+# silently unprotected.
+type = "forbidden"
+source_modules = [
+    "tamtree_sdk",
+    "tamtree_engine",
+    "tamtree_server",
+    "tamtree_ai",
+    "tamtree_guardrails",
+    "tamtree_evals",
+    "tamtree_nodes",
+    "tamtree_runner",
+]
+forbidden_modules = []
+ignore_uninstalled = true
+
 [tool.pytest.ini_options]
 testpaths = ["packages"]
 addopts = ["--import-mode=importlib"]

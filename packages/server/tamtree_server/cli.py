@@ -1286,8 +1286,11 @@ def _run_pytest(tests_dir: Path, cwd: Path, env: dict[str, str]) -> int:
 
 def _new(args: "argparse.Namespace") -> int:
     """`tamtree new tool --mcp <name>` (DP-A/R2) / `new crew --python <name>`
-    (DP-B/B3): scaffold a project. Refuses to overwrite an existing non-empty
-    directory. Exit 2 = bad name, unsupported kind flag, or occupied target."""
+    (DP-B/B3) / `new plugin|extension --family <family>` (G10): scaffold a
+    project. Refuses to overwrite an existing non-empty directory. Exit 2 = bad
+    name, unsupported kind flag, wrong tier for the family, or occupied
+    target."""
+    import functools
     import sys
 
     from tamtree_server.scaffold import (
@@ -1295,17 +1298,34 @@ def _new(args: "argparse.Namespace") -> int:
         render_mcp_tool_scaffold,
         render_python_crew_scaffold,
     )
+    from tamtree_server.scaffold_extension import (
+        render_declarative_extension_scaffold,
+        render_plugin_scaffold,
+    )
 
+    render: Callable[[str], dict[str, str]]
     if args.new_command == "tool":
         if not args.mcp:
             print("tamtree new tool: pass --mcp (the only tool kind today)", file=sys.stderr)
             return 2
         render, kind, hint = render_mcp_tool_scaffold, "MCP tool", "uv sync && uv run pytest"
-    else:  # crew
+    elif args.new_command == "crew":
         if not args.python:
             print("tamtree new crew: pass --python (the only crew kind today)", file=sys.stderr)
             return 2
         render, kind, hint = render_python_crew_scaffold, "crew", "uv sync && tamtree compile"
+    elif args.new_command == "plugin":
+        render = functools.partial(render_plugin_scaffold, family=args.family)
+        kind, hint = f"{args.family} plugin", "uv sync && tamtree plugin test ."
+    else:  # extension
+        if not args.declarative:
+            print(
+                "tamtree new extension: pass --declarative (the code tier is `tamtree new plugin`)",
+                file=sys.stderr,
+            )
+            return 2
+        render = functools.partial(render_declarative_extension_scaffold, family=args.family)
+        kind, hint = f"declarative {args.family} extension", "tamtree template validate ."
 
     try:
         files = render(args.name)
@@ -1906,6 +1926,26 @@ def main(argv: list[str] | None = None) -> int:
         "--python", action="store_true", help="render a Python authoring project (the only kind)"
     )
     new_crew.add_argument("--dir", default=None, help="target directory (default: ./<name>)")
+    # The two extension tiers (G10). Which families accept which tier comes from
+    # §17.8's capability matrix, so the choices are not enumerated here — asking
+    # for a family/tier pair the matrix forbids is refused with its reason.
+    new_plugin = new_sub.add_parser("plugin", help="scaffold a code-tier extension (G10)")
+    new_plugin.add_argument("name", help="distribution name, e.g. 'acme-tickets'")
+    new_plugin.add_argument(
+        "--family", required=True, help="extension family, e.g. 'knowledge_sources'"
+    )
+    new_plugin.add_argument("--dir", default=None, help="target directory (default: ./<name>)")
+    new_extension = new_sub.add_parser(
+        "extension", help="scaffold a declarative-tier extension (G10)"
+    )
+    new_extension.add_argument("name", help="extension name, e.g. 'acme-tickets'")
+    new_extension.add_argument(
+        "--declarative", action="store_true", help="render YAML (the only extension tier here)"
+    )
+    new_extension.add_argument(
+        "--family", required=True, help="extension family, e.g. 'knowledge_sources'"
+    )
+    new_extension.add_argument("--dir", default=None, help="target directory (default: ./<name>)")
 
     compile_cmd = subparsers.add_parser(
         "compile", help="compile a code project's flows to dist/ (DP-B)"

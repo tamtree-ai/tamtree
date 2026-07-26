@@ -59,6 +59,22 @@ COPY packages/plugin-sdk packages/plugin-sdk
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable
 
+# ---- Stage 2b: third-party plugins (build-time only, SEC-G1) ---------------
+# Plugin install is a build-time action and this is the only place it happens:
+# a plugin runs in-process with the kernel, so the set of loadable code has to
+# be part of the artifact that gets reviewed, signed and rolled back. There is
+# no runtime install/upload API and no production plugin directory — the
+# dev-only `TAMTREE_DEV_PLUGINS_DIR` is refused at a prod boot for the same
+# reason. Installing here rather than in the workspace sync above keeps a
+# vendored plugin out of `uv.lock` and leaves the sync layer cacheable.
+#
+# The file is empty by default, so a stock image ships no third-party code.
+# Being installed is necessary but not sufficient: every plugin must also be
+# named in `TAMTREE_PLUGINS_ALLOWED` or the boot refuses it.
+COPY deploy/docker/third-party-plugins.txt ./third-party-plugins.txt
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --python /app/.venv/bin/python --requirement third-party-plugins.txt
+
 # ---- Stage 3: runtime -------------------------------------------------------
 FROM python:3.12-slim-bookworm AS runtime
 RUN useradd --system --user-group --home-dir /app --shell /usr/sbin/nologin tamtree \

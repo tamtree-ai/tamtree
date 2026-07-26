@@ -81,6 +81,38 @@ _FAMILY_PROTOCOLS: dict[str, type] = {
 _GROUPS_REQUIRING_SECRETS = frozenset({GROUP_CREDENTIAL_PROVIDERS})
 
 
+def _missing_members(protocol: type, implementation: object) -> str:
+    """The half of a failed `isinstance` the author actually needs: *which*
+    member is absent.
+
+    mypy already produces exactly this fact (`missing following "KnowledgeSource"
+    protocol member: fetch`) and the registry has the same information — it just
+    discarded it, leaving the boot error the least useful signal in the chain.
+
+    Two constraints held here. `__protocol_attrs__` is a CPython 3.12
+    implementation detail rather than public `typing` API, so it is read
+    defensively and a future rename degrades the message instead of breaking the
+    boot. And the empty diff is reported honestly: `isinstance` can fail with
+    every member present — a non-`runtime_checkable` protocol, or a member
+    shadowed by a falsy class attribute — and printing an empty list there would
+    imply nothing is wrong.
+
+    Called only from the two refusal branches, which abort the boot, so it has no
+    cost on any success path.
+    """
+    attrs = getattr(protocol, "__protocol_attrs__", None)
+    if not attrs:
+        return ""
+    missing = sorted(attr for attr in attrs if not hasattr(implementation, attr))
+    if not missing:
+        return (
+            " — every declared member is present, so the mismatch is structural: "
+            "check that the protocol is runtime_checkable and that no member is "
+            "shadowed by a falsy class attribute"
+        )
+    return f" — missing: {', '.join(missing)}"
+
+
 class PluginError(Exception):
     pass
 
@@ -243,6 +275,7 @@ class PluginRegistry:
             raise PluginRefusedError(
                 f"plugin {plugin!r}: {name!r} does not satisfy the "
                 f"{protocol.__name__} contract for group {group!r}"
+                f"{_missing_members(protocol, implementation)}"
             )
         self._validate_extension_manifest(group, name, implementation, plugin=plugin)
         self._families[group][name] = implementation
@@ -322,6 +355,7 @@ class PluginRegistry:
             raise PluginRefusedError(
                 f"hook {hook!r}: {type(implementation).__name__} does not satisfy "
                 f"the {protocol.__name__} contract"
+                f"{_missing_members(protocol, implementation)}"
             )
         self._hooks[hook] = implementation
 

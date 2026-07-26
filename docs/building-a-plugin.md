@@ -200,6 +200,7 @@ metadata:
 spec:
   kind: acme-tickets              # the source_kind documents reference
   display_name: Acme Tickets
+  version: 1                      # bump on every change (see "Changing it later")
   params:                         # the config form, same fields as a node's
     - {name: project, label: Project, type: string, required: true}
   credentials:
@@ -240,6 +241,26 @@ credential the resource declared, and gates promotion. Then the source is
 selectable when creating a KB, and the studio renders its `params` through the
 generic config form — **no source-specific frontend code**, which is the payoff of
 one manifest shape across both tiers.
+
+## Changing it later
+
+Every edit to a published spec carries a **version bump**. Change anything —
+the URL, the pagination mode, the record mapping — and raise `version`; the
+server refuses (422) a changed spec whose version stayed put, whether it arrives
+over the API, over git sync or in a re-imported package. The message names the
+installed version and the one to bump to.
+
+Two things this deliberately does *not* do. It does not auto-bump: a server that
+quietly renumbers your file legitimizes the exact silent mutation the rule exists
+to surface. And it does not treat formatting as change — comparison is over the
+validated spec, so reordering keys or writing out a default costs you nothing.
+
+A republish with identical content at a higher version is fine. Going *down* is
+never allowed, even with identical content, because consumers record the version
+they ran against and a version that moves both ways makes that record useless.
+Recording is all it is today: a flow or an ingest run notes the version it
+resolved, but nothing pins to one — per-use pinning is a marketplace-track
+question, and recording keeps it answerable.
 
 ## Clashes
 

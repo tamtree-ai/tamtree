@@ -16,16 +16,25 @@ that predates the plugin — and never silent.
 Note the deliberate asymmetry with credential types (D-G6), where a clash is an
 error rather than a precedence: there, both carriers are equally authoritative, so
 there is no ordering to appeal to.
+
+**Version discipline is refusal, not convention** (D-H1/BC-G). Every write goes
+through `upsert_declarative_extension`, and a write whose spec content changed
+while `version` did not increase is refused — over the API, over git sync, over
+template re-import, identically. Without it a workspace editing a spec silently
+changes behaviour for every flow already using it, which is the single gap that
+hurt self-hosters, SaaS users and marketplace publishers at once.
 """
 
 import json
 import logging
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_sdk import PluginRegistry
+from tamtree_sdk.extension_manifest import extension_manifest_of
 from tamtree_sdk.extensions import IngestContext, SourceDocument
 from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES
 from tamtree_sdk.http_client import SafeHttpClient
@@ -35,15 +44,29 @@ from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "DECLARATIVE_SPEC_MODELS",
     "DeclarativeExtensionClash",
     "DeclarativeKnowledgeSource",
     "ResolvedKnowledgeSource",
+    "ResolvedSource",
+    "SpecVersionError",
+    "check_version_bump",
     "declarative_extension_rows",
     "declarative_source_specs",
     "resolve_knowledge_source",
+    "spec_version",
     "upsert_declarative_extension",
     "warn_on_shadowed_declarative_extensions",
 ]
+
+# Which declarative spec model validates a row, per family. A family absent here
+# has no declarative tier yet; its rows (there should be none) are listed with a
+# minimal manifest rather than dropped, so a spec that outlives its validator is
+# visible instead of silently missing. Also what `check_version_bump` normalizes
+# through, so key order and omitted defaults never read as a content change.
+DECLARATIVE_SPEC_MODELS: dict[str, type[KnowledgeSourceSpec]] = {
+    GROUP_KNOWLEDGE_SOURCES: KnowledgeSourceSpec,
+}
 
 
 @runtime_checkable
@@ -60,6 +83,50 @@ class ResolvedKnowledgeSource(Protocol):
     async def fetch(
         self, config: dict[str, Any], ctx: IngestContext
     ) -> AsyncIterator[SourceDocument]: ...
+
+
+@dataclass(frozen=True)
+class ResolvedSource:
+    """What the resolution point hands back: the handle, and what version it is.
+
+    The version rides *beside* the handle rather than on `ResolvedKnowledgeSource`
+    for the same reason `kind` is not on that Protocol (see above) — a data member
+    there would be unsatisfiable by the code tier, whose implementations are
+    classes written before versions existed. D-H1 wanted the field on the
+    Protocol; this is that requirement met without breaking tier symmetry.
+    """
+
+    source: "ResolvedKnowledgeSource"
+    version: int
+
+
+class SpecVersionError(Exception):
+    """A declarative spec's content changed without its version increasing (D-H1).
+
+    Carries both versions because the message has to be actionable by an author
+    who is looking at a file, not at a database: "you are at 3, bump to 4".
+    """
+
+    def __init__(
+        self, family: str, name: str, *, installed: int, incoming: int, decreased: bool
+    ) -> None:
+        if decreased:
+            reason = (
+                f"version went backwards ({installed} → {incoming}). A republish may reuse "
+                "its version only with identical content; going down is never allowed."
+            )
+        else:
+            reason = (
+                f"the spec changed but version stayed at {incoming}. Bump it to "
+                f"{installed + 1} or higher — every flow already using this extension "
+                "resolves it by name, and an unversioned edit changes their behaviour "
+                "silently."
+            )
+        super().__init__(f"{name!r} in {family}: {reason}")
+        self.family = family
+        self.name = name
+        self.installed = installed
+        self.incoming = incoming
 
 
 class DeclarativeExtensionClash(Exception):
@@ -232,6 +299,68 @@ async def declarative_source_specs(
     return specs
 
 
+def spec_version(spec: dict[str, Any]) -> int:
+    """The version a raw spec dict declares, defaulting to 1.
+
+    Read positionally rather than through the family's model so it works for a
+    family whose validator this build does not have — an unknown row still gets
+    version discipline, which is the half of it that matters most.
+    """
+    raw = spec.get("version", 1)
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 1 else 1
+
+
+def _comparable_spec(family: str, spec: dict[str, Any]) -> dict[str, Any]:
+    """The spec's content, normalized, with `version` removed.
+
+    Round-tripped through the family's pydantic model where one exists, so an
+    omitted default and a reordered key are not "changes" — otherwise reformatting
+    a YAML file would demand a version bump and the rule would be noise. `version`
+    itself is excluded or a bump alone would read as a content change.
+    """
+    model = DECLARATIVE_SPEC_MODELS.get(family)
+    data: dict[str, Any]
+    if model is None:
+        data = dict(spec)
+    else:
+        try:
+            data = model.model_validate(spec).model_dump(mode="json")
+        except Exception:
+            # An invalid spec is a real error, but it is the *caller's* to raise
+            # with its own message; comparing raw here keeps this function from
+            # turning a validation problem into a confusing version problem.
+            data = dict(spec)
+    data.pop("version", None)
+    return data
+
+
+def check_version_bump(
+    *,
+    family: str,
+    name: str,
+    old_spec: dict[str, Any],
+    old_version: int,
+    new_spec: dict[str, Any],
+    new_version: int,
+) -> None:
+    """Refuse a changed spec that did not raise its version (D-H1, BC-G).
+
+    Equal content with a bumped version is allowed — a republish is legitimate.
+    A decreased version is always refused, even with identical content: it makes
+    the ordering consumers record meaningless.
+    """
+    if new_version < old_version:
+        raise SpecVersionError(
+            family, name, installed=old_version, incoming=new_version, decreased=True
+        )
+    if new_version > old_version:
+        return
+    if _comparable_spec(family, old_spec) != _comparable_spec(family, new_spec):
+        raise SpecVersionError(
+            family, name, installed=old_version, incoming=new_version, decreased=False
+        )
+
+
 async def upsert_declarative_extension(
     conn: Any,
     *,
@@ -247,20 +376,43 @@ async def upsert_declarative_extension(
     Checked here rather than by a database constraint because the registry is not
     visible from one — and refused on the *write* so the author learns at install
     time, which is the only moment they can still rename it.
+
+    The version check (D-H1) lives here for the same reason: this is the single
+    write path every caller already goes through, so no future one can forget it.
     """
     if registry is not None:
         owner = _code_plugin_for(registry, family, name)
         if owner is not None:
             raise DeclarativeExtensionClash(family, name, owner)
+    version = spec_version(spec)
+    installed = (
+        await conn.execute(
+            text(
+                "SELECT spec, version FROM declarative_extensions"
+                " WHERE workspace_id = :ws AND family = :family AND name = :name"
+            ),
+            {"ws": workspace_id, "family": family, "name": name},
+        )
+    ).first()
+    if installed is not None:
+        old = installed.spec if isinstance(installed.spec, dict) else json.loads(installed.spec)
+        check_version_bump(
+            family=family,
+            name=name,
+            old_spec=old,
+            old_version=int(installed.version),
+            new_spec=spec,
+            new_version=version,
+        )
     extension_id = str(uuid7())
     await conn.execute(
         text(
             "INSERT INTO declarative_extensions"
-            " (id, workspace_id, family, name, spec, managed_by)"
-            " VALUES (:id, :ws, :family, :name, CAST(:spec AS jsonb), :managed_by)"
+            " (id, workspace_id, family, name, spec, version, managed_by)"
+            " VALUES (:id, :ws, :family, :name, CAST(:spec AS jsonb), :version, :managed_by)"
             " ON CONFLICT (workspace_id, family, name) DO UPDATE"
-            " SET spec = EXCLUDED.spec, managed_by = EXCLUDED.managed_by,"
-            "     updated_at = now()"
+            " SET spec = EXCLUDED.spec, version = EXCLUDED.version,"
+            "     managed_by = EXCLUDED.managed_by, updated_at = now()"
             " RETURNING id"
         ),
         {
@@ -269,6 +421,7 @@ async def upsert_declarative_extension(
             "family": family,
             "name": name,
             "spec": json.dumps(spec),
+            "version": version,
             "managed_by": managed_by,
         },
     )
@@ -294,20 +447,27 @@ async def resolve_knowledge_source(
     kind: str,
     engine: AsyncEngine | None = None,
     block_private: bool = True,
-) -> ResolvedKnowledgeSource:
+) -> ResolvedSource:
     """The one lookup for a knowledge source, across both tiers.
 
     Registry first, then this workspace's declarative rows. `engine` is optional
     so a caller with no database (tests, ephemeral contexts) still resolves the
     code tier — the declarative half is simply absent there rather than an error.
+
+    Returns the resolved version alongside the handle (D-H1) so the consumer can
+    *record* what it ran against. A code implementation that declares no manifest
+    is version 1: "undeclared" and "first version" are the same claim here.
     """
     code_source = registry.knowledge_sources().get(kind)
     if code_source is not None:
-        return code_source
+        manifest = extension_manifest_of(code_source)
+        return ResolvedSource(code_source, manifest.version if manifest else 1)
     if engine is not None:
         spec = (await declarative_source_specs(engine, workspace_id)).get(kind)
         if spec is not None:
-            return DeclarativeKnowledgeSource(spec, block_private=block_private)
+            return ResolvedSource(
+                DeclarativeKnowledgeSource(spec, block_private=block_private), spec.version
+            )
     raise KeyError(f"no knowledge source for kind {kind!r}")
 
 

@@ -1352,6 +1352,7 @@ class ExtensionManifest(BaseModel):
     display_name: str
     description: str = ""
     icon: str | None = None
+    version: int = 1                          # author-declared; unbumped change is refused (D-H1)
     tier: ExtensionTier = "code"
     group_label: str | None = None            # "Built-in" | "Bring your own" — UI sectioning
     badges: list[str] = []                    # "local hybrid", "remote hybrid", "no keyword search"
@@ -1360,6 +1361,10 @@ class ExtensionManifest(BaseModel):
     supports_probe: bool = False              # exposes POST /api/extensions/{family}/{name}/probe
     docs_url: str | None = None
 ```
+
+**Versions are author-declared, and an unbumped change is refused** (D-H1). A declarative extension is a *file* — git-sync'd, packaged into a template — so a server-side counter would diverge from the thing its author owns; the author declares `version`, and the server **refuses (422) any write whose spec content changed while `version` did not increase**. The rule is identical over the API, over git sync and over template re-import, because an extension's consumers cannot tell which door a change came through. Equal content at a bumped version is allowed (a republish is legitimate); a decreased version is always refused. Content comparison is over the validated model, not the JSON text, so reordering keys or spelling out a default is not a change — the rule has to stay quiet on formatting or authors learn to bump reflexively and the signal dies.
+
+Consumers **record** the version they resolved rather than pinning to it: `resolve_knowledge_source()` returns the version beside the handle, and an ingest run stamps it on the document (`kb_documents.source_version`). Recording is what makes a surprising document traceable to the spec revision that produced it. Full per-use *pinning* (n8n's `typeVersion`, where a flow freezes the version it was built against) is deliberately deferred to the marketplace track — but the data pinning needs exists from this point on, which is the only reason the deferral is safe.
 
 It **deliberately reuses `ParamField` / `ParamOption` / `CredentialRequirement`** from the node manifest (§17.2) rather than defining a parallel field vocabulary. Consequence: the studio's existing param renderers work with zero new field types, and `display_options.show` conditional visibility plus `load_options_method` dynamic dropdowns come free for extensions. The cost is coupling the two manifest modules inside the SDK, which is the same package and no new dependency edge.
 

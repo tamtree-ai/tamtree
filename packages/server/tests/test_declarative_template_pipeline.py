@@ -6,19 +6,25 @@ declaration, not a reference to one), while a literal token in `operation.header
 is exactly the authoring mistake the secret scan exists to catch.
 """
 
+import uuid
 from typing import Any
 
 import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_sdk import (
+    PluginRegistry,
     ResourceEnvelope,
     ResourceMeta,
     TemplateManifest,
     TemplateMeta,
     TemplateSpec,
 )
+from tamtree_server.declarative_extensions import declarative_source_specs
 from tamtree_server.template_io import (
     TemplateError,
     TemplatePackage,
+    install_template_package,
     lint_external_slot_refs,
     scan_package_for_secrets,
 )
@@ -112,3 +118,60 @@ def test_an_aws_key_in_a_query_value_is_caught_too() -> None:
     }
     with pytest.raises(TemplateError):
         scan_package_for_secrets(_package(spec))
+
+
+# -- H1: the upgrade path (D-H1) -----------------------------------------------
+
+
+async def _workspace(engine: AsyncEngine, label: str) -> str:
+    workspace_id = str(uuid.uuid4())
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :name, :slug)"),
+            {"id": workspace_id, "name": label, "slug": f"{label}-{uuid.uuid4().hex[:10]}"},
+        )
+    return workspace_id
+
+
+async def _install(engine: AsyncEngine, workspace_id: str, spec: dict[str, Any]) -> None:
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        await install_template_package(
+            conn,
+            workspace_id,
+            PluginRegistry(),
+            _package(spec),
+            credential_map={},
+            model_map={},
+        )
+
+
+@pytest.mark.asyncio
+async def test_reinstalling_a_changed_package_at_the_same_version_is_refused(
+    app_engine: AsyncEngine,
+) -> None:
+    """Re-import over an installed extension is the case versions exist for: the
+    publisher learns their package changed behaviour before the consumer does."""
+    workspace_id = await _workspace(app_engine, "tplver")
+    await _install(app_engine, workspace_id, _SPEC)
+
+    changed = {**_SPEC, "operation": {**_SPEC["operation"], "url": "https://api.acme.example/v3"}}
+    with pytest.raises(TemplateError) as excinfo:
+        await _install(app_engine, workspace_id, changed)
+    assert excinfo.value.code == "spec_version_not_bumped"
+    assert "acme-tickets" in excinfo.value.message
+
+
+@pytest.mark.asyncio
+async def test_reinstalling_a_bumped_package_upgrades_in_place(
+    app_engine: AsyncEngine,
+) -> None:
+    workspace_id = await _workspace(app_engine, "tplbump")
+    await _install(app_engine, workspace_id, _SPEC)
+    await _install(app_engine, workspace_id, {**_SPEC, "display_name": "Acme v2", "version": 2})
+
+    specs = await declarative_source_specs(app_engine, workspace_id)
+    assert specs["acme-tickets"].version == 2
+    assert specs["acme-tickets"].display_name == "Acme v2"

@@ -257,6 +257,7 @@ async def test_an_undeclared_implementation_gets_a_synthesized_manifest(
         "display_name": "legacyvector",
         "description": "",
         "icon": None,
+        "version": 1,
         "tier": "code",
         "group_label": None,
         "badges": [],

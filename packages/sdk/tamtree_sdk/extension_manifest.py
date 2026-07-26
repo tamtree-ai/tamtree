@@ -55,6 +55,10 @@ class ExtensionManifest(BaseModel):
     display_name: str
     description: str = ""
     icon: str | None = None
+    # D-H1: author-declared, and a change without a bump is refused on write.
+    # Consumers *record* the version they resolved; per-use pinning is the
+    # marketplace track's question, and recording is what keeps it open.
+    version: int = Field(default=1, ge=1)
     tier: ExtensionTier = "code"
     group_label: str | None = None  # "Built-in" | "Bring your own" — UI sectioning
     badges: list[str] = Field(default_factory=list)  # "local hybrid", "no keyword search", ...

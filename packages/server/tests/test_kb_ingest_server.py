@@ -119,7 +119,8 @@ async def test_ingest_upload_end_to_end(
     async with admin_engine.connect() as conn:
         docrow = (
             await conn.execute(
-                text("SELECT status, chunk_count FROM kb_documents WHERE id = :id"), {"id": doc}
+                text("SELECT status, chunk_count, source_version FROM kb_documents WHERE id = :id"),
+                {"id": doc},
             )
         ).first()
         dim = (
@@ -131,6 +132,10 @@ async def test_ingest_upload_end_to_end(
     assert docrow.status == "ready"
     assert docrow.chunk_count == result.chunk_count
     assert dim == 8
+    # D-H1: the run records the extension version it resolved. `upload` is a code
+    # source with no declared manifest, which is version 1 — the point is that
+    # *something* is recorded, so a document can be traced to what produced it.
+    assert docrow.source_version == 1
 
 
 async def test_reingest_replaces_chunks(

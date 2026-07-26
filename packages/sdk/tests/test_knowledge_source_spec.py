@@ -93,6 +93,27 @@ def test_the_tier_is_forced_not_read() -> None:
     assert _spec().extension_manifest().tier == "declarative"
 
 
+# -- versions (D-H1) -----------------------------------------------------------
+
+
+def test_a_spec_defaults_to_version_one() -> None:
+    assert _spec().version == 1
+
+
+def test_version_zero_and_below_are_refused() -> None:
+    """Versions order; a zero or a negative makes "did it go up?" unanswerable."""
+    with pytest.raises(ValidationError):
+        _spec(version=0)
+    with pytest.raises(ValidationError):
+        _spec(version=-1)
+
+
+def test_the_materialized_manifest_carries_the_specs_version() -> None:
+    """The inventory and the config form read the manifest, never the spec — so
+    a version that stopped here would be invisible to every consumer of it."""
+    assert _spec(version=3).extension_manifest().version == 3
+
+
 # -- validation that catches an author's mistake at install, not at fetch ------
 
 

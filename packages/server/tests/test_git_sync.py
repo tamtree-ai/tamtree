@@ -404,3 +404,64 @@ async def test_v1_sync_endpoints_require_admin_and_round_trip(
         report = imported.json()
         assert "filter-noop" in report["created"]["Flow"]
         assert not report["updated"]
+
+
+# -- H1: a repo is just another author, and version discipline applies to it ---
+
+_SOURCE_SPEC: dict[str, Any] = {
+    "kind": "acme-tickets",
+    "display_name": "Acme Tickets",
+    "params": [{"name": "project", "label": "Project", "type": "string", "required": True}],
+    "credentials": [{"type": "api_key"}],
+    "operation": {
+        "url": "https://api.acme.example/v2/projects/{param.project}/tickets",
+        "auth": {"kind": "bearer", "credential_field": "api_key"},
+        "response": {"record_path": "data.items"},
+    },
+    "records": {"id_key": "id", "embed_keys": ["subject", "body"]},
+}
+
+
+def _source_snapshot(spec: dict[str, Any]) -> dict[str, bytes]:
+    return {"knowledge-sources/acme-tickets.yaml": _env("KnowledgeSource", "acme-tickets", spec)}
+
+
+async def test_sync_refuses_a_changed_source_spec_at_the_same_version(
+    ws_app: FastAPI, app_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """D-H1 over git sync. "It came from the repo" is not a licence to change
+    behaviour under flows that already resolve this kind by name."""
+    ws, _ = await _register(ws_app, admin_engine, "syncver")
+    async with _tx(app_engine, ws) as conn:
+        await import_workspace(conn, ws, registry, _source_snapshot(_SOURCE_SPEC))
+
+    changed = {**_SOURCE_SPEC, "records": {"id_key": "ticket_id", "embed_keys": ["subject"]}}
+    with pytest.raises(TemplateError) as excinfo:
+        async with _tx(app_engine, ws) as conn:
+            await import_workspace(conn, ws, registry, _source_snapshot(changed))
+    assert excinfo.value.code == "spec_version_not_bumped"
+    assert "acme-tickets" in excinfo.value.message
+
+
+async def test_sync_accepts_a_changed_source_spec_that_bumps(
+    ws_app: FastAPI, app_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    ws, _ = await _register(ws_app, admin_engine, "syncbump")
+    async with _tx(app_engine, ws) as conn:
+        await import_workspace(conn, ws, registry, _source_snapshot(_SOURCE_SPEC))
+
+    bumped = {**_SOURCE_SPEC, "display_name": "Acme Tickets (EU)", "version": 2}
+    async with _tx(app_engine, ws) as conn:
+        report = await import_workspace(conn, ws, registry, _source_snapshot(bumped))
+    assert "acme-tickets" in report.updated["KnowledgeSource"]
+
+
+async def test_an_unchanged_source_re_syncs_cleanly(
+    ws_app: FastAPI, app_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Routine reconciliation — the same file applied twice — must not trip the
+    rule, or every unchanged sync run would fail."""
+    ws, _ = await _register(ws_app, admin_engine, "syncnoop")
+    for _ in range(2):
+        async with _tx(app_engine, ws) as conn:
+            await import_workspace(conn, ws, registry, _source_snapshot(_SOURCE_SPEC))

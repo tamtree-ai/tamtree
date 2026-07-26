@@ -11,6 +11,12 @@ The `params` / `credentials` / `display_name` block **is** an `ExtensionManifest
 in YAML form; `extension_manifest()` materializes one so the inventory and the
 config form treat declarative and code extensions identically. `tier` is forced
 to `"declarative"` there — a resource cannot claim to be a code extension.
+
+**Every declarative spec model carries `version`** (D-H1) — this one, and the
+node and trigger specs that follow it. It is the field that makes a spec edit
+visible to the consumers of the thing being edited, so a new spec model without
+one silently reintroduces the gap for its own family. Copy it when you copy this
+file.
 """
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -54,6 +60,10 @@ class KnowledgeSourceSpec(BaseModel):
     display_name: str
     description: str = ""
     icon: str | None = None
+    # D-H1. Author-declared: a declarative extension is a *file* — git-sync'd,
+    # packaged into templates — so a server-side counter would diverge from the
+    # thing the author owns. Editing the spec without raising this is a 422.
+    version: int = Field(default=1, ge=1)
     params: list[ParamField] = Field(default_factory=list)
     credentials: list[CredentialRequirement] = Field(default_factory=list)
     operation: HttpOperationSpec
@@ -96,6 +106,7 @@ class KnowledgeSourceSpec(BaseModel):
             display_name=self.display_name,
             description=self.description,
             icon=self.icon,
+            version=self.version,
             tier="declarative",
             group_label="Bring your own",
             params=list(self.params),

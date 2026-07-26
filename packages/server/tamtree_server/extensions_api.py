@@ -32,11 +32,13 @@ from tamtree_sdk.groups import (
     GROUP_VECTOR_STORES,
     RESERVED_ENTRY_POINT_GROUPS,
 )
-from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec
 from tamtree_sdk.tiers import SUPPORTED_TIERS
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
-from tamtree_server.declarative_extensions import declarative_extension_rows
+from tamtree_server.declarative_extensions import (
+    DECLARATIVE_SPEC_MODELS,
+    declarative_extension_rows,
+)
 from tamtree_server.plugins_api import disabled_plugins
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
@@ -54,13 +56,10 @@ _FAMILIES: dict[str, str] = {
     if group not in RESERVED_ENTRY_POINT_GROUPS and group != GROUP_PLUGINS
 }
 
-# Which declarative spec model validates a row, per family. A family absent here
-# has no declarative tier yet; its rows (there should be none) are listed with a
-# minimal manifest rather than dropped, so a spec that outlives its validator is
-# visible instead of silently missing.
-_DECLARATIVE_SPECS: dict[str, type[KnowledgeSourceSpec]] = {
-    "tamtree.knowledge_sources": KnowledgeSourceSpec,
-}
+# One list, two consumers: this endpoint validates rows through it, and H1's
+# version check normalizes through it. A second copy here would be a family that
+# gains the tier in one place and not the other.
+_DECLARATIVE_SPECS = DECLARATIVE_SPEC_MODELS
 
 
 def family_group(family: str) -> str:

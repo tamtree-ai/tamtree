@@ -48,6 +48,7 @@ from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec
 
 from tamtree_server.declarative_extensions import (
     DeclarativeExtensionClash,
+    SpecVersionError,
     upsert_declarative_extension,
 )
 from tamtree_server.template_io import (
@@ -571,6 +572,11 @@ async def import_workspace(
             )
         except DeclarativeExtensionClash as error:
             raise TemplateError("declarative_extension_clash", str(error)) from error
+        except SpecVersionError as error:
+            # D-H1 applies to git sync identically: a repo is just another author,
+            # and "it came from the repo" is not a licence to change behaviour
+            # under flows that already resolve this name.
+            raise TemplateError("spec_version_not_bumped", str(error)) from error
         report.updated_("KnowledgeSource", source.metadata.name)
 
     # --- agents (refs resolved by name) ---

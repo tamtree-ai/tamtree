@@ -1507,6 +1507,11 @@ export interface components {
              * @enum {string}
              */
             tier: "declarative" | "code";
+            /**
+             * Version
+             * @default 1
+             */
+            version: number;
         };
         /** ExtensionOut */
         ExtensionOut: {

@@ -30,6 +30,7 @@ class ExtensionManifest:
         params (Union[Unset, list['ParamField']]):
         supports_probe (Union[Unset, bool]):  Default: False.
         tier (Union[Unset, ExtensionManifestTier]):  Default: ExtensionManifestTier.CODE.
+        version (Union[Unset, int]):  Default: 1.
     """
 
     display_name: str
@@ -43,6 +44,7 @@ class ExtensionManifest:
     params: Union[Unset, list["ParamField"]] = UNSET
     supports_probe: Union[Unset, bool] = False
     tier: Union[Unset, ExtensionManifestTier] = ExtensionManifestTier.CODE
+    version: Union[Unset, int] = 1
 
     def to_dict(self) -> dict[str, Any]:
         display_name = self.display_name
@@ -93,6 +95,8 @@ class ExtensionManifest:
         if not isinstance(self.tier, Unset):
             tier = self.tier.value
 
+        version = self.version
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -119,6 +123,8 @@ class ExtensionManifest:
             field_dict["supports_probe"] = supports_probe
         if tier is not UNSET:
             field_dict["tier"] = tier
+        if version is not UNSET:
+            field_dict["version"] = version
 
         return field_dict
 
@@ -186,6 +192,8 @@ class ExtensionManifest:
         else:
             tier = ExtensionManifestTier(_tier)
 
+        version = d.pop("version", UNSET)
+
         extension_manifest = cls(
             display_name=display_name,
             name=name,
@@ -198,6 +206,7 @@ class ExtensionManifest:
             params=params,
             supports_probe=supports_probe,
             tier=tier,
+            version=version,
         )
 
         return extension_manifest

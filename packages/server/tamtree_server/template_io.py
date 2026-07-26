@@ -53,6 +53,7 @@ from tamtree_sdk.semver import satisfies
 
 from tamtree_server.declarative_extensions import (
     DeclarativeExtensionClash,
+    SpecVersionError,
     upsert_declarative_extension,
 )
 
@@ -958,6 +959,12 @@ async def _install_template_package(
             )
         except DeclarativeExtensionClash as error:
             raise TemplateError("declarative_extension_clash", str(error)) from error
+        except SpecVersionError as error:
+            # The upgrade path (D-H1): re-importing a package over an installed
+            # extension is the case versions exist for. A package carrying
+            # changed content at the same or a lower version is refused with both
+            # versions named, so the publisher learns before the consumer does.
+            raise TemplateError("spec_version_not_bumped", str(error)) from error
         result.knowledge_sources[source.metadata.name] = row_id
 
     from tamtree_server.agents_api import _insert_version, _VersionFields

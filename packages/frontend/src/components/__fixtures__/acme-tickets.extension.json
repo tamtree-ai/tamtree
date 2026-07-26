@@ -41,7 +41,7 @@
         "required": true
       }
     ],
-    "supports_probe": false,
+    "supports_probe": true,
     "docs_url": null
   },
   "declared": true,

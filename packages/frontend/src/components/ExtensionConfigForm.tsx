@@ -147,6 +147,9 @@ export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe 
         ok: false,
         detail: cause instanceof Error ? cause.message : 'Could not reach it.',
         capabilities: null,
+        status: null,
+        sample_records: null,
+        record_count_on_page: null,
       });
     } finally {
       setProbing(false);
@@ -231,6 +234,20 @@ export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe 
             >
               {probe.ok ? 'Connected.' : 'Could not connect.'} {probe.detail}
             </p>
+          )}
+          {probe?.sample_records && probe.sample_records.length > 0 && (
+            // The declarative tier's inner loop (H4). "Connected." tells an
+            // author nothing about whether `record_path` found the right thing;
+            // the records do. Code-tier probes send none and this stays absent.
+            <details className="text-[12px]">
+              <summary className="cursor-pointer font-semibold text-ink-2">
+                {probe.record_count_on_page} record
+                {probe.record_count_on_page === 1 ? '' : 's'} on the first page
+              </summary>
+              <pre className="mt-1.5 max-h-64 overflow-auto rounded bg-surface-2 p-2 text-[11px]">
+                {JSON.stringify(probe.sample_records, null, 2)}
+              </pre>
+            </details>
           )}
         </div>
       )}

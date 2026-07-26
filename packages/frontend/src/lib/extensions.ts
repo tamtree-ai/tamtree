@@ -75,6 +75,13 @@ export interface ProbeResult {
   ok: boolean;
   detail: string;
   capabilities: Record<string, unknown> | null;
+  /** Declarative tier only (H4) — a code-tier probe runs the extension's own
+   *  check and has no response to show, so these are null there. Seeing the
+   *  records is the point: it is the only way an author can tell a right
+   *  `record_path` from a wrong one before the spec ships. */
+  status: number | null;
+  sample_records: unknown[] | null;
+  record_count_on_page: number | null;
 }
 
 export function listExtensions(family: ExtensionFamily | string): Promise<ExtensionPage> {

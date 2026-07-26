@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Credential } from '../lib/credentials';
-import type { Extension, ExtensionManifest } from '../lib/extensions';
+import type { Extension, ExtensionManifest, ProbeResult } from '../lib/extensions';
 import type { ParamField } from '../editor/types';
 import { ExtensionConfigForm, type ExtensionConfigValue } from './ExtensionConfigForm';
 import { LOAD_OPTIONS_METHODS } from './fields/paramFields';
@@ -43,7 +43,9 @@ function extension(overrides: Partial<ExtensionManifest> = {}): Extension {
 interface FormOptions {
   credentials?: Credential[];
   value?: ExtensionConfigValue;
-  probe?: { ok: boolean; detail: string };
+  /** A partial `ProbeResult` — the server always sends every key, but a test
+   *  naming only the ones it cares about reads better. */
+  probe?: Partial<ProbeResult> & { ok: boolean; detail: string };
 }
 
 function form(ext: Extension, options: FormOptions = {}) {
@@ -252,9 +254,42 @@ describe('ExtensionConfigForm', () => {
       });
     });
 
-    it('offers no probe — a declarative source has no connection to test yet', () => {
+    it('offers a probe — the runtime is the prober for a declarative source (H4)', () => {
+      // G9 punted on this and the assertion here recorded the punt. H4 reverses
+      // it: the shipped resource's manifest declares `supports_probe`, and the
+      // button appears through the same manifest-driven path a code extension
+      // uses. No declarative branch in this component.
       form(acmeTickets as unknown as Extension);
-      expect(screen.queryByRole('button', { name: /test connection/i })).toBeNull();
+      expect(screen.getByRole('button', { name: /test connection/i })).toBeInTheDocument();
+    });
+
+    it('shows the records a declarative probe came back with', async () => {
+      // "Connected." cannot tell an author whether `record_path` found the right
+      // thing. The records can, which is the point of the declarative probe.
+      form(acmeTickets as unknown as Extension, {
+        probe: {
+          ok: true,
+          detail: '',
+          capabilities: null,
+          status: 200,
+          record_count_on_page: 2,
+          sample_records: [{ id: 1, subject: 'Printer on fire' }, { id: 2 }],
+        },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /test connection/i }));
+      await waitFor(() =>
+        expect(screen.getByText(/2 records on the first page/i)).toBeInTheDocument(),
+      );
+      expect(screen.getByText(/Printer on fire/)).toBeInTheDocument();
+    });
+
+    it('shows no record panel for a code-tier probe, which returns none', async () => {
+      form(extension({ supports_probe: true }), {
+        probe: { ok: true, detail: 'connected', capabilities: null },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /test connection/i }));
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/connected/i));
+      expect(screen.queryByText(/on the first page/i)).toBeNull();
     });
   });
 });

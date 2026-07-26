@@ -6748,6 +6748,43 @@
           "ok": {
             "title": "Ok",
             "type": "boolean"
+          },
+          "record_count_on_page": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many records the first page actually yielded.",
+            "title": "Record Count On Page"
+          },
+          "sample_records": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Up to 5 records from the first page, size-capped. A trailing \"...truncated\" marker means the list was shortened.",
+            "title": "Sample Records"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "HTTP status of the probe request, when one was made.",
+            "title": "Status"
           }
         },
         "required": [

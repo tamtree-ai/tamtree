@@ -171,6 +171,11 @@ def extract_records(payload: Any, record_path: str | None, *, where: str = "resp
     A missing path is an error, not an empty result: "the API returned nothing"
     and "your `record_path` is wrong" are different problems, and collapsing them
     is how a misconfigured source looks like an empty one forever.
+
+    The message names the keys that *are* there (H4). It is the difference
+    between "error" and "you wrote `data.items`; the response has `results`" —
+    the single most useful thing a declarative author can be told, and the reason
+    it lives here rather than in the probe: the ingest path deserves it too.
     """
     if not record_path:
         return payload
@@ -181,10 +186,24 @@ def extract_records(payload: Any, record_path: str | None, *, where: str = "resp
         if not isinstance(current, Mapping) or segment not in current:
             raise DeclarativeOperationError(
                 f"{where}: record_path {record_path!r} does not resolve — "
-                f"no {'.'.join(walked)!r} in the response"
+                f"no {'.'.join(walked)!r} in the response ({_present_keys(current)})"
             )
         current = current[segment]
     return current
+
+
+def _present_keys(value: Any, *, limit: int = 20) -> str:
+    """What the author is actually looking at, where the walk stopped."""
+    if isinstance(value, Mapping):
+        keys = sorted(str(key) for key in value)
+        if not keys:
+            return "that object is empty"
+        shown = keys[:limit]
+        suffix = f", +{len(keys) - limit} more" if len(keys) > limit else ""
+        return f"available keys there: {', '.join(shown)}{suffix}"
+    if isinstance(value, list):
+        return f"that position holds a list of {len(value)}, not an object"
+    return f"that position holds {type(value).__name__}, not an object"
 
 
 def parse_records(data: bytes, response_format: str, *, where: str = "response") -> list[Any]:

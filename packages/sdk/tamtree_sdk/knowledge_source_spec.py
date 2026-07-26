@@ -100,6 +100,13 @@ class KnowledgeSourceSpec(BaseModel):
 
         `tier` is forced rather than read: a resource is data installed at
         runtime, so it cannot claim to be a code extension whatever it says.
+
+        `supports_probe` is forced true for the same reason it is *declared* by a
+        code extension (D-H3): here the generic runtime **is** the prober, so
+        every declarative extension can be probed by construction and there is
+        nothing for an author to get wrong. The code tier's rule — a manifest
+        claiming `supports_probe` must have a callable `probe` — is a registry
+        check and is untouched.
         """
         return ExtensionManifest(
             name=self.kind,
@@ -108,6 +115,7 @@ class KnowledgeSourceSpec(BaseModel):
             icon=self.icon,
             version=self.version,
             tier="declarative",
+            supports_probe=True,
             group_label="Bring your own",
             params=list(self.params),
             credentials=list(self.credentials),

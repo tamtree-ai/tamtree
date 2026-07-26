@@ -3145,6 +3145,21 @@ export interface components {
             detail: string;
             /** Ok */
             ok: boolean;
+            /**
+             * Record Count On Page
+             * @description How many records the first page actually yielded.
+             */
+            record_count_on_page?: number | null;
+            /**
+             * Sample Records
+             * @description Up to 5 records from the first page, size-capped. A trailing "...truncated" marker means the list was shortened.
+             */
+            sample_records?: unknown[] | null;
+            /**
+             * Status
+             * @description HTTP status of the probe request, when one was made.
+             */
+            status?: number | null;
         };
         /** ProjectIn */
         ProjectIn: {

@@ -229,6 +229,40 @@ else's instance days after install:
 - `{{` and `}}` escape literal braces, and a stray brace is an error rather than
   text that reaches the wire looking substituted.
 
+## See a response before you ship it
+
+Press **Test connection** on the source's config form, or call the endpoint
+directly:
+
+```sh
+curl -X POST /api/extensions/knowledge_sources/acme-tickets/probe \
+  -d '{"config": {"project": "SUP"}, "credential_id": "..."}'
+```
+
+It runs **your operation**, one page, through the same runtime an ingest uses —
+not a separate validator that could disagree with it — and hands back up to five
+records:
+
+```json
+{"ok": true, "status": 200, "record_count_on_page": 37,
+ "sample_records": [{"id": 1, "subject": "..."}]}
+```
+
+Get `record_path` wrong — everybody does, the first time — and it says so with
+the keys that are actually there:
+
+```json
+{"ok": false, "status": 200,
+ "detail": "response: record_path 'data.items' does not resolve — no 'data' in
+            the response (available keys there: meta, results)"}
+```
+
+Pagination is forced to one page, so testing a source configured for ten makes
+exactly one request. The URL goes through the same egress policy a real run
+does: a probe is a normal call, not a way around it, and a private-range address
+is refused here too. Samples are capped at five records and 16 KiB, with a
+trailing `"...truncated"` marker when the list was shortened — never silently.
+
 ## Install it
 
 ```sh

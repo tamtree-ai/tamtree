@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 from typing import Any, ClassVar
 
 import httpx
@@ -227,6 +229,11 @@ def _by_name(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {item["name"]: item for item in payload["items"]}
 
 
+def _current_workspace(app: FastAPI) -> str:
+    """The workspace the `api` fixture registered and pinned `/v1` to."""
+    return str(app.state.v1.workspace_id)
+
+
 # -- listing --------------------------------------------------------------------
 
 
@@ -351,10 +358,16 @@ async def test_probe_runs_the_extensions_own_check(api: httpx.AsyncClient) -> No
         headers=CSRF,
     )
     assert response.status_code == 200, response.text
+    # H4 added three declarative-only fields to the shared response model. They
+    # are null for a code-tier probe — it ran the extension's own check and has
+    # no records to show — and the code tier's own three fields are untouched.
     assert response.json() == {
         "ok": True,
         "detail": "connected",
         "capabilities": {"native_hybrid": True},
+        "status": None,
+        "sample_records": None,
+        "record_count_on_page": None,
     }
     assert _ProbeableStore.probes == [
         {"config": {"endpoint": "https://acme.example"}, "credential": None}
@@ -405,3 +418,292 @@ def test_supports_probe_without_a_probe_is_refused_at_boot() -> None:
     registry = PluginRegistry()
     with pytest.raises(PluginRefusedError, match="supports_probe"):
         registry.register(GROUP_VECTOR_STORES, "liar", _Liar(), plugin="p")
+
+
+# -- H4: probing a declarative extension ----------------------------------------
+
+
+@pytest.fixture
+def vendor() -> Iterator[tuple[dict[str, Any], str]]:
+    """A stub vendor API. `state["payload"]` is whatever it returns next.
+
+    A real socket rather than a fake client: the point of these tests is that a
+    probe goes through `SafeHttpClient` under the egress policy, and a stub
+    client would be exactly the layer that proves nothing.
+    """
+    state: dict[str, Any] = {"payload": {"data": {"items": []}}, "status": 200, "requests": []}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            state["requests"].append(self.path)
+            body = json.dumps(state["payload"]).encode()
+            self.send_response(int(state["status"]))
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_: Any) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    Thread(target=server.serve_forever, daemon=True).start()
+    host, port = server.server_address[0], server.server_address[1]
+    try:
+        yield state, f"http://{host!s}:{port}/tickets"
+    finally:
+        server.shutdown()
+
+
+def _local_spec(url: str, **overrides: Any) -> dict[str, Any]:
+    """`SOURCE_SPEC` pointed at the stub, with no auth unless a test adds it."""
+    spec = {
+        **SOURCE_SPEC,
+        "operation": {"url": url, "response": {"record_path": "data.items"}},
+        "credentials": [],
+        "params": [],
+    }
+    spec.update(overrides)
+    return spec
+
+
+async def test_a_declarative_extension_is_probeable(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    """The runtime is the prober (D-H3) — no `supports_probe` for an author to
+    declare, and no second interpreter of the spec."""
+    state, url = vendor
+    state["payload"] = {"data": {"items": [{"id": 1, "subject": "a"}, {"id": 2, "subject": "b"}]}}
+    await _install_declarative(app_engine, _current_workspace(ext_app), _local_spec(url))
+
+    resp = await api.post(
+        "/api/extensions/knowledge_sources/acme-tickets/probe", json={"config": {}}, headers=CSRF
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is True
+    assert body["status"] == 200
+    assert body["record_count_on_page"] == 2
+    assert body["sample_records"] == [{"id": 1, "subject": "a"}, {"id": 2, "subject": "b"}]
+
+
+async def test_the_declarative_manifest_advertises_the_probe(
+    api: httpx.AsyncClient, ext_app: FastAPI, app_engine: AsyncEngine
+) -> None:
+    await _install_declarative(app_engine, _current_workspace(ext_app))
+    items = _by_name((await api.get("/api/extensions?family=knowledge_sources")).json())
+    assert items["acme-tickets"]["manifest"]["supports_probe"] is True
+
+
+async def test_a_wrong_record_path_names_the_keys_that_are_there(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    """Most of H4's value in one assertion. "Error" is useless; "you wrote
+    data.items, the response has results" is the whole feature."""
+    state, url = vendor
+    state["payload"] = {"results": [{"id": 1}], "meta": {}}
+    await _install_declarative(app_engine, _current_workspace(ext_app), _local_spec(url))
+
+    body = (
+        await api.post(
+            "/api/extensions/knowledge_sources/acme-tickets/probe",
+            json={"config": {}},
+            headers=CSRF,
+        )
+    ).json()
+    assert body["ok"] is False
+    assert "data.items" in body["detail"]
+    assert "results" in body["detail"]
+    assert "meta" in body["detail"]
+
+
+async def test_a_vendor_error_is_reported_with_its_status(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    state, url = vendor
+    state["status"] = 503
+    await _install_declarative(app_engine, _current_workspace(ext_app), _local_spec(url))
+
+    body = (
+        await api.post(
+            "/api/extensions/knowledge_sources/acme-tickets/probe",
+            json={"config": {}},
+            headers=CSRF,
+        )
+    ).json()
+    assert body["ok"] is False
+    assert body["status"] == 503
+    assert "503" in body["detail"]
+
+
+async def test_an_unrenderable_template_names_the_placeholder(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    _state, url = vendor
+    spec = _local_spec(
+        f"{url}/{{param.project}}",
+        params=[{"name": "project", "label": "Project", "type": "string", "required": True}],
+    )
+    await _install_declarative(app_engine, _current_workspace(ext_app), spec)
+
+    body = (
+        await api.post(
+            "/api/extensions/knowledge_sources/acme-tickets/probe",
+            json={"config": {}},
+            headers=CSRF,
+        )
+    ).json()
+    assert body["ok"] is False
+    assert "project" in body["detail"]
+
+
+async def test_a_source_that_authenticates_refuses_an_unbound_probe(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    """G8's refusal, moved to the moment the author can still fix it — otherwise
+    the request goes out unauthenticated and returns a 401 to reason backwards
+    from."""
+    _state, url = vendor
+    spec = {
+        **SOURCE_SPEC,
+        "params": [],
+        "operation": {
+            "url": url,
+            "auth": {"kind": "bearer", "credential_field": "api_key"},
+            "response": {"record_path": "data.items"},
+        },
+    }
+    await _install_declarative(app_engine, _current_workspace(ext_app), spec)
+
+    resp = await api.post(
+        "/api/extensions/knowledge_sources/acme-tickets/probe", json={"config": {}}, headers=CSRF
+    )
+    assert resp.status_code == 422
+    assert "api_key" in resp.text
+
+
+async def test_the_probe_is_not_an_egress_bypass(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BC-H. This endpoint executes an author-supplied spec on the server at a
+    user's request — the exact SSRF shape SEC-C1 exists for."""
+    monkeypatch.setenv("TAMTREE_EGRESS_BLOCK_PRIVATE", "true")
+    await _install_declarative(
+        app_engine,
+        _current_workspace(ext_app),
+        _local_spec("http://169.254.169.254/latest/meta-data/"),
+    )
+
+    body = (
+        await api.post(
+            "/api/extensions/knowledge_sources/acme-tickets/probe",
+            json={"config": {}},
+            headers=CSRF,
+        )
+    ).json()
+    assert body["ok"] is False
+    assert "blocked" in body["detail"]
+    assert body["status"] is None  # the request never left
+
+
+async def test_samples_are_capped_at_five_records_with_a_marker(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    state, url = vendor
+    state["payload"] = {"data": {"items": [{"id": n} for n in range(12)]}}
+    await _install_declarative(app_engine, _current_workspace(ext_app), _local_spec(url))
+
+    body = (
+        await api.post(
+            "/api/extensions/knowledge_sources/acme-tickets/probe",
+            json={"config": {}},
+            headers=CSRF,
+        )
+    ).json()
+    assert body["record_count_on_page"] == 12
+    assert len(body["sample_records"]) == 6  # 5 records + the marker
+    assert body["sample_records"][-1] == "...truncated"
+
+
+async def test_samples_are_capped_by_size_too(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    """Five records is not a size bound — one record can be a megabyte."""
+    state, url = vendor
+    state["payload"] = {"data": {"items": [{"id": n, "blob": "x" * 9000} for n in range(3)]}}
+    await _install_declarative(app_engine, _current_workspace(ext_app), _local_spec(url))
+
+    body = (
+        await api.post(
+            "/api/extensions/knowledge_sources/acme-tickets/probe",
+            json={"config": {}},
+            headers=CSRF,
+        )
+    ).json()
+    assert body["record_count_on_page"] == 3
+    assert body["sample_records"][-1] == "...truncated"
+    assert len(json.dumps(body["sample_records"])) < 20_000
+
+
+async def test_only_the_first_page_is_fetched(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    """A probe is a look, not a sync — `max_pages` is forced to 1 by copying the
+    spec, so a source configured for 10 pages makes exactly one request."""
+    state, url = vendor
+    state["payload"] = {"data": {"items": [{"id": 1}]}}
+    spec = _local_spec(url)
+    spec["operation"]["pagination"] = {
+        "mode": "page",
+        "page_param": "page",
+        "max_pages": 10,
+    }
+    await _install_declarative(app_engine, _current_workspace(ext_app), spec)
+
+    await api.post(
+        "/api/extensions/knowledge_sources/acme-tickets/probe", json={"config": {}}, headers=CSRF
+    )
+    assert len(state["requests"]) == 1
+
+
+async def test_another_workspaces_declarative_extension_is_not_probeable(
+    api: httpx.AsyncClient, ext_app: FastAPI, app_engine: AsyncEngine
+) -> None:
+    """Tenant isolation on the probe path: knowing the exact name buys nothing.
+    Runs against `tamtree_app` (NOBYPASSRLS), or it would prove nothing."""
+    owner = _current_workspace(ext_app)
+    await _install_declarative(app_engine, owner)
+
+    intruder = await _register(ext_app, api, "intruder")
+    assert intruder != owner
+    resp = await api.post(
+        "/api/extensions/knowledge_sources/acme-tickets/probe", json={"config": {}}, headers=CSRF
+    )
+    assert resp.status_code == 404

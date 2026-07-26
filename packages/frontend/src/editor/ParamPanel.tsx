@@ -30,10 +30,21 @@ import { CodeGenSection, useCodeGen } from './CodeGenSection';
 import { CodeRunSection, useCodeRun } from './CodeRunSection';
 import { assetKindLabel, listAssets } from '../lib/assets';
 import { importSnippet, listFlowPackages, type PackageSet } from '../lib/packages';
-import { listCredentials, listCredentialTypes, oauthAuthorizeUrl } from '../lib/credentials';
+import { listCredentialTypes } from '../lib/credentials';
 import type { TriggerHealth } from '../lib/flows';
 import { AgentReferenceControl } from './AgentReferenceControl';
 import { CONTROL_CLASS, toText } from './controls';
+// The reusable half of the param renderers lives in `components/fields` so the
+// extension config form (G9) uses these exact controls rather than a second
+// implementation of the same `ParamField` vocabulary. Re-exported below because
+// this module has been their import path since P2.6.
+import {
+  CredentialControl,
+  JsonControl,
+  SelectControl,
+  isFieldVisible,
+  parseJsonParam,
+} from '../components/fields/paramFields';
 import { ExpressionModeField } from './ExpressionModeField';
 import { ModelPickerControl } from './ModelPickerControl';
 import type { UpstreamRef } from './InsertDataMenu';
@@ -47,14 +58,8 @@ import type {
   PinnedData,
 } from './types';
 
-/** A field is visible unless a `display_options.show` clause excludes it: for
- *  each named sibling param, the current value must be one of the listed
- *  values (a missing controller value never satisfies the clause). */
-export function isFieldVisible(field: ParamField, values: Record<string, unknown>): boolean {
-  const show = field.display_options?.show;
-  if (!show) return true;
-  return Object.entries(show).every(([name, allowed]) => allowed.includes(values[name]));
-}
+
+export { isFieldVisible, parseJsonParam };
 
 interface FieldControlProps {
   field: ParamField;
@@ -96,16 +101,6 @@ const COMMITS_ON_CHANGE = new Set<ParamField['type']>([
   'notice',
 ]);
 
-/** JSON params hold real objects in `NodeInstance.params` (§17.10) — parse
- *  as soon as the text is valid JSON; otherwise keep the raw string (it may
- *  be mid-edit, or an `{{ }}` expression, which the engine resolves). */
-export function parseJsonParam(raw: string): unknown {
-  try {
-    return JSON.parse(raw) as unknown;
-  } catch {
-    return raw;
-  }
-}
 
 /** The single control for one field, dispatched on `field.type`. */
 function FieldControl(props: FieldControlProps) {
@@ -204,64 +199,6 @@ function FieldControl(props: FieldControlProps) {
   }
 }
 
-/** Credential picker: choose a saved credential (optionally only those of one
- *  type) and connect OAuth2 when needed. Shared by `credential`-type params
- *  and the manifest-level credential slots. */
-function CredentialControl({
-  value,
-  onChange,
-  credentialType,
-  label = 'Credential',
-}: {
-  value: unknown;
-  onChange: (value: unknown) => void;
-  /** Restrict the choices to credentials of this type (a manifest slot). */
-  credentialType?: string;
-  label?: string;
-}) {
-  const credentials = useQuery({ queryKey: ['credentials'], queryFn: listCredentials });
-  const items = (credentials.data?.items ?? []).filter(
-    (entry) => !credentialType || entry.type === credentialType,
-  );
-  const selectedId = value == null ? '' : String(value);
-  const selected = items.find((entry) => entry.id === selectedId);
-  const needsOAuth =
-    selected?.type === 'oauth2' &&
-    (selected.oauth_status === 'pending' || selected.oauth_status === 'expired');
-
-  return (
-    <div className="flex flex-col gap-2">
-      <Select value={selectedId || undefined} onValueChange={onChange}>
-        <SelectTrigger aria-label={label}>
-          <SelectValue placeholder="Choose a credential" />
-        </SelectTrigger>
-        <SelectContent>
-          {items.map((entry) => (
-            <SelectItem key={entry.id} value={entry.id}>
-              {entry.name} ({entry.type})
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      {needsOAuth && selected && (
-        <button
-          type="button"
-          className={cn(CONTROL_CLASS, 'text-left text-brand hover:bg-surface-2')}
-          onClick={() => window.location.assign(oauthAuthorizeUrl(selected.id))}
-        >
-          {selected.oauth_status === 'expired' ? 'Reconnect account' : 'Connect account'}
-        </button>
-      )}
-      <p className="text-[12px] text-ink-3">
-        {items.length === 0 && 'Nothing saved for this yet. '}
-        <Link to="/credentials" className="font-semibold text-brand hover:underline">
-          Create new…
-        </Link>
-      </p>
-    </div>
-  );
-}
-
 /** One manifest-level credential slot (§17.2 `NodeManifest.credentials`): a
  *  labelled dropdown of the workspace credentials matching the slot's type,
  *  bound into `NodeInstance.credentials[type]` by the canvas. */
@@ -341,20 +278,6 @@ function AssetPickerRow({
  *  (§17.10): the textarea edits a local string and commits on blur — parsed
  *  when the text is valid JSON, kept as the raw string otherwise (mid-edit,
  *  or an `{{ }}` expression the engine resolves at run time). */
-function JsonControl({ field, value, onChange }: Omit<FieldControlProps, 'upstreamNames'>) {
-  const [text, setText] = useState(() => toText(value));
-  return (
-    <textarea
-      rows={field.type === 'collection' ? 5 : 4}
-      className={cn(CONTROL_CLASS, 'font-mono text-[12px] leading-relaxed')}
-      value={text}
-      spellCheck={false}
-      onChange={(event) => setText(event.target.value)}
-      onBlur={() => onChange(parseJsonParam(text))}
-    />
-  );
-}
-
 interface InputRow {
   key: string;
   value: string;
@@ -735,30 +658,6 @@ function NetworkControl({
         <p className="text-[12px] text-ink-3">{field.description}</p>
       )}
     </div>
-  );
-}
-
-/** Options / multi-options / load-options selects share Radix Select. Rendered
- *  separately so the exhaustive switch stays readable; `options`, `credential`
- *  and `notice` are the special cases handled above. */
-function SelectControl({ field, value, onChange }: Omit<FieldControlProps, 'upstreamNames'>) {
-  const dynamic = Boolean(field.load_options_method) && !field.options?.length;
-  const options = field.options ?? [];
-  return (
-    <Select value={value == null ? undefined : String(value)} onValueChange={onChange}>
-      <SelectTrigger aria-label={field.label}>
-        <SelectValue
-          placeholder={dynamic ? 'Loading choices…' : `Choose ${field.label.toLowerCase()}`}
-        />
-      </SelectTrigger>
-      <SelectContent>
-        {options.map((option) => (
-          <SelectItem key={option.value} value={option.value}>
-            {option.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
   );
 }
 

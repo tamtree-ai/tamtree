@@ -1,0 +1,250 @@
+/**
+ * `ExtensionConfigForm` — one form for every extension, driven by its manifest
+ * (G9, §17.8, D-G2).
+ *
+ * This is the component that replaces the hand-written vendor forms: a Pinecone
+ * API-key-plus-environment panel, a Milvus URI/token/collection-prefix panel, a
+ * Qdrant URL/API-key panel, one per store and one per source, each a React file
+ * and a release. There is nothing vendor-shaped here — the fields come from
+ * `manifest.params`, the account slots from `manifest.credentials`, and the
+ * controls are the same ones the node inspector uses (`components/fields`).
+ *
+ * A vendor is therefore a manifest. Adding one ships no frontend code.
+ */
+
+import { useState } from 'react';
+
+import { Label } from './ui/label';
+import { Switch } from './ui/switch';
+import { CONTROL_CLASS, toText } from '../editor/controls';
+import type { CredentialRequirement, ParamField } from '../editor/types';
+import type { Extension, ProbeResult } from '../lib/extensions';
+import { probeExtension } from '../lib/extensions';
+import { cn } from '../lib/utils';
+import {
+  CredentialControl,
+  JsonControl,
+  SelectControl,
+  isFieldVisible,
+} from './fields/paramFields';
+
+export interface ExtensionConfigValue {
+  config: Record<string, unknown>;
+  /** Credential id per requirement `type`, mirroring `NodeInstance.credentials`. */
+  credentials: Record<string, string>;
+}
+
+interface Props {
+  extension: Extension;
+  value: ExtensionConfigValue;
+  onChange: (next: ExtensionConfigValue) => void;
+  /** Hides the Test-connection button even where the manifest offers one — for
+   *  a read-only view of a saved connection. */
+  readOnlyProbe?: boolean;
+}
+
+/** The control for one manifest param. Editor-only field types (`code`,
+ *  `agent_reference`) have no meaning in a connection form and fall back to a
+ *  plain text input rather than dragging the editor's machinery in here. */
+function ParamControl({
+  field,
+  value,
+  onChange,
+}: {
+  field: ParamField;
+  value: unknown;
+  onChange: (value: unknown) => void;
+}) {
+  if (field.type === 'boolean') {
+    return (
+      <Switch checked={Boolean(value)} onCheckedChange={onChange} aria-label={field.label} />
+    );
+  }
+  if (field.type === 'number') {
+    return (
+      <input
+        type="number"
+        aria-label={field.label}
+        className={CONTROL_CLASS}
+        value={value == null ? '' : String(value)}
+        onChange={(event) =>
+          onChange(event.target.value === '' ? null : Number(event.target.value))
+        }
+      />
+    );
+  }
+  if (field.type === 'options' || field.load_options_method) {
+    return <SelectControl field={field} value={value} onChange={onChange} />;
+  }
+  if (field.type === 'multi_options') {
+    const selected = Array.isArray(value) ? (value as unknown[]) : [];
+    return (
+      <div className="flex flex-col gap-1.5">
+        {(field.options ?? []).map((option) => (
+          <label
+            key={option.value}
+            className="flex cursor-pointer items-center gap-2 text-[13px] text-ink"
+          >
+            <input
+              type="checkbox"
+              className="accent-brand"
+              checked={selected.includes(option.value)}
+              onChange={(event) =>
+                onChange(
+                  event.target.checked
+                    ? [...selected, option.value]
+                    : selected.filter((entry) => entry !== option.value),
+                )
+              }
+            />
+            {option.label}
+          </label>
+        ))}
+      </div>
+    );
+  }
+  if (field.type === 'json' || field.type === 'collection') {
+    return <JsonControl field={field} value={value} onChange={onChange} />;
+  }
+  if (field.type === 'credential') {
+    return <CredentialControl value={value} onChange={onChange} label={field.label} />;
+  }
+  return (
+    <input
+      aria-label={field.label}
+      className={CONTROL_CLASS}
+      // A secret field is masked here as it is in the credentials form; the
+      // value itself never comes back from the server, so this is about not
+      // shoulder-surfacing what the user just typed.
+      type={field.name.match(/key|secret|token|password/i) ? 'password' : 'text'}
+      value={toText(value)}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  );
+}
+
+export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe }: Props) {
+  const { manifest } = extension;
+  const [probe, setProbe] = useState<ProbeResult | null>(null);
+  const [probing, setProbing] = useState(false);
+
+  const setParam = (name: string, next: unknown) =>
+    onChange({ ...value, config: { ...value.config, [name]: next } });
+  const setCredential = (requirement: CredentialRequirement, id: string) =>
+    onChange({ ...value, credentials: { ...value.credentials, [requirement.type]: id } });
+
+  async function runProbe() {
+    setProbing(true);
+    try {
+      setProbe(
+        await probeExtension(extension.family, extension.name, {
+          config: value.config,
+          credential_id: Object.values(value.credentials)[0] ?? null,
+        }),
+      );
+    } catch (cause) {
+      setProbe({
+        ok: false,
+        detail: cause instanceof Error ? cause.message : 'Could not reach it.',
+        capabilities: null,
+      });
+    } finally {
+      setProbing(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <div className="flex items-center gap-2">
+          <span className="text-[14px] font-semibold text-ink">{manifest.display_name}</span>
+          {/* Tier is provenance, never a behavioural branch (§17.8). */}
+          <span className="rounded-[5px] border border-hairline-2 px-1.5 py-px text-[11px] text-ink-3">
+            {manifest.tier === 'declarative' ? 'No-code' : 'Plugin'}
+          </span>
+          {manifest.badges.map((badge) => (
+            <span
+              key={badge}
+              className="rounded-[5px] bg-surface-2 px-1.5 py-px text-[11px] text-ink-3"
+            >
+              {badge}
+            </span>
+          ))}
+        </div>
+        {manifest.description && (
+          <p className="text-[12px] text-ink-3">{manifest.description}</p>
+        )}
+      </div>
+
+      {manifest.params
+        .filter((field) => isFieldVisible(field, value.config))
+        .map((field) => (
+          <div key={field.name} className="flex flex-col gap-1.5">
+            <Label>
+              {field.label}
+              {field.required && <span className="ml-0.5 text-critical-ink">*</span>}
+            </Label>
+            <ParamControl
+              field={field}
+              value={value.config[field.name] ?? field.default}
+              onChange={(next) => setParam(field.name, next)}
+            />
+            {field.description && <p className="text-[12px] text-ink-3">{field.description}</p>}
+          </div>
+        ))}
+
+      {manifest.credentials.map((requirement) => (
+        <div key={requirement.type} className="flex flex-col gap-1.5">
+          <Label>
+            {requirement.type}
+            {(requirement.required ?? true) && <span className="ml-0.5 text-critical-ink">*</span>}
+          </Label>
+          <CredentialControl
+            value={value.credentials[requirement.type] ?? ''}
+            onChange={(next) => setCredential(requirement, String(next))}
+            credentialType={requirement.type}
+            label={requirement.type}
+          />
+        </div>
+      ))}
+
+      {manifest.supports_probe && !readOnlyProbe && (
+        <div className="flex flex-col gap-2">
+          <button
+            type="button"
+            disabled={probing}
+            onClick={() => void runProbe()}
+            className={cn(
+              CONTROL_CLASS,
+              'w-auto self-start px-3 font-semibold text-brand hover:bg-surface-2 disabled:opacity-60',
+            )}
+          >
+            {probing ? 'Testing…' : 'Test connection'}
+          </button>
+          {probe && (
+            <p
+              role="status"
+              className={cn(
+                'text-[12px]',
+                probe.ok ? 'text-success-ink' : 'text-critical-ink',
+              )}
+            >
+              {probe.ok ? 'Connected.' : 'Could not connect.'} {probe.detail}
+            </p>
+          )}
+        </div>
+      )}
+
+      {manifest.docs_url && (
+        <a
+          href={manifest.docs_url}
+          target="_blank"
+          rel="noreferrer"
+          className="self-start text-[12px] font-semibold text-brand hover:underline"
+        >
+          Setup guide
+        </a>
+      )}
+    </div>
+  );
+}

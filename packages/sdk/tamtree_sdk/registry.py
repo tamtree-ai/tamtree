@@ -309,6 +309,12 @@ class PluginRegistry:
                 f"plugin {plugin!r}: {name!r} declares tier {manifest.tier!r}, which "
                 f"{group!r} does not support (supported: {sorted(supported)}) — refused"
             )
+        if manifest.supports_probe and not callable(getattr(implementation, "probe", None)):
+            raise PluginRefusedError(
+                f"plugin {plugin!r}: {name!r} declares supports_probe but has no callable "
+                "probe(config, *, credential) — the inventory would offer a "
+                "'Test connection' button that cannot be answered, refused"
+            )
 
     def register_hook(self, hook: HookName, implementation: object) -> None:
         protocol = _HOOK_PROTOCOLS[hook]
@@ -345,6 +351,17 @@ class PluginRegistry:
         caller is not a discovered plugin — core code, a test, or something that
         was never validated at boot."""
         return self._plugins.get(self._plugin_by_root_package.get(module.split(".")[0], ""))
+
+    def families(self, group: str) -> dict[str, object]:
+        """Everything registered in one group, untyped.
+
+        The typed lookups below stay the way core code resolves an
+        implementation — they say what you get back. This is for the code that
+        is generic *over* families by construction (the `/api/extensions`
+        inventory), where a per-family branch would be a list to keep in sync
+        with `ENTRY_POINT_GROUPS` and would silently omit any family added
+        later."""
+        return dict(self._families.get(group, {}))
 
     def nodes(self) -> dict[str, Node]:
         return cast(dict[str, Node], dict(self._families[GROUP_NODES]))

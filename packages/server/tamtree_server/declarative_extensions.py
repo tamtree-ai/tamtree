@@ -38,6 +38,7 @@ __all__ = [
     "DeclarativeExtensionClash",
     "DeclarativeKnowledgeSource",
     "ResolvedKnowledgeSource",
+    "declarative_extension_rows",
     "declarative_source_specs",
     "resolve_knowledge_source",
     "upsert_declarative_extension",
@@ -177,6 +178,34 @@ async def _record_to_document(
 
 
 # -- storage -------------------------------------------------------------------
+
+
+async def declarative_extension_rows(
+    engine: AsyncEngine, workspace_id: str, family: str
+) -> dict[str, dict[str, Any]]:
+    """Raw `(name -> spec)` for one family in one workspace.
+
+    Family-agnostic on purpose: the inventory (G9) lists every family through
+    one query, and validating each spec against its family's model is the
+    caller's job — a row for a family this build does not know about must still
+    be listable rather than crash the page."""
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT name, spec FROM declarative_extensions"
+                    " WHERE workspace_id = :ws AND family = :family ORDER BY name"
+                ),
+                {"ws": workspace_id, "family": family},
+            )
+        ).all()
+    return {
+        str(row.name): (row.spec if isinstance(row.spec, dict) else json.loads(row.spec))
+        for row in rows
+    }
 
 
 async def declarative_source_specs(

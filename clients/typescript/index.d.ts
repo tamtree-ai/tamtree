@@ -1114,6 +1114,16 @@ export interface components {
             /** Items */
             items: components["schemas"]["CredentialOut"][];
         };
+        /** CredentialRequirement */
+        CredentialRequirement: {
+            /**
+             * Required
+             * @default true
+             */
+            required: boolean;
+            /** Type */
+            type: string;
+        };
         /** CredentialSlotOut */
         CredentialSlotOut: {
             /** Slot */
@@ -1459,6 +1469,78 @@ export interface components {
             judge_profile_name?: string | null;
             /** Name */
             name?: string | null;
+        };
+        /**
+         * ExtensionManifest
+         * @description What an extension tells the platform about itself (§17.8).
+         */
+        ExtensionManifest: {
+            /** Badges */
+            badges?: string[];
+            /** Credentials */
+            credentials?: components["schemas"]["CredentialRequirement"][];
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Display Name */
+            display_name: string;
+            /** Docs Url */
+            docs_url?: string | null;
+            /** Group Label */
+            group_label?: string | null;
+            /** Icon */
+            icon?: string | null;
+            /** Name */
+            name: string;
+            /** Params */
+            params?: components["schemas"]["ParamField"][];
+            /**
+             * Supports Probe
+             * @default false
+             */
+            supports_probe: boolean;
+            /**
+             * Tier
+             * @default code
+             * @enum {string}
+             */
+            tier: "declarative" | "code";
+        };
+        /** ExtensionOut */
+        ExtensionOut: {
+            /**
+             * Capabilities
+             * @description Family-specific facts the UI needs beyond the manifest — AdapterCapabilities for vector stores, `dim` for embedding providers. Absent where a family has none.
+             */
+            capabilities?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Declared
+             * @description False when the implementation declares no ExtensionManifest and the one above was synthesized from its registered name. An author reading the inventory can tell 'not yet declared' from 'declared minimally'.
+             */
+            declared: boolean;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Family */
+            family: string;
+            manifest: components["schemas"]["ExtensionManifest"];
+            /** Name */
+            name: string;
+            /** Plugin */
+            plugin?: string | null;
+            /** Tier */
+            tier: string;
+        };
+        /** ExtensionPage */
+        ExtensionPage: {
+            /** Items */
+            items: components["schemas"]["ExtensionOut"][];
         };
         /** FeedbackCreate */
         FeedbackCreate: {
@@ -2751,6 +2833,44 @@ export interface components {
              */
             items: components["schemas"]["PackageSetOut"][];
         };
+        /** ParamField */
+        ParamField: {
+            /** Default */
+            default?: unknown;
+            /** Description */
+            description?: string | null;
+            /** Display Options */
+            display_options?: {
+                [key: string]: {
+                    [key: string]: unknown[];
+                };
+            } | null;
+            /** Label */
+            label: string;
+            /** Load Options Method */
+            load_options_method?: string | null;
+            /** Name */
+            name: string;
+            /** Options */
+            options?: components["schemas"]["ParamOption"][] | null;
+            /**
+             * Required
+             * @default false
+             */
+            required: boolean;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "string" | "number" | "boolean" | "options" | "multi_options" | "json" | "code" | "credential" | "agent_reference" | "notice" | "collection";
+        };
+        /** ParamOption */
+        ParamOption: {
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
+        };
         /** PasswordChangeBody */
         PasswordChangeBody: {
             /** Current Password */
@@ -2945,6 +3065,29 @@ export interface components {
             thread_erase_dispatched: boolean;
             /** Threads Dispatched */
             threads_dispatched: number;
+        };
+        /** ProbeRequest */
+        ProbeRequest: {
+            /** Config */
+            config?: {
+                [key: string]: unknown;
+            };
+            /** Credential Id */
+            credential_id?: string | null;
+        };
+        /** ProbeResult */
+        ProbeResult: {
+            /** Capabilities */
+            capabilities?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /** Ok */
+            ok: boolean;
         };
         /** ProjectIn */
         ProjectIn: {

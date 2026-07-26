@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { GuardrailRule, GuardrailStats } from '../lib/guardrails';
 import type { Policy } from '../lib/policies';
-import { RuleGroups } from './RuleGroups';
+import { RuleGroups, groupStatus, voiceGroupStatus } from './RuleGroups';
 
 const rule = (overrides: Partial<GuardrailRule> & { detector: string }): GuardrailRule => ({
   tier: 'inline',
@@ -46,6 +46,7 @@ const EMPTY_STATS: GuardrailStats = {
   by_action: {},
   by_detector: {},
   detector_errors: 0,
+  by_detector_errors: {},
   by_bucket: [],
 };
 
@@ -126,40 +127,106 @@ const bodyOf = (call: unknown[]) => JSON.parse(String((call[1] as RequestInit).b
 
 afterEach(() => vi.unstubAllGlobals());
 
+/** B2: only the active tab's panel is mounted, so most row-level
+ * assertions need to switch to the right group first. `RuleGroups` opens
+ * on Voice & brand by default. */
+async function switchTab(name: RegExp) {
+  const tab = await screen.findByRole('tab', { name });
+  // Radix Tabs switches on mousedown, not click — a bare fireEvent.click
+  // (unlike userEvent.click) never dispatches mousedown.
+  fireEvent.mouseDown(tab, { button: 0 });
+  fireEvent.click(tab);
+}
+
+describe('groupStatus (B2 traffic light)', () => {
+  const on = (detector: string) => rule({ detector, enabled: true });
+  const off = (detector: string) => rule({ detector, enabled: false });
+
+  it('is red when any rule in the group is switched off, even if another errored', () => {
+    expect(groupStatus([on('pii'), off('injection')], { injection: 3 })).toEqual({
+      status: 'red',
+      message: '1 switched off',
+    });
+  });
+
+  it('is amber when nothing is off but a check errored in the window', () => {
+    expect(groupStatus([on('pii'), on('injection')], { pii: 4 })).toEqual({
+      status: 'amber',
+      message: "4 couldn't run",
+    });
+  });
+
+  it('is green when everything is on and nothing errored', () => {
+    expect(groupStatus([on('pii'), on('injection')], {})).toEqual({
+      status: 'green',
+      message: '2 checks · all fine',
+    });
+  });
+});
+
+describe('voiceGroupStatus (B2 traffic light)', () => {
+  it('is red when a mandatory policy exists but its check is unenforced', () => {
+    expect(voiceGroupStatus(2, true, 0)).toEqual({
+      status: 'red',
+      message: 'A mandatory rule isn’t enforced',
+    });
+  });
+
+  it('is amber when the compliance check errored but nothing is unenforced', () => {
+    expect(voiceGroupStatus(2, false, 3)).toEqual({
+      status: 'amber',
+      message: "3 couldn't be checked",
+    });
+  });
+
+  it('is green when nothing is unenforced or erroring', () => {
+    expect(voiceGroupStatus(3, false, 0)).toEqual({
+      status: 'green',
+      message: '3 rules · all fine',
+    });
+  });
+});
+
 describe('RuleGroups', () => {
   it('sorts the eight built-in checks into Safety & privacy and Quality & accuracy', async () => {
     stubApi();
     mount();
 
-    expect(await screen.findByText('Hide personal data')).toBeTruthy();
+    await switchTab(/Safety & privacy/);
     for (const name of [
+      'Hide personal data',
       'Block prompt tricks',
       'Keep structured replies valid',
       'Oversized inputs',
+    ]) {
+      expect(await screen.findByText(name)).toBeTruthy();
+    }
+    expect(screen.queryByText('Follows your policies')).toBeNull();
+    // The slugs are API vocabulary; they never reach the page.
+    expect(screen.queryByText('injection')).toBeNull();
+
+    await switchTab(/Quality & accuracy/);
+    for (const name of [
       'Deep prompt-trick check',
       'Inappropriate content',
       'Answers must match your documents',
       'Follows your policies',
     ]) {
-      expect(screen.getByText(name)).toBeTruthy();
+      expect(await screen.findByText(name)).toBeTruthy();
     }
-    // The slugs are API vocabulary; they never reach the page.
-    expect(screen.queryByText('injection')).toBeNull();
-
-    const safety = screen.getByText('Safety & privacy').closest('section')!;
-    expect(safety.textContent).toContain('Hide personal data');
-    expect(safety.textContent).not.toContain('Follows your policies');
-
-    const quality = screen.getByText('Quality & accuracy').closest('section')!;
-    expect(quality.textContent).toContain('Follows your policies');
-    expect(quality.textContent).not.toContain('Hide personal data');
+    expect(screen.queryByText('Hide personal data')).toBeNull();
   });
 
   it('labels each check instant or after the reply', async () => {
     stubApi();
     mount();
+
+    await switchTab(/Safety & privacy/);
     await screen.findByText('Hide personal data');
     expect(screen.getAllByText('instant')).toHaveLength(4);
+
+    await switchTab(/Quality & accuracy/);
+    await screen.findByText('Deep prompt-trick check');
     expect(screen.getAllByText('after the reply')).toHaveLength(4);
   });
 
@@ -168,6 +235,7 @@ describe('RuleGroups', () => {
       rules: [rule({ detector: 'pii', fail_closed: true, action: 'redact' })],
     });
     mount();
+    await switchTab(/Safety & privacy/);
 
     fireEvent.click(await screen.findByLabelText('Hide personal data — turn off'));
 
@@ -187,6 +255,7 @@ describe('RuleGroups', () => {
   it('resets a customised check with a DELETE', async () => {
     const fetchMock = stubApi({ rules: [rule({ detector: 'pii', overridden: true })] });
     mount();
+    await switchTab(/Safety & privacy/);
 
     expect(await screen.findByText('Customised')).toBeTruthy();
     fireEvent.click(screen.getByText('Reset to default'));
@@ -203,6 +272,7 @@ describe('RuleGroups', () => {
   it('shows an un-overridden check as Default, never as Allow', async () => {
     stubApi({ rules: [rule({ detector: 'pii', action: null })] });
     mount();
+    await switchTab(/Safety & privacy/);
 
     await screen.findByText('Hide personal data');
     expect(screen.getByLabelText('Hide personal data — what happens').textContent).toContain(
@@ -216,6 +286,7 @@ describe('RuleGroups', () => {
   it('offers no reset for a check that was never customised', async () => {
     stubApi({ rules: [rule({ detector: 'pii' })] });
     mount();
+    await switchTab(/Safety & privacy/);
     await screen.findByText('Hide personal data');
     expect(screen.queryByText('Reset to default')).toBeNull();
     expect(screen.queryByText('Customised')).toBeNull();
@@ -225,6 +296,7 @@ describe('RuleGroups', () => {
     const warning = /adds seconds of latency and model cost/;
     stubApi({ rules: [rule({ detector: 'groundedness', tier: 'inline', tier_override: 'inline' })] });
     const view = mount();
+    await switchTab(/Quality & accuracy/);
 
     fireEvent.click(await screen.findByText('Advanced'));
     expect(screen.getByText(warning)).toBeTruthy();
@@ -233,6 +305,7 @@ describe('RuleGroups', () => {
     vi.unstubAllGlobals();
     stubApi({ rules: [rule({ detector: 'pii', tier_override: 'inline' })] });
     mount();
+    await switchTab(/Safety & privacy/);
     fireEvent.click(await screen.findByText('Advanced'));
     expect(screen.queryByText(warning)).toBeNull();
   });
@@ -256,22 +329,27 @@ describe('RuleGroups', () => {
     });
   });
 
-  it('locks policy compliance on while a mandatory policy exists, and links to Voice & brand in-page', async () => {
+  it('locks policy compliance on while a mandatory policy exists, and jumps to Voice & brand in-page', async () => {
     stubApi({
       policies: [policy({ id: 'p1', name: 'Customer promises', enforcement: 'mandatory' })],
     });
     mount();
+    await switchTab(/Quality & accuracy/);
 
     expect(await screen.findByText(/Always on while a mandatory policy exists/)).toBeTruthy();
     const toggle = screen.getByLabelText('Follows your policies — turn off');
     await waitFor(() => expect(toggle.hasAttribute('disabled')).toBe(true));
-    // Voice & brand is now a real section on the same page, not a separate one.
-    expect(screen.getByText('see your policies').getAttribute('href')).toBe('#voice-and-brand');
+
+    // B2: rows render one tab at a time, so the note switches to the Voice
+    // & brand tab instead of an anchor link into a hidden panel.
+    fireEvent.click(screen.getByText('see your policies'));
+    expect(await screen.findByText('Customer promises')).toBeTruthy();
   });
 
   it('shows a viewer the protections read-only', async () => {
     stubApi({ role: 'viewer' });
     mount();
+    await switchTab(/Safety & privacy/);
 
     expect(await screen.findByText('Hide personal data')).toBeTruthy();
     const toggle = screen.getByLabelText('Hide personal data — turn off');
@@ -376,6 +454,7 @@ describe('RuleGroups', () => {
     it('names the reviewer on Quality & accuracy when a judge is set, and says so honestly when it is not', async () => {
       stubApi({ judge: null });
       const view = mount();
+      await switchTab(/Quality & accuracy/);
       await screen.findByLabelText('Quality & accuracy reviewer');
       await waitFor(() =>
         expect(screen.getByLabelText('Quality & accuracy reviewer').textContent).toContain(
@@ -387,6 +466,7 @@ describe('RuleGroups', () => {
       vi.unstubAllGlobals();
       stubApi({ judge: 'careful-model', models: [{ id: 'm1', name: 'careful-model' }] });
       mount();
+      await switchTab(/Quality & accuracy/);
       await waitFor(() =>
         expect(screen.getByLabelText('Quality & accuracy reviewer').textContent).toContain(
           'reviewer: careful-model',
@@ -397,6 +477,7 @@ describe('RuleGroups', () => {
     it('flags a reviewer that has been deleted out from under the setting', async () => {
       stubApi({ judge: 'deleted-model', models: [{ id: 'm1', name: 'careful-model' }] });
       mount();
+      await switchTab(/Quality & accuracy/);
 
       await waitFor(() =>
         expect(screen.getByLabelText('Quality & accuracy reviewer').textContent).toContain(
@@ -418,6 +499,7 @@ describe('RuleGroups', () => {
         ],
       });
       mount();
+      await switchTab(/Quality & accuracy/);
 
       fireEvent.click(await screen.findByRole('button', { name: 'Change' }));
 
@@ -438,6 +520,7 @@ describe('RuleGroups', () => {
     it('does not offer a reviewer-change control to a non-admin', async () => {
       stubApi({ role: 'viewer', judge: 'careful-model', models: [{ id: 'm1', name: 'careful-model' }] });
       mount();
+      await switchTab(/Quality & accuracy/);
 
       await waitFor(() =>
         expect(screen.getByLabelText('Quality & accuracy reviewer').textContent).toContain(
@@ -455,6 +538,7 @@ describe('RuleGroups', () => {
         },
       });
       mount();
+      await switchTab(/Safety & privacy/);
       // pii(3) + injection(2) + size_format(1) = 6; moderation belongs to
       // Quality & accuracy and must not leak into this group's count.
       expect(await screen.findByText('instant · 6 stepped in')).toBeTruthy();

@@ -148,6 +148,7 @@ class GuardrailStatsOut(BaseModel):
     by_action: dict[str, int]  # every recorded action, including noted allows
     by_detector: dict[str, int]  # non-allow decisions per detector
     detector_errors: int
+    by_detector_errors: dict[str, int] = Field(default_factory=dict)  # detector_errors per detector
     by_bucket: list[GuardrailBucketOut] = Field(default_factory=list)
 
 
@@ -374,6 +375,7 @@ async def guardrail_stats(
             ]
     by_action: dict[str, int] = {}
     by_detector: dict[str, int] = {}
+    by_detector_errors: dict[str, int] = {}
     actions_taken = 0
     detector_errors = 0
     for row in rows:
@@ -381,6 +383,7 @@ async def guardrail_stats(
         by_action[action] = by_action.get(action, 0) + total
         if row.detector_error:
             detector_errors += total
+            by_detector_errors[detector] = by_detector_errors.get(detector, 0) + total
         if action != "allow":
             actions_taken += total
             by_detector[detector] = by_detector.get(detector, 0) + total
@@ -390,6 +393,7 @@ async def guardrail_stats(
         by_action=by_action,
         by_detector=by_detector,
         detector_errors=detector_errors,
+        by_detector_errors=by_detector_errors,
         by_bucket=by_bucket,
     )
 

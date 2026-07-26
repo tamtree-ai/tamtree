@@ -352,6 +352,7 @@ async def test_stats_count_exactly_what_was_recorded(
     assert stats["by_detector"] == {"pii": 2, "injection_heuristics": 1}
     # The fail-open error, counted even though its action was "allow".
     assert stats["detector_errors"] == 1
+    assert stats["by_detector_errors"] == {"moderation": 1}
     # GP-D6: no denominator is offered, because none is recorded.
     assert "checks_run" not in stats
 
@@ -367,6 +368,7 @@ async def test_stats_are_zero_not_absent_before_any_activity(
         "by_action": {},
         "by_detector": {},
         "detector_errors": 0,
+        "by_detector_errors": {},
         "by_bucket": [],
     }
 

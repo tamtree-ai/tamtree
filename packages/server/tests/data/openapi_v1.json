@@ -3513,6 +3513,13 @@
             "title": "By Detector",
             "type": "object"
           },
+          "by_detector_errors": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Detector Errors",
+            "type": "object"
+          },
           "days": {
             "title": "Days",
             "type": "integer"

@@ -81,6 +81,7 @@ export interface GuardrailStats {
   by_action: Record<string, number>;
   by_detector: Record<string, number>;
   detector_errors: number;
+  by_detector_errors: Record<string, number>;
   by_bucket: GuardrailBucketOut[];
 }
 

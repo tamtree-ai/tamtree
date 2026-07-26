@@ -19,7 +19,6 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 
 import { Badge } from '../components/ui/badge';
@@ -35,6 +34,7 @@ import {
   SelectValue,
 } from '../components/ui/select';
 import { Switch } from '../components/ui/switch';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { relativeTime } from '../lib/format';
 import { POLICY_ICON, detectorIcon } from '../lib/icons';
 import {
@@ -55,6 +55,7 @@ import { listModelProfiles } from '../lib/models';
 import { deletePolicy, listPolicies, type Policy } from '../lib/policies';
 import { enforcementLabel, groupForDetector } from '../lib/trust';
 import { useSession } from '../lib/session';
+import { cn } from '../lib/utils';
 
 const WINDOW_DAYS = 14;
 
@@ -71,6 +72,103 @@ export function errorMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : 'Something went wrong.';
 }
 
+/**
+ * B2: the tab strip's traffic light. green — every rule in the group is on
+ * and nothing errored; amber — degraded, one or more of the group's
+ * detectors errored in the window; red — a check is off (checked before
+ * amber, since "off" is worse than "erroring").
+ */
+export type GroupStatus = 'green' | 'amber' | 'red';
+
+export interface GroupStatusInfo {
+  status: GroupStatus;
+  message: string;
+}
+
+export function groupStatus(
+  rules: GuardrailRule[],
+  errorsByDetector: Record<string, number>,
+): GroupStatusInfo {
+  const off = rules.filter((rule) => !rule.enabled);
+  if (off.length > 0) {
+    return { status: 'red', message: off.length === 1 ? '1 switched off' : `${off.length} switched off` };
+  }
+  const errorTotal = rules.reduce((sum, rule) => sum + (errorsByDetector[rule.detector] ?? 0), 0);
+  if (errorTotal > 0) {
+    return {
+      status: 'amber',
+      message: errorTotal === 1 ? "1 couldn't run" : `${errorTotal} couldn't run`,
+    };
+  }
+  return { status: 'green', message: `${rules.length} ${rules.length === 1 ? 'check' : 'checks'} · all fine` };
+}
+
+/**
+ * Voice & brand has no per-rule enable switch of its own — its "red" is the
+ * same underlying fact Quality & accuracy's policy_compliance row shows as
+ * off: a mandatory policy exists but the check that enforces it isn't
+ * running. Its "amber" is that same check erroring rather than being off.
+ */
+export function voiceGroupStatus(
+  policyCount: number,
+  mandatoryUnenforced: boolean,
+  policyComplianceErrors: number,
+): GroupStatusInfo {
+  if (mandatoryUnenforced) {
+    return { status: 'red', message: 'A mandatory rule isn’t enforced' };
+  }
+  if (policyComplianceErrors > 0) {
+    return {
+      status: 'amber',
+      message:
+        policyComplianceErrors === 1 ? "1 couldn't be checked" : `${policyComplianceErrors} couldn't be checked`,
+    };
+  }
+  return { status: 'green', message: `${policyCount} ${policyCount === 1 ? 'rule' : 'rules'} · all fine` };
+}
+
+const STATUS_TEXT_TONE: Record<GroupStatus, string> = {
+  green: 'group-data-[state=active]:text-good-ink',
+  amber: 'group-data-[state=active]:text-warning-ink',
+  red: 'group-data-[state=active]:text-critical-ink',
+};
+
+function TrafficDot({ status }: { status: GroupStatus }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        'h-[9px] w-[9px] shrink-0 rounded-full',
+        status === 'green' && 'bg-good',
+        status === 'amber' && 'bg-warning',
+        status === 'red' && 'bg-critical',
+      )}
+    />
+  );
+}
+
+function GroupTabTrigger({
+  value,
+  title,
+  info,
+}: {
+  value: string;
+  title: string;
+  info: GroupStatusInfo;
+}) {
+  return (
+    <TabsTrigger value={value}>
+      <TrafficDot status={info.status} />
+      <span className="min-w-0">
+        <span className="block text-[13px] font-semibold">{title}</span>
+        <span className={cn('mt-0.5 block text-[11.5px] text-ink-3', STATUS_TEXT_TONE[info.status])}>
+          {info.message}
+        </span>
+      </span>
+    </TabsTrigger>
+  );
+}
+
 export function RuleGroups({
   onAddRule,
   days = WINDOW_DAYS,
@@ -83,6 +181,7 @@ export function RuleGroups({
 }) {
   const { data: session } = useSession();
   const canGovern = session?.role === 'owner' || session?.role === 'admin';
+  const [activeTab, setActiveTab] = useState<'voice' | 'safety' | 'quality'>('voice');
 
   const policiesQuery = useQuery({ queryKey: ['policies'], queryFn: listPolicies });
   const guardrailsQuery = useQuery({ queryKey: ['guardrails'], queryFn: listGuardrails });
@@ -133,6 +232,17 @@ export function RuleGroups({
   // the only "stepped in" count Voice & brand gets — one number, not a sum.
   const voiceSteppedIn = stats ? (stats.by_detector.policy_compliance ?? 0) : undefined;
 
+  const errorsByDetector = stats?.by_detector_errors ?? {};
+  const policyComplianceRule = rules.find((rule) => rule.detector === 'policy_compliance');
+  const mandatoryUnenforced = hasMandatoryPolicy && policyComplianceRule ? !policyComplianceRule.enabled : false;
+  const voiceStatus = voiceGroupStatus(
+    policies.length,
+    mandatoryUnenforced,
+    errorsByDetector.policy_compliance ?? 0,
+  );
+  const safetyStatus = groupStatus(safetyRules, errorsByDetector);
+  const qualityStatus = groupStatus(qualityRules, errorsByDetector);
+
   return (
     <section>
       <h2 className="text-[15px] font-semibold text-ink">Your rules</h2>
@@ -140,77 +250,87 @@ export function RuleGroups({
         What your AI is told to do, and what runs automatically on every reply.
       </p>
 
-      <div className="mt-4 flex flex-col gap-4">
-        <GroupCard
-          id="voice-and-brand"
-          title="Voice & brand"
-          subtitle="The rules you’ve written — tone, promises, and things your AI should always or never say."
-          meta={`${policies.length} ${policies.length === 1 ? 'rule' : 'rules'} · ${
-            voiceSteppedIn ?? '—'
-          } stepped in`}
-          footer={
-            <button
-              type="button"
-              className="text-[12.5px] font-medium text-brand hover:underline"
-              onClick={onAddRule}
-            >
-              + Add a rule
-            </button>
-          }
-        >
-          {policies.length === 0 ? (
-            <EmptyState
-              className="border-0"
-              title="No policies yet."
-              detail="Rules you write will appear here."
-              action={
-                <Button className="mt-3" variant="soft" size="sm" onClick={onAddRule}>
-                  Add your first rule
-                </Button>
-              }
-            />
-          ) : (
-            policies.map((policy) => (
-              <PolicyRow key={policy.id} policy={policy} canGovern={canGovern} />
-            ))
-          )}
-        </GroupCard>
+      <Tabs
+        value={activeTab}
+        onValueChange={(value) => setActiveTab(value as typeof activeTab)}
+        className="mt-4"
+      >
+        <TabsList aria-label="Your rules, by group">
+          <GroupTabTrigger value="voice" title="Voice & brand" info={voiceStatus} />
+          <GroupTabTrigger value="safety" title="Safety & privacy" info={safetyStatus} />
+          <GroupTabTrigger value="quality" title="Quality & accuracy" info={qualityStatus} />
+        </TabsList>
 
-        <GroupCard
-          id="safety-and-privacy"
-          title="Safety & privacy"
-          subtitle="Automatic checks that run on every reply — instant, no AI review needed."
-          meta={`instant · ${safetySteppedIn ?? '—'} stepped in`}
-        >
-          {safetyRules.length === 0 ? (
-            <EmptyState className="border-0" title="No checks in this group." />
-          ) : (
-            safetyRules.map((rule) => (
-              <ProtectionRow key={rule.detector} rule={rule} canGovern={canGovern} lockedOn={false} />
-            ))
-          )}
-        </GroupCard>
-
-        <GroupCard
-          id="quality-and-accuracy"
-          title="Quality & accuracy"
-          subtitle="Deeper checks an AI reviewer runs after the reply goes out."
-          meta={<JudgeMeta canGovern={canGovern} />}
-        >
-          {qualityRules.length === 0 ? (
-            <EmptyState className="border-0" title="No checks in this group." />
-          ) : (
-            qualityRules.map((rule) => (
-              <ProtectionRow
-                key={rule.detector}
-                rule={rule}
-                canGovern={canGovern}
-                lockedOn={rule.detector === 'policy_compliance' && hasMandatoryPolicy}
+        <TabsContent value="voice">
+          <Card as="section" className="overflow-hidden">
+            <p className="border-b border-hairline px-4 py-2.5 text-[12px] text-ink-3">
+              {policies.length} {policies.length === 1 ? 'rule' : 'rules'} · {voiceSteppedIn ?? '—'}{' '}
+              stepped in
+            </p>
+            {policies.length === 0 ? (
+              <EmptyState
+                className="border-0"
+                title="No policies yet."
+                detail="Rules you write will appear here."
+                action={
+                  <Button className="mt-3" variant="soft" size="sm" onClick={onAddRule}>
+                    Add your first rule
+                  </Button>
+                }
               />
-            ))
-          )}
-        </GroupCard>
-      </div>
+            ) : (
+              policies.map((policy) => (
+                <PolicyRow key={policy.id} policy={policy} canGovern={canGovern} />
+              ))
+            )}
+            <div className="border-t border-hairline px-4 py-2.5 text-right">
+              <button
+                type="button"
+                className="text-[12.5px] font-medium text-brand hover:underline"
+                onClick={onAddRule}
+              >
+                + Add a rule
+              </button>
+            </div>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="safety">
+          <Card as="section" className="overflow-hidden">
+            <p className="border-b border-hairline px-4 py-2.5 text-[12px] text-ink-3">
+              instant · {safetySteppedIn ?? '—'} stepped in
+            </p>
+            {safetyRules.length === 0 ? (
+              <EmptyState className="border-0" title="No checks in this group." />
+            ) : (
+              safetyRules.map((rule) => (
+                <ProtectionRow key={rule.detector} rule={rule} canGovern={canGovern} lockedOn={false} />
+              ))
+            )}
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="quality">
+          <Card as="section" className="overflow-hidden">
+            <p className="border-b border-hairline px-4 py-2.5 text-[12px] text-ink-3">
+              <JudgeMeta canGovern={canGovern} />
+            </p>
+            {qualityRules.length === 0 ? (
+              <EmptyState className="border-0" title="No checks in this group." />
+            ) : (
+              qualityRules.map((rule) => (
+                <ProtectionRow
+                  key={rule.detector}
+                  rule={rule}
+                  canGovern={canGovern}
+                  lockedOn={rule.detector === 'policy_compliance' && hasMandatoryPolicy}
+                  onJumpToVoice={() => setActiveTab('voice')}
+                />
+              ))
+            )}
+          </Card>
+        </TabsContent>
+      </Tabs>
 
       <p className="mt-3 rounded border border-hairline bg-neutral-soft px-3.5 py-3 text-[12.5px] text-ink-2">
         <span className="font-semibold text-ink">Instant vs after the reply:</span> instant
@@ -234,36 +354,6 @@ export function RuleGroups({
         </div>
       )}
     </section>
-  );
-}
-
-function GroupCard({
-  id,
-  title,
-  subtitle,
-  meta,
-  footer,
-  children,
-}: {
-  id: string;
-  title: string;
-  subtitle: string;
-  meta: ReactNode;
-  footer?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <Card as="section" id={id} className="overflow-hidden">
-      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-hairline px-4 py-3">
-        <div>
-          <h3 className="text-[14px] font-semibold text-ink">{title}</h3>
-          <p className="mt-0.5 text-[12px] text-ink-3">{subtitle}</p>
-        </div>
-        <span className="shrink-0 text-[12px] text-ink-3">{meta}</span>
-      </div>
-      {children}
-      {footer && <div className="border-t border-hairline px-4 py-2.5 text-right">{footer}</div>}
-    </Card>
   );
 }
 
@@ -389,10 +479,15 @@ export function ProtectionRow({
   rule,
   canGovern,
   lockedOn,
+  onJumpToVoice,
 }: {
   rule: GuardrailRule;
   canGovern: boolean;
   lockedOn: boolean;
+  /** B2: rows render inside one tab's panel at a time, so the old anchor
+   * link to Voice & brand can't jump to a hidden panel — it switches the
+   * tab instead. Only needed where `lockedOn` can be true (Quality). */
+  onJumpToVoice?: () => void;
 }) {
   const queryClient = useQueryClient();
   const [advanced, setAdvanced] = useState(false);
@@ -446,9 +541,9 @@ export function ProtectionRow({
           {lockedOn && (
             <p className="mt-1.5 text-[12px] text-ink-2">
               Always on while a mandatory policy exists —{' '}
-              <a href="#voice-and-brand" className="text-brand hover:underline">
+              <button type="button" className="text-brand hover:underline" onClick={onJumpToVoice}>
                 see your policies
-              </a>
+              </button>
               .
             </p>
           )}

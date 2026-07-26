@@ -22,6 +22,7 @@ import { Sparkles } from 'lucide-react';
 
 import { Card } from '../components/ui/card';
 import { Skeleton } from '../components/ui/skeleton';
+import { useAskDrawer } from '../layouts/AppShell';
 import {
   actionBreakdown,
   actionOutcome,
@@ -40,7 +41,19 @@ export interface AiSummaryProps {
   windowLabel: string;
 }
 
+// E1 — the three seeded questions, ported verbatim from the mockup's
+// `.ask-row` (§8: "exactly as the mockup renders them"). They don't send
+// anything yet — every chip just opens the empty drawer — so keeping them
+// static here is fine; real suggested-question generation is S1-S5 in the
+// ask-sidebar subproject.
+const ASK_CHIPS = [
+  'Go through my policies',
+  'Which 4 went out unchecked?',
+  'Why was personal data hiding switched off?',
+];
+
 export function AiSummary({ days, windowLabel }: AiSummaryProps) {
+  const openAsk = useAskDrawer();
   const stats = useQuery({
     queryKey: ['guardrail-stats', days],
     queryFn: () => getGuardrailStats(days),
@@ -83,6 +96,26 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
           Summary
         </div>
         <p className="mt-2.5 text-[13.5px] leading-relaxed text-ink-2">{summary}</p>
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={openAsk}
+            className="inline-flex items-center gap-1.5 rounded-full bg-brand-soft px-3 py-1 text-[12px] font-semibold text-brand-ink"
+          >
+            <Sparkles className="h-3 w-3" aria-hidden />
+            Ask about this
+          </button>
+          {ASK_CHIPS.map((label) => (
+            <button
+              key={label}
+              type="button"
+              onClick={openAsk}
+              className="rounded-full border border-hairline-2 bg-surface px-3 py-1 text-[12px] font-medium text-ink-2 transition-colors hover:border-transparent hover:bg-brand-soft hover:text-brand-ink"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <div className="mt-3 flex items-center gap-1.5 text-[11.5px] text-ink-3">
           <span className="h-1.5 w-1.5 rounded-full bg-good" aria-hidden="true" />
           Counted from your data · always current

@@ -40,9 +40,10 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 
+import { AskDrawer } from '../ask/AskDrawer';
 import { ApiError } from '../lib/api';
 import { cn } from '../lib/utils';
 import {
@@ -185,6 +186,19 @@ export function usePageHeader(state: PageHeaderState) {
     setPageHeader(state);
     return () => setPageHeader(null);
   }, [setPageHeader, state.title, state.action]);
+}
+
+/**
+ * E1 — opens the `AskDrawer` mounted once at the bottom of `AppShell`. Any
+ * page reaches it through this hook rather than rendering its own drawer,
+ * the same opt-in-context shape as `usePageHeader` — Trust's summary chips
+ * are the first caller, not the only one; the ask-sidebar subproject adds
+ * more entry points on top of this same context.
+ */
+export const AskDrawerContext = createContext<() => void>(() => {});
+
+export function useAskDrawer() {
+  return useContext(AskDrawerContext);
 }
 
 function SidebarLink({ item }: { item: NavItem }) {
@@ -432,6 +446,8 @@ export function AppShell() {
   const location = useLocation();
   const ThemeIcon = theme === 'dark' ? Sun : Moon;
   const [pageHeader, setPageHeader] = useState<PageHeaderState | null>(null);
+  const [askOpen, setAskOpen] = useState(false);
+  const openAsk = useCallback(() => setAskOpen(true), []);
 
   return (
     <div className="flex h-screen">
@@ -520,10 +536,14 @@ export function AppShell() {
         </header>
         <main className="min-h-0 flex-1 overflow-y-auto">
           <PageHeaderContext.Provider value={setPageHeader}>
-            <Outlet />
+            <AskDrawerContext.Provider value={openAsk}>
+              <Outlet />
+            </AskDrawerContext.Provider>
           </PageHeaderContext.Provider>
         </main>
       </div>
+
+      <AskDrawer isOpen={askOpen} onClose={() => setAskOpen(false)} />
     </div>
   );
 }

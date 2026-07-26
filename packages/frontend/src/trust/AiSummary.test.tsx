@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { GuardrailRule, GuardrailStats } from '../lib/guardrails';
+import { AskDrawerContext } from '../layouts/AppShell';
 import { AiSummary, buildMechanicalSummary } from './AiSummary';
 
 const STATS: GuardrailStats = {
@@ -144,5 +145,31 @@ describe('AiSummary', () => {
 
     await screen.findByText(/checks stepped in 23 times/);
     expect(screen.queryByText(/couldn.t run/)).toBeNull();
+  });
+});
+
+// E1 — the chips just open the drawer; nothing here sends a question or
+// calls a model (that's the ask-sidebar subproject's job).
+describe('AiSummary ask chips', () => {
+  it('every chip opens the drawer and none of them call a model', async () => {
+    stubApi();
+    const openAsk = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <AskDrawerContext.Provider value={openAsk}>
+          <AiSummary days={7} windowLabel="7 days" />
+        </AskDrawerContext.Provider>
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText(/checks stepped in 23 times/);
+
+    fireEvent.click(screen.getByRole('button', { name: /Ask about this/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Go through my policies' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Which 4 went out unchecked?' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Why was personal data hiding switched off?' }));
+
+    expect(openAsk).toHaveBeenCalledTimes(4);
   });
 });

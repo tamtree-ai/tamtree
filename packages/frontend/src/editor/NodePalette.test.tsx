@@ -73,6 +73,31 @@ describe('NodePalette', () => {
     }
   });
 
+  it('badges a declarative node so its provenance is visible (H6)', () => {
+    // Provenance, not capability: it drags, drops and configures exactly like
+    // the code-tier entry beside it — the badge says where it came from, which
+    // is the one thing you cannot tell by looking.
+    const catalog = [
+      ...CATALOG,
+      manifest({
+        name: 'custom.acme-tickets',
+        display_name: 'Acme Tickets',
+        category: 'Apps',
+        tier: 'declarative',
+      }),
+    ];
+    render(
+      <NodePalette
+        flowType="pipeline"
+        definition={PIPELINE_DEF}
+        manifests={new Map(catalog.map((entry) => [entry.name, entry]))}
+        onAdd={() => {}}
+      />,
+    );
+    expect(screen.getByRole('button', { name: /Acme Tickets/ })).toHaveTextContent('YAML');
+    expect(screen.getByRole('button', { name: /HTTP Request/ })).not.toHaveTextContent('YAML');
+  });
+
   it('narrows the list from the search box and shows an empty state', () => {
     render(
       <NodePalette

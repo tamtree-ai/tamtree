@@ -1287,6 +1287,57 @@
         "title": "CodeTestOut",
         "type": "object"
       },
+      "ComponentStateOut": {
+        "properties": {
+          "booted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Booted At"
+          },
+          "component": {
+            "title": "Component",
+            "type": "string"
+          },
+          "converged": {
+            "title": "Converged",
+            "type": "boolean"
+          },
+          "requirements": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Requirements",
+            "type": "array"
+          },
+          "set_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Hash"
+          }
+        },
+        "required": [
+          "component",
+          "booted_at",
+          "set_hash",
+          "requirements",
+          "converged"
+        ],
+        "title": "ComponentStateOut",
+        "type": "object"
+      },
       "Connection": {
         "additionalProperties": false,
         "properties": {
@@ -2550,6 +2601,12 @@
             ],
             "title": "Tier",
             "type": "string"
+          },
+          "version": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
           }
         },
         "required": [
@@ -3402,6 +3459,112 @@
         "title": "GateResultOut",
         "type": "object"
       },
+      "GrantAdditionOut": {
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "version"
+        ],
+        "title": "GrantAdditionOut",
+        "type": "object"
+      },
+      "GrantCredentialOut": {
+        "properties": {
+          "resources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Resources",
+            "type": "array"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "resources"
+        ],
+        "title": "GrantCredentialOut",
+        "type": "object"
+      },
+      "GrantEndpointOut": {
+        "properties": {
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "resources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Resources",
+            "type": "array"
+          },
+          "user_supplied": {
+            "default": false,
+            "description": "True when the host is a `{param.\u2026}` template the installer fills in later, rather than a fixed address. Shown rather than hidden: 'this package sends your data somewhere you will type in' is a trust fact, not an unknown.",
+            "title": "User Supplied",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "host",
+          "resources"
+        ],
+        "title": "GrantEndpointOut",
+        "type": "object"
+      },
+      "GrantsOut": {
+        "description": "What installing this package lets it do (H9/D-H7).\n\nDerived server-side from the package's *validated* specs \u2014 the same objects\nthe runtime executes \u2014 never from anything the publisher wrote in prose. A\npackage cannot understate its own reach because it is not asked to state it.",
+        "properties": {
+          "adds": {
+            "items": {
+              "$ref": "#/components/schemas/GrantAdditionOut"
+            },
+            "title": "Adds",
+            "type": "array"
+          },
+          "credentials": {
+            "items": {
+              "$ref": "#/components/schemas/GrantCredentialOut"
+            },
+            "title": "Credentials",
+            "type": "array"
+          },
+          "endpoints": {
+            "items": {
+              "$ref": "#/components/schemas/GrantEndpointOut"
+            },
+            "title": "Endpoints",
+            "type": "array"
+          },
+          "settings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Settings",
+            "type": "array"
+          }
+        },
+        "title": "GrantsOut",
+        "type": "object"
+      },
       "GuardrailBucketOut": {
         "description": "One point on the Trust Centre timeline (TC-D13): a fixed-width slice\nof the window, gap-filled to zero so the line never has holes.",
         "properties": {
@@ -3737,6 +3900,252 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HttpAuthSpec": {
+        "additionalProperties": false,
+        "description": "Where a credential field is injected into the request (\u00a717.3).",
+        "properties": {
+          "credential_field": {
+            "default": "api_key",
+            "title": "Credential Field",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "header",
+              "query",
+              "basic",
+              "bearer"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "password_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Field"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "HttpAuthSpec",
+        "type": "object"
+      },
+      "HttpOperationSpec": {
+        "additionalProperties": false,
+        "description": "Declarative connector operation (WS2/OC3, \u00a717.3) \u2014 the implementation half\nof a declarative extension, interpreted by a generic core runtime.\n\nOne spec, one runtime, consumed by declarative knowledge sources (G5) and\ndeclarative nodes (H6): the shape is deliberately family-agnostic, because a\nsecond near-identical executor per family is exactly the duplication the\ntwo-tier model exists to prevent.\n\nEvery string field supports `{param.x}` / `{credential.y}` templating\n(`templating.py`), validated here at parse time so a malformed or unsafe spec\nis refused before anything executes.\n\n**Which namespaces are in scope is the embedding spec's call, not this one's.**\nAn operation is family-agnostic, and `{item.x}` is meaningful only where there\n*is* an input item (a declarative node, \u00a76.6 `per_item`). So this validator\nchecks the templates are well *formed* against every known namespace, and each\nembedding spec re-walks the same strings with the namespaces it actually\nadmits \u2014 `DeclarativeNodeSpec` allows `item` in its operation, and\n`KnowledgeSourceSpec` and `LoadOptionsSpec` refuse it. Both checks are parse\ntime, so no spec that references an item it will never have can reach storage.",
+        "properties": {
+          "auth": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HttpAuthSpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "body": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Headers",
+            "type": "object"
+          },
+          "method": {
+            "default": "GET",
+            "enum": [
+              "GET",
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE"
+            ],
+            "title": "Method",
+            "type": "string"
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/HttpPaginationSpec"
+          },
+          "per_item": {
+            "default": false,
+            "title": "Per Item",
+            "type": "boolean"
+          },
+          "query": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Query",
+            "type": "object"
+          },
+          "response": {
+            "$ref": "#/components/schemas/HttpResponseSpec"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "HttpOperationSpec",
+        "type": "object"
+      },
+      "HttpPaginationSpec": {
+        "additionalProperties": false,
+        "description": "How to walk past the first page (\u00a717.3).\n\n`max_pages` is capped at `MAX_PAGES_CAP` by the schema rather than clamped at\nruntime: a spec asking for more is refused where the author can see it, not\nsilently truncated on a server they cannot inspect.",
+        "properties": {
+          "cursor_param": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor Param"
+          },
+          "cursor_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor Path"
+          },
+          "max_pages": {
+            "default": 10,
+            "exclusiveMinimum": 0.0,
+            "maximum": 50.0,
+            "title": "Max Pages",
+            "type": "integer"
+          },
+          "mode": {
+            "default": "none",
+            "enum": [
+              "none",
+              "page",
+              "offset",
+              "cursor"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "offset_param": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset Param"
+          },
+          "page_param": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Param"
+          },
+          "page_size": {
+            "default": 100,
+            "exclusiveMinimum": 0.0,
+            "maximum": 1000.0,
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "size_param": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Param"
+          },
+          "start_page": {
+            "default": 1,
+            "title": "Start Page",
+            "type": "integer"
+          }
+        },
+        "title": "HttpPaginationSpec",
+        "type": "object"
+      },
+      "HttpResponseSpec": {
+        "additionalProperties": false,
+        "description": "How to read the body, and where the records live inside it (\u00a717.3).",
+        "properties": {
+          "format": {
+            "default": "json",
+            "enum": [
+              "json",
+              "jsonl",
+              "csv",
+              "text",
+              "bytes"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "record_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Record Path"
+          }
+        },
+        "title": "HttpResponseSpec",
+        "type": "object"
+      },
       "IdentityOut": {
         "properties": {
           "channel": {
@@ -3757,6 +4166,11 @@
       },
       "ImportRequest": {
         "properties": {
+          "acknowledged_grants": {
+            "default": false,
+            "title": "Acknowledged Grants",
+            "type": "boolean"
+          },
           "credentials": {
             "additionalProperties": {
               "type": "string"
@@ -3956,6 +4370,10 @@
           "description": {
             "title": "Description",
             "type": "string"
+          },
+          "grants": {
+            "$ref": "#/components/schemas/GrantsOut",
+            "description": "H9: what the package will be able to do once installed. Empty for a pure-content package, which then needs no confirmation step."
           },
           "models": {
             "items": {
@@ -4887,6 +5305,30 @@
           "workspaces_remaining"
         ],
         "title": "LeftWorkspace",
+        "type": "object"
+      },
+      "LoadOptionsSpec": {
+        "additionalProperties": false,
+        "description": "A dropdown populated by calling the vendor's own API (D-H4).\n\nThe declarative answer to \"pick a Slack channel\", \"list my projects\". Before\nthis, dynamic options existed only as `load_options_method` \u2014 a *string* naming\na loader compiled into the frontend bundle \u2014 so no third-party extension in\neither tier could ever have one, and the fallback was a text field labelled\n\"Channel ID\". That is the difference between a connector and a form.\n\nBoth mechanisms stay, and they are for different things: the registry is\nright for first-party lookups against Tamtree's own API, this is right for\nthird-party lookups against the vendor's. See `ParamField.load_options`.",
+        "properties": {
+          "label_key": {
+            "title": "Label Key",
+            "type": "string"
+          },
+          "operation": {
+            "$ref": "#/components/schemas/HttpOperationSpec"
+          },
+          "value_key": {
+            "title": "Value Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation",
+          "value_key",
+          "label_key"
+        ],
+        "title": "LoadOptionsSpec",
         "type": "object"
       },
       "LoginBody": {
@@ -5923,6 +6365,74 @@
         "title": "OnlineEvalConfig",
         "type": "object"
       },
+      "OptionOut": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "OptionOut",
+        "type": "object"
+      },
+      "OptionsRequest": {
+        "properties": {
+          "credential_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "values": {
+            "additionalProperties": true,
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "title": "OptionsRequest",
+        "type": "object"
+      },
+      "OptionsResult": {
+        "properties": {
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/OptionOut"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "skipped": {
+            "default": 0,
+            "description": "Records dropped because they carried no value_key or label_key. Reported rather than swallowed: a silently short dropdown is the declarative tier's version of the unauthenticated-request problem.",
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "truncated": {
+            "default": false,
+            "description": "True when the vendor returned more than 500.",
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "options"
+        ],
+        "title": "OptionsResult",
+        "type": "object"
+      },
       "PackageOut": {
         "description": "One declared package and what it resolved to (CN6).",
         "properties": {
@@ -6059,6 +6569,16 @@
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "load_options": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoadOptionsSpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "load_options_method": {
             "anyOf": [
@@ -6360,6 +6880,104 @@
           "contracts"
         ],
         "title": "PluginRequirementOut",
+        "type": "object"
+      },
+      "PluginSetIn": {
+        "properties": {
+          "note": {
+            "default": "",
+            "description": "One line on why, for the history.",
+            "title": "Note",
+            "type": "string"
+          },
+          "requirements": {
+            "description": "Pinned pip requirement lines naming third-party plugin distributions, e.g. ['acme-tamtree-confluence==1.2.0']. Empty declares no third-party plugins. Normalized and sorted before storage.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Requirements",
+            "type": "array"
+          }
+        },
+        "required": [
+          "requirements"
+        ],
+        "title": "PluginSetIn",
+        "type": "object"
+      },
+      "PluginSetOut": {
+        "properties": {
+          "current": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginSetRevisionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/PluginSetRevisionOut"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "set_hash": {
+            "title": "Set Hash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "current",
+          "set_hash",
+          "history"
+        ],
+        "title": "PluginSetOut",
+        "type": "object"
+      },
+      "PluginSetRevisionOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "requirements": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Requirements",
+            "type": "array"
+          },
+          "revision": {
+            "description": "The revision's id; higher is newer.",
+            "title": "Revision",
+            "type": "integer"
+          },
+          "set_hash": {
+            "title": "Set Hash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "requirements",
+          "set_hash",
+          "note",
+          "created_by",
+          "created_at"
+        ],
+        "title": "PluginSetRevisionOut",
         "type": "object"
       },
       "PolicyCreate": {
@@ -6715,6 +7333,19 @@
               }
             ],
             "title": "Credential Id"
+          },
+          "item": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A sample input item for a declarative node whose operation is `per_item` and references `{item.*}` (H6). Without one such an operation cannot be rendered, and the probe says so rather than substituting an empty value.",
+            "title": "Item"
           }
         },
         "title": "ProbeRequest",
@@ -6742,6 +7373,43 @@
           "ok": {
             "title": "Ok",
             "type": "boolean"
+          },
+          "record_count_on_page": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many records the first page actually yielded.",
+            "title": "Record Count On Page"
+          },
+          "sample_records": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Up to 5 records from the first page, size-capped. A trailing \"...truncated\" marker means the list was shortened.",
+            "title": "Sample Records"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "HTTP status of the probe request, when one was made.",
+            "title": "Status"
           }
         },
         "required": [
@@ -7041,6 +7709,43 @@
           "display_name"
         ],
         "title": "ResourceSummary",
+        "type": "object"
+      },
+      "RolloutOut": {
+        "properties": {
+          "components": {
+            "items": {
+              "$ref": "#/components/schemas/ComponentStateOut"
+            },
+            "title": "Components",
+            "type": "array"
+          },
+          "converged": {
+            "title": "Converged",
+            "type": "boolean"
+          },
+          "desired": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginSetRevisionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "desired_set_hash": {
+            "title": "Desired Set Hash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "desired",
+          "desired_set_hash",
+          "components",
+          "converged"
+        ],
+        "title": "RolloutOut",
         "type": "object"
       },
       "RoutingRuleOut": {
@@ -9814,7 +10519,7 @@
     },
     "/v1/node-types": {
       "get": {
-        "description": "The target's node registry for target-pinned validation (DP-B/B5): every\nregistered node type and its current manifest `version`, minus any plugin\nthis workspace has disabled (a pin on a disabled node would fail at run, so\nvalidate must see it as absent). `tamtree validate --against <url>` reads\nthis to check a compiled flow's `type_version` pins + `apiVersion` before a\npush, without a studio round-trip.",
+        "description": "The target's node registry for target-pinned validation (DP-B/B5): every\nregistered node type and its current manifest `version`, minus any plugin\nthis workspace has disabled (a pin on a disabled node would fail at run, so\nvalidate must see it as absent). `tamtree validate --against <url>` reads\nthis to check a compiled flow's `type_version` pins + `apiVersion` before a\npush, without a studio round-trip.\n\nWorkspace-scoped since H6, because half the catalog now is: a declarative\nnode is a row in the workspace's own `declarative_extensions`, and a flow\nvalidated against a target has to see it or every pin on one reads as \"not\ninstalled on the target\". Another tenant's nodes are invisible here.",
         "operationId": "list_node_types_v1_node_types_get",
         "responses": {
           "200": {

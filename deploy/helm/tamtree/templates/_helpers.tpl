@@ -174,6 +174,24 @@ capabilities:
 {{- end -}}
 {{- end -}}
 
+{{/* Pod annotations for every Tamtree Deployment (H11/H12, O2).
+
+     `tamtree.dev/plugin-set-hash` is what makes a plugin rollout a *rolling
+     update* rather than a manual restart: after CI builds an image from the
+     exported requirements, `helm upgrade --set plugins.setHash=<hash>` changes
+     the pod template, and Kubernetes drains and replaces each Deployment with
+     its own machinery. Nothing here watches or reconciles — drain-and-replace
+     is native behaviour, and O2 deliberately adds no controller (D-H8).
+
+     Defaults to "none", so a chart that never sets it renders a stable value
+     and never rolls on its own. Operator `podAnnotations` merge on top. */}}
+{{- define "tamtree.podAnnotations" -}}
+tamtree.dev/plugin-set-hash: {{ .Values.plugins.setHash | default "none" | quote }}
+{{- with .Values.podAnnotations }}
+{{ toYaml . }}
+{{- end }}
+{{- end -}}
+
 {{/* Shared envFrom for every Tamtree role: non-secret ConfigMap + secret. */}}
 {{- define "tamtree.envFrom" -}}
 - configMapRef:

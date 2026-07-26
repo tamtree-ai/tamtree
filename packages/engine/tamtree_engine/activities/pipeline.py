@@ -62,6 +62,7 @@ from tamtree_engine.models import (
     PlanEdge,
     PlanNode,
     PolledRunSpec,
+    PolledTrigger,
     PollFireInput,
     RecordPollErrorInput,
     RunInput,
@@ -77,6 +78,7 @@ from tamtree_engine.models import (
 from tamtree_engine.polling import PER_ITEM_RUN_CAP, FeedTooLargeError, diff_poll_items
 from tamtree_engine.runtime import TQ_DEFAULT, RuntimeContext
 from tamtree_engine.stores import (
+    DeclarativeNodeGate,
     FlowProvider,
     ModelResolver,
     ObjectStore,
@@ -110,6 +112,28 @@ SUBFLOW_NODE_TYPES = frozenset({"tamtree.subworkflow"})
 # The trigger a callable sub-workflow must carry (P9.2): it receives the
 # parent's staged items and declares the `input_schema` contract.
 SUBWORKFLOW_TRIGGER_TYPES = frozenset({"tamtree.subworkflow_trigger"})
+
+# Keys `triggers.config` carries that are the *platform's*, not the author's
+# declared params (H8). Everything else in the row is a param the spec's
+# operation may template, so the two have to be separable — and stating the
+# platform's set is the only direction that stays correct as params are added.
+_POLL_CONFIG_KEYS = frozenset(
+    {
+        "node_id",
+        "credentials",
+        "declarative_type",
+        "dedupe_key",
+        "items_path",
+        "filter",
+        "fire_mode",
+        "interval_minutes",
+        "jitter_seconds",
+        "overlap",
+        "catchup_minutes",
+        "url",
+        "input_schema",
+    }
+)
 
 
 def _node_role(node: NodeInstance, manifest: NodeManifest) -> NodeRole:
@@ -248,8 +272,36 @@ class PipelineActivities:
             raise ApplicationError("worker booted without a flow provider", non_retryable=True)
         return self._ctx.flows
 
-    def _manifests(self) -> dict[str, NodeManifest]:
-        return {name: impl.manifest for name, impl in self._ctx.registry.nodes().items()}
+    async def _manifests(self, workspace_id: str) -> dict[str, NodeManifest]:
+        """The node catalog this workspace sees: the registry, plus its own
+        declarative nodes (H6).
+
+        Workspace-scoped because half of it is tenant data — which is also why
+        this is `async` and takes an id, where it used to be a plain registry
+        read. **Code wins a name clash** (D-G5): `setdefault` leaves an installed
+        implementation in place, so a plugin installed after a row was written
+        takes precedence rather than the row shadowing it."""
+        manifests = {name: impl.manifest for name, impl in self._ctx.registry.nodes().items()}
+        if self._ctx.declarative_nodes is None:
+            return manifests
+        for name, raw in (await self._ctx.declarative_nodes.node_manifests(workspace_id)).items():
+            manifests.setdefault(name, NodeManifest.model_validate(raw))
+        return manifests
+
+    def _node_impl(self, node_type: str, manifest: NodeManifest) -> Any:
+        """The implementation for one step, across both tiers.
+
+        Registry first, then the declarative overlay — the same order and the
+        same precedence as every other resolution point (D-G5). The declarative
+        answer is an adapter satisfying the node's own `execute` shape, so
+        everything downstream of here — the guardrail in-pass, the step record,
+        the usage ledger, the error envelope — is unchanged and unaware."""
+        impl = self._ctx.registry.nodes().get(node_type)
+        if impl is not None:
+            return impl
+        if manifest.tier == "declarative" and self._ctx.declarative_nodes is not None:
+            return _DeclarativeNode(self._ctx.declarative_nodes, manifest)
+        return None
 
     @staticmethod
     def _step_id(run: RunInput, node_id: str) -> str:
@@ -417,7 +469,7 @@ class PipelineActivities:
         start node always executes, pin or not — that is what was asked for.
         """
         definition = await self._definition(run)
-        manifests = self._manifests()
+        manifests = await self._manifests(run.workspace_id)
         plan = ExecutionPlan(definition, manifests)  # validates per §17.10
         start_node_id = await self._start_node_id(run)
         included = {node.id for node in definition.nodes}
@@ -572,9 +624,10 @@ class PipelineActivities:
     ) -> StepResult:
         activity.heartbeat()
         definition = await self._definition(inp.run)
-        manifests = self._manifests()
+        manifests = await self._manifests(inp.run.workspace_id)
         node = next(n for n in definition.nodes if n.id == inp.node_id)
-        impl = self._ctx.registry.nodes().get(node.type)
+        manifest = manifests.get(node.type)
+        impl = None if manifest is None else self._node_impl(node.type, manifest)
         if impl is None:
             raise ApplicationError(
                 f"no node implementation registered for {node.type!r}", non_retryable=True
@@ -796,21 +849,32 @@ class PipelineActivities:
         if trigger is None or not trigger.enabled:
             return []  # deactivated/deleted between the fire and the run
         config = trigger.config
-        url = config.get("url")
-        if not isinstance(url, str) or not url.strip():
-            await runs.record_trigger_state(
-                inp.workspace_id,
-                inp.trigger_id,
-                status="error",
-                error="the trigger has no address configured",
+        # H8: a declarative trigger's address lives in its spec's operation, not
+        # in a `url` param, and its records arrive already extracted by the
+        # operation's own `record_path` — so `items_path` is empty for it.
+        declarative_type = config.get("declarative_type")
+        watermark: str | None = None
+        if isinstance(declarative_type, str) and declarative_type:
+            body, watermark = await self._declarative_poll(
+                inp.workspace_id, declarative_type, trigger
             )
-            return []
-
-        body = await self._fetch_poll(inp.workspace_id, url, config.get("credentials") or {})
+            items_path = ""
+        else:
+            url = config.get("url")
+            if not isinstance(url, str) or not url.strip():
+                await runs.record_trigger_state(
+                    inp.workspace_id,
+                    inp.trigger_id,
+                    status="error",
+                    error="the trigger has no address configured",
+                )
+                return []
+            body = await self._fetch_poll(inp.workspace_id, url, config.get("credentials") or {})
+            items_path = str(config.get("items_path") or "")
         try:
             diff = diff_poll_items(
                 body,
-                items_path=str(config.get("items_path") or ""),
+                items_path=items_path,
                 dedupe_key=str(config.get("dedupe_key") or "id"),
                 seen_keys=trigger.seen_keys,
                 baselined=bool(trigger.cursor.get("baselined")),
@@ -827,6 +891,14 @@ class PipelineActivities:
                 non_retryable=True,
                 category=ApplicationErrorCategory.BENIGN,
             ) from error
+        # The watermark rides in the same durable cursor dict as `baselined`, and
+        # is written in the same transaction as the dedupe state — so a poll that
+        # fails, or whose state write fails, advances neither (H8).
+        next_cursor = (
+            {**diff.next_cursor, "newest_seen": watermark}
+            if watermark is not None
+            else diff.next_cursor
+        )
         if not diff.new_items:
             # Baseline (no backfill), unchanged feed, or everything filtered
             # out: advance dedupe state, no run. `filtered` is its own status so
@@ -836,7 +908,7 @@ class PipelineActivities:
                 inp.workspace_id,
                 inp.trigger_id,
                 status="filtered" if diff.filtered_count else "ok",
-                cursor=diff.next_cursor,
+                cursor=next_cursor,
                 seen_keys=diff.next_seen,
                 error=diff.filter_error,
                 filtered_delta=diff.filtered_count,
@@ -865,7 +937,7 @@ class PipelineActivities:
             inp.flow_id,
             inp.trigger_id,
             specs=specs,
-            cursor=diff.next_cursor,
+            cursor=next_cursor,
             seen_keys=diff.next_seen,
             sample={"item": diff.new_items[0]},
             # TR10b: a fire that creates runs can still have filtered items —
@@ -884,6 +956,77 @@ class PipelineActivities:
                     await self._store().delete_prefix(spec.input_ref)
             return []
         return created
+
+    async def _declarative_poll(
+        self, workspace_id: str, node_type: str, trigger: "PolledTrigger"
+    ) -> tuple[Any, str | None]:
+        """One poll of a declarative trigger (H8): its records, and the watermark.
+
+        The failure envelope is the shipped poll's, deliberately — a vendor being
+        unreachable is an expected fail-soft outcome recorded on the trigger's
+        health row (I8), not a worker fault, and a declarative trigger that
+        reported failures differently would need its own runbook. So the same
+        BENIGN `PollFetchError` comes out, with the same sanitized message: no
+        URL, no secret, nothing that could leak into `trigger_state` (LL6).
+        """
+        if self._ctx.declarative_nodes is None:
+            raise ApplicationError(
+                "this worker cannot run declarative triggers", non_retryable=True
+            )
+        config = trigger.config
+        params = {
+            key: value
+            for key, value in config.items()
+            if key not in _POLL_CONFIG_KEYS and not key.startswith("_")
+        }
+        credential: dict[str, str] | None = None
+        provider = self._credential_provider()
+        refs = config.get("credentials") or {}
+        if isinstance(refs, dict) and refs and provider is not None:
+            credential_id = next(iter(refs.values()), None)
+            if credential_id:
+                credential = await provider.get(workspace_id, str(credential_id))
+        client = SafeHttpClient(
+            block_private=self._ctx.settings.egress_block_private,
+            max_response_bytes=self._ctx.settings.max_poll_response_bytes,
+        )
+        try:
+            return await self._ctx.declarative_nodes.run_trigger_poll(
+                workspace_id,
+                node_type,
+                params=params,
+                credential=credential,
+                watermark=(
+                    str(trigger.cursor.get("newest_seen"))
+                    if trigger.cursor.get("newest_seen")
+                    else None
+                ),
+                http=client,
+            )
+        except KeyError as error:
+            # The spec was deleted (or renamed) out from under a live trigger.
+            # Non-retryable: no amount of waiting brings it back, and the health
+            # row is where the operator should read about it.
+            raise ApplicationError(
+                "this trigger's extension is no longer installed",
+                type="PollFetchError",
+                non_retryable=True,
+                category=ApplicationErrorCategory.BENIGN,
+            ) from error
+        except ResponseTooLargeError as error:
+            raise ApplicationError(
+                "the endpoint returned too much data",
+                type="PollFetchError",
+                category=ApplicationErrorCategory.BENIGN,
+            ) from error
+        except Exception as error:
+            raise ApplicationError(
+                "the endpoint could not be reached",
+                type="PollFetchError",
+                category=ApplicationErrorCategory.BENIGN,
+            ) from error
+        finally:
+            await client.aclose()
 
     async def _fetch_poll(
         self, workspace_id: str, url: str, credential_refs: dict[str, Any]
@@ -1034,7 +1177,8 @@ class PipelineActivities:
         error` so the node fails through its on_error matrix without ever
         starting the child."""
         definition = await self._definition(inp.run)
-        items = (await self._load_inputs(inp.run, definition, self._manifests(), inp.node_id)).get(
+        manifests = await self._manifests(inp.run.workspace_id)
+        items = (await self._load_inputs(inp.run, definition, manifests, inp.node_id)).get(
             "main", []
         )
         child = await self._flows().load(inp.run.workspace_id, inp.flow_id, inp.flow_version)
@@ -1258,6 +1402,63 @@ class PipelineActivities:
             if items is not None:
                 node_items[node.id] = items
         return node_items
+
+
+class _DeclarativeNode:
+    """A workspace declarative node, wearing the `Node` protocol's clothes (H6).
+
+    The whole design of the declarative tier is that nothing downstream of the
+    resolution point knows which tier answered, and this is where that is paid
+    for on the canvas: it exposes `manifest` + `execute(ctx)`, so `_execute_step`
+    plans it, guards it, records it and prices it through exactly the code path a
+    registry node takes. There is no declarative branch in the step machinery,
+    and that is the property worth keeping.
+
+    Everything it needs comes off the context the step already built — params
+    (expression-resolved), the bound credential, the input items, and the
+    egress-policed client. The gate does the one thing this side of the §20.2
+    rule-4 boundary cannot: interpret the spec.
+    """
+
+    def __init__(self, gate: "DeclarativeNodeGate", manifest: NodeManifest) -> None:
+        self.manifest = manifest
+        self._gate = gate
+
+    async def execute(self, ctx: Any) -> dict[str, list[Item]]:
+        params = {param.name: ctx.param(param.name) for param in self.manifest.params}
+        credential = await self._credential(ctx)
+        records = await self._gate.run_node_operation(
+            ctx.workspace_id,
+            self.manifest.name,
+            params=params,
+            credential=credential,
+            items=[item.json_ for item in ctx.input_items("main")],
+            # The step's own client, so the workspace egress policy applies
+            # exactly as it does to the code-tier node beside it (BC-F). In
+            # production this *is* a SafeHttpClient — `ctx.http()` widens the
+            # return type for the §17.3 surface, and this narrows it back.
+            http=cast(SafeHttpClient, ctx.http()),
+        )
+        return {"main": [Item(json=record) for record in records]}
+
+    async def _credential(self, ctx: Any) -> dict[str, str] | None:
+        """The one credential the operation's `auth` draws from, if any.
+
+        One, not a list: `HttpAuthSpec` names a single credential field set, so a
+        second declared requirement would have nowhere to go. An *optional*
+        requirement with nothing bound resolves to `None` and the runtime refuses
+        the request itself if the spec actually authenticates — the same refusal
+        a declarative knowledge source gives, and for the same reason: a silently
+        unauthenticated request produces a 401 the author works backwards from."""
+        requirement = next(iter(self.manifest.credentials), None)
+        if requirement is None:
+            return None
+        try:
+            return cast(dict[str, str], await ctx.credential(requirement.type))
+        except KeyError:
+            if requirement.required:
+                raise
+            return None
 
 
 class _NodeExecutionContext:

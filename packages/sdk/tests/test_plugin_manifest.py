@@ -1,5 +1,10 @@
 import pytest
-from tamtree_sdk import ManifestWarning, PluginManifest, PluginManifestError
+from tamtree_sdk import (
+    ManifestWarning,
+    PluginManifest,
+    PluginManifestError,
+    plugin_settings_prefix,
+)
 
 VALID = """
 [plugin]
@@ -165,3 +170,86 @@ def test_database_permission_parses() -> None:
         """
     )
     assert manifest.capabilities.permissions == ["database"]
+
+
+# -- declared settings (D-H2 / H3) ---------------------------------------------
+
+
+def _manifest(settings: str, name: str = "acme-source") -> PluginManifest:
+    return PluginManifest.from_toml(
+        f"""
+        [plugin]
+        name = "{name}"
+        version = "1.0"
+        kinds = ["knowledge_source"]
+
+        [contracts]
+        sdk = "^1.0"
+
+        [capabilities]
+        settings = {settings}
+        """
+    )
+
+
+def test_the_prefix_helper_slugs_a_name() -> None:
+    """One helper so the validator, the docs and the scaffold cannot disagree."""
+    assert plugin_settings_prefix("acme-source") == "TAMTREE_PLUGIN_ACME_SOURCE_"
+    assert plugin_settings_prefix("acme.tickets") == "TAMTREE_PLUGIN_ACME_TICKETS_"
+    assert plugin_settings_prefix("tamtree-vectorstore-qdrant") == (
+        "TAMTREE_PLUGIN_TAMTREE_VECTORSTORE_QDRANT_"
+    )
+
+
+def test_declared_settings_parse() -> None:
+    manifest = _manifest('["TAMTREE_PLUGIN_ACME_SOURCE_ENDPOINT"]')
+    assert manifest.capabilities.settings == ["TAMTREE_PLUGIN_ACME_SOURCE_ENDPOINT"]
+
+
+def test_settings_default_to_empty() -> None:
+    """BC-A: every manifest written before this field still validates."""
+    manifest = PluginManifest.from_toml(
+        """
+        [plugin]
+        name = "x"
+        version = "1.0"
+        kinds = ["guardrail"]
+
+        [contracts]
+        sdk = "^1.0"
+        """
+    )
+    assert manifest.capabilities.settings == []
+
+
+def test_a_key_outside_the_plugins_namespace_is_refused() -> None:
+    """Otherwise a plugin could claim a core key and read the server's config."""
+    with pytest.raises(PluginManifestError, match="outside this plugin's namespace"):
+        _manifest('["TAMTREE_QDRANT_URL"]')
+
+
+def test_another_plugins_prefix_is_refused() -> None:
+    with pytest.raises(PluginManifestError, match="TAMTREE_PLUGIN_ACME_SOURCE_"):
+        _manifest('["TAMTREE_PLUGIN_OTHER_ENDPOINT"]')
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "TAMTREE_PLUGIN_ACME_SOURCE_API_KEY",
+        "TAMTREE_PLUGIN_ACME_SOURCE_CLIENT_SECRET",
+        "TAMTREE_PLUGIN_ACME_SOURCE_TOKEN",
+        "TAMTREE_PLUGIN_ACME_SOURCE_PASSWORD",
+        "TAMTREE_PLUGIN_ACME_SOURCE_DSN",
+    ],
+)
+def test_a_secret_shaped_key_is_refused(key: str) -> None:
+    """Declared settings are env vars named in the boot inventory — the wrong
+    home for a secret, and the message has to say where the right one is."""
+    with pytest.raises(PluginManifestError, match="credential system"):
+        _manifest(f'["{key}"]')
+
+
+def test_a_key_declared_twice_is_refused() -> None:
+    with pytest.raises(PluginManifestError, match="more than once"):
+        _manifest('["TAMTREE_PLUGIN_ACME_SOURCE_ENDPOINT", "TAMTREE_PLUGIN_ACME_SOURCE_ENDPOINT"]')

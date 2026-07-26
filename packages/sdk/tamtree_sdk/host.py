@@ -102,7 +102,15 @@ class HostServices(Protocol):
         Deliberately not a general settings reader: `Settings` holds the root
         key, the JWT secret and every database URL, and a plugin that could read
         arbitrary keys could read those. The allowlist lives server-side and is
-        covered by a test that refuses to let a secret-shaped key onto it."""
+        covered by a test that refuses to let a secret-shaped key onto it.
+
+        Two sources answer (D-H2). A short **core** allowlist of first-party
+        keys, and the settings a plugin **declared** in its own manifest under
+        `[capabilities] settings`, which resolve from the process environment.
+        Declaring is how a third party's deployment config stops needing a
+        commit to core. Declared keys must sit under
+        `plugin_settings_prefix(name)` and must not be secret-shaped — a secret
+        belongs in the credential system, not an env var."""
         ...
 
     def db(self) -> Any:
@@ -115,6 +123,19 @@ class HostServices(Protocol):
         runtime jail** — an in-process plugin determined to reach an engine could
         import its way to one. `database` plugins are a self-host /
         R7-verified-image mechanism and never reach an untrusted Cloud tenant.
+
+        **Using it opts your plugin out of every future isolation posture,
+        permanently.** Every other service on this Protocol is *remotable* — they
+        are, nearly verbatim, the host-callback table an out-of-process
+        `NodeRuntime` would need (`docs/notes/hot-loadable-extensions.md` §6.2):
+        a credential fetch, an HTTP call, an object-store handle and a ledger
+        append all cross a process boundary unchanged. A live `AsyncEngine` does
+        not. A plugin holding one cannot run in an R3 pod, cannot be executed
+        remotely, and cannot ever reach Cloud — not by policy, but because there
+        is nothing to hand it. It exists for adapters that own their own tables
+        (the pgvector case) and should be treated as that, not as a general
+        convenience: if you want it for a lookup, take the lookup through
+        `credential()`, `http()` or a param instead.
 
         Returns `Any` rather than `AsyncEngine` because the SDK does not depend
         on SQLAlchemy; the caller knows the type it asked for."""

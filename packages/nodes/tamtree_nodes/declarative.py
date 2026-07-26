@@ -12,9 +12,11 @@ rules, which have to be enforceable at validation time. `packages/engine` reache
 this only through the registry (import-linter Rule 4), like every other node
 implementation.
 
-**Not in scope here:** wiring declarative *nodes* into the palette. Making
-`NodeManifest.http` executable from the canvas is a separate follow-on; this
-delivers the spec's runtime, and the declarative knowledge source consumes it.
+Both consumers are now live: the declarative knowledge source (G5) and, since H6,
+the declarative *node* on the canvas — the same executor, reached through the
+engine's `DeclarativeNodeGate` seam rather than by a second implementation. The
+only thing a node adds is the `{item.*}` namespace, which is opt-in per call
+(`item=`), so a knowledge source cannot accidentally acquire it.
 """
 
 import csv
@@ -27,7 +29,12 @@ from urllib.parse import quote, quote_plus, urlsplit, urlunsplit
 
 from tamtree_sdk.http_client import SafeHttpClient, credential_auth_headers
 from tamtree_sdk.manifest import HttpOperationSpec, HttpPaginationSpec
-from tamtree_sdk.templating import TemplateError, render_template
+from tamtree_sdk.templating import (
+    DEFAULT_NAMESPACES,
+    NAMESPACE_ITEM,
+    TemplateError,
+    render_template,
+)
 
 __all__ = [
     "DeclarativeOperationError",
@@ -50,20 +57,32 @@ class DeclarativeOperationError(RuntimeError):
 
 
 def _render_url(
-    spec: HttpOperationSpec, params: Mapping[str, Any], credential: dict[str, str]
+    spec: HttpOperationSpec,
+    params: Mapping[str, Any],
+    credential: dict[str, str],
+    item: Mapping[str, Any] | None,
+    namespaces: frozenset[str],
 ) -> str:
     """Render the URL template, encoding each position for what it is.
 
     Value substitution, not concatenation: the template is split into its
     components *first*, then each part is rendered with the encoder that
     position requires. A param carrying `../`, `?x=1` or `#frag` therefore lands
-    as an opaque path segment instead of restructuring the request.
+    as an opaque path segment instead of restructuring the request — and an item
+    field, which is vendor data rather than author config, gets exactly the same
+    treatment for exactly the same reason.
     """
     parts = urlsplit(spec.url)
 
     def render(text: str, encode: Callable[[str], str], where: str) -> str:
         return render_template(
-            text, params=dict(params), credential=credential, encode=encode, where=where
+            text,
+            params=dict(params),
+            credential=credential,
+            item=item,
+            encode=encode,
+            where=where,
+            namespaces=namespaces,
         )
 
     def opaque(value: str) -> str:
@@ -82,6 +101,8 @@ def _render_mapping(
     template: Mapping[str, str],
     params: Mapping[str, Any],
     credential: dict[str, str],
+    item: Mapping[str, Any] | None,
+    namespaces: frozenset[str],
     *,
     where: str,
 ) -> dict[str, str]:
@@ -91,31 +112,55 @@ def _render_mapping(
     is sent verbatim. The newline refusal in `render_template` is what makes that
     safe — encoding here as well would double-encode every query value.
     """
+
+    def render(text: str, where: str) -> str:
+        return render_template(
+            text,
+            params=dict(params),
+            credential=credential,
+            item=item,
+            where=where,
+            namespaces=namespaces,
+        )
+
     rendered: dict[str, str] = {}
     for key, value in template.items():
-        name = render_template(
-            key, params=dict(params), credential=credential, where=f"{where} name"
-        )
-        rendered[name] = render_template(
-            value, params=dict(params), credential=credential, where=f"{where}[{key!r}]"
-        )
+        rendered[render(key, f"{where} name")] = render(value, f"{where}[{key!r}]")
     return rendered
 
 
 def _render_body(
-    value: Any, params: Mapping[str, Any], credential: dict[str, str], where: str
+    value: Any,
+    params: Mapping[str, Any],
+    credential: dict[str, str],
+    item: Mapping[str, Any] | None,
+    namespaces: frozenset[str],
+    where: str,
 ) -> Any:
+    def render(text: str, where: str) -> str:
+        return render_template(
+            text,
+            params=dict(params),
+            credential=credential,
+            item=item,
+            where=where,
+            namespaces=namespaces,
+        )
+
     if isinstance(value, str):
-        return render_template(value, params=dict(params), credential=credential, where=where)
+        return render(value, where)
     if isinstance(value, dict):
         return {
-            render_template(str(k), params=dict(params), credential=credential, where=where): (
-                _render_body(v, params, credential, f"{where}.{k}")
+            render(str(k), where): _render_body(
+                v, params, credential, item, namespaces, f"{where}.{k}"
             )
             for k, v in value.items()
         }
     if isinstance(value, list):
-        return [_render_body(v, params, credential, f"{where}[{i}]") for i, v in enumerate(value)]
+        return [
+            _render_body(v, params, credential, item, namespaces, f"{where}[{i}]")
+            for i, v in enumerate(value)
+        ]
     return value
 
 
@@ -171,6 +216,11 @@ def extract_records(payload: Any, record_path: str | None, *, where: str = "resp
     A missing path is an error, not an empty result: "the API returned nothing"
     and "your `record_path` is wrong" are different problems, and collapsing them
     is how a misconfigured source looks like an empty one forever.
+
+    The message names the keys that *are* there (H4). It is the difference
+    between "error" and "you wrote `data.items`; the response has `results`" —
+    the single most useful thing a declarative author can be told, and the reason
+    it lives here rather than in the probe: the ingest path deserves it too.
     """
     if not record_path:
         return payload
@@ -181,10 +231,24 @@ def extract_records(payload: Any, record_path: str | None, *, where: str = "resp
         if not isinstance(current, Mapping) or segment not in current:
             raise DeclarativeOperationError(
                 f"{where}: record_path {record_path!r} does not resolve — "
-                f"no {'.'.join(walked)!r} in the response"
+                f"no {'.'.join(walked)!r} in the response ({_present_keys(current)})"
             )
         current = current[segment]
     return current
+
+
+def _present_keys(value: Any, *, limit: int = 20) -> str:
+    """What the author is actually looking at, where the walk stopped."""
+    if isinstance(value, Mapping):
+        keys = sorted(str(key) for key in value)
+        if not keys:
+            return "that object is empty"
+        shown = keys[:limit]
+        suffix = f", +{len(keys) - limit} more" if len(keys) > limit else ""
+        return f"available keys there: {', '.join(shown)}{suffix}"
+    if isinstance(value, list):
+        return f"that position holds a list of {len(value)}, not an object"
+    return f"that position holds {type(value).__name__}, not an object"
 
 
 def parse_records(data: bytes, response_format: str, *, where: str = "response") -> list[Any]:
@@ -270,6 +334,7 @@ async def execute_operation(
     *,
     params: Mapping[str, Any] | None = None,
     credential: dict[str, str] | None = None,
+    item: Mapping[str, Any] | None = None,
     http: SafeHttpClient,
 ) -> AsyncIterator[Any]:
     """Run the operation, yielding one record per result.
@@ -278,16 +343,30 @@ async def execute_operation(
     records, or `max_pages` is reached. Every request goes through the caller's
     `SafeHttpClient`, so the workspace egress policy and the SSRF controls apply —
     the declarative tier gets **no** private-range exception (§17.3).
+
+    `item` is the §6.6 input item a declarative node is running for, and passing
+    it is what admits `{item.*}` to the render (H6/D-H5). A caller that passes
+    none gets the two namespaces every spec has, so a knowledge source cannot
+    resolve an item placeholder even if its spec somehow carried one.
     """
     params = params or {}
     credential = credential or {}
     pagination = spec.pagination
+    namespaces = DEFAULT_NAMESPACES | {NAMESPACE_ITEM} if item is not None else DEFAULT_NAMESPACES
 
     try:
-        url = _render_url(spec, params, credential)
-        base_headers = _render_mapping(spec.headers, params, credential, where="headers")
-        base_query = _render_mapping(spec.query, params, credential, where="query")
-        body = _render_body(spec.body, params, credential, "body") if spec.body else None
+        url = _render_url(spec, params, credential, item, namespaces)
+        base_headers = _render_mapping(
+            spec.headers, params, credential, item, namespaces, where="headers"
+        )
+        base_query = _render_mapping(
+            spec.query, params, credential, item, namespaces, where="query"
+        )
+        body = (
+            _render_body(spec.body, params, credential, item, namespaces, "body")
+            if spec.body
+            else None
+        )
     except TemplateError as exc:
         raise DeclarativeOperationError(str(exc)) from exc
     _apply_auth(spec, credential, base_headers, base_query)
@@ -347,6 +426,12 @@ async def execute_operation_for_items(
 
     When `per_item` is false the items are ignored and the operation runs once —
     the spec, not the caller, decides whether input fans out.
+
+    An item reaches the templates as `{item.<field>}` and **only** that way (H6).
+    It used to be merged into `params`, which meant an item field silently
+    shadowed a declared param of the same name: the request an author read in the
+    spec was not the request that went out, and nothing said so. Two namespaces
+    cannot collide.
     """
     base = dict(params or {})
     if not spec.per_item:
@@ -355,6 +440,6 @@ async def execute_operation_for_items(
         return
     for item in items:
         async for record in execute_operation(
-            spec, params={**base, **item}, credential=credential, http=http
+            spec, params=base, credential=credential, item=item, http=http
         ):
             yield record

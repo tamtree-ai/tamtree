@@ -1,10 +1,12 @@
 """Programmatic connector base (WS2, P5.1).
 
 The launch connectors subclass ``ProgrammaticNode`` and implement ``execute``.
-Declarative ``HttpOperationSpec`` execution is no longer deferred: the spec and
-its runtime ship (§17.3, ``tamtree_nodes.declarative``) and serve the declarative
-tier. What remains is wiring declarative *nodes* into the palette, so a node still
-arrives here.
+This is the **code** tier of the node family. Since H6 a node may equally arrive
+as a ``Node`` resource — a workspace's YAML row, interpreted by the generic
+§17.3 runtime (``tamtree_sdk.declarative_node_spec``) — and the two are
+indistinguishable downstream of the palette: both materialize a ``NodeManifest``
+and both execute as an ordinary step. Subclass this when the operation is not a
+REST call, or needs a library, or transforms data on the way through.
 """
 
 from typing import ClassVar

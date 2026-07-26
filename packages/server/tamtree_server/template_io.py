@@ -24,6 +24,7 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 from pydantic import ValidationError
@@ -47,12 +48,15 @@ from tamtree_sdk import (
     ToolRequirement,
     uuid7,
 )
-from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES
+from tamtree_sdk.declarative_node_spec import DeclarativeNodeSpec
+from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES, GROUP_NODES
 from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec
 from tamtree_sdk.semver import satisfies
 
 from tamtree_server.declarative_extensions import (
     DeclarativeExtensionClash,
+    SpecVersionError,
+    declarative_node_manifests_on,
     upsert_declarative_extension,
 )
 
@@ -68,6 +72,7 @@ _KIND_DIRS = {
     "Policy": "policies",
     "KnowledgeBase": "knowledge",
     "KnowledgeSource": "knowledge-sources",
+    "Node": "nodes",
 }
 
 # The kb columns a template carries — config only, never documents (§17.9).
@@ -110,8 +115,9 @@ class InstallResult:
     personas: dict[str, str] = field(default_factory=dict)
     knowledge_bases: dict[str, str] = field(default_factory=dict)
     policies: dict[str, str] = field(default_factory=dict)
-    # G5: declarative extensions installed from the package (name -> row id).
+    # G5/H6: declarative extensions installed from the package (name -> row id).
     knowledge_sources: dict[str, str] = field(default_factory=dict)
+    nodes: dict[str, str] = field(default_factory=dict)
 
 
 # -- slugs / serialization -----------------------------------------------------
@@ -285,7 +291,7 @@ def lint_external_slot_refs(package: TemplatePackage) -> None:
     for path, resource in package.resources:
         resource_findings: list[str] = []
         spec = resource.spec
-        if resource.kind == "KnowledgeSource":
+        if resource.kind in ("KnowledgeSource", "Node"):
             spec = {key: value for key, value in spec.items() if key != "operation"}
         _walk_slot_urls(spec, "", resource_findings)
         findings.extend(f"{path}: {f}" for f in resource_findings)
@@ -297,6 +303,124 @@ def lint_external_slot_refs(package: TemplatePackage) -> None:
             "as a slot and reference it by slot name so the importer can bind their own",
             detail=findings,
         )
+
+
+# -- install-time consent (H9/D-H7) ---------------------------------------------
+
+
+@dataclass
+class GrantEndpoint:
+    host: str
+    resources: list[str] = field(default_factory=list)
+    # True when the host is a `{param.…}` template rather than a literal. "This
+    # package sends your data to a host you will type in later" is exactly what
+    # an installer should be told, and it is not a lesser fact than a fixed host.
+    user_supplied: bool = False
+
+
+@dataclass
+class GrantCredential:
+    type: str
+    resources: list[str] = field(default_factory=list)
+
+
+@dataclass
+class GrantAddition:
+    kind: str
+    name: str
+    version: int = 1
+
+
+@dataclass
+class PackageGrants:
+    """What installing this package will let it do — **derived, never declared**.
+
+    D-H7: the import pipeline already scanned for the *publisher's* mistakes and
+    showed the *installer* nothing about what the package would do, while the
+    artifact contained every fact needed. So this reads the validated specs — the
+    same objects the runtime will execute — rather than any prose the publisher
+    wrote. A package cannot understate its own reach, because it is not asked.
+    """
+
+    endpoints: list[GrantEndpoint] = field(default_factory=list)
+    credentials: list[GrantCredential] = field(default_factory=list)
+    adds: list[GrantAddition] = field(default_factory=list)
+    settings: list[str] = field(default_factory=list)
+
+    def is_empty(self) -> bool:
+        """True when there is nothing to consent to.
+
+        A pure-content package — flows, agents, personas — reaches nothing and
+        wants no credential, and interrupting its install with a confirm step
+        would train people to click through the ones that matter.
+        """
+        return not (self.endpoints or self.credentials or self.adds or self.settings)
+
+
+def _host_of(url: str) -> tuple[str, bool]:
+    """The host an operation's URL points at, and whether the installer supplies it.
+
+    Parsed off the raw template rather than a rendered URL, because nothing is
+    rendered yet: a `{param.host}` authority stays as written and is flagged. G4
+    already forbids `{credential.*}` here, so a templated authority can only ever
+    be config the installer will provide.
+    """
+    authority = urlsplit(url).netloc or url
+    return authority, "{" in authority
+
+
+def derive_package_grants(package: TemplatePackage) -> PackageGrants:
+    """The consent summary for one package (H9).
+
+    Every declarative resource contributes: its operation's host (and, for a
+    trigger, its poll's), every `load_options` dropdown's host — which is a real
+    egress the config form performs, and would be a dishonest omission — and the
+    credential types it asks for.
+    """
+    endpoints: dict[tuple[str, bool], list[str]] = {}
+    credentials: dict[str, list[str]] = {}
+    adds: list[GrantAddition] = []
+
+    for kind, model in (("KnowledgeSource", KnowledgeSourceSpec), ("Node", DeclarativeNodeSpec)):
+        for resource in package.by_kind(kind):
+            try:
+                spec = model.model_validate(resource.spec)
+            except ValidationError:
+                # An invalid spec is the *installer's* 422 from the install
+                # itself, with a far better message than anything this could
+                # say. Summarizing it here would turn a validation error into a
+                # confusing consent error.
+                continue
+            name = spec.kind
+            adds.append(GrantAddition(kind=kind, name=name, version=spec.version))
+            operations = [
+                spec.poll_or_action if isinstance(spec, DeclarativeNodeSpec) else spec.operation
+            ]
+            operations += [
+                param.load_options.operation
+                for param in spec.params
+                if param.load_options is not None
+            ]
+            for operation in operations:
+                endpoints.setdefault(_host_of(operation.url), []).append(name)
+            for requirement in spec.credentials:
+                credentials.setdefault(requirement.type, []).append(name)
+
+    return PackageGrants(
+        endpoints=[
+            GrantEndpoint(host=host, resources=sorted(set(names)), user_supplied=templated)
+            for (host, templated), names in sorted(endpoints.items())
+        ],
+        credentials=[
+            GrantCredential(type=type_, resources=sorted(set(names)))
+            for type_, names in sorted(credentials.items())
+        ],
+        adds=sorted(adds, key=lambda addition: (addition.kind, addition.name)),
+        # Declared plugin settings (H3) belong to the *code* tier, which a
+        # template cannot carry — stated as empty rather than omitted, so the
+        # shape does not change when a future carrier can.
+        settings=[],
+    )
 
 
 # -- plugin requirements (§17.8 fail-fast) --------------------------------------
@@ -505,6 +629,37 @@ async def export_flow_package(
         if used_source_kinds
         else []
     )
+    # H6 export closure, the node family's version of the same rule: a
+    # declarative node travels when an exported flow actually steps through it.
+    # `manifests` holds only the registry, so a node type missing from it is
+    # either a declarative one or absent entirely — the query settles which, and
+    # a type that is neither simply yields no row (the import then fails on the
+    # flow, which is the honest outcome for a package that names a node nobody
+    # has).
+    used_node_types = sorted(
+        {
+            node.type
+            for definition in definitions.values()
+            for node in definition.nodes
+            if node.type not in manifests
+        }
+    )
+    declarative_node_rows = (
+        list(
+            (
+                await conn.execute(
+                    text(
+                        "SELECT name, spec, managed_by FROM declarative_extensions"
+                        " WHERE family = :family AND name = ANY(CAST(:names AS text[]))"
+                        " ORDER BY name"
+                    ),
+                    {"family": GROUP_NODES, "names": used_node_types},
+                )
+            ).all()
+        )
+        if used_node_types
+        else []
+    )
     policy_rows = await _rows(
         "SELECT p.id, p.name, p.enforcement::text AS enforcement, v.content_md"
         " FROM policies p JOIN policy_versions v ON v.id = p.active_version_id"
@@ -643,6 +798,13 @@ async def export_flow_package(
     for source in declarative_source_rows:
         raw = source.spec if isinstance(source.spec, dict) else json.loads(source.spec)
         _add("KnowledgeSource", _slugify(str(source.name)), str(source.name), raw)
+    for declarative_node in declarative_node_rows:
+        raw = (
+            declarative_node.spec
+            if isinstance(declarative_node.spec, dict)
+            else json.loads(declarative_node.spec)
+        )
+        _add("Node", _slugify(str(declarative_node.name)), str(declarative_node.name), raw)
     for agent_id, agent in agents.items():
         model_slot = None
         if agent.model_profile_id is not None:
@@ -933,32 +1095,44 @@ async def _install_template_package(
         )
         result.knowledge_bases[kb.metadata.name] = kb_id
 
-    for source in package.by_kind("KnowledgeSource"):
-        # A declarative extension: validated here so a malformed spec fails the
-        # install rather than the first ingest, and refused outright when a code
-        # plugin already owns the kind (D-G5 — code wins, and the clash is
-        # surfaced at the moment the author can still rename it).
-        try:
-            source_spec = KnowledgeSourceSpec.model_validate(source.spec)
-        except ValidationError as error:
-            raise TemplateError(
-                "template_invalid",
-                f"KnowledgeSource {source.metadata.name!r} is not a valid spec",
-                detail=str(error),
-            ) from error
-        try:
-            row_id = await upsert_declarative_extension(
-                conn,
-                workspace_id=workspace_id,
-                family=GROUP_KNOWLEDGE_SOURCES,
-                name=source_spec.kind,
-                spec=source.spec,
-                registry=registry,
-                managed_by=source.metadata.managed_by,
-            )
-        except DeclarativeExtensionClash as error:
-            raise TemplateError("declarative_extension_clash", str(error)) from error
-        result.knowledge_sources[source.metadata.name] = row_id
+    # The declarative extensions a package can carry. One loop over both kinds
+    # (H6 added `Node`) rather than a block each: the install rules — validate
+    # here so a malformed spec fails the install rather than the first *use*,
+    # refuse a code-tier clash (D-G5), refuse an unbumped version (D-H1) — are
+    # family-agnostic, and two copies of them would drift.
+    for kind, family, model, installed in (
+        ("KnowledgeSource", GROUP_KNOWLEDGE_SOURCES, KnowledgeSourceSpec, result.knowledge_sources),
+        ("Node", GROUP_NODES, DeclarativeNodeSpec, result.nodes),
+    ):
+        for resource in package.by_kind(kind):
+            try:
+                spec_model = model.model_validate(resource.spec)
+            except ValidationError as error:
+                raise TemplateError(
+                    "template_invalid",
+                    f"{kind} {resource.metadata.name!r} is not a valid spec",
+                    detail=str(error),
+                ) from error
+            try:
+                row_id = await upsert_declarative_extension(
+                    conn,
+                    workspace_id=workspace_id,
+                    family=family,
+                    name=spec_model.kind,
+                    spec=resource.spec,
+                    registry=registry,
+                    managed_by=resource.metadata.managed_by,
+                )
+            except DeclarativeExtensionClash as error:
+                raise TemplateError("declarative_extension_clash", str(error)) from error
+            except SpecVersionError as error:
+                # The upgrade path (D-H1): re-importing a package over an
+                # installed extension is the case versions exist for. A package
+                # carrying changed content at the same or a lower version is
+                # refused with both versions named, so the publisher learns
+                # before the consumer does.
+                raise TemplateError("spec_version_not_bumped", str(error)) from error
+            installed[resource.metadata.name] = row_id
 
     from tamtree_server.agents_api import _insert_version, _VersionFields
 
@@ -1099,7 +1273,13 @@ async def _install_template_package(
                     )
                 node["credentials"][cred_type] = mapped_credential_id
         rewritten = FlowDefinition.model_validate(data)
-        _validate_definition(rewritten, registry)
+        # On this connection: a package may install a `Node` resource and a flow
+        # that uses it in the same transaction (H6).
+        _validate_definition(
+            rewritten,
+            registry,
+            extra_manifests=await declarative_node_manifests_on(conn, workspace_id),
+        )
         await _check_skill_attachments(conn, rewritten, registry)
         flow_type, task_queue = _flow_routing(rewritten)
         await conn.execute(

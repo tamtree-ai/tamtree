@@ -25,6 +25,8 @@ if TYPE_CHECKING:
     from tamtree_engine import RuntimeContext
     from tamtree_sdk.plugin_manifest import PluginManifest
 
+    from tamtree_server.template_io import PackageGrants
+
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
 
 
@@ -123,6 +125,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.agentresolver import PostgresAgentResolver
     from tamtree_server.crypto import EnvelopeCrypto, resolve_root_key
     from tamtree_server.db import create_engine
+    from tamtree_server.declarative_extensions import PostgresDeclarativeNodeGate
     from tamtree_server.events import RedisRunEventStream
     from tamtree_server.flowprovider import PostgresFlowProvider
     from tamtree_server.guardrail_gateway import PgGuardrailGateway
@@ -234,6 +237,10 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         flows=flows,
         runs=PostgresRunStore(db_engine),
         plugins=PostgresPluginGate(db_engine),
+        # H6: the workspace's declarative nodes. The engine plans and dispatches
+        # them like any other step; this is the seam that interprets the spec,
+        # on the side of §20.2 rule 4 where `tamtree_nodes` may be imported.
+        declarative_nodes=PostgresDeclarativeNodeGate(db_engine, registry=registry),
         events=events,
         # Same root key as the API (§7): the worker decrypts model credentials
         # sealed by /api/models. With an ephemeral dev key both processes must
@@ -282,6 +289,7 @@ def _run_worker(queues: list[str], namespace: str | None, debug: bool = False) -
     from tamtree_engine.temporal import run_worker
 
     from tamtree_server.audit_sink import record_plugin_inventory
+    from tamtree_server.plugin_set import record_plugin_set_boot
     from tamtree_server.settings import Settings
     from tamtree_server.telemetry import configure_telemetry
 
@@ -318,6 +326,14 @@ def _run_worker(queues: list[str], namespace: str | None, debug: bool = False) -
         await record_plugin_inventory(
             context.registry.audit_sink(), context.registry, component="worker"
         )
+        # H11/O2: and reports that set where the rollout view can read it. Its
+        # own short-lived engine, mirroring the boot-guard above — the worker's
+        # long-lived pools belong to the runtime context, not to boot bookkeeping.
+        report_engine = create_engine(settings.worker_database_url())
+        try:
+            await record_plugin_set_boot(report_engine, context.registry, component="worker")
+        finally:
+            await report_engine.dispose()
         await run_worker(context)
 
     asyncio.run(_main())
@@ -431,6 +447,25 @@ def _seed(ollama: bool) -> int:
     return 0
 
 
+def _render_grants(grants: "PackageGrants") -> str:
+    """The consent summary as something an operator reads in a terminal (H9).
+
+    Endpoints first, deliberately: where a package sends tenant data is the
+    trust decision, and the credentials and additions are detail beside it.
+    """
+    lines = ["", "This package will be able to:"]
+    for endpoint in grants.endpoints:
+        suffix = "  (you supply this address)" if endpoint.user_supplied else ""
+        lines.append(f"  • call {endpoint.host}{suffix}")
+        lines.append(f"      for: {', '.join(endpoint.resources)}")
+    for credential in grants.credentials:
+        lines.append(f"  • use a {credential.type!r} credential")
+        lines.append(f"      for: {', '.join(credential.resources)}")
+    for addition in grants.adds:
+        lines.append(f"  • add the {addition.kind} {addition.name!r} (v{addition.version})")
+    return "\n".join([*lines, ""])
+
+
 def _parse_mappings(pairs: list[str], flag: str) -> dict[str, str]:
     mappings: dict[str, str] = {}
     for pair in pairs:
@@ -456,6 +491,7 @@ def _template(args: "argparse.Namespace") -> int:
     from tamtree_server.settings import Settings
     from tamtree_server.template_io import (
         TemplateError,
+        derive_package_grants,
         export_flow_package,
         install_template_package,
         load_package_dir,
@@ -488,6 +524,20 @@ def _template(args: "argparse.Namespace") -> int:
                         if source.is_dir()
                         else parse_package_zip(source.read_bytes())
                     )
+                    grants = derive_package_grants(package)
+                    if not grants.is_empty():
+                        # H9: the same consent surface the API enforces, in the
+                        # place a self-hoster actually installs from. Printed
+                        # rather than summarized: the operator is the installer
+                        # here, and there is no UI to show it to them.
+                        print(_render_grants(grants))
+                        if not args.accept_grants:
+                            print(
+                                "refusing to install without --accept-grants —"
+                                " review the above first",
+                                file=sys.stderr,
+                            )
+                            return 1
                     result = await install_template_package(
                         conn,
                         args.workspace,
@@ -1596,6 +1646,90 @@ def _dev(args: "argparse.Namespace") -> int:
     return 0
 
 
+def _extension_eject(args: "argparse.Namespace") -> int:
+    """`tamtree extension eject` (H7/D-H6): a declarative extension, converted
+    into the code-tier package G10 scaffolds — pre-filled, and one-way.
+
+    Two sources for the spec, because a declarative extension legitimately lives
+    in two places: `--file` reads the resource YAML a git-sync'd or packaged
+    extension *is* on disk, and `--workspace` reads the row an installed one is
+    in the database. Same renderer either way, so the two cannot produce
+    different packages from the same spec.
+    """
+    import sys
+
+    from tamtree_server.eject_extension import render_eject, spec_from_resource_file
+    from tamtree_server.scaffold import ScaffoldError
+
+    if bool(args.file) == bool(args.workspace):
+        print(
+            "tamtree extension eject: pass exactly one of --file <spec.yaml> or --workspace <id>",
+            file=sys.stderr,
+        )
+        return 2
+
+    try:
+        if args.file:
+            path = Path(args.file)
+            if not path.is_file():
+                print(f"cannot eject: no such file {path}", file=sys.stderr)
+                return 2
+            spec = spec_from_resource_file(path.read_text())
+        else:
+            spec = _installed_declarative_spec(args.workspace, args.family, args.name)
+        files = render_eject(spec, family=args.family, name=args.name)
+    except ScaffoldError as exc:
+        print(f"cannot eject: {exc}", file=sys.stderr)
+        return 2
+
+    root = Path(args.out or args.name).resolve()
+    if root.exists() and any(root.iterdir()):
+        print(f"cannot eject: {root} exists and is not empty", file=sys.stderr)
+        return 2
+    for rel, content in sorted(files.items()):
+        dest = root / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(content)
+    print(f"ejected {args.family} extension {args.name!r} to {root}")
+    print("this conversion is one-way — see README.md before retiring the resource")
+    print(f"next: cd {root.name} && uv sync && tamtree plugin test .")
+    return 0
+
+
+def _installed_declarative_spec(workspace_id: str, family: str, name: str) -> dict[str, Any]:
+    """The stored spec for one installed declarative extension.
+
+    Read through `declarative_extension_rows`, the same workspace-scoped query
+    the inventory and the engine use — so `eject` cannot see a row a user could
+    not, even running on the server's own host."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from tamtree_server.declarative_extensions import declarative_extension_rows
+    from tamtree_server.scaffold import ScaffoldError
+    from tamtree_server.scaffold_extension import family_group
+    from tamtree_server.settings import Settings
+
+    group = family_group(family)
+
+    async def read() -> dict[str, Any]:
+        engine = create_async_engine(Settings().runtime_database_url())
+        try:
+            rows = await declarative_extension_rows(engine, workspace_id, group)
+        finally:
+            await engine.dispose()
+        spec = rows.get(name)
+        if spec is None:
+            raise ScaffoldError(
+                f"no declarative {family} extension named {name!r} in workspace "
+                f"{workspace_id} (installed: {sorted(rows) or 'none'})"
+            )
+        return spec
+
+    return asyncio.run(read())
+
+
 def _plugin(args: "argparse.Namespace") -> int:
     """P9.8 `tamtree plugin test [path]` (§20.5): validate the manifest, then
     run the plugin's contract tests with the plugin dir on PYTHONPATH so the
@@ -1619,6 +1753,114 @@ def _plugin(args: "argparse.Namespace") -> int:
     env["PYTHONPATH"] = str(path) + os.pathsep + env.get("PYTHONPATH", "")
     print(f"running contract tests in {tests_dir} ...")
     return _run_pytest(tests_dir, path, env)
+
+
+def _plugin_export_requirements(args: "argparse.Namespace") -> int:
+    """`tamtree plugin export-requirements` (H12): render the declared plugin
+    set as the file the image build installs.
+
+    The one source of truth is the `plugin_set` table; this file is its rendering
+    and is never hand-edited. `--check` is the drift gate: it renders and
+    compares without writing, so CI (or an operator about to build) finds out
+    that the committed file disagrees with the declaration *before* shipping an
+    image whose contents nobody declared.
+    """
+    import asyncio
+    import sys
+
+    from tamtree_server.db import create_engine
+    from tamtree_server.plugin_set import read_declared_plugin_set, render_requirements_file
+    from tamtree_server.settings import Settings
+
+    settings = Settings()
+
+    async def _render() -> str:
+        # The owner URL: this is an operator command run beside the deployment,
+        # like `db upgrade` and `keys rotate-root`, not a request-path read.
+        engine = create_engine(settings.database_url)
+        try:
+            return render_requirements_file(await read_declared_plugin_set(engine))
+        finally:
+            await engine.dispose()
+
+    rendered = asyncio.run(_render())
+    if args.out is None:
+        if args.check:
+            print("tamtree plugin export-requirements: --check needs --out", file=sys.stderr)
+            return 2
+        sys.stdout.write(rendered)
+        return 0
+
+    target = Path(args.out)
+    if args.check:
+        current = target.read_text(encoding="utf-8") if target.is_file() else ""
+        if current == rendered:
+            print(f"{target}: matches the declared plugin set")
+            return 0
+        print(
+            f"{target}: does not match the declared plugin set — it is generated,"
+            " not hand-edited. Re-run without --check to regenerate it, then rebuild"
+            " the image.",
+            file=sys.stderr,
+        )
+        return 1
+    target.write_text(rendered, encoding="utf-8")
+    print(f"wrote {target}")
+    return 0
+
+
+def _plugin_rollout(args: "argparse.Namespace") -> int:
+    """`tamtree plugin rollout` (H12): has the declared plugin set actually
+    reached the running processes?
+
+    Reads the same two tables the admin API's rollout view does, over the
+    database rather than over HTTP: this is the command a `make` target and a CD
+    step call, and neither has a studio session to authenticate with. Exit 1
+    while divergent, so `--wait` composes into a script that must not proceed.
+    """
+    import asyncio
+    import time
+
+    from tamtree_server.db import create_engine
+    from tamtree_server.plugin_set import read_boot_reports, read_declared_plugin_set
+    from tamtree_server.settings import Settings
+
+    settings = Settings()
+
+    async def _poll() -> bool:
+        engine = create_engine(settings.database_url)
+        deadline = time.monotonic() + (args.timeout if args.wait else 0.0)
+        try:
+            while True:
+                declared = await read_declared_plugin_set(engine)
+                reports = await read_boot_reports(engine)
+                revision = "none" if declared.revision is None else str(declared.revision)
+                print(f"declared: revision {revision}  hash {declared.set_hash[:12]}")
+                if declared.requirements:
+                    for line in declared.requirements:
+                        print(f"  {line}")
+                if not reports:
+                    print("components: none have reported a boot yet")
+                for report in reports:
+                    converged = report.set_hash == declared.set_hash
+                    mark = "converged" if converged else "DIVERGED"
+                    print(
+                        f"  {report.component:<10} {mark:<10} hash {report.set_hash[:12]}"
+                        f"  booted {report.booted_at.isoformat(timespec='seconds')}"
+                    )
+                    if not converged and report.requirements != declared.requirements:
+                        print(f"    running: {', '.join(report.requirements) or '(none)'}")
+                # No reports is *not* converged: nothing has confirmed anything.
+                done = bool(reports) and all(r.set_hash == declared.set_hash for r in reports)
+                if done or time.monotonic() >= deadline:
+                    return done
+                await asyncio.sleep(args.interval)
+        finally:
+            await engine.dispose()
+
+    converged = asyncio.run(_poll())
+    print("rollout: converged" if converged else "rollout: NOT converged")
+    return 0 if converged else 1
 
 
 @dataclass
@@ -1883,6 +2125,15 @@ def main(argv: list[str] | None = None) -> int:
         metavar="SLOT=MODEL_PROFILE_ID",
         help="bind a model slot (repeatable)",
     )
+    install.add_argument(
+        "--accept-grants",
+        action="store_true",
+        help=(
+            "confirm what the package will be able to do (external endpoints, "
+            "credentials, extensions it adds). Required only when there is "
+            "something to confirm"
+        ),
+    )
 
     login = subparsers.add_parser("login", help="store an instance URL + API key as a context")
     login.add_argument("url", help="base URL of the Tamtree instance, e.g. https://tamtree.example")
@@ -2017,13 +2268,58 @@ def main(argv: list[str] | None = None) -> int:
         "--timeout", type=float, default=120.0, help="max seconds to poll (default 120)"
     )
 
-    plugin = subparsers.add_parser("plugin", help="plugin authoring tools (P9.8, §20.5)")
+    extension = subparsers.add_parser("extension", help="declarative-extension tools (H7)")
+    extension_sub = extension.add_subparsers(dest="extension_command", required=True)
+    eject = extension_sub.add_parser(
+        "eject", help="convert a declarative extension into a code-tier plugin (one-way)"
+    )
+    eject.add_argument(
+        "--family", required=True, help="extension family, e.g. 'knowledge_sources' or 'nodes'"
+    )
+    eject.add_argument(
+        "--name", required=True, help="the extension's name (its `kind`), e.g. 'acme-tickets'"
+    )
+    eject.add_argument(
+        "--file", default=None, help="read the spec from a resource YAML instead of the workspace"
+    )
+    eject.add_argument(
+        "--workspace", default=None, help="workspace id whose installed extension to eject"
+    )
+    eject.add_argument("--out", default=None, help="target directory (default: ./<name>)")
+
+    plugin = subparsers.add_parser(
+        "plugin", help="plugin authoring tools (P9.8, §20.5) and rollout ops (H12)"
+    )
     plugin_sub = plugin.add_subparsers(dest="plugin_command", required=True)
     plugin_test = plugin_sub.add_parser(
         "test", help="validate the manifest and run the SDK contract tests"
     )
     plugin_test.add_argument(
         "path", nargs="?", default=".", help="plugin directory (default: current dir)"
+    )
+    plugin_export = plugin_sub.add_parser(
+        "export-requirements",
+        help="render the declared plugin set as the image build's requirements file (H12)",
+    )
+    plugin_export.add_argument(
+        "--out", default=None, help="write to this path (default: print to stdout)"
+    )
+    plugin_export.add_argument(
+        "--check",
+        action="store_true",
+        help="exit 1 if --out disagrees with the declared set (drift gate; writes nothing)",
+    )
+    plugin_rollout = plugin_sub.add_parser(
+        "rollout", help="report which components are running the declared plugin set (H12)"
+    )
+    plugin_rollout.add_argument(
+        "--wait", action="store_true", help="poll until every component has converged"
+    )
+    plugin_rollout.add_argument(
+        "--timeout", type=float, default=180.0, help="max seconds to wait (default 180)"
+    )
+    plugin_rollout.add_argument(
+        "--interval", type=float, default=3.0, help="seconds between polls (default 3)"
     )
 
     args = parser.parse_args(argv)
@@ -2074,6 +2370,12 @@ def main(argv: list[str] | None = None) -> int:
         return _eval_run(args)
     elif args.command == "replay":
         return _replay(args)
+    elif args.command == "extension":
+        return _extension_eject(args)
+    elif args.command == "plugin" and args.plugin_command == "export-requirements":
+        return _plugin_export_requirements(args)
+    elif args.command == "plugin" and args.plugin_command == "rollout":
+        return _plugin_rollout(args)
     elif args.command == "plugin":
         return _plugin(args)
     return 0

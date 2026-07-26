@@ -1051,6 +1051,7 @@ the <code>acme-tickets</code> knowledge source in
 <span class="nt">spec</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">acme-tickets</span><span class="w">              </span><span class="c1"># the source_kind documents reference</span>
 <span class="w">  </span><span class="nt">display_name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Acme Tickets</span>
+<span class="w">  </span><span class="nt">version</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1</span><span class="w">                      </span><span class="c1"># bump on every change (see &quot;Changing it later&quot;)</span>
 <span class="w">  </span><span class="nt">params</span><span class="p">:</span><span class="w">                         </span><span class="c1"># the config form, same fields as a node&#39;s</span>
 <span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="nv">project</span><span class="p p-Indicator">,</span><span class="nt"> label</span><span class="p">:</span><span class="w"> </span><span class="nv">Project</span><span class="p p-Indicator">,</span><span class="nt"> type</span><span class="p">:</span><span class="w"> </span><span class="nv">string</span><span class="p p-Indicator">,</span><span class="nt"> required</span><span class="p">:</span><span class="w"> </span><span class="nv">true</span><span class="p p-Indicator">}</span>
 <span class="w">  </span><span class="nt">credentials</span><span class="p">:</span>
@@ -1077,6 +1078,138 @@ else's instance days after install:</p>
 <li><code>{{</code> and <code>}}</code> escape literal braces, and a stray brace is an error rather than
   text that reaches the wire looking substituted.</li>
 </ul>
+<h2 id="give-a-field-a-real-dropdown">Give a field a real dropdown<a class="headerlink" href="#give-a-field-a-real-dropdown" title="Permanent link">&para;</a></h2>
+<p>A param whose choices come from the vendor — "which project", "which channel" —
+declares how to fetch them instead of asking the user for an opaque id:</p>
+<div class="highlight"><pre><span></span><code><span class="w">  </span><span class="nt">params</span><span class="p">:</span>
+<span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">project</span>
+<span class="w">      </span><span class="nt">label</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Project</span>
+<span class="w">      </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">options</span>
+<span class="w">      </span><span class="nt">load_options</span><span class="p">:</span>
+<span class="w">        </span><span class="nt">operation</span><span class="p">:</span>
+<span class="w">          </span><span class="nt">url</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">https://api.acme.example/v2/projects</span>
+<span class="w">          </span><span class="nt">response</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">record_path</span><span class="p">:</span><span class="w"> </span><span class="nv">values</span><span class="p p-Indicator">}</span>
+<span class="w">        </span><span class="nt">value_key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">id</span><span class="w">           </span><span class="c1"># the record field stored in the config</span>
+<span class="w">        </span><span class="nt">label_key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">name</span><span class="w">         </span><span class="c1"># the record field the user reads</span>
+</code></pre></div>
+<p>The form posts its <strong>current values</strong> to resolve it, so one field can depend on
+an earlier answer:</p>
+<div class="highlight"><pre><span></span><code><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">board</span>
+<span class="w">      </span><span class="nt">label</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Board</span>
+<span class="w">      </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">options</span>
+<span class="w">      </span><span class="nt">load_options</span><span class="p">:</span>
+<span class="w">        </span><span class="nt">operation</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">url</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;https://api.acme.example/v2/projects/{param.project}/boards&quot;</span><span class="p p-Indicator">}</span>
+<span class="w">        </span><span class="nt">value_key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">id</span>
+<span class="w">        </span><span class="nt">label_key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">name</span>
+</code></pre></div>
+<p>Pick a different project and the board list re-fetches; type in an unrelated
+field and it does not. <code>{param.x}</code> must name a declared param, checked when the
+spec is parsed like everywhere else. Pagination is capped at three pages — a list
+that long wants a searchable field, not more pages — and the response is capped
+at 500 options. Records missing <code>value_key</code> or <code>label_key</code> are skipped and
+<em>counted</em>, and the count is shown, because a silently short list sends you
+looking in the wrong place. So does an empty one after a failed fetch, which is
+why a failure renders as an error and never as an empty dropdown.</p>
+<p><code>load_options_method</code> still exists and is not deprecated: it names a loader
+compiled into Tamtree's own frontend, which is the right tool for listing
+Tamtree's own objects (<code>listKnowledgeBases</code>). <code>load_options</code> is the tool for
+listing the vendor's. Static <code>options</code> beat both.</p>
+<h2 id="see-a-response-before-you-ship-it">See a response before you ship it<a class="headerlink" href="#see-a-response-before-you-ship-it" title="Permanent link">&para;</a></h2>
+<p>Press <strong>Test connection</strong> on the source's config form, or call the endpoint
+directly:</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span>/api/extensions/knowledge_sources/acme-tickets/probe<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-d<span class="w"> </span><span class="s1">&#39;{&quot;config&quot;: {&quot;project&quot;: &quot;SUP&quot;}, &quot;credential_id&quot;: &quot;...&quot;}&#39;</span>
+</code></pre></div>
+<p>It runs <strong>your operation</strong>, one page, through the same runtime an ingest uses —
+not a separate validator that could disagree with it — and hands back up to five
+records:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">&quot;ok&quot;</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;status&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">200</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;record_count_on_page&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">37</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">&quot;sample_records&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">&quot;id&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;subject&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;...&quot;</span><span class="p">}]}</span>
+</code></pre></div>
+<p>Get <code>record_path</code> wrong — everybody does, the first time — and it says so with
+the keys that are actually there:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">&quot;ok&quot;</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;status&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">200</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">&quot;detail&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;response: record_path &#39;data.items&#39; does not resolve — no &#39;data&#39; in</span>
+<span class="s2">            the response (available keys there: meta, results)&quot;</span><span class="p">}</span>
+</code></pre></div>
+<p>Pagination is forced to one page, so testing a source configured for ten makes
+exactly one request. The URL goes through the same egress policy a real run
+does: a probe is a normal call, not a way around it, and a private-range address
+is refused here too. Samples are capped at five records and 16 KiB, with a
+trailing <code>"...truncated"</code> marker when the list was shortened — never silently.</p>
+<h2 id="react-to-the-vendor-a-polling-trigger">React to the vendor: a polling trigger<a class="headerlink" href="#react-to-the-vendor-a-polling-trigger" title="Permanent link">&para;</a></h2>
+<p>An action node runs when a flow reaches it. A <strong>trigger</strong> starts the flow — and
+for most integrations that is where the value is. Give a <code>Node</code> resource a
+<code>trigger</code> block instead of an <code>operation</code> and it lands on the palette as a
+trigger:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">apiVersion</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">tamtree.dev/v1</span>
+<span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Node</span>
+<span class="nt">metadata</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">acme-new-tickets</span>
+<span class="nt">spec</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">custom.acme-new-tickets</span>
+<span class="w">  </span><span class="nt">display_name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">New Acme ticket</span>
+<span class="w">  </span><span class="nt">version</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1</span>
+<span class="w">  </span><span class="nt">params</span><span class="p">:</span>
+<span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt"> name</span><span class="p">:</span><span class="w"> </span><span class="nv">project</span><span class="p p-Indicator">,</span><span class="nt"> label</span><span class="p">:</span><span class="w"> </span><span class="nv">Project</span><span class="p p-Indicator">,</span><span class="nt"> type</span><span class="p">:</span><span class="w"> </span><span class="nv">string</span><span class="p p-Indicator">,</span><span class="nt"> required</span><span class="p">:</span><span class="w"> </span><span class="nv">true</span><span class="w"> </span><span class="p p-Indicator">}</span>
+<span class="w">  </span><span class="nt">trigger</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">operation</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">url</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">https://api.acme.example/v2/projects/{param.project}/tickets</span>
+<span class="w">      </span><span class="nt">response</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt"> record_path</span><span class="p">:</span><span class="w"> </span><span class="nv">data.items</span><span class="w"> </span><span class="p p-Indicator">}</span>
+<span class="w">    </span><span class="nt">interval_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">300</span>
+<span class="w">    </span><span class="nt">dedupe_key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">id</span><span class="w">            </span><span class="c1"># required — there is no keyless trigger</span>
+<span class="w">    </span><span class="nt">cursor</span><span class="p">:</span><span class="w">                   </span><span class="c1"># optional; omit for dedupe-only</span>
+<span class="w">      </span><span class="nt">mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">newest_seen</span>
+<span class="w">      </span><span class="nt">record_field</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">updated_at</span>
+<span class="w">      </span><span class="nt">request_param</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">since</span>
+</code></pre></div>
+<p><code>dedupe_key</code> names the field that identifies a record across checks. It is
+required because the fallback — hashing the whole record — re-fires whenever any
+field changes, which is how a polling integration becomes a notification storm.</p>
+<p><code>cursor</code> is the efficient half, not the correct half. Without it every check
+re-fetches the same window and drops what it has seen, which is right but
+wasteful on a large feed. With <code>newest_seen</code>, the highest <code>record_field</code> seen so
+far is sent back as <code>request_param</code> on the next check, so the vendor returns less.</p>
+<h3 id="what-you-inherit-and-what-you-cannot-ask-for">What you inherit, and what you cannot ask for<a class="headerlink" href="#what-you-inherit-and-what-you-cannot-ask-for" title="Permanent link">&para;</a></h3>
+<p>Everything that makes polling safe is the platform's and applies unchanged: the
+first check <strong>baselines</strong> (it records what is there and starts nothing, so
+activating over a feed of 10,000 rows does not start 10,000 runs), the newest
+5,000 keys are remembered, a check returning more than that is refused rather
+than tracked unreliably, <em>once per new item</em> is capped at 25 runs per check, a
+failed check is recorded on the trigger and retried next interval, and every
+request goes through the same egress policy as everything else.</p>
+<p><code>interval_s</code> is <strong>clamped</strong> to the instance minimum rather than refused — the
+interval is yours, but the floor is the operator's.</p>
+<p>Four things are deliberately not expressible in v1:</p>
+<table>
+<thead>
+<tr>
+<th>Not available</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Backfill</td>
+<td>The first check always baselines. Making that conditional would turn a guarantee into "unless the package asked otherwise".</td>
+</tr>
+<tr>
+<td>REST hooks / subscribe-unsubscribe</td>
+<td>Receiving a vendor callback safely needs an identity to point them at and a secret to verify with — that is not a field in a schema.</td>
+</tr>
+<tr>
+<td>Opaque server cursors</td>
+<td>Their expiry and gap behaviour are vendor-specific; that is the code tier's job.</td>
+</tr>
+<tr>
+<td>Per-record transforms</td>
+<td>Reshaping what fired is the flow's job. A trigger that also transformed would be two things.</td>
+</tr>
+</tbody>
+</table>
+<p>Test a trigger's operation with the same <strong>Test</strong> button an action node has — it
+runs one page and shows you the records. It does not fire the trigger, so testing
+never starts a run.</p>
 <h2 id="install-it">Install it<a class="headerlink" href="#install-it" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code>tamtree<span class="w"> </span>template<span class="w"> </span>package<span class="w"> </span>.
 tamtree<span class="w"> </span>template<span class="w"> </span>install<span class="w"> </span>&lt;package&gt;<span class="w">      </span><span class="c1"># into any workspace</span>
@@ -1086,6 +1219,22 @@ credential the resource declared, and gates promotion. Then the source is
 selectable when creating a KB, and the studio renders its <code>params</code> through the
 generic config form — <strong>no source-specific frontend code</strong>, which is the payoff of
 one manifest shape across both tiers.</p>
+<h2 id="changing-it-later">Changing it later<a class="headerlink" href="#changing-it-later" title="Permanent link">&para;</a></h2>
+<p>Every edit to a published spec carries a <strong>version bump</strong>. Change anything —
+the URL, the pagination mode, the record mapping — and raise <code>version</code>; the
+server refuses (422) a changed spec whose version stayed put, whether it arrives
+over the API, over git sync or in a re-imported package. The message names the
+installed version and the one to bump to.</p>
+<p>Two things this deliberately does <em>not</em> do. It does not auto-bump: a server that
+quietly renumbers your file legitimizes the exact silent mutation the rule exists
+to surface. And it does not treat formatting as change — comparison is over the
+validated spec, so reordering keys or writing out a default costs you nothing.</p>
+<p>A republish with identical content at a higher version is fine. Going <em>down</em> is
+never allowed, even with identical content, because consumers record the version
+they ran against and a version that moves both ways makes that record useless.
+Recording is all it is today: a flow or an ingest run notes the version it
+resolved, but nothing pins to one — per-use pinning is a marketplace-track
+question, and recording keeps it answerable.</p>
 <h2 id="clashes">Clashes<a class="headerlink" href="#clashes" title="Permanent link">&para;</a></h2>
 <p>A declarative extension may not shadow a code plugin of the same name: the install
 is refused with a 422 naming the plugin. Code wins because an operator-installed
@@ -1095,6 +1244,40 @@ the clash is always surfaced, never silent.</p>
 both carriers, because neither is more authoritative and a silently shadowed type
 would put a user's secret in a differently-shaped record than the form they
 filled in.)</p>
+<h2 id="outgrowing-the-declarative-tier">Outgrowing the declarative tier<a class="headerlink" href="#outgrowing-the-declarative-tier" title="Permanent link">&para;</a></h2>
+<p>A spec is the right home right up until it is not. Eject when you need something
+the generic runtime does not carry:</p>
+<ul>
+<li><strong>it is not a REST call</strong> — a vendor SDK, a database wire protocol, S3;</li>
+<li><strong>it needs a library</strong> — a signature scheme, an OAuth refresh dance, a parser;</li>
+<li><strong>the data needs work on the way through</strong> — reshaping, joining two calls,
+  anything the response mapping cannot express.</li>
+</ul>
+<p>Inverted, that is n8n's one-sentence rule: if it is an HTTP request with config
+in and records out, keep the spec, because a spec needs no release to change.</p>
+<div class="highlight"><pre><span></span><code>tamtree<span class="w"> </span>extension<span class="w"> </span>eject<span class="w"> </span>--family<span class="w"> </span>knowledge_sources<span class="w"> </span>--name<span class="w"> </span>acme-tickets<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--file<span class="w"> </span>knowledge-sources/acme-tickets.yaml<span class="w"> </span>--out<span class="w"> </span>./acme-tickets
+</code></pre></div>
+<p>You get the same package <code>tamtree new plugin</code> scaffolds — same manifest, same
+entry point, same conformance suite — <strong>pre-filled</strong>: your <code>ExtensionManifest</code>
+copied across with <code>tier</code> flipped to <code>code</code> and the version carried over, the
+<code>HttpOperationSpec</code> embedded as a module-level <code>SPEC</code>, and <code>fetch</code>/<code>execute</code>
+written out against it, including the record mapping spelled out in Python
+rather than interpreted. Read it, then change it.</p>
+<p><code>--file</code> reads the resource YAML; <code>--workspace &lt;id&gt;</code> reads an installed row.
+Both go through one renderer, so they cannot produce different packages.</p>
+<p><strong>The conversion is one-way.</strong> Nothing reads the ejected Python back into a
+spec, and nothing will — round-tripping would mean the code has to stay
+expressible as a spec forever, which is the constraint you just left. Eject does
+not delete the resource either: installs that already resolve it keep working
+until you retire it deliberately (the generated <code>README.md</code> says how, and in
+what order).</p>
+<p><strong>The parity test is the safety net.</strong> <code>tests/test_parity.py</code> freezes what the
+<em>declarative</em> runtime produced for a sample record, computed at eject time by
+the runtime your extension was actually running under. That is what makes
+"behaviour-identical on day one" a checkable claim rather than a hope: keep it
+passing while you refactor, and change it deliberately when you change behaviour
+on purpose.</p>
 <hr />
 <h2 id="reference">Reference<a class="headerlink" href="#reference" title="Permanent link">&para;</a></h2>
 <ul>
@@ -1103,6 +1286,21 @@ filled in.)</p>
 <li><a href="../cloud-extensibility/">Cloud extensibility</a> — why the tier split falls where
   it does.</li>
 <li><a href="../self-hosting/#installing-plugins">Self-hosting</a> — the operator's side.</li>
+<li><a href="../building-a-package/#shipping-a-second-version">Building a package</a> — how the
+  two tiers upgrade, and why it should shape which one you pick.</li>
+</ul>
+<h3 id="prior-art">Prior art<a class="headerlink" href="#prior-art" title="Permanent link">&para;</a></h3>
+<p>The two-tier split is not novel, and the places it was taken from are worth
+reading if you are designing an extension rather than writing one:</p>
+<ul>
+<li><strong>Zapier</strong> — trigger-first, with a one-way Visual Builder → CLI conversion.
+  That conversion is the direct precedent for
+  <a href="#outgrowing-the-declarative-tier">eject</a>, and the reason it is one-way.</li>
+<li><strong>n8n</strong> — the declarative/programmatic node split, and the community-node rule
+  of <em>zero external runtime dependencies</em> that the R7 criterion adopts.</li>
+<li><strong>Airbyte</strong> — the low-code connector spec (declarative streams, pagination
+  strategies, incremental sync), which is what a <code>trigger</code> cursor is a much
+  smaller version of.</li>
 </ul>
 
 

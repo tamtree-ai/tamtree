@@ -75,6 +75,44 @@ export interface ProbeResult {
   ok: boolean;
   detail: string;
   capabilities: Record<string, unknown> | null;
+  /** Declarative tier only (H4) — a code-tier probe runs the extension's own
+   *  check and has no response to show, so these are null there. Seeing the
+   *  records is the point: it is the only way an author can tell a right
+   *  `record_path` from a wrong one before the spec ships. */
+  status: number | null;
+  sample_records: unknown[] | null;
+  record_count_on_page: number | null;
+}
+
+export interface ExtensionOption {
+  value: string;
+  label: string;
+}
+
+export interface OptionsResult {
+  options: ExtensionOption[];
+  /** Records the vendor returned without the spec's `value_key`/`label_key`.
+   *  Surfaced rather than swallowed — a silently short list sends an author
+   *  looking in the wrong place. */
+  skipped: number;
+  truncated: boolean;
+}
+
+/** Populate one param's dropdown by calling the vendor's API (H5/D-H4).
+ *
+ *  `values` is the form's current state, so an operation may reference other
+ *  declared params: pick a project, then list that project's boards. */
+export function loadParamOptions(
+  family: string,
+  name: string,
+  param: string,
+  body: { values: Record<string, unknown>; credential_id?: string | null },
+): Promise<OptionsResult> {
+  return api<OptionsResult>(
+    `/api/extensions/${encodeURIComponent(family)}/${encodeURIComponent(name)}` +
+      `/options/${encodeURIComponent(param)}`,
+    { method: 'POST', body },
+  );
 }
 
 export function listExtensions(family: ExtensionFamily | string): Promise<ExtensionPage> {

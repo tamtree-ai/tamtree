@@ -7,6 +7,7 @@ from ..models.param_field_type import ParamFieldType
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.load_options_spec import LoadOptionsSpec
     from ..models.param_field_display_options_type_0 import ParamFieldDisplayOptionsType0
     from ..models.param_option import ParamOption
 
@@ -24,6 +25,7 @@ class ParamField:
         default (Union[Unset, Any]):
         description (Union[None, Unset, str]):
         display_options (Union['ParamFieldDisplayOptionsType0', None, Unset]):
+        load_options (Union['LoadOptionsSpec', None, Unset]):
         load_options_method (Union[None, Unset, str]):
         options (Union[None, Unset, list['ParamOption']]):
         required (Union[Unset, bool]):  Default: False.
@@ -35,11 +37,13 @@ class ParamField:
     default: Union[Unset, Any] = UNSET
     description: Union[None, Unset, str] = UNSET
     display_options: Union["ParamFieldDisplayOptionsType0", None, Unset] = UNSET
+    load_options: Union["LoadOptionsSpec", None, Unset] = UNSET
     load_options_method: Union[None, Unset, str] = UNSET
     options: Union[None, Unset, list["ParamOption"]] = UNSET
     required: Union[Unset, bool] = False
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.load_options_spec import LoadOptionsSpec
         from ..models.param_field_display_options_type_0 import ParamFieldDisplayOptionsType0
 
         label = self.label
@@ -63,6 +67,14 @@ class ParamField:
             display_options = self.display_options.to_dict()
         else:
             display_options = self.display_options
+
+        load_options: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.load_options, Unset):
+            load_options = UNSET
+        elif isinstance(self.load_options, LoadOptionsSpec):
+            load_options = self.load_options.to_dict()
+        else:
+            load_options = self.load_options
 
         load_options_method: Union[None, Unset, str]
         if isinstance(self.load_options_method, Unset):
@@ -99,6 +111,8 @@ class ParamField:
             field_dict["description"] = description
         if display_options is not UNSET:
             field_dict["display_options"] = display_options
+        if load_options is not UNSET:
+            field_dict["load_options"] = load_options
         if load_options_method is not UNSET:
             field_dict["load_options_method"] = load_options_method
         if options is not UNSET:
@@ -110,6 +124,7 @@ class ParamField:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.load_options_spec import LoadOptionsSpec
         from ..models.param_field_display_options_type_0 import ParamFieldDisplayOptionsType0
         from ..models.param_option import ParamOption
 
@@ -147,6 +162,23 @@ class ParamField:
             return cast(Union["ParamFieldDisplayOptionsType0", None, Unset], data)
 
         display_options = _parse_display_options(d.pop("display_options", UNSET))
+
+        def _parse_load_options(data: object) -> Union["LoadOptionsSpec", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                load_options_type_0 = LoadOptionsSpec.from_dict(data)
+
+                return load_options_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["LoadOptionsSpec", None, Unset], data)
+
+        load_options = _parse_load_options(d.pop("load_options", UNSET))
 
         def _parse_load_options_method(data: object) -> Union[None, Unset, str]:
             if data is None:
@@ -188,6 +220,7 @@ class ParamField:
             default=default,
             description=description,
             display_options=display_options,
+            load_options=load_options,
             load_options_method=load_options_method,
             options=options,
             required=required,

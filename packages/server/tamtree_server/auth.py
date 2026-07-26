@@ -1223,20 +1223,32 @@ async def accept_invite(
 
 @studio_router.get("/node-types")
 async def node_types(request: Request, ctx: WorkspaceDep) -> dict[str, Any]:
-    """Manifest catalog for the editor (palette, port handles, param panel)."""
+    """Manifest catalog for the editor (palette, port handles, param panel).
+
+    Both tiers since H6: the workspace's declarative nodes arrive as ordinary
+    `NodeManifest`s, so the palette lists them and the param panel renders them
+    with no new field types — which was the whole point of D-G2's shared field
+    vocabulary. `tier` on each manifest is provenance for the badge, never a
+    behavioural branch (G9's rule).
+    """
+    from tamtree_server.declarative_extensions import resolve_node_manifests
+
     registry = getattr(request.app.state, "registry", None)
     if registry is None:
         raise ApiError(500, "internal", "plugin registry is not initialized")
     disabled: set[str] = set()
     v1 = getattr(request.app.state, "v1", None)
+    engine = None
     if v1 is not None:
         from tamtree_server.plugins_api import disabled_plugins
 
         disabled = await disabled_plugins(v1, ctx.workspace_id)
+        engine = v1.db
+    manifests = await resolve_node_manifests(registry, workspace_id=ctx.workspace_id, engine=engine)
     node_plugins = registry.node_plugins()
     items = [
-        impl.manifest.model_dump(mode="json")
-        for name, impl in sorted(registry.nodes().items())
+        manifest.model_dump(mode="json")
+        for name, manifest in sorted(manifests.items())
         if node_plugins.get(name) not in disabled
     ]
     return {"items": items}

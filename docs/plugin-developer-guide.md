@@ -228,7 +228,47 @@ Field by field:
 - **`permissions`** declares what your code needs: `network`, `secrets`, or
   `filesystem`. Declare only what you actually use — a credential provider that
   omits `secrets` is refused.
+- **`settings`** declares the deployment config you read through
+  `host.setting()` — see [Deployment configuration](#deployment-configuration).
 - **`sdk`** is the important one, explained next.
+
+### Deployment configuration
+
+Three homes, and telling them apart is most of the work:
+
+| What | Where it lives | Who sets it | Example |
+|---|---|---|---|
+| **Params** | the extension's `ExtensionManifest` | the workspace, in the studio | which project to sync |
+| **Credentials** | the credential system, encrypted | the workspace, once, bound per use | the API key |
+| **Declared settings** | `[capabilities] settings`, read from the environment | the **operator**, per deployment | your service's internal URL |
+
+A declared setting is config an *operator* sets when they deploy your plugin and
+which no tenant should have to know about. Declare the key and read it back:
+
+```toml
+[capabilities]
+settings = ["TAMTREE_PLUGIN_ACME_TAMTREE_EXT_ENDPOINT"]
+```
+
+```python
+endpoint = host.setting("TAMTREE_PLUGIN_ACME_TAMTREE_EXT_ENDPOINT") or "https://api.acme.example"
+```
+
+Declaring is what puts the key on the allowlist — an undeclared key reads as
+`None` however faithfully the operator exported it, and the declared list is
+written into the boot inventory (by name, never value) so an instance's record
+says what configures it. Three rules the manifest enforces:
+
+- **Namespace.** Every key starts with `TAMTREE_PLUGIN_<YOUR_NAME_UPPERCASED>_`
+  (non-alphanumerics become `_`). This is what stops you claiming a core key or
+  colliding with another plugin.
+- **Never secret-shaped.** A key containing `KEY`, `SECRET`, `TOKEN`,
+  `PASSWORD` or `DSN` is refused. Environment variables are readable from the
+  process, unencrypted at rest, and never decrypt-audited — a secret belongs in
+  the credential system, so declare a credential type and require it on your
+  extension's manifest instead.
+- **One owner.** Two plugins declaring one key is refused at boot naming both,
+  rather than one silently winning the other's configuration.
 
 !!! tip "Pin the contract version LOW"
 

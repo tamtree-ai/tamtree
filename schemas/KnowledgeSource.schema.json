@@ -71,7 +71,7 @@
     },
     "HttpOperationSpec": {
       "additionalProperties": false,
-      "description": "Declarative connector operation (WS2/OC3, \u00a717.3) \u2014 the implementation half\nof a declarative extension, interpreted by a generic core runtime.\n\nOne spec, one runtime, consumed by declarative knowledge sources and (later)\ndeclarative nodes: the shape is deliberately family-agnostic, because a\nsecond near-identical executor per family is exactly the duplication the\ntwo-tier model exists to prevent.\n\nEvery string field supports `{param.x}` / `{credential.y}` templating\n(`templating.py`), validated here at parse time so a malformed or unsafe spec\nis refused before anything executes.",
+      "description": "Declarative connector operation (WS2/OC3, \u00a717.3) \u2014 the implementation half\nof a declarative extension, interpreted by a generic core runtime.\n\nOne spec, one runtime, consumed by declarative knowledge sources (G5) and\ndeclarative nodes (H6): the shape is deliberately family-agnostic, because a\nsecond near-identical executor per family is exactly the duplication the\ntwo-tier model exists to prevent.\n\nEvery string field supports `{param.x}` / `{credential.y}` templating\n(`templating.py`), validated here at parse time so a malformed or unsafe spec\nis refused before anything executes.\n\n**Which namespaces are in scope is the embedding spec's call, not this one's.**\nAn operation is family-agnostic, and `{item.x}` is meaningful only where there\n*is* an input item (a declarative node, \u00a76.6 `per_item`). So this validator\nchecks the templates are well *formed* against every known namespace, and each\nembedding spec re-walks the same strings with the namespaces it actually\nadmits \u2014 `DeclarativeNodeSpec` allows `item` in its operation, and\n`KnowledgeSourceSpec` and `LoadOptionsSpec` refuse it. Both checks are parse\ntime, so no spec that references an item it will never have can reach storage.",
       "properties": {
         "auth": {
           "anyOf": [
@@ -275,6 +275,30 @@
       "title": "HttpResponseSpec",
       "type": "object"
     },
+    "LoadOptionsSpec": {
+      "additionalProperties": false,
+      "description": "A dropdown populated by calling the vendor's own API (D-H4).\n\nThe declarative answer to \"pick a Slack channel\", \"list my projects\". Before\nthis, dynamic options existed only as `load_options_method` \u2014 a *string* naming\na loader compiled into the frontend bundle \u2014 so no third-party extension in\neither tier could ever have one, and the fallback was a text field labelled\n\"Channel ID\". That is the difference between a connector and a form.\n\nBoth mechanisms stay, and they are for different things: the registry is\nright for first-party lookups against Tamtree's own API, this is right for\nthird-party lookups against the vendor's. See `ParamField.load_options`.",
+      "properties": {
+        "label_key": {
+          "title": "Label Key",
+          "type": "string"
+        },
+        "operation": {
+          "$ref": "#/$defs/HttpOperationSpec"
+        },
+        "value_key": {
+          "title": "Value Key",
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation",
+        "value_key",
+        "label_key"
+      ],
+      "title": "LoadOptionsSpec",
+      "type": "object"
+    },
     "ParamField": {
       "additionalProperties": false,
       "properties": {
@@ -316,6 +340,17 @@
         "label": {
           "title": "Label",
           "type": "string"
+        },
+        "load_options": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LoadOptionsSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "load_options_method": {
           "anyOf": [
@@ -539,6 +574,12 @@
         },
         "records": {
           "$ref": "#/$defs/RecordMapping"
+        },
+        "version": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Version",
+          "type": "integer"
         }
       },
       "required": [

@@ -22,6 +22,7 @@ import contextlib
 import json
 import math
 from datetime import timedelta
+from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -35,6 +36,7 @@ from tamtree_engine import (
     ScheduleFireWorkflow,
 )
 from tamtree_sdk import FlowDefinition, NodeInstance
+from tamtree_sdk.declarative_node_spec import DeclarativeTriggerSpec
 from tamtree_sdk.ids import uuid7
 from temporalio.client import (
     Client as TemporalClient,
@@ -49,6 +51,7 @@ from temporalio.client import (
 )
 from temporalio.service import RPCError
 
+from tamtree_server.declarative_extensions import declarative_trigger_specs_on
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError
 
@@ -113,25 +116,43 @@ async def register_flow_triggers(
         conn, workspace_id=workspace_id, flow_id=flow_id, temporal=temporal
     )
     schedules: list[tuple[str, NodeInstance]] = []  # trigger row id -> node
-    polls: list[tuple[str, NodeInstance]] = []  # trigger row id -> node
+    # trigger row id -> (node, declarative spec or None) — the interval a poll's
+    # Temporal Schedule uses comes from the spec for a declarative trigger and
+    # from the node's params for the shipped one.
+    polls: list[tuple[str, NodeInstance, DeclarativeTriggerSpec | None]] = []
     settings: Settings | None = None  # built once per registration, only if needed
+    # H8: a workspace's declarative triggers are rows, so which node types *are*
+    # triggers is no longer a static map. Read on this connection, so a package
+    # installing a trigger and a flow using it in one transaction registers.
+    declarative = await declarative_trigger_specs_on(conn, workspace_id)
     for node in definition.nodes:
-        kind = TRIGGER_NODE_KINDS.get(node.type)
+        spec = declarative.get(node.type)
+        kind = "polling" if spec is not None else TRIGGER_NODE_KINDS.get(node.type)
         if kind is None:
             continue
         if kind == "polling":
             # Validate (incl. the I1 per-workspace cap) *before* the INSERT so
             # the count reflects only already-registered polling triggers.
             settings = settings or Settings()
-            await _require_poll(conn, workspace_id=workspace_id, node=node, settings=settings)
+            await _require_poll(
+                conn, workspace_id=workspace_id, node=node, settings=settings, spec=spec
+            )
         trigger_id = str(uuid7())
         # Persist the node's credential *references* (type -> credential_id, never
         # secrets — I7) so the worker resolves auth from `triggers.config` without
         # reloading the flow definition. Only kinds that bind credentials (polling)
         # carry the key.
-        config_payload = {"node_id": node.id, **node.params}
+        config_payload: dict[str, Any] = {"node_id": node.id, **node.params}
         if node.credentials:
             config_payload["credentials"] = node.credentials
+        if spec is not None:
+            # The worker resolves the spec by type at fire time (so an edited
+            # spec takes effect), but the *dedupe key* is snapshotted here with
+            # the rest of the node's config — same discipline as a flow pinning
+            # `type_version`: changing how a live trigger dedupes is a republish,
+            # not a side effect of editing YAML.
+            config_payload["declarative_type"] = node.type
+            config_payload["dedupe_key"] = spec.dedupe_key
         await conn.execute(
             text(
                 "INSERT INTO triggers (id, workspace_id, flow_id, type, config)"
@@ -162,10 +183,10 @@ async def register_flow_triggers(
             _require_schedule(node)
             schedules.append((trigger_id, node))
         elif kind == "polling":
-            polls.append((trigger_id, node))
+            polls.append((trigger_id, node, spec))
 
     # Temporal Schedules last: every DB-level validation has already passed.
-    for trigger_id, node in polls:
+    for trigger_id, node, spec in polls:
         if temporal is None:
             raise ApiError(500, "internal", "temporal is unavailable")
         schedule_id = f"tamtree-trigger-{trigger_id}"
@@ -184,7 +205,7 @@ async def register_flow_triggers(
                 ),
                 spec=ScheduleSpec(
                     intervals=[
-                        ScheduleIntervalSpec(every=_poll_interval(node)),
+                        ScheduleIntervalSpec(every=_poll_interval(node, spec)),
                     ],
                     jitter=_schedule_jitter(node, kind="poll"),
                 ),
@@ -266,12 +287,26 @@ def _bounded_param(node: NodeInstance, name: str, *, kind: str, maximum: int, un
     return value
 
 
-def _poll_interval_minutes(node: NodeInstance) -> float:
+def _poll_interval_minutes(
+    node: NodeInstance, spec: "DeclarativeTriggerSpec | None" = None
+) -> float:
+    """How often this trigger checks, in minutes.
+
+    A declarative trigger's interval is the *package author's* (`interval_s`),
+    not the installer's, so it is **clamped** to the instance floor rather than
+    refused — an installer should not be blocked from activating because a
+    package asked to poll faster than this deployment allows. The shipped poll
+    node's interval is the installer's own, and there a refusal is right: they
+    typed it and can fix it.
+    """
+    if spec is not None:
+        floor = Settings().min_poll_interval_minutes
+        return max(spec.interval_s / 60, floor)
     return _number_param(node, "interval_minutes", kind="poll", default=5)
 
 
-def _poll_interval(node: NodeInstance) -> timedelta:
-    return timedelta(minutes=_poll_interval_minutes(node))
+def _poll_interval(node: NodeInstance, spec: "DeclarativeTriggerSpec | None" = None) -> timedelta:
+    return timedelta(minutes=_poll_interval_minutes(node, spec))
 
 
 def _schedule_policy(node: NodeInstance, *, kind: str) -> SchedulePolicy:
@@ -322,25 +357,38 @@ def _require_schedule(node: NodeInstance) -> None:
 
 
 async def _require_poll(
-    conn: AsyncConnection, *, workspace_id: str, node: NodeInstance, settings: Settings
+    conn: AsyncConnection,
+    *,
+    workspace_id: str,
+    node: NodeInstance,
+    settings: Settings,
+    spec: "DeclarativeTriggerSpec | None" = None,
 ) -> None:
     """TR1 activation validation (I1 caps): a non-empty address, an interval at
     or above the instance floor, and the workspace under its polling-trigger
-    cap. Runs before the trigger INSERT so the cap count excludes this row."""
-    url = node.params.get("url")
-    if not isinstance(url, str) or not url.strip():
-        raise ApiError(
-            422,
-            "validation_error",
-            f"poll trigger {node.id!r} has no 'url' — set the address to check before activating",
-        )
-    if _poll_interval_minutes(node) < settings.min_poll_interval_minutes:
-        raise ApiError(
-            422,
-            "validation_error",
-            f"poll trigger {node.id!r} checks too often — the minimum is every "
-            f"{settings.min_poll_interval_minutes} minute(s)",
-        )
+    cap. Runs before the trigger INSERT so the cap count excludes this row.
+
+    A declarative trigger (H8) carries its address in its spec's operation, not
+    in a `url` param, and its interval clamps rather than refuses — see
+    `_poll_interval_minutes`. The workspace cap applies identically to both:
+    it is about this deployment's capacity, and a spec cannot buy more of it.
+    """
+    if spec is None:
+        url = node.params.get("url")
+        if not isinstance(url, str) or not url.strip():
+            raise ApiError(
+                422,
+                "validation_error",
+                f"poll trigger {node.id!r} has no 'url' — set the address to check "
+                "before activating",
+            )
+        if _poll_interval_minutes(node) < settings.min_poll_interval_minutes:
+            raise ApiError(
+                422,
+                "validation_error",
+                f"poll trigger {node.id!r} checks too often — the minimum is every "
+                f"{settings.min_poll_interval_minutes} minute(s)",
+            )
     _schedule_jitter(node, kind="poll")  # TR10a, validated before the INSERT
     # Serialize concurrent activations of the same workspace for the rest of
     # this transaction, closing the count→INSERT race that could overshoot the

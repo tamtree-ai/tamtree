@@ -32,7 +32,12 @@ from tamtree_sdk.hooks import WorkspaceContext
 from tamtree_sdk.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
-from tamtree_server.v1 import ApiError, DepsDep, V1Deps, _validate_definition
+from tamtree_server.v1 import (
+    ApiError,
+    DepsDep,
+    V1Deps,
+    validate_definition_for_workspace,
+)
 
 __all__ = ["change_proposals_router"]
 
@@ -354,7 +359,9 @@ async def apply_proposal(
             _member_entry(node, member_name)["instructions"] = str(row.proposed_value)
         else:
             node.params[param] = str(row.proposed_value)
-        _validate_definition(definition, deps.registry)
+        await validate_definition_for_workspace(
+            definition, deps.registry, engine=deps.db, workspace_id=ctx.workspace_id
+        )
 
         await conn.execute(
             text(

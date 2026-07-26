@@ -35,6 +35,7 @@ from .code_test_in_input_data_item import CodeTestInInputDataItem
 from .code_test_in_sample_items_type_0_item import CodeTestInSampleItemsType0Item
 from .code_test_out import CodeTestOut
 from .code_test_out_items_type_0_item import CodeTestOutItemsType0Item
+from .component_state_out import ComponentStateOut
 from .connection import Connection
 from .conversation_create import ConversationCreate
 from .conversation_out import ConversationOut
@@ -107,6 +108,10 @@ from .folder_out import FolderOut
 from .gallery_entry import GalleryEntry
 from .gallery_page import GalleryPage
 from .gate_result_out import GateResultOut
+from .grant_addition_out import GrantAdditionOut
+from .grant_credential_out import GrantCredentialOut
+from .grant_endpoint_out import GrantEndpointOut
+from .grants_out import GrantsOut
 from .guardrail_bucket_out import GuardrailBucketOut
 from .guardrail_event_out import GuardrailEventOut
 from .guardrail_event_page import GuardrailEventPage
@@ -119,6 +124,17 @@ from .guardrail_rule_upsert_tier_override_type_0 import GuardrailRuleUpsertTierO
 from .guardrail_stats_out import GuardrailStatsOut
 from .guardrail_stats_out_by_action import GuardrailStatsOutByAction
 from .guardrail_stats_out_by_detector import GuardrailStatsOutByDetector
+from .http_auth_spec import HttpAuthSpec
+from .http_auth_spec_kind import HttpAuthSpecKind
+from .http_operation_spec import HttpOperationSpec
+from .http_operation_spec_body_type_0 import HttpOperationSpecBodyType0
+from .http_operation_spec_headers import HttpOperationSpecHeaders
+from .http_operation_spec_method import HttpOperationSpecMethod
+from .http_operation_spec_query import HttpOperationSpecQuery
+from .http_pagination_spec import HttpPaginationSpec
+from .http_pagination_spec_mode import HttpPaginationSpecMode
+from .http_response_spec import HttpResponseSpec
+from .http_response_spec_format import HttpResponseSpecFormat
 from .http_validation_error import HTTPValidationError
 from .identity_out import IdentityOut
 from .import_request import ImportRequest
@@ -159,6 +175,7 @@ from .key_created import KeyCreated
 from .key_list import KeyList
 from .key_out import KeyOut
 from .left_workspace import LeftWorkspace
+from .load_options_spec import LoadOptionsSpec
 from .login_body import LoginBody
 from .mcp_server_create import McpServerCreate
 from .mcp_server_create_auth import McpServerCreateAuth
@@ -207,6 +224,10 @@ from .node_settings_on_error import NodeSettingsOnError
 from .node_type_out import NodeTypeOut
 from .node_types_out import NodeTypesOut
 from .online_eval_config import OnlineEvalConfig
+from .option_out import OptionOut
+from .options_request import OptionsRequest
+from .options_request_values import OptionsRequestValues
+from .options_result import OptionsResult
 from .package_out import PackageOut
 from .package_set_out import PackageSetOut
 from .package_set_out_status import PackageSetOutStatus
@@ -226,6 +247,9 @@ from .plugin_page import PluginPage
 from .plugin_patch import PluginPatch
 from .plugin_requirement_out import PluginRequirementOut
 from .plugin_requirement_out_contracts import PluginRequirementOutContracts
+from .plugin_set_in import PluginSetIn
+from .plugin_set_out import PluginSetOut
+from .plugin_set_revision_out import PluginSetRevisionOut
 from .policy_create import PolicyCreate
 from .policy_create_enforcement import PolicyCreateEnforcement
 from .policy_out import PolicyOut
@@ -242,6 +266,7 @@ from .privacy_erase_request import PrivacyEraseRequest
 from .privacy_erase_result import PrivacyEraseResult
 from .probe_request import ProbeRequest
 from .probe_request_config import ProbeRequestConfig
+from .probe_request_item_type_0 import ProbeRequestItemType0
 from .probe_result import ProbeResult
 from .probe_result_capabilities_type_0 import ProbeResultCapabilitiesType0
 from .project_in import ProjectIn
@@ -256,6 +281,7 @@ from .quality_row import QualityRow
 from .register_body import RegisterBody
 from .replay_in import ReplayIn
 from .resource_summary import ResourceSummary
+from .rollout_out import RolloutOut
 from .routing_rule_out import RoutingRuleOut
 from .routing_rule_page import RoutingRulePage
 from .routing_rule_upsert import RoutingRuleUpsert
@@ -375,6 +401,7 @@ __all__ = (
     "CodeTestInSampleItemsType0Item",
     "CodeTestOut",
     "CodeTestOutItemsType0Item",
+    "ComponentStateOut",
     "Connection",
     "ConversationCreate",
     "ConversationOut",
@@ -447,6 +474,10 @@ __all__ = (
     "GalleryEntry",
     "GalleryPage",
     "GateResultOut",
+    "GrantAdditionOut",
+    "GrantCredentialOut",
+    "GrantEndpointOut",
+    "GrantsOut",
     "GuardrailBucketOut",
     "GuardrailEventOut",
     "GuardrailEventPage",
@@ -459,6 +490,17 @@ __all__ = (
     "GuardrailStatsOut",
     "GuardrailStatsOutByAction",
     "GuardrailStatsOutByDetector",
+    "HttpAuthSpec",
+    "HttpAuthSpecKind",
+    "HttpOperationSpec",
+    "HttpOperationSpecBodyType0",
+    "HttpOperationSpecHeaders",
+    "HttpOperationSpecMethod",
+    "HttpOperationSpecQuery",
+    "HttpPaginationSpec",
+    "HttpPaginationSpecMode",
+    "HttpResponseSpec",
+    "HttpResponseSpecFormat",
     "HTTPValidationError",
     "IdentityOut",
     "ImportRequest",
@@ -499,6 +541,7 @@ __all__ = (
     "KeyList",
     "KeyOut",
     "LeftWorkspace",
+    "LoadOptionsSpec",
     "LoginBody",
     "McpServerCreate",
     "McpServerCreateAuth",
@@ -547,6 +590,10 @@ __all__ = (
     "NodeTypeOut",
     "NodeTypesOut",
     "OnlineEvalConfig",
+    "OptionOut",
+    "OptionsRequest",
+    "OptionsRequestValues",
+    "OptionsResult",
     "PackageOut",
     "PackageSetOut",
     "PackageSetOutStatus",
@@ -566,6 +613,9 @@ __all__ = (
     "PluginPatch",
     "PluginRequirementOut",
     "PluginRequirementOutContracts",
+    "PluginSetIn",
+    "PluginSetOut",
+    "PluginSetRevisionOut",
     "PolicyCreate",
     "PolicyCreateEnforcement",
     "PolicyOut",
@@ -582,6 +632,7 @@ __all__ = (
     "PrivacyEraseResult",
     "ProbeRequest",
     "ProbeRequestConfig",
+    "ProbeRequestItemType0",
     "ProbeResult",
     "ProbeResultCapabilitiesType0",
     "ProjectIn",
@@ -596,6 +647,7 @@ __all__ = (
     "RegisterBody",
     "ReplayIn",
     "ResourceSummary",
+    "RolloutOut",
     "RoutingRuleOut",
     "RoutingRulePage",
     "RoutingRuleUpsert",

@@ -754,6 +754,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#shipping-a-second-version" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shipping a second version
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Shipping a second version">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#before-you-publish-probe-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Before you publish, probe it
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-journey-headless" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -993,6 +1021,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#shipping-a-second-version" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shipping a second version
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Shipping a second version">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#before-you-publish-probe-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Before you publish, probe it
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-journey-headless" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1161,6 +1217,29 @@ credentials. Packaging runs the secret scan:</p>
 <p>Install the zip into a second workspace, bind the four slot families to your own
 resources, and run it there. That round-trip — authored on one instance, bound
 and run on another with nothing but slots in between — is the whole point.</p>
+<h2 id="shipping-a-second-version">Shipping a second version<a class="headerlink" href="#shipping-a-second-version" title="Permanent link">&para;</a></h2>
+<p>The two halves of a package upgrade differently, and the difference is worth
+knowing before you promise anyone a release cadence.</p>
+<p><strong>Resources</strong> — flows, agents, personas, declarative extensions — re-import.
+A declarative extension needs its <code>version</code> bumped or the import is refused
+(D-H1): every flow already using it resolves it by name, so an unversioned edit
+would change their behaviour silently. Flows and agents re-import as <strong>drafts</strong>;
+nothing you ship activates itself.</p>
+<p><strong>A code plugin does not travel in the package at all.</strong> It is a wheel in the
+image, so a new version means a rebuild and a worker restart on self-host, and
+nothing at all on Cloud (in-process plugins are not a Cloud mechanism). If your
+package <code>requires</code> a plugin, your users' upgrade path runs through their
+operator, not through your package — say so in your README.</p>
+<p>Neither half has an auto-update channel: nothing watches for a new version and
+applies it. Consumers re-import, or their operator redeploys. See
+<a href="../plugins/#upgrading-a-plugin-honestly">Upgrading a plugin, honestly</a>.</p>
+<h3 id="before-you-publish-probe-it">Before you publish, probe it<a class="headerlink" href="#before-you-publish-probe-it" title="Permanent link">&para;</a></h3>
+<p>A future marketplace submission will require a <strong>passing probe</strong> — the Test
+button on your declarative extension, which runs one page of its operation
+against the real vendor and shows what came back. Publish-gating is not built
+yet, so treat it as the bar now rather than a formality later: an extension whose
+<code>record_path</code> was never verified against a live response is the single most
+common thing that installs cleanly and then does nothing.</p>
 <h2 id="the-journey-headless">The journey, headless<a class="headerlink" href="#the-journey-headless" title="Permanent link">&para;</a></h2>
 <p>Everything above is a single asserted script:</p>
 <div class="highlight"><pre><span></span><code><span class="nv">TAMTREE_API_KEY</span><span class="o">=</span>&lt;dev-admin-key&gt;<span class="w"> </span>examples/packages/support-triage-suite/journey.sh

@@ -278,7 +278,10 @@ export function newNodeInstance(
   return {
     id,
     type: manifest.name,
-    type_version: 1,
+    // Pin what the node was authored against (DP-B/B5, H6): a declarative node
+    // is edited as data, so a flow that does not record which version it drew
+    // its params from cannot say what changed when the spec is bumped.
+    type_version: manifest.version ?? 1,
     params,
     position: [position.x, position.y],
     settings: { ...DEFAULT_NODE_SETTINGS },

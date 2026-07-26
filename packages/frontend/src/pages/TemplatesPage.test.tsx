@@ -180,6 +180,9 @@ describe('TemplatesPage import wizard', () => {
         gallery: 'support-crew',
         credentials: { support_inbox: 'cred-slack' },
         models: { chat_default: 'prof-1' },
+        // H9: this fixture's package reaches nothing, so no confirmation was
+        // asked for — and the flag says so honestly rather than being omitted.
+        acknowledged_grants: false,
       });
     });
 
@@ -236,5 +239,94 @@ describe('TemplatesPage import wizard', () => {
         url: 'https://example.com/pack.zip',
       });
     });
+  });
+});
+
+describe('TemplatesPage install-time consent (H9)', () => {
+  const REACHING = {
+    ...INSPECTION,
+    credentials: [],
+    models: [],
+    grants: {
+      endpoints: [
+        { host: 'api.acme.example', resources: ['custom.acme-send'], user_supplied: false },
+        { host: '{param.host}', resources: ['custom.zeta-send'], user_supplied: true },
+      ],
+      credentials: [{ type: 'api_key', resources: ['custom.acme-send'] }],
+      adds: [{ kind: 'Node', name: 'custom.acme-send', version: 1 }],
+      settings: [],
+    },
+  };
+
+  async function openWizard() {
+    renderPage();
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Install' }))[0]);
+  }
+
+  it('shows where the package will send data before it can be installed', async () => {
+    stubTemplatesApi({
+      inspect: () =>
+        new Response(JSON.stringify(REACHING), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    });
+    await openWizard();
+
+    expect(await screen.findByText(/Send data to api\.acme\.example/)).toBeInTheDocument();
+    // A host the installer supplies is shown *and* flagged — "somewhere you
+    // type in later" is a trust fact, not an unknown to hide.
+    expect(screen.getByText(/an address you supply during setup/)).toBeInTheDocument();
+    expect(screen.getByText(/Use your api_key credential/)).toBeInTheDocument();
+  });
+
+  it('keeps install disabled until the grants are acknowledged, then sends the flag', async () => {
+    const fetchMock = stubTemplatesApi({
+      inspect: () =>
+        new Response(JSON.stringify(REACHING), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    });
+    await openWizard();
+    await screen.findByText(/Send data to api\.acme\.example/);
+
+    const install = screen.getByRole('button', { name: 'Install as drafts' });
+    expect(install).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /I understand what this package can do/ }));
+    expect(install).toBeEnabled();
+
+    fireEvent.click(install);
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([url, init]) =>
+          String(url).endsWith('/api/templates/import') && (init as RequestInit)?.method === 'POST',
+      );
+      expect(call).toBeDefined();
+      expect(JSON.parse(String((call![1] as RequestInit).body))).toMatchObject({
+        acknowledged_grants: true,
+      });
+    });
+  });
+
+  it('adds no confirmation step to a package that reaches nothing', async () => {
+    stubTemplatesApi({
+      inspect: () =>
+        new Response(
+          JSON.stringify({
+            ...INSPECTION,
+            credentials: [],
+            models: [],
+            grants: { endpoints: [], credentials: [], adds: [], settings: [] },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+    });
+    await openWizard();
+
+    await screen.findByText(/Support crew/);
+    expect(screen.queryByRole('checkbox', { name: /I understand/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Install as drafts' })).toBeEnabled();
   });
 });

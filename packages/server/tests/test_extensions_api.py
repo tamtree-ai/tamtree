@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 from typing import Any, ClassVar
 
 import httpx
@@ -21,6 +23,9 @@ from tamtree_sdk import (
     AdapterCapabilities,
     CredentialRequirement,
     ExtensionManifest,
+    HttpOperationSpec,
+    HttpResponseSpec,
+    LoadOptionsSpec,
     ParamField,
     PluginRefusedError,
     PluginRegistry,
@@ -29,6 +34,7 @@ from tamtree_sdk.groups import (
     GROUP_CREDENTIAL_PROVIDERS,
     GROUP_EMBEDDING_PROVIDERS,
     GROUP_KNOWLEDGE_SOURCES,
+    GROUP_NODES,
     GROUP_VECTOR_STORES,
 )
 from tamtree_sdk.ids import uuid7
@@ -107,6 +113,40 @@ class _UndeclaredStore(_ProbeableStore):
     name: ClassVar[str] = "legacyvector"
     manifest = None  # type: ignore[assignment]
     capabilities = AdapterCapabilities(native_hybrid=False, native_keyword=False)
+
+
+class _RegionStore(_ProbeableStore):
+    """A *code* extension whose manifest declares a `load_options` dropdown.
+
+    The tier-blindness case (H5): `load_options` is manifest vocabulary, not
+    declarative-tier vocabulary, and an endpoint that served only the declarative
+    tier would make the spec a second-class citizen of its own field type.
+    """
+
+    name: ClassVar[str] = "regionvector"
+
+    def __init__(self, url: str) -> None:
+        self.manifest = ExtensionManifest(  # type: ignore[misc]
+            name="regionvector",
+            display_name="RegionVector",
+            supports_probe=False,
+            params=[
+                ParamField(
+                    name="region",
+                    label="Region",
+                    type="options",
+                    load_options=LoadOptionsSpec(
+                        operation=HttpOperationSpec(
+                            url=url, response=HttpResponseSpec(record_path="rows")
+                        ),
+                        value_key="key",
+                        label_key="title",
+                    ),
+                )
+            ],
+        )
+
+    probe = None  # type: ignore[assignment]
 
 
 class _LocalEmbedder:
@@ -201,7 +241,11 @@ async def api(ext_app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
 
 
 async def _install_declarative(
-    engine: AsyncEngine, workspace_id: str, spec: dict[str, Any] | None = None
+    engine: AsyncEngine,
+    workspace_id: str,
+    spec: dict[str, Any] | None = None,
+    *,
+    family: str = GROUP_KNOWLEDGE_SOURCES,
 ) -> None:
     payload = spec or SOURCE_SPEC
     async with engine.begin() as conn:
@@ -216,7 +260,7 @@ async def _install_declarative(
             {
                 "id": str(uuid7()),
                 "ws": workspace_id,
-                "family": GROUP_KNOWLEDGE_SOURCES,
+                "family": family,
                 "name": payload["kind"],
                 "spec": json.dumps(payload),
             },
@@ -225,6 +269,11 @@ async def _install_declarative(
 
 def _by_name(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {item["name"]: item for item in payload["items"]}
+
+
+def _current_workspace(app: FastAPI) -> str:
+    """The workspace the `api` fixture registered and pinned `/v1` to."""
+    return str(app.state.v1.workspace_id)
 
 
 # -- listing --------------------------------------------------------------------
@@ -257,6 +306,7 @@ async def test_an_undeclared_implementation_gets_a_synthesized_manifest(
         "display_name": "legacyvector",
         "description": "",
         "icon": None,
+        "version": 1,
         "tier": "code",
         "group_label": None,
         "badges": [],
@@ -350,10 +400,16 @@ async def test_probe_runs_the_extensions_own_check(api: httpx.AsyncClient) -> No
         headers=CSRF,
     )
     assert response.status_code == 200, response.text
+    # H4 added three declarative-only fields to the shared response model. They
+    # are null for a code-tier probe — it ran the extension's own check and has
+    # no records to show — and the code tier's own three fields are untouched.
     assert response.json() == {
         "ok": True,
         "detail": "connected",
         "capabilities": {"native_hybrid": True},
+        "status": None,
+        "sample_records": None,
+        "record_count_on_page": None,
     }
     assert _ProbeableStore.probes == [
         {"config": {"endpoint": "https://acme.example"}, "credential": None}
@@ -404,3 +460,635 @@ def test_supports_probe_without_a_probe_is_refused_at_boot() -> None:
     registry = PluginRegistry()
     with pytest.raises(PluginRefusedError, match="supports_probe"):
         registry.register(GROUP_VECTOR_STORES, "liar", _Liar(), plugin="p")
+
+
+# -- H4: probing a declarative extension ----------------------------------------
+
+
+@pytest.fixture
+def vendor() -> Iterator[tuple[dict[str, Any], str]]:
+    """A stub vendor API. `state["payload"]` is whatever it returns next.
+
+    A real socket rather than a fake client: the point of these tests is that a
+    probe goes through `SafeHttpClient` under the egress policy, and a stub
+    client would be exactly the layer that proves nothing.
+    """
+    state: dict[str, Any] = {"payload": {"data": {"items": []}}, "status": 200, "requests": []}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            state["requests"].append(self.path)
+            body = json.dumps(state["payload"]).encode()
+            self.send_response(int(state["status"]))
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_: Any) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    Thread(target=server.serve_forever, daemon=True).start()
+    host, port = server.server_address[0], server.server_address[1]
+    try:
+        yield state, f"http://{host!s}:{port}/tickets"
+    finally:
+        server.shutdown()
+
+
+def _local_spec(url: str, **overrides: Any) -> dict[str, Any]:
+    """`SOURCE_SPEC` pointed at the stub, with no auth unless a test adds it."""
+    spec = {
+        **SOURCE_SPEC,
+        "operation": {"url": url, "response": {"record_path": "data.items"}},
+        "credentials": [],
+        "params": [],
+    }
+    spec.update(overrides)
+    return spec
+
+
+async def test_a_declarative_extension_is_probeable(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    """The runtime is the prober (D-H3) — no `supports_probe` for an author to
+    declare, and no second interpreter of the spec."""
+    state, url = vendor
+    state["payload"] = {"data": {"items": [{"id": 1, "subject": "a"}, {"id": 2, "subject": "b"}]}}
+    await _install_declarative(app_engine, _current_workspace(ext_app), _local_spec(url))
+
+    resp = await api.post(
+        "/api/extensions/knowledge_sources/acme-tickets/probe", json={"config": {}}, headers=CSRF
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is True
+    assert body["status"] == 200
+    assert body["record_count_on_page"] == 2
+    assert body["sample_records"] == [{"id": 1, "subject": "a"}, {"id": 2, "subject": "b"}]
+
+
+async def test_the_declarative_manifest_advertises_the_probe(
+    api: httpx.AsyncClient, ext_app: FastAPI, app_engine: AsyncEngine
+) -> None:
+    await _install_declarative(app_engine, _current_workspace(ext_app))
+    items = _by_name((await api.get("/api/extensions?family=knowledge_sources")).json())
+    assert items["acme-tickets"]["manifest"]["supports_probe"] is True
+
+
+async def test_a_wrong_record_path_names_the_keys_that_are_there(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    """Most of H4's value in one assertion. "Error" is useless; "you wrote
+    data.items, the response has results" is the whole feature."""
+    state, url = vendor
+    state["payload"] = {"results": [{"id": 1}], "meta": {}}
+    await _install_declarative(app_engine, _current_workspace(ext_app), _local_spec(url))
+
+    body = (
+        await api.post(
+            "/api/extensions/knowledge_sources/acme-tickets/probe",
+            json={"config": {}},
+            headers=CSRF,
+        )
+    ).json()
+    assert body["ok"] is False
+    assert "data.items" in body["detail"]
+    assert "results" in body["detail"]
+    assert "meta" in body["detail"]
+
+
+async def test_a_vendor_error_is_reported_with_its_status(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    state, url = vendor
+    state["status"] = 503
+    await _install_declarative(app_engine, _current_workspace(ext_app), _local_spec(url))
+
+    body = (
+        await api.post(
+            "/api/extensions/knowledge_sources/acme-tickets/probe",
+            json={"config": {}},
+            headers=CSRF,
+        )
+    ).json()
+    assert body["ok"] is False
+    assert body["status"] == 503
+    assert "503" in body["detail"]
+
+
+async def test_an_unrenderable_template_names_the_placeholder(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    _state, url = vendor
+    spec = _local_spec(
+        f"{url}/{{param.project}}",
+        params=[{"name": "project", "label": "Project", "type": "string", "required": True}],
+    )
+    await _install_declarative(app_engine, _current_workspace(ext_app), spec)
+
+    body = (
+        await api.post(
+            "/api/extensions/knowledge_sources/acme-tickets/probe",
+            json={"config": {}},
+            headers=CSRF,
+        )
+    ).json()
+    assert body["ok"] is False
+    assert "project" in body["detail"]
+
+
+async def test_a_source_that_authenticates_refuses_an_unbound_probe(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    """G8's refusal, moved to the moment the author can still fix it — otherwise
+    the request goes out unauthenticated and returns a 401 to reason backwards
+    from."""
+    _state, url = vendor
+    spec = {
+        **SOURCE_SPEC,
+        "params": [],
+        "operation": {
+            "url": url,
+            "auth": {"kind": "bearer", "credential_field": "api_key"},
+            "response": {"record_path": "data.items"},
+        },
+    }
+    await _install_declarative(app_engine, _current_workspace(ext_app), spec)
+
+    resp = await api.post(
+        "/api/extensions/knowledge_sources/acme-tickets/probe", json={"config": {}}, headers=CSRF
+    )
+    assert resp.status_code == 422
+    assert "api_key" in resp.text
+
+
+async def test_the_probe_is_not_an_egress_bypass(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BC-H. This endpoint executes an author-supplied spec on the server at a
+    user's request — the exact SSRF shape SEC-C1 exists for."""
+    monkeypatch.setenv("TAMTREE_EGRESS_BLOCK_PRIVATE", "true")
+    await _install_declarative(
+        app_engine,
+        _current_workspace(ext_app),
+        _local_spec("http://169.254.169.254/latest/meta-data/"),
+    )
+
+    body = (
+        await api.post(
+            "/api/extensions/knowledge_sources/acme-tickets/probe",
+            json={"config": {}},
+            headers=CSRF,
+        )
+    ).json()
+    assert body["ok"] is False
+    assert "blocked" in body["detail"]
+    assert body["status"] is None  # the request never left
+
+
+async def test_samples_are_capped_at_five_records_with_a_marker(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    state, url = vendor
+    state["payload"] = {"data": {"items": [{"id": n} for n in range(12)]}}
+    await _install_declarative(app_engine, _current_workspace(ext_app), _local_spec(url))
+
+    body = (
+        await api.post(
+            "/api/extensions/knowledge_sources/acme-tickets/probe",
+            json={"config": {}},
+            headers=CSRF,
+        )
+    ).json()
+    assert body["record_count_on_page"] == 12
+    assert len(body["sample_records"]) == 6  # 5 records + the marker
+    assert body["sample_records"][-1] == "...truncated"
+
+
+async def test_samples_are_capped_by_size_too(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    """Five records is not a size bound — one record can be a megabyte."""
+    state, url = vendor
+    state["payload"] = {"data": {"items": [{"id": n, "blob": "x" * 9000} for n in range(3)]}}
+    await _install_declarative(app_engine, _current_workspace(ext_app), _local_spec(url))
+
+    body = (
+        await api.post(
+            "/api/extensions/knowledge_sources/acme-tickets/probe",
+            json={"config": {}},
+            headers=CSRF,
+        )
+    ).json()
+    assert body["record_count_on_page"] == 3
+    assert body["sample_records"][-1] == "...truncated"
+    assert len(json.dumps(body["sample_records"])) < 20_000
+
+
+async def test_only_the_first_page_is_fetched(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    """A probe is a look, not a sync — `max_pages` is forced to 1 by copying the
+    spec, so a source configured for 10 pages makes exactly one request."""
+    state, url = vendor
+    state["payload"] = {"data": {"items": [{"id": 1}]}}
+    spec = _local_spec(url)
+    spec["operation"]["pagination"] = {
+        "mode": "page",
+        "page_param": "page",
+        "max_pages": 10,
+    }
+    await _install_declarative(app_engine, _current_workspace(ext_app), spec)
+
+    await api.post(
+        "/api/extensions/knowledge_sources/acme-tickets/probe", json={"config": {}}, headers=CSRF
+    )
+    assert len(state["requests"]) == 1
+
+
+async def test_another_workspaces_declarative_extension_is_not_probeable(
+    api: httpx.AsyncClient, ext_app: FastAPI, app_engine: AsyncEngine
+) -> None:
+    """Tenant isolation on the probe path: knowing the exact name buys nothing.
+    Runs against `tamtree_app` (NOBYPASSRLS), or it would prove nothing."""
+    owner = _current_workspace(ext_app)
+    await _install_declarative(app_engine, owner)
+
+    intruder = await _register(ext_app, api, "intruder")
+    assert intruder != owner
+    resp = await api.post(
+        "/api/extensions/knowledge_sources/acme-tickets/probe", json={"config": {}}, headers=CSRF
+    )
+    assert resp.status_code == 404
+
+
+# -- H5: dynamic options as a spec ----------------------------------------------
+
+
+def _spec_with_dropdown(url: str, operation: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The source, with a `project` dropdown fed by the vendor's own API."""
+    return {
+        **SOURCE_SPEC,
+        "credentials": [],
+        "operation": {"url": url, "response": {"record_path": "data.items"}},
+        "params": [
+            {
+                "name": "project",
+                "label": "Project",
+                "type": "options",
+                "load_options": {
+                    "operation": operation or {"url": url, "response": {"record_path": "rows"}},
+                    "value_key": "key",
+                    "label_key": "title",
+                },
+            }
+        ],
+    }
+
+
+async def test_options_come_from_the_vendors_own_api(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    """U5 closed: before this, no third-party extension in either tier could
+    populate a dropdown at all."""
+    state, url = vendor
+    state["payload"] = {
+        "rows": [{"key": "SUP", "title": "Support"}, {"key": "OPS", "title": "Ops"}]
+    }
+    await _install_declarative(app_engine, _current_workspace(ext_app), _spec_with_dropdown(url))
+
+    resp = await api.post(
+        "/api/extensions/knowledge_sources/acme-tickets/options/project",
+        json={"values": {}},
+        headers=CSRF,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["options"] == [
+        {"value": "SUP", "label": "Support"},
+        {"value": "OPS", "label": "Ops"},
+    ]
+
+
+async def test_an_operation_may_depend_on_an_earlier_answer(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    """ "Pick a project, then list its boards" — the case a static list cannot
+    express and the reason `values` is the request body."""
+    state, url = vendor
+    state["payload"] = {"rows": [{"key": "b1", "title": "Board One"}]}
+    spec = _spec_with_dropdown(
+        url,
+        operation={"url": f"{url}?project={{param.project}}", "response": {"record_path": "rows"}},
+    )
+    spec["params"].insert(0, {"name": "project", "label": "Project", "type": "string"})
+    spec["params"][1]["name"] = "board"
+    await _install_declarative(app_engine, _current_workspace(ext_app), spec)
+
+    resp = await api.post(
+        "/api/extensions/knowledge_sources/acme-tickets/options/board",
+        json={"values": {"project": "SUP"}},
+        headers=CSRF,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["options"] == [{"value": "b1", "label": "Board One"}]
+    assert "project=SUP" in state["requests"][-1]
+
+
+async def test_records_missing_the_declared_keys_are_counted_not_swallowed(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    """A silently short dropdown is this tier's version of the
+    unauthenticated-request problem — it sends the author looking elsewhere."""
+    state, url = vendor
+    state["payload"] = {"rows": [{"key": "SUP", "title": "Support"}, {"key": "OPS"}, {}]}
+    await _install_declarative(app_engine, _current_workspace(ext_app), _spec_with_dropdown(url))
+
+    body = (
+        await api.post(
+            "/api/extensions/knowledge_sources/acme-tickets/options/project",
+            json={"values": {}},
+            headers=CSRF,
+        )
+    ).json()
+    assert len(body["options"]) == 1
+    assert body["skipped"] == 2
+
+
+async def test_a_param_without_a_dropdown_spec_is_404(
+    api: httpx.AsyncClient, ext_app: FastAPI, app_engine: AsyncEngine
+) -> None:
+    await _install_declarative(app_engine, _current_workspace(ext_app))
+    resp = await api.post(
+        "/api/extensions/knowledge_sources/acme-tickets/options/project",
+        json={"values": {}},
+        headers=CSRF,
+    )
+    assert resp.status_code == 404, resp.text
+
+
+async def test_a_failed_options_fetch_is_an_error_not_an_empty_list(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    """An empty dropdown reads as "the vendor has none", which is the wrong
+    thing to tell someone whose credential just expired."""
+    state, url = vendor
+    state["status"] = 500
+    await _install_declarative(app_engine, _current_workspace(ext_app), _spec_with_dropdown(url))
+
+    resp = await api.post(
+        "/api/extensions/knowledge_sources/acme-tickets/options/project",
+        json={"values": {}},
+        headers=CSRF,
+    )
+    assert resp.status_code == 422
+    assert "500" in resp.text
+
+
+async def test_loading_options_is_not_an_egress_bypass(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BC-H, this endpoint. Same shape as the probe: an author-supplied spec run
+    on the server at a user's request."""
+    monkeypatch.setenv("TAMTREE_EGRESS_BLOCK_PRIVATE", "true")
+    spec = _spec_with_dropdown(
+        "https://api.acme.example/tickets",
+        operation={"url": "http://169.254.169.254/latest/meta-data/"},
+    )
+    await _install_declarative(app_engine, _current_workspace(ext_app), spec)
+
+    resp = await api.post(
+        "/api/extensions/knowledge_sources/acme-tickets/options/project",
+        json={"values": {}},
+        headers=CSRF,
+    )
+    assert resp.status_code == 422
+    assert "blocked" in resp.text
+
+
+async def test_another_workspaces_extension_has_no_options(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    _state, url = vendor
+    await _install_declarative(app_engine, _current_workspace(ext_app), _spec_with_dropdown(url))
+    await _register(ext_app, api, "optintruder")
+
+    resp = await api.post(
+        "/api/extensions/knowledge_sources/acme-tickets/options/project",
+        json={"values": {}},
+        headers=CSRF,
+    )
+    assert resp.status_code == 404
+
+
+async def test_a_code_extension_can_carry_a_dropdown_spec_too(
+    api: httpx.AsyncClient, registry: PluginRegistry, vendor: tuple[dict[str, Any], str]
+) -> None:
+    """Tier-blindness (G9's rule): the endpoint reads a manifest, and a code
+    extension's manifest may declare `load_options` exactly as a spec does."""
+    state, url = vendor
+    state["payload"] = {"rows": [{"key": "eu", "title": "Europe"}]}
+    registry.register(
+        GROUP_VECTOR_STORES,
+        "regionvector",
+        _RegionStore(url),
+        plugin="tamtree-acme",
+    )
+
+    resp = await api.post(
+        "/api/extensions/vector_stores/regionvector/options/region",
+        json={"values": {}},
+        headers=CSRF,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["options"] == [{"value": "eu", "label": "Europe"}]
+
+
+# -- declarative nodes on the palette (H6) -------------------------------------
+
+NODE_SPEC: dict[str, Any] = {
+    "kind": "custom.acme-tickets",
+    "display_name": "Acme Tickets",
+    "description": "Tickets from the Acme API.",
+    "version": 3,
+    "params": [{"name": "project", "label": "Project", "type": "string", "required": True}],
+    "credentials": [{"type": "api_key"}],
+    "operation": {
+        "url": "https://api.acme.example/v2/projects/{param.project}/tickets",
+        "auth": {"kind": "bearer", "credential_field": "api_key"},
+        "response": {"record_path": "data.items"},
+    },
+}
+
+
+async def test_a_declarative_node_is_on_the_palette_with_its_tier_and_version(
+    api: httpx.AsyncClient, ext_app: FastAPI, app_engine: AsyncEngine
+) -> None:
+    """The editor's catalog is what makes the §17.8 matrix row true."""
+    await _install_declarative(
+        app_engine, _current_workspace(ext_app), NODE_SPEC, family=GROUP_NODES
+    )
+
+    resp = await api.get("/api/node-types")
+    assert resp.status_code == 200, resp.text
+    entry = _by_name(resp.json())["custom.acme-tickets"]
+    assert entry["tier"] == "declarative"
+    assert entry["version"] == 3
+    assert entry["kind"] == "action"
+    assert [port["name"] for port in entry["outputs"]] == ["main", "error"]
+    # D-G2's payoff: the params arrive in the vocabulary the panel already reads.
+    assert [param["name"] for param in entry["params"]] == ["project"]
+
+
+async def test_an_installed_node_reports_the_code_tier(api: httpx.AsyncClient) -> None:
+    """The badge is provenance, so every shipped node states its side of it."""
+    resp = await api.get("/api/node-types")
+    entry = _by_name(resp.json())["tamtree.wait"]
+    assert entry["tier"] == "code"
+
+
+async def test_another_workspaces_node_is_not_on_the_palette(
+    api: httpx.AsyncClient, ext_app: FastAPI, app_engine: AsyncEngine
+) -> None:
+    await _install_declarative(
+        app_engine, _current_workspace(ext_app), NODE_SPEC, family=GROUP_NODES
+    )
+    await _register(ext_app, api, "paletteintruder")
+
+    resp = await api.get("/api/node-types")
+    assert "custom.acme-tickets" not in _by_name(resp.json())
+
+
+async def test_a_declarative_node_is_probeable_from_the_inspector(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    """H4's probe, pointed at the node family — one implementation, two surfaces."""
+    state, url = vendor
+    state["payload"] = {"data": {"items": [{"id": "t-1"}]}}
+    spec = {
+        **NODE_SPEC,
+        "credentials": [],
+        "operation": {"url": url, "response": {"record_path": "data.items"}},
+    }
+    await _install_declarative(app_engine, _current_workspace(ext_app), spec, family=GROUP_NODES)
+
+    resp = await api.post(
+        "/api/extensions/nodes/custom.acme-tickets/probe",
+        json={"config": {"project": "atlas"}},
+        headers=CSRF,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is True
+    assert body["sample_records"] == [{"id": "t-1"}]
+
+
+async def test_probing_a_per_item_node_without_an_item_says_so(
+    api: httpx.AsyncClient, ext_app: FastAPI, app_engine: AsyncEngine
+) -> None:
+    """A per-item node's request is shaped by the item it runs for, so the probe
+    explains what to do rather than inheriting a placeholder error."""
+    spec = {
+        "kind": "custom.acme-enrich",
+        "display_name": "Acme Enrich",
+        "operation": {"url": "https://api.acme.example/t/{item.id}", "per_item": True},
+    }
+    await _install_declarative(app_engine, _current_workspace(ext_app), spec, family=GROUP_NODES)
+
+    resp = await api.post(
+        "/api/extensions/nodes/custom.acme-enrich/probe",
+        json={"config": {}},
+        headers=CSRF,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is False
+    assert "sample item" in body["detail"]
+
+
+async def test_probing_a_declarative_trigger_says_it_did_not_fire(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    """H8: a trigger's Test button runs the poll and shows the records. Someone
+    clicking it has every reason to wonder whether they just started a run, so
+    the answer is in the reply rather than in a doc they must go find."""
+    state, url = vendor
+    state["payload"] = {"data": {"items": [{"id": "t-1"}]}}
+    await _install_declarative(
+        app_engine,
+        _current_workspace(ext_app),
+        {
+            "kind": "custom.acme-new-tickets",
+            "display_name": "New Acme ticket",
+            "version": 1,
+            "trigger": {
+                "operation": {"url": url, "response": {"record_path": "data.items"}},
+                "dedupe_key": "id",
+            },
+        },
+        family=GROUP_NODES,
+    )
+
+    response = await api.post(
+        "/api/extensions/nodes/custom.acme-new-tickets/probe",
+        json={"config": {}},
+        headers=CSRF,
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["ok"] is True
+    assert "did not fire the trigger" in body["detail"]
+    assert body["sample_records"] == [{"id": "t-1"}]

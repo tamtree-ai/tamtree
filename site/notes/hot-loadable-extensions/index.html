@@ -775,6 +775,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#status-against-the-codebase-added-2026-07-26" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Status against the codebase (added 2026-07-26)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#1-the-ask-decomposes-into-three-different-problems" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1015,6 +1026,45 @@ against them that adds a custom node, connector, etc., and it becomes usable
 <strong>without restarting the service</strong>.</p>
 <p>Evidence below is read from the current tree (registry, engine dispatch, tool
 runtime, code-package sets), not from the spec's intentions.</p>
+<h2 id="status-against-the-codebase-added-2026-07-26">Status against the codebase (added 2026-07-26)<a class="headerlink" href="#status-against-the-codebase-added-2026-07-26" title="Permanent link">&para;</a></h2>
+<p>A pointer, not a revision — the body below is a research record and is left as
+written. What has moved since:</p>
+<ul>
+<li><strong>§6.1 (declarative types over a generic executor) partially shipped</strong>, as
+  DP-G G4/G5: <code>HttpOperationSpec</code> plus the generic runtime that interprets it,
+  and the <code>KnowledgeSource</code> resource kind installed at runtime into
+  <code>declarative_extensions</code>. That is problem <strong>C</strong>, for one family. Its
+  versioning discipline landed as DP-H H1 (<code>docs/architecture.md</code> §17.8).</li>
+<li><strong>Palette wiring — the part of §6.1 that would let a declarative <em>node</em> reach
+  the canvas — shipped</strong> as DP-H H6: a workspace's declarative nodes are
+  <code>Node</code>-family rows that appear in the palette and execute through the generic
+  runtime, with <code>{item.*}</code> as their one additional templating namespace.</li>
+<li><strong>§5 / §8 item 4 (O2, drain-and-recycle) is built</strong>, as DP-H batch 5
+  (H11–H13), and close to as specified here: a <code>plugin_set</code> revision table
+  written over an admin API is the desired state, reconciliation is
+  <code>make plugins-recycle</code> on Compose or a pod-template annotation +
+  <code>helm upgrade</code> on K8s, and convergence is inventory-hash equality read off the
+  boot inventory this note pointed at. Two commitments were made explicit in the
+  building: writing a revision can never cause code execution (so the API is
+  safe to expose without touching SEC-G1's boot-only load), and a divergent
+  component reports rather than refuses (a refusing old image would deadlock the
+  rollout that fixes it). The one deliberate deferral is the watcher/controller
+  — the operator's CD pipeline or a cron closes the loop. That is problem <strong>A</strong>,
+  and it needed none of <strong>B</strong>, as this note argued. The claim is asserted per
+  release by the journey's step 10: a durable run mid-flight across the recycle
+  completes and resumed rather than restarted, and the newly declared plugin is
+  in the inventory. Operator-facing docs: <code>docs/self-hosting.md</code> §<em>Updating
+  plugins without downtime</em>.</li>
+<li><strong>§8 items 1–3 (fine-grained scopes, app identity + install lifecycle, event
+  subscriptions) remain open and unowned.</strong></li>
+<li><strong>§6.2's host-callback table turned out to be real</strong>: <code>HostServices</code> (DP-G G3)
+  is nearly the set this note predicted an out-of-process <code>NodeRuntime</code> would
+  need. The one member that is <em>not</em> remotable is <code>db()</code>, which §17.8 now states
+  as the permanent isolation cost it is.</li>
+</ul>
+<p>The planning for all of the above lives in the planning repo, under
+<code>changes/2026-07-26-extensibility-scaffolding/</code> (DP-G) and
+<code>changes/2026-07-26-extensibility-usability/</code> (DP-H).</p>
 <hr />
 <h2 id="1-the-ask-decomposes-into-three-different-problems">1. The ask decomposes into three different problems<a class="headerlink" href="#1-the-ask-decomposes-into-three-different-problems" title="Permanent link">&para;</a></h2>
 <p>They get conflated, and they have very different costs:</p>

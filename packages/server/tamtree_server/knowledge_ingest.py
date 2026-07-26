@@ -311,6 +311,30 @@ class ServerIngestor:
             ).scalar_one()
         return resolve_adapter(self._registry, str(store))
 
+    async def _record_source_version(self, plan: IngestPlan, version: int) -> None:
+        """Stamp the resolved extension version onto the document (D-H1).
+
+        Best-effort, like `report_stage`: provenance is worth having and never
+        worth losing an ingest over.
+        """
+        try:
+            async with self._engine.begin() as conn:
+                await conn.execute(
+                    text("SELECT set_config('app.workspace_id', :ws, true)"),
+                    {"ws": plan.workspace_id},
+                )
+                await conn.execute(
+                    text(
+                        "UPDATE kb_documents SET source_version = :version, updated_at = now()"
+                        " WHERE id = :doc AND workspace_id = :ws"
+                    ),
+                    {"version": version, "doc": plan.document_id, "ws": plan.workspace_id},
+                )
+        except Exception:
+            logger.warning(
+                "could not record source version for document %s", plan.document_id, exc_info=True
+            )
+
     async def ingest(self, plan: IngestPlan) -> IngestResult:
         from tamtree_ai.embeddings import embed_texts
         from tamtree_nodes.knowledge import chunk_text, parse_document
@@ -319,7 +343,7 @@ class ServerIngestor:
         # this workspace's declarative rows, returning the same Protocol either
         # way — nothing below here knows which tier it got.
         try:
-            source = await resolve_knowledge_source(
+            resolved = await resolve_knowledge_source(
                 self._registry,
                 workspace_id=plan.workspace_id,
                 kind=plan.source_kind,
@@ -328,6 +352,12 @@ class ServerIngestor:
             )
         except KeyError as exc:
             raise RuntimeError(f"no knowledge source for kind {plan.source_kind!r}") from exc
+        source = resolved.source
+        # D-H1: record the version this run actually resolved, before fetching
+        # rather than after, so a *failed* ingest is still attributable to the
+        # spec revision that failed it. Recording, not pinning — the next run
+        # resolves afresh and may legitimately get a newer version.
+        await self._record_source_version(plan, resolved.version)
         adapter = await self._adapter(plan.workspace_id, plan.kb_id)
         # v2 (D-G8): the context carries credentials, HTTP, stage reporting and
         # child emission. `registry.host` is `None` on ephemeral registries, and

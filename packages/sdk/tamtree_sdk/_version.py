@@ -43,4 +43,46 @@ from typing import Final
 # and the runtime behaviour change in this batch (a refused registration now names
 # the missing protocol member) is a message, not a contract. `^1.x` pins load
 # unchanged.
-CONTRACTS_VERSION: Final = "1.7.0"
+# 1.8.0 (DP-H batch 1): additive — versions and declared settings.
+# H1: `ExtensionManifest.version` and `KnowledgeSourceSpec.version`, both
+# defaulted to 1, so every manifest and spec written before them still validates
+# and materializes. H3: `PluginCapabilities.settings` (default empty) with the
+# `plugin_settings_prefix` helper, plus `registry.plugin_settings()`.
+# Two behaviour changes ride along and are worth naming, because neither is
+# reachable by a plugin pinned to `^1.x` that does not opt in: a *declarative*
+# extension whose spec content changes without a version bump is now refused
+# (D-H1 — it is a data-authoring rule, not a Protocol), and a manifest declaring
+# a settings key that is misnamespaced or secret-shaped is refused at parse
+# (D-H2 — only reachable by declaring the new field). No Protocol gained a
+# member; `^1.x` pins load unchanged.
+# 1.9.0 (DP-H batch 2): additive — the declarative inner loop. H5 adds
+# `LoadOptionsSpec` and `ParamField.load_options` (default `None`), which is what
+# finally lets a third-party extension in *either* tier populate a dropdown from
+# the vendor's own API. H4 adds no SDK type; its one contract-visible change is
+# that a materialized declarative manifest now reports `supports_probe: true`,
+# which widens what the platform offers rather than what a plugin must provide.
+# An `options` field can now be satisfied by `load_options` as well as by
+# `options` or `load_options_method` — a loosened requirement, so no manifest
+# that validated before fails now. `^1.x` pins load unchanged.
+# 1.10.0 (DP-H batch 3): additive — declarative nodes on the canvas. H6 adds
+# `DeclarativeNodeSpec` / `NodeOutputSpec`, the `DeclarativeExtensionSpec` base
+# both declarative spec models now share, the `Node` resource kind, the
+# `{item.*}` templating namespace (opt-in through the new `namespaces=` argument,
+# so every existing caller keeps exactly the two it had), and `NodeManifest.tier`
+# — defaulted to `"code"`, so every manifest ever written still validates, and
+# the field is provenance the palette reads rather than behaviour. H7 (`tamtree
+# extension eject`) is mostly CLI, but it does widen the authoring facade the way
+# 1.7.0 did: `tamtree_plugin_sdk` re-exports `HttpOperationSpec` and
+# `SafeHttpClient`, which an ejected package needs to name the spec it embeds and
+# the client it executes it through. Both are the same objects `tamtree_sdk`
+# already exported. No Protocol gained a member; `^1.x` pins load unchanged.
+# 1.11.0 (DP-H batch 5): additive — `LoadedPlugin.distribution` and
+# `.distribution_version`, both defaulted to `None`, recording which installed
+# distribution each plugin's entry point came from. O2's convergence check
+# compares a declared plugin set (pinned pip requirement lines) against what a
+# process actually loaded, and only the distribution answers in that vocabulary;
+# the manifest name is the plugin's identity, not the thing a requirement pins.
+# Read best-effort from `EntryPoint.dist`, so a hand-built registry still loads
+# with both fields `None` and every consumer tolerates that. No Protocol gained
+# a member; `^1.x` pins load unchanged.
+CONTRACTS_VERSION: Final = "1.11.0"

@@ -4,11 +4,20 @@ from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from tamtree_sdk.templating import NAMESPACE_CREDENTIAL, placeholders, validate_template
+from tamtree_sdk.templating import (
+    KNOWN_NAMESPACES,
+    NAMESPACE_CREDENTIAL,
+    placeholders,
+    validate_template,
+)
+from tamtree_sdk.tiers import ExtensionTier
 
 # Server-enforced ceiling on a declarative operation's page walk. A spec is free
 # to ask for fewer; asking for more is refused at parse time (§17.3).
 MAX_PAGES_CAP: Final = 50
+# A dropdown is not a sync (D-H4): three pages is generous for something a human
+# scrolls, and the cap is enforced at parse time where the author can see it.
+_LOAD_OPTIONS_MAX_PAGES: Final = 3
 
 PortType = Literal[
     "main",
@@ -109,14 +118,23 @@ class HttpOperationSpec(BaseModel):
     """Declarative connector operation (WS2/OC3, §17.3) — the implementation half
     of a declarative extension, interpreted by a generic core runtime.
 
-    One spec, one runtime, consumed by declarative knowledge sources and (later)
-    declarative nodes: the shape is deliberately family-agnostic, because a
+    One spec, one runtime, consumed by declarative knowledge sources (G5) and
+    declarative nodes (H6): the shape is deliberately family-agnostic, because a
     second near-identical executor per family is exactly the duplication the
     two-tier model exists to prevent.
 
     Every string field supports `{param.x}` / `{credential.y}` templating
     (`templating.py`), validated here at parse time so a malformed or unsafe spec
     is refused before anything executes.
+
+    **Which namespaces are in scope is the embedding spec's call, not this one's.**
+    An operation is family-agnostic, and `{item.x}` is meaningful only where there
+    *is* an input item (a declarative node, §6.6 `per_item`). So this validator
+    checks the templates are well *formed* against every known namespace, and each
+    embedding spec re-walks the same strings with the namespaces it actually
+    admits — `DeclarativeNodeSpec` allows `item` in its operation, and
+    `KnowledgeSourceSpec` and `LoadOptionsSpec` refuse it. Both checks are parse
+    time, so no spec that references an item it will never have can reach storage.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -134,7 +152,7 @@ class HttpOperationSpec(BaseModel):
     @model_validator(mode="after")
     def _templates_are_well_formed_and_safe(self) -> "HttpOperationSpec":
         for text, where in self.templated_strings():
-            validate_template(text, where=where)
+            validate_template(text, where=where, namespaces=KNOWN_NAMESPACES)
         self._refuse_credentials_in_the_url_authority()
         return self
 
@@ -159,7 +177,9 @@ class HttpOperationSpec(BaseModel):
         mistyped URL exfiltrate the secret itself, so it is refused outright —
         credentials belong in headers, query, body or `auth`."""
         authority = self.url.split("/", 3)[:3]  # scheme:, '', host[:port]
-        for namespace, name in placeholders("/".join(authority), where="url"):
+        for namespace, name in placeholders(
+            "/".join(authority), where="url", namespaces=KNOWN_NAMESPACES
+        ):
             if namespace == NAMESPACE_CREDENTIAL:
                 raise ValueError(
                     f"url: {{credential.{name}}} appears in the scheme or host — refused. "
@@ -199,6 +219,53 @@ class ParamOption(BaseModel):
     label: str
 
 
+class LoadOptionsSpec(BaseModel):
+    """A dropdown populated by calling the vendor's own API (D-H4).
+
+    The declarative answer to "pick a Slack channel", "list my projects". Before
+    this, dynamic options existed only as `load_options_method` — a *string* naming
+    a loader compiled into the frontend bundle — so no third-party extension in
+    either tier could ever have one, and the fallback was a text field labelled
+    "Channel ID". That is the difference between a connector and a form.
+
+    Both mechanisms stay, and they are for different things: the registry is
+    right for first-party lookups against Tamtree's own API, this is right for
+    third-party lookups against the vendor's. See `ParamField.load_options`.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    # May reference *other* declared params, so one field can depend on an
+    # earlier answer: pick a project, then list that project's boards.
+    operation: HttpOperationSpec
+    value_key: str  # record field → the option's stored value
+    label_key: str  # record field → what the user reads
+
+    @model_validator(mode="after")
+    def _a_dropdown_does_not_paginate_far(self) -> "LoadOptionsSpec":
+        """At most three pages, refused at parse rather than clamped at runtime.
+
+        A dropdown fetching fifty pages is a design smell — the field wants a
+        search-as-you-type, not more pages — and refusing it here is the only
+        place the author can see it.
+
+        Only when pagination actually walks: `max_pages` keeps its default of 10
+        under `mode: none`, where the runtime makes exactly one request and the
+        number is inert. Reading it there would refuse every dropdown that simply
+        never set pagination, which is most of them.
+        """
+        if self.operation.pagination.mode == "none":
+            return self
+        if self.operation.pagination.max_pages > _LOAD_OPTIONS_MAX_PAGES:
+            raise ValueError(
+                f"load_options: pagination.max_pages is "
+                f"{self.operation.pagination.max_pages}, above the "
+                f"{_LOAD_OPTIONS_MAX_PAGES}-page limit for a dropdown. A list this long "
+                "wants a searchable field, not more pages"
+            )
+        return self
+
+
 class ParamField(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -210,7 +277,11 @@ class ParamField(BaseModel):
     description: str | None = None
     options: list[ParamOption] | None = None  # for options/multi_options
     display_options: dict[str, dict[str, list[Any]]] | None = None  # {"show": {"resource": [...]}}
-    load_options_method: str | None = None  # dynamic dropdown hook
+    load_options_method: str | None = None  # dynamic dropdown hook (frontend registry)
+    # D-H4. Precedence in the renderer is static `options` → `load_options` →
+    # `load_options_method`; the registry is **not** deprecated by this, it is
+    # the right tool for a first-party lookup against Tamtree's own API.
+    load_options: LoadOptionsSpec | None = None
 
     @model_validator(mode="after")
     def _choice_types_need_options(self) -> "ParamField":
@@ -218,10 +289,11 @@ class ParamField(BaseModel):
             self.type in ("options", "multi_options")
             and not self.options
             and not self.load_options_method
+            and not self.load_options
         ):
             raise ValueError(
-                f"param {self.name!r}: type {self.type!r} requires `options` "
-                "or `load_options_method`"
+                f"param {self.name!r}: type {self.type!r} requires `options`, "
+                "`load_options` or `load_options_method`"
             )
         return self
 
@@ -243,6 +315,12 @@ class NodeManifest(BaseModel):
     icon: str | None = None
     version: int = 1
     abstract: bool = False  # True = base manifest only; not registered in the palette
+    # H6/G9: provenance for the palette, never behaviour. A workspace's
+    # declarative node and an installed code node are dispatched, validated and
+    # pinned identically; the badge exists so someone reading the palette knows
+    # which of the two they are looking at, which is exactly G9's rule for the
+    # inventory. Defaulted, so every code manifest ever written is unchanged.
+    tier: ExtensionTier = "code"
     kind: Literal["action", "trigger", "ai_root", "ai_sub"]
     inputs: list[PortSpec]
     outputs: list[PortSpec]

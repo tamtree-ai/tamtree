@@ -346,6 +346,19 @@ describe('newNodeInstance', () => {
     expect(instance.settings).toEqual(DEFAULT_NODE_SETTINGS);
   });
 
+  it('pins the manifest version it was authored against (DP-B/B5, H6)', () => {
+    // A declarative node is edited as data, so a flow that did not record which
+    // version it drew its params from could not say what changed on a bump.
+    const versioned = manifest({ name: 'custom.acme-tickets', version: 4 });
+    expect(newNodeInstance(versioned, { x: 0, y: 0 }, new Set()).type_version).toBe(4);
+  });
+
+  it('falls back to version 1 for a manifest that declares none', () => {
+    const noop = MANIFESTS.get('tamtree.noop');
+    if (!noop) throw new Error('missing manifest');
+    expect(newNodeInstance(noop, { x: 0, y: 0 }, new Set()).type_version).toBe(1);
+  });
+
   it('never reuses an existing id', () => {
     const noop = MANIFESTS.get('tamtree.noop');
     if (!noop) throw new Error('missing manifest');

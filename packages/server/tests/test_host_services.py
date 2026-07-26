@@ -160,3 +160,78 @@ def test_plugin_for_module_maps_a_submodule_to_its_plugin(
     assert loaded is not None
     assert loaded.manifest.name == "tamtree-dbplugin"
     assert registry.plugin_for_module("unrelated") is None
+
+
+# -- declared plugin settings (D-H2 / H3) --------------------------------------
+
+SETTINGS_EP = EntryPoint(
+    name="settingsplugin", value="tamtree_settingsplugin:register", group="tamtree.plugins"
+)
+
+
+def test_a_declared_key_resolves_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The M1 pattern closed: a third party's deployment config no longer needs
+    a field in core's settings model."""
+    monkeypatch.setenv("TAMTREE_PLUGIN_SETTINGSPLUGIN_ENDPOINT", "https://acme.internal")
+    host = _discover(monkeypatch, SETTINGS_EP)
+    assert host.setting("TAMTREE_PLUGIN_SETTINGSPLUGIN_ENDPOINT") == "https://acme.internal"
+
+
+def test_a_plugin_reads_its_own_declared_key_during_register(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TAMTREE_PLUGIN_SETTINGSPLUGIN_ENDPOINT", "https://acme.internal")
+    _discover(monkeypatch, SETTINGS_EP)
+    import tamtree_settingsplugin  # type: ignore[import-not-found]
+
+    assert tamtree_settingsplugin.setting_seen == "https://acme.internal"
+    # Declaring two keys does not open the namespace: an undeclared sibling is
+    # still None, so the manifest stays the honest list of what a plugin reads.
+    assert tamtree_settingsplugin.undeclared_seen is None
+
+
+def test_a_declared_key_with_nothing_in_the_environment_is_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("TAMTREE_PLUGIN_SETTINGSPLUGIN_TIMEOUT_S", raising=False)
+    host = _discover(monkeypatch, SETTINGS_EP)
+    assert host.setting("TAMTREE_PLUGIN_SETTINGSPLUGIN_TIMEOUT_S") is None
+
+
+def test_an_undeclared_key_is_none_even_when_the_environment_has_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Declaration is the allowlist. Reading the environment freely would make
+    `setting()` a secret reader — `TAMTREE_ROOT_KEY` is right there."""
+    monkeypatch.setenv("TAMTREE_PLUGIN_SETTINGSPLUGIN_SNEAKY", "value")
+    monkeypatch.setenv("SOME_OTHER_SERVICE_URL", "value")
+    host = _discover(monkeypatch, SETTINGS_EP)
+    assert host.setting("TAMTREE_PLUGIN_SETTINGSPLUGIN_SNEAKY") is None
+    assert host.setting("SOME_OTHER_SERVICE_URL") is None
+
+
+def test_core_keys_are_unaffected_by_a_plugins_declarations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TAMTREE_PLUGIN_SETTINGSPLUGIN_ENDPOINT", "https://acme.internal")
+    _discover(monkeypatch, SETTINGS_EP)
+    host = _host(TAMTREE_QDRANT_URL="https://qdrant.example")
+    assert host.setting("TAMTREE_QDRANT_URL") == "https://qdrant.example"
+    assert host.setting("TAMTREE_ROOT_KEY") is None
+
+
+def test_no_declared_plugin_key_is_a_settings_field(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Declared keys must never be promoted into `Settings` — that is the
+    core-commit-per-plugin problem this task exists to remove, reintroduced by
+    someone being helpful."""
+    host = _discover(monkeypatch, SETTINGS_EP)
+    assert host._registry is not None
+    aliases = {str(field.validation_alias) for field in Settings.model_fields.values()}
+    assert set(host._registry.plugin_settings()) & aliases == set()
+
+
+def test_a_host_with_no_registry_answers_only_core_keys() -> None:
+    """The ephemeral case — a host bound to nothing must not raise."""
+    host = _host(TAMTREE_QDRANT_URL="https://qdrant.example")
+    assert host.setting("TAMTREE_QDRANT_URL") == "https://qdrant.example"
+    assert host.setting("TAMTREE_PLUGIN_SETTINGSPLUGIN_ENDPOINT") is None

@@ -36,7 +36,7 @@ path→content map that the CLI writes to disk).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from tamtree_sdk.groups import (
     ENTRY_POINT_GROUPS,
@@ -55,7 +55,7 @@ from tamtree_sdk.groups import (
     GROUP_VECTOR_STORES,
     RESERVED_ENTRY_POINT_GROUPS,
 )
-from tamtree_sdk.plugin_manifest import KIND_BY_GROUP
+from tamtree_sdk.plugin_manifest import KIND_BY_GROUP, plugin_settings_prefix
 from tamtree_sdk.tiers import ExtensionTier
 
 from tamtree_server.scaffold import ScaffoldError, slug_to_package, validate_name
@@ -676,11 +676,26 @@ _TABLE: dict[str, _Family] = {
 # -- the code tier -------------------------------------------------------------
 
 
-def render_plugin_scaffold(name: str, *, family: str) -> dict[str, str]:
+def render_plugin_scaffold(
+    name: str,
+    *,
+    family: str,
+    body: str | None = None,
+    imports: tuple[str, ...] | None = None,
+    extra_dependencies: tuple[str, ...] = (),
+) -> dict[str, str]:
     """Return {relative path: file content} for a code-tier plugin distribution.
 
     `name` is the distribution name (`acme-tickets`); the extension registers
     under the same string, so one name is all an author has to choose.
+
+    `body`, `imports` and `extra_dependencies` exist for `tamtree extension eject` (H7),
+    which renders **these** templates pre-filled from a declarative spec rather
+    than shipping its own. That is the whole reason eject is safe to add: the two
+    traps this module encodes (the coroutine-returning-iterator shape, the
+    explicit `name`/`kind`) apply to ejected output automatically, and cannot
+    drift, because there is one set of templates. If a future pre-fill needs
+    something these parameters cannot express, widen them — do not fork.
     """
     group = family_group(family)
     _require_tier(family, group, "code")
@@ -691,6 +706,13 @@ def render_plugin_scaffold(name: str, *, family: str) -> dict[str, str]:
         raise ScaffoldError(f"{name!r} must not start with 'test' — pytest would collect it")
     pkg = slug_to_package(name)
     spec = _TABLE[group]
+    if body is not None:
+        # `replace` rather than a second table, so the trap machinery, the
+        # contract-test subclass and the manifest all keep applying. The stdlib
+        # imports are still *derived* from the body (`_plugin_module`); only the
+        # `tamtree_plugin_sdk` names have to be stated, because a pre-filled body
+        # uses a different set from the stub it replaces.
+        spec = replace(spec, body=body, imports=imports if imports is not None else spec.imports)
     cls = "".join(part.capitalize() for part in pkg.split("_"))
 
     def fill(template: str) -> str:
@@ -703,13 +725,16 @@ def render_plugin_scaffold(name: str, *, family: str) -> dict[str, str]:
             .replace("__PROTOCOL__", spec.protocol)
             .replace("__CONTRACT__", spec.contract)
             .replace("__FACTORY__", spec.factory)
+            # Derived from the same helper the manifest validator uses, so the
+            # commented example a scaffold hands out is one that would validate.
+            .replace("__SETTINGS_PREFIX__", plugin_settings_prefix(name))
             .replace("__NAME__", name)
         )
 
     files = {
-        "pyproject.toml": fill(_PLUGIN_PYPROJECT).replace(
-            "__PERMISSIONS__", _toml_list(spec.permissions)
-        ),
+        "pyproject.toml": fill(_PLUGIN_PYPROJECT)
+        .replace("__PERMISSIONS__", _toml_list(spec.permissions))
+        .replace("__DEPENDENCIES__", _toml_list(("tamtree-plugin-sdk", *extra_dependencies))),
         "README.md": fill(_PLUGIN_README),
         ".gitignore": ".venv/\n__pycache__/\ndist/\n*.egg-info/\n",
         f"{pkg}/__init__.py": fill(_plugin_module(spec)),
@@ -743,6 +768,8 @@ def _plugin_module(spec: _Family) -> str:
         typing_names.append("Literal")
     if "Any" in body:
         typing_names.append("Any")
+    if "cast(" in body:
+        typing_names.append("cast")
     stdlib: list[str] = []
     if "AsyncIterator" in body:
         stdlib.append("from collections.abc import AsyncIterator")
@@ -751,9 +778,21 @@ def _plugin_module(spec: _Family) -> str:
     if typing_names:
         stdlib.append(f"from typing import {', '.join(sorted(set(typing_names)))}")
 
+    # The §17.3 runtime lives in `tamtree_nodes`, not the SDK — it is an
+    # implementation, not a contract. Only an ejected body (H7) reaches for it,
+    # and deriving the import from the body keeps that one line from needing its
+    # own parameter, exactly as the stdlib imports above do.
+    runtime = sorted(
+        name for name in ("execute_operation", "execute_operation_for_items") if f"{name}(" in body
+    )
     header = ['"""__NAME__ — a Tamtree __FAMILY__ extension (code tier)."""', ""]
     header.extend([*stdlib, ""] if stdlib else [])
-    header.extend([_import_line(sorted(spec.imports)), "", "", ""])
+    if runtime:
+        # Before the facade import: `tamtree_nodes` sorts first, and a scaffold
+        # whose imports ruff would reorder is not green when it lands.
+        header.append(f"from tamtree_nodes.declarative import {', '.join(runtime)}")
+    header.append(_import_line(sorted(spec.imports)))
+    header.extend(["", "", ""])
     return "\n".join(header) + body + _plugin_module_tail(spec)
 
 
@@ -785,7 +824,7 @@ version = "0.1.0"
 description = "A Tamtree __FAMILY__ extension."
 requires-python = ">=3.12"
 license = "Apache-2.0"
-dependencies = ["tamtree-plugin-sdk"]
+dependencies = __DEPENDENCIES__
 
 [project.optional-dependencies]
 testing = ["tamtree-plugin-sdk[testing]"]
@@ -822,6 +861,15 @@ kinds = ["__KIND__"]
 # credentials, `database` gates `host.db()` and is refused unless declared —
 # a plugin that declares `database` is self-host / verified-image only.
 permissions = __PERMISSIONS__
+
+# Deployment config this plugin reads through `host.setting()` — your service's
+# URL, a timeout, a feature toggle. Declaring a key is what puts it on the
+# allowlist; undeclared keys read as None. Every key must start with
+# `__SETTINGS_PREFIX__` (your plugin's namespace), and none may look like a
+# secret — no KEY, SECRET, TOKEN, PASSWORD or DSN in the name. Secrets belong in
+# the credential system, which encrypts them and audits every decrypt; these are
+# read from the environment and listed by name in the boot inventory.
+# settings = ["__SETTINGS_PREFIX__ENDPOINT", "__SETTINGS_PREFIX__TIMEOUT_S"]
 
 [contracts]
 sdk = "^1.0"

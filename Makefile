@@ -5,7 +5,17 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: bootstrap infra infra-down dev worker provision-roles gates test lint kernel-smoke security-smoke clients clients-check schemas schemas-check journey docs docs-build clean
+.PHONY: bootstrap infra infra-down dev worker provision-roles gates test lint kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check journey docs docs-build clean
+
+# O2 drain-and-recycle (H12). Defaults to the single-container Compose shape
+# (`deploy/docker/docker-compose.yml`, service `tamtree`); override both for the
+# split shape:
+#   make plugins-recycle \
+#     PLUGIN_COMPOSE="docker compose -f deploy/docker/docker-compose.scale.yml" \
+#     PLUGIN_SERVICES="api webhook worker-runs worker-system"
+PLUGIN_COMPOSE ?= docker compose -f deploy/docker/docker-compose.yml
+PLUGIN_SERVICES ?= tamtree
+PLUGIN_REQUIREMENTS := deploy/docker/third-party-plugins.txt
 
 # Local dev runs the api/worker as the non-owner NOBYPASSRLS roles — the api as
 # `tamtree_app`, the worker as `tamtree_engine` (+ `tamtree_threads` for its
@@ -81,6 +91,26 @@ schemas: ## DP-B/B6: regenerate JSON Schema for every §17.10 resource kind into
 
 schemas-check: schemas ## fail if the committed schemas/ are stale (CI determinism gate)
 	git diff --exit-code schemas/
+
+plugins-recycle: ## O2/H12: install the declared plugin set into running processes (self-host)
+	@echo "== 1/4 render the build input from the declared plugin set =========="
+	uv run tamtree plugin export-requirements --out $(PLUGIN_REQUIREMENTS)
+	@echo "== 2/4 build the image ============================================="
+	$(PLUGIN_COMPOSE) build $(PLUGIN_SERVICES)
+	@echo "== 3/4 recreate app services ($(PLUGIN_SERVICES)) =================="
+	@echo "   Postgres, Redis, Temporal and MinIO are deliberately NOT touched:"
+	@echo "   --no-deps is what keeps a rolling recycle from becoming a restart"
+	@echo "   of everything. In-flight runs survive because Temporal activities"
+	@echo "   are at-least-once with retries, workflows resume from history, the"
+	@echo "   crew harness resumes from its last durable checkpoint, and the API"
+	@echo "   sits behind the load balancer. The process restarts; your service"
+	@echo "   doesn't."
+	$(PLUGIN_COMPOSE) up -d --force-recreate --no-deps $(PLUGIN_SERVICES)
+	@echo "== 4/4 wait for every component to report the declared set ========="
+	uv run tamtree plugin rollout --wait --timeout $${TAMTREE_RECYCLE_TIMEOUT:-180}
+
+plugins-requirements-check: ## fail if the committed requirements file disagrees with the declared plugin set (needs a DB)
+	uv run tamtree plugin export-requirements --out $(PLUGIN_REQUIREMENTS) --check
 
 journey: ## P2.8 build → run → inspect (needs infra + `make dev` + `uv run tamtree worker`)
 	pnpm --filter @tamtree/e2e journey

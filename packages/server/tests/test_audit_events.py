@@ -15,8 +15,11 @@
   `credential.access` row keyed by `run_id`.
 """
 
+import json
 import uuid
 from collections.abc import AsyncIterator
+from importlib.metadata import EntryPoint
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -458,6 +461,38 @@ async def test_boot_plugin_inventory_lists_loaded_plugins(
     for plugin in plugins:
         assert plugin["version"]
         assert len(plugin["manifest_sha256"]) == 64
+        # D-H2: the inventory names the deployment config each plugin reads, so
+        # the record stays honest about it. Present on every row, even empty.
+        assert isinstance(plugin["settings"], list)
+
+
+async def test_boot_inventory_records_declared_settings_by_name_only(
+    app_engine: AsyncEngine, admin_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Names, never values (D-H2). Writing the values would turn the audit record
+    that exists for honesty into a config leak of its own."""
+    monkeypatch.syspath_prepend(str(Path(__file__).parent / "data" / "settingsplugin"))
+    monkeypatch.setenv("TAMTREE_PLUGIN_SETTINGSPLUGIN_ENDPOINT", "https://acme.internal")
+    registry = PluginRegistry()
+    registry.discover(
+        lambda: [
+            EntryPoint(
+                name="settingsplugin",
+                value="tamtree_settingsplugin:register",
+                group="tamtree.plugins",
+            )
+        ]
+    )
+    sink = PgAuditSink(app_engine)
+    await record_plugin_inventory(sink, registry, component="api")
+    rows = await _admin_rows(admin_engine, None, "plugin.inventory")
+    plugins = rows[-1]["metadata"]["plugins"]
+    declared = next(p for p in plugins if p["name"] == "settingsplugin")
+    assert declared["settings"] == [
+        "TAMTREE_PLUGIN_SETTINGSPLUGIN_ENDPOINT",
+        "TAMTREE_PLUGIN_SETTINGSPLUGIN_TIMEOUT_S",
+    ]
+    assert "https://acme.internal" not in json.dumps(rows[-1]["metadata"])
 
 
 # -- credential decrypt-access -----------------------------------------------------

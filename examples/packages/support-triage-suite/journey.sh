@@ -5,7 +5,9 @@
 # clone → install → compile → validate → push → test → eval → package → install,
 # then (step 9) the two extension tiers side by side: a declarative source that is
 # usable the moment its package installs, and a code plugin that is not usable
-# until the instance is bounced.
+# until the instance is bounced — and (step 10) that the bounce costs nothing:
+# a declared plugin set, recycled into the running processes, with a durable run
+# in flight across it (O2 — "the process restarts; your service doesn't").
 # Every step is asserted; the script exits non-zero the moment one fails, so
 # breaking any single guardrail is caught here (see the spot-checks in E2).
 #
@@ -25,6 +27,13 @@
 #     freshly (un)installed node until bounced. Unset ⇒ assume the target
 #     already reflects the change (only a readiness wait runs). See PIP below to
 #     pin the interpreter pip installs into (`export PIP="python -m pip"`).
+#   - $TAMTREE_RECYCLE_CMD (optional, step 10): how this deployment installs a
+#     newly declared plugin set into its running processes. On Compose that is
+#     `make plugins-recycle` (export → rebuild → recreate → wait for
+#     convergence); against a local dev loop, leave it unset and
+#     $TAMTREE_RELOAD_CMD is used. With neither set, step 10 skips loudly rather
+#     than passing vacuously. $TAMTREE_JOURNEY_WAIT_S (default 60) is the durable
+#     timer that has to outlast the recycle — raise it if your rebuild is slower.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -324,6 +333,220 @@ echo
 echo "  declarative: install -> usable.            (data; Cloud-safe; no operator)"
 echo "  code:        install -> RESTART -> usable. (in-process; self-host / verified image)"
 
-# 10. Done.
-step "10. journey complete"
+# 10. O2 drain-and-recycle (H13) — the claim of batch 5, made executable:
+#     **new code live, zero dropped runs.** Step 9b proved a code plugin needs a
+#     boot; this proves the boot costs nothing.
+#
+#     Two assertions, and both have to hold or the leg fails:
+#       (a) a durable run that was mid-flight across the recycle completes, and
+#           its step history shows it resumed rather than restarted from zero;
+#       (b) the newly declared plugin is in the inventory afterwards, with the
+#           rollout view reporting every component converged on the declared set.
+#
+#     The recycle command is injected, like $TAMTREE_RELOAD_CMD is: on a Compose
+#     deployment whose plugins come from an index, set
+#     TAMTREE_RECYCLE_CMD="make plugins-recycle" and this leg exercises the real
+#     mechanism end to end (export the declared set → rebuild the image → recreate
+#     the app services → wait for convergence). Against a local dev loop the
+#     editable `pip install` below stands in for the image build — the example's
+#     plugin is not on any index — and everything else is identical: the same
+#     declaration, the same divergence, the same convergence, the same run.
+step "10. O2: declare -> recycle -> converge, with a durable run in flight"
+RECYCLE_CMD="${TAMTREE_RECYCLE_CMD:-${TAMTREE_RELOAD_CMD:-}}"
+if [ -z "$RECYCLE_CMD" ]; then
+  echo "SKIP 10: set \$TAMTREE_RECYCLE_CMD (Compose: 'make plugins-recycle') or \$TAMTREE_RELOAD_CMD"
+else
+  SENTIMENT_VERSION="$($PYTHON -c "import importlib.metadata as m; print(m.version('tamtree-nodes-sentiment'))")"
+  echo "declaring plugin set: tamtree-nodes-sentiment==$SENTIMENT_VERSION"
+
+  # Start from "the running processes do not have it", so the declaration that
+  # follows is a real change and convergence is a real transition. Uninstall +
+  # bounce is the local stand-in for "the deployed image predates the plugin".
+  $PIP uninstall -y tamtree-nodes-sentiment >/dev/null
+  reload_instance
+  if node_type_present; then fail "support.sentiment should be gone after uninstall+reload"; fi
+
+  # The durable run + the declaration, before anything is recycled. Prints the
+  # run id for the second half. Everything goes over HTTP — an API key for /v1,
+  # a studio session for the owner-only /api/admin surface — so this leg needs no
+  # database credential of its own.
+  O2_RUN_ID="$($PYTHON - "$TAMTREE_URL" "$TAMTREE_API_KEY" "$DEV_EMAIL" "$DEV_PASSWORD" \
+    "$SENTIMENT_VERSION" "${TAMTREE_JOURNEY_WAIT_S:-60}" <<'PY'
+import sys
+
+import httpx
+
+base, api_key, email, password, version, wait_s = sys.argv[1:7]
+bearer = {"Authorization": f"Bearer {api_key}"}
+csrf = {"X-Tamtree-Client": "studio"}
+
+
+def log(msg: str) -> None:
+    """Progress goes to stderr — stdout carries the run id and nothing else."""
+    print(msg, file=sys.stderr)
+
+
+def die(msg: str) -> None:
+    log(f"JOURNEY FAILED: {msg}")
+    raise SystemExit(1)
+
+
+with httpx.Client(base_url=base, timeout=60.0) as client:
+    # A pipeline whose durable Wait spans the recycle. `tamtree.wait` is a
+    # first-party node, so this flow does not depend on the plugin under test.
+    definition = {
+        "api_version": "tamtree.dev/v1",
+        "flow_type": "pipeline",
+        "nodes": [
+            {"id": "start", "type": "tamtree.manual_trigger", "position": [0.0, 0.0]},
+            {"id": "before", "type": "tamtree.set", "position": [200.0, 0.0],
+             "params": {"fields": {"phase": "before"}}},
+            {"id": "pause", "type": "tamtree.wait", "position": [400.0, 0.0],
+             "params": {"seconds": int(wait_s)}},
+            {"id": "after", "type": "tamtree.set", "position": [600.0, 0.0],
+             "params": {"fields": {"phase": "after"}}},
+        ],
+        "connections": [
+            {"from_node": "start", "to_node": "before"},
+            {"from_node": "before", "to_node": "pause"},
+            {"from_node": "pause", "to_node": "after"},
+        ],
+        "nodes_in_order": ["start", "before", "pause", "after"],
+    }
+    created = client.post(
+        "/v1/flows",
+        json={"name": f"o2-recycle-survivor-{version}", "definition": definition},
+        headers=bearer,
+    )
+    if created.status_code != 201:
+        die(f"could not create the wait flow: {created.status_code} {created.text[:200]}")
+    flow_id = created.json()["id"]
+
+    started = client.post(f"/v1/flows/{flow_id}/run", headers=bearer)
+    if started.status_code not in (200, 202):
+        die(f"could not start the run: {started.status_code} {started.text[:200]}")
+    run = started.json()["run"]
+    if run["status"] not in ("queued", "running"):
+        die(
+            f"run {run['id']} finished before the recycle (status {run['status']}) — raise"
+            " $TAMTREE_JOURNEY_WAIT_S so the durable timer actually spans it"
+        )
+    log(f"run {run['id']} is {run['status']} with a {wait_s}s durable timer")
+
+    # The owner-only declaration. Writing it installs nothing (D-H8): the code
+    # arrives when the image is built from it, outside the running service.
+    client.post(
+        "/api/auth/login", json={"email": email, "password": password}, headers=csrf
+    ).raise_for_status()
+    declared = client.post(
+        "/api/admin/plugin-set",
+        json={
+            "requirements": [f"tamtree-nodes-sentiment=={version}"],
+            "note": "journey step 10 — O2 drain-and-recycle",
+        },
+        headers=csrf,
+    )
+    if declared.status_code != 200:
+        die(f"declaring the plugin set failed: {declared.status_code} {declared.text[:300]}")
+    log(f"declared revision {declared.json()['revision']} ({declared.json()['set_hash'][:12]})")
+
+    # Before the recycle the running processes cannot possibly match it. The view
+    # has to say so — a convergence check that never reports divergence proves
+    # nothing when it later reports success.
+    rollout = client.get("/api/admin/plugin-set/rollout", headers=csrf)
+    rollout.raise_for_status()
+    body = rollout.json()
+    if body["converged"]:
+        die("rollout reports converged before the recycle — the check is not looking at reality")
+    log(f"rollout: NOT converged, as it must be ({len(body['components'])} component(s) reporting)")
+
+print(run["id"])
+PY
+  )" || fail "O2 pre-recycle setup failed"
+  echo "in-flight run: $O2_RUN_ID"
+
+  # The image build's stand-in on a local dev loop; a no-op the Compose recycle
+  # does properly (it exports the declared set and rebuilds from it).
+  $PIP install -e "$HERE/plugin" >/dev/null
+
+  echo "recycling: $RECYCLE_CMD"
+  eval "$RECYCLE_CMD"
+  wait_ready
+
+  $PYTHON - "$TAMTREE_URL" "$TAMTREE_API_KEY" "$DEV_EMAIL" "$DEV_PASSWORD" "$O2_RUN_ID" <<'PY'
+import sys
+import time
+
+import httpx
+
+base, api_key, email, password, run_id = sys.argv[1:6]
+bearer = {"Authorization": f"Bearer {api_key}"}
+csrf = {"X-Tamtree-Client": "studio"}
+
+
+def die(msg: str) -> None:
+    print(f"JOURNEY FAILED: {msg}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+with httpx.Client(base_url=base, timeout=60.0) as client:
+    client.post(
+        "/api/auth/login", json={"email": email, "password": password}, headers=csrf
+    ).raise_for_status()
+
+    # (b) every component reports the declared set. Report-only by design, so
+    # this polls rather than expecting the first read to be right: the api and
+    # the worker come back independently.
+    deadline = time.monotonic() + 180
+    while True:
+        body = client.get("/api/admin/plugin-set/rollout", headers=csrf).json()
+        if body["converged"]:
+            break
+        if time.monotonic() >= deadline:
+            state = ", ".join(
+                f"{c['component']}={'ok' if c['converged'] else c['set_hash'][:8]}"
+                for c in body["components"]
+            ) or "nothing reporting"
+            die(f"rollout never converged on {body['desired_set_hash'][:12]} ({state})")
+        time.sleep(3)
+    print(f"rollout: converged on {body['desired_set_hash'][:12]} — every component")
+
+    # ...and the plugin it declared is actually loadable now.
+    types = client.get("/v1/node-types", headers=bearer).json()
+    if not any(item["name"] == "support.sentiment" for item in types["items"]):
+        die("support.sentiment is absent after the recycle — the new code did not go live")
+    print("support.sentiment is in the inventory — the new code went live")
+
+    # (a) the run that was mid-flight. Terminal status first...
+    deadline = time.monotonic() + 240
+    while True:
+        run = client.get(f"/v1/runs/{run_id}", headers=bearer).json()["run"]
+        if run["status"] not in ("queued", "running"):
+            break
+        if time.monotonic() >= deadline:
+            die(f"run {run_id} never reached a terminal status (stuck {run['status']})")
+        time.sleep(3)
+    if run["status"] != "succeeded":
+        die(f"the in-flight run did not survive the recycle: status {run['status']} {run['error']}")
+
+    # ...then the step history, which is where a silent restart would show. A run
+    # that began again from zero re-executes the nodes that had already finished,
+    # so it lands with duplicate steps for them. Never weaken this to "eventually
+    # succeeded": a restarted run is exactly the failure this leg rules out.
+    steps = client.get(f"/v1/runs/{run_id}/steps", headers=bearer).json()["items"]
+    executed = [s["node_id"] for s in steps]
+    if sorted(executed) != ["after", "before", "pause", "start"]:
+        die(f"step history is not one step per node — the run restarted: {executed}")
+    if any(s["status"] != "succeeded" for s in steps):
+        die(f"a step did not succeed: {[(s['node_id'], s['status']) for s in steps]}")
+    print(f"in-flight run resumed and completed: {' -> '.join(executed)} (no re-execution)")
+PY
+
+  echo
+  echo "  O2: declare -> recycle -> converge. New plugin live, zero dropped runs."
+  echo "      The process restarts; your service doesn't."
+fi
+
+# 11. Done.
+step "11. journey complete"
 echo "JOURNEY OK"

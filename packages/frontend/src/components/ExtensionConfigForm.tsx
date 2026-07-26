@@ -24,6 +24,7 @@ import { cn } from '../lib/utils';
 import {
   CredentialControl,
   JsonControl,
+  type LoadOptionsContext,
   SelectControl,
   isFieldVisible,
 } from './fields/paramFields';
@@ -50,10 +51,14 @@ function ParamControl({
   field,
   value,
   onChange,
+  loadOptionsContext,
 }: {
   field: ParamField;
   value: unknown;
   onChange: (value: unknown) => void;
+  /** Threaded through for `load_options` (H5): the spec is resolved server-side
+   *  against the extension it belongs to, with the form's current values. */
+  loadOptionsContext?: LoadOptionsContext;
 }) {
   if (field.type === 'boolean') {
     return (
@@ -73,8 +78,15 @@ function ParamControl({
       />
     );
   }
-  if (field.type === 'options' || field.load_options_method) {
-    return <SelectControl field={field} value={value} onChange={onChange} />;
+  if (field.type === 'options' || field.load_options_method || field.load_options) {
+    return (
+      <SelectControl
+        field={field}
+        value={value}
+        onChange={onChange}
+        loadOptionsContext={loadOptionsContext}
+      />
+    );
   }
   if (field.type === 'multi_options') {
     const selected = Array.isArray(value) ? (value as unknown[]) : [];
@@ -147,6 +159,9 @@ export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe 
         ok: false,
         detail: cause instanceof Error ? cause.message : 'Could not reach it.',
         capabilities: null,
+        status: null,
+        sample_records: null,
+        record_count_on_page: null,
       });
     } finally {
       setProbing(false);
@@ -188,6 +203,12 @@ export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe 
               field={field}
               value={value.config[field.name] ?? field.default}
               onChange={(next) => setParam(field.name, next)}
+              loadOptionsContext={{
+                family: extension.family,
+                name: extension.name,
+                values: value.config,
+                credentialId: Object.values(value.credentials)[0] ?? null,
+              }}
             />
             {field.description && <p className="text-[12px] text-ink-3">{field.description}</p>}
           </div>
@@ -231,6 +252,20 @@ export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe 
             >
               {probe.ok ? 'Connected.' : 'Could not connect.'} {probe.detail}
             </p>
+          )}
+          {probe?.sample_records && probe.sample_records.length > 0 && (
+            // The declarative tier's inner loop (H4). "Connected." tells an
+            // author nothing about whether `record_path` found the right thing;
+            // the records do. Code-tier probes send none and this stays absent.
+            <details className="text-[12px]">
+              <summary className="cursor-pointer font-semibold text-ink-2">
+                {probe.record_count_on_page} record
+                {probe.record_count_on_page === 1 ? '' : 's'} on the first page
+              </summary>
+              <pre className="mt-1.5 max-h-64 overflow-auto rounded bg-surface-2 p-2 text-[11px]">
+                {JSON.stringify(probe.sample_records, null, 2)}
+              </pre>
+            </details>
           )}
         </div>
       )}

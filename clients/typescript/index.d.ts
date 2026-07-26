@@ -259,6 +259,11 @@ export interface paths {
          *     validate must see it as absent). `tamtree validate --against <url>` reads
          *     this to check a compiled flow's `type_version` pins + `apiVersion` before a
          *     push, without a studio round-trip.
+         *
+         *     Workspace-scoped since H6, because half the catalog now is: a declarative
+         *     node is a row in the workspace's own `declarative_extensions`, and a flow
+         *     validated against a target has to see it or every pin on one reads as "not
+         *     installed on the target". Another tenant's nodes are invisible here.
          */
         get: operations["list_node_types_v1_node_types_get"];
         put?: never;
@@ -1015,6 +1020,19 @@ export interface components {
             /** Ok */
             ok: boolean;
         };
+        /** ComponentStateOut */
+        ComponentStateOut: {
+            /** Booted At */
+            booted_at: string | null;
+            /** Component */
+            component: string;
+            /** Converged */
+            converged: boolean;
+            /** Requirements */
+            requirements: string[];
+            /** Set Hash */
+            set_hash: string | null;
+        };
         /** Connection */
         Connection: {
             /** From Node */
@@ -1507,6 +1525,11 @@ export interface components {
              * @enum {string}
              */
             tier: "declarative" | "code";
+            /**
+             * Version
+             * @default 1
+             */
+            version: number;
         };
         /** ExtensionOut */
         ExtensionOut: {
@@ -1845,6 +1868,53 @@ export interface components {
             /** Threshold */
             threshold: number;
         };
+        /** GrantAdditionOut */
+        GrantAdditionOut: {
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /** Version */
+            version: number;
+        };
+        /** GrantCredentialOut */
+        GrantCredentialOut: {
+            /** Resources */
+            resources: string[];
+            /** Type */
+            type: string;
+        };
+        /** GrantEndpointOut */
+        GrantEndpointOut: {
+            /** Host */
+            host: string;
+            /** Resources */
+            resources: string[];
+            /**
+             * User Supplied
+             * @description True when the host is a `{param.…}` template the installer fills in later, rather than a fixed address. Shown rather than hidden: 'this package sends your data somewhere you will type in' is a trust fact, not an unknown.
+             * @default false
+             */
+            user_supplied: boolean;
+        };
+        /**
+         * GrantsOut
+         * @description What installing this package lets it do (H9/D-H7).
+         *
+         *     Derived server-side from the package's *validated* specs — the same objects
+         *     the runtime executes — never from anything the publisher wrote in prose. A
+         *     package cannot understate its own reach because it is not asked to state it.
+         */
+        GrantsOut: {
+            /** Adds */
+            adds?: components["schemas"]["GrantAdditionOut"][];
+            /** Credentials */
+            credentials?: components["schemas"]["GrantCredentialOut"][];
+            /** Endpoints */
+            endpoints?: components["schemas"]["GrantEndpointOut"][];
+            /** Settings */
+            settings?: string[];
+        };
         /**
          * GuardrailBucketOut
          * @description One point on the Trust Centre timeline (TC-D13): a fixed-width slice
@@ -1991,6 +2061,134 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /**
+         * HttpAuthSpec
+         * @description Where a credential field is injected into the request (§17.3).
+         */
+        HttpAuthSpec: {
+            /**
+             * Credential Field
+             * @default api_key
+             */
+            credential_field: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "header" | "query" | "basic" | "bearer";
+            /** Name */
+            name?: string | null;
+            /** Password Field */
+            password_field?: string | null;
+        };
+        /**
+         * HttpOperationSpec
+         * @description Declarative connector operation (WS2/OC3, §17.3) — the implementation half
+         *     of a declarative extension, interpreted by a generic core runtime.
+         *
+         *     One spec, one runtime, consumed by declarative knowledge sources (G5) and
+         *     declarative nodes (H6): the shape is deliberately family-agnostic, because a
+         *     second near-identical executor per family is exactly the duplication the
+         *     two-tier model exists to prevent.
+         *
+         *     Every string field supports `{param.x}` / `{credential.y}` templating
+         *     (`templating.py`), validated here at parse time so a malformed or unsafe spec
+         *     is refused before anything executes.
+         *
+         *     **Which namespaces are in scope is the embedding spec's call, not this one's.**
+         *     An operation is family-agnostic, and `{item.x}` is meaningful only where there
+         *     *is* an input item (a declarative node, §6.6 `per_item`). So this validator
+         *     checks the templates are well *formed* against every known namespace, and each
+         *     embedding spec re-walks the same strings with the namespaces it actually
+         *     admits — `DeclarativeNodeSpec` allows `item` in its operation, and
+         *     `KnowledgeSourceSpec` and `LoadOptionsSpec` refuse it. Both checks are parse
+         *     time, so no spec that references an item it will never have can reach storage.
+         */
+        HttpOperationSpec: {
+            auth?: components["schemas"]["HttpAuthSpec"] | null;
+            /** Body */
+            body?: {
+                [key: string]: unknown;
+            } | null;
+            /** Headers */
+            headers?: {
+                [key: string]: string;
+            };
+            /**
+             * Method
+             * @default GET
+             * @enum {string}
+             */
+            method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+            pagination?: components["schemas"]["HttpPaginationSpec"];
+            /**
+             * Per Item
+             * @default false
+             */
+            per_item: boolean;
+            /** Query */
+            query?: {
+                [key: string]: string;
+            };
+            response?: components["schemas"]["HttpResponseSpec"];
+            /** Url */
+            url: string;
+        };
+        /**
+         * HttpPaginationSpec
+         * @description How to walk past the first page (§17.3).
+         *
+         *     `max_pages` is capped at `MAX_PAGES_CAP` by the schema rather than clamped at
+         *     runtime: a spec asking for more is refused where the author can see it, not
+         *     silently truncated on a server they cannot inspect.
+         */
+        HttpPaginationSpec: {
+            /** Cursor Param */
+            cursor_param?: string | null;
+            /** Cursor Path */
+            cursor_path?: string | null;
+            /**
+             * Max Pages
+             * @default 10
+             */
+            max_pages: number;
+            /**
+             * Mode
+             * @default none
+             * @enum {string}
+             */
+            mode: "none" | "page" | "offset" | "cursor";
+            /** Offset Param */
+            offset_param?: string | null;
+            /** Page Param */
+            page_param?: string | null;
+            /**
+             * Page Size
+             * @default 100
+             */
+            page_size: number;
+            /** Size Param */
+            size_param?: string | null;
+            /**
+             * Start Page
+             * @default 1
+             */
+            start_page: number;
+        };
+        /**
+         * HttpResponseSpec
+         * @description How to read the body, and where the records live inside it (§17.3).
+         */
+        HttpResponseSpec: {
+            /**
+             * Format
+             * @default json
+             * @enum {string}
+             */
+            format: "json" | "jsonl" | "csv" | "text" | "bytes";
+            /** Record Path */
+            record_path?: string | null;
+        };
         /** IdentityOut */
         IdentityOut: {
             /** Channel */
@@ -2000,6 +2198,11 @@ export interface components {
         };
         /** ImportRequest */
         ImportRequest: {
+            /**
+             * Acknowledged Grants
+             * @default false
+             */
+            acknowledged_grants: boolean;
             /** Credentials */
             credentials?: {
                 [key: string]: string;
@@ -2069,6 +2272,8 @@ export interface components {
             credentials: components["schemas"]["CredentialSlotOut"][];
             /** Description */
             description: string;
+            /** @description H9: what the package will be able to do once installed. Empty for a pure-content package, which then needs no confirmation step. */
+            grants?: components["schemas"]["GrantsOut"];
             /** Models */
             models: components["schemas"]["ModelSlotOut"][];
             /** Name */
@@ -2382,6 +2587,27 @@ export interface components {
         LeftWorkspace: {
             /** Workspaces Remaining */
             workspaces_remaining: number;
+        };
+        /**
+         * LoadOptionsSpec
+         * @description A dropdown populated by calling the vendor's own API (D-H4).
+         *
+         *     The declarative answer to "pick a Slack channel", "list my projects". Before
+         *     this, dynamic options existed only as `load_options_method` — a *string* naming
+         *     a loader compiled into the frontend bundle — so no third-party extension in
+         *     either tier could ever have one, and the fallback was a text field labelled
+         *     "Channel ID". That is the difference between a connector and a form.
+         *
+         *     Both mechanisms stay, and they are for different things: the registry is
+         *     right for first-party lookups against Tamtree's own API, this is right for
+         *     third-party lookups against the vendor's. See `ParamField.load_options`.
+         */
+        LoadOptionsSpec: {
+            /** Label Key */
+            label_key: string;
+            operation: components["schemas"]["HttpOperationSpec"];
+            /** Value Key */
+            value_key: string;
         };
         /** LoginBody */
         LoginBody: {
@@ -2810,6 +3036,39 @@ export interface components {
              */
             sample_pct: number;
         };
+        /** OptionOut */
+        OptionOut: {
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
+        };
+        /** OptionsRequest */
+        OptionsRequest: {
+            /** Credential Id */
+            credential_id?: string | null;
+            /** Values */
+            values?: {
+                [key: string]: unknown;
+            };
+        };
+        /** OptionsResult */
+        OptionsResult: {
+            /** Options */
+            options: components["schemas"]["OptionOut"][];
+            /**
+             * Skipped
+             * @description Records dropped because they carried no value_key or label_key. Reported rather than swallowed: a silently short dropdown is the declarative tier's version of the unauthenticated-request problem.
+             * @default 0
+             */
+            skipped: number;
+            /**
+             * Truncated
+             * @description True when the vendor returned more than 500.
+             * @default false
+             */
+            truncated: boolean;
+        };
         /**
          * PackageOut
          * @description One declared package and what it resolved to (CN6).
@@ -2869,6 +3128,7 @@ export interface components {
             } | null;
             /** Label */
             label: string;
+            load_options?: components["schemas"]["LoadOptionsSpec"] | null;
             /** Load Options Method */
             load_options_method?: string | null;
             /** Name */
@@ -2979,6 +3239,49 @@ export interface components {
             };
             /** Name */
             name: string;
+        };
+        /** PluginSetIn */
+        PluginSetIn: {
+            /**
+             * Note
+             * @description One line on why, for the history.
+             * @default
+             */
+            note: string;
+            /**
+             * Requirements
+             * @description Pinned pip requirement lines naming third-party plugin distributions, e.g. ['acme-tamtree-confluence==1.2.0']. Empty declares no third-party plugins. Normalized and sorted before storage.
+             */
+            requirements: string[];
+        };
+        /** PluginSetOut */
+        PluginSetOut: {
+            current: components["schemas"]["PluginSetRevisionOut"] | null;
+            /** History */
+            history: components["schemas"]["PluginSetRevisionOut"][];
+            /** Set Hash */
+            set_hash: string;
+        };
+        /** PluginSetRevisionOut */
+        PluginSetRevisionOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string;
+            /** Note */
+            note: string;
+            /** Requirements */
+            requirements: string[];
+            /**
+             * Revision
+             * @description The revision's id; higher is newer.
+             */
+            revision: number;
+            /** Set Hash */
+            set_hash: string;
         };
         /** PolicyCreate */
         PolicyCreate: {
@@ -3126,6 +3429,13 @@ export interface components {
             };
             /** Credential Id */
             credential_id?: string | null;
+            /**
+             * Item
+             * @description A sample input item for a declarative node whose operation is `per_item` and references `{item.*}` (H6). Without one such an operation cannot be rendered, and the probe says so rather than substituting an empty value.
+             */
+            item?: {
+                [key: string]: unknown;
+            } | null;
         };
         /** ProbeResult */
         ProbeResult: {
@@ -3140,6 +3450,21 @@ export interface components {
             detail: string;
             /** Ok */
             ok: boolean;
+            /**
+             * Record Count On Page
+             * @description How many records the first page actually yielded.
+             */
+            record_count_on_page?: number | null;
+            /**
+             * Sample Records
+             * @description Up to 5 records from the first page, size-capped. A trailing "...truncated" marker means the list was shortened.
+             */
+            sample_records?: unknown[] | null;
+            /**
+             * Status
+             * @description HTTP status of the probe request, when one was made.
+             */
+            status?: number | null;
         };
         /** ProjectIn */
         ProjectIn: {
@@ -3259,6 +3584,16 @@ export interface components {
             kind: string;
             /** Name */
             name: string;
+        };
+        /** RolloutOut */
+        RolloutOut: {
+            /** Components */
+            components: components["schemas"]["ComponentStateOut"][];
+            /** Converged */
+            converged: boolean;
+            desired: components["schemas"]["PluginSetRevisionOut"] | null;
+            /** Desired Set Hash */
+            desired_set_hash: string;
         };
         /** RoutingRuleOut */
         RoutingRuleOut: {

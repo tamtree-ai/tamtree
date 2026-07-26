@@ -11,10 +11,17 @@ The `params` / `credentials` / `display_name` block **is** an `ExtensionManifest
 in YAML form; `extension_manifest()` materializes one so the inventory and the
 config form treat declarative and code extensions identically. `tier` is forced
 to `"declarative"` there — a resource cannot claim to be a code extension.
+
+**Every declarative spec model carries `version`** (D-H1) — this one, and the
+node and trigger specs that follow it. It is the field that makes a spec edit
+visible to the consumers of the thing being edited, so a new spec model without
+one silently reintroduces the gap for its own family. H6 turned that instruction
+into `DeclarativeExtensionSpec`, the base below.
 """
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from tamtree_sdk.declarative_spec import DeclarativeExtensionSpec
 from tamtree_sdk.extension_manifest import ExtensionManifest
 from tamtree_sdk.manifest import CredentialRequirement, HttpOperationSpec, ParamField
 
@@ -45,7 +52,7 @@ class RecordMapping(BaseModel):
         return self
 
 
-class KnowledgeSourceSpec(BaseModel):
+class KnowledgeSourceSpec(DeclarativeExtensionSpec):
     """The `spec` of a `KnowledgeSource` resource (§17.10)."""
 
     model_config = ConfigDict(extra="forbid")
@@ -67,22 +74,38 @@ class KnowledgeSourceSpec(BaseModel):
         Caught here rather than at fetch time because this is exactly the class of
         mistake that otherwise surfaces as a confusing runtime error on someone
         else's instance, days after install.
+
+        This is also where `{item.*}` is refused (D-H5): the walk below uses the
+        default namespaces, and a knowledge source has no input item to resolve one
+        against. The refusal is the templating module's, so the scope rule is
+        stated once and enforced everywhere the same way.
         """
         from tamtree_sdk.templating import NAMESPACE_PARAM, placeholders
 
         declared = {param.name for param in self.params}
-        for text, where in self.operation.templated_strings():
-            for namespace, name in placeholders(text, where=where):
-                if namespace == NAMESPACE_PARAM and name not in declared:
-                    raise ValueError(
-                        f"operation.{where}: {{param.{name}}} is not a declared param — "
-                        f"add it to `params` (declared: {sorted(declared)})"
-                    )
-                if namespace != NAMESPACE_PARAM and not self.credentials:
-                    raise ValueError(
-                        f"operation.{where}: {{credential.{name}}} is used but the source "
-                        "declares no credential — add one to `credentials`"
-                    )
+        # The operation itself, plus every dropdown's operation (H5) — a
+        # `load_options` spec may reference *other* declared params, which is what
+        # makes "pick a project, then list its boards" expressible, and is exactly
+        # why its references need checking against the same declared set.
+        sources = [("operation", self.operation)]
+        sources += [
+            (f"params[{param.name!r}].load_options.operation", param.load_options.operation)
+            for param in self.params
+            if param.load_options is not None
+        ]
+        for prefix, operation in sources:
+            for text, where in operation.templated_strings():
+                for namespace, name in placeholders(text, where=where):
+                    if namespace == NAMESPACE_PARAM and name not in declared:
+                        raise ValueError(
+                            f"{prefix}.{where}: {{param.{name}}} is not a declared param — "
+                            f"add it to `params` (declared: {sorted(declared)})"
+                        )
+                    if namespace != NAMESPACE_PARAM and not self.credentials:
+                        raise ValueError(
+                            f"{prefix}.{where}: {{credential.{name}}} is used but the source "
+                            "declares no credential — add one to `credentials`"
+                        )
         return self
 
     def extension_manifest(self) -> ExtensionManifest:
@@ -90,13 +113,22 @@ class KnowledgeSourceSpec(BaseModel):
 
         `tier` is forced rather than read: a resource is data installed at
         runtime, so it cannot claim to be a code extension whatever it says.
+
+        `supports_probe` is forced true for the same reason it is *declared* by a
+        code extension (D-H3): here the generic runtime **is** the prober, so
+        every declarative extension can be probed by construction and there is
+        nothing for an author to get wrong. The code tier's rule — a manifest
+        claiming `supports_probe` must have a callable `probe` — is a registry
+        check and is untouched.
         """
         return ExtensionManifest(
             name=self.kind,
             display_name=self.display_name,
             description=self.description,
             icon=self.icon,
+            version=self.version,
             tier="declarative",
+            supports_probe=True,
             group_label="Bring your own",
             params=list(self.params),
             credentials=list(self.credentials),

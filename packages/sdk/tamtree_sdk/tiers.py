@@ -18,6 +18,27 @@ never disagree with the documented answer.
 in the same commit that adds the group — `tests/test_tiers.py` fails otherwise.
 Ambiguity about which tier a family supports is what produced the
 vendor-integrations-in-core problem this table exists to prevent.
+
+**Nodes carry both tiers in full since H6.** The declarative half is the `Node`
+resource kind: a workspace-scoped row that appears on the palette and executes
+through the §17.3 runtime, fenced to `kind: "action"` with one `main` port each
+way (D-H5). Before that the row here said "declarative" while nothing wired a
+spec onto the canvas — the exact ambiguity this table exists to prevent, which is
+why it is worth naming that it is now true.
+
+**Triggers are the one family stated only in the prose matrix.** A trigger is a
+`NodeManifest.kind`, not an entry-point group, so it has no row *here* — but the
+rule above is about the documented answer, not about this dict, and §17.8's
+matrix carries its row. Since H8 that row is **✅ polling only**: the state a poll
+needs and `HttpOperationSpec` deliberately does not carry — a dedupe key and an
+optional high-watermark — is what the `Node` resource's `trigger` block adds, over
+the polling machinery that already existed. What stays code-only is stated there
+too: REST hooks (receiving a vendor callback safely needs an app identity),
+opaque server cursors, and backfill.
+
+**Cross-tier parity is stated, never assumed.** Any capability added to one tier
+states, in the same change, whether the other tier gets it or why not — here for
+families, in §17.8 for everything else.
 """
 
 from typing import Final, Literal

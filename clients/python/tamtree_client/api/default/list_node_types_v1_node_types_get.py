@@ -42,7 +42,7 @@ def sync_detailed(
     *,
     client: Union[AuthenticatedClient, Client],
 ) -> Response[NodeTypesOut]:
-    """List Node Types
+    r"""List Node Types
 
      The target's node registry for target-pinned validation (DP-B/B5): every
     registered node type and its current manifest `version`, minus any plugin
@@ -50,6 +50,11 @@ def sync_detailed(
     validate must see it as absent). `tamtree validate --against <url>` reads
     this to check a compiled flow's `type_version` pins + `apiVersion` before a
     push, without a studio round-trip.
+
+    Workspace-scoped since H6, because half the catalog now is: a declarative
+    node is a row in the workspace's own `declarative_extensions`, and a flow
+    validated against a target has to see it or every pin on one reads as \"not
+    installed on the target\". Another tenant's nodes are invisible here.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -72,7 +77,7 @@ def sync(
     *,
     client: Union[AuthenticatedClient, Client],
 ) -> Optional[NodeTypesOut]:
-    """List Node Types
+    r"""List Node Types
 
      The target's node registry for target-pinned validation (DP-B/B5): every
     registered node type and its current manifest `version`, minus any plugin
@@ -80,6 +85,11 @@ def sync(
     validate must see it as absent). `tamtree validate --against <url>` reads
     this to check a compiled flow's `type_version` pins + `apiVersion` before a
     push, without a studio round-trip.
+
+    Workspace-scoped since H6, because half the catalog now is: a declarative
+    node is a row in the workspace's own `declarative_extensions`, and a flow
+    validated against a target has to see it or every pin on one reads as \"not
+    installed on the target\". Another tenant's nodes are invisible here.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -98,7 +108,7 @@ async def asyncio_detailed(
     *,
     client: Union[AuthenticatedClient, Client],
 ) -> Response[NodeTypesOut]:
-    """List Node Types
+    r"""List Node Types
 
      The target's node registry for target-pinned validation (DP-B/B5): every
     registered node type and its current manifest `version`, minus any plugin
@@ -106,6 +116,11 @@ async def asyncio_detailed(
     validate must see it as absent). `tamtree validate --against <url>` reads
     this to check a compiled flow's `type_version` pins + `apiVersion` before a
     push, without a studio round-trip.
+
+    Workspace-scoped since H6, because half the catalog now is: a declarative
+    node is a row in the workspace's own `declarative_extensions`, and a flow
+    validated against a target has to see it or every pin on one reads as \"not
+    installed on the target\". Another tenant's nodes are invisible here.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -126,7 +141,7 @@ async def asyncio(
     *,
     client: Union[AuthenticatedClient, Client],
 ) -> Optional[NodeTypesOut]:
-    """List Node Types
+    r"""List Node Types
 
      The target's node registry for target-pinned validation (DP-B/B5): every
     registered node type and its current manifest `version`, minus any plugin
@@ -134,6 +149,11 @@ async def asyncio(
     validate must see it as absent). `tamtree validate --against <url>` reads
     this to check a compiled flow's `type_version` pins + `apiVersion` before a
     push, without a studio round-trip.
+
+    Workspace-scoped since H6, because half the catalog now is: a declarative
+    node is a row in the workspace's own `declarative_extensions`, and a flow
+    validated against a target has to see it or every pin on one reads as \"not
+    installed on the target\". Another tenant's nodes are invisible here.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

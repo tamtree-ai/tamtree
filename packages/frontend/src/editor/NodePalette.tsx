@@ -105,7 +105,18 @@ export function NodePalette({
         <span aria-hidden className={cn(TILE_CLASS, tile.className)}>
           {tile.glyph}
         </span>
-        {item.manifest.display_name}
+        <span className="min-w-0 flex-1 truncate">{item.manifest.display_name}</span>
+        {item.manifest.tier === 'declarative' && (
+          // H6/G9: provenance, not capability. A declarative node drags, drops,
+          // configures and runs exactly like the one above it — the badge says
+          // where it came from, which is the thing you cannot tell by looking.
+          <span
+            title="Authored in this workspace as YAML, not installed as code"
+            className="shrink-0 rounded-[4px] border border-hairline-2 px-1 py-px text-[9.5px] font-semibold tracking-[.04em] text-ink-3 uppercase"
+          >
+            YAML
+          </span>
+        )}
       </button>
     );
   }

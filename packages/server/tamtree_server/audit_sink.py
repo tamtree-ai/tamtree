@@ -30,6 +30,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.hooks import AuditEntry, AuditSink
 
+from tamtree_server.plugin_set import installed_plugin_set, plugin_set_hash
+
 __all__ = ["PgAuditSink", "record_plugin_inventory"]
 
 logger = logging.getLogger(__name__)
@@ -98,9 +100,24 @@ async def record_plugin_inventory(
     sink: AuditSink, registry: PluginRegistry, *, component: str
 ) -> None:
     """SEC-G1: one instance-level `plugin.inventory` row per boot listing
-    every loaded plugin's name, version, and manifest hash — the record of
-    what code the instance was actually running. `component` names the boot
-    surface (`api` | `worker`)."""
+    every loaded plugin's name, version, manifest hash and declared settings
+    keys — the record of what code the instance was actually running, and what
+    deployment config it was reading. `component` names the boot surface
+    (`api` | `worker`).
+
+    Settings are recorded by **name only, never value** (D-H2): the point is an
+    honest record of what a plugin is configured by, and writing the values into
+    an audit row would turn the inventory itself into a config leak.
+
+    H11 adds two fields: `plugin_set` (this component's installed third-party
+    distributions as pinned requirement lines) and `plugin_set_hash` over them.
+    They are the O2 convergence identity, recorded here so the *history* of what
+    each component was running is in the append-only trail — the current-state
+    view the rollout endpoint reads lives in `plugin_set_boot_reports`, which the
+    app role can actually select from (instance audit rows cannot be read past
+    RLS by design, migration 0036).
+    """
+    loaded_plugins = registry.plugins()
     plugins = [
         {
             "name": loaded.manifest.name,
@@ -108,15 +125,22 @@ async def record_plugin_inventory(
             "manifest_sha256": hashlib.sha256(
                 loaded.manifest.model_dump_json().encode()
             ).hexdigest(),
+            "settings": sorted(loaded.manifest.capabilities.settings),
         }
-        for loaded in sorted(registry.plugins().values(), key=lambda p: p.manifest.name)
+        for loaded in sorted(loaded_plugins.values(), key=lambda p: p.manifest.name)
     ]
+    installed = installed_plugin_set(loaded_plugins)
     await sink.record(
         AuditEntry(
             workspace_id=None,
             principal="system:boot",
             action="plugin.inventory",
             resource_type="instance",
-            detail={"component": component, "plugins": plugins},
+            detail={
+                "component": component,
+                "plugins": plugins,
+                "plugin_set": installed,
+                "plugin_set_hash": plugin_set_hash(installed),
+            },
         )
     )

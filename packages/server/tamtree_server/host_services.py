@@ -7,6 +7,7 @@ new is invented except the settings allowlist and the `database` gate.
 """
 
 import logging
+import os
 import sys
 from typing import Any
 
@@ -22,12 +23,19 @@ logger = logging.getLogger(__name__)
 
 __all__ = ["SETTING_ALLOWLIST", "ServerHostServices"]
 
-# The only settings a plugin may read (§17.8). Deliberately a short list rather
+# The core settings any plugin may read (§17.8). Deliberately a short list rather
 # than a filter, because `Settings` also holds the root key, the JWT secret and
 # every database URL: an open reader would be a secret reader. The two Qdrant
 # keys are here because the Qdrant adapter already reads exactly them, and they
 # are what lets that adapter live outside `packages/server`. Anything not listed
 # returns `None` — never an error, so a plugin can probe for optional config.
+#
+# Note the asymmetry with D-H2's declared plugin settings, which this list is
+# *not* a template for. These two are first-party `Settings` fields kept for the
+# BC1 fallback that G11 depends on; they carry no `TAMTREE_PLUGIN_` prefix and
+# `TAMTREE_QDRANT_API_KEY` would fail the secret-shape rule a third party's
+# declaration must pass. A new vendor key does not belong here — it belongs in
+# that vendor's manifest.
 SETTING_ALLOWLIST: frozenset[str] = frozenset(
     {
         "TAMTREE_QDRANT_URL",
@@ -132,13 +140,24 @@ class ServerHostServices:
     # -- settings ----------------------------------------------------------
 
     def setting(self, key: str) -> str | None:
-        if key not in SETTING_ALLOWLIST:
-            return None
-        field = self._setting_fields.get(key)
-        if field is None:
-            return None
-        value = getattr(self._settings, field, None)
-        return str(value) if value not in (None, "") else None
+        """A core-allowlisted key, or one this instance's plugins declared (D-H2).
+
+        Declared keys resolve from the **process environment**, not from
+        `Settings`. That is the point of the whole task: a third party's
+        deployment config must not require a field in core's settings model, or
+        the M1 pattern reappears one vendor at a time. A test asserts no declared
+        key is a `Settings` field, so nobody later "helpfully" promotes one.
+        """
+        if key in SETTING_ALLOWLIST:
+            field = self._setting_fields.get(key)
+            if field is None:
+                return None
+            value = getattr(self._settings, field, None)
+            return str(value) if value not in (None, "") else None
+        if self._registry is not None and key in self._registry.plugin_settings():
+            declared = os.environ.get(key)
+            return declared if declared else None
+        return None
 
     # -- gated database handle (D-G3) --------------------------------------
 

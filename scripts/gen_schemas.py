@@ -22,6 +22,7 @@ from typing import Any, get_args
 from pydantic import BaseModel
 from tamtree_sdk import (
     RESOURCE_API_VERSION,
+    DeclarativeNodeSpec,
     FlowDefinition,
     KnowledgeSourceSpec,
     ResourceKind,
@@ -37,6 +38,7 @@ _SPEC_MODELS: dict[str, type[BaseModel]] = {
     "Flow": FlowDefinition,
     "Skill": SkillDocument,
     "KnowledgeSource": KnowledgeSourceSpec,
+    "Node": DeclarativeNodeSpec,
 }
 
 

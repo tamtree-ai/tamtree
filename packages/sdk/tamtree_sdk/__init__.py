@@ -8,6 +8,12 @@ from tamtree_sdk._version import CONTRACTS_VERSION
 from tamtree_sdk.assets import AssetInfo, AssetSource, AssetStore
 from tamtree_sdk.context import ExecutionContext, Node
 from tamtree_sdk.credential_types import CredentialFieldSpec, CredentialTypeSpec
+from tamtree_sdk.declarative_node_spec import (
+    NODE_TYPE_PREFIX,
+    DeclarativeNodeSpec,
+    NodeOutputSpec,
+)
+from tamtree_sdk.declarative_spec import DeclarativeExtensionSpec
 from tamtree_sdk.embeddings import EmbeddingProvider
 from tamtree_sdk.events import (
     ActEvent,
@@ -94,6 +100,7 @@ from tamtree_sdk.manifest import (
     HttpOperationSpec,
     HttpPaginationSpec,
     HttpResponseSpec,
+    LoadOptionsSpec,
     NodeManifest,
     ParamField,
     ParamOption,
@@ -105,6 +112,7 @@ from tamtree_sdk.plugin_manifest import (
     PluginContracts,
     PluginManifest,
     PluginManifestError,
+    plugin_settings_prefix,
 )
 from tamtree_sdk.registry import (
     LoadedPlugin,
@@ -167,6 +175,7 @@ __all__ = [
     "GROUP_TOOLS",
     "GROUP_VECTOR_STORES",
     "MAX_PAGES_CAP",
+    "NODE_TYPE_PREFIX",
     "RESERVED_ENTRY_POINT_GROUPS",
     "RESOURCE_API_VERSION",
     "RRF_K",
@@ -190,6 +199,8 @@ __all__ = [
     "CredentialRequirement",
     "CredentialSlot",
     "CredentialTypeSpec",
+    "DeclarativeExtensionSpec",
+    "DeclarativeNodeSpec",
     "DetectorVerdict",
     "EmbeddingProvider",
     "EntitlementGate",
@@ -220,6 +231,7 @@ __all__ = [
     "KnowledgeSlot",
     "KnowledgeSource",
     "KnowledgeSourceSpec",
+    "LoadOptionsSpec",
     "LoadedPlugin",
     "ManifestWarning",
     "McpSlot",
@@ -229,6 +241,7 @@ __all__ = [
     "Node",
     "NodeInstance",
     "NodeManifest",
+    "NodeOutputSpec",
     "NodeSettings",
     "ObjectStoreHandle",
     "ObserveEvent",
@@ -280,6 +293,7 @@ __all__ = [
     "detector_tier",
     "extension_manifest_of",
     "looks_like_spdx",
+    "plugin_settings_prefix",
     "render_template",
     "rrf_fuse",
     "run_event_adapter",

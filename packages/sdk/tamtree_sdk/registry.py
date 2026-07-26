@@ -125,12 +125,42 @@ class PluginRefusedError(PluginError):
 class LoadedPlugin:
     manifest: PluginManifest
     groups: list[str] = field(default_factory=list)
+    # The installed distribution this plugin's entry point came from (DP-H/H11),
+    # e.g. `("acme-tamtree-confluence", "1.2.0")`. The manifest name is the
+    # plugin's identity; the *distribution* is what a pip requirement line pins,
+    # so a convergence check between a declared `plugin_set` and what a process
+    # actually loaded has to speak this vocabulary. `None` when the entry point
+    # carries no distribution metadata — a test provider constructing
+    # `EntryPoint`s by hand, most commonly — and every consumer tolerates that
+    # rather than guessing.
+    distribution: str | None = None
+    distribution_version: str | None = None
 
 
 def _default_entry_point_provider() -> Iterable[importlib.metadata.EntryPoint]:
     all_eps = importlib.metadata.entry_points()
     for group in sorted(ENTRY_POINT_GROUPS):
         yield from all_eps.select(group=group)
+
+
+def _distribution_of(
+    entry_point: importlib.metadata.EntryPoint,
+) -> tuple[str | None, str | None]:
+    """`(distribution name, version)` for the dist an entry point came from.
+
+    Best-effort by design: `EntryPoint.dist` is populated when the entry point
+    was read from installed metadata, and absent when one was constructed by
+    hand (tests, ad-hoc registries). Nothing about loading a plugin depends on
+    the answer, so a missing or unreadable dist is `(None, None)`, never a
+    refusal.
+    """
+    dist = getattr(entry_point, "dist", None)
+    if dist is None:
+        return None, None
+    try:
+        return dist.name, dist.version
+    except Exception:  # pragma: no cover - malformed installed metadata
+        return None, None
 
 
 def _load_manifest(root_package: str) -> PluginManifest:
@@ -167,6 +197,9 @@ class PluginRegistry:
         self._family_plugins: dict[tuple[str, str], str] = {}
         self._plugin_by_root_package: dict[str, str] = {}
         self._credential_type_plugins: dict[str, str] = {}
+        # D-H2: declared settings key -> the plugin that declared it. The host's
+        # `setting()` reads this to answer for keys no core allowlist knows.
+        self._plugin_settings: dict[str, str] = {}
 
     @property
     def host(self) -> HostServices | None:
@@ -201,8 +234,20 @@ class PluginRegistry:
             raise PluginRefusedError(str(exc)) from exc
         self._validate(manifest, group)
 
+        first_sighting = manifest.name not in self._plugins
         loaded = self._plugins.setdefault(manifest.name, LoadedPlugin(manifest=manifest))
         loaded.groups.append(group)
+        if loaded.distribution is None:
+            # H11: read once, from whichever entry point sighted the plugin first.
+            # A plugin registering into three groups ships from one distribution.
+            distribution, distribution_version = _distribution_of(entry_point)
+            loaded.distribution = distribution
+            loaded.distribution_version = distribution_version
+        if first_sighting:
+            # Once per plugin, not once per entry point: a plugin registering
+            # into three groups declares its settings once and must not collide
+            # with itself.
+            self._register_settings(manifest)
         # Records which import package each plugin ships under, so a call made
         # later can be attributed back to the manifest that declared its
         # permissions (`plugin_for_module`).
@@ -227,6 +272,31 @@ class PluginRegistry:
                     continue
             name = str(getattr(instance, "name", entry_point.name))
             self.register(group, name, instance, plugin=manifest.name)
+
+    def _register_settings(self, manifest: PluginManifest) -> None:
+        """Record this plugin's declared settings keys, refusing a clash (D-H2).
+
+        A key claimed by two plugins is an error rather than a precedence, the
+        same posture as a credential-type clash (D-G6): neither declaration is
+        more authoritative, so there is no ordering to appeal to and silently
+        picking one would hand a plugin another's configuration. The manifest's
+        own prefix rule makes this near-impossible in practice — it can only
+        happen when two plugin *names* normalize to the same slug, which is
+        exactly the case worth naming out loud.
+        """
+        for key in manifest.capabilities.settings:
+            owner = self._plugin_settings.get(key)
+            if owner is not None and owner != manifest.name:
+                raise PluginRefusedError(
+                    f"setting {key!r} is declared by both {owner!r} and "
+                    f"{manifest.name!r} — two plugins cannot own one key. Their names "
+                    "normalize to the same settings prefix; rename one"
+                )
+            self._plugin_settings[key] = manifest.name
+
+    def plugin_settings(self) -> dict[str, str]:
+        """Declared settings key -> declaring plugin, across every loaded plugin."""
+        return dict(self._plugin_settings)
 
     def _validate(self, manifest: PluginManifest, group: str) -> None:
         if self._allowed_plugins is not None and manifest.name not in self._allowed_plugins:

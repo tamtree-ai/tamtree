@@ -15,6 +15,7 @@ from tamtree_sdk.assets import AssetStore
 from tamtree_engine.assets import AssetTxFactory
 from tamtree_engine.stores import (
     CodePackageGateway,
+    DeclarativeNodeGate,
     EvalGateway,
     EventPublisher,
     FlowProvider,
@@ -75,6 +76,9 @@ class RuntimeContext:
     models: ModelResolver | None = None  # model-profile source for AI nodes (P4.2)
     crew: SegmentRunner | None = None  # deepagents harness seam (P4.3, §6.4)
     plugins: PluginGate | None = None  # §17.8 per-workspace plugin enablement (P5.7)
+    # §17.8/H6 the workspace's declarative nodes. None ⇒ registry-only dispatch,
+    # which is what the kernel smoke test and the CLI local runner boot with.
+    declarative_nodes: DeclarativeNodeGate | None = None
     knowledge: KbStore | None = None  # KB ingest lifecycle writer (P6.1)
     ingestor: Ingestor | None = None  # KB ingest pipeline seam (P6.1)
     guardrails: GuardrailGateway | None = None  # WS4 rules/judge/event log (P7.1)

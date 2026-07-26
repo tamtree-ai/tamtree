@@ -1,0 +1,671 @@
+{
+  "$defs": {
+    "CredentialRequirement": {
+      "additionalProperties": false,
+      "properties": {
+        "required": {
+          "default": true,
+          "title": "Required",
+          "type": "boolean"
+        },
+        "type": {
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "CredentialRequirement",
+      "type": "object"
+    },
+    "DeclarativeTriggerSpec": {
+      "additionalProperties": false,
+      "description": "A polling trigger authored as YAML (H8/D-H5).\n\nReacting to the vendor is most of an integration's value \u2014 Zapier's model is\ntrigger-first for that reason \u2014 and until now Tamtree's extension model\ncovered actions only. This is a *spec over machinery that already exists*:\nthe scheduler, the durable dedupe state, the per-workspace interval floor and\ntrigger cap, the health surface and the fail-soft error path are the polling\ntrigger's, unchanged. What the spec adds is the operation, the key, and the\ncursor.\n\n**Deliberate v1 exclusions**, each because of what it would drag in rather\nthan because of effort:\n\n- **REST hooks / subscribe-unsubscribe.** Receiving a vendor callback safely\n  needs an identity the vendor can be pointed at and a secret to verify it\n  with \u2014 that is the app-model track's problem, not a field in a schema.\n- **Cursor modes beyond one high-watermark.** See `TriggerCursorSpec`.\n- **Per-record fan-out transforms.** Reshaping what fired is the flow's job;\n  a trigger that also transformed would be two things.\n- **Backfill.** There is no opt-in to firing for records that predate\n  activation, because no-backfill here is not a default that could be\n  flipped \u2014 the first poll baselines and fires nothing, and the runtime\n  refuses a response larger than the dedupe window specifically to keep that\n  promise. Making it conditional would turn the guarantee into \"unless the\n  package asked otherwise\", which is exactly the surprise it exists to\n  prevent.",
+      "properties": {
+        "cursor": {
+          "$ref": "#/$defs/TriggerCursorSpec"
+        },
+        "dedupe_key": {
+          "minLength": 1,
+          "title": "Dedupe Key",
+          "type": "string"
+        },
+        "interval_s": {
+          "default": 300,
+          "exclusiveMinimum": 0,
+          "title": "Interval S",
+          "type": "integer"
+        },
+        "operation": {
+          "$ref": "#/$defs/HttpOperationSpec"
+        }
+      },
+      "required": [
+        "operation",
+        "dedupe_key"
+      ],
+      "title": "DeclarativeTriggerSpec",
+      "type": "object"
+    },
+    "HttpAuthSpec": {
+      "additionalProperties": false,
+      "description": "Where a credential field is injected into the request (\u00a717.3).",
+      "properties": {
+        "credential_field": {
+          "default": "api_key",
+          "title": "Credential Field",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "header",
+            "query",
+            "basic",
+            "bearer"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "password_field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Password Field"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "HttpAuthSpec",
+      "type": "object"
+    },
+    "HttpOperationSpec": {
+      "additionalProperties": false,
+      "description": "Declarative connector operation (WS2/OC3, \u00a717.3) \u2014 the implementation half\nof a declarative extension, interpreted by a generic core runtime.\n\nOne spec, one runtime, consumed by declarative knowledge sources (G5) and\ndeclarative nodes (H6): the shape is deliberately family-agnostic, because a\nsecond near-identical executor per family is exactly the duplication the\ntwo-tier model exists to prevent.\n\nEvery string field supports `{param.x}` / `{credential.y}` templating\n(`templating.py`), validated here at parse time so a malformed or unsafe spec\nis refused before anything executes.\n\n**Which namespaces are in scope is the embedding spec's call, not this one's.**\nAn operation is family-agnostic, and `{item.x}` is meaningful only where there\n*is* an input item (a declarative node, \u00a76.6 `per_item`). So this validator\nchecks the templates are well *formed* against every known namespace, and each\nembedding spec re-walks the same strings with the namespaces it actually\nadmits \u2014 `DeclarativeNodeSpec` allows `item` in its operation, and\n`KnowledgeSourceSpec` and `LoadOptionsSpec` refuse it. Both checks are parse\ntime, so no spec that references an item it will never have can reach storage.",
+      "properties": {
+        "auth": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HttpAuthSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "body": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Body"
+        },
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Headers",
+          "type": "object"
+        },
+        "method": {
+          "default": "GET",
+          "enum": [
+            "GET",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ],
+          "title": "Method",
+          "type": "string"
+        },
+        "pagination": {
+          "$ref": "#/$defs/HttpPaginationSpec"
+        },
+        "per_item": {
+          "default": false,
+          "title": "Per Item",
+          "type": "boolean"
+        },
+        "query": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Query",
+          "type": "object"
+        },
+        "response": {
+          "$ref": "#/$defs/HttpResponseSpec"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "title": "HttpOperationSpec",
+      "type": "object"
+    },
+    "HttpPaginationSpec": {
+      "additionalProperties": false,
+      "description": "How to walk past the first page (\u00a717.3).\n\n`max_pages` is capped at `MAX_PAGES_CAP` by the schema rather than clamped at\nruntime: a spec asking for more is refused where the author can see it, not\nsilently truncated on a server they cannot inspect.",
+      "properties": {
+        "cursor_param": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cursor Param"
+        },
+        "cursor_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cursor Path"
+        },
+        "max_pages": {
+          "default": 10,
+          "exclusiveMinimum": 0,
+          "maximum": 50,
+          "title": "Max Pages",
+          "type": "integer"
+        },
+        "mode": {
+          "default": "none",
+          "enum": [
+            "none",
+            "page",
+            "offset",
+            "cursor"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "offset_param": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Offset Param"
+        },
+        "page_param": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page Param"
+        },
+        "page_size": {
+          "default": 100,
+          "exclusiveMinimum": 0,
+          "maximum": 1000,
+          "title": "Page Size",
+          "type": "integer"
+        },
+        "size_param": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Size Param"
+        },
+        "start_page": {
+          "default": 1,
+          "title": "Start Page",
+          "type": "integer"
+        }
+      },
+      "title": "HttpPaginationSpec",
+      "type": "object"
+    },
+    "HttpResponseSpec": {
+      "additionalProperties": false,
+      "description": "How to read the body, and where the records live inside it (\u00a717.3).",
+      "properties": {
+        "format": {
+          "default": "json",
+          "enum": [
+            "json",
+            "jsonl",
+            "csv",
+            "text",
+            "bytes"
+          ],
+          "title": "Format",
+          "type": "string"
+        },
+        "record_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Record Path"
+        }
+      },
+      "title": "HttpResponseSpec",
+      "type": "object"
+    },
+    "LoadOptionsSpec": {
+      "additionalProperties": false,
+      "description": "A dropdown populated by calling the vendor's own API (D-H4).\n\nThe declarative answer to \"pick a Slack channel\", \"list my projects\". Before\nthis, dynamic options existed only as `load_options_method` \u2014 a *string* naming\na loader compiled into the frontend bundle \u2014 so no third-party extension in\neither tier could ever have one, and the fallback was a text field labelled\n\"Channel ID\". That is the difference between a connector and a form.\n\nBoth mechanisms stay, and they are for different things: the registry is\nright for first-party lookups against Tamtree's own API, this is right for\nthird-party lookups against the vendor's. See `ParamField.load_options`.",
+      "properties": {
+        "label_key": {
+          "title": "Label Key",
+          "type": "string"
+        },
+        "operation": {
+          "$ref": "#/$defs/HttpOperationSpec"
+        },
+        "value_key": {
+          "title": "Value Key",
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation",
+        "value_key",
+        "label_key"
+      ],
+      "title": "LoadOptionsSpec",
+      "type": "object"
+    },
+    "NodeOutputSpec": {
+      "additionalProperties": false,
+      "description": "How one fetched record becomes one output `Item` (\u00a717.1).",
+      "properties": {
+        "include_keys": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Include Keys",
+          "type": "array"
+        },
+        "scalar_key": {
+          "default": "value",
+          "title": "Scalar Key",
+          "type": "string"
+        }
+      },
+      "title": "NodeOutputSpec",
+      "type": "object"
+    },
+    "ParamField": {
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "default": null,
+          "title": "Default"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "display_options": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "additionalProperties": {
+                  "items": {},
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Display Options"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "load_options": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LoadOptionsSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "load_options_method": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Load Options Method"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "options": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ParamOption"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Options"
+        },
+        "required": {
+          "default": false,
+          "title": "Required",
+          "type": "boolean"
+        },
+        "type": {
+          "enum": [
+            "string",
+            "number",
+            "boolean",
+            "options",
+            "multi_options",
+            "json",
+            "code",
+            "credential",
+            "agent_reference",
+            "notice",
+            "collection"
+          ],
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "label",
+        "type"
+      ],
+      "title": "ParamField",
+      "type": "object"
+    },
+    "ParamOption": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "label"
+      ],
+      "title": "ParamOption",
+      "type": "object"
+    },
+    "TriggerCursorSpec": {
+      "additionalProperties": false,
+      "description": "How a declarative trigger asks the vendor for *only what is new* (H8).\n\nOptional, and `none` is a complete answer: dedupe by key alone re-fetches the\nsame window every poll and drops what it has seen, which is correct and is\nwhat generic polling has always done. A cursor makes it cheap on a large feed\nrather than making it correct.\n\n**One mode in v1.** `newest_seen` tracks the maximum `record_field` observed\nand sends it back as `request_param`. Opaque server cursors \u2014 a token the\nvendor hands you to pass back \u2014 are the obvious next mode and are deliberately\nabsent: their expiry, their behaviour on a gap, and what to do when one is\nrejected are all vendor-specific, which is the code tier's job rather than a\nfield in a schema.",
+      "properties": {
+        "mode": {
+          "default": "none",
+          "enum": [
+            "none",
+            "newest_seen"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "record_field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Record Field"
+        },
+        "request_param": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Request Param"
+        }
+      },
+      "title": "TriggerCursorSpec",
+      "type": "object"
+    }
+  },
+  "$id": "https://tamtree.dev/schemas/Node.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "const": "tamtree.dev/v1"
+    },
+    "kind": {
+      "const": "Node"
+    },
+    "metadata": {
+      "additionalProperties": false,
+      "properties": {
+        "display_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Display Name"
+        },
+        "managed_by": {
+          "anyOf": [
+            {
+              "const": "code",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Managed By"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "ResourceMeta",
+      "type": "object"
+    },
+    "spec": {
+      "additionalProperties": false,
+      "description": "The `spec` of a `Node` resource (\u00a717.10).",
+      "properties": {
+        "category": {
+          "default": "Bring your own",
+          "title": "Category",
+          "type": "string"
+        },
+        "credentials": {
+          "items": {
+            "$ref": "#/$defs/CredentialRequirement"
+          },
+          "title": "Credentials",
+          "type": "array"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "display_name": {
+          "title": "Display Name",
+          "type": "string"
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Icon"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "operation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HttpOperationSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "output": {
+          "$ref": "#/$defs/NodeOutputSpec"
+        },
+        "params": {
+          "items": {
+            "$ref": "#/$defs/ParamField"
+          },
+          "title": "Params",
+          "type": "array"
+        },
+        "trigger": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeclarativeTriggerSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "version": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind",
+        "display_name"
+      ],
+      "title": "DeclarativeNodeSpec",
+      "type": "object"
+    }
+  },
+  "required": [
+    "apiVersion",
+    "kind",
+    "metadata"
+  ],
+  "title": "Tamtree Node resource (\u00a717.10)",
+  "type": "object"
+}

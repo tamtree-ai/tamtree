@@ -392,3 +392,150 @@ async def test_trigger_health_404s_on_an_unknown_flow(api: httpx.AsyncClient) ->
     response = await api.get(f"/api/flows/{uuid.uuid4()}/triggers")
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "not_found"
+
+
+# -- declarative triggers (H8) --------------------------------------------------
+
+_DECLARATIVE_TRIGGER: dict[str, Any] = {
+    "kind": "custom.acme-new-tickets",
+    "display_name": "New Acme ticket",
+    "version": 1,
+    "params": [{"name": "project", "label": "Project", "type": "string"}],
+    "trigger": {
+        "operation": {
+            "url": "https://api.acme.example/v2/projects/{param.project}/tickets",
+            "response": {"record_path": "data.items"},
+        },
+        # Deliberately below any sane instance floor: a package author's interval
+        # is clamped, never refused — the installer did not type it.
+        "interval_s": 30,
+        "dedupe_key": "ticket_id",
+    },
+}
+
+
+async def _install_trigger_spec(app_engine: AsyncEngine, workspace_id: str) -> None:
+    import json as _json
+
+    async with app_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO declarative_extensions"
+                " (id, workspace_id, family, name, spec, version)"
+                " VALUES (:id, :ws, 'tamtree.nodes', :name, CAST(:spec AS jsonb), 1)"
+            ),
+            {
+                "id": str(uuid.uuid4()),
+                "ws": workspace_id,
+                "name": _DECLARATIVE_TRIGGER["kind"],
+                "spec": _json.dumps(_DECLARATIVE_TRIGGER),
+            },
+        )
+
+
+def _declarative_definition() -> dict[str, Any]:
+    return {
+        "flow_type": "pipeline",
+        "nodes": [
+            {
+                "id": "poll",
+                "type": "custom.acme-new-tickets",
+                "position": [0.0, 0.0],
+                "params": {"project": "atlas"},
+            },
+            {"id": "noop", "type": "tamtree.noop", "position": [200.0, 0.0], "params": {}},
+        ],
+        "connections": [
+            {"from_node": "poll", "from_port": "main", "to_node": "noop", "to_port": "main"}
+        ],
+        "nodes_in_order": ["poll", "noop"],
+    }
+
+
+async def _workspace_of(api: httpx.AsyncClient, admin_engine: AsyncEngine) -> str:
+    """The workspace this session's user actually got.
+
+    Read back from a throwaway flow rather than from `V1Deps.workspace_id`: the
+    `api` fixture registers a user (creating a workspace), while the injected
+    deps carry the fixture's own placeholder id."""
+    created = await api.post(
+        "/api/flows",
+        json={
+            "name": "probe",
+            "definition": {
+                "flow_type": "pipeline",
+                "nodes": [],
+                "connections": [],
+                "nodes_in_order": [],
+            },
+        },
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    async with admin_engine.begin() as conn:
+        return str(
+            (
+                await conn.execute(
+                    text("SELECT workspace_id FROM flows WHERE id = :id"),
+                    {"id": str(created.json()["id"])},
+                )
+            ).scalar_one()
+        )
+
+
+async def test_a_declarative_trigger_registers_as_a_polling_trigger(
+    api: httpx.AsyncClient,
+    app_engine: AsyncEngine,
+    admin_engine: AsyncEngine,
+    temporal_env: WorkflowEnvironment,
+) -> None:
+    """H8: which node types are triggers is no longer a static map — a
+    workspace's own `Node` rows carrying a `trigger` register too."""
+    workspace_id = await _workspace_of(api, admin_engine)
+    await _install_trigger_spec(app_engine, workspace_id)
+
+    response, flow_id = await _activate(api, _declarative_definition())
+    assert response.status_code == 200, response.text
+
+    row = await _poll_trigger_row(admin_engine, flow_id)
+    assert row is not None and row.temporal_schedule_id
+
+    async with admin_engine.begin() as conn:
+        config = (
+            await conn.execute(
+                text("SELECT config FROM triggers WHERE id = :tid"), {"tid": str(row.id)}
+            )
+        ).scalar_one()
+    # The worker resolves the spec by type at fire time; the dedupe key is
+    # snapshotted with the rest of the node's config, like a `type_version` pin.
+    assert config["declarative_type"] == "custom.acme-new-tickets"
+    assert config["dedupe_key"] == "ticket_id"
+    assert config["project"] == "atlas"
+
+
+async def test_a_declarative_interval_is_clamped_not_refused(
+    api: httpx.AsyncClient,
+    app_engine: AsyncEngine,
+    admin_engine: AsyncEngine,
+    temporal_env: WorkflowEnvironment,
+) -> None:
+    """The interval belongs to the package author, not the installer, so a spec
+    asking to poll faster than this deployment allows gets the floor — being
+    unable to activate would punish the wrong person."""
+    from tamtree_server.settings import Settings
+
+    workspace_id = await _workspace_of(api, admin_engine)
+    await _install_trigger_spec(app_engine, workspace_id)
+
+    response, flow_id = await _activate(api, _declarative_definition())
+    assert response.status_code == 200, response.text
+
+    row = await _poll_trigger_row(admin_engine, flow_id)
+    description = await temporal_env.client.get_schedule_handle(
+        str(row.temporal_schedule_id)
+    ).describe()
+    floor = timedelta(minutes=Settings().min_poll_interval_minutes)
+    assert description.schedule.spec.intervals[0].every == floor

@@ -245,7 +245,13 @@ def test_a_named_auth_kind_without_a_name_is_refused() -> None:
 
 
 async def test_per_item_runs_one_operation_per_item() -> None:
-    spec = _spec(url="https://api.test/things/{param.id}", per_item=True)
+    """The item reaches the template as `{item.*}` — its own namespace (H6).
+
+    It used to be merged into `params`, which meant an item field silently
+    shadowed a declared param of the same name. Two namespaces cannot collide,
+    so the request the author reads in the spec is the request that goes out.
+    """
+    spec = _spec(url="https://api.test/things/{item.id}", per_item=True)
     http = _http(httpx.Response(200, json=[{"n": 1}]), httpx.Response(200, json=[{"n": 2}]))
     records = [
         record
@@ -258,6 +264,40 @@ async def test_per_item_runs_one_operation_per_item() -> None:
         "https://api.test/things/a",
         "https://api.test/things/b",
     ]
+
+
+async def test_a_param_is_not_shadowed_by_an_item_field_of_the_same_name() -> None:
+    """The namespaces are separate, so both are reachable in one template."""
+    spec = _spec(url="https://api.test/{param.id}/things/{item.id}", per_item=True)
+    http = _http(httpx.Response(200, json=[{"n": 1}]))
+    records = [
+        record
+        async for record in execute_operation_for_items(
+            spec, items=[{"id": "item-1"}], params={"id": "param-1"}, http=http
+        )
+    ]
+    assert records == [{"n": 1}]
+    assert http.requests[0]["url"] == "https://api.test/param-1/things/item-1"  # type: ignore[attr-defined]
+
+
+async def test_an_item_placeholder_without_a_value_is_an_error() -> None:
+    """The unresolved-is-an-error rule reaches the item namespace too."""
+    spec = _spec(url="https://api.test/things/{item.missing}", per_item=True)
+    with pytest.raises(DeclarativeOperationError, match="has no value"):
+        [
+            record
+            async for record in execute_operation_for_items(
+                spec, items=[{"id": "a"}], http=_http(httpx.Response(200, json=[]))
+            )
+        ]
+
+
+async def test_an_item_placeholder_is_refused_when_no_item_is_passed() -> None:
+    """`execute_operation` without an item keeps the two namespaces every spec
+    has, so a knowledge source cannot resolve one even by accident."""
+    spec = _spec(url="https://api.test/things/{item.id}")
+    with pytest.raises(DeclarativeOperationError, match="not available here"):
+        await _collect(spec, http=_http(httpx.Response(200, json=[])))
 
 
 async def test_without_per_item_the_items_are_ignored() -> None:

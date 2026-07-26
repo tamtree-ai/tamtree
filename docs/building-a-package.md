@@ -164,6 +164,36 @@ Install the zip into a second workspace, bind the four slot families to your own
 resources, and run it there. That round-trip — authored on one instance, bound
 and run on another with nothing but slots in between — is the whole point.
 
+## Shipping a second version
+
+The two halves of a package upgrade differently, and the difference is worth
+knowing before you promise anyone a release cadence.
+
+**Resources** — flows, agents, personas, declarative extensions — re-import.
+A declarative extension needs its `version` bumped or the import is refused
+(D-H1): every flow already using it resolves it by name, so an unversioned edit
+would change their behaviour silently. Flows and agents re-import as **drafts**;
+nothing you ship activates itself.
+
+**A code plugin does not travel in the package at all.** It is a wheel in the
+image, so a new version means a rebuild and a worker restart on self-host, and
+nothing at all on Cloud (in-process plugins are not a Cloud mechanism). If your
+package `requires` a plugin, your users' upgrade path runs through their
+operator, not through your package — say so in your README.
+
+Neither half has an auto-update channel: nothing watches for a new version and
+applies it. Consumers re-import, or their operator redeploys. See
+[Upgrading a plugin, honestly](plugins.md#upgrading-a-plugin-honestly).
+
+### Before you publish, probe it
+
+A future marketplace submission will require a **passing probe** — the Test
+button on your declarative extension, which runs one page of its operation
+against the real vendor and shows what came back. Publish-gating is not built
+yet, so treat it as the bar now rather than a formality later: an extension whose
+`record_path` was never verified against a live response is the single most
+common thing that installs cleanly and then does nothing.
+
 ## The journey, headless
 
 Everything above is a single asserted script:

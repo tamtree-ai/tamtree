@@ -274,3 +274,39 @@ async def test_openapi_v1_snapshot_is_committed(api: httpx.AsyncClient) -> None:
         SNAPSHOT_PATH.write_text(json.dumps(schema, indent=2, sort_keys=True) + "\n")
     committed = json.loads(SNAPSHOT_PATH.read_text())
     assert schema == committed, "OpenAPI changed: rerun with UPDATE_SNAPSHOTS=1 and review"
+
+
+async def test_node_types_pins_a_workspace_declarative_node(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, workspace_id: str
+) -> None:
+    """H6: half the catalog is workspace data now. `tamtree validate --against`
+    reads this endpoint, so a flow pinning a declarative node must not come back
+    as "not installed on the target" — the pin is real and it resolves."""
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO declarative_extensions"
+                " (id, workspace_id, family, name, spec, version)"
+                " VALUES (:id, :ws, 'tamtree.nodes', :name, CAST(:spec AS jsonb), 5)"
+            ),
+            {
+                "id": str(uuid.uuid4()),
+                "ws": workspace_id,
+                "name": "custom.acme-tickets",
+                "spec": json.dumps(
+                    {
+                        "kind": "custom.acme-tickets",
+                        "display_name": "Acme Tickets",
+                        "version": 5,
+                        "operation": {"url": "https://api.acme.example/tickets"},
+                    }
+                ),
+            },
+        )
+
+    body = (await api.get("/v1/node-types")).json()
+    by_type = {item["type"]: item["version"] for item in body["items"]}
+    assert by_type["custom.acme-tickets"] == 5

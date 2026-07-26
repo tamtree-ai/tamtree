@@ -16,10 +16,8 @@ spec:
       labels:
         {{- include "tamtree.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: api
-      {{- with .Values.podAnnotations }}
       annotations:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+        {{- include "tamtree.podAnnotations" . | nindent 8 }}
     spec:
       serviceAccountName: {{ include "tamtree.serviceAccountName" . }}
       {{- with .Values.imagePullSecrets }}

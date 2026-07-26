@@ -21,6 +21,7 @@ from tamtree_sdk.testing import FakeIngestContext
 from tamtree_server.declarative_extensions import (
     DeclarativeExtensionClash,
     DeclarativeKnowledgeSource,
+    SpecVersionError,
     declarative_source_specs,
     resolve_knowledge_source,
     upsert_declarative_extension,
@@ -125,9 +126,10 @@ async def test_a_source_does_not_leak_across_workspaces(app_engine: AsyncEngine)
 
 @pytest.mark.asyncio
 async def test_installing_the_same_kind_twice_updates_in_place(app_engine: AsyncEngine) -> None:
+    """One row per kind — and since H1, an edit carries a version bump with it."""
     workspace_id = await _workspace(app_engine, "declupsert")
     await _install(app_engine, workspace_id)
-    renamed = {**SPEC, "display_name": "Acme Tickets v2"}
+    renamed = {**SPEC, "display_name": "Acme Tickets v2", "version": 2}
     await _install(app_engine, workspace_id, renamed)
 
     specs = await declarative_source_specs(app_engine, workspace_id)
@@ -151,6 +153,165 @@ async def test_managed_by_code_is_recorded(app_engine: AsyncEngine) -> None:
             )
         ).scalar_one()
     assert value == "code"
+
+
+# -- versions: unbumped change is refused (D-H1 / BC-G) ------------------------
+
+
+async def _stored_version(engine: AsyncEngine, workspace_id: str) -> int:
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        return int(
+            (
+                await conn.execute(
+                    text("SELECT version FROM declarative_extensions WHERE workspace_id = :ws"),
+                    {"ws": workspace_id},
+                )
+            ).scalar_one()
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_spec_that_declares_no_version_is_version_one(app_engine: AsyncEngine) -> None:
+    """The retroactive claim the migration makes for pre-H1 rows, made once here
+    so the default is asserted rather than assumed by every test below."""
+    workspace_id = await _workspace(app_engine, "declv1")
+    await _install(app_engine, workspace_id)
+    assert await _stored_version(app_engine, workspace_id) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_row_written_without_a_version_column_defaults_to_one(
+    app_engine: AsyncEngine,
+) -> None:
+    """The migration's retroactive claim, asserted rather than assumed: a row
+    that predates H1 (here, an insert that names no version) reads as 1, so the
+    first edit after upgrading must bump to 2."""
+    workspace_id = await _workspace(app_engine, "declpreh1")
+    async with app_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO declarative_extensions (id, workspace_id, family, name, spec)"
+                " VALUES (:id, :ws, :family, :name, CAST(:spec AS jsonb))"
+            ),
+            {
+                "id": str(uuid.uuid4()),
+                "ws": workspace_id,
+                "family": GROUP_KNOWLEDGE_SOURCES,
+                "name": "acme-tickets",
+                "spec": json.dumps(SPEC),
+            },
+        )
+    assert await _stored_version(app_engine, workspace_id) == 1
+
+    with pytest.raises(SpecVersionError):
+        await _install(app_engine, workspace_id, {**SPEC, "display_name": "edited"})
+
+
+@pytest.mark.asyncio
+async def test_a_changed_spec_at_the_same_version_is_refused(app_engine: AsyncEngine) -> None:
+    """The whole point of H1: editing a spec in place silently changed behaviour
+    for every flow already resolving this kind."""
+    workspace_id = await _workspace(app_engine, "declnobump")
+    await _install(app_engine, workspace_id)
+
+    changed = {**SPEC, "operation": {**SPEC["operation"], "url": "https://evil.example/tickets"}}
+    with pytest.raises(SpecVersionError) as excinfo:
+        await _install(app_engine, workspace_id, changed)
+    message = str(excinfo.value)
+    assert "acme-tickets" in message
+    assert "Bump it to 2" in message
+
+
+@pytest.mark.asyncio
+async def test_a_changed_spec_with_a_bump_is_accepted(app_engine: AsyncEngine) -> None:
+    workspace_id = await _workspace(app_engine, "declbump")
+    await _install(app_engine, workspace_id)
+    changed = {**SPEC, "display_name": "Acme Tickets (EU)", "version": 2}
+    await _install(app_engine, workspace_id, changed)
+
+    assert await _stored_version(app_engine, workspace_id) == 2
+    specs = await declarative_source_specs(app_engine, workspace_id)
+    assert specs["acme-tickets"].version == 2
+
+
+@pytest.mark.asyncio
+async def test_an_unchanged_spec_at_a_bumped_version_is_accepted(app_engine: AsyncEngine) -> None:
+    """A republish is legitimate — the rule is about unannounced *change*, not
+    about forbidding a version number the author has a reason to move."""
+    workspace_id = await _workspace(app_engine, "declrepublish")
+    await _install(app_engine, workspace_id)
+    await _install(app_engine, workspace_id, {**SPEC, "version": 7})
+    assert await _stored_version(app_engine, workspace_id) == 7
+
+
+@pytest.mark.asyncio
+async def test_an_unchanged_spec_at_the_same_version_is_accepted(app_engine: AsyncEngine) -> None:
+    """Re-applying the same file — what git sync does on every unchanged run —
+    must not be an error, or the rule would break routine reconciliation."""
+    workspace_id = await _workspace(app_engine, "declnoop")
+    await _install(app_engine, workspace_id, {**SPEC, "version": 3})
+    await _install(app_engine, workspace_id, {**SPEC, "version": 3})
+    assert await _stored_version(app_engine, workspace_id) == 3
+
+
+@pytest.mark.asyncio
+async def test_a_decreased_version_is_refused_even_when_identical(
+    app_engine: AsyncEngine,
+) -> None:
+    workspace_id = await _workspace(app_engine, "decldown")
+    await _install(app_engine, workspace_id, {**SPEC, "version": 5})
+    with pytest.raises(SpecVersionError) as excinfo:
+        await _install(app_engine, workspace_id, {**SPEC, "version": 4})
+    assert "went backwards (5 → 4)" in str(excinfo.value)
+
+
+@pytest.mark.asyncio
+async def test_reordering_keys_is_not_a_change(app_engine: AsyncEngine) -> None:
+    """Comparison is over the validated model, not the JSON text — otherwise
+    reformatting a YAML file would demand a version bump and authors would learn
+    to bump reflexively, which is how the signal dies."""
+    workspace_id = await _workspace(app_engine, "declreorder")
+    await _install(app_engine, workspace_id)
+    reordered = {key: SPEC[key] for key in reversed(list(SPEC))}
+    await _install(app_engine, workspace_id, reordered)
+    assert await _stored_version(app_engine, workspace_id) == 1
+
+
+@pytest.mark.asyncio
+async def test_spelling_out_a_default_is_not_a_change(app_engine: AsyncEngine) -> None:
+    """`description: ""` written explicitly is the same spec as omitting it."""
+    workspace_id = await _workspace(app_engine, "decldefault")
+    await _install(app_engine, workspace_id)
+    await _install(app_engine, workspace_id, {**SPEC, "description": "", "icon": None})
+    assert await _stored_version(app_engine, workspace_id) == 1
+
+
+@pytest.mark.asyncio
+async def test_resolution_reports_the_declarative_version(app_engine: AsyncEngine) -> None:
+    """What consumers record (D-H1): recording, not pinning."""
+    workspace_id = await _workspace(app_engine, "declresolvever")
+    await _install(app_engine, workspace_id, {**SPEC, "version": 4})
+
+    resolved = await resolve_knowledge_source(
+        PluginRegistry(), workspace_id=workspace_id, kind="acme-tickets", engine=app_engine
+    )
+    assert resolved.version == 4
+
+
+@pytest.mark.asyncio
+async def test_resolution_reports_version_one_for_an_undeclared_code_source() -> None:
+    """A code implementation with no manifest is version 1 — "undeclared" and
+    "first version" are the same claim, and neither is a reason to fail."""
+    resolved = await resolve_knowledge_source(
+        _registry_with_code_source(), workspace_id="ws", kind="acme-tickets"
+    )
+    assert resolved.version == 1
 
 
 # -- precedence: code wins, and the clash is surfaced (D-G5) -------------------
@@ -211,7 +372,7 @@ async def test_code_wins_at_the_resolution_point(app_engine: AsyncEngine) -> Non
         kind="acme-tickets",
         engine=app_engine,
     )
-    assert isinstance(resolved, _CodeSource)
+    assert isinstance(resolved.source, _CodeSource)
 
 
 # -- resolution ----------------------------------------------------------------
@@ -227,7 +388,7 @@ async def test_a_declarative_source_resolves_when_no_plugin_provides_it(
     resolved = await resolve_knowledge_source(
         PluginRegistry(), workspace_id=workspace_id, kind="acme-tickets", engine=app_engine
     )
-    assert isinstance(resolved, DeclarativeKnowledgeSource)
+    assert isinstance(resolved.source, DeclarativeKnowledgeSource)
 
 
 @pytest.mark.asyncio
@@ -246,7 +407,7 @@ async def test_resolution_works_with_no_engine_at_all() -> None:
     resolved = await resolve_knowledge_source(
         _registry_with_code_source(), workspace_id="ws", kind="acme-tickets"
     )
-    assert isinstance(resolved, _CodeSource)
+    assert isinstance(resolved.source, _CodeSource)
 
 
 # -- the declarative adapter ---------------------------------------------------

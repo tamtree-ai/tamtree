@@ -57,6 +57,8 @@ from tamtree_server.oauth_api import oauth_router
 from tamtree_server.organization_api import organization_router
 from tamtree_server.personas_api import personas_router
 from tamtree_server.plugin_boot import build_registry
+from tamtree_server.plugin_set import record_plugin_set_boot
+from tamtree_server.plugin_set_api import plugin_set_router
 from tamtree_server.plugins_api import plugins_router
 from tamtree_server.policies_api import policies_router
 from tamtree_server.privacy_api import privacy_router
@@ -257,6 +259,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     audit_sink = PgAuditSink(engine)
     registry.register_hook("audit_sink", audit_sink)
     await record_plugin_inventory(audit_sink, registry, component="api")
+    # H11/O2: the same installed set, in the current-state table the rollout
+    # view reads (instance audit rows are unreadable past RLS by design).
+    await record_plugin_set_boot(engine, registry, component="api")
     app.state.registry = registry
     app.state.settings = settings
 
@@ -402,6 +407,7 @@ def create_app(
         extensions_router,  # generic extension inventory + probe (G9, §17.8)
         agents_router,  # agents CRUD (P-AGENTS)
         widgets_router,  # embeddable widget builder CRUD (P8.4, WS6)
+        plugin_set_router,  # declared plugin set + rollout convergence (H11, O2)
     ]
     if models_router is not None:
         studio_routers.append(models_router)  # model profiles + price book (P4.1)

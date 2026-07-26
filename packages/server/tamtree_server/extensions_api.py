@@ -32,12 +32,16 @@ from tamtree_sdk.groups import (
     GROUP_VECTOR_STORES,
     RESERVED_ENTRY_POINT_GROUPS,
 )
-from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec
 from tamtree_sdk.tiers import SUPPORTED_TIERS
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
-from tamtree_server.declarative_extensions import declarative_extension_rows
+from tamtree_server.declarative_extensions import (
+    DECLARATIVE_SPEC_MODELS,
+    declarative_extension_rows,
+)
+from tamtree_server.declarative_ops import run_operation_once
 from tamtree_server.plugins_api import disabled_plugins
+from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 __all__ = ["extensions_router", "family_group"]
@@ -54,13 +58,15 @@ _FAMILIES: dict[str, str] = {
     if group not in RESERVED_ENTRY_POINT_GROUPS and group != GROUP_PLUGINS
 }
 
-# Which declarative spec model validates a row, per family. A family absent here
-# has no declarative tier yet; its rows (there should be none) are listed with a
-# minimal manifest rather than dropped, so a spec that outlives its validator is
-# visible instead of silently missing.
-_DECLARATIVE_SPECS: dict[str, type[KnowledgeSourceSpec]] = {
-    "tamtree.knowledge_sources": KnowledgeSourceSpec,
-}
+# One list, two consumers: this endpoint validates rows through it, and H1's
+# version check normalizes through it. A second copy here would be a family that
+# gains the tier in one place and not the other.
+_DECLARATIVE_SPECS = DECLARATIVE_SPEC_MODELS
+
+# A dropdown a human scrolls. The spec-level `max_pages <= 3` bound already keeps
+# the fetch small; this bounds what reaches the browser when a vendor's page size
+# is large.
+MAX_OPTIONS = 500
 
 
 def family_group(family: str) -> str:
@@ -106,12 +112,68 @@ class ExtensionPage(BaseModel):
 class ProbeRequest(BaseModel):
     config: dict[str, Any] = Field(default_factory=dict)
     credential_id: str | None = None
+    item: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "A sample input item for a declarative node whose operation is "
+            "`per_item` and references `{item.*}` (H6). Without one such an "
+            "operation cannot be rendered, and the probe says so rather than "
+            "substituting an empty value."
+        ),
+    )
+
+
+class OptionsRequest(BaseModel):
+    # The form's *current* state, so an operation can depend on an earlier
+    # answer — pick a project, then list that project's boards.
+    values: dict[str, Any] = Field(default_factory=dict)
+    credential_id: str | None = None
+
+
+class OptionOut(BaseModel):
+    value: str
+    label: str
+
+
+class OptionsResult(BaseModel):
+    options: list[OptionOut]
+    skipped: int = Field(
+        default=0,
+        description=(
+            "Records dropped because they carried no value_key or label_key. "
+            "Reported rather than swallowed: a silently short dropdown is the "
+            "declarative tier's version of the unauthenticated-request problem."
+        ),
+    )
+    truncated: bool = Field(
+        default=False, description=f"True when the vendor returned more than {MAX_OPTIONS}."
+    )
 
 
 class ProbeResult(BaseModel):
     ok: bool
     detail: str = ""
     capabilities: dict[str, Any] | None = None
+    # The declarative half (H4). A code-tier probe answers ok/detail and knows
+    # nothing about records; a declarative one ran an actual operation, and the
+    # records are the whole point — an author cannot tell a right `record_path`
+    # from a wrong one without seeing what came back. All three are null for a
+    # code-tier probe: additive and optional, so no existing caller breaks, but
+    # the response *shape* did grow and pretending otherwise would make the
+    # OpenAPI schema lie about it.
+    status: int | None = Field(
+        default=None, description="HTTP status of the probe request, when one was made."
+    )
+    sample_records: list[Any] | None = Field(
+        default=None,
+        description=(
+            "Up to 5 records from the first page, size-capped. A trailing "
+            '"...truncated" marker means the list was shortened.'
+        ),
+    )
+    record_count_on_page: int | None = Field(
+        default=None, description="How many records the first page actually yielded."
+    )
 
 
 def _synthesized(name: str, group: str) -> ExtensionManifest:
@@ -213,6 +275,127 @@ async def list_extensions(family: str, ctx: WorkspaceDep, deps: DepsDep) -> Exte
     return ExtensionPage(items=sorted(items, key=lambda item: (item.tier, item.name)))
 
 
+async def _declarative_spec_or_none(deps: V1Deps, group: str, name: str, workspace_id: str) -> Any:
+    """This workspace's declarative spec for `name`, validated, or `None`.
+
+    Workspace-scoped by the same query the inventory uses, so another tenant's
+    extension is invisible here even to someone who knows the exact name."""
+    model = DECLARATIVE_SPEC_MODELS.get(group)
+    rows = await declarative_extension_rows(deps.db, workspace_id, group)
+    raw = rows.get(name)
+    return None if model is None or raw is None else model.model_validate(raw)
+
+
+async def _declarative_spec(
+    deps: V1Deps, group: str, family: str, name: str, workspace_id: str
+) -> Any:
+    """As above, but a missing one is the probe's 404."""
+    spec = await _declarative_spec_or_none(deps, group, name, workspace_id)
+    if spec is None:
+        raise ApiError(
+            404,
+            "not_found",
+            f"{name!r} in family {family!r} does not offer a connection probe",
+        )
+    return spec
+
+
+async def _resolve_probe_credential(
+    deps: V1Deps, workspace_id: str, credential_id: str | None
+) -> dict[str, str] | None:
+    if not credential_id:
+        return None
+    host = deps.registry.host
+    if host is None:
+        raise ApiError(500, "internal", "this instance cannot resolve credentials")
+    try:
+        return await host.credential(workspace_id, credential_id)
+    except KeyError as error:
+        raise ApiError(
+            422, "validation_error", f"credential {credential_id!r} not found"
+        ) from error
+
+
+def _needs_an_item(spec: Any) -> bool:
+    """True when the spec's operation cannot be rendered without an input item."""
+    from tamtree_sdk.templating import KNOWN_NAMESPACES, NAMESPACE_ITEM, placeholders
+
+    operation = getattr(spec, "operation", None)
+    if operation is None or not operation.per_item:
+        return False
+    return any(
+        namespace == NAMESPACE_ITEM
+        for text, where in operation.templated_strings()
+        for namespace, _ in placeholders(text, where=where, namespaces=KNOWN_NAMESPACES)
+    )
+
+
+async def _probe_declarative(
+    deps: V1Deps, group: str, family: str, name: str, body: ProbeRequest, workspace_id: str
+) -> ProbeResult:
+    """Probe a declarative extension by *running its operation*, one page (D-H3).
+
+    The declarative author is the one who needs this most and had it least: a
+    code author has a REPL, a debugger and `tamtree plugin test`, while this one
+    has a URL template, a pagination mode and a `record_path` dot-path, and — until
+    now — no way to see a response. They get `record_path` wrong on the first try
+    essentially always, and it used to surface days later as a confusing ingest
+    failure on somebody else's instance.
+    """
+    spec = await _declarative_spec(deps, group, family, name, workspace_id)
+    # H8: a trigger's operation is its poll. Probing runs it and shows the
+    # records; it does **not** fire the trigger, so testing never starts a run
+    # and never advances the dedupe state or the watermark.
+    operation = getattr(spec, "poll_or_action", None) or spec.operation
+    credential = await _resolve_probe_credential(deps, workspace_id, body.credential_id)
+    if operation.auth is not None and not credential:
+        # G8's refusal, at the moment the author can still fix it: an `auth`
+        # block with nothing bound would otherwise be sent unauthenticated and
+        # come back as a 401 to work backwards from.
+        raise ApiError(
+            422,
+            "validation_error",
+            f"{name!r} authenticates, but no credential_id was supplied. Bind a "
+            f"credential of type {[c.type for c in spec.credentials] or 'the source declares'}.",
+        )
+    outcome = await run_operation_once(
+        operation,
+        params=dict(body.config),
+        credential=credential,
+        item=body.item,
+        block_private=Settings().egress_block_private_effective(),
+    )
+    if not outcome.ok and body.item is None and _needs_an_item(spec):
+        # A per-item node's request is shaped by the item it runs for, so a probe
+        # with no item cannot render it. Saying *that* is worth more than the
+        # unresolved-placeholder message it would otherwise inherit.
+        return ProbeResult(
+            ok=False,
+            detail=(
+                "This node runs once per input item and its request references "
+                "`{item.…}`, so testing it needs a sample item. Pin an upstream "
+                "step's output and use ▶ Run from here to see it execute for real."
+            ),
+        )
+    detail = outcome.detail or ""
+    if outcome.ok and getattr(spec, "trigger", None) is not None:
+        # Probe ≠ fire (H8). Someone testing a trigger has every reason to wonder
+        # whether they just started a run, and the answer belongs in the reply
+        # rather than in a doc they would have to go looking for.
+        detail = (
+            "This ran the poll and shows what it returned. It did not fire the "
+            "trigger: no run was started, and neither the dedupe state nor the "
+            "watermark moved."
+        )
+    return ProbeResult(
+        ok=outcome.ok,
+        detail=detail,
+        status=outcome.status,
+        sample_records=outcome.records,
+        record_count_on_page=outcome.record_count_on_page,
+    )
+
+
 @extensions_router.post("/extensions/{family}/{name}/probe")
 async def probe_extension(
     family: str, name: str, body: ProbeRequest, ctx: WorkspaceDep, deps: DepsDep
@@ -224,9 +407,15 @@ async def probe_extension(
     success**: a green tick from a connection that was never tested is worse than
     no tick at all. Egress applies as it does anywhere else — probing is a normal
     call, not a bypass.
+
+    Both tiers answer here (H4). Registry first, then this workspace's
+    declarative rows — the same order and the same "code wins" precedence as the
+    resolution point (D-G5), so what you probe is what would actually run.
     """
     group = family_group(family)
     implementation = deps.registry.families(group).get(name)
+    if implementation is None:
+        return await _probe_declarative(deps, group, family, name, body, ctx.workspace_id)
     manifest = None if implementation is None else extension_manifest_of(implementation)
     if implementation is None or manifest is None or not manifest.supports_probe:
         raise ApiError(
@@ -250,3 +439,82 @@ async def probe_extension(
         raise ApiError(500, "internal", f"{name!r} declares supports_probe but has no probe()")
     result = await probe(dict(body.config), credential=credential)
     return ProbeResult.model_validate(result if isinstance(result, dict) else {"ok": bool(result)})
+
+
+def _manifest_for(
+    deps: V1Deps, group: str, name: str, declarative: Any
+) -> ExtensionManifest | None:
+    """The manifest for `name`, whichever tier provides it.
+
+    Tier-blind on purpose (G9's rule): a *code* extension's declared manifest may
+    carry `load_options` too, and an endpoint that only served the declarative
+    tier would make the spec a second-class citizen of its own vocabulary.
+    """
+    implementation = deps.registry.families(group).get(name)
+    if implementation is not None:
+        return extension_manifest_of(implementation)
+    return None if declarative is None else declarative.extension_manifest()
+
+
+@extensions_router.post("/extensions/{family}/{name}/options/{param}")
+async def load_param_options(
+    family: str,
+    name: str,
+    param: str,
+    body: OptionsRequest,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+) -> OptionsResult:
+    """Populate one param's dropdown by calling the vendor's own API (D-H4).
+
+    Before this, dynamic options existed only as `load_options_method`, a string
+    naming a loader compiled into the frontend bundle — so no third-party
+    extension in either tier could have one, and every vendor list degraded to a
+    text field labelled "Channel ID".
+
+    Authz is the router's `require_workspace`: the config form is used by any
+    member configuring a KB or source, which is the same level the corresponding
+    save carries, and the same level G9's probe settled on. Egress applies
+    (BC-H) — this executes an author-supplied spec at a user's request.
+    """
+    group = family_group(family)
+    declarative = None
+    if deps.registry.families(group).get(name) is None:
+        declarative = await _declarative_spec_or_none(deps, group, name, ctx.workspace_id)
+    manifest = _manifest_for(deps, group, name, declarative)
+    field = next((p for p in manifest.params if p.name == param), None) if manifest else None
+    if field is None or field.load_options is None:
+        # Also the answer for another workspace's extension: not found is not
+        # found, and knowing the exact name buys nothing.
+        raise ApiError(
+            404,
+            "not_found",
+            f"param {param!r} of {name!r} does not load its options dynamically",
+        )
+    spec = field.load_options
+    credential = await _resolve_probe_credential(deps, ctx.workspace_id, body.credential_id)
+    outcome = await run_operation_once(
+        spec.operation,
+        params=dict(body.values),
+        credential=credential,
+        block_private=Settings().egress_block_private_effective(),
+        limit=MAX_OPTIONS,
+        sample=False,
+    )
+    if not outcome.ok:
+        # An errored fetch must never look like an empty list — an empty dropdown
+        # reads as "the vendor has none", which sends the author looking in
+        # entirely the wrong place.
+        raise ApiError(422, "validation_error", outcome.detail or "could not load options")
+    options: list[OptionOut] = []
+    skipped = 0
+    for record in outcome.records[:MAX_OPTIONS]:
+        value = record.get(spec.value_key) if isinstance(record, dict) else None
+        label = record.get(spec.label_key) if isinstance(record, dict) else None
+        if value is None or label is None:
+            skipped += 1
+            continue
+        options.append(OptionOut(value=str(value), label=str(label)))
+    return OptionsResult(
+        options=options, skipped=skipped, truncated=len(outcome.records) > MAX_OPTIONS
+    )

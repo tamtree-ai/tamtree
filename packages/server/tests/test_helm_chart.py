@@ -116,3 +116,28 @@ def test_production_external_infra_omits_bundled_and_chart_secret() -> None:
     # No chart-created secret when an existingSecret is named.
     assert "kind: Secret" not in out.stdout
     assert "name: tamtree-prod-secrets" in out.stdout
+
+
+def test_plugin_set_hash_annotation_on_every_tamtree_deployment() -> None:
+    """H12/O2: the annotation is what makes `helm upgrade --set
+    plugins.setHash=<hash>` a rolling update per Deployment — Kubernetes' own
+    drain-and-replace, with no controller of ours involved."""
+    out = _template()
+    assert out.returncode == 0, out.stderr
+    # api + webhook + 3 worker pools. Jobs are not rolled and carry none.
+    assert out.stdout.count("tamtree.dev/plugin-set-hash:") == 5
+    assert 'tamtree.dev/plugin-set-hash: "none"' in out.stdout
+
+
+def test_plugin_set_hash_annotation_changes_with_the_value() -> None:
+    out = _template("--set", "plugins.setHash=deadbeefcafe")
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.count('tamtree.dev/plugin-set-hash: "deadbeefcafe"') == 5
+    assert 'tamtree.dev/plugin-set-hash: "none"' not in out.stdout
+
+
+def test_operator_pod_annotations_still_merge() -> None:
+    out = _template("--set", "podAnnotations.example\\.com/team=platform")
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.count("example.com/team: platform") == 5
+    assert out.stdout.count("tamtree.dev/plugin-set-hash:") == 5

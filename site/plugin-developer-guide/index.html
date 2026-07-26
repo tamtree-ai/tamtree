@@ -559,6 +559,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#deployment-configuration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Deployment configuration
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#3d-pyprojecttoml" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1250,6 +1261,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#deployment-configuration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Deployment configuration
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#3d-pyprojecttoml" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1716,7 +1738,64 @@ refused at startup with a manifest error.</p>
 <li><strong><code>permissions</code></strong> declares what your code needs: <code>network</code>, <code>secrets</code>, or
   <code>filesystem</code>. Declare only what you actually use — a credential provider that
   omits <code>secrets</code> is refused.</li>
+<li><strong><code>settings</code></strong> declares the deployment config you read through
+  <code>host.setting()</code> — see <a href="#deployment-configuration">Deployment configuration</a>.</li>
 <li><strong><code>sdk</code></strong> is the important one, explained next.</li>
+</ul>
+<h3 id="deployment-configuration">Deployment configuration<a class="headerlink" href="#deployment-configuration" title="Permanent link">&para;</a></h3>
+<p>Three homes, and telling them apart is most of the work:</p>
+<table>
+<thead>
+<tr>
+<th>What</th>
+<th>Where it lives</th>
+<th>Who sets it</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Params</strong></td>
+<td>the extension's <code>ExtensionManifest</code></td>
+<td>the workspace, in the studio</td>
+<td>which project to sync</td>
+</tr>
+<tr>
+<td><strong>Credentials</strong></td>
+<td>the credential system, encrypted</td>
+<td>the workspace, once, bound per use</td>
+<td>the API key</td>
+</tr>
+<tr>
+<td><strong>Declared settings</strong></td>
+<td><code>[capabilities] settings</code>, read from the environment</td>
+<td>the <strong>operator</strong>, per deployment</td>
+<td>your service's internal URL</td>
+</tr>
+</tbody>
+</table>
+<p>A declared setting is config an <em>operator</em> sets when they deploy your plugin and
+which no tenant should have to know about. Declare the key and read it back:</p>
+<div class="highlight"><pre><span></span><code><span class="k">[capabilities]</span>
+<span class="n">settings</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;TAMTREE_PLUGIN_ACME_TAMTREE_EXT_ENDPOINT&quot;</span><span class="p">]</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><span class="n">endpoint</span> <span class="o">=</span> <span class="n">host</span><span class="o">.</span><span class="n">setting</span><span class="p">(</span><span class="s2">&quot;TAMTREE_PLUGIN_ACME_TAMTREE_EXT_ENDPOINT&quot;</span><span class="p">)</span> <span class="ow">or</span> <span class="s2">&quot;https://api.acme.example&quot;</span>
+</code></pre></div>
+<p>Declaring is what puts the key on the allowlist — an undeclared key reads as
+<code>None</code> however faithfully the operator exported it, and the declared list is
+written into the boot inventory (by name, never value) so an instance's record
+says what configures it. Three rules the manifest enforces:</p>
+<ul>
+<li><strong>Namespace.</strong> Every key starts with <code>TAMTREE_PLUGIN_&lt;YOUR_NAME_UPPERCASED&gt;_</code>
+  (non-alphanumerics become <code>_</code>). This is what stops you claiming a core key or
+  colliding with another plugin.</li>
+<li><strong>Never secret-shaped.</strong> A key containing <code>KEY</code>, <code>SECRET</code>, <code>TOKEN</code>,
+  <code>PASSWORD</code> or <code>DSN</code> is refused. Environment variables are readable from the
+  process, unencrypted at rest, and never decrypt-audited — a secret belongs in
+  the credential system, so declare a credential type and require it on your
+  extension's manifest instead.</li>
+<li><strong>One owner.</strong> Two plugins declaring one key is refused at boot naming both,
+  rather than one silently winning the other's configuration.</li>
 </ul>
 <div class="admonition tip">
 <p class="admonition-title">Pin the contract version LOW</p>

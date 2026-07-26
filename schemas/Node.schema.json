@@ -19,6 +19,35 @@
       "title": "CredentialRequirement",
       "type": "object"
     },
+    "DeclarativeTriggerSpec": {
+      "additionalProperties": false,
+      "description": "A polling trigger authored as YAML (H8/D-H5).\n\nReacting to the vendor is most of an integration's value \u2014 Zapier's model is\ntrigger-first for that reason \u2014 and until now Tamtree's extension model\ncovered actions only. This is a *spec over machinery that already exists*:\nthe scheduler, the durable dedupe state, the per-workspace interval floor and\ntrigger cap, the health surface and the fail-soft error path are the polling\ntrigger's, unchanged. What the spec adds is the operation, the key, and the\ncursor.\n\n**Deliberate v1 exclusions**, each because of what it would drag in rather\nthan because of effort:\n\n- **REST hooks / subscribe-unsubscribe.** Receiving a vendor callback safely\n  needs an identity the vendor can be pointed at and a secret to verify it\n  with \u2014 that is the app-model track's problem, not a field in a schema.\n- **Cursor modes beyond one high-watermark.** See `TriggerCursorSpec`.\n- **Per-record fan-out transforms.** Reshaping what fired is the flow's job;\n  a trigger that also transformed would be two things.\n- **Backfill.** There is no opt-in to firing for records that predate\n  activation, because no-backfill here is not a default that could be\n  flipped \u2014 the first poll baselines and fires nothing, and the runtime\n  refuses a response larger than the dedupe window specifically to keep that\n  promise. Making it conditional would turn the guarantee into \"unless the\n  package asked otherwise\", which is exactly the surprise it exists to\n  prevent.",
+      "properties": {
+        "cursor": {
+          "$ref": "#/$defs/TriggerCursorSpec"
+        },
+        "dedupe_key": {
+          "minLength": 1,
+          "title": "Dedupe Key",
+          "type": "string"
+        },
+        "interval_s": {
+          "default": 300,
+          "exclusiveMinimum": 0,
+          "title": "Interval S",
+          "type": "integer"
+        },
+        "operation": {
+          "$ref": "#/$defs/HttpOperationSpec"
+        }
+      },
+      "required": [
+        "operation",
+        "dedupe_key"
+      ],
+      "title": "DeclarativeTriggerSpec",
+      "type": "object"
+    },
     "HttpAuthSpec": {
       "additionalProperties": false,
       "description": "Where a credential field is injected into the request (\u00a717.3).",
@@ -452,6 +481,47 @@
       ],
       "title": "ParamOption",
       "type": "object"
+    },
+    "TriggerCursorSpec": {
+      "additionalProperties": false,
+      "description": "How a declarative trigger asks the vendor for *only what is new* (H8).\n\nOptional, and `none` is a complete answer: dedupe by key alone re-fetches the\nsame window every poll and drops what it has seen, which is correct and is\nwhat generic polling has always done. A cursor makes it cheap on a large feed\nrather than making it correct.\n\n**One mode in v1.** `newest_seen` tracks the maximum `record_field` observed\nand sends it back as `request_param`. Opaque server cursors \u2014 a token the\nvendor hands you to pass back \u2014 are the obvious next mode and are deliberately\nabsent: their expiry, their behaviour on a gap, and what to do when one is\nrejected are all vendor-specific, which is the code tier's job rather than a\nfield in a schema.",
+      "properties": {
+        "mode": {
+          "default": "none",
+          "enum": [
+            "none",
+            "newest_seen"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "record_field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Record Field"
+        },
+        "request_param": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Request Param"
+        }
+      },
+      "title": "TriggerCursorSpec",
+      "type": "object"
     }
   },
   "$id": "https://tamtree.dev/schemas/Node.schema.json",
@@ -545,7 +615,15 @@
           "type": "string"
         },
         "operation": {
-          "$ref": "#/$defs/HttpOperationSpec"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HttpOperationSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "output": {
           "$ref": "#/$defs/NodeOutputSpec"
@@ -557,6 +635,17 @@
           "title": "Params",
           "type": "array"
         },
+        "trigger": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeclarativeTriggerSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "version": {
           "default": 1,
           "minimum": 1,
@@ -566,8 +655,7 @@
       },
       "required": [
         "kind",
-        "display_name",
-        "operation"
+        "display_name"
       ],
       "title": "DeclarativeNodeSpec",
       "type": "object"

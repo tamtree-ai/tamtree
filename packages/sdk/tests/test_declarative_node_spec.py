@@ -229,3 +229,110 @@ def test_item_values_carry_the_same_refusals_params_do() -> None:
             namespaces=KNOWN_NAMESPACES,
             where="headers['X']",
         )
+
+
+# -- the trigger block (H8) -----------------------------------------------------
+
+TRIGGER_SPEC: dict[str, Any] = {
+    "kind": "custom.acme-new-tickets",
+    "display_name": "New Acme ticket",
+    "params": [{"name": "project", "label": "Project", "type": "string"}],
+    "trigger": {
+        "operation": {
+            "url": "https://api.acme.example/v2/projects/{param.project}/tickets",
+            "response": {"record_path": "data.items"},
+        },
+        "interval_s": 300,
+        "dedupe_key": "id",
+        "cursor": {
+            "mode": "newest_seen",
+            "record_field": "updated_at",
+            "request_param": "since",
+        },
+    },
+}
+
+
+def _trigger(**overrides: Any) -> DeclarativeNodeSpec:
+    return DeclarativeNodeSpec.model_validate({**TRIGGER_SPEC, **overrides})
+
+
+def test_a_trigger_spec_materializes_a_trigger_node() -> None:
+    manifest = _trigger().node_manifest()
+    assert manifest.kind == "trigger"
+    # A trigger is where a run starts, so it has no input — the shape every
+    # shipped trigger node already has.
+    assert manifest.inputs == []
+    assert [port.name for port in manifest.outputs] == ["main"]
+    assert manifest.tier == "declarative"
+
+
+def test_a_spec_declares_exactly_one_of_operation_or_trigger() -> None:
+    with pytest.raises(ValidationError, match="exactly one"):
+        DeclarativeNodeSpec.model_validate({"kind": "custom.a", "display_name": "x"})
+    with pytest.raises(ValidationError, match="exactly one"):
+        _trigger(operation={"url": "https://api.acme.example/x"})
+
+
+def test_a_trigger_requires_a_dedupe_key() -> None:
+    """There is no keyless trigger: without a stable key the runtime hashes the
+    whole record and re-fires whenever any field changes."""
+    with pytest.raises(ValidationError):
+        DeclarativeNodeSpec.model_validate(
+            {
+                "kind": "custom.a",
+                "display_name": "x",
+                "trigger": {"operation": {"url": "https://api.acme.example/x"}},
+            }
+        )
+
+
+def test_a_trigger_refuses_per_item() -> None:
+    """A poll runs once per fire — there are no input items to run per."""
+    with pytest.raises(ValidationError, match="per_item has no meaning"):
+        _trigger(
+            trigger={
+                "operation": {"url": "https://api.acme.example/x", "per_item": True},
+                "dedupe_key": "id",
+            }
+        )
+
+
+def test_a_watermark_needs_both_ends() -> None:
+    with pytest.raises(ValidationError, match="requires request_param"):
+        _trigger(
+            trigger={
+                "operation": {"url": "https://api.acme.example/x"},
+                "dedupe_key": "id",
+                "cursor": {"mode": "newest_seen", "record_field": "updated_at"},
+            }
+        )
+
+
+def test_a_trigger_operation_has_no_item_namespace() -> None:
+    """It runs once per fire, so `{item.*}` could never resolve — refused at
+    parse rather than discovered on the first poll."""
+    with pytest.raises(ValidationError, match="not available here"):
+        _trigger(
+            trigger={
+                "operation": {"url": "https://api.acme.example/{item.id}"},
+                "dedupe_key": "id",
+            }
+        )
+
+
+def test_a_trigger_still_checks_its_declared_params() -> None:
+    with pytest.raises(ValidationError, match="is not a declared param"):
+        _trigger(params=[])
+
+
+def test_backfill_is_not_expressible() -> None:
+    """The approved v1 shape has no opt-in: the first poll baselines, always."""
+    with pytest.raises(ValidationError):
+        _trigger(
+            trigger={
+                "operation": {"url": "https://api.acme.example/x"},
+                "dedupe_key": "id",
+                "backfill": True,
+            }
+        )

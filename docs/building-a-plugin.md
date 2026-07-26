@@ -308,6 +308,71 @@ does: a probe is a normal call, not a way around it, and a private-range address
 is refused here too. Samples are capped at five records and 16 KiB, with a
 trailing `"...truncated"` marker when the list was shortened — never silently.
 
+## React to the vendor: a polling trigger
+
+An action node runs when a flow reaches it. A **trigger** starts the flow — and
+for most integrations that is where the value is. Give a `Node` resource a
+`trigger` block instead of an `operation` and it lands on the palette as a
+trigger:
+
+```yaml
+apiVersion: tamtree.dev/v1
+kind: Node
+metadata:
+  name: acme-new-tickets
+spec:
+  kind: custom.acme-new-tickets
+  display_name: New Acme ticket
+  version: 1
+  params:
+    - { name: project, label: Project, type: string, required: true }
+  trigger:
+    operation:
+      url: https://api.acme.example/v2/projects/{param.project}/tickets
+      response: { record_path: data.items }
+    interval_s: 300
+    dedupe_key: id            # required — there is no keyless trigger
+    cursor:                   # optional; omit for dedupe-only
+      mode: newest_seen
+      record_field: updated_at
+      request_param: since
+```
+
+`dedupe_key` names the field that identifies a record across checks. It is
+required because the fallback — hashing the whole record — re-fires whenever any
+field changes, which is how a polling integration becomes a notification storm.
+
+`cursor` is the efficient half, not the correct half. Without it every check
+re-fetches the same window and drops what it has seen, which is right but
+wasteful on a large feed. With `newest_seen`, the highest `record_field` seen so
+far is sent back as `request_param` on the next check, so the vendor returns less.
+
+### What you inherit, and what you cannot ask for
+
+Everything that makes polling safe is the platform's and applies unchanged: the
+first check **baselines** (it records what is there and starts nothing, so
+activating over a feed of 10,000 rows does not start 10,000 runs), the newest
+5,000 keys are remembered, a check returning more than that is refused rather
+than tracked unreliably, *once per new item* is capped at 25 runs per check, a
+failed check is recorded on the trigger and retried next interval, and every
+request goes through the same egress policy as everything else.
+
+`interval_s` is **clamped** to the instance minimum rather than refused — the
+interval is yours, but the floor is the operator's.
+
+Four things are deliberately not expressible in v1:
+
+| Not available | Why |
+|---|---|
+| Backfill | The first check always baselines. Making that conditional would turn a guarantee into "unless the package asked otherwise". |
+| REST hooks / subscribe-unsubscribe | Receiving a vendor callback safely needs an identity to point them at and a secret to verify with — that is not a field in a schema. |
+| Opaque server cursors | Their expiry and gap behaviour are vendor-specific; that is the code tier's job. |
+| Per-record transforms | Reshaping what fired is the flow's job. A trigger that also transformed would be two things. |
+
+Test a trigger's operation with the same **Test** button an action node has — it
+runs one page and shows you the records. It does not fire the trigger, so testing
+never starts a run.
+
 ## Install it
 
 ```sh

@@ -62,6 +62,7 @@ from tamtree_engine.models import (
     PlanEdge,
     PlanNode,
     PolledRunSpec,
+    PolledTrigger,
     PollFireInput,
     RecordPollErrorInput,
     RunInput,
@@ -111,6 +112,28 @@ SUBFLOW_NODE_TYPES = frozenset({"tamtree.subworkflow"})
 # The trigger a callable sub-workflow must carry (P9.2): it receives the
 # parent's staged items and declares the `input_schema` contract.
 SUBWORKFLOW_TRIGGER_TYPES = frozenset({"tamtree.subworkflow_trigger"})
+
+# Keys `triggers.config` carries that are the *platform's*, not the author's
+# declared params (H8). Everything else in the row is a param the spec's
+# operation may template, so the two have to be separable — and stating the
+# platform's set is the only direction that stays correct as params are added.
+_POLL_CONFIG_KEYS = frozenset(
+    {
+        "node_id",
+        "credentials",
+        "declarative_type",
+        "dedupe_key",
+        "items_path",
+        "filter",
+        "fire_mode",
+        "interval_minutes",
+        "jitter_seconds",
+        "overlap",
+        "catchup_minutes",
+        "url",
+        "input_schema",
+    }
+)
 
 
 def _node_role(node: NodeInstance, manifest: NodeManifest) -> NodeRole:
@@ -826,21 +849,32 @@ class PipelineActivities:
         if trigger is None or not trigger.enabled:
             return []  # deactivated/deleted between the fire and the run
         config = trigger.config
-        url = config.get("url")
-        if not isinstance(url, str) or not url.strip():
-            await runs.record_trigger_state(
-                inp.workspace_id,
-                inp.trigger_id,
-                status="error",
-                error="the trigger has no address configured",
+        # H8: a declarative trigger's address lives in its spec's operation, not
+        # in a `url` param, and its records arrive already extracted by the
+        # operation's own `record_path` — so `items_path` is empty for it.
+        declarative_type = config.get("declarative_type")
+        watermark: str | None = None
+        if isinstance(declarative_type, str) and declarative_type:
+            body, watermark = await self._declarative_poll(
+                inp.workspace_id, declarative_type, trigger
             )
-            return []
-
-        body = await self._fetch_poll(inp.workspace_id, url, config.get("credentials") or {})
+            items_path = ""
+        else:
+            url = config.get("url")
+            if not isinstance(url, str) or not url.strip():
+                await runs.record_trigger_state(
+                    inp.workspace_id,
+                    inp.trigger_id,
+                    status="error",
+                    error="the trigger has no address configured",
+                )
+                return []
+            body = await self._fetch_poll(inp.workspace_id, url, config.get("credentials") or {})
+            items_path = str(config.get("items_path") or "")
         try:
             diff = diff_poll_items(
                 body,
-                items_path=str(config.get("items_path") or ""),
+                items_path=items_path,
                 dedupe_key=str(config.get("dedupe_key") or "id"),
                 seen_keys=trigger.seen_keys,
                 baselined=bool(trigger.cursor.get("baselined")),
@@ -857,6 +891,14 @@ class PipelineActivities:
                 non_retryable=True,
                 category=ApplicationErrorCategory.BENIGN,
             ) from error
+        # The watermark rides in the same durable cursor dict as `baselined`, and
+        # is written in the same transaction as the dedupe state — so a poll that
+        # fails, or whose state write fails, advances neither (H8).
+        next_cursor = (
+            {**diff.next_cursor, "newest_seen": watermark}
+            if watermark is not None
+            else diff.next_cursor
+        )
         if not diff.new_items:
             # Baseline (no backfill), unchanged feed, or everything filtered
             # out: advance dedupe state, no run. `filtered` is its own status so
@@ -866,7 +908,7 @@ class PipelineActivities:
                 inp.workspace_id,
                 inp.trigger_id,
                 status="filtered" if diff.filtered_count else "ok",
-                cursor=diff.next_cursor,
+                cursor=next_cursor,
                 seen_keys=diff.next_seen,
                 error=diff.filter_error,
                 filtered_delta=diff.filtered_count,
@@ -895,7 +937,7 @@ class PipelineActivities:
             inp.flow_id,
             inp.trigger_id,
             specs=specs,
-            cursor=diff.next_cursor,
+            cursor=next_cursor,
             seen_keys=diff.next_seen,
             sample={"item": diff.new_items[0]},
             # TR10b: a fire that creates runs can still have filtered items —
@@ -914,6 +956,77 @@ class PipelineActivities:
                     await self._store().delete_prefix(spec.input_ref)
             return []
         return created
+
+    async def _declarative_poll(
+        self, workspace_id: str, node_type: str, trigger: "PolledTrigger"
+    ) -> tuple[Any, str | None]:
+        """One poll of a declarative trigger (H8): its records, and the watermark.
+
+        The failure envelope is the shipped poll's, deliberately — a vendor being
+        unreachable is an expected fail-soft outcome recorded on the trigger's
+        health row (I8), not a worker fault, and a declarative trigger that
+        reported failures differently would need its own runbook. So the same
+        BENIGN `PollFetchError` comes out, with the same sanitized message: no
+        URL, no secret, nothing that could leak into `trigger_state` (LL6).
+        """
+        if self._ctx.declarative_nodes is None:
+            raise ApplicationError(
+                "this worker cannot run declarative triggers", non_retryable=True
+            )
+        config = trigger.config
+        params = {
+            key: value
+            for key, value in config.items()
+            if key not in _POLL_CONFIG_KEYS and not key.startswith("_")
+        }
+        credential: dict[str, str] | None = None
+        provider = self._credential_provider()
+        refs = config.get("credentials") or {}
+        if isinstance(refs, dict) and refs and provider is not None:
+            credential_id = next(iter(refs.values()), None)
+            if credential_id:
+                credential = await provider.get(workspace_id, str(credential_id))
+        client = SafeHttpClient(
+            block_private=self._ctx.settings.egress_block_private,
+            max_response_bytes=self._ctx.settings.max_poll_response_bytes,
+        )
+        try:
+            return await self._ctx.declarative_nodes.run_trigger_poll(
+                workspace_id,
+                node_type,
+                params=params,
+                credential=credential,
+                watermark=(
+                    str(trigger.cursor.get("newest_seen"))
+                    if trigger.cursor.get("newest_seen")
+                    else None
+                ),
+                http=client,
+            )
+        except KeyError as error:
+            # The spec was deleted (or renamed) out from under a live trigger.
+            # Non-retryable: no amount of waiting brings it back, and the health
+            # row is where the operator should read about it.
+            raise ApplicationError(
+                "this trigger's extension is no longer installed",
+                type="PollFetchError",
+                non_retryable=True,
+                category=ApplicationErrorCategory.BENIGN,
+            ) from error
+        except ResponseTooLargeError as error:
+            raise ApplicationError(
+                "the endpoint returned too much data",
+                type="PollFetchError",
+                category=ApplicationErrorCategory.BENIGN,
+            ) from error
+        except Exception as error:
+            raise ApplicationError(
+                "the endpoint could not be reached",
+                type="PollFetchError",
+                category=ApplicationErrorCategory.BENIGN,
+            ) from error
+        finally:
+            await client.aclose()
 
     async def _fetch_poll(
         self, workspace_id: str, url: str, credential_refs: dict[str, Any]

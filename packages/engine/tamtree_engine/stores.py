@@ -376,6 +376,27 @@ class DeclarativeNodeGate(Protocol):
         Already shaped by the node's `output` spec — objects, one per output
         item — so the engine wraps each in an `Item` and nothing else. Shaping
         belongs beside the spec that declares it, not in two places.
+        """
+        ...
+
+    async def run_trigger_poll(
+        self,
+        workspace_id: str,
+        node_type: str,
+        *,
+        params: dict[str, Any],
+        credential: dict[str, str] | None,
+        watermark: str | None,
+        http: "SafeHttpClient",
+    ) -> tuple[list[Any], str | None]:
+        """Run one declarative trigger's poll (H8): records, and the watermark.
+
+        Raw records rather than shaped items, because everything the poll path
+        does next — the dedupe diff, the ingress filter, the fire-mode fan-out —
+        is the polling trigger's existing machinery working on what the feed
+        returned. The watermark is *returned* rather than written so it advances
+        only inside the caller's state transaction: a raised poll advances
+        nothing, which is the whole failure contract.
 
         `http` is **the step's own client** (`ctx.http()`), not one the gate
         builds: BC-F says a declarative node introduces no new trust surface, and

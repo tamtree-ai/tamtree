@@ -58,6 +58,18 @@ class FakeNodeGate:
             name: spec.node_manifest().model_dump(mode="json") for name, spec in self._specs.items()
         }
 
+    async def run_trigger_poll(
+        self,
+        workspace_id: str,
+        node_type: str,
+        *,
+        params: dict[str, Any],
+        credential: dict[str, str] | None,
+        watermark: str | None,
+        http: Any,
+    ) -> tuple[list[Any], str | None]:
+        raise NotImplementedError  # this fake serves action nodes only
+
     async def run_node_operation(
         self,
         workspace_id: str,

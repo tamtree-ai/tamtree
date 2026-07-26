@@ -302,3 +302,216 @@ async def test_another_workspaces_node_is_not_runnable_by_name(app_engine: Async
             items=[],
             http=_StubHttp(),  # type: ignore[arg-type]
         )
+
+
+# -- declarative triggers (H8) --------------------------------------------------
+
+TRIGGER_SPEC: dict[str, Any] = {
+    "kind": "custom.acme-new-tickets",
+    "display_name": "New Acme ticket",
+    "params": [{"name": "project", "label": "Project", "type": "string"}],
+    "trigger": {
+        "operation": {
+            "url": "https://api.acme.example/v2/projects/{param.project}/tickets",
+            "response": {"record_path": "data.items"},
+        },
+        "interval_s": 300,
+        "dedupe_key": "id",
+        "cursor": {
+            "mode": "newest_seen",
+            "record_field": "updated_at",
+            "request_param": "since",
+        },
+    },
+}
+
+
+def _page(*records: dict[str, Any]) -> httpx.Response:
+    return httpx.Response(200, json={"data": {"items": list(records)}})
+
+
+@pytest.mark.asyncio
+async def test_a_trigger_poll_returns_records_and_a_watermark(app_engine: AsyncEngine) -> None:
+    workspace_id = await _workspace(app_engine, "trigpoll")
+    await _install(app_engine, workspace_id, TRIGGER_SPEC)
+    gate = PostgresDeclarativeNodeGate(app_engine, registry=PluginRegistry())
+    http = _StubHttp(
+        _page({"id": "t-1", "updated_at": "2026-07-01"}, {"id": "t-2", "updated_at": "2026-07-03"})
+    )
+
+    records, watermark = await gate.run_trigger_poll(
+        workspace_id,
+        "custom.acme-new-tickets",
+        params={"project": "atlas"},
+        credential=None,
+        watermark=None,
+        http=http,  # type: ignore[arg-type]
+    )
+
+    assert [record["id"] for record in records] == ["t-1", "t-2"]
+    assert watermark == "2026-07-03"
+    assert http.requests[0]["url"] == "https://api.acme.example/v2/projects/atlas/tickets"
+    # No watermark yet, so nothing is sent — the first poll asks for everything
+    # and baselines it (the fire path is what refuses to fire).
+    assert "since" not in (http.requests[0].get("params") or {})
+
+
+@pytest.mark.asyncio
+async def test_the_watermark_is_sent_on_the_next_poll(app_engine: AsyncEngine) -> None:
+    workspace_id = await _workspace(app_engine, "trigwatermark")
+    await _install(app_engine, workspace_id, TRIGGER_SPEC)
+    gate = PostgresDeclarativeNodeGate(app_engine, registry=PluginRegistry())
+    http = _StubHttp(_page({"id": "t-3", "updated_at": "2026-07-05"}))
+
+    _records, watermark = await gate.run_trigger_poll(
+        workspace_id,
+        "custom.acme-new-tickets",
+        params={"project": "atlas"},
+        credential=None,
+        watermark="2026-07-03",
+        http=http,  # type: ignore[arg-type]
+    )
+
+    assert http.requests[0]["params"]["since"] == "2026-07-03"
+    assert watermark == "2026-07-05"
+
+
+@pytest.mark.asyncio
+async def test_the_watermark_never_goes_backwards(app_engine: AsyncEngine) -> None:
+    """A vendor that returns an older record than the watermark must not rewind
+    it — the next poll would then re-ask for a window it already covered."""
+    workspace_id = await _workspace(app_engine, "trigrewind")
+    await _install(app_engine, workspace_id, TRIGGER_SPEC)
+    gate = PostgresDeclarativeNodeGate(app_engine, registry=PluginRegistry())
+
+    _records, watermark = await gate.run_trigger_poll(
+        workspace_id,
+        "custom.acme-new-tickets",
+        params={"project": "atlas"},
+        credential=None,
+        watermark="2026-07-09",
+        http=_StubHttp(_page({"id": "t-4", "updated_at": "2026-07-02"})),  # type: ignore[arg-type]
+    )
+
+    assert watermark == "2026-07-09"
+
+
+@pytest.mark.asyncio
+async def test_an_empty_poll_keeps_the_watermark(app_engine: AsyncEngine) -> None:
+    workspace_id = await _workspace(app_engine, "trigempty")
+    await _install(app_engine, workspace_id, TRIGGER_SPEC)
+    gate = PostgresDeclarativeNodeGate(app_engine, registry=PluginRegistry())
+
+    records, watermark = await gate.run_trigger_poll(
+        workspace_id,
+        "custom.acme-new-tickets",
+        params={"project": "atlas"},
+        credential=None,
+        watermark="2026-07-03",
+        http=_StubHttp(_page()),  # type: ignore[arg-type]
+    )
+
+    assert records == []
+    assert watermark == "2026-07-03"
+
+
+@pytest.mark.asyncio
+async def test_a_watermark_containing_a_brace_is_sent_literally(
+    app_engine: AsyncEngine,
+) -> None:
+    """The watermark is a vendor value the platform supplies to a *templated*
+    field, so it is escaped as a literal — substitution, never concatenation."""
+    workspace_id = await _workspace(app_engine, "trigbrace")
+    await _install(app_engine, workspace_id, TRIGGER_SPEC)
+    gate = PostgresDeclarativeNodeGate(app_engine, registry=PluginRegistry())
+    http = _StubHttp(_page())
+
+    await gate.run_trigger_poll(
+        workspace_id,
+        "custom.acme-new-tickets",
+        params={"project": "atlas"},
+        credential=None,
+        watermark="{param.project}",
+        http=http,  # type: ignore[arg-type]
+    )
+
+    assert http.requests[0]["params"]["since"] == "{param.project}"
+
+
+@pytest.mark.asyncio
+async def test_a_cursorless_trigger_reports_no_watermark(app_engine: AsyncEngine) -> None:
+    """Dedupe-only is a complete answer; there is simply nothing to advance."""
+    spec = {
+        **TRIGGER_SPEC,
+        "kind": "custom.acme-plain",
+        "trigger": {
+            "operation": {
+                "url": "https://api.acme.example/tickets",
+                "response": {"record_path": "data.items"},
+            },
+            "dedupe_key": "id",
+        },
+        "params": [],
+    }
+    workspace_id = await _workspace(app_engine, "trignocursor")
+    await _install(app_engine, workspace_id, spec)
+    gate = PostgresDeclarativeNodeGate(app_engine, registry=PluginRegistry())
+
+    _records, watermark = await gate.run_trigger_poll(
+        workspace_id,
+        "custom.acme-plain",
+        params={},
+        credential=None,
+        watermark=None,
+        http=_StubHttp(_page({"id": "t-1"})),  # type: ignore[arg-type]
+    )
+
+    assert watermark is None
+
+
+@pytest.mark.asyncio
+async def test_an_action_node_is_not_pollable(app_engine: AsyncEngine) -> None:
+    workspace_id = await _workspace(app_engine, "trigaction")
+    await _install(app_engine, workspace_id)  # the action SPEC
+    gate = PostgresDeclarativeNodeGate(app_engine, registry=PluginRegistry())
+
+    with pytest.raises(KeyError, match=r"custom\.acme-tickets"):
+        await gate.run_trigger_poll(
+            workspace_id,
+            "custom.acme-tickets",
+            params={},
+            credential=None,
+            watermark=None,
+            http=_StubHttp(),  # type: ignore[arg-type]
+        )
+
+
+@pytest.mark.asyncio
+async def test_another_workspaces_trigger_is_not_pollable(app_engine: AsyncEngine) -> None:
+    owner = await _workspace(app_engine, "trigowner")
+    intruder = await _workspace(app_engine, "trigintruder")
+    await _install(app_engine, owner, TRIGGER_SPEC)
+    gate = PostgresDeclarativeNodeGate(app_engine, registry=PluginRegistry())
+
+    with pytest.raises(KeyError):
+        await gate.run_trigger_poll(
+            intruder,
+            "custom.acme-new-tickets",
+            params={"project": "atlas"},
+            credential=None,
+            watermark=None,
+            http=_StubHttp(),  # type: ignore[arg-type]
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_trigger_is_on_the_palette_as_a_trigger(app_engine: AsyncEngine) -> None:
+    workspace_id = await _workspace(app_engine, "trigpalette")
+    await _install(app_engine, workspace_id, TRIGGER_SPEC)
+
+    catalog = await resolve_node_manifests(
+        PluginRegistry(), workspace_id=workspace_id, engine=app_engine
+    )
+    manifest = catalog["custom.acme-new-tickets"]
+    assert manifest.kind == "trigger"
+    assert manifest.tier == "declarative"

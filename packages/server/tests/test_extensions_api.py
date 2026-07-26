@@ -1053,3 +1053,42 @@ async def test_probing_a_per_item_node_without_an_item_says_so(
     body = resp.json()
     assert body["ok"] is False
     assert "sample item" in body["detail"]
+
+
+async def test_probing_a_declarative_trigger_says_it_did_not_fire(
+    api: httpx.AsyncClient,
+    ext_app: FastAPI,
+    app_engine: AsyncEngine,
+    vendor: tuple[dict[str, Any], str],
+) -> None:
+    """H8: a trigger's Test button runs the poll and shows the records. Someone
+    clicking it has every reason to wonder whether they just started a run, so
+    the answer is in the reply rather than in a doc they must go find."""
+    state, url = vendor
+    state["payload"] = {"data": {"items": [{"id": "t-1"}]}}
+    await _install_declarative(
+        app_engine,
+        _current_workspace(ext_app),
+        {
+            "kind": "custom.acme-new-tickets",
+            "display_name": "New Acme ticket",
+            "version": 1,
+            "trigger": {
+                "operation": {"url": url, "response": {"record_path": "data.items"}},
+                "dedupe_key": "id",
+            },
+        },
+        family=GROUP_NODES,
+    )
+
+    response = await api.post(
+        "/api/extensions/nodes/custom.acme-new-tickets/probe",
+        json={"config": {}},
+        headers=CSRF,
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["ok"] is True
+    assert "did not fire the trigger" in body["detail"]
+    assert body["sample_records"] == [{"id": "t-1"}]

@@ -5163,9 +5163,9 @@ GET  /api/flows/{id}/export           flow + dependency closure → template pac
 </tr>
 <tr>
 <td>Trigger node</td>
-<td>❌ declarative (v1) — polling dedupe/cursor semantics not yet specced (planned: DP-H H8)</td>
+<td>✅ <strong>polling only</strong> — a <code>Node</code> resource's <code>trigger</code> block (H8): required <code>dedupe_key</code>, optional <code>newest_seen</code> watermark. No REST hooks, no opaque cursors, no backfill</td>
 <td>✅ code via <code>tamtree.nodes</code>, <code>kind: "trigger"</code></td>
-<td>the spec needs state (cursor persistence, dedupe keys) that <code>HttpOperationSpec</code> deliberately does not carry</td>
+<td><code>HttpOperationSpec</code> carries no state, so the spec adds exactly the state a poll needs — a key and a watermark — over the existing polling machinery. Receiving a vendor <em>callback</em> needs an app identity, which is the app-model track's</td>
 </tr>
 <tr>
 <td>Credential type</td>

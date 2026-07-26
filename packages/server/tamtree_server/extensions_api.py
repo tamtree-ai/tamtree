@@ -343,8 +343,12 @@ async def _probe_declarative(
     failure on somebody else's instance.
     """
     spec = await _declarative_spec(deps, group, family, name, workspace_id)
+    # H8: a trigger's operation is its poll. Probing runs it and shows the
+    # records; it does **not** fire the trigger, so testing never starts a run
+    # and never advances the dedupe state or the watermark.
+    operation = getattr(spec, "poll_or_action", None) or spec.operation
     credential = await _resolve_probe_credential(deps, workspace_id, body.credential_id)
-    if spec.operation.auth is not None and not credential:
+    if operation.auth is not None and not credential:
         # G8's refusal, at the moment the author can still fix it: an `auth`
         # block with nothing bound would otherwise be sent unauthenticated and
         # come back as a 401 to work backwards from.
@@ -355,7 +359,7 @@ async def _probe_declarative(
             f"credential of type {[c.type for c in spec.credentials] or 'the source declares'}.",
         )
     outcome = await run_operation_once(
-        spec.operation,
+        operation,
         params=dict(body.config),
         credential=credential,
         item=body.item,
@@ -373,9 +377,19 @@ async def _probe_declarative(
                 "step's output and use ▶ Run from here to see it execute for real."
             ),
         )
+    detail = outcome.detail or ""
+    if outcome.ok and getattr(spec, "trigger", None) is not None:
+        # Probe ≠ fire (H8). Someone testing a trigger has every reason to wonder
+        # whether they just started a run, and the answer belongs in the reply
+        # rather than in a doc they would have to go looking for.
+        detail = (
+            "This ran the poll and shows what it returned. It did not fire the "
+            "trigger: no run was started, and neither the dedupe state nor the "
+            "watermark moved."
+        )
     return ProbeResult(
         ok=outcome.ok,
-        detail=outcome.detail or "",
+        detail=detail,
         status=outcome.status,
         sample_records=outcome.records,
         record_count_on_page=outcome.record_count_on_page,

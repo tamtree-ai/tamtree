@@ -34,7 +34,7 @@ from typing import Any, Protocol, runtime_checkable
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_sdk import PluginRegistry
-from tamtree_sdk.declarative_node_spec import DeclarativeNodeSpec
+from tamtree_sdk.declarative_node_spec import DeclarativeNodeSpec, DeclarativeTriggerSpec
 from tamtree_sdk.declarative_spec import DeclarativeExtensionSpec
 from tamtree_sdk.extension_manifest import extension_manifest_of
 from tamtree_sdk.extensions import IngestContext, SourceDocument
@@ -42,7 +42,7 @@ from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES, GROUP_NODES
 from tamtree_sdk.http_client import SafeHttpClient
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec
-from tamtree_sdk.manifest import NodeManifest
+from tamtree_sdk.manifest import HttpOperationSpec, NodeManifest
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +57,9 @@ __all__ = [
     "check_version_bump",
     "declarative_extension_rows",
     "declarative_node_specs",
+    "declarative_node_specs_on",
     "declarative_source_specs",
+    "declarative_trigger_specs_on",
     "resolve_knowledge_source",
     "resolve_node_manifests",
     "spec_version",
@@ -294,15 +296,16 @@ async def declarative_source_specs(
     }
 
 
-async def declarative_node_manifests_on(conn: Any, workspace_id: str) -> dict[str, NodeManifest]:
-    """This workspace's declarative node manifests, read on an open connection.
+async def declarative_node_specs_on(conn: Any, workspace_id: str) -> dict[str, DeclarativeNodeSpec]:
+    """This workspace's declarative node specs, read on an open connection.
 
-    The import paths (template install, git sync) write `Node` resources and the
-    flows that use them in **one** transaction, so they must read the catalog
-    through the same connection — a separate engine read would not see the node
-    the package just installed, and importing a package containing both would
-    fail on the flow with "unknown node type". Committed rows are visible here
-    too, so an import that uses an already-installed node works the same way.
+    The import paths (template install, git sync) and trigger registration write
+    `Node` resources and the flows that use them in **one** transaction, so they
+    must read the catalog through the same connection — a separate engine read
+    would not see the node the package just installed, and importing a package
+    containing both would fail on the flow with "unknown node type". Committed
+    rows are visible here too, so an import that uses an already-installed node
+    works the same way.
     """
     rows = (
         await conn.execute(
@@ -313,11 +316,11 @@ async def declarative_node_manifests_on(conn: Any, workspace_id: str) -> dict[st
             {"ws": workspace_id, "family": GROUP_NODES},
         )
     ).all()
-    manifests: dict[str, NodeManifest] = {}
+    specs: dict[str, DeclarativeNodeSpec] = {}
     for row in rows:
         raw = row.spec if isinstance(row.spec, dict) else json.loads(row.spec)
         try:
-            manifests[str(row.name)] = DeclarativeNodeSpec.model_validate(raw).node_manifest()
+            specs[str(row.name)] = DeclarativeNodeSpec.model_validate(raw)
         except Exception:
             logger.warning(
                 "declarative node %r in workspace %s does not validate and is omitted",
@@ -325,7 +328,32 @@ async def declarative_node_manifests_on(conn: Any, workspace_id: str) -> dict[st
                 workspace_id,
                 exc_info=True,
             )
-    return manifests
+    return specs
+
+
+async def declarative_node_manifests_on(conn: Any, workspace_id: str) -> dict[str, NodeManifest]:
+    """This workspace's declarative node manifests, read on an open connection."""
+    return {
+        name: spec.node_manifest()
+        for name, spec in (await declarative_node_specs_on(conn, workspace_id)).items()
+    }
+
+
+async def declarative_trigger_specs_on(
+    conn: Any, workspace_id: str
+) -> dict[str, DeclarativeTriggerSpec]:
+    """`{node type: trigger spec}` for this workspace's declarative *triggers* (H8).
+
+    Only the trigger half — an action node has no entry here, which is what makes
+    "is this type in this dict" the answer to "is this node a trigger" at
+    registration time. Before H8 that question was a static map of shipped node
+    types; a workspace's own triggers are rows, so it cannot be one any more.
+    """
+    return {
+        name: spec.trigger
+        for name, spec in (await declarative_node_specs_on(conn, workspace_id)).items()
+        if spec.trigger is not None
+    }
 
 
 async def declarative_node_specs(
@@ -624,7 +652,7 @@ class PostgresDeclarativeNodeGate:
         records = [
             record
             async for record in execute_operation_for_items(
-                spec.operation,
+                spec.poll_or_action,
                 items=items,
                 params=params,
                 credential=credential,
@@ -632,6 +660,89 @@ class PostgresDeclarativeNodeGate:
             )
         ]
         return [_record_to_item_json(record, spec) for record in records]
+
+    async def run_trigger_poll(
+        self,
+        workspace_id: str,
+        node_type: str,
+        *,
+        params: dict[str, Any],
+        credential: dict[str, str] | None,
+        watermark: str | None,
+        http: SafeHttpClient,
+    ) -> tuple[list[Any], str | None]:
+        """Run one poll and report the records plus the advanced watermark (H8).
+
+        Returns raw records, not shaped items: everything downstream of here —
+        the dedupe diff, the ingress filter, the fire-mode fan-out — is the
+        polling trigger's existing machinery, and it works on the records the
+        feed actually returned. Shaping is an *action* node's concern.
+
+        The watermark comes back rather than being written here because it must
+        advance only on a poll that succeeded *and* whose state write succeeded,
+        and that transaction belongs to the caller. A raised exception therefore
+        advances nothing, which is the failure semantics H8 promises.
+        """
+        from tamtree_nodes.declarative import execute_operation
+
+        specs = await declarative_node_specs(self._engine, workspace_id)
+        spec = specs.get(node_type)
+        if spec is None or spec.trigger is None:
+            raise KeyError(f"no declarative trigger {node_type!r} in this workspace")
+        trigger = spec.trigger
+        records = [
+            record
+            async for record in execute_operation(
+                _with_watermark(trigger, watermark),
+                params=params,
+                credential=credential,
+                http=http,
+            )
+        ]
+        return records, _next_watermark(trigger, records, watermark)
+
+
+def _with_watermark(trigger: DeclarativeTriggerSpec, watermark: str | None) -> HttpOperationSpec:
+    """The poll operation, with the high-watermark added as a query parameter.
+
+    The value is escaped as a *literal* template (`{` → `{{`) before it goes into
+    the spec copy, because query values are rendered like every other templated
+    string and a vendor timestamp containing a brace would otherwise be read as a
+    placeholder. Substitution, never concatenation — the same rule the whole
+    declarative tier runs on, applied to a value the platform supplies rather
+    than the author.
+    """
+    cursor = trigger.cursor
+    if cursor.mode == "none" or not watermark or cursor.request_param is None:
+        return trigger.operation
+    literal = watermark.replace("{", "{{").replace("}", "}}")
+    return trigger.operation.model_copy(
+        update={"query": {**trigger.operation.query, cursor.request_param: literal}}
+    )
+
+
+def _next_watermark(
+    trigger: DeclarativeTriggerSpec, records: list[Any], current: str | None
+) -> str | None:
+    """The highest `record_field` seen, never going backwards.
+
+    Compared as strings: the field is a vendor value the platform does not get to
+    interpret, and ISO-8601 timestamps and monotonic ids — the two shapes anyone
+    uses for this — both order correctly that way. A feed whose field does not
+    order lexically is one the code tier should be polling.
+    """
+    cursor = trigger.cursor
+    if cursor.mode == "none" or cursor.record_field is None:
+        return None
+    seen = [
+        str(record[cursor.record_field])
+        for record in records
+        if isinstance(record, dict) and record.get(cursor.record_field) is not None
+    ]
+    if not seen:
+        return current
+    highest = max(seen)
+    return max(highest, current) if current else highest
 
 
 def _record_to_item_json(record: Any, spec: DeclarativeNodeSpec) -> dict[str, Any]:

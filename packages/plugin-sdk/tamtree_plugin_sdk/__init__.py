@@ -24,6 +24,7 @@ from tamtree_sdk import GROUP_MEMORY_STORES as GROUP_MEMORY_STORES
 from tamtree_sdk import GROUP_NODES as GROUP_NODES
 from tamtree_sdk import GROUP_RERANKERS as GROUP_RERANKERS
 from tamtree_sdk import GROUP_SKILL_SOURCES as GROUP_SKILL_SOURCES
+from tamtree_sdk import GROUP_TELEMETRY_EXPORTERS as GROUP_TELEMETRY_EXPORTERS
 from tamtree_sdk import GROUP_TOOLS as GROUP_TOOLS
 from tamtree_sdk import GROUP_VECTOR_STORES as GROUP_VECTOR_STORES
 from tamtree_sdk import AdapterCapabilities as AdapterCapabilities
@@ -73,6 +74,7 @@ from tamtree_sdk import ScoredChunk as ScoredChunk
 from tamtree_sdk import SkillDocument as SkillDocument
 from tamtree_sdk import SkillSource as SkillSource
 from tamtree_sdk import SourceDocument as SourceDocument
+from tamtree_sdk import TelemetryExporter as TelemetryExporter
 from tamtree_sdk import ToolLimits as ToolLimits
 from tamtree_sdk import ToolResult as ToolResult
 from tamtree_sdk import ToolRuntime as ToolRuntime
@@ -95,6 +97,7 @@ __all__ = [
     "GROUP_NODES",
     "GROUP_RERANKERS",
     "GROUP_SKILL_SOURCES",
+    "GROUP_TELEMETRY_EXPORTERS",
     "GROUP_TOOLS",
     "GROUP_VECTOR_STORES",
     "AdapterCapabilities",
@@ -144,6 +147,7 @@ __all__ = [
     "SkillDocument",
     "SkillSource",
     "SourceDocument",
+    "TelemetryExporter",
     "ToolLimits",
     "ToolResult",
     "ToolRuntime",

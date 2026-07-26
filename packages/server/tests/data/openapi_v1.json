@@ -6421,6 +6421,51 @@
         "title": "NodeTypesOut",
         "type": "object"
       },
+      "ObservabilityConfig": {
+        "description": "The two workspace-level decisions (OB-D5).",
+        "properties": {
+          "capture_prompts": {
+            "default": false,
+            "title": "Capture Prompts",
+            "type": "boolean"
+          },
+          "retention_days": {
+            "default": 30,
+            "maximum": 365.0,
+            "minimum": 1.0,
+            "title": "Retention Days",
+            "type": "integer"
+          }
+        },
+        "title": "ObservabilityConfig",
+        "type": "object"
+      },
+      "ObservabilityStatus": {
+        "properties": {
+          "capture": {
+            "additionalProperties": true,
+            "title": "Capture",
+            "type": "object"
+          },
+          "metrics": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "title": "Metrics",
+            "type": "object"
+          },
+          "traces": {
+            "$ref": "#/components/schemas/TraceExportStatus"
+          }
+        },
+        "required": [
+          "traces",
+          "metrics",
+          "capture"
+        ],
+        "title": "ObservabilityStatus",
+        "type": "object"
+      },
       "OnlineEvalConfig": {
         "properties": {
           "drift_delta": {
@@ -9031,6 +9076,53 @@
         "title": "TestConnectionResult",
         "type": "object"
       },
+      "TestTraceResult": {
+        "description": "`sent` is whether a span was pushed at all; `ok` whether the exporter\naccepted it. Nothing configured is `sent=false, reason=\"not_configured\"`\nwith HTTP 200 \u2014 that is the intended default, not an error (D7).",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sent"
+        ],
+        "title": "TestTraceResult",
+        "type": "object"
+      },
       "ToolOut": {
         "properties": {
           "description": {
@@ -9390,6 +9482,71 @@
           "tokens_out"
         ],
         "title": "Totals",
+        "type": "object"
+      },
+      "TraceExportStatus": {
+        "description": "What this process's export pipeline is doing. Process-local on purpose \u2014\nthe operator's real question is \"is *this* process reaching the collector?\".",
+        "properties": {
+          "content_enabled": {
+            "title": "Content Enabled",
+            "type": "boolean"
+          },
+          "endpoint_host": {
+            "title": "Endpoint Host",
+            "type": "string"
+          },
+          "exporter": {
+            "title": "Exporter",
+            "type": "string"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_export_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Export At"
+          },
+          "last_ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ok"
+          },
+          "spans_exported": {
+            "title": "Spans Exported",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "exporter",
+          "endpoint_host",
+          "last_export_at",
+          "last_ok",
+          "last_error",
+          "spans_exported",
+          "content_enabled"
+        ],
+        "title": "TraceExportStatus",
         "type": "object"
       },
       "TriggerAttentionOut": {

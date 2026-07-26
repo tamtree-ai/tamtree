@@ -54,6 +54,7 @@ from tamtree_server.keys_api import keys_router
 from tamtree_server.knowledge_api import knowledge_router
 from tamtree_server.memories_api import memories_router
 from tamtree_server.oauth_api import oauth_router
+from tamtree_server.observability_api import observability_router
 from tamtree_server.organization_api import organization_router
 from tamtree_server.personas_api import personas_router
 from tamtree_server.plugin_boot import build_registry
@@ -221,7 +222,6 @@ async def _kernel_mcp_lifespan(_app: FastAPI) -> AsyncIterator[None]:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = Settings()
-    configure_telemetry(settings, component="api")  # P9.5 OTel exporter (D7: off by default)
     # SEC-C1 (§10.1): two engines. `admin_engine` owns the schema and creates
     # the default workspace on first boot; `engine` (the runtime engine) is the
     # non-owner `tamtree_app` login every request path runs on, so RLS enforces.
@@ -251,6 +251,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         s3_region=settings.s3_region,
     )
     registry = build_registry(settings, engine=engine, object_store=object_store)
+    # P9.5 OTel exporter (D7: off by default). After the registry, because
+    # OB-D3 lets a plugin supply the exporter `OTEL_TRACES_EXPORTER` names.
+    configure_telemetry(settings, component="api", registry=registry)
     # Session auth replaces the OSS default hooks (P2.2, §17.7).
     registry.register_hook("auth_provider", SessionAuthProvider())
     registry.register_hook("workspace_resolver", SessionWorkspaceResolver())
@@ -414,6 +417,7 @@ def create_app(
         guardrails_router,  # guardrail rule overrides + judge profile (P7.1)
         guardrail_events_router,  # guardrail decision log feed (P7.1)
         insights_router,  # spend/quality/activity dashboard rollup (P9.5)
+        observability_router,  # trace export status + capture/retention config (OB-T4)
         change_proposals_router,  # trace-to-fix instruction edits (P7.7)
         vector_stores_router,  # vector store inventory (P6.3) — superseded by extensions_router
         extensions_router,  # generic extension inventory + probe (G9, §17.8)

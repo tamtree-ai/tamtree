@@ -27,6 +27,7 @@ from tamtree_sdk.testing import NodeTestKit as NodeTestKit
 from tamtree_sdk.testing import RecordingTransport as RecordingTransport
 from tamtree_sdk.testing import RerankerContract as RerankerContract
 from tamtree_sdk.testing import SkillSourceContract as SkillSourceContract
+from tamtree_sdk.testing import TelemetryExporterContract as TelemetryExporterContract
 from tamtree_sdk.testing import ToolRuntimeContract as ToolRuntimeContract
 from tamtree_sdk.testing import VectorStoreAdapterContract as VectorStoreAdapterContract
 from tamtree_sdk.testing import WorkspaceResolverContract as WorkspaceResolverContract
@@ -52,6 +53,7 @@ __all__ = [
     "RecordingTransport",
     "RerankerContract",
     "SkillSourceContract",
+    "TelemetryExporterContract",
     "ToolRuntimeContract",
     "VectorStoreAdapterContract",
     "WorkspaceResolverContract",

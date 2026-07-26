@@ -7,24 +7,40 @@ plus the standard `OTEL_EXPORTER_OTLP_ENDPOINT`). With no exporter configured
 `_TRACER` stays `None` and every span call is a no-op.
 
 **Replay-safe.** Emission is driven from `PostgresRunStore.transition_run`
-(terminal) and `record_step`, which only ever run inside a Temporal *activity*
-or an HTTP handler — never a workflow body — so recorded histories replay
-unchanged (the §19 constraint the roadmap calls out).
+(terminal) and `record_step`, plus the OB-T1 persistent event sink's flush for
+`llm_call` spans — all of which only ever run inside a Temporal *activity* or an
+HTTP handler, never a workflow body, so recorded histories replay unchanged
+(the §19 constraint the roadmap calls out).
 
 **"A run is a trace, steps are spans."** A run executes across many activities
-and worker processes, so there is no live parent span to propagate. Instead all
-spans of a run share a trace id derived deterministically from the run id and
-hang off one synthetic per-run root context: the run span and its step spans
-land in a single trace keyed by the run. (v1: steps are siblings of the run
-span under that synthetic root, not nested beneath it.)
+and worker processes, so there is no live parent span to propagate. Instead
+every span id is a pure function of the run coordinates, and each span names
+its parent by computing that same id:
+
+    run (sha256(run_id)[16:24])
+     └── step (sha256("{run_id}:{node_id}")[:8])
+          └── gen_ai.chat (sha256("{run_id}:{node_id}:{seq}")[:8])
+
+OB-D4 replaced the v1 shape — where steps were *siblings* of the run span under
+a synthetic extra root — with real nesting. Emission order across processes
+still does not matter: the backend assembles the tree from ids, so a step span
+exported before its run span reads correctly once both arrive.
+
+Minting a span with a chosen id needs an `IdGenerator`, which OTel consults at
+`start_span` time. `_ForcedIdGenerator` reads a `ContextVar` set immediately
+around that call, so concurrent emitters on one worker cannot take each other's
+id (a plain attribute would race under the batch processor).
 """
 
 from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import time
-from typing import TYPE_CHECKING, Any
+from contextvars import ContextVar
+from typing import TYPE_CHECKING, Any, cast
+from urllib.parse import urlparse
 
 from prometheus_client import Counter, Histogram
 
@@ -70,13 +86,111 @@ _TERMINAL_STEP = frozenset({"succeeded", "failed", "skipped"})
 
 _TRACER: Any = None
 _CONFIGURED = False
+_RECORDER: ExportRecorder | None = None
+
+# Set immediately around a `start_span` call so `_ForcedIdGenerator` mints the
+# id we computed rather than a random one. A ContextVar, not an attribute:
+# several emitters share one process and must not take each other's id.
+_forced_span_id: ContextVar[int | None] = ContextVar("tamtree_forced_span_id", default=None)
+_forced_trace_id: ContextVar[int | None] = ContextVar("tamtree_forced_trace_id", default=None)
+
+# Prometheus: trace-export health, surfaced on /metrics and in OB-T4's status.
+_TRACE_EXPORTS = Counter(
+    "tamtree_trace_export_total",
+    "Span-export batches, by outcome.",
+    ["outcome"],
+)
 
 
-def configure_telemetry(settings: Any, *, component: str) -> None:
+class ExportRecorder:
+    """OB-T3: what the exporter last did, for the Settings → Observability page.
+
+    Process-local and deliberately so — it answers "is *this* process reaching
+    the collector?", which is the question an operator debugging a silent
+    pipeline actually has. Nothing here is persisted or aggregated across
+    processes."""
+
+    def __init__(self, exporter: Any, *, kind: str, endpoint: str) -> None:
+        self.exporter = exporter
+        self.kind = kind
+        self.endpoint = endpoint
+        self.last_export_at: float | None = None
+        self.last_ok: bool | None = None
+        self.last_error: str | None = None
+        self.spans_exported = 0
+
+    def export(self, spans: Any) -> Any:
+        """`SpanExporter.export`, wrapped. An exporter that raises is recorded
+        and swallowed: a failing collector must never propagate into the run
+        that produced the span."""
+        self.last_export_at = time.time()
+        try:
+            result = self.exporter.export(spans)
+        except Exception as error:  # pragma: no cover - defensive
+            self.last_ok = False
+            self.last_error = str(error)[:500]
+            _TRACE_EXPORTS.labels(outcome="error").inc()
+            from opentelemetry.sdk.trace.export import SpanExportResult
+
+            return SpanExportResult.FAILURE
+        from opentelemetry.sdk.trace.export import SpanExportResult
+
+        self.last_ok = result is SpanExportResult.SUCCESS
+        if self.last_ok:
+            self.last_error = None
+            self.spans_exported += len(list(spans))
+        _TRACE_EXPORTS.labels(outcome="ok" if self.last_ok else "error").inc()
+        return result
+
+    def shutdown(self) -> None:
+        self.exporter.shutdown()
+
+    def force_flush(self, timeout_millis: int = 30_000) -> bool:
+        flush = getattr(self.exporter, "force_flush", None)
+        return bool(flush(timeout_millis)) if flush is not None else True
+
+
+def _build_exporter(kind: str, settings: Any, registry: Any) -> tuple[Any, str]:
+    """Resolve `OTEL_TRACES_EXPORTER` to an exporter plus its endpoint host.
+
+    Core ships `console` and `otlp` in-tree; anything else is looked up in the
+    `tamtree.telemetry_exporters` registry (OB-D3). An unknown name raises, and
+    the caller turns that into "tracing disabled" rather than a failed boot.
+    """
+    if kind == "console":
+        from opentelemetry.sdk.trace.export import ConsoleSpanExporter
+
+        return ConsoleSpanExporter(), ""
+    if kind == "otlp":
+        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+
+        endpoint = getattr(settings, "otel_exporter_otlp_endpoint", "") or ""
+        # The OTel SDK reads OTEL_EXPORTER_OTLP_HEADERS (and the endpoint) from
+        # the environment itself, so auth headers reach the exporter without
+        # Tamtree ever handling — or logging — the credential.
+        exporter = OTLPSpanExporter(endpoint=endpoint) if endpoint else OTLPSpanExporter()
+        return exporter, _endpoint_host(endpoint or getattr(exporter, "_endpoint", "") or "")
+    plugins = registry.telemetry_exporters() if registry is not None else {}
+    plugin = plugins.get(kind)
+    if plugin is None:
+        raise LookupError(f"no telemetry exporter named {kind!r}")
+    return plugin.build(dict(os.environ)), ""
+
+
+def _endpoint_host(endpoint: str) -> str:
+    """Host (and port) only — never the full URL, and never the headers. Both
+    routinely embed credentials, and this value is shown in the UI (OB-T4)."""
+    if not endpoint:
+        return ""
+    parsed = urlparse(endpoint if "//" in endpoint else f"//{endpoint}")
+    return parsed.netloc or ""
+
+
+def configure_telemetry(settings: Any, *, component: str, registry: Any = None) -> None:
     """Wire the OTel exporter once per process, at API/worker boot. A no-op
     unless the operator named an exporter (D7). Never raises — a broken
     telemetry config must not stop the app from booting."""
-    global _TRACER, _CONFIGURED
+    global _TRACER, _CONFIGURED, _RECORDER
     if _CONFIGURED:
         return
     _CONFIGURED = True
@@ -87,7 +201,7 @@ def configure_telemetry(settings: Any, *, component: str) -> None:
         from opentelemetry import trace
         from opentelemetry.sdk.resources import Resource
         from opentelemetry.sdk.trace import TracerProvider
-        from opentelemetry.sdk.trace.export import BatchSpanProcessor, ConsoleSpanExporter
+        from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
         resource = Resource.create(
             {
@@ -95,36 +209,113 @@ def configure_telemetry(settings: Any, *, component: str) -> None:
                 "tamtree.component": component,
             }
         )
-        provider = TracerProvider(resource=resource)
-        if kind == "console":
-            exporter: Any = ConsoleSpanExporter()
-        else:  # "otlp"
-            from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-
-            endpoint = getattr(settings, "otel_exporter_otlp_endpoint", "") or None
-            exporter = OTLPSpanExporter(endpoint=endpoint) if endpoint else OTLPSpanExporter()
-        provider.add_span_processor(BatchSpanProcessor(exporter))
+        exporter, endpoint_host = _build_exporter(kind, settings, registry)
+        _RECORDER = ExportRecorder(exporter, kind=kind, endpoint=endpoint_host)
+        # Structurally typed, not subclassed: this module imports opentelemetry
+        # lazily on purpose, so `_ForcedIdGenerator` and `ExportRecorder` cannot
+        # inherit from SDK base classes at definition time. Both implement the
+        # full interface OTel calls.
+        provider = TracerProvider(resource=resource, id_generator=cast(Any, _ForcedIdGenerator()))
+        provider.add_span_processor(BatchSpanProcessor(cast(Any, _RECORDER)))
         trace.set_tracer_provider(provider)
         _TRACER = trace.get_tracer("tamtree.runs")
         logger.info("otel traces enabled (exporter=%s, component=%s)", kind, component)
     except Exception:  # pragma: no cover - defensive: telemetry is never fatal
         logger.exception("otel setup failed; traces disabled")
         _TRACER = None
+        _RECORDER = None
+
+
+def export_status() -> dict[str, Any]:
+    """OB-T4: what this process's export pipeline is doing. Endpoint host only."""
+    if _RECORDER is None:
+        return {
+            "exporter": "",
+            "endpoint_host": "",
+            "last_export_at": None,
+            "last_ok": None,
+            "last_error": None,
+            "spans_exported": 0,
+        }
+    return {
+        "exporter": _RECORDER.kind,
+        "endpoint_host": _RECORDER.endpoint,
+        "last_export_at": _RECORDER.last_export_at,
+        "last_ok": _RECORDER.last_ok,
+        "last_error": _RECORDER.last_error,
+        "spans_exported": _RECORDER.spans_exported,
+    }
 
 
 def _run_trace_ids(run_id: str) -> tuple[int, int]:
-    """Deterministic (trace_id, synthetic-root span_id) for a run — so spans
-    recorded from different activities/workers group into one trace without a
-    live parent to propagate. Non-zero by OTel's validity rule."""
+    """Deterministic (trace_id, run-span id) for a run — so spans recorded from
+    different activities/workers group into one trace without a live parent to
+    propagate. Non-zero by OTel's validity rule."""
     digest = hashlib.sha256(run_id.encode()).digest()
     trace_id = int.from_bytes(digest[:16], "big") or 1
-    root_span_id = int.from_bytes(digest[16:24], "big") or 1
-    return trace_id, root_span_id
+    run_span_id = int.from_bytes(digest[16:24], "big") or 1
+    return trace_id, run_span_id
+
+
+def _step_span_id(run_id: str, node_id: str) -> int:
+    """The step span's id, computed the same way by whoever needs it — the step
+    emitting itself, and later an `llm_call` naming it as parent."""
+    digest = hashlib.sha256(f"{run_id}:{node_id}".encode()).digest()
+    return int.from_bytes(digest[:8], "big") or 1
+
+
+def _child_span_id(run_id: str, node_id: str, seq: int) -> int:
+    """An in-step child (one model call). `seq` is the trace event's per-run
+    sequence, so a retried export reproduces the same id."""
+    digest = hashlib.sha256(f"{run_id}:{node_id}:{seq}".encode()).digest()
+    return int.from_bytes(digest[:8], "big") or 1
+
+
+class _ForcedIdGenerator:
+    """`IdGenerator` that hands back the id the caller just computed.
+
+    OTel calls this at `start_span`; `_emit_span` sets the ContextVars around
+    exactly that call and clears them after, so any span minted outside this
+    seam still gets random ids.
+    """
+
+    def is_trace_id_random(self) -> bool:
+        """The SDK calls this when it mints a *root* span, to decide whether the
+        W3C `random` trace-flag may be set. Our trace ids are sha256 of the run
+        id — well distributed, but a pure function of the run rather than
+        random, so the honest answer is False. It costs only that flag;
+        probability samplers fall back to their non-random path."""
+        return False
+
+    def generate_span_id(self) -> int:
+        forced = _forced_span_id.get()
+        if forced is not None:
+            return forced
+        return int.from_bytes(os.urandom(8), "big") or 1
+
+    def generate_trace_id(self) -> int:
+        forced = _forced_trace_id.get()
+        if forced is not None:
+            return forced
+        return int.from_bytes(os.urandom(16), "big") or 1
 
 
 def _emit_span(
-    run_id: str, name: str, attributes: dict[str, Any], start_ns: int, end_ns: int
+    run_id: str,
+    name: str,
+    attributes: dict[str, Any],
+    start_ns: int,
+    end_ns: int,
+    *,
+    span_id: int,
+    parent_span_id: int | None,
 ) -> None:
+    """One span with a chosen id, parented by id rather than by a live context.
+
+    `parent_span_id=None` makes this the trace root (the run span). Everything
+    else names its parent through a `NonRecordingSpan`, which is how a span can
+    hang off a parent this process never saw.
+    """
     if _TRACER is None:
         return
     from opentelemetry.trace import (
@@ -134,16 +325,24 @@ def _emit_span(
         set_span_in_context,
     )
 
-    trace_id, root_span_id = _run_trace_ids(run_id)
-    parent = SpanContext(
-        trace_id=trace_id,
-        span_id=root_span_id,
-        is_remote=True,
-        trace_flags=TraceFlags(TraceFlags.SAMPLED),
-    )
-    ctx = set_span_in_context(NonRecordingSpan(parent))
-    span = _TRACER.start_span(name, context=ctx, start_time=start_ns, attributes=attributes)
-    span.end(end_time=end_ns)
+    trace_id, _run_span_id = _run_trace_ids(run_id)
+    ctx = None
+    if parent_span_id is not None:
+        parent = SpanContext(
+            trace_id=trace_id,
+            span_id=parent_span_id,
+            is_remote=True,
+            trace_flags=TraceFlags(TraceFlags.SAMPLED),
+        )
+        ctx = set_span_in_context(NonRecordingSpan(parent))
+    span_token = _forced_span_id.set(span_id)
+    trace_token = _forced_trace_id.set(trace_id)
+    try:
+        span = _TRACER.start_span(name, context=ctx, start_time=start_ns, attributes=attributes)
+        span.end(end_time=end_ns)
+    finally:
+        _forced_span_id.reset(span_token)
+        _forced_trace_id.reset(trace_token)
 
 
 # -- emission seams (called from PostgresRunStore; all fail-soft) --
@@ -174,9 +373,133 @@ def record_step_finished(record: StepRecord) -> None:
                 attrs["gen_ai.system"] = record.provider
             if record.model:
                 attrs["gen_ai.request.model"] = record.model
-            _emit_span(record.run_id, record.node_type, attrs, start_ns, end_ns)
+            _, run_span_id = _run_trace_ids(record.run_id)
+            _emit_span(
+                record.run_id,
+                record.node_type,
+                attrs,
+                start_ns,
+                end_ns,
+                span_id=_step_span_id(record.run_id, record.node_id),
+                parent_span_id=run_span_id,
+            )
     except Exception:  # pragma: no cover - defensive
         logger.debug("step telemetry failed", exc_info=True)
+
+
+def record_llm_call(
+    *,
+    run_id: str,
+    workspace_id: str,
+    step_id: str,
+    seq: int,
+    model: str,
+    provider: str,
+    tokens_in: int,
+    tokens_out: int,
+    cost_usd: float,
+    duration_ms: int,
+    messages: list[dict[str, Any]] | None = None,
+    completion: str | None = None,
+) -> None:
+    """OB-T3: one model call as a `gen_ai.chat` span nested under its step.
+
+    Called from the OB-T1 persistent event sink's flush — activity-side and
+    replay-safe — because `llm_call` data reaches the server on the event
+    stream, not through `PostgresRunStore`.
+
+    **Prompt content is a second, separate opt-in.** Storing prompts (OB-T2)
+    keeps them on the box; putting them on an exported span sends them to
+    whoever the operator pointed the exporter at. Token counts, costs and
+    timings always export; the words only when `TAMTREE_OTEL_CONTENT=1` is
+    *also* set. Saying yes once must not mean yes twice (D7).
+    """
+    if _TRACER is None:
+        return
+    try:
+        end_ns = time.time_ns()
+        start_ns = end_ns - duration_ms * 1_000_000
+        attrs: dict[str, Any] = {
+            "tamtree.run_id": run_id,
+            "tamtree.workspace_id": workspace_id,
+            "tamtree.step_id": step_id,
+            "tamtree.cost_usd": cost_usd,
+            "gen_ai.operation.name": "chat",
+            "gen_ai.usage.input_tokens": tokens_in,
+            "gen_ai.usage.output_tokens": tokens_out,
+        }
+        if provider:
+            attrs["gen_ai.system"] = provider
+        if model:
+            attrs["gen_ai.request.model"] = model
+        if otel_content_enabled():
+            if messages is not None:
+                attrs["gen_ai.prompt"] = _json_attr(messages)
+            if completion is not None:
+                attrs["gen_ai.completion"] = completion
+        _emit_span(
+            run_id,
+            "gen_ai.chat",
+            attrs,
+            start_ns,
+            end_ns,
+            span_id=_child_span_id(run_id, step_id, seq),
+            parent_span_id=_step_span_id(run_id, step_id),
+        )
+    except Exception:  # pragma: no cover - defensive
+        logger.debug("llm call telemetry failed", exc_info=True)
+
+
+def send_test_span(*, workspace_id: str) -> dict[str, Any]:
+    """OB-T4: prove the export pipeline end to end.
+
+    Emits one span marked `tamtree.test = true` and force-flushes, so the
+    result reflects what the collector actually said rather than what is
+    sitting in the batch queue. With no exporter configured this reports
+    `not_configured` — the D7 default, not a failure, which is why the route
+    around it answers 200.
+    """
+    if _TRACER is None or _RECORDER is None:
+        return {"sent": False, "ok": None, "error": None, "reason": "not_configured"}
+    try:
+        now_ns = time.time_ns()
+        span_id = int.from_bytes(os.urandom(8), "big") or 1
+        _emit_span(
+            f"test-{workspace_id}",
+            "tamtree.test_trace",
+            {"tamtree.test": True, "tamtree.workspace_id": workspace_id},
+            now_ns,
+            now_ns + 1_000_000,
+            span_id=span_id,
+            parent_span_id=None,
+        )
+        from opentelemetry import trace
+
+        provider = trace.get_tracer_provider()
+        flush = getattr(provider, "force_flush", None)
+        if flush is not None:
+            flush(5_000)
+        return {
+            "sent": True,
+            "ok": _RECORDER.last_ok,
+            "error": _RECORDER.last_error,
+            "reason": None,
+        }
+    except Exception as error:  # pragma: no cover - defensive
+        logger.debug("test trace failed", exc_info=True)
+        return {"sent": True, "ok": False, "error": str(error)[:500], "reason": None}
+
+
+def otel_content_enabled() -> bool:
+    """`TAMTREE_OTEL_CONTENT=1` — the operator's separate yes to *exporting*
+    prompt text, on top of the workspace's yes to storing it (OB-T2)."""
+    return os.environ.get("TAMTREE_OTEL_CONTENT", "").strip().lower() in ("1", "true", "yes")
+
+
+def _json_attr(value: Any) -> str:
+    import json
+
+    return json.dumps(value, default=str)[:8192]
 
 
 def record_package_cache(language: str, result: str, duration_s: float | None = None) -> None:
@@ -228,6 +551,17 @@ def record_run_finished(
             }
             if flow_id:
                 attrs["tamtree.flow_id"] = flow_id
-            _emit_span(run_id, "run", attrs, start_ns, end_ns)
+            # The run span *is* the trace root now (OB-D4) — no parent, and no
+            # synthetic extra root above it as in v1.
+            _, run_span_id = _run_trace_ids(run_id)
+            _emit_span(
+                run_id,
+                "run",
+                attrs,
+                start_ns,
+                end_ns,
+                span_id=run_span_id,
+                parent_span_id=None,
+            )
     except Exception:  # pragma: no cover - defensive
         logger.debug("run telemetry failed", exc_info=True)

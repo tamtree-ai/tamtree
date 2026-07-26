@@ -51,6 +51,7 @@ from tamtree_sdk.groups import (
     GROUP_PLUGINS,
     GROUP_RERANKERS,
     GROUP_SKILL_SOURCES,
+    GROUP_TELEMETRY_EXPORTERS,
     GROUP_TOOLS,
     GROUP_VECTOR_STORES,
     RESERVED_ENTRY_POINT_GROUPS,
@@ -560,6 +561,36 @@ __CLASS__ = CredentialTypeSpec(
 )
 """
 
+_TELEMETRY_EXPORTER_BODY = '''\
+class __CLASS__:
+    """A span exporter: where this deployment's traces go (OB-D3).
+
+    Most platforms need no plugin at all — Langfuse, Grafana Tempo, Jaeger,
+    Datadog and Phoenix all ingest OTLP, which core ships as
+    `OTEL_TRACES_EXPORTER=otlp`. Write one of these only for a wire format OTLP
+    cannot express, or for an in-process collector.
+    """
+
+    name: ClassVar[str] = "__NAME__"
+
+    manifest: ClassVar[ExtensionManifest] = ExtensionManifest(
+        name="__NAME__",
+        display_name="__NAME__",
+        description="Replace this with where the spans go.",
+    )
+
+    def build(self, settings: Mapping[str, Any]) -> Any:
+        # Called once at process boot with the operator's environment. Return an
+        # OpenTelemetry `SpanExporter`.
+        #
+        # Do NOT dial the collector here: boot is not the place to discover a
+        # wrong endpoint, and a raising `build` would turn a typo into a failed
+        # start rather than a disabled trace pipeline.
+        from opentelemetry.sdk.trace.export import ConsoleSpanExporter
+
+        return ConsoleSpanExporter()
+'''
+
 _TABLE: dict[str, _Family] = {
     GROUP_GUARDRAILS: _Family(
         protocol="GuardrailDetector",
@@ -574,6 +605,13 @@ _TABLE: dict[str, _Family] = {
         factory="make_judge",
         body=_EVAL_JUDGE_BODY,
         imports=("ExtensionManifest", "JudgeScore"),
+    ),
+    GROUP_TELEMETRY_EXPORTERS: _Family(
+        protocol="TelemetryExporter",
+        contract="TelemetryExporterContract",
+        factory="make_exporter",
+        body=_TELEMETRY_EXPORTER_BODY,
+        imports=("ExtensionManifest",),
     ),
     GROUP_MEMORY_STORES: _Family(
         protocol="MemoryStore",
@@ -775,6 +813,8 @@ def _plugin_module(spec: _Family) -> str:
         stdlib.append("from collections.abc import AsyncIterator")
     if "Sequence[" in body:
         stdlib.append("from collections.abc import Sequence")
+    if "Mapping[" in body:
+        stdlib.append("from collections.abc import Mapping")
     if typing_names:
         stdlib.append(f"from typing import {', '.join(sorted(set(typing_names)))}")
 

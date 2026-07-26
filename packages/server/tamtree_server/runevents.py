@@ -25,6 +25,7 @@ output.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from collections.abc import AsyncIterator, Iterable
@@ -37,6 +38,7 @@ from tamtree_engine import ObjectStore
 from tamtree_sdk.events import RunEvent, TokenEvent
 
 from tamtree_server.events import TERMINAL_EVENTS, RedisRunEventStream
+from tamtree_server.telemetry import record_llm_call
 
 __all__ = [
     "CAPTURE_SETTING",
@@ -181,6 +183,37 @@ class PersistentRunEventSink:
             logger.warning(
                 "run_events flush failed; dropped %d trace row(s)", len(pending), exc_info=True
             )
+        _emit_llm_spans(pending)
+
+
+def _emit_llm_spans(rows: list[dict[str, Any]]) -> None:
+    """OB-T3: each captured model call as a `gen_ai.chat` span under its step.
+
+    Emitted here rather than from `PostgresRunStore` because `llm_call` data
+    reaches the server on the event stream, not through the run store — and
+    this flush is activity-side, so the §19 replay-safety rule still holds.
+    Runs after the DB write and independently of it: a Postgres hiccup must not
+    also cost the operator their trace export.
+    """
+    for row in rows:
+        if row["event"] != "llm_call":
+            continue
+        try:
+            payload = json.loads(row["payload"])
+            record_llm_call(
+                run_id=row["run_id"],
+                workspace_id=row["workspace_id"],
+                step_id=str(payload.get("step_id") or ""),
+                seq=int(row["seq"]),
+                model=str(payload.get("model") or ""),
+                provider=str(payload.get("provider") or ""),
+                tokens_in=int(payload.get("tokens_in") or 0),
+                tokens_out=int(payload.get("tokens_out") or 0),
+                cost_usd=float(payload.get("cost_usd") or 0.0),
+                duration_ms=int(payload.get("duration_ms") or 0),
+            )
+        except Exception:  # pragma: no cover - defensive: telemetry is never fatal
+            logger.debug("llm_call span emission failed", exc_info=True)
 
 
 def clamp_retention_days(value: int) -> int:

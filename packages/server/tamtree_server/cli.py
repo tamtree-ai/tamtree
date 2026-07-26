@@ -134,6 +134,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.runstore import PostgresPluginGate, PostgresRunStore
     from tamtree_server.settings import Settings
     from tamtree_server.skillresolver import PostgresSkillResolver
+    from tamtree_server.telemetry import configure_telemetry
 
     settings = Settings()
     # SEC-C1 (§10.1): the worker's run/flow/eval/knowledge stores and the crew
@@ -163,6 +164,9 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     # SEC-G1 allowlisted discovery + TAMTREE_DEV_PLUGINS_DIR dev installs
     # (prod boot refuses the dev dir) — same secure boot path as the API.
     registry = build_registry(settings, engine=db_engine, object_store=object_store)
+    # P9.5 OTel (D7: off by default). After the registry, because OB-D3 lets a
+    # plugin supply the exporter `OTEL_TRACES_EXPORTER` names.
+    configure_telemetry(settings, component="worker", registry=registry)
     # Hook-recorded audit entries (budget.kill_switch, …) land in audit_log
     # instead of the sdk logging default (P9.5, SEC-H1).
     from tamtree_server.audit_sink import PgAuditSink
@@ -301,12 +305,10 @@ def _run_worker(queues: list[str], namespace: str | None, debug: bool = False) -
     from tamtree_server.audit_sink import record_plugin_inventory
     from tamtree_server.plugin_set import record_plugin_set_boot
     from tamtree_server.settings import Settings
-    from tamtree_server.telemetry import configure_telemetry
 
     settings = Settings()
     if debug:
         _start_debugpy(settings.env)
-    configure_telemetry(settings, component="worker")  # P9.5 OTel (D7: off by default)
     if settings.metrics_port > 0:
         # The worker has no HTTP server of its own; expose its Prometheus
         # registry (run/step metrics land here for engine-driven runs) so it

@@ -1338,6 +1338,7 @@ Both tiers share the same manifest, the same inventory endpoint, the same config
 | Guardrail · eval judge · memory store · skill source | ❌ code-only (v1) | ✅ `tamtree.guardrails` / `.eval_judges` / `.memory_stores` / `.skill_sources` | out of scope for v1; the matrix records the honest answer rather than leaving it ambiguous |
 | Tool | ❌ code-only | ✅ `tamtree.tools` | tools execute; the Cloud answer is MCP (rung 4′) or `ToolRuntime` (R3), not a spec |
 | Credential provider | ❌ code-only | ✅ `tamtree.credential_providers` | a storage backend is behaviour — Vault / External Secrets clients, not config |
+| Telemetry exporter | ❌ code-only | ✅ `tamtree.telemetry_exporters` | the declarative form of "send spans somewhere" is not an extension at all — it is `OTEL_TRACES_EXPORTER=otlp` plus the standard `OTEL_*` variables, which core ships in-tree and every OTLP platform accepts (OB-D3). The group exists only for what OTLP cannot express: a proprietary wire format, an in-process collector |
 | Chat model provider | ✅ **only** — `ModelProfile` over LiteLLM | ⛔ `tamtree.model_providers` stays **RESERVED** (D9) | LiteLLM fully serves chat; no in-process case exists, so the group stays reserved |
 
 Three rules this matrix carries:
@@ -1503,6 +1504,12 @@ tamtree.rerankers              Reranker implementations — same split, plus a p
                                position (over-fetch -> rerank -> cut to k) that the platform
                                has to invoke rather than configure
 tamtree.credential_providers   CredentialProvider implementations
+tamtree.telemetry_exporters    TelemetryExporter implementations — span exporters selected by
+                               OTEL_TRACES_EXPORTER. Core's `console` and `otlp` are in-tree,
+                               NOT entry points: generic OTLP already reaches Langfuse,
+                               Grafana Tempo, Jaeger, Datadog and Phoenix, so vendor setups
+                               are documentation and this group stays the exotic-case seam
+                               (OB-D3)
 tamtree.credential_types       CredentialTypeSpec values — DATA, not an implementation:
                                no Protocol, no _FAMILY_PROTOCOLS entry; read through
                                registry.credential_types(). A duplicate type name is

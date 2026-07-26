@@ -300,6 +300,13 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/routing-rules"): _VIEWER,
     ("DELETE", "/api/routing-rules/{tier}"): _ADMIN,
     ("PUT", "/api/routing-rules/{tier}"): _ADMIN,
+    # -- observability (OB-T4) --------------------------------------------------
+    # Status and config are read-only facts about the workspace; changing them
+    # is admin work — turning prompt capture on changes who can read what.
+    ("GET", "/api/observability/status"): _VIEWER,
+    ("GET", "/api/observability/config"): _VIEWER,
+    ("PUT", "/api/observability/config"): _ADMIN,
+    ("POST", "/api/observability/test-trace"): _ADMIN,
     # -- runs (P2.7) ------------------------------------------------------------
     ("GET", "/api/runs"): _VIEWER,
     ("GET", "/api/runs/{run_id}"): _VIEWER,

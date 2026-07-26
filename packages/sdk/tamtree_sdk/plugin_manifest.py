@@ -24,6 +24,7 @@ from tamtree_sdk.groups import (
     GROUP_PLUGINS,
     GROUP_RERANKERS,
     GROUP_SKILL_SOURCES,
+    GROUP_TELEMETRY_EXPORTERS,
     GROUP_TOOLS,
     GROUP_VECTOR_STORES,
 )
@@ -49,6 +50,7 @@ KIND_BY_GROUP: dict[str, str] = {
     GROUP_RERANKERS: "reranker",
     GROUP_CREDENTIAL_PROVIDERS: "credential_provider",
     GROUP_CREDENTIAL_TYPES: "credential_type",
+    GROUP_TELEMETRY_EXPORTERS: "telemetry_exporter",
     GROUP_MODEL_PROVIDERS: "model_provider",
     GROUP_PLUGINS: "plugin",
 }

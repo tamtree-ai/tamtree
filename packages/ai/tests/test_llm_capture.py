@@ -148,7 +148,7 @@ async def test_emitter_publishes_a_priced_llm_call_event() -> None:
     emitter = CrewEventEmitter(
         run_id="run-1",
         workspace_id="ws-1",
-        sink=sink,  # type: ignore[arg-type]
+        sink=sink,
         rates={"input_per_1k": Decimal("1"), "output_per_1k": Decimal("2")},
     )
     await emitter.on_ai_message(AIMessage(content="thinking"))
@@ -157,10 +157,10 @@ async def test_emitter_publishes_a_priced_llm_call_event() -> None:
 
     event = sink.events[-1]
     assert event.event == "llm_call"
-    assert event.model == "gpt-test"  # type: ignore[union-attr]
-    assert event.payload_ref == "ws/w/runs/r/llm/0-0.json"  # type: ignore[union-attr]
+    assert event.model == "gpt-test"
+    assert event.payload_ref == "ws/w/runs/r/llm/0-0.json"
     # 10 in @ 1/1k + 5 out @ 2/1k
-    assert event.cost_usd == 0.02  # type: ignore[union-attr]
+    assert event.cost_usd == 0.02
 
 
 def test_llm_call_is_additive_to_the_frozen_event_union() -> None:
@@ -192,4 +192,4 @@ def test_llm_call_is_additive_to_the_frozen_event_union() -> None:
     }
     parsed = run_event_adapter.validate_python(new)
     assert parsed.event == "llm_call"
-    assert parsed.payload_ref is None  # type: ignore[union-attr]
+    assert parsed.payload_ref is None

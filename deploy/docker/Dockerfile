@@ -71,6 +71,12 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # The file is empty by default, so a stock image ships no third-party code.
 # Being installed is necessary but not sufficient: every plugin must also be
 # named in `TAMTREE_PLUGINS_ALLOWED` or the boot refuses it.
+#
+# Since H12 the file is **generated** from the declared plugin set
+# (`tamtree plugin export-requirements`) rather than hand-edited. This stage is
+# unchanged by that — it consumes the same path; only the file's provenance
+# moved. `make plugins-recycle` runs the export, this build, and the rollout
+# wait as one step.
 COPY deploy/docker/third-party-plugins.txt ./third-party-plugins.txt
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --python /app/.venv/bin/python --requirement third-party-plugins.txt

@@ -1,13 +1,16 @@
-"""DP-H/H11 — the declared plugin set, its hash, and the rollout view (O2).
+"""DP-H/H11 + H12 — the declared plugin set, its hash, the rollout view, and the
+build input rendered from it (O2).
 
-Three things under test, in the order an operator meets them: the hash means the
-same thing to every producer (`plugin_set_hash`), the API refuses a desired state
-that could never converge, and the rollout view tells the truth about which
-components are running it.
+In the order an operator meets them: the hash means the same thing to every
+producer (`plugin_set_hash`), the API refuses a desired state that could never
+converge, the rollout view tells the truth about which components are running
+it, and the requirements file the image build installs is generated from the
+declaration rather than hand-edited beside it.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import tomllib
 import uuid
@@ -23,11 +26,15 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.plugin_manifest import PluginContracts, PluginManifest
 from tamtree_sdk.registry import LoadedPlugin
+from tamtree_server import cli
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
+from tamtree_server.db import create_engine
 from tamtree_server.plugin_set import (
     EMPTY_SET_HASH,
     FIRST_PARTY_DISTRIBUTIONS,
+    GENERATED_MARKER,
+    DeclaredPluginSet,
     PluginSetError,
     installed_plugin_set,
     normalize_requirements,
@@ -35,6 +42,7 @@ from tamtree_server.plugin_set import (
     plugin_set_hash,
     record_plugin_set_boot,
     refuse_unallowed_distributions,
+    render_requirements_file,
 )
 from tamtree_server.v1 import V1Deps
 
@@ -468,3 +476,146 @@ async def test_revisions_are_append_only_for_the_app_role(app_engine: AsyncEngin
     with pytest.raises(Exception, match="permission denied"):
         async with app_engine.begin() as conn:
             await conn.execute(text("UPDATE plugin_set_revisions SET note = 'edited'"))
+
+
+# --- H12: the build input and the rollout command ----------------------------
+
+
+def test_render_is_deterministic_and_carries_its_provenance() -> None:
+    declared = DeclaredPluginSet(
+        revision=7,
+        requirements=["acme-source==1.2.0", "beta-plugin==0.9"],
+        set_hash=plugin_set_hash(["acme-source==1.2.0", "beta-plugin==0.9"]),
+    )
+    rendered = render_requirements_file(declared)
+    assert rendered == render_requirements_file(declared), "same revision, byte-identical file"
+    assert rendered.startswith(GENERATED_MARKER)
+    assert "plugin_set revision: 7" in rendered
+    assert declared.set_hash in rendered
+    # pip must still be able to read it: the pins are bare lines at the end.
+    assert rendered.splitlines()[-2:] == ["acme-source==1.2.0", "beta-plugin==0.9"]
+    # No timestamp — a build input that changes when nothing changed is a cache
+    # miss and an unreviewable diff.
+    assert "generated at" not in rendered.lower()
+
+
+def test_committed_requirements_file_is_the_generated_empty_set() -> None:
+    """The file is generated, never hand-edited (H12). This is the half of the
+    drift check that needs no database: a hand-edit to the committed file fails
+    here even in a CI job with no deployment to ask."""
+    committed = (REPO_ROOT / "deploy" / "docker" / "third-party-plugins.txt").read_text()
+    assert committed.startswith(GENERATED_MARKER)
+    assert committed == render_requirements_file(
+        DeclaredPluginSet(revision=None, requirements=[], set_hash=EMPTY_SET_HASH)
+    )
+
+
+@pytest.fixture
+def operator_db(migrated_db: str, monkeypatch: pytest.MonkeyPatch) -> str:
+    """The CLI reads the owner URL, like `db upgrade` and `keys rotate-root`."""
+    monkeypatch.setenv("TAMTREE_DATABASE_URL", migrated_db)
+    return migrated_db
+
+
+def _seed_state(url: str, requirements: list[str], reports: dict[str, list[str]]) -> None:
+    """Declare a revision and (optionally) some boot reports, synchronously.
+
+    The CLI commands under test call `asyncio.run` themselves — they are
+    entrypoints, not library calls — so these tests are sync and own their own
+    loop for setup rather than borrowing the async fixtures'.
+    """
+
+    async def _seed() -> None:
+        engine = create_engine(url)
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(text("DELETE FROM plugin_set_revisions"))
+                await conn.execute(text("DELETE FROM plugin_set_boot_reports"))
+                await conn.execute(
+                    text(
+                        "INSERT INTO plugin_set_revisions"
+                        " (requirements, set_hash, note, created_by)"
+                        " VALUES (CAST(:requirements AS jsonb), :set_hash, 'test',"
+                        " 'system:test')"
+                    ),
+                    {
+                        "requirements": json.dumps(requirements),
+                        "set_hash": plugin_set_hash(requirements),
+                    },
+                )
+                for component, lines in reports.items():
+                    await conn.execute(
+                        text(
+                            "INSERT INTO plugin_set_boot_reports"
+                            " (component, set_hash, requirements)"
+                            " VALUES (:component, :set_hash, CAST(:requirements AS jsonb))"
+                        ),
+                        {
+                            "component": component,
+                            "set_hash": plugin_set_hash(lines),
+                            "requirements": json.dumps(lines),
+                        },
+                    )
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_seed())
+
+
+def test_export_writes_the_declared_set_and_check_detects_a_hand_edit(
+    operator_db: str, tmp_path: Path
+) -> None:
+    _seed_state(operator_db, ["acme-source==1.2.0"], {})
+    target = tmp_path / "third-party-plugins.txt"
+
+    assert cli.main(["plugin", "export-requirements", "--out", str(target)]) == 0
+    written = target.read_text()
+    assert "acme-source==1.2.0" in written
+    assert written.startswith(GENERATED_MARKER)
+
+    # Freshly exported: no drift.
+    assert cli.main(["plugin", "export-requirements", "--out", str(target), "--check"]) == 0
+
+    # Hand-edited: the check is what stops an image whose contents nobody declared.
+    target.write_text(written.replace("acme-source==1.2.0", "acme-source==9.9.9"))
+    assert cli.main(["plugin", "export-requirements", "--out", str(target), "--check"]) == 1
+    # --check writes nothing, even when it disagrees.
+    assert "9.9.9" in target.read_text()
+
+
+def test_export_check_needs_an_out_path(operator_db: str) -> None:
+    assert cli.main(["plugin", "export-requirements", "--check"]) == 2
+
+
+def test_rollout_exit_code_tracks_convergence(
+    operator_db: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _seed_state(operator_db, ["acme-source==1.2.0"], {})
+    # Nothing has reported: not converged, and the command says so.
+    assert cli.main(["plugin", "rollout"]) == 1
+    assert "none have reported" in capsys.readouterr().out
+
+    _seed_state(
+        operator_db,
+        ["acme-source==1.2.0"],
+        {"api": ["acme-source==1.2.0"], "worker": ["acme-source==1.1.0"]},
+    )
+    assert cli.main(["plugin", "rollout"]) == 1
+    out = capsys.readouterr().out
+    assert "DIVERGED" in out
+    assert "acme-source==1.1.0" in out, "the divergent component's actual set is shown"
+
+    _seed_state(
+        operator_db,
+        ["acme-source==1.2.0"],
+        {"api": ["acme-source==1.2.0"], "worker": ["acme-source==1.2.0"]},
+    )
+    assert cli.main(["plugin", "rollout"]) == 0
+    assert "rollout: converged" in capsys.readouterr().out
+
+
+def test_rollout_wait_times_out_without_hanging(operator_db: str) -> None:
+    """`--wait` must exit non-zero on timeout rather than block a make target
+    forever — the per-component view printed above it is the diagnosis."""
+    _seed_state(operator_db, ["acme-source==1.2.0"], {"api": ["acme-source==1.1.0"]})
+    assert cli.main(["plugin", "rollout", "--wait", "--timeout", "0.2", "--interval", "0.05"]) == 1

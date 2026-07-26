@@ -1755,6 +1755,114 @@ def _plugin(args: "argparse.Namespace") -> int:
     return _run_pytest(tests_dir, path, env)
 
 
+def _plugin_export_requirements(args: "argparse.Namespace") -> int:
+    """`tamtree plugin export-requirements` (H12): render the declared plugin
+    set as the file the image build installs.
+
+    The one source of truth is the `plugin_set` table; this file is its rendering
+    and is never hand-edited. `--check` is the drift gate: it renders and
+    compares without writing, so CI (or an operator about to build) finds out
+    that the committed file disagrees with the declaration *before* shipping an
+    image whose contents nobody declared.
+    """
+    import asyncio
+    import sys
+
+    from tamtree_server.db import create_engine
+    from tamtree_server.plugin_set import read_declared_plugin_set, render_requirements_file
+    from tamtree_server.settings import Settings
+
+    settings = Settings()
+
+    async def _render() -> str:
+        # The owner URL: this is an operator command run beside the deployment,
+        # like `db upgrade` and `keys rotate-root`, not a request-path read.
+        engine = create_engine(settings.database_url)
+        try:
+            return render_requirements_file(await read_declared_plugin_set(engine))
+        finally:
+            await engine.dispose()
+
+    rendered = asyncio.run(_render())
+    if args.out is None:
+        if args.check:
+            print("tamtree plugin export-requirements: --check needs --out", file=sys.stderr)
+            return 2
+        sys.stdout.write(rendered)
+        return 0
+
+    target = Path(args.out)
+    if args.check:
+        current = target.read_text(encoding="utf-8") if target.is_file() else ""
+        if current == rendered:
+            print(f"{target}: matches the declared plugin set")
+            return 0
+        print(
+            f"{target}: does not match the declared plugin set — it is generated,"
+            " not hand-edited. Re-run without --check to regenerate it, then rebuild"
+            " the image.",
+            file=sys.stderr,
+        )
+        return 1
+    target.write_text(rendered, encoding="utf-8")
+    print(f"wrote {target}")
+    return 0
+
+
+def _plugin_rollout(args: "argparse.Namespace") -> int:
+    """`tamtree plugin rollout` (H12): has the declared plugin set actually
+    reached the running processes?
+
+    Reads the same two tables the admin API's rollout view does, over the
+    database rather than over HTTP: this is the command a `make` target and a CD
+    step call, and neither has a studio session to authenticate with. Exit 1
+    while divergent, so `--wait` composes into a script that must not proceed.
+    """
+    import asyncio
+    import time
+
+    from tamtree_server.db import create_engine
+    from tamtree_server.plugin_set import read_boot_reports, read_declared_plugin_set
+    from tamtree_server.settings import Settings
+
+    settings = Settings()
+
+    async def _poll() -> bool:
+        engine = create_engine(settings.database_url)
+        deadline = time.monotonic() + (args.timeout if args.wait else 0.0)
+        try:
+            while True:
+                declared = await read_declared_plugin_set(engine)
+                reports = await read_boot_reports(engine)
+                revision = "none" if declared.revision is None else str(declared.revision)
+                print(f"declared: revision {revision}  hash {declared.set_hash[:12]}")
+                if declared.requirements:
+                    for line in declared.requirements:
+                        print(f"  {line}")
+                if not reports:
+                    print("components: none have reported a boot yet")
+                for report in reports:
+                    converged = report.set_hash == declared.set_hash
+                    mark = "converged" if converged else "DIVERGED"
+                    print(
+                        f"  {report.component:<10} {mark:<10} hash {report.set_hash[:12]}"
+                        f"  booted {report.booted_at.isoformat(timespec='seconds')}"
+                    )
+                    if not converged and report.requirements != declared.requirements:
+                        print(f"    running: {', '.join(report.requirements) or '(none)'}")
+                # No reports is *not* converged: nothing has confirmed anything.
+                done = bool(reports) and all(r.set_hash == declared.set_hash for r in reports)
+                if done or time.monotonic() >= deadline:
+                    return done
+                await asyncio.sleep(args.interval)
+        finally:
+            await engine.dispose()
+
+    converged = asyncio.run(_poll())
+    print("rollout: converged" if converged else "rollout: NOT converged")
+    return 0 if converged else 1
+
+
 @dataclass
 class _Service:
     """One supervised child in `tamtree all` — a label for logs and the
@@ -2179,13 +2287,39 @@ def main(argv: list[str] | None = None) -> int:
     )
     eject.add_argument("--out", default=None, help="target directory (default: ./<name>)")
 
-    plugin = subparsers.add_parser("plugin", help="plugin authoring tools (P9.8, §20.5)")
+    plugin = subparsers.add_parser(
+        "plugin", help="plugin authoring tools (P9.8, §20.5) and rollout ops (H12)"
+    )
     plugin_sub = plugin.add_subparsers(dest="plugin_command", required=True)
     plugin_test = plugin_sub.add_parser(
         "test", help="validate the manifest and run the SDK contract tests"
     )
     plugin_test.add_argument(
         "path", nargs="?", default=".", help="plugin directory (default: current dir)"
+    )
+    plugin_export = plugin_sub.add_parser(
+        "export-requirements",
+        help="render the declared plugin set as the image build's requirements file (H12)",
+    )
+    plugin_export.add_argument(
+        "--out", default=None, help="write to this path (default: print to stdout)"
+    )
+    plugin_export.add_argument(
+        "--check",
+        action="store_true",
+        help="exit 1 if --out disagrees with the declared set (drift gate; writes nothing)",
+    )
+    plugin_rollout = plugin_sub.add_parser(
+        "rollout", help="report which components are running the declared plugin set (H12)"
+    )
+    plugin_rollout.add_argument(
+        "--wait", action="store_true", help="poll until every component has converged"
+    )
+    plugin_rollout.add_argument(
+        "--timeout", type=float, default=180.0, help="max seconds to wait (default 180)"
+    )
+    plugin_rollout.add_argument(
+        "--interval", type=float, default=3.0, help="seconds between polls (default 3)"
     )
 
     args = parser.parse_args(argv)
@@ -2238,6 +2372,10 @@ def main(argv: list[str] | None = None) -> int:
         return _replay(args)
     elif args.command == "extension":
         return _extension_eject(args)
+    elif args.command == "plugin" and args.plugin_command == "export-requirements":
+        return _plugin_export_requirements(args)
+    elif args.command == "plugin" and args.plugin_command == "rollout":
+        return _plugin_rollout(args)
     elif args.command == "plugin":
         return _plugin(args)
     return 0

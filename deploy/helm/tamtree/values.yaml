@@ -95,6 +95,24 @@ serviceAccount:
   annotations: {}
 
 podAnnotations: {}
+
+# -- Third-party plugins (O2, D-H8) ------------------------------------------
+# `setHash` is the sha256 of the declared plugin set (see `tamtree plugin
+# export-requirements` and `GET /api/admin/plugin-set`). It is rendered as the
+# `tamtree.dev/plugin-set-hash` pod annotation on every Tamtree Deployment, so
+# the three-step rollout is:
+#
+#   1. tamtree plugin export-requirements --out deploy/docker/third-party-plugins.txt
+#   2. build and push the image from that file (your CI)
+#   3. helm upgrade ... --set image.tag=<new> --set plugins.setHash=<hash>
+#
+# Step 3 changes the pod template, so Kubernetes drains and replaces each
+# Deployment with its own rolling update — Temporal makes that invisible to
+# in-flight runs. Automating the loop is your CD pipeline's job: Tamtree
+# deliberately ships no plugin controller.
+plugins:
+  setHash: ""
+
 # SEC-D2 container posture is applied to every Tamtree pod from _helpers.tpl;
 # these merge on top if an operator needs to override.
 podSecurityContext: {}

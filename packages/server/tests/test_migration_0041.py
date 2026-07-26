@@ -5,15 +5,17 @@ tenant_isolation policy (it is auto-discovered); this module adds the §10.1
 ownership-map grants and a cross-tenant leakage check that one workspace's
 engine session cannot read another workspace's `trigger_state` row (I1).
 
-The map, as of 0042 (which granted the app-role UPDATE that 0041 foresaw —
-the TR10e webhook-ingress health write, an app-surface route):
+The map, as of 0053 (0042 granted the app-role UPDATE that 0041 foresaw — the
+TR10e webhook-ingress health write; 0053 added the INSERT that registration
+needs):
 
     tamtree_engine — SELECT, INSERT, UPDATE  (registration seed; poll fire)
-    tamtree_app    — SELECT, UPDATE          (health surface; ingress health)
+    tamtree_app    — SELECT, INSERT, UPDATE  (registration seed; ingress health)
 
-The app role still has no INSERT (rows are seeded by registration inside the
-engine-owned `triggers` transaction, so app-side code can only ever amend a
-row that already exists) and no role has DELETE (the cascade owns removal).
+0041/0042 read registration as engine-only, but it is not: publishing an active
+flow registers its triggers inline, in the API request transaction, so the app
+role seeds these rows too (§10.1 admission). No role has DELETE — the cascade
+from `triggers` owns removal — and RLS still fences the seed to one tenant.
 """
 
 import uuid
@@ -151,20 +153,63 @@ async def test_app_role_may_read_and_update_trigger_state(
     assert row is not None and row.last_status == "ok" and row.fired_count == 1
 
 
-async def test_app_role_may_not_insert_trigger_state(
+async def test_app_role_seeds_trigger_state_when_publish_registers_a_trigger(
+    admin_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    """Publishing an active flow registers its triggers in the API request
+    transaction, so the app role writes the trigger *and* its health row
+    (0053) — the seed is not engine-only as 0041/0042 assumed."""
+    ws_id = await _seed_workspace(admin_engine)
+    factory = create_session_factory(app_engine)
+    flow_id, trigger_id = str(uuid.uuid4()), str(uuid.uuid4())
+
+    async with workspace_session(factory, ws_id) as session:
+        await session.execute(
+            text("INSERT INTO flows (id, workspace_id, name) VALUES (:id, :ws, 'publish-poll')"),
+            {"id": flow_id, "ws": ws_id},
+        )
+        await session.execute(
+            text(
+                "INSERT INTO triggers (id, workspace_id, flow_id, type)"
+                " VALUES (:id, :ws, :flow, 'polling')"
+            ),
+            {"id": trigger_id, "ws": ws_id, "flow": flow_id},
+        )
+        await session.execute(
+            text("INSERT INTO trigger_state (trigger_id, workspace_id) VALUES (:tid, :ws)"),
+            {"tid": trigger_id, "ws": ws_id},
+        )
+
+    async with workspace_session(factory, ws_id) as session:
+        seeded = (
+            await session.execute(
+                text("SELECT last_status FROM trigger_state WHERE trigger_id = :tid"),
+                {"tid": trigger_id},
+            )
+        ).first()
+    # "never fired" is itself a health answer — the row exists before any fire.
+    assert seeded is not None and seeded.last_status is None
+
+
+async def test_app_role_may_not_seed_trigger_state_for_another_tenant(
     admin_engine: AsyncEngine, app_engine: AsyncEngine, engine_role_engine: AsyncEngine
 ) -> None:
-    """0042 grants UPDATE, deliberately not INSERT: rows are seeded by
-    registration (engine role), so the app surface can only ever amend a row
-    that already exists for a trigger RLS lets it see."""
-    ws_id = await _seed_workspace(admin_engine)
-    await _seed_trigger_state(engine_role_engine, ws_id)
+    """The INSERT 0053 grants is still fenced by RLS: an app session in ws-B
+    cannot seed a health row onto ws-A's trigger."""
+    ws_a = await _seed_workspace(admin_engine)
+    ws_b = await _seed_workspace(admin_engine)
+    trigger_id = await _seed_trigger_state(engine_role_engine, ws_a)
 
-    with pytest.raises(ProgrammingError, match="permission denied"):
-        async with workspace_session(create_session_factory(app_engine), ws_id) as session:
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("DELETE FROM trigger_state WHERE trigger_id = :tid"), {"tid": trigger_id}
+        )
+
+    with pytest.raises(ProgrammingError, match="row-level security"):
+        async with workspace_session(create_session_factory(app_engine), ws_b) as session:
             await session.execute(
                 text("INSERT INTO trigger_state (trigger_id, workspace_id) VALUES (:tid, :ws)"),
-                {"tid": str(uuid.uuid4()), "ws": ws_id},
+                {"tid": trigger_id, "ws": ws_a},
             )
 
 

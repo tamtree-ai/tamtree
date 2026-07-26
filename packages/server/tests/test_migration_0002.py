@@ -239,17 +239,19 @@ async def test_engine_role_run_lifecycle_and_idempotency_conflict(
 async def test_ownership_map_denies_cross_domain_writes(
     admin_engine: AsyncEngine, app_engine: AsyncEngine, engine_role_engine: AsyncEngine
 ) -> None:
-    """§10.1: tamtree_app cannot write engine-owned tables; tamtree_engine
-    cannot write server-owned tables — denied at the GRANT layer."""
+    """§10.1: neither runtime role may write outside its map — the app role
+    cannot re-tenant an engine-owned row, and tamtree_engine cannot write
+    server-owned tables. Denied at the GRANT layer, not in application code."""
     ws_id = await _seed_workspace(admin_engine)
 
-    # 0035 grants the app role INSERT on flows (the template installer writes
-    # drafts in the same tx as app-owned tables); every other flow verb stays
-    # engine-owned.
+    # The app role's flow writes are the ones the API performs — INSERT (0035
+    # template install), DELETE and a column-scoped UPDATE (0053 admission).
+    # `workspace_id` is in none of them: re-tenanting a row stays owner-only,
+    # which is what keeps the column-scoped grant from being a verb-wide one.
     with pytest.raises(ProgrammingError, match="permission denied"):
         async with workspace_session(create_session_factory(app_engine), ws_id) as session:
             await session.execute(
-                text("UPDATE flows SET name = 'nope' WHERE workspace_id = :ws"),
+                text("UPDATE flows SET workspace_id = :ws WHERE workspace_id = :ws"),
                 {"ws": ws_id},
             )
 

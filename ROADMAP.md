@@ -517,6 +517,42 @@
 
 ## Session notes
 
+**2026-07-26 — SEC-C1 follow-up: the app role could not perform the API's own
+writes (migration 0053).** A studio test chat returned 500 —
+`InsufficientPrivilegeError: permission denied for table conversations`. Root
+cause: §10.1's ownership map assumed only workers write `runs`/`conversations`/
+`flow_versions`/`triggers`, but the **API is the admission writer** for all of
+them, and the API process has exactly one engine (`runtime_database_url()` =
+`tamtree_app`). Probing `has_table_privilege` as the role showed the gap was
+never conversation-specific: starting any run, publishing a flow, registering
+its triggers/webhooks, renaming/moving/deleting a flow, and change proposals
+were all ungranted — and the column-scoped `flows` UPDATE from 0037/0050 omitted
+`updated_at`, which every one of those statements sets, so even draft autosave
+failed. Latent since P4.4 and shipped in Compose/Helm (both have always pointed
+the API at `tamtree_app`); invisible to the gates because `conftest` falls back
+to the admin URL, so the whole suite runs as the schema owner. `00cdaff` (local
+dev onto the non-owner roles) only made it visible.
+Fix: migration 0053 grants exactly the API's write set — table-level
+INSERT/DELETE, **column-scoped** UPDATE on `flows`/`conversations`/`triggers`/
+`change_proposals`/`code_package_sets`; the app role still cannot write a run's
+`status`, a `run_steps` row, a `flow_versions` `definition`, or any row's
+`workspace_id`. New `test_app_role_admission_grants.py` runs the real statements
+as `tamtree_app` (positive matrix + the denials) — the §10.1 validation line
+promised this and nothing implemented it. §10.1 gained a normative
+"admission is an API write" paragraph. Two existing tests asserted the old
+(wrong) map and were corrected: `test_migration_0002`'s negative moved to
+`UPDATE flows SET workspace_id`, and 0041's "app role may not insert
+trigger_state" became a tenant-fenced seed — publish registers triggers inline,
+in the API transaction, so the app role does seed those rows.
+Verified live: the exact `POST /api/conversations` that 500'd now returns 201
+against the running dev server, no restart. Gates green (2455 passed); two
+failures are pre-existing environment gaps on this box, unrelated and confirmed
+failing on a clean tree — `test_media_security` (no `ffmpeg` on PATH) and
+`test_object_store::test_s3_url_builds_s3_store` (missing `botocore[crt]`).
+Not done: no audit of the `tamtree_ai` / `tamtree_batch` roles against what the
+workers write — the same class of gap could exist there, and the same
+owner-connected test suite would hide it.
+
 **2026-07-21 — Multi-tenancy hardening merged (`f6bbf84`).** The
 `2026-07-20-multitenancy-hardening` subproject (planned in `../multiagent/changes/`)
 merged to `main` — six batches closing the multi-tenancy isolation findings from

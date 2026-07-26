@@ -271,7 +271,7 @@ export function RuleGroups({
           <GroupTabTrigger value="quality" title="Quality & accuracy" info={qualityStatus} />
         </TabsList>
 
-        <TabsContent value="voice">
+        <TabsContent value="voice" className="mt-0">
           <Card as="section" className="overflow-hidden">
             <p className="border-b border-hairline px-4 py-2.5 text-[12px] text-ink-3">
               {policies.length} {policies.length === 1 ? 'rule' : 'rules'} · {voiceSteppedIn ?? '—'}{' '}
@@ -308,7 +308,7 @@ export function RuleGroups({
           </Card>
         </TabsContent>
 
-        <TabsContent value="safety">
+        <TabsContent value="safety" className="mt-0">
           <Card as="section" className="overflow-hidden">
             <p className="border-b border-hairline px-4 py-2.5 text-[12px] text-ink-3">
               instant · {safetySteppedIn ?? '—'} stepped in
@@ -336,7 +336,7 @@ export function RuleGroups({
           </Card>
         </TabsContent>
 
-        <TabsContent value="quality">
+        <TabsContent value="quality" className="mt-0">
           <Card as="section" className="overflow-hidden">
             <p className="border-b border-hairline px-4 py-2.5 text-[12px] text-ink-3">
               <JudgeMeta canGovern={canGovern} />

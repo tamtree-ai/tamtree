@@ -56,8 +56,8 @@ export function niceStep(rawMax: number): number {
  * error can carry `action: "block"` while also being `detector_error:
  * true`, so it can already be counted once in `blocked`. Stacking it on top
  * too would double-count that event's volume — it's drawn as a separate
- * translucent bar hanging from the top instead, never added to the outcome
- * stack's height.
+ * translucent bar rising from the same baseline instead, never added to the
+ * outcome stack's height.
  */
 const OUTCOME_SEGMENTS: { key: 'redacted' | 'blocked' | 'to_human'; label: string; color: string }[] = [
   { key: 'redacted', label: 'redacted', color: 'var(--running)' },
@@ -112,7 +112,7 @@ export function TrustTimeline({ points, bucket, onSelectBucket }: TrustTimelineP
         .join('; ')}`;
 
   return (
-    <div>
+    <div className="max-w-[700px]">
       <div className="relative">
         <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label={ariaLabel}>
           <g fontSize={11} fill="var(--ink-3)">
@@ -169,10 +169,10 @@ export function TrustTimeline({ points, bucket, onSelectBucket }: TrustTimelineP
                 }
               },
             };
-            // The errored overlay always starts at PAD_T regardless of its
-            // own height (it hangs from the top), so it — not the outcome
-            // stack — sets the highest occupied pixel whenever it's present.
-            const topY = point.errored > 0 ? PAD_T : baseline - outcomeHeight;
+            // The errored overlay rises from the same baseline as every
+            // other bar; the label sits above whichever of the two reaches
+            // higher.
+            const topY = baseline - Math.max(outcomeHeight, erroredHeight);
             return (
               <g key={point.start} {...shared}>
                 <title>{label}</title>
@@ -191,7 +191,7 @@ export function TrustTimeline({ points, bucket, onSelectBucket }: TrustTimelineP
                 {point.errored > 0 && (
                   <rect
                     x={x0}
-                    y={PAD_T}
+                    y={baseline - erroredHeight}
                     width={barWidth}
                     height={erroredHeight}
                     fill="var(--serious)"

@@ -249,6 +249,17 @@ const ACTION_OUTCOME: Record<string, string> = {
 
 export const actionOutcome = (action: string): string => ACTION_OUTCOME[action] ?? action;
 
+/** Actions taken this window, busiest first, excluding `allow` (a noted
+ * allow isn't something a check "did"). Shared by `RecentActivity`'s tile
+ * detail and the AI summary's mechanical prose (D2) so the two never
+ * disagree about which actions happened, or in what order. */
+export function actionBreakdown(byAction: Record<string, number>): { action: string; count: number }[] {
+  return Object.entries(byAction)
+    .filter(([action]) => action !== 'allow')
+    .sort((a, b) => b[1] - a[1])
+    .map(([action, count]) => ({ action, count }));
+}
+
 /**
  * Badge tone. Colour is never the only signal — the outcome word sits next
  * to it — so this only has to be defensible, not load-bearing.

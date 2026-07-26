@@ -16,6 +16,7 @@ import { StatTile } from '../components/ui/stat-tile';
 import { cn } from '../lib/utils';
 import { RANGES, type RangeKey } from '../lib/trust';
 import {
+  actionBreakdown,
   actionOutcome,
   getGuardrailStats,
   getJudgeProfile,
@@ -50,10 +51,8 @@ export function RecentActivity({ range: controlledRange, onRangeChange, onSelect
   const points: GuardrailBucketOut[] = data?.by_bucket ?? [];
 
   const breakdown = data
-    ? Object.entries(data.by_action)
-        .filter(([action]) => action !== 'allow')
-        .sort((a, b) => b[1] - a[1])
-        .map(([action, count]) => `${count} ${actionOutcome(action).toLowerCase()}`)
+    ? actionBreakdown(data.by_action)
+        .map(({ action, count }) => `${count} ${actionOutcome(action).toLowerCase()}`)
         .join(' · ')
     : '';
   // Anything at all was written for this window — including noted allows and

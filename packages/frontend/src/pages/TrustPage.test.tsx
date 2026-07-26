@@ -83,6 +83,9 @@ describe('TrustPage', () => {
 
     expect(screen.getByRole('heading', { name: 'Trust' })).toBeTruthy();
     expect(await screen.findByText(/isn.t set up yet/)).toBeTruthy();
+    // D2: the mechanical summary sits between the setup banner and recent
+    // activity (decision 0b's section order).
+    expect(await screen.findByText('Counted from your data · always current')).toBeTruthy();
     expect(screen.getByText('Recent activity')).toBeTruthy();
     expect(await screen.findByText('Your rules')).toBeTruthy();
     expect(screen.getByText('Voice & brand')).toBeTruthy();

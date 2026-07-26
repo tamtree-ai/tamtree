@@ -35,6 +35,7 @@ from .code_test_in_input_data_item import CodeTestInInputDataItem
 from .code_test_in_sample_items_type_0_item import CodeTestInSampleItemsType0Item
 from .code_test_out import CodeTestOut
 from .code_test_out_items_type_0_item import CodeTestOutItemsType0Item
+from .component_state_out import ComponentStateOut
 from .connection import Connection
 from .conversation_create import ConversationCreate
 from .conversation_out import ConversationOut
@@ -246,6 +247,9 @@ from .plugin_page import PluginPage
 from .plugin_patch import PluginPatch
 from .plugin_requirement_out import PluginRequirementOut
 from .plugin_requirement_out_contracts import PluginRequirementOutContracts
+from .plugin_set_in import PluginSetIn
+from .plugin_set_out import PluginSetOut
+from .plugin_set_revision_out import PluginSetRevisionOut
 from .policy_create import PolicyCreate
 from .policy_create_enforcement import PolicyCreateEnforcement
 from .policy_out import PolicyOut
@@ -277,6 +281,7 @@ from .quality_row import QualityRow
 from .register_body import RegisterBody
 from .replay_in import ReplayIn
 from .resource_summary import ResourceSummary
+from .rollout_out import RolloutOut
 from .routing_rule_out import RoutingRuleOut
 from .routing_rule_page import RoutingRulePage
 from .routing_rule_upsert import RoutingRuleUpsert
@@ -396,6 +401,7 @@ __all__ = (
     "CodeTestInSampleItemsType0Item",
     "CodeTestOut",
     "CodeTestOutItemsType0Item",
+    "ComponentStateOut",
     "Connection",
     "ConversationCreate",
     "ConversationOut",
@@ -607,6 +613,9 @@ __all__ = (
     "PluginPatch",
     "PluginRequirementOut",
     "PluginRequirementOutContracts",
+    "PluginSetIn",
+    "PluginSetOut",
+    "PluginSetRevisionOut",
     "PolicyCreate",
     "PolicyCreateEnforcement",
     "PolicyOut",
@@ -638,6 +647,7 @@ __all__ = (
     "RegisterBody",
     "ReplayIn",
     "ResourceSummary",
+    "RolloutOut",
     "RoutingRuleOut",
     "RoutingRulePage",
     "RoutingRuleUpsert",

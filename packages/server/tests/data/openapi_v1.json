@@ -1287,6 +1287,57 @@
         "title": "CodeTestOut",
         "type": "object"
       },
+      "ComponentStateOut": {
+        "properties": {
+          "booted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Booted At"
+          },
+          "component": {
+            "title": "Component",
+            "type": "string"
+          },
+          "converged": {
+            "title": "Converged",
+            "type": "boolean"
+          },
+          "requirements": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Requirements",
+            "type": "array"
+          },
+          "set_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Hash"
+          }
+        },
+        "required": [
+          "component",
+          "booted_at",
+          "set_hash",
+          "requirements",
+          "converged"
+        ],
+        "title": "ComponentStateOut",
+        "type": "object"
+      },
       "Connection": {
         "additionalProperties": false,
         "properties": {
@@ -6831,6 +6882,104 @@
         "title": "PluginRequirementOut",
         "type": "object"
       },
+      "PluginSetIn": {
+        "properties": {
+          "note": {
+            "default": "",
+            "description": "One line on why, for the history.",
+            "title": "Note",
+            "type": "string"
+          },
+          "requirements": {
+            "description": "Pinned pip requirement lines naming third-party plugin distributions, e.g. ['acme-tamtree-confluence==1.2.0']. Empty declares no third-party plugins. Normalized and sorted before storage.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Requirements",
+            "type": "array"
+          }
+        },
+        "required": [
+          "requirements"
+        ],
+        "title": "PluginSetIn",
+        "type": "object"
+      },
+      "PluginSetOut": {
+        "properties": {
+          "current": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginSetRevisionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/PluginSetRevisionOut"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "set_hash": {
+            "title": "Set Hash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "current",
+          "set_hash",
+          "history"
+        ],
+        "title": "PluginSetOut",
+        "type": "object"
+      },
+      "PluginSetRevisionOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "requirements": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Requirements",
+            "type": "array"
+          },
+          "revision": {
+            "description": "The revision's id; higher is newer.",
+            "title": "Revision",
+            "type": "integer"
+          },
+          "set_hash": {
+            "title": "Set Hash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "requirements",
+          "set_hash",
+          "note",
+          "created_by",
+          "created_at"
+        ],
+        "title": "PluginSetRevisionOut",
+        "type": "object"
+      },
       "PolicyCreate": {
         "properties": {
           "content_md": {
@@ -7560,6 +7709,43 @@
           "display_name"
         ],
         "title": "ResourceSummary",
+        "type": "object"
+      },
+      "RolloutOut": {
+        "properties": {
+          "components": {
+            "items": {
+              "$ref": "#/components/schemas/ComponentStateOut"
+            },
+            "title": "Components",
+            "type": "array"
+          },
+          "converged": {
+            "title": "Converged",
+            "type": "boolean"
+          },
+          "desired": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginSetRevisionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "desired_set_hash": {
+            "title": "Desired Set Hash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "desired",
+          "desired_set_hash",
+          "components",
+          "converged"
+        ],
+        "title": "RolloutOut",
         "type": "object"
       },
       "RoutingRuleOut": {

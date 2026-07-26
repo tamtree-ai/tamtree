@@ -4,7 +4,12 @@ runs; run_steps monthly partitioning (§10.4); §10.1 ownership-map grants.
 
 `model_pricing` is excluded from the tenant-scoped sweep: §10.2 defines it as
 the global per-provider price book with no workspace column (Session-notes
-deviation from the blanket accept line).
+deviation from the blanket accept line). The two H11 `plugin_set_*` tables are
+excluded for the same class of reason: plugins are installed per *deployment*
+(SEC-G1 — code arrives in the image and loads at boot for every workspace at
+once), so a workspace-scoped desired state would be a claim the deployment
+cannot honour. Their access control is the §10.1 grants in migration 0055,
+including no UPDATE/DELETE on the revisions table for any role the API uses.
 """
 
 import asyncio
@@ -23,7 +28,15 @@ from tamtree_server.db import create_engine, create_session_factory, workspace_s
 from testcontainers.postgres import PostgresContainer
 
 MIGRATIONS_DIR = Path(tamtree_server.__file__).parent / "migrations"
-NON_TENANT_TABLES = {"alembic_version", "users", "workspaces", "model_pricing"}
+NON_TENANT_TABLES = {
+    "alembic_version",
+    "users",
+    "workspaces",
+    "model_pricing",
+    # Instance-scoped by design (H11, migration 0055) — see the module docstring.
+    "plugin_set_revisions",
+    "plugin_set_boot_reports",
+}
 ENGINE_ROLE_PASSWORD = "engine-test-password"  # test-container-only
 
 

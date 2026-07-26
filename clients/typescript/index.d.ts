@@ -1020,6 +1020,19 @@ export interface components {
             /** Ok */
             ok: boolean;
         };
+        /** ComponentStateOut */
+        ComponentStateOut: {
+            /** Booted At */
+            booted_at: string | null;
+            /** Component */
+            component: string;
+            /** Converged */
+            converged: boolean;
+            /** Requirements */
+            requirements: string[];
+            /** Set Hash */
+            set_hash: string | null;
+        };
         /** Connection */
         Connection: {
             /** From Node */
@@ -3227,6 +3240,49 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** PluginSetIn */
+        PluginSetIn: {
+            /**
+             * Note
+             * @description One line on why, for the history.
+             * @default
+             */
+            note: string;
+            /**
+             * Requirements
+             * @description Pinned pip requirement lines naming third-party plugin distributions, e.g. ['acme-tamtree-confluence==1.2.0']. Empty declares no third-party plugins. Normalized and sorted before storage.
+             */
+            requirements: string[];
+        };
+        /** PluginSetOut */
+        PluginSetOut: {
+            current: components["schemas"]["PluginSetRevisionOut"] | null;
+            /** History */
+            history: components["schemas"]["PluginSetRevisionOut"][];
+            /** Set Hash */
+            set_hash: string;
+        };
+        /** PluginSetRevisionOut */
+        PluginSetRevisionOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string;
+            /** Note */
+            note: string;
+            /** Requirements */
+            requirements: string[];
+            /**
+             * Revision
+             * @description The revision's id; higher is newer.
+             */
+            revision: number;
+            /** Set Hash */
+            set_hash: string;
+        };
         /** PolicyCreate */
         PolicyCreate: {
             /**
@@ -3528,6 +3584,16 @@ export interface components {
             kind: string;
             /** Name */
             name: string;
+        };
+        /** RolloutOut */
+        RolloutOut: {
+            /** Components */
+            components: components["schemas"]["ComponentStateOut"][];
+            /** Converged */
+            converged: boolean;
+            desired: components["schemas"]["PluginSetRevisionOut"] | null;
+            /** Desired Set Hash */
+            desired_set_hash: string;
         };
         /** RoutingRuleOut */
         RoutingRuleOut: {

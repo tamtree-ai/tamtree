@@ -289,6 +289,7 @@ def _run_worker(queues: list[str], namespace: str | None, debug: bool = False) -
     from tamtree_engine.temporal import run_worker
 
     from tamtree_server.audit_sink import record_plugin_inventory
+    from tamtree_server.plugin_set import record_plugin_set_boot
     from tamtree_server.settings import Settings
     from tamtree_server.telemetry import configure_telemetry
 
@@ -325,6 +326,14 @@ def _run_worker(queues: list[str], namespace: str | None, debug: bool = False) -
         await record_plugin_inventory(
             context.registry.audit_sink(), context.registry, component="worker"
         )
+        # H11/O2: and reports that set where the rollout view can read it. Its
+        # own short-lived engine, mirroring the boot-guard above — the worker's
+        # long-lived pools belong to the runtime context, not to boot bookkeeping.
+        report_engine = create_engine(settings.worker_database_url())
+        try:
+            await record_plugin_set_boot(report_engine, context.registry, component="worker")
+        finally:
+            await report_engine.dispose()
         await run_worker(context)
 
     asyncio.run(_main())

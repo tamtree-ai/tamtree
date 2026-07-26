@@ -125,12 +125,42 @@ class PluginRefusedError(PluginError):
 class LoadedPlugin:
     manifest: PluginManifest
     groups: list[str] = field(default_factory=list)
+    # The installed distribution this plugin's entry point came from (DP-H/H11),
+    # e.g. `("acme-tamtree-confluence", "1.2.0")`. The manifest name is the
+    # plugin's identity; the *distribution* is what a pip requirement line pins,
+    # so a convergence check between a declared `plugin_set` and what a process
+    # actually loaded has to speak this vocabulary. `None` when the entry point
+    # carries no distribution metadata — a test provider constructing
+    # `EntryPoint`s by hand, most commonly — and every consumer tolerates that
+    # rather than guessing.
+    distribution: str | None = None
+    distribution_version: str | None = None
 
 
 def _default_entry_point_provider() -> Iterable[importlib.metadata.EntryPoint]:
     all_eps = importlib.metadata.entry_points()
     for group in sorted(ENTRY_POINT_GROUPS):
         yield from all_eps.select(group=group)
+
+
+def _distribution_of(
+    entry_point: importlib.metadata.EntryPoint,
+) -> tuple[str | None, str | None]:
+    """`(distribution name, version)` for the dist an entry point came from.
+
+    Best-effort by design: `EntryPoint.dist` is populated when the entry point
+    was read from installed metadata, and absent when one was constructed by
+    hand (tests, ad-hoc registries). Nothing about loading a plugin depends on
+    the answer, so a missing or unreadable dist is `(None, None)`, never a
+    refusal.
+    """
+    dist = getattr(entry_point, "dist", None)
+    if dist is None:
+        return None, None
+    try:
+        return dist.name, dist.version
+    except Exception:  # pragma: no cover - malformed installed metadata
+        return None, None
 
 
 def _load_manifest(root_package: str) -> PluginManifest:
@@ -207,6 +237,12 @@ class PluginRegistry:
         first_sighting = manifest.name not in self._plugins
         loaded = self._plugins.setdefault(manifest.name, LoadedPlugin(manifest=manifest))
         loaded.groups.append(group)
+        if loaded.distribution is None:
+            # H11: read once, from whichever entry point sighted the plugin first.
+            # A plugin registering into three groups ships from one distribution.
+            distribution, distribution_version = _distribution_of(entry_point)
+            loaded.distribution = distribution
+            loaded.distribution_version = distribution_version
         if first_sighting:
             # Once per plugin, not once per entry point: a plugin registering
             # into three groups declares its settings once and must not collide

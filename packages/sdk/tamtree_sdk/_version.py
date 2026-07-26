@@ -76,4 +76,13 @@ from typing import Final
 # `SafeHttpClient`, which an ejected package needs to name the spec it embeds and
 # the client it executes it through. Both are the same objects `tamtree_sdk`
 # already exported. No Protocol gained a member; `^1.x` pins load unchanged.
-CONTRACTS_VERSION: Final = "1.10.0"
+# 1.11.0 (DP-H batch 5): additive — `LoadedPlugin.distribution` and
+# `.distribution_version`, both defaulted to `None`, recording which installed
+# distribution each plugin's entry point came from. O2's convergence check
+# compares a declared plugin set (pinned pip requirement lines) against what a
+# process actually loaded, and only the distribution answers in that vocabulary;
+# the manifest name is the plugin's identity, not the thing a requirement pins.
+# Read best-effort from `EntryPoint.dist`, so a hand-built registry still loads
+# with both fields `None` and every consumer tolerates that. No Protocol gained
+# a member; `^1.x` pins load unchanged.
+CONTRACTS_VERSION: Final = "1.11.0"

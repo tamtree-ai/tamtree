@@ -12,9 +12,11 @@ default assignment (confirmed product decision, 2026-07-11):
 - **admin** — workspace configuration and administration: models, routing,
   guardrails, budgets, plugins, MCP servers (SEC-F4), eval judge/online
   config, GDPR erase, members/API keys/audit/workspace settings.
-- **owner** — destructive workspace ops and admin management; enforced
-  in-handler where the distinction is per-target (e.g. only an owner may
-  grant or revoke `admin`/`owner`), so those routes carry `admin` here.
+- **owner** — destructive workspace ops, admin management, and instance-wide
+  declarations (the H11 plugin set). Where the distinction is *per-target*
+  (e.g. only an owner may grant or revoke `admin`/`owner`) it is enforced
+  in-handler and the route carries `admin` here; where it is blanket, the
+  route carries `owner` and the matrix is the only gate.
 
 Enforcement is a single dependency (`enforce_studio_authz`) attached to every
 studio router at `create_app` assembly; it resolves the session, looks the
@@ -51,6 +53,10 @@ ROLE_ORDER: dict[str, int] = {"viewer": 0, "editor": 1, "admin": 2, "owner": 3}
 _VIEWER = "viewer"
 _EDITOR = "editor"
 _ADMIN = "admin"
+# Used where the rule is blanket rather than per-target — the per-target owner
+# rules (who may grant `admin`, who may delete the workspace) stay in-handler
+# on `admin` rows, because the matrix cannot see the target.
+_OWNER = "owner"
 
 # Routes deliberately outside the matrix — each has its own auth story:
 # health is public and the auth surface manages the session itself (`/me`
@@ -83,6 +89,19 @@ STUDIO_AUTHZ_EXEMPT: frozenset[tuple[str, str]] = frozenset(
 # (METHOD, path_format) -> minimum role. Keep entries grouped by resource and
 # alphabetical within the group, mirroring the route inventory.
 STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
+    # -- instance administration: the declared plugin set (H11, D-H8) ---------
+    # The one surface whose subject is the *deployment* rather than the
+    # workspace, which is why the write is the matrix's first `owner` row: an
+    # admin configures this workspace, and declaring which code the whole
+    # instance runs is a step past that. Not an in-handler rule like the
+    # member-grant ones — nothing about it is per-target, so it belongs here
+    # where it is reviewable. Reads stay admin (a rollout's state is operator
+    # information, and seeing it is how an admin knows to ask an owner).
+    # The router additionally refuses the hosted multi-tenant profile outright:
+    # a tenant does not declare a shared image's contents (SEC-G1 corollary).
+    ("GET", "/api/admin/plugin-set"): _ADMIN,
+    ("POST", "/api/admin/plugin-set"): _OWNER,
+    ("GET", "/api/admin/plugin-set/rollout"): _ADMIN,
     # -- agents (P-AGENTS) ----------------------------------------------------
     ("GET", "/api/agents"): _VIEWER,
     ("POST", "/api/agents"): _EDITOR,

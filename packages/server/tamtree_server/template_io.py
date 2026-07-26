@@ -24,6 +24,7 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 from pydantic import ValidationError
@@ -302,6 +303,124 @@ def lint_external_slot_refs(package: TemplatePackage) -> None:
             "as a slot and reference it by slot name so the importer can bind their own",
             detail=findings,
         )
+
+
+# -- install-time consent (H9/D-H7) ---------------------------------------------
+
+
+@dataclass
+class GrantEndpoint:
+    host: str
+    resources: list[str] = field(default_factory=list)
+    # True when the host is a `{param.…}` template rather than a literal. "This
+    # package sends your data to a host you will type in later" is exactly what
+    # an installer should be told, and it is not a lesser fact than a fixed host.
+    user_supplied: bool = False
+
+
+@dataclass
+class GrantCredential:
+    type: str
+    resources: list[str] = field(default_factory=list)
+
+
+@dataclass
+class GrantAddition:
+    kind: str
+    name: str
+    version: int = 1
+
+
+@dataclass
+class PackageGrants:
+    """What installing this package will let it do — **derived, never declared**.
+
+    D-H7: the import pipeline already scanned for the *publisher's* mistakes and
+    showed the *installer* nothing about what the package would do, while the
+    artifact contained every fact needed. So this reads the validated specs — the
+    same objects the runtime will execute — rather than any prose the publisher
+    wrote. A package cannot understate its own reach, because it is not asked.
+    """
+
+    endpoints: list[GrantEndpoint] = field(default_factory=list)
+    credentials: list[GrantCredential] = field(default_factory=list)
+    adds: list[GrantAddition] = field(default_factory=list)
+    settings: list[str] = field(default_factory=list)
+
+    def is_empty(self) -> bool:
+        """True when there is nothing to consent to.
+
+        A pure-content package — flows, agents, personas — reaches nothing and
+        wants no credential, and interrupting its install with a confirm step
+        would train people to click through the ones that matter.
+        """
+        return not (self.endpoints or self.credentials or self.adds or self.settings)
+
+
+def _host_of(url: str) -> tuple[str, bool]:
+    """The host an operation's URL points at, and whether the installer supplies it.
+
+    Parsed off the raw template rather than a rendered URL, because nothing is
+    rendered yet: a `{param.host}` authority stays as written and is flagged. G4
+    already forbids `{credential.*}` here, so a templated authority can only ever
+    be config the installer will provide.
+    """
+    authority = urlsplit(url).netloc or url
+    return authority, "{" in authority
+
+
+def derive_package_grants(package: TemplatePackage) -> PackageGrants:
+    """The consent summary for one package (H9).
+
+    Every declarative resource contributes: its operation's host (and, for a
+    trigger, its poll's), every `load_options` dropdown's host — which is a real
+    egress the config form performs, and would be a dishonest omission — and the
+    credential types it asks for.
+    """
+    endpoints: dict[tuple[str, bool], list[str]] = {}
+    credentials: dict[str, list[str]] = {}
+    adds: list[GrantAddition] = []
+
+    for kind, model in (("KnowledgeSource", KnowledgeSourceSpec), ("Node", DeclarativeNodeSpec)):
+        for resource in package.by_kind(kind):
+            try:
+                spec = model.model_validate(resource.spec)
+            except ValidationError:
+                # An invalid spec is the *installer's* 422 from the install
+                # itself, with a far better message than anything this could
+                # say. Summarizing it here would turn a validation error into a
+                # confusing consent error.
+                continue
+            name = spec.kind
+            adds.append(GrantAddition(kind=kind, name=name, version=spec.version))
+            operations = [
+                spec.poll_or_action if isinstance(spec, DeclarativeNodeSpec) else spec.operation
+            ]
+            operations += [
+                param.load_options.operation
+                for param in spec.params
+                if param.load_options is not None
+            ]
+            for operation in operations:
+                endpoints.setdefault(_host_of(operation.url), []).append(name)
+            for requirement in spec.credentials:
+                credentials.setdefault(requirement.type, []).append(name)
+
+    return PackageGrants(
+        endpoints=[
+            GrantEndpoint(host=host, resources=sorted(set(names)), user_supplied=templated)
+            for (host, templated), names in sorted(endpoints.items())
+        ],
+        credentials=[
+            GrantCredential(type=type_, resources=sorted(set(names)))
+            for type_, names in sorted(credentials.items())
+        ],
+        adds=sorted(adds, key=lambda addition: (addition.kind, addition.name)),
+        # Declared plugin settings (H3) belong to the *code* tier, which a
+        # template cannot carry — stated as empty rather than omitted, so the
+        # shape does not change when a future carrier can.
+        settings=[],
+    )
 
 
 # -- plugin requirements (§17.8 fail-fast) --------------------------------------

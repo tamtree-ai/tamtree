@@ -1855,6 +1855,53 @@ export interface components {
             /** Threshold */
             threshold: number;
         };
+        /** GrantAdditionOut */
+        GrantAdditionOut: {
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /** Version */
+            version: number;
+        };
+        /** GrantCredentialOut */
+        GrantCredentialOut: {
+            /** Resources */
+            resources: string[];
+            /** Type */
+            type: string;
+        };
+        /** GrantEndpointOut */
+        GrantEndpointOut: {
+            /** Host */
+            host: string;
+            /** Resources */
+            resources: string[];
+            /**
+             * User Supplied
+             * @description True when the host is a `{param.…}` template the installer fills in later, rather than a fixed address. Shown rather than hidden: 'this package sends your data somewhere you will type in' is a trust fact, not an unknown.
+             * @default false
+             */
+            user_supplied: boolean;
+        };
+        /**
+         * GrantsOut
+         * @description What installing this package lets it do (H9/D-H7).
+         *
+         *     Derived server-side from the package's *validated* specs — the same objects
+         *     the runtime executes — never from anything the publisher wrote in prose. A
+         *     package cannot understate its own reach because it is not asked to state it.
+         */
+        GrantsOut: {
+            /** Adds */
+            adds?: components["schemas"]["GrantAdditionOut"][];
+            /** Credentials */
+            credentials?: components["schemas"]["GrantCredentialOut"][];
+            /** Endpoints */
+            endpoints?: components["schemas"]["GrantEndpointOut"][];
+            /** Settings */
+            settings?: string[];
+        };
         /**
          * GuardrailBucketOut
          * @description One point on the Trust Centre timeline (TC-D13): a fixed-width slice
@@ -2138,6 +2185,11 @@ export interface components {
         };
         /** ImportRequest */
         ImportRequest: {
+            /**
+             * Acknowledged Grants
+             * @default false
+             */
+            acknowledged_grants: boolean;
             /** Credentials */
             credentials?: {
                 [key: string]: string;
@@ -2207,6 +2259,8 @@ export interface components {
             credentials: components["schemas"]["CredentialSlotOut"][];
             /** Description */
             description: string;
+            /** @description H9: what the package will be able to do once installed. Empty for a pure-content package, which then needs no confirmation step. */
+            grants?: components["schemas"]["GrantsOut"];
             /** Models */
             models: components["schemas"]["ModelSlotOut"][];
             /** Name */

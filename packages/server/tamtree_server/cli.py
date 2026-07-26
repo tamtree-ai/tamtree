@@ -25,6 +25,8 @@ if TYPE_CHECKING:
     from tamtree_engine import RuntimeContext
     from tamtree_sdk.plugin_manifest import PluginManifest
 
+    from tamtree_server.template_io import PackageGrants
+
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
 
 
@@ -436,6 +438,25 @@ def _seed(ollama: bool) -> int:
     return 0
 
 
+def _render_grants(grants: "PackageGrants") -> str:
+    """The consent summary as something an operator reads in a terminal (H9).
+
+    Endpoints first, deliberately: where a package sends tenant data is the
+    trust decision, and the credentials and additions are detail beside it.
+    """
+    lines = ["", "This package will be able to:"]
+    for endpoint in grants.endpoints:
+        suffix = "  (you supply this address)" if endpoint.user_supplied else ""
+        lines.append(f"  • call {endpoint.host}{suffix}")
+        lines.append(f"      for: {', '.join(endpoint.resources)}")
+    for credential in grants.credentials:
+        lines.append(f"  • use a {credential.type!r} credential")
+        lines.append(f"      for: {', '.join(credential.resources)}")
+    for addition in grants.adds:
+        lines.append(f"  • add the {addition.kind} {addition.name!r} (v{addition.version})")
+    return "\n".join([*lines, ""])
+
+
 def _parse_mappings(pairs: list[str], flag: str) -> dict[str, str]:
     mappings: dict[str, str] = {}
     for pair in pairs:
@@ -461,6 +482,7 @@ def _template(args: "argparse.Namespace") -> int:
     from tamtree_server.settings import Settings
     from tamtree_server.template_io import (
         TemplateError,
+        derive_package_grants,
         export_flow_package,
         install_template_package,
         load_package_dir,
@@ -493,6 +515,20 @@ def _template(args: "argparse.Namespace") -> int:
                         if source.is_dir()
                         else parse_package_zip(source.read_bytes())
                     )
+                    grants = derive_package_grants(package)
+                    if not grants.is_empty():
+                        # H9: the same consent surface the API enforces, in the
+                        # place a self-hoster actually installs from. Printed
+                        # rather than summarized: the operator is the installer
+                        # here, and there is no UI to show it to them.
+                        print(_render_grants(grants))
+                        if not args.accept_grants:
+                            print(
+                                "refusing to install without --accept-grants —"
+                                " review the above first",
+                                file=sys.stderr,
+                            )
+                            return 1
                     result = await install_template_package(
                         conn,
                         args.workspace,
@@ -1971,6 +2007,15 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         metavar="SLOT=MODEL_PROFILE_ID",
         help="bind a model slot (repeatable)",
+    )
+    install.add_argument(
+        "--accept-grants",
+        action="store_true",
+        help=(
+            "confirm what the package will be able to do (external endpoints, "
+            "credentials, extensions it adds). Required only when there is "
+            "something to confirm"
+        ),
     )
 
     login = subparsers.add_parser("login", help="store an instance URL + API key as a context")

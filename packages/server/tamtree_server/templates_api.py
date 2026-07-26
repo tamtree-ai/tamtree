@@ -38,9 +38,11 @@ from tamtree_server.skills_api import _dispatch_skill_scan
 from tamtree_server.template_io import (
     MANIFEST_PATH,
     MAX_PACKAGE_BYTES,
+    PackageGrants,
     TemplateError,
     TemplatePackage,
     check_plugin_requirements,
+    derive_package_grants,
     export_flow_package,
     install_template_package,
     lint_external_slot_refs,
@@ -89,6 +91,11 @@ class InspectRequest(PackageSource):
 class ImportRequest(PackageSource):
     credentials: dict[str, str] = Field(default_factory=dict)  # slot -> credential id
     models: dict[str, str] = Field(default_factory=dict)  # slot -> model profile id
+    # H9/D-H7: required when the derived grants summary is non-empty. Additive and
+    # defaulted false, so a package that reaches nothing installs exactly as
+    # before — but one that will call a vendor with your credential does not
+    # install without someone saying so.
+    acknowledged_grants: bool = False
 
 
 class ResourceSummary(BaseModel):
@@ -121,6 +128,44 @@ class PluginRequirementOut(BaseModel):
     contracts: dict[str, str]
 
 
+class GrantEndpointOut(BaseModel):
+    host: str
+    resources: list[str]
+    user_supplied: bool = Field(
+        default=False,
+        description=(
+            "True when the host is a `{param.…}` template the installer fills in later, "
+            "rather than a fixed address. Shown rather than hidden: 'this package sends "
+            "your data somewhere you will type in' is a trust fact, not an unknown."
+        ),
+    )
+
+
+class GrantCredentialOut(BaseModel):
+    type: str
+    resources: list[str]
+
+
+class GrantAdditionOut(BaseModel):
+    kind: str
+    name: str
+    version: int
+
+
+class GrantsOut(BaseModel):
+    """What installing this package lets it do (H9/D-H7).
+
+    Derived server-side from the package's *validated* specs — the same objects
+    the runtime executes — never from anything the publisher wrote in prose. A
+    package cannot understate its own reach because it is not asked to state it.
+    """
+
+    endpoints: list[GrantEndpointOut] = Field(default_factory=list)
+    credentials: list[GrantCredentialOut] = Field(default_factory=list)
+    adds: list[GrantAdditionOut] = Field(default_factory=list)
+    settings: list[str] = Field(default_factory=list)
+
+
 class InspectResponse(BaseModel):
     name: str
     version: str
@@ -130,6 +175,13 @@ class InspectResponse(BaseModel):
     models: list[ModelSlotOut]
     plugins: list[PluginRequirementOut]
     security: SecuritySummary
+    grants: GrantsOut = Field(
+        default_factory=GrantsOut,
+        description=(
+            "H9: what the package will be able to do once installed. Empty for a "
+            "pure-content package, which then needs no confirmation step."
+        ),
+    )
 
 
 class ImportResponse(BaseModel):
@@ -277,12 +329,35 @@ def _inspect_response(package: TemplatePackage, deps: V1Deps) -> InspectResponse
         plugins=[
             PluginRequirementOut(name=p.name, contracts=dict(p.contracts)) for p in requires.plugins
         ],
+        grants=_grants_out(derive_package_grants(package)),
         security=SecuritySummary(
             skills_scanned_async=[r.metadata.name for r in package.by_kind("Skill")],
             code_nodes=code_nodes,
             tools_expected=[t.name for t in requires.tools],
             policies_installed_as_advisory=[r.metadata.name for r in package.by_kind("Policy")],
         ),
+    )
+
+
+def _grants_out(grants: PackageGrants) -> GrantsOut:
+    return GrantsOut(
+        endpoints=[
+            GrantEndpointOut(
+                host=endpoint.host,
+                resources=endpoint.resources,
+                user_supplied=endpoint.user_supplied,
+            )
+            for endpoint in grants.endpoints
+        ],
+        credentials=[
+            GrantCredentialOut(type=credential.type, resources=credential.resources)
+            for credential in grants.credentials
+        ],
+        adds=[
+            GrantAdditionOut(kind=addition.kind, name=addition.name, version=addition.version)
+            for addition in grants.adds
+        ],
+        settings=list(grants.settings),
     )
 
 
@@ -300,6 +375,20 @@ async def inspect_template(
 @templates_router.post("/templates/import", status_code=201)
 async def import_template(body: ImportRequest, ctx: WorkspaceDep, deps: DepsDep) -> ImportResponse:
     package = await _acquire(body)
+    grants = derive_package_grants(package)
+    if not grants.is_empty() and not body.acknowledged_grants:
+        # The consent gate (H9). A 422 rather than a silent install: the summary
+        # comes back with the refusal, so a client that has not shown it can,
+        # and a headless caller (git sync, CI) sees exactly what it is agreeing
+        # to when it sets the flag.
+        raise ApiError(
+            422,
+            "grants_not_acknowledged",
+            "this package can reach external endpoints or use credentials — "
+            "review what it will be able to do, then import with "
+            "`acknowledged_grants: true`",
+            detail=_grants_out(grants).model_dump(mode="json"),
+        )
     async with _tx(deps, ctx.workspace_id) as conn:
         try:
             result = await install_template_package(
@@ -322,6 +411,11 @@ async def import_template(body: ImportRequest, ctx: WorkspaceDep, deps: DepsDep)
                 "template": package.manifest.metadata.name,
                 "version": package.manifest.metadata.version,
                 "flows": len(result.flows),
+                # SEC-H1's pattern: record *what* was consented to, not merely
+                # that consent happened. An audit row saying "they agreed" is
+                # unanswerable six months later; one carrying the summary is not.
+                "grants": _grants_out(grants).model_dump(mode="json"),
+                "acknowledged_grants": bool(body.acknowledged_grants),
             },
         )
     # imported skills go through the WS3 quarantine machinery: the async

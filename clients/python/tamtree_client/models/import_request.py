@@ -18,6 +18,7 @@ T = TypeVar("T", bound="ImportRequest")
 class ImportRequest:
     """
     Attributes:
+        acknowledged_grants (Union[Unset, bool]):  Default: False.
         credentials (Union[Unset, ImportRequestCredentials]):
         data_base64 (Union[None, Unset, str]):
         gallery (Union[None, Unset, str]):
@@ -25,6 +26,7 @@ class ImportRequest:
         url (Union[None, Unset, str]):
     """
 
+    acknowledged_grants: Union[Unset, bool] = False
     credentials: Union[Unset, "ImportRequestCredentials"] = UNSET
     data_base64: Union[None, Unset, str] = UNSET
     gallery: Union[None, Unset, str] = UNSET
@@ -33,6 +35,8 @@ class ImportRequest:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        acknowledged_grants = self.acknowledged_grants
+
         credentials: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.credentials, Unset):
             credentials = self.credentials.to_dict()
@@ -62,6 +66,8 @@ class ImportRequest:
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
+        if acknowledged_grants is not UNSET:
+            field_dict["acknowledged_grants"] = acknowledged_grants
         if credentials is not UNSET:
             field_dict["credentials"] = credentials
         if data_base64 is not UNSET:
@@ -81,6 +87,8 @@ class ImportRequest:
         from ..models.import_request_models import ImportRequestModels
 
         d = dict(src_dict)
+        acknowledged_grants = d.pop("acknowledged_grants", UNSET)
+
         _credentials = d.pop("credentials", UNSET)
         credentials: Union[Unset, ImportRequestCredentials]
         if isinstance(_credentials, Unset):
@@ -123,6 +131,7 @@ class ImportRequest:
         url = _parse_url(d.pop("url", UNSET))
 
         import_request = cls(
+            acknowledged_grants=acknowledged_grants,
             credentials=credentials,
             data_base64=data_base64,
             gallery=gallery,

@@ -677,3 +677,123 @@ async def test_reinstall_conflicts_cleanly(importer: httpx.AsyncClient) -> None:
 
     flows_after = (await importer.get("/api/flows")).json()["items"]
     assert len(flows_after) == len(flows_before)  # atomic: nothing half-installed
+
+
+# -- H9: the install-time consent gate ------------------------------------------
+
+
+def _node_yaml() -> str:
+    return yaml.safe_dump(
+        {
+            "apiVersion": "tamtree.dev/v1",
+            "kind": "Node",
+            "metadata": {"name": "acme-send"},
+            "spec": {
+                "kind": "custom.acme-send",
+                "display_name": "Send to Acme",
+                "version": 1,
+                "credentials": [{"type": "api_key"}],
+                "operation": {
+                    "url": "https://api.acme.example/v1/send",
+                    "method": "POST",
+                    "auth": {"kind": "bearer", "credential_field": "api_key"},
+                },
+            },
+        }
+    )
+
+
+def _reaching_package() -> bytes:
+    return _zip_files(
+        {
+            "template.yaml": _manifest_yaml(["flows/tiny.yaml", "nodes/acme-send.yaml"]),
+            "flows/tiny.yaml": _flow_yaml(),
+            "nodes/acme-send.yaml": _node_yaml(),
+        }
+    )
+
+
+async def test_inspect_reports_what_the_package_will_be_able_to_do(
+    importer: httpx.AsyncClient,
+) -> None:
+    response = await importer.post(
+        "/api/templates/inspect", json={"data_base64": _b64(_reaching_package())}, headers=CSRF
+    )
+
+    assert response.status_code == 200, response.text
+    grants = response.json()["grants"]
+    assert [e["host"] for e in grants["endpoints"]] == ["api.acme.example"]
+    assert [c["type"] for c in grants["credentials"]] == ["api_key"]
+    assert grants["adds"] == [{"kind": "Node", "name": "custom.acme-send", "version": 1}]
+
+
+async def test_import_without_acknowledgment_is_refused(importer: httpx.AsyncClient) -> None:
+    """A package that will call a vendor with your credential does not install
+    because someone clicked once — and the refusal carries the summary, so a
+    client that has not shown it still can."""
+    response = await importer.post(
+        "/api/templates/import", json={"data_base64": _b64(_reaching_package())}, headers=CSRF
+    )
+
+    assert response.status_code == 422, response.text
+    error = response.json()["error"]
+    assert error["code"] == "grants_not_acknowledged"
+    assert error["detail"]["endpoints"][0]["host"] == "api.acme.example"
+
+
+async def test_import_proceeds_once_acknowledged(importer: httpx.AsyncClient) -> None:
+    response = await importer.post(
+        "/api/templates/import",
+        json={"data_base64": _b64(_reaching_package()), "acknowledged_grants": True},
+        headers=CSRF,
+    )
+
+    assert response.status_code == 201, response.text
+
+
+async def test_a_pure_content_package_needs_no_acknowledgment(
+    importer: httpx.AsyncClient,
+) -> None:
+    """Empty summary, no interstitial: adding a click to installing a flow
+    would train people to click through the installs that matter."""
+    package = _zip_files(
+        {
+            "template.yaml": _manifest_yaml(["flows/tiny.yaml"]),
+            "flows/tiny.yaml": _flow_yaml(),
+        }
+    )
+
+    response = await importer.post(
+        "/api/templates/import", json={"data_base64": _b64(package)}, headers=CSRF
+    )
+
+    assert response.status_code == 201, response.text
+
+
+async def test_the_audit_row_carries_what_was_consented_to(
+    importer: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """SEC-H1's pattern: record *what* was agreed to, not merely that agreement
+    happened. "They accepted" is unanswerable six months later."""
+    response = await importer.post(
+        "/api/templates/import",
+        json={"data_base64": _b64(_reaching_package()), "acknowledged_grants": True},
+        headers=CSRF,
+    )
+    assert response.status_code == 201, response.text
+
+    from sqlalchemy import text as sql_text
+
+    async with admin_engine.begin() as conn:
+        metadata = (
+            await conn.execute(
+                sql_text(
+                    "SELECT metadata FROM audit_log WHERE action = 'template.import'"
+                    " ORDER BY created_at DESC LIMIT 1"
+                )
+            )
+        ).scalar_one()
+
+    assert metadata["acknowledged_grants"] is True
+    assert metadata["grants"]["endpoints"][0]["host"] == "api.acme.example"
+    assert metadata["grants"]["credentials"][0]["type"] == "api_key"

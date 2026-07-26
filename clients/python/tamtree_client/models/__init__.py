@@ -107,6 +107,10 @@ from .folder_out import FolderOut
 from .gallery_entry import GalleryEntry
 from .gallery_page import GalleryPage
 from .gate_result_out import GateResultOut
+from .grant_addition_out import GrantAdditionOut
+from .grant_credential_out import GrantCredentialOut
+from .grant_endpoint_out import GrantEndpointOut
+from .grants_out import GrantsOut
 from .guardrail_bucket_out import GuardrailBucketOut
 from .guardrail_event_out import GuardrailEventOut
 from .guardrail_event_page import GuardrailEventPage
@@ -464,6 +468,10 @@ __all__ = (
     "GalleryEntry",
     "GalleryPage",
     "GateResultOut",
+    "GrantAdditionOut",
+    "GrantCredentialOut",
+    "GrantEndpointOut",
+    "GrantsOut",
     "GuardrailBucketOut",
     "GuardrailEventOut",
     "GuardrailEventPage",

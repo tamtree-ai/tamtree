@@ -18,9 +18,11 @@ import { listCredentials } from '../lib/credentials';
 import { listModelProfiles } from '../lib/models';
 import {
   fileToBase64,
+  grantsAreEmpty,
   importTemplate,
   inspectTemplate,
   listGallery,
+  type TemplateGrants,
   type TemplateImportResult,
   type TemplateInspection,
   type TemplateSource,
@@ -70,10 +72,51 @@ function SecurityNotes({ inspection }: { inspection: TemplateInspection }) {
   );
 }
 
+/**
+ * H9/D-H7: what this package will be able to do, derived server-side from its
+ * specs. Endpoints first — where a package sends your data is *the* trust
+ * decision, and the rest is detail beside it.
+ */
+function GrantsPanel({ grants }: { grants: TemplateGrants }) {
+  return (
+    <div className="rounded border border-warning bg-warning-surface px-3.5 py-3">
+      <p className="text-[13px] font-semibold text-ink">Once installed, this package can</p>
+      <ul className="mt-1.5 space-y-1.5 pl-0 text-[12.5px] text-ink-2">
+        {grants.endpoints.map((endpoint) => (
+          <li key={endpoint.host}>
+            <span className="font-medium text-ink">Send data to {endpoint.host}</span>
+            {endpoint.user_supplied && (
+              <span className="text-ink-3"> — an address you supply during setup</span>
+            )}
+            <span className="block text-ink-3">for {endpoint.resources.join(', ')}</span>
+          </li>
+        ))}
+        {grants.credentials.map((credential) => (
+          <li key={credential.type}>
+            <span className="font-medium text-ink">Use your {credential.type} credential</span>
+            <span className="block text-ink-3">for {credential.resources.join(', ')}</span>
+          </li>
+        ))}
+        {grants.adds.map((addition) => (
+          <li key={`${addition.kind}/${addition.name}`}>
+            <span className="font-medium text-ink">
+              Add the {addition.kind} “{addition.name}”
+            </span>
+            <span className="text-ink-3"> (v{addition.version})</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function ImportWizard({ source, onClose }: { source: TemplateSource; onClose: () => void }) {
   const [credentialMap, setCredentialMap] = useState<Record<string, string>>({});
   const [modelMap, setModelMap] = useState<Record<string, string>>({});
   const [installed, setInstalled] = useState<TemplateImportResult | null>(null);
+  // H9: an explicit confirm, not a modal someone can dismiss past. Only asked
+  // for when there is something to confirm.
+  const [acknowledged, setAcknowledged] = useState(false);
 
   const inspection = useQuery({
     queryKey: ['template-inspect', source],
@@ -85,15 +128,17 @@ function ImportWizard({ source, onClose }: { source: TemplateSource; onClose: ()
 
   const install = useMutation({
     mutationFn: () =>
-      importTemplate(source, { credentials: credentialMap, models: modelMap }),
+      importTemplate(source, { credentials: credentialMap, models: modelMap }, acknowledged),
     onSuccess: setInstalled,
   });
 
   const report = inspection.data;
+  const needsAcknowledgement = report !== undefined && !grantsAreEmpty(report.grants);
   const allBound =
     report !== undefined &&
     report.credentials.every((slot) => credentialMap[slot.slot]) &&
-    report.models.every((slot) => modelMap[slot.slot]);
+    report.models.every((slot) => modelMap[slot.slot]) &&
+    (!needsAcknowledgement || acknowledged);
 
   if (installed) {
     const flows = Object.entries(installed.flows);
@@ -151,6 +196,16 @@ function ImportWizard({ source, onClose }: { source: TemplateSource; onClose: ()
               {errorMessage(install.error, 'Could not install the template.')}
             </p>
           )}
+          {needsAcknowledgement && (
+            <label className="mr-auto flex items-center gap-2 text-[12.5px] text-ink-2">
+              <input
+                type="checkbox"
+                checked={acknowledged}
+                onChange={(event) => setAcknowledged(event.target.checked)}
+              />
+              I understand what this package can do
+            </label>
+          )}
           <Button variant="ghost" size="sm" onClick={onClose}>
             Cancel
           </Button>
@@ -192,6 +247,8 @@ function ImportWizard({ source, onClose }: { source: TemplateSource; onClose: ()
                 ))}
               </div>
             </div>
+
+            {needsAcknowledgement && report.grants && <GrantsPanel grants={report.grants} />}
 
             <SecurityNotes inspection={report} />
 

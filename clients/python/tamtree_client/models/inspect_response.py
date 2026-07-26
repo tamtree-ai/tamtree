@@ -1,11 +1,14 @@
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, Union
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.credential_slot_out import CredentialSlotOut
+    from ..models.grants_out import GrantsOut
     from ..models.model_slot_out import ModelSlotOut
     from ..models.plugin_requirement_out import PluginRequirementOut
     from ..models.resource_summary import ResourceSummary
@@ -27,6 +30,11 @@ class InspectResponse:
         resources (list['ResourceSummary']):
         security (SecuritySummary): What the importer confirms before installing (§17.9 security pass).
         version (str):
+        grants (Union[Unset, GrantsOut]): What installing this package lets it do (H9/D-H7).
+
+            Derived server-side from the package's *validated* specs — the same objects
+            the runtime executes — never from anything the publisher wrote in prose. A
+            package cannot understate its own reach because it is not asked to state it.
     """
 
     credentials: list["CredentialSlotOut"]
@@ -37,6 +45,7 @@ class InspectResponse:
     resources: list["ResourceSummary"]
     security: "SecuritySummary"
     version: str
+    grants: Union[Unset, "GrantsOut"] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -68,6 +77,10 @@ class InspectResponse:
 
         version = self.version
 
+        grants: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.grants, Unset):
+            grants = self.grants.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -82,12 +95,15 @@ class InspectResponse:
                 "version": version,
             }
         )
+        if grants is not UNSET:
+            field_dict["grants"] = grants
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.credential_slot_out import CredentialSlotOut
+        from ..models.grants_out import GrantsOut
         from ..models.model_slot_out import ModelSlotOut
         from ..models.plugin_requirement_out import PluginRequirementOut
         from ..models.resource_summary import ResourceSummary
@@ -130,6 +146,13 @@ class InspectResponse:
 
         version = d.pop("version")
 
+        _grants = d.pop("grants", UNSET)
+        grants: Union[Unset, GrantsOut]
+        if isinstance(_grants, Unset):
+            grants = UNSET
+        else:
+            grants = GrantsOut.from_dict(_grants)
+
         inspect_response = cls(
             credentials=credentials,
             description=description,
@@ -139,6 +162,7 @@ class InspectResponse:
             resources=resources,
             security=security,
             version=version,
+            grants=grants,
         )
 
         inspect_response.additional_properties = d

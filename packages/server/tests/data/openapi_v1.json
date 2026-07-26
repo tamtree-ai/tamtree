@@ -3408,6 +3408,112 @@
         "title": "GateResultOut",
         "type": "object"
       },
+      "GrantAdditionOut": {
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "version"
+        ],
+        "title": "GrantAdditionOut",
+        "type": "object"
+      },
+      "GrantCredentialOut": {
+        "properties": {
+          "resources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Resources",
+            "type": "array"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "resources"
+        ],
+        "title": "GrantCredentialOut",
+        "type": "object"
+      },
+      "GrantEndpointOut": {
+        "properties": {
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "resources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Resources",
+            "type": "array"
+          },
+          "user_supplied": {
+            "default": false,
+            "description": "True when the host is a `{param.\u2026}` template the installer fills in later, rather than a fixed address. Shown rather than hidden: 'this package sends your data somewhere you will type in' is a trust fact, not an unknown.",
+            "title": "User Supplied",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "host",
+          "resources"
+        ],
+        "title": "GrantEndpointOut",
+        "type": "object"
+      },
+      "GrantsOut": {
+        "description": "What installing this package lets it do (H9/D-H7).\n\nDerived server-side from the package's *validated* specs \u2014 the same objects\nthe runtime executes \u2014 never from anything the publisher wrote in prose. A\npackage cannot understate its own reach because it is not asked to state it.",
+        "properties": {
+          "adds": {
+            "items": {
+              "$ref": "#/components/schemas/GrantAdditionOut"
+            },
+            "title": "Adds",
+            "type": "array"
+          },
+          "credentials": {
+            "items": {
+              "$ref": "#/components/schemas/GrantCredentialOut"
+            },
+            "title": "Credentials",
+            "type": "array"
+          },
+          "endpoints": {
+            "items": {
+              "$ref": "#/components/schemas/GrantEndpointOut"
+            },
+            "title": "Endpoints",
+            "type": "array"
+          },
+          "settings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Settings",
+            "type": "array"
+          }
+        },
+        "title": "GrantsOut",
+        "type": "object"
+      },
       "GuardrailBucketOut": {
         "description": "One point on the Trust Centre timeline (TC-D13): a fixed-width slice\nof the window, gap-filled to zero so the line never has holes.",
         "properties": {
@@ -4009,6 +4115,11 @@
       },
       "ImportRequest": {
         "properties": {
+          "acknowledged_grants": {
+            "default": false,
+            "title": "Acknowledged Grants",
+            "type": "boolean"
+          },
           "credentials": {
             "additionalProperties": {
               "type": "string"
@@ -4208,6 +4319,10 @@
           "description": {
             "title": "Description",
             "type": "string"
+          },
+          "grants": {
+            "$ref": "#/components/schemas/GrantsOut",
+            "description": "H9: what the package will be able to do once installed. Empty for a pure-content package, which then needs no confirmation step."
           },
           "models": {
             "items": {

@@ -20,6 +20,25 @@ export interface TemplateSecurity {
   policies_installed_as_advisory: string[];
 }
 
+/** H9/D-H7: what installing the package will let it do. Derived server-side
+ *  from the validated specs, never from anything the publisher wrote. */
+export interface TemplateGrants {
+  endpoints: { host: string; resources: string[]; user_supplied: boolean }[];
+  credentials: { type: string; resources: string[] }[];
+  adds: { kind: string; name: string; version: number }[];
+  settings: string[];
+}
+
+/** True when there is something to consent to. An empty summary means a
+ *  pure-content package, which must not gain a confirmation step — a click
+ *  people learn to dismiss is worse than no click at all. */
+export const grantsAreEmpty = (grants: TemplateGrants | undefined): boolean =>
+  !grants ||
+  (grants.endpoints.length === 0 &&
+    grants.credentials.length === 0 &&
+    grants.adds.length === 0 &&
+    grants.settings.length === 0);
+
 export interface TemplateInspection {
   name: string;
   version: string;
@@ -29,6 +48,7 @@ export interface TemplateInspection {
   models: { slot: string; capability: string }[];
   plugins: { name: string; contracts: Record<string, string> }[];
   security: TemplateSecurity;
+  grants?: TemplateGrants;
 }
 
 /** Exactly one of the three source fields identifies the package. */
@@ -61,10 +81,14 @@ export const inspectTemplate = (source: TemplateSource) =>
 export const importTemplate = (
   source: TemplateSource,
   mappings: { credentials: Record<string, string>; models: Record<string, string> },
+  /** H9: set once the installer has seen and confirmed the grants summary.
+   *  The server refuses (422 `grants_not_acknowledged`) without it whenever the
+   *  summary is non-empty, so this is a real gate rather than a UI courtesy. */
+  acknowledgedGrants = false,
 ) =>
   api<TemplateImportResult>('/api/templates/import', {
     method: 'POST',
-    body: { ...source, ...mappings },
+    body: { ...source, ...mappings, acknowledged_grants: acknowledgedGrants },
   });
 
 /** The export download URL for a flow (same-origin; cookies ride along). */

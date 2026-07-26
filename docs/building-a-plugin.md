@@ -353,6 +353,48 @@ both carriers, because neither is more authoritative and a silently shadowed typ
 would put a user's secret in a differently-shaped record than the form they
 filled in.)
 
+## Outgrowing the declarative tier
+
+A spec is the right home right up until it is not. Eject when you need something
+the generic runtime does not carry:
+
+- **it is not a REST call** — a vendor SDK, a database wire protocol, S3;
+- **it needs a library** — a signature scheme, an OAuth refresh dance, a parser;
+- **the data needs work on the way through** — reshaping, joining two calls,
+  anything the response mapping cannot express.
+
+Inverted, that is n8n's one-sentence rule: if it is an HTTP request with config
+in and records out, keep the spec, because a spec needs no release to change.
+
+```sh
+tamtree extension eject --family knowledge_sources --name acme-tickets \
+  --file knowledge-sources/acme-tickets.yaml --out ./acme-tickets
+```
+
+You get the same package `tamtree new plugin` scaffolds — same manifest, same
+entry point, same conformance suite — **pre-filled**: your `ExtensionManifest`
+copied across with `tier` flipped to `code` and the version carried over, the
+`HttpOperationSpec` embedded as a module-level `SPEC`, and `fetch`/`execute`
+written out against it, including the record mapping spelled out in Python
+rather than interpreted. Read it, then change it.
+
+`--file` reads the resource YAML; `--workspace <id>` reads an installed row.
+Both go through one renderer, so they cannot produce different packages.
+
+**The conversion is one-way.** Nothing reads the ejected Python back into a
+spec, and nothing will — round-tripping would mean the code has to stay
+expressible as a spec forever, which is the constraint you just left. Eject does
+not delete the resource either: installs that already resolve it keep working
+until you retire it deliberately (the generated `README.md` says how, and in
+what order).
+
+**The parity test is the safety net.** `tests/test_parity.py` freezes what the
+*declarative* runtime produced for a sample record, computed at eject time by
+the runtime your extension was actually running under. That is what makes
+"behaviour-identical on day one" a checkable claim rather than a hope: keep it
+passing while you refactor, and change it deliberately when you change behaviour
+on purpose.
+
 ---
 
 ## Reference

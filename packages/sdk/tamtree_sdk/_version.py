@@ -71,6 +71,9 @@ from typing import Final
 # so every existing caller keeps exactly the two it had), and `NodeManifest.tier`
 # — defaulted to `"code"`, so every manifest ever written still validates, and
 # the field is provenance the palette reads rather than behaviour. H7 (`tamtree
-# extension eject`) is CLI surface and adds no contract. No Protocol gained a
-# member; `^1.x` pins load unchanged.
+# extension eject`) is mostly CLI, but it does widen the authoring facade the way
+# 1.7.0 did: `tamtree_plugin_sdk` re-exports `HttpOperationSpec` and
+# `SafeHttpClient`, which an ejected package needs to name the spec it embeds and
+# the client it executes it through. Both are the same objects `tamtree_sdk`
+# already exported. No Protocol gained a member; `^1.x` pins load unchanged.
 CONTRACTS_VERSION: Final = "1.10.0"

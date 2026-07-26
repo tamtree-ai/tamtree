@@ -1171,6 +1171,40 @@ the clash is always surfaced, never silent.</p>
 both carriers, because neither is more authoritative and a silently shadowed type
 would put a user's secret in a differently-shaped record than the form they
 filled in.)</p>
+<h2 id="outgrowing-the-declarative-tier">Outgrowing the declarative tier<a class="headerlink" href="#outgrowing-the-declarative-tier" title="Permanent link">&para;</a></h2>
+<p>A spec is the right home right up until it is not. Eject when you need something
+the generic runtime does not carry:</p>
+<ul>
+<li><strong>it is not a REST call</strong> — a vendor SDK, a database wire protocol, S3;</li>
+<li><strong>it needs a library</strong> — a signature scheme, an OAuth refresh dance, a parser;</li>
+<li><strong>the data needs work on the way through</strong> — reshaping, joining two calls,
+  anything the response mapping cannot express.</li>
+</ul>
+<p>Inverted, that is n8n's one-sentence rule: if it is an HTTP request with config
+in and records out, keep the spec, because a spec needs no release to change.</p>
+<div class="highlight"><pre><span></span><code>tamtree<span class="w"> </span>extension<span class="w"> </span>eject<span class="w"> </span>--family<span class="w"> </span>knowledge_sources<span class="w"> </span>--name<span class="w"> </span>acme-tickets<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--file<span class="w"> </span>knowledge-sources/acme-tickets.yaml<span class="w"> </span>--out<span class="w"> </span>./acme-tickets
+</code></pre></div>
+<p>You get the same package <code>tamtree new plugin</code> scaffolds — same manifest, same
+entry point, same conformance suite — <strong>pre-filled</strong>: your <code>ExtensionManifest</code>
+copied across with <code>tier</code> flipped to <code>code</code> and the version carried over, the
+<code>HttpOperationSpec</code> embedded as a module-level <code>SPEC</code>, and <code>fetch</code>/<code>execute</code>
+written out against it, including the record mapping spelled out in Python
+rather than interpreted. Read it, then change it.</p>
+<p><code>--file</code> reads the resource YAML; <code>--workspace &lt;id&gt;</code> reads an installed row.
+Both go through one renderer, so they cannot produce different packages.</p>
+<p><strong>The conversion is one-way.</strong> Nothing reads the ejected Python back into a
+spec, and nothing will — round-tripping would mean the code has to stay
+expressible as a spec forever, which is the constraint you just left. Eject does
+not delete the resource either: installs that already resolve it keep working
+until you retire it deliberately (the generated <code>README.md</code> says how, and in
+what order).</p>
+<p><strong>The parity test is the safety net.</strong> <code>tests/test_parity.py</code> freezes what the
+<em>declarative</em> runtime produced for a sample record, computed at eject time by
+the runtime your extension was actually running under. That is what makes
+"behaviour-identical on day one" a checkable claim rather than a hope: keep it
+passing while you refactor, and change it deliberately when you change behaviour
+on purpose.</p>
 <hr />
 <h2 id="reference">Reference<a class="headerlink" href="#reference" title="Permanent link">&para;</a></h2>
 <ul>

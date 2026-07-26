@@ -48,6 +48,7 @@ from tamtree_sdk import ExecutionContext as ExecutionContext
 from tamtree_sdk import ExtensionManifest as ExtensionManifest
 from tamtree_sdk import GuardrailContext as GuardrailContext
 from tamtree_sdk import GuardrailDetector as GuardrailDetector
+from tamtree_sdk import HttpOperationSpec as HttpOperationSpec
 from tamtree_sdk import IdempotencyStore as IdempotencyStore
 from tamtree_sdk import IngestContext as IngestContext
 from tamtree_sdk import Item as Item
@@ -67,6 +68,7 @@ from tamtree_sdk import PluginRegistry as PluginRegistry
 from tamtree_sdk import PortSpec as PortSpec
 from tamtree_sdk import ProgrammaticNode as ProgrammaticNode
 from tamtree_sdk import Reranker as Reranker
+from tamtree_sdk import SafeHttpClient as SafeHttpClient
 from tamtree_sdk import ScoredChunk as ScoredChunk
 from tamtree_sdk import SkillDocument as SkillDocument
 from tamtree_sdk import SkillSource as SkillSource
@@ -117,6 +119,7 @@ __all__ = [
     "ExtensionManifest",
     "GuardrailContext",
     "GuardrailDetector",
+    "HttpOperationSpec",
     "IdempotencyStore",
     "IngestContext",
     "Item",
@@ -136,6 +139,7 @@ __all__ = [
     "PortSpec",
     "ProgrammaticNode",
     "Reranker",
+    "SafeHttpClient",
     "ScoredChunk",
     "SkillDocument",
     "SkillSource",

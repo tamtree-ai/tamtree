@@ -1601,6 +1601,90 @@ def _dev(args: "argparse.Namespace") -> int:
     return 0
 
 
+def _extension_eject(args: "argparse.Namespace") -> int:
+    """`tamtree extension eject` (H7/D-H6): a declarative extension, converted
+    into the code-tier package G10 scaffolds — pre-filled, and one-way.
+
+    Two sources for the spec, because a declarative extension legitimately lives
+    in two places: `--file` reads the resource YAML a git-sync'd or packaged
+    extension *is* on disk, and `--workspace` reads the row an installed one is
+    in the database. Same renderer either way, so the two cannot produce
+    different packages from the same spec.
+    """
+    import sys
+
+    from tamtree_server.eject_extension import render_eject, spec_from_resource_file
+    from tamtree_server.scaffold import ScaffoldError
+
+    if bool(args.file) == bool(args.workspace):
+        print(
+            "tamtree extension eject: pass exactly one of --file <spec.yaml> or --workspace <id>",
+            file=sys.stderr,
+        )
+        return 2
+
+    try:
+        if args.file:
+            path = Path(args.file)
+            if not path.is_file():
+                print(f"cannot eject: no such file {path}", file=sys.stderr)
+                return 2
+            spec = spec_from_resource_file(path.read_text())
+        else:
+            spec = _installed_declarative_spec(args.workspace, args.family, args.name)
+        files = render_eject(spec, family=args.family, name=args.name)
+    except ScaffoldError as exc:
+        print(f"cannot eject: {exc}", file=sys.stderr)
+        return 2
+
+    root = Path(args.out or args.name).resolve()
+    if root.exists() and any(root.iterdir()):
+        print(f"cannot eject: {root} exists and is not empty", file=sys.stderr)
+        return 2
+    for rel, content in sorted(files.items()):
+        dest = root / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(content)
+    print(f"ejected {args.family} extension {args.name!r} to {root}")
+    print("this conversion is one-way — see README.md before retiring the resource")
+    print(f"next: cd {root.name} && uv sync && tamtree plugin test .")
+    return 0
+
+
+def _installed_declarative_spec(workspace_id: str, family: str, name: str) -> dict[str, Any]:
+    """The stored spec for one installed declarative extension.
+
+    Read through `declarative_extension_rows`, the same workspace-scoped query
+    the inventory and the engine use — so `eject` cannot see a row a user could
+    not, even running on the server's own host."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from tamtree_server.declarative_extensions import declarative_extension_rows
+    from tamtree_server.scaffold import ScaffoldError
+    from tamtree_server.scaffold_extension import family_group
+    from tamtree_server.settings import Settings
+
+    group = family_group(family)
+
+    async def read() -> dict[str, Any]:
+        engine = create_async_engine(Settings().runtime_database_url())
+        try:
+            rows = await declarative_extension_rows(engine, workspace_id, group)
+        finally:
+            await engine.dispose()
+        spec = rows.get(name)
+        if spec is None:
+            raise ScaffoldError(
+                f"no declarative {family} extension named {name!r} in workspace "
+                f"{workspace_id} (installed: {sorted(rows) or 'none'})"
+            )
+        return spec
+
+    return asyncio.run(read())
+
+
 def _plugin(args: "argparse.Namespace") -> int:
     """P9.8 `tamtree plugin test [path]` (§20.5): validate the manifest, then
     run the plugin's contract tests with the plugin dir on PYTHONPATH so the
@@ -2022,6 +2106,25 @@ def main(argv: list[str] | None = None) -> int:
         "--timeout", type=float, default=120.0, help="max seconds to poll (default 120)"
     )
 
+    extension = subparsers.add_parser("extension", help="declarative-extension tools (H7)")
+    extension_sub = extension.add_subparsers(dest="extension_command", required=True)
+    eject = extension_sub.add_parser(
+        "eject", help="convert a declarative extension into a code-tier plugin (one-way)"
+    )
+    eject.add_argument(
+        "--family", required=True, help="extension family, e.g. 'knowledge_sources' or 'nodes'"
+    )
+    eject.add_argument(
+        "--name", required=True, help="the extension's name (its `kind`), e.g. 'acme-tickets'"
+    )
+    eject.add_argument(
+        "--file", default=None, help="read the spec from a resource YAML instead of the workspace"
+    )
+    eject.add_argument(
+        "--workspace", default=None, help="workspace id whose installed extension to eject"
+    )
+    eject.add_argument("--out", default=None, help="target directory (default: ./<name>)")
+
     plugin = subparsers.add_parser("plugin", help="plugin authoring tools (P9.8, §20.5)")
     plugin_sub = plugin.add_subparsers(dest="plugin_command", required=True)
     plugin_test = plugin_sub.add_parser(
@@ -2079,6 +2182,8 @@ def main(argv: list[str] | None = None) -> int:
         return _eval_run(args)
     elif args.command == "replay":
         return _replay(args)
+    elif args.command == "extension":
+        return _extension_eject(args)
     elif args.command == "plugin":
         return _plugin(args)
     return 0

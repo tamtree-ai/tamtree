@@ -124,6 +124,19 @@ class HostServices(Protocol):
         import its way to one. `database` plugins are a self-host /
         R7-verified-image mechanism and never reach an untrusted Cloud tenant.
 
+        **Using it opts your plugin out of every future isolation posture,
+        permanently.** Every other service on this Protocol is *remotable* — they
+        are, nearly verbatim, the host-callback table an out-of-process
+        `NodeRuntime` would need (`docs/notes/hot-loadable-extensions.md` §6.2):
+        a credential fetch, an HTTP call, an object-store handle and a ledger
+        append all cross a process boundary unchanged. A live `AsyncEngine` does
+        not. A plugin holding one cannot run in an R3 pod, cannot be executed
+        remotely, and cannot ever reach Cloud — not by policy, but because there
+        is nothing to hand it. It exists for adapters that own their own tables
+        (the pgvector case) and should be treated as that, not as a general
+        convenience: if you want it for a lookup, take the lookup through
+        `credential()`, `http()` or a param instead.
+
         Returns `Any` rather than `AsyncEngine` because the SDK does not depend
         on SQLAlchemy; the caller knows the type it asked for."""
         ...

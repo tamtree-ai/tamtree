@@ -1,5 +1,6 @@
 """§17.8 family capability matrix — the machine-readable half must stay total."""
 
+from pathlib import Path
 from typing import get_args
 
 from tamtree_sdk.groups import (
@@ -48,3 +49,31 @@ def test_known_rows_match_the_documented_matrix() -> None:
     assert SUPPORTED_TIERS[GROUP_NODES] == frozenset({"declarative", "code"})
     assert SUPPORTED_TIERS[GROUP_KNOWLEDGE_SOURCES] == frozenset({"declarative", "code"})
     assert SUPPORTED_TIERS[GROUP_VECTOR_STORES] == frozenset({"code"})
+
+
+# -- the prose half (H2) -------------------------------------------------------
+
+_ARCHITECTURE = Path(__file__).resolve().parents[3] / "docs" / "architecture.md"
+
+
+def _matrix() -> str:
+    """The §17.8 family capability matrix, as text."""
+    doc = _ARCHITECTURE.read_text(encoding="utf-8")
+    start = doc.index("**Family capability matrix**")
+    return doc[start : doc.index("#### `ExtensionManifest`", start)]
+
+
+def test_the_documented_matrix_states_triggers() -> None:
+    """Triggers are a `NodeManifest.kind`, not an entry-point group, so no
+    `SUPPORTED_TIERS` row can cover them — and the matrix's own rule 1 (no family
+    unstated) is violated by omission if the prose drops the row too. A substring
+    check, so removing it without a decision fails CI rather than passing quietly.
+    """
+    matrix = _matrix()
+    assert "| Trigger node |" in matrix
+    assert 'kind: "trigger"' in matrix or 'kind: `"trigger"`' in matrix
+
+
+def test_the_documented_matrix_carries_the_cross_tier_parity_rule() -> None:
+    """Rule 3 (H2/U2): silent divergence is how two tiers become a fork."""
+    assert "Cross-tier parity is stated, never assumed" in _matrix()

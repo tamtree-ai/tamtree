@@ -66,6 +66,22 @@ For live iteration against a dev Compose instance, point
 editable-installs each one. Dev-only: a prod boot with the variable set
 refuses to start, so the allowlist can never be bypassed in production.
 
+### Changing the extension model — the checklist
+
+Two rules the §17.8 capability matrix carries, to check before you push a change
+to either tier:
+
+- **State cross-tier parity.** A capability added to one tier says, in the same
+  change, whether the other tier gets it or why not. Silent divergence is how two
+  tiers become a fork instead of a ladder — so a declarative-only or code-only
+  addition needs a sentence in the matrix, not just a passing suite.
+  `TODO(DP-I)`: mechanical enforcement wants a structured per-tier capability
+  inventory to diff, which is the Extension Builder track's to build; until then
+  this line is the enforcement.
+- **State every family.** A new entry-point group adds its `SUPPORTED_TIERS` row
+  in the same commit (`tests/test_tiers.py` fails otherwise), and each ❌ carries
+  its one-line reason.
+
 ## Gates — run before every commit
 
 ```sh

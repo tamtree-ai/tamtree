@@ -18,6 +18,17 @@ never disagree with the documented answer.
 in the same commit that adds the group — `tests/test_tiers.py` fails otherwise.
 Ambiguity about which tier a family supports is what produced the
 vendor-integrations-in-core problem this table exists to prevent.
+
+**Triggers are the one family stated only in the prose matrix.** A trigger is a
+`NodeManifest.kind`, not an entry-point group, so it has no row *here* — but the
+rule above is about the documented answer, not about this dict, and §17.8's
+matrix carries its row: code-only in v1, because a polling trigger needs state
+(cursor persistence, dedupe keys) that `HttpOperationSpec` deliberately does not
+carry. The declarative half is planned as DP-H H8.
+
+**Cross-tier parity is stated, never assumed.** Any capability added to one tier
+states, in the same change, whether the other tier gets it or why not — here for
+families, in §17.8 for everything else.
 """
 
 from typing import Final, Literal

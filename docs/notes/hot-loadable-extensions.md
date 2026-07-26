@@ -10,6 +10,31 @@ against them that adds a custom node, connector, etc., and it becomes usable
 Evidence below is read from the current tree (registry, engine dispatch, tool
 runtime, code-package sets), not from the spec's intentions.
 
+## Status against the codebase (added 2026-07-26)
+
+A pointer, not a revision — the body below is a research record and is left as
+written. What has moved since:
+
+- **§6.1 (declarative types over a generic executor) partially shipped**, as
+  DP-G G4/G5: `HttpOperationSpec` plus the generic runtime that interprets it,
+  and the `KnowledgeSource` resource kind installed at runtime into
+  `declarative_extensions`. That is problem **C**, for one family. Its
+  versioning discipline landed as DP-H H1 (`docs/architecture.md` §17.8).
+- **Palette wiring — the part of §6.1 that would let a declarative *node* reach
+  the canvas — is not shipped**, and is planned as DP-H H6.
+- **§8 item 4 (O2, drain-and-recycle) is owned**, as DP-H batch 5. It is problem
+  **A**, and needs none of **B** — as this note argued.
+- **§8 items 1–3 (fine-grained scopes, app identity + install lifecycle, event
+  subscriptions) remain open and unowned.**
+- **§6.2's host-callback table turned out to be real**: `HostServices` (DP-G G3)
+  is nearly the set this note predicted an out-of-process `NodeRuntime` would
+  need. The one member that is *not* remotable is `db()`, which §17.8 now states
+  as the permanent isolation cost it is.
+
+The planning for all of the above lives in the planning repo, under
+`changes/2026-07-26-extensibility-scaffolding/` (DP-G) and
+`changes/2026-07-26-extensibility-usability/` (DP-H).
+
 ---
 
 ## 1. The ask decomposes into three different problems

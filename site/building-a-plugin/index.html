@@ -1051,6 +1051,7 @@ the <code>acme-tickets</code> knowledge source in
 <span class="nt">spec</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">acme-tickets</span><span class="w">              </span><span class="c1"># the source_kind documents reference</span>
 <span class="w">  </span><span class="nt">display_name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Acme Tickets</span>
+<span class="w">  </span><span class="nt">version</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1</span><span class="w">                      </span><span class="c1"># bump on every change (see &quot;Changing it later&quot;)</span>
 <span class="w">  </span><span class="nt">params</span><span class="p">:</span><span class="w">                         </span><span class="c1"># the config form, same fields as a node&#39;s</span>
 <span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="nv">project</span><span class="p p-Indicator">,</span><span class="nt"> label</span><span class="p">:</span><span class="w"> </span><span class="nv">Project</span><span class="p p-Indicator">,</span><span class="nt"> type</span><span class="p">:</span><span class="w"> </span><span class="nv">string</span><span class="p p-Indicator">,</span><span class="nt"> required</span><span class="p">:</span><span class="w"> </span><span class="nv">true</span><span class="p p-Indicator">}</span>
 <span class="w">  </span><span class="nt">credentials</span><span class="p">:</span>
@@ -1086,6 +1087,22 @@ credential the resource declared, and gates promotion. Then the source is
 selectable when creating a KB, and the studio renders its <code>params</code> through the
 generic config form — <strong>no source-specific frontend code</strong>, which is the payoff of
 one manifest shape across both tiers.</p>
+<h2 id="changing-it-later">Changing it later<a class="headerlink" href="#changing-it-later" title="Permanent link">&para;</a></h2>
+<p>Every edit to a published spec carries a <strong>version bump</strong>. Change anything —
+the URL, the pagination mode, the record mapping — and raise <code>version</code>; the
+server refuses (422) a changed spec whose version stayed put, whether it arrives
+over the API, over git sync or in a re-imported package. The message names the
+installed version and the one to bump to.</p>
+<p>Two things this deliberately does <em>not</em> do. It does not auto-bump: a server that
+quietly renumbers your file legitimizes the exact silent mutation the rule exists
+to surface. And it does not treat formatting as change — comparison is over the
+validated spec, so reordering keys or writing out a default costs you nothing.</p>
+<p>A republish with identical content at a higher version is fine. Going <em>down</em> is
+never allowed, even with identical content, because consumers record the version
+they ran against and a version that moves both ways makes that record useless.
+Recording is all it is today: a flow or an ingest run notes the version it
+resolved, but nothing pins to one — per-use pinning is a marketplace-track
+question, and recording keeps it answerable.</p>
 <h2 id="clashes">Clashes<a class="headerlink" href="#clashes" title="Permanent link">&para;</a></h2>
 <p>A declarative extension may not shadow a code plugin of the same name: the install
 is refused with a 422 naming the plugin. Code wins because an operator-installed

@@ -1328,8 +1328,9 @@ Both tiers share the same manifest, the same inventory endpoint, the same config
 |---|---|---|---|
 | Model / embedding profile | ✅ **primary** — `ModelProfile` over LiteLLM | ✅ `tamtree.embedding_providers` | config covers every remote API; code is needed only for **in-process** execution LiteLLM cannot express (bundled ONNX, local runtimes) |
 | Reranker | ✅ `ModelProfile` with `modality: rerank` | ✅ `tamtree.rerankers` | same split as above |
-| Knowledge source | ✅ `KnowledgeSource` resource kind *(planned)* | ✅ `tamtree.knowledge_sources` | REST/HTTP shapes are pure config; SDK-shaped vendors (S3 pagination, OAuth refresh, native-format export) need code |
+| Knowledge source | ✅ `KnowledgeSource` resource kind | ✅ `tamtree.knowledge_sources` | REST/HTTP shapes are pure config; SDK-shaped vendors (S3 pagination, OAuth refresh, native-format export) need code |
 | Node / connector | ✅ `HttpOperationSpec` (§17.3); palette wiring is a follow-on | ✅ `tamtree.nodes` | already this document's stated intent: "declarative manifest or programmatic class" (§14.1) |
+| Trigger node | ❌ declarative (v1) — polling dedupe/cursor semantics not yet specced (planned: DP-H H8) | ✅ code via `tamtree.nodes`, `kind: "trigger"` | the spec needs state (cursor persistence, dedupe keys) that `HttpOperationSpec` deliberately does not carry |
 | Credential type | ✅ `spec.credential_types` on a template package | ✅ `tamtree.credential_types` | data only, no behaviour — either carrier works |
 | **Vector store** | ❌ **code-only** | ✅ `tamtree.vector_stores` | wire protocols, client libraries, index lifecycle and hybrid-fusion semantics are not expressible in config |
 | Guardrail · eval judge · memory store · skill source | ❌ code-only (v1) | ✅ `tamtree.guardrails` / `.eval_judges` / `.memory_stores` / `.skill_sources` | out of scope for v1; the matrix records the honest answer rather than leaving it ambiguous |
@@ -1337,10 +1338,11 @@ Both tiers share the same manifest, the same inventory endpoint, the same config
 | Credential provider | ❌ code-only | ✅ `tamtree.credential_providers` | a storage backend is behaviour — Vault / External Secrets clients, not config |
 | Chat model provider | ✅ **only** — `ModelProfile` over LiteLLM | ⛔ `tamtree.model_providers` stays **RESERVED** (D9) | LiteLLM fully serves chat; no in-process case exists, so the group stays reserved |
 
-Two rules this matrix carries:
+Three rules this matrix carries:
 
 - **No family may be left unstated.** A family added later declares its tiers, and each ❌ carries a one-line reason. A test over `SUPPORTED_TIERS` makes this mechanical: a new entry-point group with no row fails the suite. Ambiguity here is what produces vendor integrations landing in core.
 - **Declarative-first where both exist.** Docs, scaffolds and UI copy lead with the declarative tier; code is presented as the escape hatch, not the default.
+- **Cross-tier parity is stated, never assumed.** Any capability added to one tier states, in the same change, whether the other tier gets it or why not. Silent divergence is how two tiers become a fork instead of a ladder.
 
 #### `ExtensionManifest` — what an extension tells the platform about itself
 
@@ -1395,6 +1397,8 @@ It arrives as a **keyword argument on `PluginRegistry`** and is read as `registr
 **The `database` permission.** Capability declarations become `network | secrets | filesystem | database`. Handing a plugin an `AsyncEngine` is the one host service that can defeat FORCE RLS, since a superuser connection ignores it — so `db()` is refused unless the calling plugin's manifest declares `database`. Enforcement is at the call boundary, not only at boot, because a boot-time check cannot see a call made later; the caller is attributed by mapping its module to the root import package that discovery recorded against each manifest. An unattributable caller is refused, and core server code gets no exemption.
 
 Stated as honestly as SEC-G1 does: this is an install-time declaration and an accurate inventory for review, **not a runtime jail** — an in-process plugin determined to reach an engine could import its way to one. What the permission buys is that the boot inventory and the marketplace listing tell the truth about which plugins asked for it. `database` plugins are a **self-host / R7-verified-image** mechanism and never reach an untrusted Cloud tenant.
+
+**`db()`'s strategic cost, which the permission does not capture.** Every other service on `HostServices` is *remotable*: `credential()`, `http()`, `object_store()` and `ledger()` are, nearly verbatim, the host-callback table an out-of-process `NodeRuntime` needs (`docs/notes/hot-loadable-extensions.md` §6.2) — each crosses a process boundary unchanged. A live `AsyncEngine` does not. So **using `db()` opts a plugin out of every future isolation posture, permanently**: it cannot run in an R3 pod, cannot be executed remotely, and cannot ever reach Cloud — not by policy but because there would be nothing to hand it. It exists for adapters that own their own tables (the pgvector case) and should be presented as that in docs and scaffolds, never as a general convenience. A plugin wanting it for a lookup should take the lookup through `credential()`, `http()` or a param instead.
 
 **Extension-family protocols.** Every swappable capability is a Protocol in `packages/sdk` — same style as `VectorStoreAdapter` (§17.5) and `ToolRuntime` (§17.6):
 

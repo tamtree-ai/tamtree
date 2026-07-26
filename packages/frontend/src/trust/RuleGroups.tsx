@@ -296,10 +296,16 @@ export function RuleGroups({
                 ))}
               </>
             )}
-            <div className="border-t border-hairline px-4 py-2.5 text-right">
+            {/* Same footer shape as the two check tabs' `BuiltInFooter` (note +
+             * trailing link, `ml-auto`) so "add a rule" doesn't read as an
+             * orphaned link when a reader tabs between the three panels. */}
+            <div className="flex flex-wrap items-center gap-2.5 border-t border-hairline px-4 py-3">
+              <span className="text-[12.5px] text-ink-3">
+                Rules you write are checked in plain language against every reply.
+              </span>
               <button
                 type="button"
-                className="text-[12.5px] font-medium text-brand hover:underline"
+                className="ml-auto text-[12.5px] font-medium text-brand hover:underline"
                 onClick={onAddRule}
               >
                 + Add a rule

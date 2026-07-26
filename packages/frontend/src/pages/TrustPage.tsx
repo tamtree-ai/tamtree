@@ -6,6 +6,7 @@
  * activity → your rules → activity log → wider protections → change history.
  */
 
+import { Plus, ShieldCheck } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 
 import { Button } from '../components/ui/button';
@@ -38,10 +39,14 @@ export function TrustPage() {
   // referentially stable across renders (usePageHeader's contract), hence
   // useMemo/useCallback.
   const headerAction = useMemo(
-    () => <Button onClick={() => openWizard()}>Add a rule</Button>,
+    () => (
+      <Button onClick={() => openWizard()} icon={<Plus className="h-4 w-4" aria-hidden />}>
+        Add a rule
+      </Button>
+    ),
     [openWizard],
   );
-  usePageHeader({ title: 'Trust', action: headerAction });
+  usePageHeader({ title: 'Trust', icon: ShieldCheck, action: headerAction });
 
   // U1: one shared time window for the whole page. `RecentActivity`'s range
   // switch drives `RuleGroups`'s "stepped in" counts and `ActivityFeed`'s

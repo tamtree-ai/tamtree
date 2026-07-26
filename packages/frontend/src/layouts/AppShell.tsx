@@ -38,6 +38,7 @@ import {
   Wallet,
   Waypoints,
   Wrench,
+  type LucideIcon,
 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
@@ -175,6 +176,9 @@ function crumbFor(pathname: string): string {
  */
 interface PageHeaderState {
   title: string;
+  /** Same icon as the page's own sidebar nav entry (e.g. `ShieldCheck` for
+   * Trust) — ties the shell's title back to the nav item it came from. */
+  icon?: LucideIcon;
   action?: ReactNode;
 }
 
@@ -185,7 +189,7 @@ export function usePageHeader(state: PageHeaderState) {
   useEffect(() => {
     setPageHeader(state);
     return () => setPageHeader(null);
-  }, [setPageHeader, state.title, state.action]);
+  }, [setPageHeader, state.title, state.icon, state.action]);
 }
 
 /**
@@ -500,7 +504,12 @@ export function AppShell() {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-(--header-h) shrink-0 items-center gap-3.5 border-b border-hairline bg-surface px-8">
           {pageHeader ? (
-            <h1 className="font-display text-[19px] font-semibold text-ink">{pageHeader.title}</h1>
+            <h1 className="flex items-center gap-2 font-display text-[19px] font-bold text-ink">
+              {pageHeader.icon && (
+                <pageHeader.icon className="h-[18px] w-[18px] shrink-0 text-brand-ink" aria-hidden />
+              )}
+              {pageHeader.title}
+            </h1>
           ) : (
             <span className="text-[13px] text-ink-3">
               <b className="font-semibold text-ink">{crumbFor(location.pathname)}</b>

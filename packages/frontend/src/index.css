@@ -16,7 +16,12 @@
   --popover: #ffffff;
   --ink: #1a1411;
   --ink-2: #64594e;
-  --ink-3: #9c9189;
+  /* #726860, not the original #9c9189 — that shade sat at ~2.8:1 on --page,
+     failing WCAG AA (4.5:1) for the small captions/labels it's used on
+     app-wide (F3 contrast audit). Darkened just enough to clear 4.5:1 against
+     the lightest surface it appears on (--page), verified with the W3C
+     relative-luminance formula, same margin kept in both dark blocks below. */
+  --ink-3: #726860;
   --hairline: #f0ece8;
   --hairline-2: #e5e0db;
   --grid: #e5e0db;
@@ -97,7 +102,11 @@
     --popover: #2a221d;
     --ink: #f5f0eb;
     --ink-2: #a89888;
-    --ink-3: #7a6e62;
+    /* #8d8175, not the original #7a6e62 — same F3 contrast fix as the light
+       block's --ink-3, mirrored here (lightened instead of darkened since
+       this is text-on-dark) to clear 4.5:1 against --surface, the lightest
+       dark-mode background it sits on. Keep both dark blocks identical. */
+    --ink-3: #8d8175;
     --hairline: rgba(255, 255, 255, 0.06);
     --hairline-2: #352c24;
     --grid: #352c24;
@@ -140,7 +149,8 @@
   --popover: #2a221d;
   --ink: #f5f0eb;
   --ink-2: #a89888;
-  --ink-3: #7a6e62;
+  /* Keep identical to the @media dark block's --ink-3 above (F3 fix). */
+  --ink-3: #8d8175;
   --hairline: rgba(255, 255, 255, 0.06);
   --hairline-2: #352c24;
   --grid: #352c24;
@@ -214,7 +224,11 @@
   --color-running-ink: var(--running-ink);
   --color-neutral-soft: var(--neutral-soft);
 
-  --radius-DEFAULT: 16px;
+  /* Tailwind v4 maps the bare `rounded` utility to `--radius` — `--radius-DEFAULT`
+     isn't a real token name in v4 (that was v3's JS `borderRadius.DEFAULT`), so
+     this was silently falling back to Tailwind's own built-in 4px default on
+     every `rounded` card/notice/section in the app instead of the intended 16px. */
+  --radius: 16px;
   --radius-sm: 8px;
 
   /* Design-system px type scale (D7); body base stays 14px == --text-base. */

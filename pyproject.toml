@@ -33,6 +33,9 @@ members = [
     "packages/plugin-sdk",
     "packages/authoring",
     "packages/testkit",
+    # First-party optional integrations (plugins/README.md). Members so the repo
+    # gates cover them; never in the default install.
+    "plugins/tamtree-vectorstore-qdrant",
 ]
 
 [tool.uv.sources]
@@ -47,6 +50,7 @@ tamtree-runner = { workspace = true }
 tamtree-plugin-sdk = { workspace = true }
 tamtree-authoring = { workspace = true }
 tamtree-testkit = { workspace = true }
+tamtree-vectorstore-qdrant = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -62,7 +66,10 @@ dev = [
     "debugpy>=1.8",  # DP-C/C7: `tamtree worker --debug` attach listener (dev-only)
     "types-jsonschema>=4.26.0.20260518",
     "types-PyYAML>=6.0",
-    "qdrant-client>=1.12",  # tamtree-server[qdrant] extra — installed for adapter tests + mypy
+    # The `tamtree-server[qdrant]` extra, installed here so the shared
+    # conformance suite and mypy see it. Deliberately a *dev* dependency and
+    # not a runtime one: a default install ships pgvector only (D10/BC-B).
+    "tamtree-vectorstore-qdrant",
 ]
 
 [tool.ruff]
@@ -76,7 +83,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 [tool.mypy]
 strict = true
 python_version = "3.12"
-files = ["packages"]
+files = ["packages", "plugins"]
 mypy_path = [
     "packages/engine",
     "packages/sdk",
@@ -89,6 +96,7 @@ mypy_path = [
     "packages/plugin-sdk",
     "packages/authoring",
     "packages/testkit",
+    "plugins/tamtree-vectorstore-qdrant",
 ]
 explicit_package_bases = true
 namespace_packages = true
@@ -111,6 +119,8 @@ root_packages = [
     "tamtree_evals",
     "tamtree_nodes",
     "tamtree_runner",
+    # plugins/ — listed so Rule 7 can see them (see the rule for why by hand).
+    "tamtree_vectorstore_qdrant",
 ]
 include_external_packages = true
 
@@ -222,11 +232,10 @@ source_modules = [
     "tamtree_nodes",
     "tamtree_runner",
 ]
-forbidden_modules = []
-ignore_uninstalled = true
+forbidden_modules = ["tamtree_vectorstore_qdrant"]
 
 [tool.pytest.ini_options]
-testpaths = ["packages"]
+testpaths = ["packages", "plugins"]
 addopts = ["--import-mode=importlib"]
 asyncio_mode = "auto"
 markers = [

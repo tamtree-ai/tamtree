@@ -48,7 +48,9 @@ tamtree plugin test .               # validate the manifest and run the SDK cont
 ```
 
 `tamtree new plugin` renders the whole distribution with the two silent traps
-already avoided (see [docs/plugins.md](docs/plugins.md#the-interfaces)); or copy
+already avoided ([docs/building-a-plugin.md](docs/building-a-plugin.md) walks it
+end to end; [docs/plugins.md](docs/plugins.md#the-interfaces) is the contract
+detail); or copy
 [`examples/plugins/tamtree-guardrail-example/`](examples/plugins/tamtree-guardrail-example)
 by hand — a complete `GuardrailDetector` with manifest, entry
 point, and a contract-test subclass. If your extension is a REST endpoint plus a

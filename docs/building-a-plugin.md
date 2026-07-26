@@ -1,0 +1,264 @@
+# Building a plugin
+
+`docs/building-a-package.md` covers **template packages** — flows, agents,
+policies, the things a workspace imports. This page covers **extensions**: new
+behaviour behind one of Tamtree's SDK contracts.
+
+There are two tiers, and choosing wrongly costs more than it looks like it
+should, so start here.
+
+## Which tier
+
+| | Declarative | Code |
+|---|---|---|
+| You write | YAML in a template package | a Python class behind an SDK Protocol |
+| Installed by | a workspace admin, at runtime | an operator, into the image |
+| Restart | no | yes — discovery is boot-time |
+| Runs on Tamtree Cloud | ✅ it is data | ⛔ self-host / verified image (SEC-G1) |
+| Reach | whatever the generic runtime expresses | anything Python can do |
+
+**Start declarative.** If your extension is a REST endpoint, an auth shape, and a
+mapping from the response to records, a spec expresses it — and a spec installs
+anywhere, Cloud included, with nobody's help. Reach for the code tier when a spec
+genuinely cannot carry it: a vendor SDK, pagination the runtime does not model,
+an in-process model, index lifecycle management.
+
+Which families accept which tier is the capability matrix in
+[§17.8](architecture.md), and it is enforced rather than documented: `tamtree new
+extension --declarative --family vector_stores` refuses, and says why.
+
+---
+
+# The code tier, walked through
+
+The worked example is the real one:
+[`plugins/tamtree-vectorstore-qdrant/`](https://github.com/tamtree/tamtree/tree/main/plugins/tamtree-vectorstore-qdrant).
+It ships in the product, and it was moved out of `packages/server` specifically to
+prove these contracts are sufficient — the existing conformance suite runs against
+it with no assertion changed. Everything below is that plugin.
+
+## 1. Start from the scaffold
+
+```sh
+tamtree new plugin acme-vectorstore --family vector_stores
+```
+
+It renders the whole distribution: `pyproject.toml` with the entry point, a
+`tamtree-plugin.toml` with minimal permissions, a stub implementing the family's
+Protocol with a declared `ExtensionManifest`, and a contract-test subclass. Two
+traps that pass boot and fail at use are already avoided in the stub; both are
+explained in [the interface reference](plugins.md#the-interfaces).
+
+## 2. The manifest, and what it costs you
+
+`tamtree-plugin.toml` lives **inside the import package**, not next to
+`pyproject.toml` — that is where `importlib.resources` finds it in an installed
+wheel. Qdrant's:
+
+```toml
+[plugin]
+name = "tamtree-vectorstore-qdrant"
+version = "0.1.0.dev0"
+kinds = ["vector_store", "plugin"]
+
+[capabilities]
+permissions = ["network", "secrets"]
+
+[contracts]
+sdk = "^1.0"
+```
+
+Three things worth knowing, all of which refuse the boot when wrong:
+
+- **`kinds` must cover every group you register into.** Qdrant declares two:
+  `vector_store` because that is what it is, and `plugin` because its
+  registration is *conditional* and therefore goes through a
+  `register(registry)` callable in `tamtree.plugins` rather than a family entry
+  point naming an instance.
+- **`permissions` are an install-time declaration, not a runtime jail.** What
+  they buy is that the inventory and the marketplace listing tell the truth.
+  `database` is the exception that bites: `host.db()` refuses without it.
+- **No `egress_allowlist` here, deliberately.** An allowlist names hosts the
+  plugin may reach, and Qdrant's endpoint is whatever the operator configured —
+  there is no host to name at authoring time. A placeholder would look like a
+  control while permitting nothing real.
+
+## 3. Declare an `ExtensionManifest`
+
+The plugin manifest describes the *package*. An `ExtensionManifest` describes the
+*extension* — the fields a user fills in, the credential it needs, the copy the
+picker renders. Without one your extension appears in `/api/extensions` as a bare
+name with nowhere for its configuration to live.
+
+```python
+class QdrantAdapter(VectorStoreAdapterBase):
+    name = "qdrant"
+    manifest: ClassVar[ExtensionManifest] = ExtensionManifest(
+        name="qdrant",                       # must equal the registered name
+        display_name="Qdrant",
+        group_label="Bring your own",
+        badges=["local hybrid (RRF)", "filter-grade keyword"],
+        params=[ParamField(name="url", label="Endpoint", type="string", required=True)],
+    )
+```
+
+Note the badges. Qdrant's keyword path is filter-grade, not BM25, and hybrid is
+fused in-process rather than natively — a user choosing a store deserves to know
+that before they index a corpus into it. A manifest that flatters the extension is
+worse than none.
+
+It is a plain class attribute, read reflectively, and **not** a member of the
+family Protocol: `runtime_checkable` would make it mandatory and refuse every
+implementation written before manifests existed.
+
+## 4. Reach the platform through `registry.host`
+
+This is the change that makes extraction possible at all. Before it, an adapter
+needed configuration handed to it by boot code, which meant living inside
+`packages/server`. Now it asks:
+
+```python
+def register(registry: PluginRegistry) -> None:
+    host = registry.host
+    if host is None:                       # ephemeral registry: seed, template, local run
+        return
+    url = host.setting("TAMTREE_QDRANT_URL")
+    if not url:                            # not configured — the default, not an error
+        return
+    try:
+        import qdrant_client                # noqa: F401
+    except ImportError:                     # installed some other way, without the extra
+        return
+    registry.register(
+        GROUP_VECTOR_STORES, "qdrant",
+        QdrantAdapter(url, host.setting("TAMTREE_QDRANT_API_KEY") or None),
+        plugin="tamtree-vectorstore-qdrant",
+    )
+```
+
+**Three quiet returns, and each is load-bearing.** `tamtree seed`, template
+validation and local `tamtree run` build registries with no service behind them —
+raising there breaks commands that never touch a vector store. An unset URL is the
+normal case for most installs. And an `ImportError` at boot is a worse failure
+than an absent adapter.
+
+`host.setting()` reads an **allowlist**; anything else returns `None` rather than
+raising. See [the host services table](plugins.md#reach-host-resources-with-registryhost).
+
+## 5. Test it against the contract
+
+```sh
+tamtree plugin test .
+```
+
+The boot-time `isinstance` check verifies member **presence** only — a method with
+the wrong signature passes boot and fails at use. The contract-test subclass, plus
+mypy over it, is what verifies shape. Qdrant's real acceptance is the shared
+`test_vectorstore_conformance.py`, parametrized over pgvector and Qdrant with no
+store-specific assertions, including `test_tenant_leakage_impossible`.
+
+Tenant isolation is worth dwelling on if you are writing a store adapter. Postgres
+RLS does not reach an external service, so Qdrant carries isolation in the
+collection namespace: one collection per `(workspace, kb)`, named
+`tt-{workspace_id}-{kb_id}`. A caller scoped to workspace B who forges A's `kb_id`
+addresses a collection that was never created — every read `[]`, every write a
+no-op. Whatever mechanism you choose, the conformance suite will ask you to prove
+it.
+
+## 6. Publish it as an extra
+
+First-party plugins live in [`plugins/`](https://github.com/tamtree/tamtree/tree/main/plugins),
+a sibling of `packages/`, and ship as optional extras:
+
+```sh
+pip install "tamtree-server[qdrant]"
+```
+
+**Not in the default install** — that is what keeps the microkernel claim literally
+true, and import-linter Rule 7 enforces the other half: no core package may import
+anything under `plugins/`. Your own plugin publishes to PyPI instead; operators
+install it at image-build time and name it in `TAMTREE_PLUGINS_ALLOWED` (see
+[self-hosting](self-hosting.md#installing-plugins)).
+
+---
+
+# The declarative tier, walked through
+
+```sh
+tamtree new extension acme-tickets --declarative --family knowledge_sources
+```
+
+One YAML file, no Python, installable at runtime on Cloud. The worked example is
+the `acme-tickets` knowledge source in
+[`examples/packages/support-triage-suite/`](https://github.com/tamtree/tamtree/tree/main/examples/packages/support-triage-suite).
+
+```yaml
+apiVersion: tamtree.dev/v1
+kind: KnowledgeSource
+metadata:
+  name: acme-tickets
+spec:
+  kind: acme-tickets              # the source_kind documents reference
+  display_name: Acme Tickets
+  params:                         # the config form, same fields as a node's
+    - {name: project, label: Project, type: string, required: true}
+  credentials:
+    - {type: api_key}             # declared here, bound at install
+  operation:                      # interpreted by the generic §17.3 runtime
+    url: https://api.acme.example/v2/projects/{param.project}/tickets
+    auth: {kind: bearer, credential_field: api_key}
+    pagination: {mode: cursor, cursor_param: cursor, cursor_path: meta.next_cursor}
+    response: {format: json, record_path: data.items}
+  records:                        # one record -> one indexable document
+    id_key: id
+    embed_keys: [subject, body]
+    metadata_keys: [status, priority]
+```
+
+## What is checked, and when
+
+Everything above is validated **when the spec is parsed**, not when it runs —
+which matters, because the alternative is a confusing runtime error on somebody
+else's instance days after install:
+
+- every `{param.x}` must name a declared param;
+- `{credential.y}` requires a declared credential;
+- a `{credential.*}` in the URL's **scheme or host** is refused outright — a
+  redirect or a typo there would exfiltrate the secret itself;
+- `{{` and `}}` escape literal braces, and a stray brace is an error rather than
+  text that reaches the wire looking substituted.
+
+## Install it
+
+```sh
+tamtree template package .
+tamtree template install <package>      # into any workspace
+```
+
+The import pipeline secret-scans the package, installs it as a draft, asks for the
+credential the resource declared, and gates promotion. Then the source is
+selectable when creating a KB, and the studio renders its `params` through the
+generic config form — **no source-specific frontend code**, which is the payoff of
+one manifest shape across both tiers.
+
+## Clashes
+
+A declarative extension may not shadow a code plugin of the same name: the install
+is refused with a 422 naming the plugin. Code wins because an operator-installed
+plugin is a more privileged, more deliberate act than a row of tenant data — but
+the clash is always surfaced, never silent.
+
+(Credential types are the deliberate exception: there a clash is an *error* for
+both carriers, because neither is more authoritative and a silently shadowed type
+would put a user's secret in a differently-shaped record than the form they
+filled in.)
+
+---
+
+## Reference
+
+- [Plugins](plugins.md) — the author kit, `registry.host`, and the full
+  per-protocol interface reference.
+- [Cloud extensibility](cloud-extensibility.md) — why the tier split falls where
+  it does.
+- [Self-hosting](self-hosting.md#installing-plugins) — the operator's side.

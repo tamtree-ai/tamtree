@@ -12,7 +12,32 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ## [Unreleased]
 
+### Changed
+
+- **⚠️ The Qdrant vector store is now an optional extra.** It moved out of
+  `tamtree-server` into its own distribution and installs with
+  `pip install "tamtree-server[qdrant]"`. Behaviour is unchanged — same adapter,
+  same collection layout, same data — but a plain install that previously picked
+  it up from `TAMTREE_QDRANT_URL` **will not register it after upgrade**. Install
+  the extra and restart; a KB pointed at `qdrant` without it now fails with a
+  message naming the extra rather than a bare "unknown vector store". pgvector,
+  the default, is unaffected.
+
 ### Added
+
+- **Extension scaffolds** — `tamtree new plugin <name> --family <family>` renders
+  a complete plugin distribution for any extension family, and `tamtree new
+  extension <name> --declarative --family <family>` renders the YAML equivalent.
+  Asking for a tier a family does not support is refused with the reason.
+- **A per-protocol interface reference** in the plugin guide: every extension
+  family and `ee/` hook with its members, signatures, registry key and
+  contract-test base — checked against the live Protocols by a drift test.
+- **Better plugin boot errors** — a refused registration now names the protocol
+  member that is missing, rather than only the protocol.
+- **Documented third-party plugin install** — a pinned
+  `deploy/docker/third-party-plugins.txt` consumed by a Dockerfile stage, plus
+  `TAMTREE_PLUGINS_ALLOWED`. Plugin install stays a build-time action; there is
+  still no runtime install API.
 
 - **Polling triggers** — a *Poll for new data* trigger checks any JSON endpoint
   on a schedule and starts runs for what's new, deduplicating against a durable

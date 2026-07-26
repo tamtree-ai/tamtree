@@ -30,9 +30,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# External Qdrant vector store (P6.3). `pip install tamtree-server[qdrant]`;
-# the adapter lazy-imports this and stays unregistered when it is absent.
-qdrant = ["qdrant-client>=1.12"]
+# External Qdrant vector store. `pip install tamtree-server[qdrant]` — the
+# adapter is its own distribution under plugins/ (G11), discovered by entry
+# point, so this extra pulls in the plugin rather than the vendor client.
+qdrant = ["tamtree-vectorstore-qdrant"]
 # S3-compatible object store (WS8/§18.1). `pip install tamtree-server[s3]`;
 # s3store.py lazy-imports boto3, so `file://` deployments never need it. It is
 # already present in the production image via tamtree-nodes.
@@ -44,12 +45,12 @@ tamtree = "tamtree_server.cli:main"
 [project.entry-points."tamtree.plugins"]
 server-credentials = "tamtree_server.credentials:register"
 server-pgvector = "tamtree_server.pgvector_adapter:register"
-server-qdrant = "tamtree_server.qdrant_adapter:register"
 server-pgvector-memory = "tamtree_server.pgvector_memory:register"
 
 [tool.uv.sources]
 tamtree-sdk = { workspace = true }
 tamtree-engine = { workspace = true }
+tamtree-vectorstore-qdrant = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

@@ -20,10 +20,11 @@ Which families accept which tier is the **family capability matrix** in
 only" carries its reason. [Cloud extensibility](cloud-extensibility.md) explains
 why the split falls where it does.
 
-> **Worked references** — one per tier — are in progress: an extracted
-> vector-store adapter for the code tier, and a YAML-only knowledge source for
-> the declarative tier. Until they land, the in-repo example below is the code
-> tier's reference.
+> **[Building a plugin](building-a-plugin.md)** walks both tiers end to end
+> against the shipped worked references: the extracted
+> [Qdrant adapter](https://github.com/tamtree/tamtree/tree/main/plugins/tamtree-vectorstore-qdrant)
+> for the code tier, and a YAML-only knowledge source for the declarative tier.
+> This page is the contract detail behind it.
 
 The rest of this page is the **code tier**. Everything extensible in Tamtree —
 guardrail detectors, eval judges, memory / knowledge / skill sources,

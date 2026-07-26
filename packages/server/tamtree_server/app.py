@@ -235,11 +235,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     configure_credentials(engine=engine, crypto=crypto)
     from tamtree_server.pgvector_adapter import configure as configure_pgvector
     from tamtree_server.pgvector_memory import configure as configure_pgvector_memory
-    from tamtree_server.qdrant_adapter import configure as configure_qdrant
 
     configure_pgvector(engine=engine)
     configure_pgvector_memory(engine=engine)
-    configure_qdrant(url=settings.qdrant_url, api_key=settings.qdrant_api_key)
     # Built here rather than at V1Deps so `registry.host` can carry it (§17.8);
     # the same instance is handed to /v1 below.
     from tamtree_server.objectstore import build_object_store

@@ -14,6 +14,19 @@ from tamtree_sdk.vectorstore import VectorStoreAdapter
 
 __all__ = ["UnknownVectorStoreError", "resolve_adapter"]
 
+# The one operator-visible consequence of G11: adapters that used to be part of
+# `packages/server` are now optional extras, so an upgrade can leave a KB naming
+# a store that is simply not installed. A name here is a *string*, never an
+# import — Rule 7 forbids the core from reaching into `plugins/`, and this file
+# is the reason that rule needs stating: a hint is not a dependency.
+_EXTRA_HINTS: dict[str, str] = {
+    "qdrant": (
+        "The Qdrant adapter ships as an extra — install it with "
+        "`pip install 'tamtree-server[qdrant]'`, set TAMTREE_QDRANT_URL, and restart "
+        "(plugin discovery is boot-time)."
+    ),
+}
+
 
 class UnknownVectorStoreError(LookupError):
     """The KB names a vector store that no registered adapter provides.
@@ -26,7 +39,11 @@ class UnknownVectorStoreError(LookupError):
         self.name = name
         self.registered = registered
         listed = ", ".join(registered) or "(none)"
-        super().__init__(f"unknown vector store {name!r}; registered stores: {listed}")
+        message = f"unknown vector store {name!r}; registered stores: {listed}"
+        hint = _EXTRA_HINTS.get(name)
+        if hint is not None:
+            message += f". {hint}"
+        super().__init__(message)
 
 
 def resolve_adapter(registry: PluginRegistry, name: str) -> VectorStoreAdapter:

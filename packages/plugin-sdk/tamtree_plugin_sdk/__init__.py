@@ -50,6 +50,7 @@ from tamtree_sdk import PluginCapabilities as PluginCapabilities
 from tamtree_sdk import PluginContracts as PluginContracts
 from tamtree_sdk import PluginManifest as PluginManifest
 from tamtree_sdk import PluginManifestError as PluginManifestError
+from tamtree_sdk import PluginRegistry as PluginRegistry
 from tamtree_sdk import PortSpec as PortSpec
 from tamtree_sdk import ProgrammaticNode as ProgrammaticNode
 from tamtree_sdk import Reranker as Reranker
@@ -65,9 +66,35 @@ from tamtree_sdk import VectorStoreAdapter as VectorStoreAdapter
 from tamtree_sdk import VectorStoreAdapterBase as VectorStoreAdapterBase
 from tamtree_sdk import WorkspaceContext as WorkspaceContext
 from tamtree_sdk import WorkspaceResolver as WorkspaceResolver
+from tamtree_sdk.groups import ENTRY_POINT_GROUPS as ENTRY_POINT_GROUPS
+from tamtree_sdk.groups import GROUP_CREDENTIAL_PROVIDERS as GROUP_CREDENTIAL_PROVIDERS
+from tamtree_sdk.groups import GROUP_CREDENTIAL_TYPES as GROUP_CREDENTIAL_TYPES
+from tamtree_sdk.groups import GROUP_EMBEDDING_PROVIDERS as GROUP_EMBEDDING_PROVIDERS
+from tamtree_sdk.groups import GROUP_EVAL_JUDGES as GROUP_EVAL_JUDGES
+from tamtree_sdk.groups import GROUP_GUARDRAILS as GROUP_GUARDRAILS
+from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES as GROUP_KNOWLEDGE_SOURCES
+from tamtree_sdk.groups import GROUP_MEMORY_STORES as GROUP_MEMORY_STORES
+from tamtree_sdk.groups import GROUP_NODES as GROUP_NODES
+from tamtree_sdk.groups import GROUP_RERANKERS as GROUP_RERANKERS
+from tamtree_sdk.groups import GROUP_SKILL_SOURCES as GROUP_SKILL_SOURCES
+from tamtree_sdk.groups import GROUP_TOOLS as GROUP_TOOLS
+from tamtree_sdk.groups import GROUP_VECTOR_STORES as GROUP_VECTOR_STORES
 
 __all__ = [
     "CONTRACTS_VERSION",
+    "ENTRY_POINT_GROUPS",
+    "GROUP_CREDENTIAL_PROVIDERS",
+    "GROUP_CREDENTIAL_TYPES",
+    "GROUP_EMBEDDING_PROVIDERS",
+    "GROUP_EVAL_JUDGES",
+    "GROUP_GUARDRAILS",
+    "GROUP_KNOWLEDGE_SOURCES",
+    "GROUP_MEMORY_STORES",
+    "GROUP_NODES",
+    "GROUP_RERANKERS",
+    "GROUP_SKILL_SOURCES",
+    "GROUP_TOOLS",
+    "GROUP_VECTOR_STORES",
     "AdapterCapabilities",
     "AssetInfo",
     "AssetSource",
@@ -105,6 +132,7 @@ __all__ = [
     "PluginContracts",
     "PluginManifest",
     "PluginManifestError",
+    "PluginRegistry",
     "PortSpec",
     "ProgrammaticNode",
     "Reranker",

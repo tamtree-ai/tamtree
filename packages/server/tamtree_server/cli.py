@@ -145,11 +145,9 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     configure_credentials(engine=db_engine, crypto=crypto)
     from tamtree_server.pgvector_adapter import configure as configure_pgvector
     from tamtree_server.pgvector_memory import configure as configure_pgvector_memory
-    from tamtree_server.qdrant_adapter import configure as configure_qdrant
 
     configure_pgvector(engine=db_engine)
     configure_pgvector_memory(engine=db_engine)
-    configure_qdrant(url=settings.qdrant_url, api_key=settings.qdrant_api_key)
     from tamtree_server.plugin_boot import build_registry
 
     # Built before discovery so `registry.host` can carry it (§17.8).

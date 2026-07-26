@@ -172,6 +172,13 @@ published as extras of the server distribution — `pip install
 tamtree-server[qdrant]`. They are still boot-time code, so the same restart rule
 applies; what differs is that they are ours, versioned with the release.
 
+> ⚠️ **Upgrading with Qdrant.** The Qdrant adapter used to be part of
+> `tamtree-server`, so a plain install picked it up from `TAMTREE_QDRANT_URL`
+> alone. It is now an extra: after upgrading, `pip install
+> "tamtree-server[qdrant]"` and restart, or KBs pointed at `qdrant` will fail
+> with a message naming the extra. Nothing about the adapter's behaviour or your
+> stored data changed. pgvector, the default, is unaffected.
+
 ## Secrets & transport
 
 - `TAMTREE_ROOT_KEY` (credential encryption) and `TAMTREE_JWT_SECRET` (sessions)

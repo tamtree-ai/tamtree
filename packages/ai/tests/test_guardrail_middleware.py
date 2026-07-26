@@ -171,7 +171,7 @@ class RecordingEvents:
     def __init__(self) -> None:
         self.lifecycle: list[RunEvent] = []
 
-    async def publish(self, event: RunEvent) -> str:
+    async def publish(self, event: RunEvent, *, workspace_id: str = "ws") -> str:
         self.lifecycle.append(event)
         return f"1-{len(self.lifecycle)}"
 

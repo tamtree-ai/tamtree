@@ -328,7 +328,8 @@ class GuardrailActivities:
                         action=decision.action,
                         detail=decision.detail,
                         retracted_step_id=retracted,
-                    )
+                    ),
+                    workspace_id=inp.run.workspace_id,
                 )
 
     async def _load_texts(self, inp: "AsyncGuardrailInput") -> tuple[list[str], list[str]]:

@@ -190,7 +190,7 @@ class SpyEvents:
     def __init__(self) -> None:
         self.lifecycle: list[RunEvent] = []
 
-    async def publish(self, event: RunEvent) -> str:
+    async def publish(self, event: RunEvent, *, workspace_id: str = "ws") -> str:
         self.lifecycle.append(event)
         return str(len(self.lifecycle))
 

@@ -51,8 +51,8 @@ async def test_replay_from_start_is_complete_and_seq_monotonic(
 ) -> None:
     run_id = "run-full"
     for step in ("a", "b", "c"):
-        await stream.publish(_step_start(run_id, step))
-    await stream.publish(_run_complete(run_id))
+        await stream.publish(_step_start(run_id, step), workspace_id="ws")
+    await stream.publish(_run_complete(run_id), workspace_id="ws")
 
     received = await _collect(stream, run_id)
     assert [event.event for _, event in received] == [
@@ -70,12 +70,15 @@ async def test_last_event_id_replays_exactly_the_missed_events_then_live(
     stream: RedisRunEventStream,
 ) -> None:
     run_id = "run-reconnect"
-    ids = [await stream.publish(_step_start(run_id, step)) for step in ("a", "b", "c")]
+    ids = [
+        await stream.publish(_step_start(run_id, step), workspace_id="ws")
+        for step in ("a", "b", "c")
+    ]
 
     consumer = asyncio.create_task(_collect(stream, run_id, last_event_id=ids[1]))
     await asyncio.sleep(0.2)  # consumer is live-tailing past the replayed backlog
     assert not consumer.done()
-    await stream.publish(_run_complete(run_id))
+    await stream.publish(_run_complete(run_id), workspace_id="ws")
 
     received = await asyncio.wait_for(consumer, timeout=5)
     assert [event.seq for _, event in received] == [3, 4]  # no gap, no duplicates
@@ -107,7 +110,7 @@ async def test_close_run_starts_post_terminal_ttl(
     stream: RedisRunEventStream, redis_client: Redis
 ) -> None:
     run_id = "run-ttl"
-    await stream.publish(_step_start(run_id, "a"))
+    await stream.publish(_step_start(run_id, "a"), workspace_id="ws")
     assert await redis_client.ttl(f"run:{run_id}:events") == -1  # no TTL while live
     await stream.close_run(run_id)
     assert 0 < await redis_client.ttl(f"run:{run_id}:events") <= 86_400
@@ -124,11 +127,11 @@ async def test_subscribe_with_tokens_interleaves_live_deltas(
 
     consumer = asyncio.create_task(_collect_tokens())
     await asyncio.sleep(0.1)
-    await stream.publish(_step_start(run_id, "a"))
+    await stream.publish(_step_start(run_id, "a"), workspace_id="ws")
     await stream.publish_token(
         TokenEvent(run_id=run_id, seq=0, ts=datetime.now(UTC), step_id="crew", delta="Hi")
     )
-    await stream.publish(_run_complete(run_id))
+    await stream.publish(_run_complete(run_id), workspace_id="ws")
     received = await asyncio.wait_for(consumer, timeout=5)
     kinds = [event.event for _, event in received]
     assert "step_start" in kinds

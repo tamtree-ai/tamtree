@@ -65,6 +65,7 @@ __all__ = [
     "RunStore",
     "SegmentRunner",
     "SkillScanGateway",
+    "TraceStore",
     "WorkspaceObjectStore",
     "draft_definition_key",
     "nested_trigger_input_key",
@@ -711,13 +712,32 @@ class EventPublisher(Protocol):
     """§6.10 event fan-out. Lifecycle events ride the replayable Redis
     Stream (`run:{id}:events`); implementations assign the per-run monotonic
     `seq` and return the stream position (the SSE `id:`). Token deltas ride
-    best-effort pub/sub, excluded from replay."""
+    best-effort pub/sub, excluded from replay.
 
-    async def publish(self, event: "RunEvent") -> str: ...
+    `workspace_id` is required on `publish` (OB-T1): a `RunEvent` carries only
+    its `run_id`, but the implementation that also *persists* the event writes
+    an RLS-scoped row, and no non-owner role can look the workspace up from
+    the run without already knowing it. Every publish site is inside an
+    activity or HTTP handler that has the run in scope, so the caller passes
+    what it already holds rather than the sink re-deriving it."""
+
+    async def publish(self, event: "RunEvent", *, workspace_id: str) -> str: ...
 
     async def publish_token(self, event: "TokenEvent") -> None: ...
 
     async def close_run(self, run_id: str) -> None: ...  # start the 24 h post-terminal TTL
+
+
+@runtime_checkable
+class TraceStore(Protocol):
+    """OB-T1 (WS7) trace lifecycle seam: the persisted `run_events` trace has a
+    per-workspace retention window, swept by the daily `TraceRetentionWorkflow`
+    tick. Row-level deletes, not partition drops — the worker's login is
+    deliberately a non-owner (§10.1) and only the owner may drop a partition."""
+
+    async def purge_expired_events(
+        self, *, now: "datetime", max_deletes_per_workspace: int
+    ) -> int: ...
 
 
 class InMemoryFlowProvider:

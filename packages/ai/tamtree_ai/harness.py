@@ -1485,7 +1485,9 @@ class CrewSegmentRunner:
             )
         # The emitter exists before the graph: the P7.1 guardrail middleware
         # publishes its decisions through it.
-        emitter = CrewEventEmitter(run_id=run.run_id, sink=self._events, rates=rates)
+        emitter = CrewEventEmitter(
+            run_id=run.run_id, workspace_id=run.workspace_id, sink=self._events, rates=rates
+        )
         # P7.4 simulate mode: wrap the runtime so side-effecting tools return
         # mocks (never real effects) and every call is recorded for the
         # eval assertions.

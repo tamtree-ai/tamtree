@@ -70,9 +70,12 @@ _OBSERVE_MAX = 500
 
 @runtime_checkable
 class EventSink(Protocol):
-    """Minimal publish seam — wired to `EventPublisher` at worker boot."""
+    """Minimal publish seam — wired to `EventPublisher` at worker boot, whose
+    signature it must mirror: `workspace_id` is required because the persisting
+    sink (OB-T1) writes an RLS-scoped `run_events` row and a `RunEvent` carries
+    only its `run_id`."""
 
-    async def publish(self, event: RunEvent) -> str: ...
+    async def publish(self, event: RunEvent, *, workspace_id: str) -> str: ...
 
     async def publish_token(self, event: TokenEvent) -> None: ...
 
@@ -108,10 +111,12 @@ class CrewEventEmitter:
         self,
         *,
         run_id: str,
+        workspace_id: str,
         sink: EventSink | None,
         rates: dict[str, Decimal] | None = None,
     ) -> None:
         self._run_id = run_id
+        self._workspace_id = workspace_id
         self._sink = sink
         self._rates = rates
         self._iteration = 0
@@ -145,7 +150,7 @@ class CrewEventEmitter:
     async def _publish(self, event: RunEvent) -> None:
         if self._sink is None:
             return
-        await self._sink.publish(event)
+        await self._sink.publish(event, workspace_id=self._workspace_id)
 
     async def _publish_token(self, event: TokenEvent) -> None:
         if self._sink is None:

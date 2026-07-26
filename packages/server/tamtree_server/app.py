@@ -287,6 +287,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             from tamtree_engine.temporal import connect
 
             from tamtree_server.events import RedisRunEventStream
+            from tamtree_server.runevents import PersistentRunEventSink
 
             try:
                 temporal = await connect(
@@ -308,6 +309,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 from tamtree_server.system_schedules import (
                     ensure_binary_gc_schedule,
                     ensure_online_eval_schedule,
+                    ensure_trace_retention_schedule,
                 )
 
                 try:
@@ -320,6 +322,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     )
                 except Exception as exc:  # best-effort like the connect above
                     logger.warning("binary-gc schedule bootstrap failed: %s", exc)
+                try:
+                    await ensure_trace_retention_schedule(temporal_system)
+                except Exception as exc:  # best-effort like the connect above
+                    logger.warning("trace-retention schedule bootstrap failed: %s", exc)
 
             app.state.v1 = V1Deps(
                 db=engine,
@@ -327,7 +333,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 workspace_id=str(workspace_id),
                 temporal=temporal,
                 temporal_system=temporal_system,
-                events=RedisRunEventStream(Redis.from_url(settings.redis_url)),
+                # OB-T1: Redis stays the live transport; the sink also persists
+                # each lifecycle event to `run_events`, so a finished run's
+                # trace outlives the stream's 24 h TTL. The API's own publish is
+                # the `human_message` reply, which belongs in that trace too.
+                events=PersistentRunEventSink(
+                    RedisRunEventStream(Redis.from_url(settings.redis_url)), engine
+                ),
                 object_store=object_store,
                 crypto=crypto,
             )

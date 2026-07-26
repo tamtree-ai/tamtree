@@ -33,7 +33,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Literal, cast
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -288,6 +288,25 @@ class StudioFlowPage(BaseModel):
 
 class StudioStepPage(BaseModel):
     items: list[StepOut]
+
+
+class RunEventOut(BaseModel):
+    """One persisted §17.4 trace event (OB-T1). `payload` is the whole stored
+    event exactly as it went out on the live stream, so the trace panel renders
+    a replayed run and a live one through the same code."""
+
+    seq: int
+    event: str
+    member: str | None
+    iteration: int | None
+    step_id: str | None
+    created_at: datetime
+    payload: dict[str, Any]
+
+
+class RunEventPage(BaseModel):
+    items: list[RunEventOut]
+    next_after_seq: int | None
 
 
 class StudioRunOut(RunOut):
@@ -1656,6 +1675,11 @@ async def generate_code(
 
 # -- run progress ---------------------------------------------------------------
 
+# OB-T1 trace reads: a page the panel can render at once, and a ceiling that
+# keeps one request from pulling a whole chatty crew run into memory.
+_EVENTS_DEFAULT_LIMIT = 200
+_EVENTS_MAX_LIMIT = 500
+
 
 @studio_flows_router.get("/runs")
 async def list_runs(
@@ -1719,6 +1743,63 @@ async def get_run_steps(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Studio
             )
         ).all()
     return StudioStepPage(items=[StepOut(**dict(row._mapping)) for row in rows])
+
+
+@studio_flows_router.get("/runs/{run_id}/events")
+async def get_run_events(
+    run_id: str,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    after_seq: int = 0,
+    types: str | None = None,
+    limit: int = _EVENTS_DEFAULT_LIMIT,
+) -> RunEventPage:
+    """OB-T1: the run's persisted trace, in `seq` order.
+
+    This is what makes a finished run's story survive — the live Redis stream
+    (`…/stream`) expires 24 h after the run ends, this does not (until the
+    workspace's retention window). `types` is a comma-separated filter over the
+    §17.4 discriminator; `after_seq` is the cursor.
+
+    Every query carries the `created_at >=` bound partition pruning needs: the
+    run's own `created_at`, minus a day of slack for a run that crossed
+    midnight on a month boundary.
+    """
+    limit = max(1, min(limit, _EVENTS_MAX_LIMIT))
+    wanted = [kind for kind in (types or "").split(",") if kind.strip()]
+    params: dict[str, Any] = {
+        "id": run_id,
+        "ws": ctx.workspace_id,
+        "after_seq": after_seq,
+        "limit": limit,
+    }
+    where = [
+        "run_id = :id",
+        "workspace_id = :ws",
+        "created_at >= :floor",
+        "seq > :after_seq",
+    ]
+    if wanted:
+        where.append("event = ANY(:types)")
+        params["types"] = [kind.strip() for kind in wanted]
+    async with _tx(deps, ctx.workspace_id) as conn:
+        run = await _fetch_run(conn, ctx.workspace_id, run_id)
+        params["floor"] = run.created_at - timedelta(days=1)
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT seq, event, member, iteration, step_id, created_at, payload"
+                    f" FROM run_events WHERE {' AND '.join(where)}"
+                    " ORDER BY seq LIMIT :limit"
+                ),
+                params,
+            )
+        ).all()
+    items = [RunEventOut(**dict(row._mapping)) for row in rows]
+    return RunEventPage(
+        items=items,
+        next_after_seq=items[-1].seq if len(items) == limit else None,
+    )
 
 
 @studio_flows_router.get("/runs/{run_id}/nodes/{node_id}/output")

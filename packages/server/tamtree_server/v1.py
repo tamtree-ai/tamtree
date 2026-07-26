@@ -67,7 +67,7 @@ from tamtree_server.concurrency import (
     concurrency_exceeded,
 )
 from tamtree_server.crypto import EnvelopeCrypto
-from tamtree_server.events import TERMINAL_EVENTS, RedisRunEventStream, run_sse_frames
+from tamtree_server.events import TERMINAL_EVENTS, RunEventStream, run_sse_frames
 from tamtree_server.ratelimit import KeyRateLimiter, RateLimited
 
 _McpEndpoint = Callable[..., Awaitable[None]]
@@ -129,7 +129,9 @@ class V1Deps:
     registry: PluginRegistry
     workspace_id: str
     temporal: TemporalClient | None = None
-    events: RedisRunEventStream | None = None
+    # The §6.10 shape, not the Redis class: OB-T1's `PersistentRunEventSink`
+    # wraps the transport to also persist, and drops in here unchanged.
+    events: RunEventStream | None = None
     object_store: ObjectStore | None = None  # draft-run snapshots + output reads (P2.6)
     crypto: EnvelopeCrypto | None = None  # credential envelope crypto (P4.1, §7)
     temporal_system: TemporalClient | None = None  # tamtree-system ns (KB ingest, P6.1)
@@ -1375,7 +1377,8 @@ async def _publish_human_message(deps: V1Deps, run_id: str, message: HumanMessag
             seq=0,
             ts=datetime.now(UTC),
             content=content,
-        )
+        ),
+        workspace_id=deps.workspace_id,
     )
 
 

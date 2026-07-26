@@ -93,6 +93,8 @@ from tamtree_engine.models import (
     SkillScanResult,
     StepRecord,
     StepResult,
+    TraceRetentionInput,
+    TraceRetentionResult,
     TriggeredRun,
     UsageTotals,
     WorkflowPlan,
@@ -124,6 +126,7 @@ from tamtree_engine.stores import (
     RunStore,
     SegmentRunner,
     SkillScanGateway,
+    TraceStore,
     WorkspaceObjectStore,
     draft_definition_key,
     gc_orphan_binaries,
@@ -143,6 +146,7 @@ from tamtree_engine.workflows import (
     PromotionWorkflow,
     ScheduleFireWorkflow,
     SkillScanWorkflow,
+    TraceRetentionWorkflow,
 )
 
 __version__ = "0.1.0.dev0"
@@ -253,6 +257,10 @@ __all__ = [
     "StepOutcome",
     "StepRecord",
     "StepResult",
+    "TraceRetentionInput",
+    "TraceRetentionResult",
+    "TraceRetentionWorkflow",
+    "TraceStore",
     "TriggeredRun",
     "UsageTotals",
     "ValidationIssue",

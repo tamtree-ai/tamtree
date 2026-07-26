@@ -47,6 +47,7 @@ with workflow.unsafe.imports_passed_through():
         PromotionWorkflow,
         ScheduleFireWorkflow,
         SkillScanWorkflow,
+        TraceRetentionWorkflow,
     )
 
 # tamtree packages are deterministic from workflow code (the kernel does no
@@ -186,6 +187,7 @@ WORKFLOWS: list[type] = [
     ScheduleFireWorkflow,
     SkillScanWorkflow,
     TestConnectionWorkflow,
+    TraceRetentionWorkflow,
 ]
 
 

@@ -919,6 +919,25 @@ class BinaryGcResult(BaseModel):
     deleted: int = 0
 
 
+# -- OB-T1 persisted-trace retention (tamtree-system) ----------------------------
+
+
+class TraceRetentionInput(BaseModel):
+    """`TraceRetentionWorkflow` argument (tamtree-system, OB-T1): one daily
+    sweep of `run_events` past each workspace's `trace_retention_days` window.
+    `max_deletes_per_workspace` bounds a single tick so a large backlog drains
+    over several days rather than holding one long transaction — the cutoff
+    makes every tick idempotent."""
+
+    max_deletes_per_workspace: int = 50_000
+
+
+class TraceRetentionResult(BaseModel):
+    """How many expired trace rows the sweep deleted."""
+
+    deleted: int = 0
+
+
 # -- P7.6 online quality (tamtree-system) ----------------------------------------
 
 

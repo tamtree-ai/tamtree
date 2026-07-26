@@ -7376,6 +7376,10 @@
           "threads_dispatched": {
             "title": "Threads Dispatched",
             "type": "integer"
+          },
+          "trace_events_deleted": {
+            "title": "Trace Events Deleted",
+            "type": "integer"
           }
         },
         "required": [
@@ -7384,6 +7388,7 @@
           "conversations_deleted",
           "memories_deleted",
           "feedback_deleted",
+          "trace_events_deleted",
           "kb_documents_deleted",
           "assets_deleted",
           "threads_dispatched",
@@ -7901,6 +7906,101 @@
           "steps"
         ],
         "title": "RunDetail",
+        "type": "object"
+      },
+      "RunEventOut": {
+        "description": "One persisted \u00a717.4 trace event (OB-T1). `payload` is the whole stored\nevent exactly as it went out on the live stream, so the trace panel renders\na replayed run and a live one through the same code.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "event": {
+            "title": "Event",
+            "type": "string"
+          },
+          "iteration": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Iteration"
+          },
+          "member": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Member"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "step_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step Id"
+          }
+        },
+        "required": [
+          "seq",
+          "event",
+          "member",
+          "iteration",
+          "step_id",
+          "created_at",
+          "payload"
+        ],
+        "title": "RunEventOut",
+        "type": "object"
+      },
+      "RunEventPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RunEventOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_after_seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next After Seq"
+          }
+        },
+        "required": [
+          "items",
+          "next_after_seq"
+        ],
+        "title": "RunEventPage",
         "type": "object"
       },
       "RunOut": {

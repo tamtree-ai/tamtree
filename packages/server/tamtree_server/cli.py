@@ -177,7 +177,16 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     # static import here would drag langchain/langgraph into the server
     # (§20.2 rule 3), so the boot factory resolves dynamically and the
     # runner lazy-loads the harness stack on the first crew segment.
-    events = RedisRunEventStream(Redis.from_url(settings.redis_url))
+    # OB-T1: the worker publishes nearly every lifecycle event, so this is the
+    # composition point that turns the ephemeral §6.10 stream into a persisted
+    # trace. Redis first (the live surface never waits on Postgres), then a
+    # buffered, fail-soft write to `run_events`.
+    from tamtree_server.runevents import PersistentRunEventSink, PgTraceStore
+
+    events = PersistentRunEventSink(
+        RedisRunEventStream(Redis.from_url(settings.redis_url)), db_engine
+    )
+    traces = PgTraceStore(db_engine, object_store)
     from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor
     from tamtree_server.tool_runtime_wiring import build_tool_runtime
 
@@ -242,6 +251,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         # on the side of §20.2 rule 4 where `tamtree_nodes` may be imported.
         declarative_nodes=PostgresDeclarativeNodeGate(db_engine, registry=registry),
         events=events,
+        traces=traces,  # OB-T1: the daily `run_events` retention sweep
         # Same root key as the API (§7): the worker decrypts model credentials
         # sealed by /api/models. With an ephemeral dev key both processes must
         # share TAMTREE_ROOT_KEY for stored keys to resolve.

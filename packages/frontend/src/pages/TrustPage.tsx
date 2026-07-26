@@ -17,6 +17,7 @@ import { SetupBanner } from '../trust/SetupBanner';
 import { WiderProtections } from '../trust/WiderProtections';
 import { AddRuleWizard } from '../trust/wizard/AddRuleWizard';
 import type { WizardKind } from '../trust/wizard/KindStep';
+import { RANGES, type RangeKey } from '../lib/trust';
 
 export function TrustPage() {
   const [wizardOpen, setWizardOpen] = useState(false);
@@ -28,6 +29,21 @@ export function TrustPage() {
   const openWizard = (kind?: WizardKind) => {
     setWizardKind(kind);
     setWizardOpen(true);
+  };
+
+  // U1: one shared time window for the whole page. `RecentActivity`'s range
+  // switch drives `RuleGroups`'s "stepped in" counts and `ActivityFeed`'s
+  // default window too, so the numbers on screen can't disagree about what
+  // period they describe. A bucket click on the chart narrows the feed to
+  // that exact slice; changing the range clears the narrowing, since the
+  // clicked bucket no longer corresponds to anything on screen.
+  const [range, setRange] = useState<RangeKey>('7d');
+  const activeRange = RANGES.find((r) => r.key === range) ?? RANGES[1];
+  const [activeWindow, setActiveWindow] = useState<{ from: string; to: string } | null>(null);
+
+  const handleRangeChange = (next: RangeKey) => {
+    setRange(next);
+    setActiveWindow(null);
   };
 
   return (
@@ -47,15 +63,19 @@ export function TrustPage() {
       <SetupBanner />
 
       <div className="mt-6">
-        <RecentActivity />
+        <RecentActivity range={range} onRangeChange={handleRangeChange} onSelectBucket={setActiveWindow} />
       </div>
 
       <div className="mt-6">
-        <RuleGroups onAddRule={() => openWizard('write_rule')} />
+        <RuleGroups onAddRule={() => openWizard('write_rule')} days={activeRange.days} />
       </div>
 
       <div className="mt-6">
-        <ActivityFeed />
+        <ActivityFeed
+          days={activeRange.days}
+          activeWindow={activeWindow}
+          onClearWindow={() => setActiveWindow(null)}
+        />
       </div>
 
       <div className="mt-6">

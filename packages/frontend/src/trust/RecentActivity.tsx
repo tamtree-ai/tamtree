@@ -13,6 +13,7 @@ import { useState } from 'react';
 import { TrustTimeline } from '../components/TrustTimeline';
 import { StatTile } from '../components/ui/stat-tile';
 import { cn } from '../lib/utils';
+import { RANGES, type RangeKey } from '../lib/trust';
 import {
   actionOutcome,
   getGuardrailStats,
@@ -20,24 +21,20 @@ import {
   type GuardrailBucketOut,
 } from '../lib/guardrails';
 
-type RangeKey = '24h' | '7d' | '30d';
-
-const RANGES: { key: RangeKey; label: string; days: number; bucket: 'hour' | 'day' }[] = [
-  { key: '24h', label: '24 hours', days: 1, bucket: 'hour' },
-  // 7 days is the default: on a quiet workspace a 24-hour view is usually a
-  // flat zero line, which is the wrong first impression of a working product.
-  { key: '7d', label: '7 days', days: 7, bucket: 'day' },
-  { key: '30d', label: '30 days', days: 30, bucket: 'day' },
-];
-
 export interface RecentActivityProps {
-  /** Narrows the activity feed below to one bucket's window (wired up when
-   * that feed lands). */
+  /** Controlled range — omit to let the component own its own state (e.g. in
+   * isolation/tests). `TrustPage` controls this so `RuleGroups` and
+   * `ActivityFeed` read the same window (U1). */
+  range?: RangeKey;
+  onRangeChange?: (range: RangeKey) => void;
+  /** Narrows the activity feed below to one bucket's window. */
   onSelectBucket?: (range: { from: string; to: string }) => void;
 }
 
-export function RecentActivity({ onSelectBucket }: RecentActivityProps) {
-  const [range, setRange] = useState<RangeKey>('7d');
+export function RecentActivity({ range: controlledRange, onRangeChange, onSelectBucket }: RecentActivityProps) {
+  const [internalRange, setInternalRange] = useState<RangeKey>('7d');
+  const range = controlledRange ?? internalRange;
+  const setRange = onRangeChange ?? setInternalRange;
   const active = RANGES.find((r) => r.key === range) ?? RANGES[1];
 
   const stats = useQuery({

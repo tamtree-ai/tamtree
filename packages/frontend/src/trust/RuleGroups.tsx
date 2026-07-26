@@ -68,15 +68,24 @@ export function errorMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : 'Something went wrong.';
 }
 
-export function RuleGroups({ onAddRule }: { onAddRule: () => void }) {
+export function RuleGroups({
+  onAddRule,
+  days = WINDOW_DAYS,
+}: {
+  onAddRule: () => void;
+  /** Shares `RecentActivity`'s window (U1) so "stepped in" counts here never
+   * disagree with the hero tiles above. Defaults to the pre-U1 fallback for
+   * standalone use (e.g. tests). */
+  days?: number;
+}) {
   const { data: session } = useSession();
   const canGovern = session?.role === 'owner' || session?.role === 'admin';
 
   const policiesQuery = useQuery({ queryKey: ['policies'], queryFn: listPolicies });
   const guardrailsQuery = useQuery({ queryKey: ['guardrails'], queryFn: listGuardrails });
   const statsQuery = useQuery({
-    queryKey: ['guardrail-stats', WINDOW_DAYS],
-    queryFn: () => getGuardrailStats(WINDOW_DAYS),
+    queryKey: ['guardrail-stats', days],
+    queryFn: () => getGuardrailStats(days),
   });
 
   if (policiesQuery.isError || guardrailsQuery.isError) {

@@ -145,5 +145,50 @@ describe('ActivityFeed', () => {
       expect(await screen.findByText('Check errored')).toBeTruthy();
       expect(screen.queryByText(/couldn.t run — show them/)).toBeNull();
     });
+
+    // U4: the toggle must be reversible, not one-way.
+    it('lets the reveal be collapsed again', async () => {
+      stubApi({
+        judge: null,
+        events: [event({ id: 'e1', detector: 'moderation', action: 'allow', detector_error: true })],
+      });
+      mount();
+
+      const reveal = await screen.findByText(/1 check couldn.t run — show them/);
+      fireEvent.click(reveal);
+      expect(await screen.findByText('Check errored')).toBeTruthy();
+
+      const hide = screen.getByText(/Hide 1 check that couldn.t run/);
+      fireEvent.click(hide);
+
+      expect(await screen.findByText(/1 check couldn.t run — show them/)).toBeTruthy();
+      expect(screen.queryByText('Check errored')).toBeNull();
+    });
+  });
+
+  // U2: the SDK's raw exception string (e.g. "detector error (RuntimeError):
+  // …", packages/sdk/tamtree_sdk/guardrails.py:229) must never reach the UI.
+  it('never renders a raw exception string for an errored check', async () => {
+    stubApi({
+      judge: null,
+      events: [
+        event({
+          id: 'e1',
+          detector: 'moderation',
+          action: 'allow',
+          detector_error: true,
+          detail: 'detector error (RuntimeError): no guardrail_judge model configured',
+        }),
+      ],
+    });
+    mount();
+
+    fireEvent.click(await screen.findByText(/couldn.t run — show them/));
+
+    expect(screen.queryByText(/RuntimeError/)).toBeNull();
+    expect(screen.queryByText(/detector error/)).toBeNull();
+    expect(
+      await screen.findByText('The reply went out unchecked while this check is being fixed.'),
+    ).toBeTruthy();
   });
 });

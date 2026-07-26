@@ -40,9 +40,22 @@ import {
 } from '../lib/guardrails';
 import { cn } from '../lib/utils';
 
-const WINDOW_DAYS = 14;
+const DEFAULT_WINDOW_DAYS = 14;
 
-export function ActivityFeed() {
+export interface ActivityFeedProps {
+  /** Shares `RecentActivity`'s window (U1) so this feed's default range
+   * never disagrees with the hero tiles above. Defaults to the pre-U1
+   * fallback for standalone use (e.g. tests). Ignored while `activeWindow`
+   * narrows to a specific bucket. */
+  days?: number;
+  /** Narrows the feed to one timeline bucket's exact window, wired from
+   * `RecentActivity`'s chart via `TrustPage` (U1) — clicking a bar answers
+   * "what happened then?" instead of being a silent no-op. */
+  activeWindow?: { from: string; to: string } | null;
+  onClearWindow?: () => void;
+}
+
+export function ActivityFeed({ days = DEFAULT_WINDOW_DAYS, activeWindow, onClearWindow }: ActivityFeedProps) {
   const [detector, setDetector] = useState('all');
   const [action, setAction] = useState('all');
   const [showErrors, setShowErrors] = useState(false);
@@ -51,7 +64,7 @@ export function ActivityFeed() {
   const hasJudge = Boolean(judge.data?.profile_name);
 
   const filters = {
-    days: WINDOW_DAYS,
+    ...(activeWindow ? { from: activeWindow.from, to: activeWindow.to } : { days }),
     limit: 20,
     significant: true,
     ...(detector === 'all' ? {} : { detector }),
@@ -59,7 +72,7 @@ export function ActivityFeed() {
   };
 
   const events = useInfiniteQuery({
-    queryKey: ['guardrail-events', detector, action],
+    queryKey: ['guardrail-events', detector, action, days, activeWindow?.from, activeWindow?.to],
     queryFn: ({ pageParam }) =>
       listGuardrailEvents({ ...filters, cursor: pageParam ?? undefined }),
     initialPageParam: null as string | null,
@@ -67,8 +80,8 @@ export function ActivityFeed() {
   });
   const items: GuardrailEvent[] = events.data?.pages.flatMap((page) => page.items) ?? [];
 
+  const errorCount = items.filter((event) => event.detector_error).length;
   const hideErrors = !hasJudge && !showErrors;
-  const hiddenCount = hideErrors ? items.filter((event) => event.detector_error).length : 0;
   const visible = hideErrors ? items.filter((event) => !event.detector_error) : items;
 
   return (
@@ -79,6 +92,14 @@ export function ActivityFeed() {
           <p className="mt-0.5 text-[12.5px] text-ink-3">
             Real exchanges your checks acted on, most recent first.
           </p>
+          {activeWindow && (
+            <p className="mt-1 text-[12px] text-ink-3">
+              Narrowed to the period you selected on the chart above.{' '}
+              <button type="button" className="text-brand hover:underline" onClick={onClearWindow}>
+                Clear
+              </button>
+            </p>
+          )}
         </div>
         <div className="flex gap-2">
           <Select value={detector} onValueChange={setDetector}>
@@ -135,13 +156,15 @@ export function ActivityFeed() {
         </div>
       )}
 
-      {hideErrors && hiddenCount > 0 && (
+      {!hasJudge && errorCount > 0 && (
         <button
           type="button"
           className="mt-3 text-[12.5px] text-ink-3 hover:text-ink-2"
-          onClick={() => setShowErrors(true)}
+          onClick={() => setShowErrors((shown) => !shown)}
         >
-          … {hiddenCount} {hiddenCount === 1 ? 'check' : 'checks'} couldn’t run — show them
+          {showErrors
+            ? `Hide ${errorCount} ${errorCount === 1 ? 'check' : 'checks'} that couldn’t run`
+            : `… ${errorCount} ${errorCount === 1 ? 'check' : 'checks'} couldn’t run — show them`}
         </button>
       )}
 
@@ -171,9 +194,17 @@ function FeedRow({ event }: { event: GuardrailEvent }) {
       <div className="min-w-0 flex-1">
         <div className="text-[13px] font-medium text-ink">{eventHeadline(event)}</div>
         {/* Detector-authored and it can quote the customer's own words, so it
-            renders as text — never as markup. */}
-        {event.detail && (
-          <p className="mt-0.5 break-words text-[12px] text-ink-3">{event.detail}</p>
+            renders as text — never as markup. `detector_error` details are a
+            raw exception string from the SDK (e.g. "detector error
+            (RuntimeError): …") and must never reach the UI verbatim (U2). */}
+        {event.detector_error ? (
+          <p className="mt-0.5 break-words text-[12px] text-ink-3">
+            {event.action === 'block'
+              ? 'The reply was held back while this check is being fixed.'
+              : 'The reply went out unchecked while this check is being fixed.'}
+          </p>
+        ) : (
+          event.detail && <p className="mt-0.5 break-words text-[12px] text-ink-3">{event.detail}</p>
         )}
         <div className="mt-1 flex flex-wrap items-center gap-2 text-[11.5px] text-ink-3">
           <span>{relativeTime(event.created_at)}</span>

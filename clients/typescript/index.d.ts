@@ -1845,6 +1845,26 @@ export interface components {
             /** Threshold */
             threshold: number;
         };
+        /**
+         * GuardrailBucketOut
+         * @description One point on the Trust Centre timeline (TC-D13): a fixed-width slice
+         *     of the window, gap-filled to zero so the line never has holes.
+         */
+        GuardrailBucketOut: {
+            /** Blocked */
+            blocked: number;
+            /** Errored */
+            errored: number;
+            /**
+             * Start
+             * Format: date-time
+             */
+            start: string;
+            /** Stepped In */
+            stepped_in: number;
+            /** To Human */
+            to_human: number;
+        };
         /** GuardrailEventOut */
         GuardrailEventOut: {
             /** Action */
@@ -1955,6 +1975,8 @@ export interface components {
             by_action: {
                 [key: string]: number;
             };
+            /** By Bucket */
+            by_bucket?: components["schemas"]["GuardrailBucketOut"][];
             /** By Detector */
             by_detector: {
                 [key: string]: number;
@@ -3004,6 +3026,36 @@ export interface components {
         PolicyPage: {
             /** Items */
             items: components["schemas"]["PolicyOut"][];
+        };
+        /**
+         * PolicyPreviewIn
+         * @description T2 (Trust Centre TC-D6): the wizard's "test it" step — a dry run of
+         *     `policy_compliance` against a pasted reply, before the rule is saved.
+         */
+        PolicyPreviewIn: {
+            /** Content Md */
+            content_md: string;
+            /**
+             * Enforcement
+             * @default advisory
+             * @enum {string}
+             */
+            enforcement: "advisory" | "mandatory";
+            /** Name */
+            name: string;
+            /** Sample Reply */
+            sample_reply: string;
+        };
+        /** PolicyPreviewOut */
+        PolicyPreviewOut: {
+            /** Action */
+            action: string;
+            /** Confidence */
+            confidence: number;
+            /** Reason */
+            reason: string | null;
+            /** Violated */
+            violated: boolean;
         };
         /** PolicyUpdate */
         PolicyUpdate: {

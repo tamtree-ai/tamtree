@@ -20,8 +20,8 @@ import json
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime
-from typing import Any, Literal
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
@@ -122,6 +122,17 @@ class GuardrailEventPage(BaseModel):
     next_cursor: str | None = None
 
 
+class GuardrailBucketOut(BaseModel):
+    """One point on the Trust Centre timeline (TC-D13): a fixed-width slice
+    of the window, gap-filled to zero so the line never has holes."""
+
+    start: datetime  # bucket start, UTC
+    stepped_in: int  # action <> 'allow'  — the line
+    blocked: int  # block | retract_and_regenerate      ●
+    to_human: int  # flag | escalate_to_human            ○
+    errored: int  # detector_error                       ◇
+
+
 class GuardrailStatsOut(BaseModel):
     """Windowed aggregates over `guardrail_events`.
 
@@ -137,6 +148,7 @@ class GuardrailStatsOut(BaseModel):
     by_action: dict[str, int]  # every recorded action, including noted allows
     by_detector: dict[str, int]  # non-allow decisions per detector
     detector_errors: int
+    by_bucket: list[GuardrailBucketOut] = Field(default_factory=list)
 
 
 _SELECT = "SELECT detector, enabled, action, fail_closed, tier_override, config FROM guardrails"
@@ -165,6 +177,30 @@ def _decode_cursor(cursor: str) -> tuple[datetime, str]:
         return datetime.fromisoformat(stamp), str(uuid.UUID(event_id))
     except (binascii.Error, UnicodeDecodeError, ValueError) as error:
         raise ApiError(422, "validation_error", "invalid cursor") from error
+
+
+_BUCKET_STEP = {"hour": timedelta(hours=1), "day": timedelta(days=1)}
+
+
+def _bucket_floor(ts: datetime, bucket: str) -> datetime:
+    ts = ts.astimezone(UTC)
+    if bucket == "hour":
+        return ts.replace(minute=0, second=0, microsecond=0)
+    return ts.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def _bucket_range(now: datetime, days: int, bucket: str) -> list[datetime]:
+    """Every bucket start in `[now - days, now]`, inclusive — the gap-fill
+    scaffold so a quiet window still plots a real zero line (TC-D13/R7)."""
+    step = _BUCKET_STEP[bucket]
+    start = _bucket_floor(now - timedelta(days=days), bucket)
+    end = _bucket_floor(now, bucket)
+    buckets = []
+    cursor = start
+    while cursor <= end:
+        buckets.append(cursor)
+        cursor += step
+    return buckets
 
 
 def _row_config(row: Any) -> dict[str, Any]:
@@ -276,10 +312,20 @@ async def put_judge_profile(
 
 @guardrails_router.get("/stats")
 async def guardrail_stats(
-    ctx: WorkspaceDep, deps: DepsDep, days: int = Query(14, ge=1, le=90)
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    days: int = Query(14, ge=1, le=90),
+    bucket: Literal["hour", "day"] | None = Query(None),
 ) -> GuardrailStatsOut:
     """What the guardrails actually did over the window (GP-D6: reports only
-    what `guardrail_events` records — see `GuardrailStatsOut`)."""
+    what `guardrail_events` records — see `GuardrailStatsOut`).
+
+    `bucket` is additive (TC-D8/TC-D13): omitted, the response is unchanged
+    for any existing caller. Given, it adds a gap-filled `by_bucket` series
+    for the Trust Centre timeline — `bucket="hour"` is capped at `days<=2`
+    (48 points) since nothing needs an hourly view further back."""
+    if bucket == "hour" and days > 2:
+        raise ApiError(422, "validation_error", "bucket=hour is only available for days<=2")
     async with _tx(deps, ctx.workspace_id) as conn:
         rows = (
             await conn.execute(
@@ -291,6 +337,41 @@ async def guardrail_stats(
                 {"days": days},
             )
         ).all()
+        by_bucket: list[GuardrailBucketOut] = []
+        if bucket is not None:
+            now = (await conn.execute(text("SELECT now()"))).scalar_one()
+            bucket_rows = (
+                await conn.execute(
+                    text(
+                        "SELECT date_trunc(:bucket, created_at AT TIME ZONE 'UTC')"
+                        "  AT TIME ZONE 'UTC' AS bucket_start,"
+                        " action, detector_error, count(*) AS total"
+                        f" FROM guardrail_events WHERE {_EVENT_WINDOW}"
+                        " GROUP BY bucket_start, action, detector_error"
+                    ),
+                    {"days": days, "bucket": bucket},
+                )
+            ).all()
+            totals: dict[datetime, dict[str, int]] = {
+                start: {"stepped_in": 0, "blocked": 0, "to_human": 0, "errored": 0}
+                for start in _bucket_range(now, days, bucket)
+            }
+            for row in bucket_rows:
+                entry = totals.get(row.bucket_start)
+                if entry is None:  # window-edge rounding — outside the gap-fill range
+                    continue
+                action, total = str(row.action), int(row.total)
+                if row.detector_error:
+                    entry["errored"] += total
+                if action != "allow":
+                    entry["stepped_in"] += total
+                if action in ("block", "retract_and_regenerate"):
+                    entry["blocked"] += total
+                elif action in ("flag", "escalate_to_human"):
+                    entry["to_human"] += total
+            by_bucket = [
+                GuardrailBucketOut(start=start, **totals[start]) for start in sorted(totals)
+            ]
     by_action: dict[str, int] = {}
     by_detector: dict[str, int] = {}
     actions_taken = 0
@@ -309,6 +390,7 @@ async def guardrail_stats(
         by_action=by_action,
         by_detector=by_detector,
         detector_errors=detector_errors,
+        by_bucket=by_bucket,
     )
 
 
@@ -420,11 +502,16 @@ async def list_guardrail_events(
     significant: bool = True,
     limit: int = Query(50, ge=1, le=200),
     cursor: str | None = None,
+    from_at: Annotated[datetime | None, Query(alias="from")] = None,
+    to_at: Annotated[datetime | None, Query(alias="to")] = None,
 ) -> GuardrailEventPage:
     """The workspace's guardrail decision log, newest first.
 
     Keyset-paginated over `(created_at DESC, id DESC)`; `significant` (the
-    default) hides decisions that neither acted nor errored.
+    default) hides decisions that neither acted nor errored. `from`/`to`
+    (TC-D8) are additive and ANDed into the existing `days` window — they are
+    what makes a Trust Centre timeline bucket clickable to its own slice of
+    the feed.
     """
     clauses = [_EVENT_WINDOW]
     params: dict[str, Any] = {"days": days, "limit": limit}
@@ -436,6 +523,12 @@ async def list_guardrail_events(
     if action is not None:
         clauses.append("action = :action")
         params["action"] = action
+    if from_at is not None:
+        clauses.append("created_at >= :from_at")
+        params["from_at"] = from_at
+    if to_at is not None:
+        clauses.append("created_at <= :to_at")
+        params["to_at"] = to_at
     if cursor is not None:
         cursor_at, cursor_id = _decode_cursor(cursor)
         clauses.append(

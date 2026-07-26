@@ -389,6 +389,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../plugin-developer-guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How to build a plugin
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../authoring-nodes/" class="md-nav__link">
         
   
@@ -593,6 +621,34 @@
     
   
     Building a package (end to end)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../building-a-plugin/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building a plugin (both tiers)
   
 
     
@@ -5083,13 +5139,13 @@ GET  /api/flows/{id}/export           flow + dependency closure → template pac
 <tr>
 <td>Model / embedding profile</td>
 <td>✅ <strong>primary</strong> — <code>ModelProfile</code> over LiteLLM</td>
-<td>✅ <code>tamtree.embedding_providers</code> <em>(planned)</em></td>
+<td>✅ <code>tamtree.embedding_providers</code></td>
 <td>config covers every remote API; code is needed only for <strong>in-process</strong> execution LiteLLM cannot express (bundled ONNX, local runtimes)</td>
 </tr>
 <tr>
 <td>Reranker</td>
 <td>✅ <code>ModelProfile</code> with <code>modality: rerank</code></td>
-<td>✅ <code>tamtree.rerankers</code> <em>(planned)</em></td>
+<td>✅ <code>tamtree.rerankers</code></td>
 <td>same split as above</td>
 </tr>
 <tr>
@@ -5215,6 +5271,15 @@ GET  /api/flows/{id}/export           flow + dependency closure → template pac
     <span class="n">uri</span><span class="p">:</span> <span class="nb">str</span><span class="p">;</span> <span class="n">mime_type</span><span class="p">:</span> <span class="nb">str</span><span class="p">;</span> <span class="n">content_ref</span><span class="p">:</span> <span class="nb">str</span>           <span class="c1"># object-store key</span>
     <span class="n">metadata</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>
 
+<span class="k">class</span><span class="w"> </span><span class="nc">IngestContext</span><span class="p">(</span><span class="n">Protocol</span><span class="p">):</span>           <span class="c1"># v2 (D-G8) — what a source may rely on</span>
+    <span class="n">workspace_id</span><span class="p">:</span> <span class="nb">str</span>
+    <span class="n">kb_id</span><span class="p">:</span> <span class="nb">str</span>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">put_object</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">data</span><span class="p">:</span> <span class="nb">bytes</span><span class="p">,</span> <span class="n">mime_type</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span> <span class="o">...</span>   <span class="c1"># content_ref</span>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">credential</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">credential_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]:</span> <span class="o">...</span>  <span class="c1"># no workspace_id (BC-D)</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">http</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">SafeHttpClient</span><span class="p">:</span> <span class="o">...</span>          <span class="c1"># egress-policed; a vendor SDK bypasses it</span>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">report_stage</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">stage</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span> <span class="o">...</span>  <span class="c1"># best-effort; never fails an ingest</span>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">emit_child</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">doc</span><span class="p">:</span> <span class="n">SourceDocument</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span> <span class="o">...</span>  <span class="c1"># discovery; idempotent on uri</span>
+
 <span class="k">class</span><span class="w"> </span><span class="nc">KnowledgeSource</span><span class="p">(</span><span class="n">Protocol</span><span class="p">):</span>
     <span class="n">kind</span><span class="p">:</span> <span class="n">ClassVar</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span>                     <span class="c1"># &quot;upload&quot; | &quot;url&quot; | plugin-defined</span>
     <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">fetch</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">config</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">],</span>
@@ -5227,6 +5292,17 @@ GET  /api/flows/{id}/export           flow + dependency closure → template pac
     <span class="n">kind</span><span class="p">:</span> <span class="n">ClassVar</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span>                     <span class="c1"># &quot;inline&quot; | &quot;git&quot; | plugin-defined</span>
     <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">fetch</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">config</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="n">SkillDocument</span><span class="p">]:</span> <span class="o">...</span>
     <span class="c1"># All fetched skills enter scan_status=pending quarantine (WS3) — the source cannot bypass it.</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">EmbeddingProvider</span><span class="p">(</span><span class="n">Protocol</span><span class="p">):</span>       <span class="c1"># tamtree.embedding_providers (D-G7)</span>
+    <span class="n">name</span><span class="p">:</span> <span class="n">ClassVar</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span>
+    <span class="n">dim</span><span class="p">:</span> <span class="n">ClassVar</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span>                   <span class="c1"># per-width pgvector index; not discoverable at call time</span>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">embed</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">texts</span><span class="p">:</span> <span class="n">Sequence</span><span class="p">[</span><span class="nb">str</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">list</span><span class="p">[</span><span class="nb">float</span><span class="p">]]:</span> <span class="o">...</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Reranker</span><span class="p">(</span><span class="n">Protocol</span><span class="p">):</span>                <span class="c1"># tamtree.rerankers (D-G7)</span>
+    <span class="n">name</span><span class="p">:</span> <span class="n">ClassVar</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">rerank</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">workspace_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">query</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">candidates</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="n">ScoredChunk</span><span class="p">],</span>
+                     <span class="o">*</span><span class="p">,</span> <span class="n">top_n</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">profile</span><span class="p">:</span> <span class="nb">dict</span> <span class="o">|</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="n">ScoredChunk</span><span class="p">]:</span> <span class="o">...</span>
+    <span class="c1"># Subset of `candidates`, capped at top_n, scores non-increasing. May drop; never invents.</span>
 
 <span class="k">class</span><span class="w"> </span><span class="nc">CredentialProvider</span><span class="p">(</span><span class="n">Protocol</span><span class="p">):</span>
     <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">get</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">workspace_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">credential_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]:</span> <span class="o">...</span>
@@ -5249,6 +5325,12 @@ tamtree.memory_stores          MemoryStore implementations
 tamtree.skill_sources          SkillSource implementations
 tamtree.knowledge_sources      KnowledgeSource implementations
 tamtree.vector_stores          VectorStoreAdapter implementations (§17.5)
+tamtree.embedding_providers    EmbeddingProvider implementations — the IN-PROCESS case only
+                               (bundled ONNX, local runtimes); every hosted embedding API is
+                               a ModelProfile over LiteLLM (D-G7)
+tamtree.rerankers              Reranker implementations — same split, plus a pipeline
+                               position (over-fetch -&gt; rerank -&gt; cut to k) that the platform
+                               has to invoke rather than configure
 tamtree.credential_providers   CredentialProvider implementations
 tamtree.credential_types       CredentialTypeSpec values — DATA, not an implementation:
                                no Protocol, no _FAMILY_PROTOCOLS entry; read through
@@ -5278,6 +5360,9 @@ tamtree.plugins                ee/ hook implementations (§17.7)
 <p><strong><code>PluginRegistry</code></strong> (one class, <code>packages/sdk</code>): discovers all entry-point groups at startup, validates each plugin's manifest — <strong>contract-semver mismatch ⇒ fail fast, plugin refused with a clear error</strong> (never a runtime surprise) — enforces declared capabilities (a plugin without <code>network</code> gets no egress; undeclared <code>secrets</code> access is refused), and exposes typed lookups (<code>registry.guardrails()</code>, <code>registry.judges()</code>, <code>registry.memory_stores()</code>, …). It is the <strong>only</strong> code that imports plugin modules; core packages resolve everything through it via <code>RuntimeContext</code> (§6.5). Built-in implementations (<code>packages/guardrails</code>, <code>packages/evals</code>, <code>packages/nodes</code>) register through the same mechanism — first-party code gets no private path.</p>
 <p><strong>One resolution point per family, two tiers behind it (D-G5).</strong> <code>ServerIngestor</code> resolves a knowledge source through <code>resolve_knowledge_source()</code>, which checks the registry first and then the workspace's declarative rows, returning one handle either way. Nothing downstream knows which tier answered — the property that lets a family gain the declarative tier without disturbing its code tier.</p>
 <p><strong>Code wins a name clash</strong>, and the clash is always surfaced, never silent: a 422 on the resource write naming the conflicting plugin, and a boot warning for a row that predates the plugin. An operator-installed plugin is a more privileged, more deliberate act than a row of tenant data, so letting the row shadow it would be a privilege inversion. Warn rather than refuse on the boot path, because one workspace's data must not be able to stop the instance.</p>
+<p><strong>One inventory and one probe for every family (G9).</strong> <code>GET /api/extensions?family=&lt;group short name&gt;</code> merges both tiers into one list — <code>{name, family, tier, manifest, declared, capabilities, plugin, enabled}</code> — and <code>POST /api/extensions/{family}/{name}/probe</code> validates a candidate connection <em>before</em> it is saved. The UI branches on <code>tier</code> only to show provenance; it never branches on vendor, because <strong>the manifest is the API</strong>: <code>manifest.params</code> and <code>manifest.credentials</code> are <code>ParamField</code> / <code>CredentialRequirement</code> (D-G2), so one React component (<code>ExtensionConfigForm</code>) renders every extension's config using the same field renderers the node inspector uses. Adding a vendor therefore ships no frontend code. Three rules: a disabled plugin's extensions do not appear at all (the same treatment <code>GET /v1/node-types</code> gives its nodes); an implementation that declares no manifest gets a synthesized one and <code>declared: false</code>, so an author can tell "not yet declared" from "declared minimally"; and a probe on an extension that does not declare <code>supports_probe</code> is a <strong>404, not a silent success</strong> — enforceable because <code>register</code> refuses a manifest that declares <code>supports_probe</code> without a callable <code>probe</code>. <code>/api/vector-stores</code> remains as a superset-compatible, deprecated alias while the frontend migrates.</p>
+<p><strong><code>IngestContext</code> v2 is what makes real knowledge sources buildable (D-G8).</strong> v1 handed a source <code>{workspace_id, kb_id, put_object}</code> and nothing else, which is why every credential-bearing or discovery-shaped source had to be written <em>inside</em> <code>packages/server</code>, reaching past the contract to the server's own tables: an S3 source needs a credential, a Drive source needs a credential and OAuth refresh, a crawl needs to create child documents, a long fetch needs to say where it has got to. The four additions above close that, with two properties worth stating. <code>credential()</code> takes <strong>no <code>workspace_id</code></strong> — the context is already scoped, and accepting one would invite a source to pass someone else's; <code>HostServices.credential</code> enforces the scope regardless (BC-D). <code>emit_child()</code> owns keying, dedupe, status rows and pruning on the platform's side, idempotent on <code>(parent, uri)</code>, so the discovery pattern is a contract rather than something each source reimplements. Additive for the <em>source</em> side (BC-A) — <code>upload</code> and <code>url</code> call none of it and produce byte-identical output — but a context providing only <code>put_object</code> is no longer an <code>IngestContext</code>, which is the honest reading: the contract is what a source may rely on.</p>
+<p><strong>Why embedding and rerank get a code tier and chat does not (D-G7).</strong> D9 reserved <code>tamtree.model_providers</code> so <em>"the manifest format never changes if that decision is revisited"</em>; this is <strong>not</strong> that revision. The distinction is one specific, statable thing: <strong>in-process execution.</strong> A chat model is always an HTTP endpoint, so LiteLLM plus a <code>ModelProfile</code> covers every provider and there is no chat case configuration cannot express — CrewAI, which ships native SDKs for six providers, still exposes no custom-LLM extension point at all. An <em>embedder</em> is sometimes not an endpoint: a bundled ONNX model or a local runtime executes inside the worker process, and there is nothing for a gateway to call. A reranker inherits that argument and adds one more — its position in the retrieval pipeline (over-fetch → rerank → cut to <code>k</code>) is platform behaviour, which needs something to invoke. <code>embed_texts</code> consults <code>registry.embedding_providers()</code> before the router path, so a profile naming a registered provider runs in-process and everything else is unchanged.</p>
 <p><strong>Credential types are data, and both carriers are allowed.</strong> <code>CredentialTypeSpec</code> describes fields and an auth kind — no behaviour — so it travels either as an entry-point contribution from a code package or as <code>spec.credential_types</code> on a template package. Deliberately <em>not</em> an eighth <code>ResourceKind</code>: a credential type is install-time vocabulary, not something a user CRUDs, and a kind would imply a resource surface we do not want. The merge is built-in → registry → declarative, and it is the <em>whole</em> vocabulary — listing, create validation and test-connection all resolve against it, so a contributed type is never listable-but-unusable.</p>
 <p><strong>A duplicate type name is refused at boot</strong>, naming both contributors, rather than last-write-wins. Note the deliberate asymmetry with knowledge sources, where <strong>code wins</strong> a name clash: a source has a privilege ordering to appeal to — an operator-installed plugin is the more deliberate act than tenant data — and a credential type does not, because both carriers are equally authoritative. A silently shadowed credential type would mean a user's secret landing in a differently-shaped record than the form they filled in, so ambiguity has to be an error.</p>
 <p><strong>Plugin trust model (SEC-G1 — stated honestly):</strong> in-process Python plugins cannot be sandboxed; the capability manifest is a <em>declaration</em>, enforceable only at install/boot time, never a runtime jail. The real controls: plugins load <strong>only</strong> from packages installed in the image/venv at boot (no runtime install/upload API in v1); optional <code>TAMTREE_PLUGINS_ALLOWED</code> (comma-separated names, §18.1) — when set, the registry refuses anything not listed; the boot-time plugin inventory (name, version, manifest hash) is written to <code>audit_log</code>.

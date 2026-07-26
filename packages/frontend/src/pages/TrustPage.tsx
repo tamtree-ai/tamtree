@@ -1,0 +1,70 @@
+/**
+ * /trust — the Trust Centre (TC-D1): one page answering "is my AI okay"
+ * for policies and guardrails together, replacing the separate /policies
+ * and /guardrails screens (both now redirect here). Proof before config
+ * (TC-D2): setup → this week → trend → your rules → what the checks did →
+ * wider protections → change history. All seven sections now land.
+ */
+
+import { useState } from 'react';
+
+import { Button } from '../components/ui/button';
+import { ActivityFeed } from '../trust/ActivityFeed';
+import { ChangeHistory } from '../trust/ChangeHistory';
+import { RecentActivity } from '../trust/RecentActivity';
+import { RuleGroups } from '../trust/RuleGroups';
+import { SetupBanner } from '../trust/SetupBanner';
+import { WiderProtections } from '../trust/WiderProtections';
+import { AddRuleWizard } from '../trust/wizard/AddRuleWizard';
+import type { WizardKind } from '../trust/wizard/KindStep';
+
+export function TrustPage() {
+  const [wizardOpen, setWizardOpen] = useState(false);
+  // Undefined for the header button (start at "what kind of rule?"); the
+  // Voice & brand footer link already implies "write a rule" so it skips
+  // straight past that question.
+  const [wizardKind, setWizardKind] = useState<WizardKind | undefined>(undefined);
+
+  const openWizard = (kind?: WizardKind) => {
+    setWizardKind(kind);
+    setWizardOpen(true);
+  };
+
+  return (
+    <div className="p-8">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold text-ink">Trust</h1>
+          <p className="mt-1 max-w-3xl text-sm text-ink-3">
+            Everything your AI is told to do, and everything it&apos;s protected from.
+          </p>
+        </div>
+        <Button onClick={() => openWizard()}>Add a rule</Button>
+      </div>
+
+      <AddRuleWizard isOpen={wizardOpen} onClose={() => setWizardOpen(false)} initialKind={wizardKind} />
+
+      <SetupBanner />
+
+      <div className="mt-6">
+        <RecentActivity />
+      </div>
+
+      <div className="mt-6">
+        <RuleGroups onAddRule={() => openWizard('write_rule')} />
+      </div>
+
+      <div className="mt-6">
+        <ActivityFeed />
+      </div>
+
+      <div className="mt-6">
+        <WiderProtections />
+      </div>
+
+      <div className="mt-6">
+        <ChangeHistory />
+      </div>
+    </div>
+  );
+}

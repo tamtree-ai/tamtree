@@ -14,7 +14,7 @@
         <link rel="prev" href="../quickstart/">
       
       
-        <link rel="next" href="../authoring-nodes/">
+        <link rel="next" href="../plugin-developer-guide/">
       
       
         
@@ -444,6 +444,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#installing-plugins" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Installing plugins
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#secrets-transport" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -513,6 +524,34 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../plugin-developer-guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How to build a plugin
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -738,6 +777,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../building-a-plugin/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building a plugin (both tiers)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -925,6 +992,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#installing-plugins" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Installing plugins
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#secrets-transport" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1097,6 +1175,88 @@ identity shared by every workspace — appropriate for self-host,
 single-tenant, or dedicated-tier deployments only. Pooled multi-tenant SaaS
 requires <strong>per-workspace</strong> AWS credentials, attached to the model profile in
 the encrypted credential store.</p>
+</blockquote>
+<h2 id="installing-plugins">Installing plugins<a class="headerlink" href="#installing-plugins" title="Permanent link">&para;</a></h2>
+<p>Tamtree has two extension tiers and they install completely differently. Getting
+this distinction right saves most of the operator questions:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Declarative extension</th>
+<th>Code plugin</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ships as</td>
+<td>YAML inside a template package</td>
+<td>a Python distribution (a wheel)</td>
+</tr>
+<tr>
+<td>Installed by</td>
+<td>a <strong>workspace admin</strong>, at runtime, through template import</td>
+<td><strong>you</strong>, at image-build time</td>
+</tr>
+<tr>
+<td>Needs a restart</td>
+<td>no</td>
+<td>yes — discovery is boot-time</td>
+</tr>
+<tr>
+<td>Needs you at all</td>
+<td>no</td>
+<td>yes</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Declarative extensions need nothing from an operator.</strong> They are data: they go
+through the normal template import pipeline (secret-scanned, draft-installed,
+slot-bound, promotion-gated) and become available in the workspace that imported
+them. Nothing below applies to them.</p>
+<p><strong>Code plugins are installed into the image, at build time.</strong> This is the whole
+posture, and it is deliberate: a plugin runs in-process with the kernel, so the
+set of loadable code belongs to the artifact you review, sign and roll back —
+not to the state of a running container. Tamtree therefore ships <strong>no runtime
+install or upload API</strong> (SEC-G1), and the dev-only <code>TAMTREE_DEV_PLUGINS_DIR</code>
+<strong>refuses to boot under <code>TAMTREE_ENV=prod</code></strong> so that the allowlist can never be
+bypassed by pointing it at arbitrary code.</p>
+<p>Two steps, both required:</p>
+<ol>
+<li><strong>Pin the plugin in <code>deploy/docker/third-party-plugins.txt</code></strong> and build the
+   image. It is an ordinary pip requirements file consumed by a dedicated
+   Dockerfile stage; pin exactly (<code>==</code>) and prefer a <code>--hash</code>, or the image you
+   tested is not the image you shipped. The file is empty in a stock build.</li>
+</ol>
+<div class="highlight"><pre><span></span><code>acme-tamtree-confluence==1.2.0
+</code></pre></div>
+<ol>
+<li><strong>Name it in <code>TAMTREE_PLUGINS_ALLOWED</code></strong> (comma-separated plugin manifest
+   names). Installed-but-unlisted is refused at boot, by design: the allowlist is
+   what makes the loadable set an explicit decision rather than a side effect of
+   what happens to be in the venv.</li>
+</ol>
+<div class="highlight"><pre><span></span><code>TAMTREE_PLUGINS_ALLOWED=acme-tamtree-confluence
+</code></pre></div>
+<p>Leaving it empty means "every installed plugin is allowed" — acceptable for a
+   single-operator self-host, but set it explicitly in anything shared.</p>
+<p>At boot the registry validates each plugin's <code>tamtree-plugin.toml</code>: contract
+semver against this build, declared kinds against the groups it registers into,
+and declared permissions against what it calls. Any mismatch <strong>refuses the boot
+with a named reason</strong> rather than degrading — a plugin that half-loads is worse
+than one that does not load.</p>
+<p>First-party optional integrations (for example the Qdrant vector store) are not
+third-party plugins: they live in the repo's <code>plugins/</code> directory and are
+published as extras of the server distribution — <code>pip install
+tamtree-server[qdrant]</code>. They are still boot-time code, so the same restart rule
+applies; what differs is that they are ours, versioned with the release.</p>
+<blockquote>
+<p>⚠️ <strong>Upgrading with Qdrant.</strong> The Qdrant adapter used to be part of
+<code>tamtree-server</code>, so a plain install picked it up from <code>TAMTREE_QDRANT_URL</code>
+alone. It is now an extra: after upgrading, <code>pip install
+"tamtree-server[qdrant]"</code> and restart, or KBs pointed at <code>qdrant</code> will fail
+with a message naming the extra. Nothing about the adapter's behaviour or your
+stored data changed. pgvector, the default, is unaffected.</p>
 </blockquote>
 <h2 id="secrets-transport">Secrets &amp; transport<a class="headerlink" href="#secrets-transport" title="Permanent link">&para;</a></h2>
 <ul>

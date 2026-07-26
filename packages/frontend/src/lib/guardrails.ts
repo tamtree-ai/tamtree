@@ -58,6 +58,18 @@ export interface GuardrailEventPage {
 }
 
 /**
+ * One point on the Trust Centre timeline (TC-D13): a fixed-width slice of the
+ * window, gap-filled to zero server-side so the line never has holes.
+ */
+export interface GuardrailBucketOut {
+  start: string;
+  stepped_in: number;
+  blocked: number;
+  to_human: number;
+  errored: number;
+}
+
+/**
  * Note the absence of a "checks run" total: the runtime does not record a
  * clean pass, so no such number exists. `by_action.allow` counts *noted*
  * allows — a verdict that carried a detail, or a check that errored and
@@ -69,6 +81,7 @@ export interface GuardrailStats {
   by_action: Record<string, number>;
   by_detector: Record<string, number>;
   detector_errors: number;
+  by_bucket: GuardrailBucketOut[];
 }
 
 export interface GuardrailEventFilters {
@@ -78,6 +91,9 @@ export interface GuardrailEventFilters {
   significant?: boolean;
   limit?: number;
   cursor?: string;
+  /** ISO datetimes — narrows the window, e.g. to one timeline bucket. */
+  from?: string;
+  to?: string;
 }
 
 export const listGuardrails = () => api<{ items: GuardrailRule[] }>('/api/guardrails');
@@ -96,8 +112,11 @@ export const putJudgeProfile = (profileName: string | null) =>
     body: { profile_name: profileName },
   });
 
-export const getGuardrailStats = (days = 14) =>
-  api<GuardrailStats>(`/api/guardrails/stats?days=${days}`);
+export function getGuardrailStats(days = 14, bucket?: 'hour' | 'day') {
+  const params = new URLSearchParams({ days: String(days) });
+  if (bucket) params.set('bucket', bucket);
+  return api<GuardrailStats>(`/api/guardrails/stats?${params.toString()}`);
+}
 
 export function listGuardrailEvents(filters: GuardrailEventFilters = {}) {
   const params = new URLSearchParams();

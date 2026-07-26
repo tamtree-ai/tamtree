@@ -1,0 +1,586 @@
+/**
+ * T10/T11 — "Your rules" (TC-D2): the three plain-language groups a
+ * non-technical owner reads to answer "what is my AI following?". Voice &
+ * brand is backed by policies (`GET /api/policies`); Safety & privacy and
+ * Quality & accuracy are backed by the guardrail registry, split by the real
+ * tier field via `groupForDetector` (`lib/trust.ts`) — no keyword-guessing.
+ *
+ * `ProtectionRow`/`OrphanRow` are ported here from `GuardrailsPage.tsx`
+ * (unchanged behaviour) so the old page can import them rather than carry a
+ * second copy until it's deleted in T20. The one real change: the "see your
+ * policies" note used to link to `/trust` from a different page — now that
+ * Voice & brand lives in-page, it's a real anchor.
+ *
+ * Per-group "stepped in" counts come straight from `stats.by_detector`
+ * (TC-D4): a `policy_compliance` hit can't be attributed to one policy, so
+ * that count is surfaced once, on the Voice & brand card, and individual
+ * policy rows show no fired count of their own.
+ */
+
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import type { ReactNode } from 'react';
+import { Link } from 'react-router';
+
+import { Badge } from '../components/ui/badge';
+import { Button } from '../components/ui/button';
+import { EmptyState } from '../components/ui/empty-state';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../components/ui/select';
+import { Switch } from '../components/ui/switch';
+import { relativeTime } from '../lib/format';
+import {
+  ACTION_DEFAULT,
+  ACTION_OPTIONS,
+  DETECTOR_ORDER,
+  detectorCopy,
+  getGuardrailStats,
+  getJudgeProfile,
+  listGuardrails,
+  putJudgeProfile,
+  resetGuardrail,
+  tierLabel,
+  upsertGuardrail,
+  type GuardrailRule,
+} from '../lib/guardrails';
+import { listModelProfiles } from '../lib/models';
+import { deletePolicy, listPolicies, type Policy } from '../lib/policies';
+import { enforcementLabel, groupForDetector } from '../lib/trust';
+import { useSession } from '../lib/session';
+
+const WINDOW_DAYS = 14;
+
+/** Registry order for the eight first-party checks; anything else sorts after. */
+export function displayOrder(a: GuardrailRule, b: GuardrailRule): number {
+  const rank = (rule: GuardrailRule) => {
+    const index = DETECTOR_ORDER.indexOf(rule.detector as (typeof DETECTOR_ORDER)[number]);
+    return index === -1 ? DETECTOR_ORDER.length : index;
+  };
+  return rank(a) - rank(b) || a.detector.localeCompare(b.detector);
+}
+
+export function errorMessage(cause: unknown): string {
+  return cause instanceof Error ? cause.message : 'Something went wrong.';
+}
+
+export function RuleGroups({ onAddRule }: { onAddRule: () => void }) {
+  const { data: session } = useSession();
+  const canGovern = session?.role === 'owner' || session?.role === 'admin';
+
+  const policiesQuery = useQuery({ queryKey: ['policies'], queryFn: listPolicies });
+  const guardrailsQuery = useQuery({ queryKey: ['guardrails'], queryFn: listGuardrails });
+  const statsQuery = useQuery({
+    queryKey: ['guardrail-stats', WINDOW_DAYS],
+    queryFn: () => getGuardrailStats(WINDOW_DAYS),
+  });
+
+  if (policiesQuery.isError || guardrailsQuery.isError) {
+    return (
+      <section>
+        <h2 className="text-[15px] font-semibold text-ink">Your rules</h2>
+        <p className="mt-4 text-sm text-critical-ink">
+          Couldn’t load your rules — refresh to try again.
+        </p>
+      </section>
+    );
+  }
+
+  if (!policiesQuery.data || !guardrailsQuery.data) {
+    return (
+      <section>
+        <h2 className="text-[15px] font-semibold text-ink">Your rules</h2>
+        <p className="mt-4 text-sm text-ink-3">Loading…</p>
+      </section>
+    );
+  }
+
+  const policies = policiesQuery.data.items;
+  const hasMandatoryPolicy = policies.some((policy) => policy.enforcement === 'mandatory');
+
+  const rules = [...guardrailsQuery.data.items].sort(displayOrder);
+  const known = rules.filter((rule) => rule.passes.length > 0 || !rule.overridden);
+  // An override whose plugin is gone: nothing left to configure, only to remove.
+  const orphans = rules.filter((rule) => rule.passes.length === 0 && rule.overridden);
+  const safetyRules = known.filter(
+    (rule) => groupForDetector(rule.detector) === 'safety_and_privacy',
+  );
+  const qualityRules = known.filter(
+    (rule) => groupForDetector(rule.detector) === 'quality_and_accuracy',
+  );
+
+  const stats = statsQuery.data;
+  const sumStepped = (list: GuardrailRule[]): number | undefined =>
+    stats ? list.reduce((total, rule) => total + (stats.by_detector[rule.detector] ?? 0), 0) : undefined;
+  const safetySteppedIn = sumStepped(safetyRules);
+  // TC-D4: `policy_compliance` can't be attributed to one policy, so this is
+  // the only "stepped in" count Voice & brand gets — one number, not a sum.
+  const voiceSteppedIn = stats ? (stats.by_detector.policy_compliance ?? 0) : undefined;
+
+  return (
+    <section>
+      <h2 className="text-[15px] font-semibold text-ink">Your rules</h2>
+      <p className="mt-0.5 text-[12.5px] text-ink-3">
+        What your AI is told to do, and what runs automatically on every reply.
+      </p>
+
+      <div className="mt-4 flex flex-col gap-4">
+        <GroupCard
+          id="voice-and-brand"
+          title="Voice & brand"
+          subtitle="The rules you’ve written — tone, promises, and things your AI should always or never say."
+          meta={`${policies.length} ${policies.length === 1 ? 'rule' : 'rules'} · ${
+            voiceSteppedIn ?? '—'
+          } stepped in`}
+          footer={
+            <button
+              type="button"
+              className="text-[12.5px] font-medium text-brand hover:underline"
+              onClick={onAddRule}
+            >
+              + Add a rule
+            </button>
+          }
+        >
+          {policies.length === 0 ? (
+            <EmptyState
+              className="border-0"
+              title="No policies yet."
+              detail="Rules you write will appear here."
+              action={
+                <Button className="mt-3" variant="soft" size="sm" onClick={onAddRule}>
+                  Add your first rule
+                </Button>
+              }
+            />
+          ) : (
+            policies.map((policy) => (
+              <PolicyRow key={policy.id} policy={policy} canGovern={canGovern} />
+            ))
+          )}
+        </GroupCard>
+
+        <GroupCard
+          id="safety-and-privacy"
+          title="Safety & privacy"
+          subtitle="Automatic checks that run on every reply — instant, no AI review needed."
+          meta={`instant · ${safetySteppedIn ?? '—'} stepped in`}
+        >
+          {safetyRules.length === 0 ? (
+            <EmptyState className="border-0" title="No checks in this group." />
+          ) : (
+            safetyRules.map((rule) => (
+              <ProtectionRow key={rule.detector} rule={rule} canGovern={canGovern} lockedOn={false} />
+            ))
+          )}
+        </GroupCard>
+
+        <GroupCard
+          id="quality-and-accuracy"
+          title="Quality & accuracy"
+          subtitle="Deeper checks an AI reviewer runs after the reply goes out."
+          meta={<JudgeMeta canGovern={canGovern} />}
+        >
+          {qualityRules.length === 0 ? (
+            <EmptyState className="border-0" title="No checks in this group." />
+          ) : (
+            qualityRules.map((rule) => (
+              <ProtectionRow
+                key={rule.detector}
+                rule={rule}
+                canGovern={canGovern}
+                lockedOn={rule.detector === 'policy_compliance' && hasMandatoryPolicy}
+              />
+            ))
+          )}
+        </GroupCard>
+      </div>
+
+      <p className="mt-3 rounded border border-hairline bg-neutral-soft px-3.5 py-3 text-[12.5px] text-ink-2">
+        <span className="font-semibold text-ink">Instant vs after the reply:</span> instant
+        checks run before anything reaches the customer. Deep AI-judged checks run seconds later
+        so nobody waits — if one fails, the reply is retracted and you’re notified. Guardrails
+        supplement your other safeguards; they don’t replace them.
+      </p>
+
+      {orphans.length > 0 && (
+        <div className="mt-5">
+          <h3 className="text-[13px] font-semibold text-ink-2">No longer installed</h3>
+          <p className="mt-0.5 text-[12.5px] text-ink-3">
+            These settings are left over from a plugin that isn’t installed any more. They do
+            nothing until it returns.
+          </p>
+          <div className="mt-2 overflow-hidden rounded border border-hairline bg-surface">
+            {orphans.map((rule) => (
+              <OrphanRow key={rule.detector} rule={rule} canGovern={canGovern} />
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function GroupCard({
+  id,
+  title,
+  subtitle,
+  meta,
+  footer,
+  children,
+}: {
+  id: string;
+  title: string;
+  subtitle: string;
+  meta: ReactNode;
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section id={id} className="overflow-hidden rounded border border-hairline bg-surface shadow-card">
+      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-hairline px-4 py-3">
+        <div>
+          <h3 className="text-[14px] font-semibold text-ink">{title}</h3>
+          <p className="mt-0.5 text-[12px] text-ink-3">{subtitle}</p>
+        </div>
+        <span className="shrink-0 text-[12px] text-ink-3">{meta}</span>
+      </div>
+      {children}
+      {footer && <div className="border-t border-hairline px-4 py-2.5 text-right">{footer}</div>}
+    </section>
+  );
+}
+
+/**
+ * The Quality & accuracy card's meta line doubles as judge-model management —
+ * the only place `/trust` can change the reviewer once one is set (`SetupBanner`
+ * only handles the unset case, T7). Ported behaviour from the old page's
+ * `JudgeCard` (GuardrailsPage.tsx, R4): change the model, and flag one that's
+ * been deleted out from under the setting rather than silently treating it as
+ * unset.
+ */
+function JudgeMeta({ canGovern }: { canGovern: boolean }) {
+  const queryClient = useQueryClient();
+  const judge = useQuery({ queryKey: ['guardrail-judge-profile'], queryFn: getJudgeProfile });
+  const models = useQuery({ queryKey: ['models'], queryFn: listModelProfiles });
+  const [editing, setEditing] = useState(false);
+
+  const save = useMutation({
+    mutationFn: (profileName: string | null) => putJudgeProfile(profileName),
+    onSuccess: () => {
+      setEditing(false);
+      void queryClient.invalidateQueries({ queryKey: ['guardrail-judge-profile'] });
+    },
+  });
+
+  const current = judge.data?.profile_name ?? null;
+  const profiles = models.data?.items ?? [];
+  const missing = current !== null && profiles.length > 0 && !profiles.some((p) => p.name === current);
+
+  if (editing) {
+    return (
+      <Select
+        value={current ?? 'none'}
+        onValueChange={(value) => save.mutate(value === 'none' ? null : value)}
+        disabled={save.isPending}
+      >
+        <SelectTrigger aria-label="Reviewer model" className="h-7 w-[170px] text-[12px]">
+          <SelectValue placeholder="Choose a model" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="none">Not set</SelectItem>
+          {profiles.map((profile) => (
+            <SelectItem key={profile.id} value={profile.name}>
+              {profile.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    );
+  }
+
+  return (
+    <span aria-label="Quality & accuracy reviewer">
+      after the reply ·{' '}
+      {missing ? (
+        <span className="text-warning-ink">“{current}” is no longer a model profile</span>
+      ) : current ? (
+        `reviewer: ${current}`
+      ) : (
+        'no reviewer set'
+      )}
+      {canGovern && (
+        <>
+          {' '}
+          <button
+            type="button"
+            className="text-brand hover:underline"
+            onClick={() => setEditing(true)}
+          >
+            Change
+          </button>
+        </>
+      )}
+      {save.isError && <span className="ml-1 text-critical-ink">{errorMessage(save.error)}</span>}
+    </span>
+  );
+}
+
+function PolicyRow({ policy, canGovern }: { policy: Policy; canGovern: boolean }) {
+  const queryClient = useQueryClient();
+  const mandatory = policy.enforcement === 'mandatory';
+  const remove = useMutation({
+    mutationFn: () => deletePolicy(policy.id),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['policies'] }),
+  });
+  const locked = mandatory && !canGovern;
+
+  return (
+    <div className="border-b border-hairline p-4 last:border-b-0">
+      <div className="flex items-start gap-3">
+        <span aria-hidden className="text-[16px] leading-6">
+          ⚖️
+        </span>
+        <Link to={`/trust/policies/${policy.id}`} className="group min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[13.5px] font-medium text-ink group-hover:text-brand">
+              {policy.name}
+            </span>
+            <Badge tone={mandatory ? 'critical' : 'neutral'}>
+              {enforcementLabel(policy.enforcement)}
+            </Badge>
+          </div>
+          <p className="mt-1 text-[12.5px] text-ink-3">
+            v{policy.version} · {relativeTime(policy.updated_at)}
+          </p>
+        </Link>
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={locked || remove.isPending}
+          title={locked ? 'Only owners and admins can remove a mandatory policy' : undefined}
+          onClick={() => remove.mutate()}
+        >
+          Remove
+        </Button>
+      </div>
+      {remove.isError && (
+        <p className="mt-2 pl-[28px] text-[12px] text-critical-ink">{errorMessage(remove.error)}</p>
+      )}
+    </div>
+  );
+}
+
+export function ProtectionRow({
+  rule,
+  canGovern,
+  lockedOn,
+}: {
+  rule: GuardrailRule;
+  canGovern: boolean;
+  lockedOn: boolean;
+}) {
+  const queryClient = useQueryClient();
+  const [advanced, setAdvanced] = useState(false);
+  const copy = detectorCopy(rule.detector);
+
+  const save = useMutation({
+    mutationFn: (patch: Partial<GuardrailRule>) =>
+      // PUT replaces the whole override row, so every field travels — sending
+      // only the changed one would silently reset the others to defaults.
+      upsertGuardrail(rule.detector, {
+        enabled: patch.enabled ?? rule.enabled,
+        action: patch.action !== undefined ? patch.action : rule.action,
+        fail_closed: patch.fail_closed ?? rule.fail_closed,
+        tier_override:
+          patch.tier_override !== undefined
+            ? (patch.tier_override as 'inline' | 'async' | null)
+            : (rule.tier_override as 'inline' | 'async' | null),
+        config: rule.config,
+      }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['guardrails'] }),
+  });
+
+  const reset = useMutation({
+    mutationFn: () => resetGuardrail(rule.detector),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['guardrails'] }),
+  });
+
+  const disabled = !canGovern || save.isPending || reset.isPending;
+  const switchLabel = `${copy.name} — turn ${rule.enabled ? 'off' : 'on'}`;
+  // Moving a deep check inline buys certainty with latency and model spend on
+  // every single reply. The architecture requires saying so where it's chosen.
+  const inlineJudgeWarning = rule.tier_override === 'inline' && isJudgeDetector(rule.detector);
+
+  return (
+    <div className="border-b border-hairline p-4 last:border-b-0">
+      <div className="flex items-start gap-3">
+        <span aria-hidden className="text-[18px] leading-6">
+          {copy.icon}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[13.5px] font-medium text-ink">{copy.name}</span>
+            <span className="rounded-full bg-neutral-soft px-2 py-0.5 text-[11.5px] text-ink-2">
+              {tierLabel(rule.tier)}
+            </span>
+            {rule.overridden && (
+              <span className="rounded-full bg-brand-soft px-2 py-0.5 text-[11.5px] font-medium text-brand">
+                Customised
+              </span>
+            )}
+          </div>
+          <p className="mt-1 text-[12.5px] text-ink-3">{copy.description}</p>
+          {lockedOn && (
+            <p className="mt-1.5 text-[12px] text-ink-2">
+              Always on while a mandatory policy exists —{' '}
+              <a href="#voice-and-brand" className="text-brand hover:underline">
+                see your policies
+              </a>
+              .
+            </p>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <Select
+            // Null means "whatever the detector decided" — see ACTION_DEFAULT.
+            value={rule.action ?? ACTION_DEFAULT}
+            onValueChange={(action) =>
+              save.mutate({ action: action === ACTION_DEFAULT ? null : action })
+            }
+            disabled={disabled}
+          >
+            <SelectTrigger aria-label={`${copy.name} — what happens`} className="w-[148px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {ACTION_OPTIONS.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Switch
+            aria-label={switchLabel}
+            checked={rule.enabled}
+            disabled={disabled || (lockedOn && rule.enabled)}
+            onCheckedChange={(enabled) => save.mutate({ enabled })}
+          />
+        </div>
+      </div>
+
+      <div className="mt-2 flex flex-wrap items-center gap-3 pl-[30px]">
+        <button
+          type="button"
+          className="text-[12px] text-ink-3 hover:text-ink-2"
+          aria-expanded={advanced}
+          onClick={() => setAdvanced((open) => !open)}
+        >
+          {advanced ? 'Hide advanced' : 'Advanced'}
+        </button>
+        {rule.overridden && (
+          <button
+            type="button"
+            className="text-[12px] text-ink-3 hover:text-ink-2 disabled:opacity-50"
+            disabled={disabled}
+            onClick={() => reset.mutate()}
+          >
+            Reset to default
+          </button>
+        )}
+        {(save.isError || reset.isError) && (
+          <span className="text-[12px] text-critical-ink">
+            {errorMessage(save.error ?? reset.error)}
+          </span>
+        )}
+      </div>
+
+      {advanced && (
+        <div className="mt-3 ml-[30px] grid gap-3 rounded border border-hairline bg-surface-2 p-3">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="text-[12.5px] font-medium text-ink">If this check itself errors</div>
+              <p className="text-[12px] text-ink-3">
+                {rule.fail_closed
+                  ? 'Block the reply.'
+                  : 'Let the reply through with a warning (default).'}
+              </p>
+            </div>
+            <Switch
+              aria-label={`${copy.name} — block the reply if the check errors`}
+              checked={rule.fail_closed}
+              disabled={disabled}
+              onCheckedChange={(failClosed) => save.mutate({ fail_closed: failClosed })}
+            />
+          </div>
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="text-[12.5px] font-medium text-ink">When it runs</div>
+              <p className="text-[12px] text-ink-3">
+                Leave this alone unless you know you need it.
+              </p>
+            </div>
+            <Select
+              value={rule.tier_override ?? 'default'}
+              onValueChange={(value) =>
+                save.mutate({ tier_override: value === 'default' ? null : value })
+              }
+              disabled={disabled}
+            >
+              <SelectTrigger aria-label={`${copy.name} — when it runs`} className="w-[168px]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="default">Default</SelectItem>
+                <SelectItem value="inline">Instant</SelectItem>
+                <SelectItem value="async">After the reply</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          {inlineJudgeWarning && (
+            <p className="rounded bg-warning-soft px-2.5 py-2 text-[12px] text-warning-ink">
+              Runs an extra AI call before every reply — adds seconds of latency and model cost.
+              Most teams leave deep checks on “after the reply”.
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The four checks that call the judge model, so moving them inline costs. */
+const JUDGE_DETECTORS = new Set([
+  'injection_llm',
+  'moderation',
+  'groundedness',
+  'policy_compliance',
+]);
+const isJudgeDetector = (detector: string) => JUDGE_DETECTORS.has(detector);
+
+export function OrphanRow({ rule, canGovern }: { rule: GuardrailRule; canGovern: boolean }) {
+  const queryClient = useQueryClient();
+  const remove = useMutation({
+    mutationFn: () => resetGuardrail(rule.detector),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['guardrails'] }),
+  });
+  return (
+    <div className="flex items-center justify-between gap-3 border-b border-hairline px-4 py-3 last:border-b-0">
+      <span className="text-[13px] text-ink-2">{rule.detector}</span>
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={!canGovern || remove.isPending}
+        onClick={() => remove.mutate()}
+      >
+        Remove
+      </Button>
+    </div>
+  );
+}

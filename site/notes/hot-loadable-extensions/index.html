@@ -1,0 +1,1624 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Agent-first workflow orchestrator — self-host docs">
+      
+      
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+    
+    
+      
+        <title>Restart-free extensions: applying a plugin without bouncing the service - Tamtree</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="green" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#restart-free-extensions-applying-a-plugin-without-bouncing-the-service" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Tamtree" class="md-header__button md-logo" aria-label="Tamtree" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Tamtree
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Restart-free extensions: applying a plugin without bouncing the service
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="green" data-md-color-accent="indigo"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="green" data-md-color-accent="indigo"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/tamtree/tamtree" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Tamtree" class="md-nav__button md-logo" aria-label="Tamtree" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Tamtree
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/tamtree/tamtree" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quickstart (Compose)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../self-hosting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Self-host production guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../plugin-developer-guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How to build a plugin
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../authoring-nodes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Authoring nodes & tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../triggers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Triggers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../polling-triggers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Polling triggers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../plugins/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP (client & server)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../widgets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embeddable widget
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cloud-extensibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cloud extensibility (what runs where)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../building-a-package/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building a package (end to end)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../building-a-plugin/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building a plugin (both tiers)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api-reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-the-ask-decomposes-into-three-different-problems" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. The ask decomposes into three different problems
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-the-registry-is-not-the-obstacle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. The registry is not the obstacle
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-what-is-already-restart-free-today" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. What is already restart-free today
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. What is already restart-free today">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#31-mcp-servers-restart-free-connectors-shipped" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.1 MCP servers — restart-free connectors, shipped
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#32-code-node-package-sets-restart-free-third-party-dependencies" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.2 Code-node package sets — restart-free third-party dependencies
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#33-what-is-not-covered" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.3 What is not covered
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-option-matrix" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Option matrix
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-the-cheap-win-drain-and-recycle-first-of-the-execution-track" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. The cheap win: drain-and-recycle (first of the execution track)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-restart-free-custom-node-types" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Restart-free custom node types
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="6. Restart-free custom node types">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#61-phase-1-declarative-node-types-over-existing-runtimes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.1 Phase 1 — declarative node types over existing runtimes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#62-phase-2-noderuntime-the-service-contract-design" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.2 Phase 2 — NodeRuntime: the service-contract design
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#63-what-this-buys-per-audience" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.3 What this buys, per audience
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-the-saas-app-model-contract-based-shopify-shaped" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. The SaaS app model (contract-based, Shopify-shaped)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="7. The SaaS app model (contract-based, Shopify-shaped)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#71-shopifys-pillars-against-what-exists" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.1 Shopify's pillars against what exists
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#72-which-extension-points-can-actually-be-remote" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.2 Which extension points can actually be remote
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#73-where-the-shopify-analogy-breaks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.3 Where the Shopify analogy breaks
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-recommendation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Recommendation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9-open-questions-hard-parts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. Open questions / hard parts
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="restart-free-extensions-applying-a-plugin-without-bouncing-the-service">Restart-free extensions: applying a plugin without bouncing the service<a class="headerlink" href="#restart-free-extensions-applying-a-plugin-without-bouncing-the-service" title="Permanent link">&para;</a></h1>
+<p><strong>Status:</strong> research / design options. No code exists for this. Nothing here is
+decided; §8 is the recommendation, §9 the open questions.</p>
+<p><strong>The ask:</strong> the core runtime exposes service contracts; a user writes a plugin
+against them that adds a custom node, connector, etc., and it becomes usable
+<strong>without restarting the service</strong>.</p>
+<p>Evidence below is read from the current tree (registry, engine dispatch, tool
+runtime, code-package sets), not from the spec's intentions.</p>
+<hr />
+<h2 id="1-the-ask-decomposes-into-three-different-problems">1. The ask decomposes into three different problems<a class="headerlink" href="#1-the-ask-decomposes-into-three-different-problems" title="Permanent link">&para;</a></h2>
+<p>They get conflated, and they have very different costs:</p>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>What "no restart" means</th>
+<th>Difficulty</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>A</strong></td>
+<td><em>No downtime, no operator babysitting.</em> A plugin lands and becomes usable automatically; in-flight runs don't fail.</td>
+<td><strong>Low</strong> — an ops mechanism, not an architecture change (§5)</td>
+</tr>
+<tr>
+<td><strong>B</strong></td>
+<td><em>New extension code becomes executable in an already-running process.</em></td>
+<td><strong>High, and partly impossible in-process</strong> (§2, §4)</td>
+</tr>
+<tr>
+<td><strong>C</strong></td>
+<td><em>A user adds a node/connector to a live workspace without touching the deployment at all</em> (SaaS-shaped self-service).</td>
+<td><strong>High, but already half-solved</strong> (§3)</td>
+</tr>
+</tbody>
+</table>
+<p>Most operators asking for "no restart" want <strong>A</strong>. Most product roadmaps asking
+for it want <strong>C</strong>. Only <strong>B</strong> is genuinely blocked by Python, and <strong>B is not
+required to deliver either A or C.</strong> That is the central finding of this note.</p>
+<hr />
+<h2 id="2-the-registry-is-not-the-obstacle">2. The registry is not the obstacle<a class="headerlink" href="#2-the-registry-is-not-the-obstacle" title="Permanent link">&para;</a></h2>
+<p>Worth stating up front, because it inverts the intuition:</p>
+<ul>
+<li><code>PluginRegistry.register(group, name, impl, *, plugin=...)</code> is already a
+  <strong>public, runtime-callable method</strong> (<a href="https://github.com/tamtree/tamtree/blob/main/packages/sdk/tamtree_sdk/registry.py#L204">registry.py:204</a>).</li>
+<li>Every lookup returns a <strong>fresh copy</strong> built at call time —
+  <code>dict(self._families[GROUP_NODES])</code> (<a href="https://github.com/tamtree/tamtree/blob/main/packages/sdk/tamtree_sdk/registry.py#L235-L236">registry.py:235-236</a>).</li>
+<li>Node dispatch is a <strong>per-step lookup</strong>, not a boot-time binding:
+  <code>impl = self._ctx.registry.nodes().get(node.type)</code>
+  (<a href="https://github.com/tamtree/tamtree/blob/main/packages/engine/tamtree_engine/activities/pipeline.py#L577">pipeline.py:577</a>).</li>
+<li>There is already a <strong>per-workspace runtime gate</strong> consulted at the step
+  boundary — <code>PluginGate.disabled_plugins()</code>
+  (<a href="https://github.com/tamtree/tamtree/blob/main/packages/engine/tamtree_engine/stores.py#L338-L346">stores.py:338-346</a>) — whose docstring
+  explicitly contemplates the plugin set changing <em>while a run is in flight</em>.</li>
+</ul>
+<p>So mutating the live registry and having the very next step see it is
+mechanically trivial today. Nothing caches a node implementation across steps.</p>
+<p>The obstacles are elsewhere:</p>
+<ol>
+<li><strong>Python cannot unload.</strong> <code>discover()</code> calls <code>entry_point.load()</code> and
+   <em>instantiates</em> the class immediately (<a href="https://github.com/tamtree/tamtree/blob/main/packages/sdk/tamtree_sdk/registry.py#L158-L166">registry.py:158-166</a>).
+   Once a module is in <code>sys.modules</code>, the process cannot forget it. <strong>Install is
+   re-scannable; uninstall and upgrade are not.</strong> A hot-load that silently
+   no-ops on upgrade is worse than no hot-load, because it will be trusted.</li>
+<li><strong>SEC-G1.</strong> In-process plugins can't be sandboxed, so boot is the only
+   enforcement point that exists. A "reload plugins" endpoint is, definitionally,
+   an API for making the server execute new code on request — the exact thing the
+   trust model exists to prevent. See <a href="../../cloud-extensibility/">cloud-extensibility.md</a>:
+   <em>tenant-authored code never executes in-process in a shared service.</em></li>
+<li><strong>Manifests are not just runtime.</strong> A node manifest also drives the editor
+   param panel, the <code>/v1/node-types</code> list that <code>tamtree validate</code> checks pins
+   against, and the template <code>requires.plugins</code> contract check. A dynamic node
+   type must appear in all of those or it is half-registered.</li>
+</ol>
+<p><strong>Conclusion:</strong> don't try to get new code into the running process. Make the
+node type a <em>data record</em> that points at an out-of-process executor. That is
+already how two other things in this codebase work.</p>
+<hr />
+<h2 id="3-what-is-already-restart-free-today">3. What is already restart-free today<a class="headerlink" href="#3-what-is-already-restart-free-today" title="Permanent link">&para;</a></h2>
+<p>The platform has two working precedents, and they are the template for the whole
+design. Neither required weakening SEC-G1.</p>
+<h3 id="31-mcp-servers-restart-free-connectors-shipped">3.1 MCP servers — restart-free connectors, shipped<a class="headerlink" href="#31-mcp-servers-restart-free-connectors-shipped" title="Permanent link">&para;</a></h3>
+<p>A user registers an MCP server by URL into the <code>mcp_servers</code> table over
+<code>/api/tools</code> at runtime (<a href="https://github.com/tamtree/tamtree/blob/main/packages/server/tamtree_server/tools_api.py#L420">tools_api.py:420</a>); its
+tools appear in the picker; <code>McpHttpToolRuntime</code> calls it per invocation, with
+auth <strong>resolved fresh on every call</strong> from the stored credential rather than
+captured on the spec (<a href="https://github.com/tamtree/tamtree/blob/main/packages/server/tamtree_server/tool_runtime_wiring.py#L35-L60">tool_runtime_wiring.py:35-60</a>).</p>
+<p>No restart. No in-process tenant code. The tenant's connector runs as the
+tenant's own process. <strong>For the "connector" half of the ask, this is already the
+answer</strong> — it is what <code>docs/cloud-extensibility.md</code> calls rung 4′.</p>
+<h3 id="32-code-node-package-sets-restart-free-third-party-dependencies">3.2 Code-node package sets — restart-free third-party dependencies<a class="headerlink" href="#32-code-node-package-sets-restart-free-third-party-dependencies" title="Permanent link">&para;</a></h3>
+<p>The CN6 design is the closest existing analogue to what's being asked, and its
+rules are worth copying verbatim:</p>
+<ul>
+<li>Packages are declared per Code node; validated and <strong>hashed into a set</strong> at
+  <strong>save time</strong>, not run time. From
+  <a href="https://github.com/tamtree/tamtree/blob/main/packages/server/tamtree_server/code_packages.py#L9-L12">code_packages.py:9-12</a>:<blockquote>
+<p>Resolution deliberately happens <strong>here, at save time</strong>, not at run time. Run
+time would mean a registry fetch inside the sandbox's own step — the exact
+implicit network grant D-CN3 exists to avoid. By the time a run starts, a set
+is either warm or it is an honest error.</p>
+</blockquote>
+</li>
+<li>Install and execute are <strong>separate privilege domains</strong>
+  (<a href="https://github.com/tamtree/tamtree/blob/main/packages/server/tamtree_server/code_package_store.py#L2-L6">code_package_store.py:2-6</a>):
+  install runs in the worker with network and a timeout; execution runs in the
+  SEC-D1 sandbox with <strong>no network at all</strong> and the cache mounted read-only.</li>
+<li>Cache keyed by <code>set_hash</code>, so a version change is a <em>different directory</em> and
+  old pinned versions keep working.</li>
+</ul>
+<p>New code becomes executable on a running worker, with no restart, because it
+never enters the worker's own interpreter.</p>
+<h3 id="33-what-is-not-covered">3.3 What is <em>not</em> covered<a class="headerlink" href="#33-what-is-not-covered" title="Permanent link">&para;</a></h3>
+<p>Custom <strong>node types</strong> — a new entry in the palette with its own manifest, ports,
+and <code>execute()</code>. That is the actual gap, and §6/§7 address it.</p>
+<hr />
+<h2 id="4-option-matrix">4. Option matrix<a class="headerlink" href="#4-option-matrix" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Restart-free?</th>
+<th>Trust model</th>
+<th>Verdict</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>O1.</strong> <code>importlib.reload</code> + re-<code>discover()</code> in place</td>
+<td>Install only; upgrade/uninstall broken</td>
+<td>Breaks SEC-G1 outright</td>
+<td><strong>Reject</strong></td>
+</tr>
+<tr>
+<td><strong>O2.</strong> Rolling worker/API recycle on plugin change</td>
+<td>Yes, for the <em>operator</em> sense (A)</td>
+<td>Unchanged — still boot-time load</td>
+<td><strong>Adopt now</strong> (§5)</td>
+</tr>
+<tr>
+<td><strong>O3.</strong> Generic MCP-backed node type + DB-defined manifests</td>
+<td>Yes</td>
+<td>Unchanged — no new code path</td>
+<td><strong>Adopt next</strong> (§6.1)</td>
+</tr>
+<tr>
+<td><strong>O4.</strong> <code>NodeRuntime</code> protocol + out-of-process node host</td>
+<td>Yes</td>
+<td>New, but sandboxed like <code>ToolRuntime</code></td>
+<td><strong>The real answer</strong> (§6.2)</td>
+</tr>
+<tr>
+<td><strong>O5.</strong> Per-tenant worker pools that pip-install tenant plugins</td>
+<td>Yes, per tenant</td>
+<td>Unchanged (isolation by deployment)</td>
+<td>Complementary, expensive (R8)</td>
+</tr>
+<tr>
+<td><strong>O6.</strong> Subinterpreters (PEP 684) / <code>multiprocessing</code> reload pools</td>
+<td>Partially</td>
+<td>Still in-process-ish; C-ext hazards</td>
+<td><strong>Reject for now</strong> (§8.4)</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="5-the-cheap-win-drain-and-recycle-first-of-the-execution-track">5. The cheap win: drain-and-recycle (first of the execution track)<a class="headerlink" href="#5-the-cheap-win-drain-and-recycle-first-of-the-execution-track" title="Permanent link">&para;</a></h2>
+<p>If the requirement is really <strong>A</strong> — "an operator shouldn't have to babysit a
+restart" — then the architecture already permits a clean answer, and it costs
+almost nothing:</p>
+<p><strong>Temporal makes a worker restart invisible.</strong> Activities are at-least-once with
+retries; workflows resume from history; the crew harness resumes from its last
+durable checkpoint rather than restarting the segment (§6.4.1). A worker that
+drains and comes back does not fail in-flight runs. The API sits behind a load
+balancer, so a rolling replace is equally invisible.</p>
+<p>So: <strong>plugin change → rolling recycle → new node types live in ~10s, zero
+dropped runs, zero manual steps.</strong> Concretely:</p>
+<ol>
+<li>A <code>plugin_set</code> table (or a hash of the desired plugin manifest list) becomes
+   the declared desired state, written through an admin API.</li>
+<li>A supervisor/operator reconciles: build or update the venv/image, then roll
+   the API and worker deployments. On K8s this is a Deployment annotation bump;
+   on Compose it's <code>up -d --force-recreate</code> per service.</li>
+<li>Workers already emit their boot inventory to <code>audit_log</code>
+   (<a href="https://github.com/tamtree/tamtree/blob/main/packages/server/tamtree_server/audit_sink.py#L97-L103">audit_sink.py:97-103</a>) — reconciliation
+   is complete when every component's inventory hash matches the desired set.</li>
+</ol>
+<p>This preserves SEC-G1 exactly (load is still boot-only, allowlist still applies,
+inventory is still honest), needs no new trust story, and delivers what most
+people mean. <strong>It should be built regardless of whether §7 is.</strong> It is also the
+honest framing to put in the docs: <em>the process restarts; your service doesn't.</em></p>
+<p>What it does <strong>not</strong> deliver: per-workspace self-service on a shared multi-tenant
+deployment (C). For that, continue.</p>
+<hr />
+<h2 id="6-restart-free-custom-node-types">6. Restart-free custom node types<a class="headerlink" href="#6-restart-free-custom-node-types" title="Permanent link">&para;</a></h2>
+<h3 id="61-phase-1-declarative-node-types-over-existing-runtimes">6.1 Phase 1 — declarative node types over existing runtimes<a class="headerlink" href="#61-phase-1-declarative-node-types-over-existing-runtimes" title="Permanent link">&para;</a></h3>
+<p>A large fraction of "I need a custom node" is really "I need a connector with a
+nice param panel." That can be data, not code:</p>
+<ul>
+<li>A <code>node_types</code> table (workspace-scoped) holding a <strong><code>NodeManifest</code> as JSON</strong> —
+  the same schema §17.2 already defines — plus an <code>executor</code> discriminator.</li>
+<li>Executors reuse what exists: <code>mcp</code> (call tool T on server S), <code>http</code> (the §17.2
+  declarative <code>http</code> operation spec, whose format is <em>already frozen in the
+  schema</em> and whose generic executor was deferred to v1.1 — this is the moment it
+  earns its keep), or <code>code</code> (a stored Code-node body run in the SEC-D1 sandbox).</li>
+<li><code>registry.nodes()</code> gains a <strong>dynamic overlay</strong>: the boot-time entry-point map,
+  shadowed by workspace-scoped dynamic types resolved per step. Because dispatch
+  is already a per-step dict lookup (§2), this is a small change at
+  <a href="https://github.com/tamtree/tamtree/blob/main/packages/engine/tamtree_engine/activities/pipeline.py#L577">pipeline.py:577</a> and at the
+  manifest sources (<a href="https://github.com/tamtree/tamtree/blob/main/packages/engine/tamtree_engine/activities/pipeline.py#L252">pipeline.py:252</a>,
+  <a href="https://github.com/tamtree/tamtree/blob/main/packages/engine/tamtree_engine/activities/crew.py#L122">crew.py:122</a>).</li>
+</ul>
+<p><strong>No new trust surface at all</strong> — every executor is one that already exists and
+is already sandboxed or already out-of-process. Zero tenant code in-process.
+This is the highest value-per-risk item in the whole note.</p>
+<h3 id="62-phase-2-noderuntime-the-service-contract-design">6.2 Phase 2 — <code>NodeRuntime</code>: the service-contract design<a class="headerlink" href="#62-phase-2-noderuntime-the-service-contract-design" title="Permanent link">&para;</a></h3>
+<p>This is the thing the ask actually describes: <em>the core exposes service
+contracts; the plugin consumes them.</em> Model it as the exact sibling of
+<code>ToolRuntime</code> (§17.6).</p>
+<p><strong>Today, a node gets rich in-process capabilities.</strong> <code>_NodeExecutionContext</code>
+(<a href="https://github.com/tamtree/tamtree/blob/main/packages/engine/tamtree_engine/activities/pipeline.py#L601-L620">pipeline.py:601-620</a>) hands it
+the workspace-scoped object store, the model resolver, the event publisher, the
+credential provider, the Asset Library handle, and egress settings. <strong>Those seams
+<em>are</em> the service contract</strong> — they just need to become a wire protocol instead
+of Python objects:</p>
+<div class="highlight"><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">NodeRuntime</span><span class="p">(</span><span class="n">Protocol</span><span class="p">):</span>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">execute</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span> <span class="n">node</span><span class="p">:</span> <span class="n">NodeSpec</span><span class="p">,</span> <span class="n">inputs</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">list</span><span class="p">[</span><span class="n">Item</span><span class="p">]],</span> <span class="o">*</span><span class="p">,</span>
+        <span class="n">workspace_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">idempotency_key</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span> <span class="n">limits</span><span class="p">:</span> <span class="n">ToolLimits</span><span class="p">,</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">NodeResult</span><span class="p">:</span> <span class="o">...</span>
+</code></pre></div>
+<p><strong>Host-callback contract</strong> (the part that makes it a platform rather than a pipe)
+— the node host calls <em>back</em> into the runtime over a per-invocation,
+capability-scoped channel:</p>
+<table>
+<thead>
+<tr>
+<th>Callback</th>
+<th>Backed by</th>
+<th>Scoping rule</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>get_credential(type)</code></td>
+<td><code>CredentialProvider</code></td>
+<td>only credentials the node's manifest declares</td>
+</tr>
+<tr>
+<td><code>resolve_model(name)</code> / <code>complete(...)</code></td>
+<td><code>ModelResolver</code></td>
+<td>spend metered to the run; never hands over raw keys</td>
+</tr>
+<tr>
+<td><code>put_binary</code> / <code>get_binary</code></td>
+<td><code>WorkspaceObjectStore</code></td>
+<td>already forgery-checked cross-tenant</td>
+</tr>
+<tr>
+<td><code>assets.*</code></td>
+<td><code>AssetStore</code></td>
+<td>run/workspace-bound</td>
+</tr>
+<tr>
+<td><code>publish(event)</code></td>
+<td><code>_publish</code></td>
+<td>§17.4 event stream</td>
+</tr>
+<tr>
+<td><code>knowledge.search</code>, <code>memory.*</code></td>
+<td>existing managed tools</td>
+<td>unchanged</td>
+</tr>
+</tbody>
+</table>
+<p>Everything is mediated. The plugin never gets a raw key, a raw DB handle, or an
+unscoped store — which is precisely what makes the capability manifest
+<em>enforceable</em> rather than merely declared, closing the honest gap SEC-G1 admits
+to for in-process plugins.</p>
+<p><strong>Carry over the CN6 rules unchanged</strong> (§3.2) — they are already proven here:</p>
+<ul>
+<li><strong>Resolve at publish time, never run time.</strong> A flow version pins a
+  <code>node_bundle_hash</code>. At publish, the bundle is fetched, verified, and warmed.
+  At run time it is warm or it is an honest error. No registry fetch inside a step.</li>
+<li><strong>Install ≠ execute.</strong> Fetch/install with network and a timeout, in the worker.
+  Execute with SEC-D1 limits and no network unless the manifest declares egress.</li>
+<li><strong>Hash-keyed cache.</strong> A version change is a different key; pinned old versions
+  keep working. This is what finally makes <em>upgrade</em> work — the thing in-process
+  reload can never do (§2.1).</li>
+</ul>
+<p><strong>Transport:</strong> a long-lived sidecar host process per bundle, JSON-RPC over stdio
+or a unix socket, warmed at publish and pooled. Not MCP — MCP is tool-shaped
+(one call, one result) and a node needs multi-port item streams, manifest-driven
+params, trigger semantics, and event emission. Reusing MCP here would mean
+extending MCP, which is worse than a small internal protocol.</p>
+<p><strong>Isolation graduates exactly like <code>ToolRuntime</code> does:</strong> subprocess on Compose
+(self-host), per-pod + NetworkPolicy + optional gVisor on K8s. Same contract,
+so flows don't change — and SEC-D3's rule (hosted multi-tenant requires the pod
+profile) applies verbatim, no new judgment call.</p>
+<h3 id="63-what-this-buys-per-audience">6.3 What this buys, per audience<a class="headerlink" href="#63-what-this-buys-per-audience" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Self-host:</strong> in-process plugins keep working (nothing regresses), plus O2
+  removes the manual restart.</li>
+<li><strong>Cloud/multi-tenant:</strong> <code>NodeRuntime</code> is the first path that makes a <em>code</em>
+  package workspace-installable without violating the invariant — which is
+  exactly what <code>cloud-extensibility.md</code> reserves as <strong>R3 managed tools</strong>. This
+  note is arguably that item, generalized from tools to nodes.</li>
+</ul>
+<hr />
+<h2 id="7-the-saas-app-model-contract-based-shopify-shaped">7. The SaaS app model (contract-based, Shopify-shaped)<a class="headerlink" href="#7-the-saas-app-model-contract-based-shopify-shaped" title="Permanent link">&para;</a></h2>
+<p><strong>The governing split, stated positively:</strong></p>
+<blockquote>
+<p><strong>In-process plugins are a core/self-host mechanism. The SaaS extension model
+is contract-based and out-of-process: the tenant hosts the component, the core
+exposes the contract.</strong></p>
+</blockquote>
+<p>That is SEC-G1's cloud corollary as a <em>product surface</em> rather than a
+restriction, and it is already the documented direction — tenant-hosted MCP
+servers are "rung 4′, the official Cloud custom-tool path"
+(<a href="../../cloud-extensibility/">cloud-extensibility.md</a>), with R3 managed tools next.
+This section generalizes it from tools to the whole extension catalog.</p>
+<p>Two development modes, deliberately different:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Core development</th>
+<th>SaaS tenant extension</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Who</td>
+<td>Tamtree/self-host operator</td>
+<td>Any workspace</td>
+</tr>
+<tr>
+<td>Artifact</td>
+<td>pip package, entry points</td>
+<td>tenant-hosted service + manifest</td>
+</tr>
+<tr>
+<td>Load</td>
+<td>boot-time, restart on deploy (<strong>fine</strong>)</td>
+<td>registration record, live, no restart</td>
+</tr>
+<tr>
+<td>Trust</td>
+<td>SEC-G1 allowlist + audited inventory</td>
+<td>scoped grants + SEC-F4 supply-chain controls</td>
+</tr>
+</tbody>
+</table>
+<h3 id="71-shopifys-pillars-against-what-exists">7.1 Shopify's pillars against what exists<a class="headerlink" href="#71-shopifys-pillars-against-what-exists" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Pillar</th>
+<th>Tamtree today</th>
+<th>Gap</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>App manifest declaring scopes</td>
+<td><code>tamtree-plugin.toml</code> capabilities; template <code>requires</code> slots</td>
+<td>No <em>app</em> identity distinct from a plugin; capabilities are declarations, not grants</td>
+</tr>
+<tr>
+<td>Per-shop install/uninstall lifecycle</td>
+<td>Per-workspace <code>mcp_servers</code> registration (<a href="https://github.com/tamtree/tamtree/blob/main/packages/server/tamtree_server/tools_api.py#L420">tools_api.py:420</a>); slot binding at template import</td>
+<td>No lifecycle events (install/upgrade/uninstall), no app-issued credential</td>
+</tr>
+<tr>
+<td><strong>Platform → app calls</strong></td>
+<td><strong>MCP tool invocation — works today</strong></td>
+<td>Synchronous request/response only; no event subscriptions</td>
+</tr>
+<tr>
+<td><strong>App → platform calls</strong></td>
+<td><code>/v1</code> + scoped API keys</td>
+<td><strong>Scopes far too coarse</strong> — only <code>run:flow</code>, <code>read:runs</code>, <code>write:flows</code>, <code>admin</code> (<a href="https://github.com/tamtree/tamtree/blob/main/packages/server/tamtree_server/v1.py#L139">v1.py:139</a>); <code>admin</code> is what sync/import needs, so an app would demand it</td>
+</tr>
+<tr>
+<td>Supply-chain review</td>
+<td><strong>SEC-F4 ships today</strong> — HTTPS-only, tool list snapshotted, changed name/description/schema flagged for re-approval (rug-pull detection), MCP tools default <code>side_effecting=true</code></td>
+<td>Marketplace/registry reserved post-v1</td>
+</tr>
+</tbody>
+</table>
+<p>Platform→app is the strongest existing piece. App→platform is the weakest, and
+is the smallest, best-bounded fix.</p>
+<h3 id="72-which-extension-points-can-actually-be-remote">7.2 Which extension points can actually be remote<a class="headerlink" href="#72-which-extension-points-can-actually-be-remote" title="Permanent link">&para;</a></h3>
+<p><strong>The entry-point group list (<a href="https://github.com/tamtree/tamtree/blob/main/packages/sdk/tamtree_sdk/groups.py">groups.py</a>) is already the
+extension-point catalog.</strong> Making it Shopify-shaped means asking, per Protocol,
+whether it survives becoming a remote contract. Not all do:</p>
+<table>
+<thead>
+<tr>
+<th>Extension point</th>
+<th>Remotable?</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tamtree.nodes</code></td>
+<td>✅</td>
+<td>Per-step, coarse-grained, generous latency budget</td>
+</tr>
+<tr>
+<td><code>tamtree.tools</code></td>
+<td>✅ already is</td>
+<td>MCP</td>
+</tr>
+<tr>
+<td><code>tamtree.eval_judges</code></td>
+<td>✅</td>
+<td>Offline, batch, latency-insensitive</td>
+</tr>
+<tr>
+<td><code>tamtree.knowledge_sources</code></td>
+<td>✅</td>
+<td>Ingest-time, already IO-bound</td>
+</tr>
+<tr>
+<td><code>tamtree.skill_sources</code></td>
+<td>✅</td>
+<td>Infrequent, git-sync-shaped</td>
+</tr>
+<tr>
+<td><code>tamtree.guardrails</code></td>
+<td>⚠️</td>
+<td>Async tier fine; the <strong>inline tier has an asserted latency budget</strong> (§13) that a remote hop likely blows</td>
+</tr>
+<tr>
+<td><code>tamtree.memory_stores</code>, <code>tamtree.vector_stores</code></td>
+<td>❌</td>
+<td>Hot path, per-query, bulk vectors over the wire</td>
+</tr>
+<tr>
+<td><code>tamtree.credential_providers</code></td>
+<td>❌</td>
+<td><em>Is</em> the secret-decryption path — remoting hands a tenant server the crown jewels</td>
+</tr>
+<tr>
+<td><code>tamtree.plugins</code> (<code>AuthProvider</code>, <code>WorkspaceResolver</code>, <code>EntitlementGate</code>)</td>
+<td>❌</td>
+<td>Per-request auth path; remoting is a latency and availability disaster. <code>AuditSink</code> alone is remotable (fire-and-forget)</td>
+</tr>
+</tbody>
+</table>
+<p>Roughly <strong>five of ten</strong> groups form the SaaS app surface. That is a defensible
+product boundary — and it proves the in-process path can be <em>complemented</em>, never
+deprecated.</p>
+<h3 id="73-where-the-shopify-analogy-breaks">7.3 Where the Shopify analogy breaks<a class="headerlink" href="#73-where-the-shopify-analogy-breaks" title="Permanent link">&para;</a></h3>
+<p>Shopify apps are <strong>asynchronous and eventually consistent</strong>: a webhook fires, the
+app acts later, and a slow app degrades only itself. A Tamtree custom node runs
+<strong>synchronously inside a durable workflow step</strong>, so a slow or down tenant server
+stalls a run that has already spent LLM budget.</p>
+<p>This needs design Shopify never had to do:</p>
+<ul>
+<li><strong>Failure semantics as a stated contract.</strong> Is a remote-node failure retryable,
+  and for how long? Temporal's retry policy + heartbeats make this more tractable
+  here than on most platforms — but it must be declared, not defaulted.</li>
+<li><strong>Timeouts and circuit breakers</strong>, with breaker state visible to the tenant, so
+  "my flows are failing" leads them to their own logs.</li>
+<li><strong>Publish-time health checks.</strong> Reuse the CN6 rule (§3.2): verify at publish, so
+  a run starts against a known-reachable component or fails honestly beforehand.</li>
+</ul>
+<hr />
+<h2 id="8-recommendation">8. Recommendation<a class="headerlink" href="#8-recommendation" title="Permanent link">&para;</a></h2>
+<p><strong>Near-term, unblocks everything else (control-plane, no new trust surface):</strong></p>
+<ol>
+<li><strong>Fine-grained <code>/v1</code> scopes.</strong> Smallest, highest-leverage change; blocks the
+   whole app model. Third-party apps must never be handed <code>admin</code>.</li>
+<li><strong>App identity + install lifecycle.</strong> An <code>apps</code> table, per-workspace install,
+   app-issued scoped credentials, install/uninstall events. Generalizes
+   <code>mcp_servers</code> rather than replacing it.</li>
+<li><strong>Event subscriptions</strong> (platform → app, async) — the missing direction. The
+   internal event pipeline and SSE already exist; this is an outbound delivery
+   surface over them.</li>
+</ol>
+<p><strong>In parallel, the restart-free execution work:</strong></p>
+<ol>
+<li><strong>Build O2 (drain-and-recycle) now.</strong> Small, no trust change, delivers what
+   most "no restart" requests actually mean. Reframe the docs accordingly.</li>
+<li><strong>Then O3 (declarative node types).</strong> Highest value-per-risk; makes
+   "add a custom connector node, live, no restart" true for the common case using
+   only mechanisms that already exist. Cashes in the frozen §17.2 <code>http</code> spec.</li>
+<li><strong>Then O4 (<code>NodeRuntime</code>) as the strategic answer</strong>, phased: protocol + local
+   subprocess host → publish-time bundle resolution + hash cache → pod profile.
+   The tenant-hosted variant is the SaaS profile of the same contract.</li>
+<li><strong>Never O1.</strong> Keep in-process load boot-only. Say plainly in the docs that
+   in-process hot-reload is refused <em>by design</em>, and point at O3/O4 as the
+   supported path — the same way SEC-G1 is stated honestly today.</li>
+</ol>
+<p>Items 1–3 are independently useful even if 4–6 slip. Item 6 is the big one.</p>
+<p>The through-line: <strong>Tamtree already solved this shape twice</strong> (MCP for
+connectors, CN6 package sets for dependencies). The custom-node case should be
+solved the same way, not by weakening the plugin trust model.</p>
+<hr />
+<h2 id="9-open-questions-hard-parts">9. Open questions / hard parts<a class="headerlink" href="#9-open-questions-hard-parts" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>Manifest surface parity.</strong> A dynamic node type must reach <code>/v1/node-types</code>,
+   the editor param panel, <code>tamtree validate</code> pins, and the template
+   <code>requires.plugins</code> check. Are dynamic types workspace-scoped (then what does
+   <code>tamtree validate --context</code> mean for a flow that moves between workspaces?)
+   or instance-scoped? <strong>This is the biggest unresolved design question.</strong></li>
+<li><strong>Determinism and pins.</strong> <code>tamtree compile</code> writes pinned node types and the
+   determinism gate diffs <code>dist/</code>. If a node type can appear and disappear at
+   runtime, what exactly does a pin promise? Probable answer: pin
+   <code>type@bundle_hash</code>, resolved at publish, which strengthens rather than weakens
+   the current guarantee.</li>
+<li><strong>Per-invocation latency.</strong> A subprocess/sidecar per node step is far more
+   expensive than an in-process call. Needs a warm pool keyed by bundle hash, and
+   a decision about which built-in nodes stay in-process (almost certainly all of
+   them — this path is for third-party code only).</li>
+<li><strong>Subinterpreters (O6).</strong> PEP 684 per-interpreter GILs are tempting for
+   cheap-ish isolation, but C extensions remain hazardous, unload is still not
+   real, and it would put tenant code back in the same <em>process</em> — which SEC-G1
+   and the Cloud invariant forbid regardless of GIL topology. Revisit only for
+   the self-host performance case, never for Cloud isolation.</li>
+<li><strong>Removal semantics.</strong> Even out-of-process, a workspace disabling a node
+   mid-run needs the existing <code>PluginGate</code> step-boundary behavior
+   (<a href="https://github.com/tamtree/tamtree/blob/main/packages/engine/tamtree_engine/stores.py#L338-L346">stores.py:338-346</a>) extended to dynamic
+   types. That pattern already exists and should be reused, not reinvented.</li>
+<li><strong>Audit honesty.</strong> The <code>plugin.inventory</code> row is currently <em>per boot</em> and is
+   "the record of what code the instance was actually running"
+   (<a href="https://github.com/tamtree/tamtree/blob/main/packages/server/tamtree_server/audit_sink.py#L97-L103">audit_sink.py:97-103</a>). Dynamic node
+   types and installed apps make that record incomplete unless activation is
+   itself audited per event. Non-negotiable if the audit log is to keep meaning
+   what it says.</li>
+<li><strong>Scope granularity design (§8 item 1).</strong> What is the right axis — resource
+   kind × verb (<code>flows:read</code>, <code>runs:write</code>), or capability-shaped
+   (<code>knowledge:search</code>)? Getting this wrong is expensive: scopes are a public
+   contract that third-party apps pin against, so the first cut is close to
+   permanent. Note <code>V1_SCOPES</code> is currently asserted against at every route
+   (<a href="https://github.com/tamtree/tamtree/blob/main/packages/server/tamtree_server/v1.py#L207">v1.py:207</a>), which makes the mechanical
+   migration cheap — it is the <em>taxonomy</em> that needs care, not the plumbing.</li>
+<li><strong>Who is liable when a tenant-hosted component is down?</strong> A Shopify app that
+   is down degrades itself. A remote node that is down fails a durable run that
+   already spent LLM budget. Needs a stated SLA posture, breaker semantics
+   (§7.3), and a decision on whether repeated failures auto-disable the
+   registration — reusing the <code>PluginGate</code> step-boundary pattern (item 5).</li>
+<li><strong>Does the tenant-hosted node reuse MCP transport or the <code>NodeRuntime</code>
+   protocol?</strong> MCP is tool-shaped (one call, one result); nodes need multi-port
+   item streams, manifest-driven params, trigger semantics, and event emission
+   (§6.2). Reusing MCP means extending MCP. Unresolved, and it forks the
+   implementation — decide before item 6 starts.</li>
+</ol>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.sections", "navigation.top", "content.code.copy"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      
+    
+  </body>
+</html>

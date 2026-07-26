@@ -39,6 +39,7 @@ from tamtree_sdk.events import RunEvent, TokenEvent
 from tamtree_server.events import TERMINAL_EVENTS, RedisRunEventStream
 
 __all__ = [
+    "CAPTURE_SETTING",
     "DEFAULT_RETENTION_DAYS",
     "MAX_RETENTION_DAYS",
     "MIN_RETENTION_DAYS",
@@ -51,6 +52,7 @@ __all__ = [
 logger = logging.getLogger("tamtree.runevents")
 
 RETENTION_SETTING = "trace_retention_days"
+CAPTURE_SETTING = "trace_capture_prompts"
 DEFAULT_RETENTION_DAYS = 30
 MIN_RETENTION_DAYS = 1
 MAX_RETENTION_DAYS = 365
@@ -198,6 +200,22 @@ class PgTraceStore:
     def __init__(self, engine: AsyncEngine, object_store: ObjectStore | None = None) -> None:
         self._engine = engine
         self._object_store = object_store
+
+    async def capture_prompts_enabled(self, workspace_id: str) -> bool:
+        """OB-T2/OB-D2: opt-in per workspace, off by default. Read per segment
+        so a toggle needs no restart; `workspaces` is the tenant root and
+        carries no RLS, the same read the retention sweep makes."""
+        async with self._engine.begin() as conn:
+            enabled = (
+                await conn.execute(
+                    text(
+                        f"SELECT COALESCE((settings->>'{CAPTURE_SETTING}')::boolean, false)"
+                        " FROM workspaces WHERE id = :ws"
+                    ),
+                    {"ws": workspace_id},
+                )
+            ).scalar_one_or_none()
+        return bool(enabled)
 
     async def purge_expired_events(self, *, now: datetime, max_deletes_per_workspace: int) -> int:
         """Delete every `run_events` row past its workspace's retention window

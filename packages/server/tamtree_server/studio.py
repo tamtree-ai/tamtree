@@ -309,6 +309,19 @@ class RunEventPage(BaseModel):
     next_after_seq: int | None
 
 
+class RunEventPayloadOut(BaseModel):
+    """OB-T2: the captured prompt and response behind one `llm_call` event —
+    the ground truth when you are debugging why an agent said something
+    strange. `truncated` marks a body that exceeded the capture size cap."""
+
+    seq: int
+    model: str
+    provider: str
+    truncated: bool
+    messages: list[dict[str, Any]]
+    completion: dict[str, Any]
+
+
 class StudioRunOut(RunOut):
     """A run as the executions list sees it: `RunOut` plus the flow's name,
     how the run started, and how many steps have been recorded so far."""
@@ -1799,6 +1812,62 @@ async def get_run_events(
     return RunEventPage(
         items=items,
         next_after_seq=items[-1].seq if len(items) == limit else None,
+    )
+
+
+@studio_flows_router.get("/runs/{run_id}/events/{seq}/payload")
+async def get_run_event_payload(
+    run_id: str, seq: int, ctx: WorkspaceDep, deps: DepsDep
+) -> RunEventPayloadOut:
+    """OB-T2: the captured prompt and response behind one `llm_call` event.
+
+    Addressed by `(run_id, seq)` — never by a client-supplied object key. The
+    stored event row is what resolves the key, so a caller cannot walk out of
+    this run's prefix into another run's (or another tenant's) objects; RLS
+    scopes the row lookup to the caller's workspace on top of that.
+
+    Visibility equals step-output visibility (OB-D2): anyone who can read this
+    run's outputs can read its prompts, which is exactly what turning capture
+    on means for a workspace.
+    """
+    if deps.object_store is None:
+        raise ApiError(500, "internal", "object store is unavailable")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        run = await _fetch_run(conn, ctx.workspace_id, run_id)
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT payload FROM run_events"
+                    " WHERE run_id = :id AND workspace_id = :ws AND seq = :seq"
+                    " AND created_at >= :floor"
+                ),
+                {
+                    "id": run_id,
+                    "ws": ctx.workspace_id,
+                    "seq": seq,
+                    "floor": run.created_at - timedelta(days=1),
+                },
+            )
+        ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"run {run_id} has no trace event {seq}")
+    payload = row.payload if isinstance(row.payload, dict) else {}
+    ref = payload.get("payload_ref")
+    if not isinstance(ref, str) or not ref:
+        raise ApiError(404, "not_found", f"trace event {seq} captured no payload")
+    body = await deps.object_store.get_bytes(ref)
+    if body is None:
+        # Retention or a GDPR erase reclaimed the body while the slim event row
+        # is still inside its own window — a gap, not an error.
+        raise ApiError(404, "not_found", "the captured payload is no longer stored")
+    document = json.loads(body)
+    return RunEventPayloadOut(
+        seq=seq,
+        model=str(payload.get("model") or ""),
+        provider=str(payload.get("provider") or ""),
+        truncated=bool(document.get("truncated", False)),
+        messages=document.get("messages") or [],
+        completion=document.get("completion") or {},
     )
 
 

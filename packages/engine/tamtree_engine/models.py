@@ -307,6 +307,11 @@ class CrewSegmentInput(BaseModel):
     # deterministic per-segment ordinal that keys the segment's usage step
     # (`crew-usage:{segment_seq}`) so at-least-once retries stay idempotent.
     segment_seq: int = 0
+    # OB-T2: whether this segment stores each model call's prompt and
+    # response. Resolved from the workspace setting by the activity (never
+    # read in a workflow body), so a mid-run toggle cannot leave one run half
+    # captured. Off by default — capture is opt-in per workspace (OB-D2).
+    capture_prompts: bool = False
 
 
 class SegmentResult(BaseModel):

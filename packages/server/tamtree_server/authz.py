@@ -305,6 +305,8 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/runs/{run_id}"): _VIEWER,
     # OB-T1: the persisted trace reads like the step list it belongs to.
     ("GET", "/api/runs/{run_id}/events"): _VIEWER,
+    # OB-T2/OB-D2: prompt visibility equals step-output visibility.
+    ("GET", "/api/runs/{run_id}/events/{seq}/payload"): _VIEWER,
     ("GET", "/api/runs/{run_id}/nodes/{node_id}/output"): _VIEWER,
     ("GET", "/api/runs/{run_id}/steps"): _VIEWER,
     ("GET", "/api/runs/{run_id}/stream"): _VIEWER,

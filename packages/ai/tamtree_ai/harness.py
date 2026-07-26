@@ -53,7 +53,7 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Annotated, Any, Protocol, runtime_checkable
 
 from deepagents.middleware import FilesystemMiddleware, SubAgentMiddleware
@@ -86,10 +86,14 @@ from tamtree_sdk.tools import ToolLimits, ToolRuntime, ToolSpec
 
 from tamtree_ai.embeddings import embed_texts
 from tamtree_ai.events import (
+    CapturedLlmCall,
     CrewEventEmitter,
     EventSink,
+    capture_payload,
     map_stream_chunk,
+    reset_capture_sink,
     reset_token_sink,
+    set_capture_sink,
     set_token_sink,
 )
 from tamtree_ai.fsbackend import ObjectStoreBackend, crew_fs_key
@@ -820,6 +824,7 @@ class _SegmentInput(BaseModel):
     resume_value: str | dict[str, Any] | None = None
     turn_budget: int
     segment_seq: int = 0  # deterministic usage-step key (P4.9)
+    capture_prompts: bool = False  # OB-T2: opt-in prompt/response capture
 
 
 # -- the runner ---------------------------------------------------------------
@@ -1352,6 +1357,43 @@ class CrewSegmentRunner:
             checkpointer=self._threads.saver,
         )
 
+    def _capture_sink(
+        self, run: _SegmentRun, emitter: CrewEventEmitter, segment_seq: int
+    ) -> Callable[[CapturedLlmCall], Awaitable[None]]:
+        """OB-T2: store each model call's prompt and response, and announce it
+        on the §17.4 stream.
+
+        The body goes to the object store under the run's own prefix
+        (`ws/{ws}/runs/{run}/llm/…`), so the GDPR erase sweep and trace
+        retention already cover it with no extra fan-out; only a slim
+        `llm_call` event references it. The key is `{segment_seq}-{n}` rather
+        than a random id, so an at-least-once activity retry — which replays
+        the segment's calls in the same order — overwrites the same objects
+        instead of orphaning a second copy.
+
+        Capture is observability, so a storage failure drops the body and still
+        emits the event: the call's model, tokens, cost and duration stay
+        visible even when the transcript could not be written.
+        """
+        call_index = 0
+
+        async def sink(call: CapturedLlmCall) -> None:
+            nonlocal call_index
+            body, truncated = capture_payload(call)
+            key = f"ws/{run.workspace_id}/runs/{run.run_id}/llm/{segment_seq}-{call_index}.json"
+            call_index += 1
+            ref: str | None = key
+            try:
+                await self._store.put_bytes(key, body.encode())
+            except Exception:
+                _log.warning("llm capture write failed; emitting the call without a body")
+                ref = None
+            if truncated:
+                _log.debug("llm capture truncated to %d bytes", len(body))
+            await emitter.on_llm_call(call, payload_ref=ref)
+
+        return sink
+
     async def _persist_tool_calls(self, run: _SegmentRun, recorder: SimulatedToolRuntime) -> None:
         """P7.4: merge this segment's recorded tool calls into the run's
         `toolcalls.json`. Deduped by the deterministic §17.6 idempotency key,
@@ -1559,6 +1601,11 @@ class CrewSegmentRunner:
 
         stream = graph.astream(input_, config=thread_cfg, stream_mode="updates")
         token_token = set_token_sink(emitter.on_token_delta)
+        capture_token = (
+            set_capture_sink(self._capture_sink(run, emitter, seg.segment_seq))
+            if seg.capture_prompts
+            else None
+        )
         try:
             async for update in stream:
                 heartbeat()  # per superstep (§6.5)
@@ -1584,6 +1631,8 @@ class CrewSegmentRunner:
                     break
         finally:
             reset_token_sink(token_token)
+            if capture_token is not None:
+                reset_capture_sink(capture_token)
             # Breaking at the budget must not leave the run loop (and its
             # pending checkpoint write) dangling on the saver connection.
             await stream.aclose()

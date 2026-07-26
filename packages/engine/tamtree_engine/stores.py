@@ -739,6 +739,12 @@ class TraceStore(Protocol):
         self, *, now: "datetime", max_deletes_per_workspace: int
     ) -> int: ...
 
+    async def capture_prompts_enabled(self, workspace_id: str) -> bool:
+        """OB-T2: whether this workspace stores each model call's prompt and
+        response. Read per segment, not at boot, so a toggle takes effect on
+        the next run without restarting a worker."""
+        ...
+
 
 class InMemoryFlowProvider:
     """Static flow source for tests, the CLI local runner, and goldens."""

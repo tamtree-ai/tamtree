@@ -14,6 +14,7 @@ the primary one; the FakeModel cascade suite is the regression net.
 """
 
 import json
+import time
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from typing import Any, cast
 
@@ -45,6 +46,45 @@ __all__ = [
     "get_cascading_chat_model",
     "get_chat_model",
 ]
+
+
+async def _capture(
+    messages: list[BaseMessage],
+    reply: AIMessage,
+    model: str,
+    provider: str,
+    started: float,
+) -> None:
+    """OB-T2: hand one completed model call to the segment's capture sink.
+
+    A no-op — and free — unless the workspace opted in, because the sink is
+    only set for the segment when capture is on. The serialization below is
+    therefore never paid for in the default configuration.
+    """
+    from tamtree_ai.events import CapturedLlmCall, capture_enabled, capture_llm_call
+
+    if not capture_enabled():
+        return
+    usage = getattr(reply, "usage_metadata", None)
+    await capture_llm_call(
+        CapturedLlmCall(
+            messages=convert_to_openai_messages(messages),
+            completion={"role": "assistant", "content": reply.content},
+            model=model,
+            provider=provider,
+            tokens_in=int(getattr(usage, "input_tokens", 0) or 0) if usage else 0,
+            tokens_out=int(getattr(usage, "output_tokens", 0) or 0) if usage else 0,
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
+    )
+
+
+def _reply_message(result: ChatResult) -> AIMessage | None:
+    for generation in result.generations:
+        message = generation.message
+        if isinstance(message, AIMessage):
+            return message
+    return None
 
 
 def _usage_metadata(usage: Any) -> UsageMetadata | None:
@@ -180,8 +220,13 @@ class TamtreeChatModel(BaseChatModel):
         run_manager: AsyncCallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> ChatResult:
+        started = time.monotonic()
         response = await self.router.acompletion(**self._request(messages, stop, **kwargs))
-        return _to_result(response)
+        result = _to_result(response)
+        reply = _reply_message(result)
+        if reply is not None:
+            await _capture(messages, reply, self.model, self._llm_type, started)
+        return result
 
     def _stream(
         self,
@@ -213,10 +258,12 @@ class TamtreeChatModel(BaseChatModel):
         **kwargs: Any,
     ) -> AsyncIterator[ChatGenerationChunk]:
         kwargs.setdefault("stream_options", {"include_usage": True})
+        started = time.monotonic()
         response = await self.router.acompletion(
             **self._request(messages, stop, stream=True, **kwargs)
         )
         last_usage: UsageMetadata | None = None
+        streamed: list[str] = []
         async for raw in response:
             usage = _usage_metadata(getattr(raw, "usage", None))
             if usage is not None:
@@ -227,10 +274,20 @@ class TamtreeChatModel(BaseChatModel):
                 if isinstance(content, str) and content:
                     from tamtree_ai.events import emit_token_delta
 
+                    streamed.append(content)
                     await emit_token_delta(content)
                 yield chunk
         if last_usage is not None:
             yield _usage_chunk(last_usage)
+        # OB-T2: the streamed reply reassembled — a capture consumer needs the
+        # completion whole, not as deltas.
+        await _capture(
+            messages,
+            AIMessage(content="".join(streamed), usage_metadata=last_usage),
+            self.model,
+            self._llm_type,
+            started,
+        )
 
 
 def get_chat_model(profile: ModelProfile, router: Router | None = None) -> BaseChatModel:
@@ -594,7 +651,14 @@ class ScriptedToolModel(BaseChatModel):
         run_manager: AsyncCallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> ChatResult:
-        return self._generate(messages, stop, None, **kwargs)
+        started = time.monotonic()
+        result = self._generate(messages, stop, None, **kwargs)
+        reply = _reply_message(result)
+        if reply is not None:
+            # OB-T2: the scripted model captures like any other, so a dev-stack
+            # or e2e FakeModel run exercises the real capture path.
+            await _capture(messages, reply, self.tool_name or "scripted", FAKE_PROVIDER, started)
+        return result
 
     def _chunks(self, message: AIMessage) -> Iterator[ChatGenerationChunk]:
         text = str(message.content)
@@ -626,8 +690,11 @@ class ScriptedToolModel(BaseChatModel):
     ) -> AsyncIterator[ChatGenerationChunk]:
         from tamtree_ai.events import emit_token_delta
 
-        for chunk in self._chunks(self._reply(messages)):
+        started = time.monotonic()
+        reply = self._reply(messages)
+        for chunk in self._chunks(reply):
             content = chunk.message.content
             if isinstance(content, str) and content:
                 await emit_token_delta(content)
             yield chunk
+        await _capture(messages, reply, self.tool_name or "scripted", FAKE_PROVIDER, started)

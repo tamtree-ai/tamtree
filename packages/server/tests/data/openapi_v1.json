@@ -8003,6 +8003,50 @@
         "title": "RunEventPage",
         "type": "object"
       },
+      "RunEventPayloadOut": {
+        "description": "OB-T2: the captured prompt and response behind one `llm_call` event \u2014\nthe ground truth when you are debugging why an agent said something\nstrange. `truncated` marks a body that exceeded the capture size cap.",
+        "properties": {
+          "completion": {
+            "additionalProperties": true,
+            "title": "Completion",
+            "type": "object"
+          },
+          "messages": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "seq",
+          "model",
+          "provider",
+          "truncated",
+          "messages",
+          "completion"
+        ],
+        "title": "RunEventPayloadOut",
+        "type": "object"
+      },
       "RunOut": {
         "properties": {
           "completed_at": {

@@ -10,6 +10,7 @@ a `created_at >=` bound on every query, RLS by workspace, `token` events never
 stored (TD3), and a sink that drops rows rather than ever failing a run.
 """
 
+import json
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -32,6 +33,7 @@ from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.events import RedisRunEventStream
 from tamtree_server.runevents import (
+    CAPTURE_SETTING,
     DEFAULT_RETENTION_DAYS,
     RETENTION_SETTING,
     PersistentRunEventSink,
@@ -446,3 +448,159 @@ async def test_retention_defaults_to_thirty_days_when_unset(
             )
         ).scalar_one()
     assert remaining == 0
+
+
+# -- OB-T2: captured prompts ----------------------------------------------------
+
+
+async def _seed_llm_call(
+    admin_engine: AsyncEngine,
+    workspace_id: str,
+    run_id: str,
+    *,
+    seq: int,
+    payload_ref: str | None,
+    days_ago: int = 0,
+) -> None:
+    when = datetime.now(UTC) - timedelta(days=days_ago)
+    if days_ago:
+        await _ensure_partition(admin_engine, when)
+    event = {
+        "event": "llm_call",
+        "run_id": run_id,
+        "seq": seq,
+        "step_id": "crew",
+        "iteration": 1,
+        "model": "gpt-test",
+        "provider": "fake",
+        "tokens_in": 10,
+        "tokens_out": 5,
+        "cost_usd": 0.02,
+        "duration_ms": 42,
+        "payload_ref": payload_ref,
+    }
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO run_events (workspace_id, run_id, seq, event, iteration,"
+                " step_id, payload, created_at)"
+                " VALUES (:ws, :run, :seq, 'llm_call', 1, 'crew',"
+                " CAST(:payload AS jsonb), :created_at)"
+            ),
+            {
+                "ws": workspace_id,
+                "run": run_id,
+                "seq": seq,
+                "payload": json.dumps(event),
+                "created_at": when,
+            },
+        )
+
+
+async def test_capture_setting_is_off_until_a_workspace_opts_in(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, api: httpx.AsyncClient
+) -> None:
+    """OB-D2: prompts are never stored unless the workspace asked for it."""
+    workspace_id = await _workspace_id(api, admin_engine)
+    store = PgTraceStore(engine_role_engine)
+
+    assert await store.capture_prompts_enabled(workspace_id) is False
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE workspaces SET settings = jsonb_set(settings, :path,"
+                " to_jsonb(true), true) WHERE id = :id"
+            ),
+            {"path": [CAPTURE_SETTING], "id": workspace_id},
+        )
+
+    # Read per call, not cached at boot — a toggle needs no worker restart.
+    assert await store.capture_prompts_enabled(workspace_id) is True
+
+
+async def test_payload_route_returns_the_captured_prompt_and_response(
+    admin_engine: AsyncEngine, api: httpx.AsyncClient, ws_app: FastAPI
+) -> None:
+    workspace_id = await _workspace_id(api, admin_engine)
+    run_id = await _seed_run(admin_engine, workspace_id)
+    ref = f"ws/{workspace_id}/runs/{run_id}/llm/0-0.json"
+    store = ws_app.state.v1.object_store
+    await store.put_bytes(
+        ref,
+        json.dumps(
+            {
+                "messages": [{"role": "user", "content": "what is the weather"}],
+                "completion": {"role": "assistant", "content": "sunny"},
+                "model": "gpt-test",
+                "provider": "fake",
+            }
+        ).encode(),
+    )
+    await _seed_llm_call(admin_engine, workspace_id, run_id, seq=1, payload_ref=ref)
+
+    resp = await api.get(f"/api/runs/{run_id}/events/1/payload")
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["messages"][0]["content"] == "what is the weather"
+    assert body["completion"]["content"] == "sunny"
+    assert body["model"] == "gpt-test"
+    assert body["truncated"] is False
+
+
+async def test_payload_route_refuses_a_ref_from_another_run(
+    admin_engine: AsyncEngine, api: httpx.AsyncClient, ws_app: FastAPI
+) -> None:
+    """The route resolves the object key from the stored row, never from the
+    caller — so there is no ref to forge. Asking run B for run A's event is a
+    404 even though the object exists and is in the same workspace."""
+    workspace_id = await _workspace_id(api, admin_engine)
+    run_a = await _seed_run(admin_engine, workspace_id)
+    run_b = await _seed_run(admin_engine, workspace_id)
+    ref = f"ws/{workspace_id}/runs/{run_a}/llm/0-0.json"
+    await ws_app.state.v1.object_store.put_bytes(ref, b'{"messages": [], "completion": {}}')
+    await _seed_llm_call(admin_engine, workspace_id, run_a, seq=1, payload_ref=ref)
+
+    assert (await api.get(f"/api/runs/{run_a}/events/1/payload")).status_code == 200
+    assert (await api.get(f"/api/runs/{run_b}/events/1/payload")).status_code == 404
+
+
+async def test_payload_route_is_404_when_the_call_captured_nothing(
+    admin_engine: AsyncEngine, api: httpx.AsyncClient
+) -> None:
+    """Capture on but the body write failed: the call is still in the trace
+    (model, tokens, cost), it just has no transcript to show."""
+    workspace_id = await _workspace_id(api, admin_engine)
+    run_id = await _seed_run(admin_engine, workspace_id)
+    await _seed_llm_call(admin_engine, workspace_id, run_id, seq=1, payload_ref=None)
+
+    resp = await api.get(f"/api/runs/{run_id}/events/1/payload")
+    assert resp.status_code == 404, resp.text
+
+
+async def test_retention_reclaims_the_captured_bodies_it_deletes(
+    admin_engine: AsyncEngine,
+    engine_role_engine: AsyncEngine,
+    api: httpx.AsyncClient,
+) -> None:
+    """An expired `llm_call` row must not leave its transcript behind — the
+    retention promise in the user guide covers the prompts, not just the rows."""
+    workspace_id = await _workspace_id(api, admin_engine)
+    run_id = await _seed_run(admin_engine, workspace_id)
+    store = InMemoryObjectStore()
+    expired = f"ws/{workspace_id}/runs/{run_id}/llm/0-0.json"
+    kept = f"ws/{workspace_id}/runs/{run_id}/llm/0-1.json"
+    await store.put_bytes(expired, b'{"messages": []}')
+    await store.put_bytes(kept, b'{"messages": []}')
+    await _seed_llm_call(
+        admin_engine, workspace_id, run_id, seq=1, payload_ref=expired, days_ago=40
+    )
+    await _seed_llm_call(admin_engine, workspace_id, run_id, seq=2, payload_ref=kept)
+
+    await PgTraceStore(engine_role_engine, store).purge_expired_events(
+        now=datetime.now(UTC), max_deletes_per_workspace=1000
+    )
+
+    assert await store.get_bytes(expired) is None
+    assert await store.get_bytes(kept) is not None

@@ -8,6 +8,7 @@ import type { Extension, ExtensionManifest } from '../lib/extensions';
 import type { ParamField } from '../editor/types';
 import { ExtensionConfigForm, type ExtensionConfigValue } from './ExtensionConfigForm';
 import { LOAD_OPTIONS_METHODS } from './fields/paramFields';
+import acmeTickets from './__fixtures__/acme-tickets.extension.json';
 
 function manifest(overrides: Partial<ExtensionManifest> = {}): ExtensionManifest {
   return {
@@ -218,6 +219,42 @@ describe('ExtensionConfigForm', () => {
     expect(onChange).toHaveBeenCalledWith({
       config: { endpoint: 'https://acme.example' },
       credentials: {},
+    });
+  });
+
+  // G12 — the visible payoff of G9, against the shipped declarative reference.
+  //
+  // `acme-tickets` is a YAML file in examples/packages with no Python and no
+  // frontend code of its own. Its add-source form renders here purely from the
+  // manifest the server materializes, which is the whole claim of the
+  // declarative tier: a third party ships a source and the studio can configure
+  // it without a release.
+  //
+  // The fixture is generated from that YAML, not hand-written;
+  // `test_declarative_example_reference.py::test_the_frontend_fixture_matches_the_shipped_resource`
+  // fails if the two drift. Regenerate it rather than editing it.
+  describe('the shipped declarative reference', () => {
+    it('renders its whole form with no source-specific code', () => {
+      form(acmeTickets as unknown as Extension);
+      expect(screen.getByLabelText('API host')).toBeInTheDocument();
+      expect(screen.getByLabelText('Project key')).toBeInTheDocument();
+      // Declared in YAML, bound at install — the picker, not a typed-in secret.
+      expect(screen.getByText(/api_key/i)).toBeInTheDocument();
+      expect(screen.getByText('No-code')).toBeInTheDocument();
+    });
+
+    it('carries its declared defaults into the config it reports up', () => {
+      const { onChange } = form(acmeTickets as unknown as Extension);
+      fireEvent.change(screen.getByLabelText('Project key'), { target: { value: 'OPS' } });
+      expect(onChange).toHaveBeenCalledWith({
+        config: { project: 'OPS' },
+        credentials: {},
+      });
+    });
+
+    it('offers no probe — a declarative source has no connection to test yet', () => {
+      form(acmeTickets as unknown as Extension);
+      expect(screen.queryByRole('button', { name: /test connection/i })).toBeNull();
     });
   });
 });

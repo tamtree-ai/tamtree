@@ -2,7 +2,10 @@
 # The support-triage-suite journey (DP-C/E2) — release-blocking.
 #
 # Drives the whole developer platform headlessly against a running dev loop:
-# clone → install → compile → validate → push → test → eval → package → install.
+# clone → install → compile → validate → push → test → eval → package → install,
+# then (step 9) the two extension tiers side by side: a declarative source that is
+# usable the moment its package installs, and a code plugin that is not usable
+# until the instance is bounced.
 # Every step is asserted; the script exits non-zero the moment one fails, so
 # breaking any single guardrail is caught here (see the spot-checks in E2).
 #
@@ -36,7 +39,12 @@ node_type_present() {
 }
 
 MCP_PID=""
-cleanup() { [ -n "$MCP_PID" ] && kill "$MCP_PID" 2>/dev/null || true; }
+FIXTURE_PID=""
+cleanup() {
+  [ -n "$MCP_PID" ] && kill "$MCP_PID" 2>/dev/null
+  [ -n "$FIXTURE_PID" ] && kill "$FIXTURE_PID" 2>/dev/null
+  true
+}
 trap cleanup EXIT
 
 # pip that targets the instance's venv. macOS ships `pip3`, other envs `pip`,
@@ -245,6 +253,53 @@ echo "packaged (secret scan clean) → $OUT/support-triage-suite.zip"
 # mcp, knowledge). The second workspace + slot bindings are CI-wired.
 echo "install-into-second-workspace step is CI-wired (needs a second workspace)"
 
-# 9. Done.
-step "9. journey complete"
+# 9. The two tiers, side by side (G12). This is the clearest demonstration in the
+#    whole extensibility subproject, so the contrast is stated rather than implied:
+#    the SAME instance gains a knowledge source with no restart, and gains a vector
+#    store only after one.
+step "9. two tiers: declarative installs live, code needs a boot"
+
+# 9a. DECLARATIVE — a knowledge source that is data. It travelled inside the
+#     package installed at step 8, so by the time the install returned the
+#     source was already selectable. NO $TAMTREE_RELOAD_CMD is used here, and
+#     that omission is the assertion: a restart would hide the property being
+#     demonstrated.
+$PYTHON "$HERE/fixture-api/tickets_api.py" --port 8099 & FIXTURE_PID=$!
+sleep 1
+curl -fsS -H "Authorization: Bearer fixture-token" \
+  "http://127.0.0.1:8099/v1/projects/SUP/tickets" >/dev/null \
+  || fail "fixture ticket API did not start on :8099"
+echo "fixture ticket API up (pid $FIXTURE_PID)"
+DECL_KIND="$(curl -fsS -H "Authorization: Bearer $TAMTREE_API_KEY" \
+  "$TAMTREE_URL/api/extensions?family=knowledge_sources" \
+  | python3 -c "import sys,json; print(next((e['name'] for e in json.load(sys.stdin)['items'] if e['name']=='acme-tickets'), ''))")"
+[ "$DECL_KIND" = "acme-tickets" ] \
+  || fail "declarative source 'acme-tickets' not selectable after install (no restart was performed — that is the point)"
+echo "acme-tickets selectable with NO restart — declarative extensions are data"
+
+# 9b. CODE — the extracted Qdrant adapter (G11). It is an extra installed into
+#     the venv, and plugin discovery runs once at process start, so it appears in
+#     the inventory only after a bounce. $TAMTREE_RELOAD_CMD is MANDATORY here:
+#     with none set, this leg cannot prove anything and says so instead of
+#     passing vacuously.
+if [ -z "${TAMTREE_RELOAD_CMD:-}" ]; then
+  echo "SKIP 9b: code-tier install needs \$TAMTREE_RELOAD_CMD (discovery is boot-time)"
+else
+  $PIP install "tamtree-server[qdrant]" >/dev/null 2>&1 || $PIP install -e "$HERE/../../../plugins/tamtree-vectorstore-qdrant"
+  reload_instance
+  VS="$(curl -fsS -H "Authorization: Bearer $TAMTREE_API_KEY" \
+    "$TAMTREE_URL/api/extensions?family=vector_stores" \
+    | python3 -c "import sys,json; print(','.join(sorted(e['name'] for e in json.load(sys.stdin)['items'])))")"
+  case "$VS" in
+    *qdrant*) echo "qdrant in the inventory AFTER a restart — code plugins are boot-time" ;;
+    *) fail "qdrant absent from the vector_stores inventory after install+reload (got: $VS)" ;;
+  esac
+fi
+
+echo
+echo "  declarative: install -> usable.            (data; Cloud-safe; no operator)"
+echo "  code:        install -> RESTART -> usable. (in-process; self-host / verified image)"
+
+# 10. Done.
+step "10. journey complete"
 echo "JOURNEY OK"

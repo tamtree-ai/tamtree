@@ -35,6 +35,11 @@ spec:
         description: Product help-center KB the triage lead grounds answers in.
         embedder: embedder
   resources:
+    # The declarative-tier worked reference (G12): a knowledge source with no
+    # Python at all. It installs with the rest of this package — at runtime, on
+    # Cloud, with no operator and no restart — which is the contrast the code
+    # tier's `tamtree-nodes-sentiment` plugin above exists to draw.
+    - knowledge-sources/acme-tickets.yaml
     - skills/triage-policy.yaml
     - knowledge/product-docs.yaml
     - agents/triage-lead.yaml

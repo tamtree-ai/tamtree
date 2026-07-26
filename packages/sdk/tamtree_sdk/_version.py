@@ -32,4 +32,15 @@ from typing import Final
 # contract bases, and `registry.embedding_providers()` / `.rerankers()` (D-G7).
 # New groups and new optional surfaces only; no existing Protocol gained a
 # member, so `^1.x` pins load unchanged.
-CONTRACTS_VERSION: Final = "1.6.0"
+# 1.7.0 (DP-G batch 4): additive — the authoring surface caught up with the
+# families that already existed. `tamtree_plugin_sdk` re-exports `PluginRegistry`,
+# the `GROUP_*` constants, `BinaryPutter`, `CredentialFieldSpec` and
+# `CredentialTypeSpec`, which G10's scaffolds and G11's extracted Qdrant plugin
+# each turned out to need — an author using the facade could not previously type
+# a `register(registry)` parameter, name the group they register into, or author a
+# credential-type or tool-runtime plugin at all. Facade additions only: every name
+# is the same object `tamtree_sdk` already exported, no Protocol gained a member,
+# and the runtime behaviour change in this batch (a refused registration now names
+# the missing protocol member) is a message, not a contract. `^1.x` pins load
+# unchanged.
+CONTRACTS_VERSION: Final = "1.7.0"

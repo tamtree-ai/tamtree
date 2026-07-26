@@ -6,9 +6,13 @@
  * on every render, no network call beyond the queries the rest of the page
  * already makes (same query keys, so react-query dedupes them).
  *
- * This stands alone: D1/D3 add the model-written version, staleness
- * tracking and the "Summarise with AI" button on top of this section later.
- * Only what D2 actually asks for ships here.
+ * D3 layers the model-written version and its staleness tracking on top:
+ * the cached summary (if one exists) replaces the mechanical prose, a
+ * "Summarise with AI"/"Rewrite"/"Update summary" button writes a new one,
+ * and a freshness line + optional warning `Notice` tell the reader whether
+ * to trust it (`computeSummaryFreshness`, `lib/guardrails.ts`) — computed
+ * entirely from data this component already has loaded, never a second
+ * network round trip beyond the summary's own `GET`.
  *
  * One correction to the mockup's canned copy: it says "stepped in on 23 of
  * 1,284 replies" — but `GuardrailStats` has no "replies seen" total
@@ -17,19 +21,31 @@
  * number this page can actually back.
  */
 
-import { useQuery } from '@tanstack/react-query';
-import { Sparkles } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Sparkles, Wand2 } from 'lucide-react';
+import { useState } from 'react';
 
+import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
+import { Notice } from '../components/ui/notice';
 import { Skeleton } from '../components/ui/skeleton';
+import { useToast } from '../components/ui/toast';
 import { useAskDrawer } from '../layouts/AppShell';
+import { relativeTime } from '../lib/format';
 import {
   actionBreakdown,
   actionOutcome,
+  computeSummaryFreshness,
+  generateGuardrailSummary,
   getGuardrailStats,
+  getGuardrailSummary,
   getJudgeProfile,
   listGuardrails,
+  newEntriesSince,
   type GuardrailStats,
+  type GuardrailSummary,
+  type GuardrailSummaryFingerprint,
+  type SummaryFreshness,
 } from '../lib/guardrails';
 import { listPolicies } from '../lib/policies';
 
@@ -52,8 +68,35 @@ const ASK_CHIPS = [
   'Why was personal data hiding switched off?',
 ];
 
+const FRESHNESS_DOT: Record<SummaryFreshness, string> = {
+  match: 'bg-good',
+  log_moved: 'bg-ink-3',
+  material: 'bg-warning',
+};
+
+/** A `GuardrailSummary` with every field a generated one always carries —
+ * narrows away the `| null`s GET's "nothing generated yet" shape has, so the
+ * render below never needs a non-null assertion. */
+type GeneratedSummary = GuardrailSummary & {
+  summary: string;
+  fingerprint: GuardrailSummaryFingerprint;
+  model_profile: string;
+  days: number;
+  created_at: string;
+};
+
+function isGenerated(summary: GuardrailSummary | undefined): summary is GeneratedSummary {
+  return Boolean(summary?.summary && summary.fingerprint && summary.created_at);
+}
+
 export function AiSummary({ days, windowLabel }: AiSummaryProps) {
   const openAsk = useAskDrawer();
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  // "Show the counted summary instead" — a manual override, always reset by
+  // a fresh generate so a rewrite is never hidden behind a stale click.
+  const [showMechanical, setShowMechanical] = useState(false);
+
   const stats = useQuery({
     queryKey: ['guardrail-stats', days],
     queryFn: () => getGuardrailStats(days),
@@ -62,6 +105,18 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
   const policies = useQuery({ queryKey: ['policies'], queryFn: listPolicies });
   // Shared with SetupBanner/RecentActivity/ActivityFeed's query key.
   const judge = useQuery({ queryKey: ['guardrail-judge-profile'], queryFn: getJudgeProfile });
+  const summary = useQuery({ queryKey: ['guardrail-summary'], queryFn: getGuardrailSummary });
+
+  const generate = useMutation({
+    mutationFn: () => generateGuardrailSummary(days),
+    onSuccess: (data) => {
+      queryClient.setQueryData(['guardrail-summary'], data);
+      setShowMechanical(false);
+    },
+    onError: (error) => {
+      toast(error instanceof Error ? error.message : 'Couldn’t write a summary.', 'error');
+    },
+  });
 
   if (stats.isError || guardrails.isError || policies.isError) {
     return (
@@ -71,21 +126,60 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
     );
   }
 
-  if (!stats.data || !guardrails.data || !policies.data || judge.isPending) {
+  // A failed `summary` fetch degrades to "no AI summary yet", not a blocked
+  // section — the mechanical baseline below never depends on it.
+  if (!stats.data || !guardrails.data || !policies.data || judge.isPending || summary.isPending) {
     return <AiSummarySkeleton />;
   }
 
   const offCount = guardrails.data.items.filter((rule) => !rule.enabled).length;
   const checkCount = guardrails.data.items.length;
-  const summary = buildMechanicalSummary({
+  const hasJudge = Boolean(judge.data?.profile_name);
+  const mechanical = buildMechanicalSummary({
     windowLabel,
     stats: stats.data,
-    hasJudge: Boolean(judge.data?.profile_name),
+    hasJudge,
     offCount,
     checkCount,
     onCount: checkCount - offCount,
     policyCount: policies.data.items.length,
   });
+
+  const generated = isGenerated(summary.data) ? summary.data : null;
+  const freshness: SummaryFreshness | null = generated
+    ? computeSummaryFreshness({
+        fingerprint: generated.fingerprint,
+        storedModelProfile: generated.model_profile,
+        currentDays: days,
+        currentModelProfile: judge.data?.profile_name ?? null,
+        stats: stats.data,
+        guardrails: guardrails.data.items,
+        policies: policies.data.items,
+      })
+    : null;
+  const showingAi = generated !== null && !showMechanical;
+
+  const buttonLabel = generate.isPending
+    ? generated
+      ? 'Rewriting…'
+      : 'Writing…'
+    : generated
+      ? freshness === 'match'
+        ? 'Rewrite'
+        : 'Update summary'
+      : 'Summarise with AI';
+
+  const freshnessText =
+    generated && freshness === 'match'
+      ? `Up to date · written ${relativeTime(generated.created_at)}`
+      : generated && freshness === 'log_moved'
+        ? `Written ${relativeTime(generated.created_at)} · ${newEntriesSince(
+            generated.fingerprint,
+            stats.data.actions_taken,
+          )} new log entries since`
+        : generated && freshness === 'material'
+          ? `Written ${relativeTime(generated.created_at)} · a setting has changed since`
+          : 'Counted from your data · always current';
 
   return (
     <section>
@@ -94,8 +188,22 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
         <div className="flex items-center gap-1.5 text-[11.5px] font-semibold uppercase tracking-wide text-ink-3">
           <Sparkles className="h-3.5 w-3.5" />
           Summary
+          {hasJudge && (
+            <Button
+              variant="soft"
+              size="sm"
+              className="ml-auto"
+              icon={<Wand2 className="h-3.5 w-3.5" aria-hidden />}
+              loading={generate.isPending}
+              onClick={() => generate.mutate()}
+            >
+              {buttonLabel}
+            </Button>
+          )}
         </div>
-        <p className="mt-2.5 text-[13.5px] leading-relaxed text-ink-2">{summary}</p>
+        <p className="mt-2.5 text-[13.5px] leading-relaxed text-ink-2">
+          {showingAi && generated ? generated.summary : mechanical}
+        </p>
         <div className="mt-3 flex flex-wrap items-center gap-1.5">
           <button
             type="button"
@@ -116,9 +224,43 @@ export function AiSummary({ days, windowLabel }: AiSummaryProps) {
             </button>
           ))}
         </div>
+        {showingAi && freshness === 'material' && (
+          <Notice
+            tone="warning"
+            title="This summary is out of date"
+            className="mt-3"
+            actions={
+              <>
+                {hasJudge && (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    loading={generate.isPending}
+                    onClick={() => generate.mutate()}
+                  >
+                    Update it now
+                  </Button>
+                )}
+                <button
+                  type="button"
+                  className="text-[12.5px] font-semibold text-ink-2 underline underline-offset-2"
+                  onClick={() => setShowMechanical(true)}
+                >
+                  Show the counted summary instead
+                </button>
+              </>
+            }
+          >
+            A rule, a check, or the AI reviewer changed after this summary was written, so it may say
+            things that are no longer true. The counts above it are always current.
+          </Notice>
+        )}
         <div className="mt-3 flex items-center gap-1.5 text-[11.5px] text-ink-3">
-          <span className="h-1.5 w-1.5 rounded-full bg-good" aria-hidden="true" />
-          Counted from your data · always current
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${showingAi && freshness ? FRESHNESS_DOT[freshness] : 'bg-good'}`}
+            aria-hidden="true"
+          />
+          {freshnessText}
         </div>
       </Card>
     </section>

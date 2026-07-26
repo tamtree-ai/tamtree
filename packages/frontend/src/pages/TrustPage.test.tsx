@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ToastProvider } from '../components/ui/toast';
 import { PageHeaderContext } from '../layouts/AppShell';
 import { TrustPage } from './TrustPage';
 
@@ -54,6 +55,9 @@ function stubApi({ byBucket = [] as unknown[] } = {}) {
         by_bucket: byBucket,
       });
     }
+    if (url.startsWith('/api/guardrails/summary')) {
+      return json({ summary: null, fingerprint: null, model_profile: null, days: null, created_at: null });
+    }
     if (url.startsWith('/api/guardrails')) return json({ items: [] });
     return json({ items: [] });
   });
@@ -65,11 +69,13 @@ function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/trust']}>
-        <HeaderHarness>
-          <TrustPage />
-        </HeaderHarness>
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={['/trust']}>
+          <HeaderHarness>
+            <TrustPage />
+          </HeaderHarness>
+        </MemoryRouter>
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }

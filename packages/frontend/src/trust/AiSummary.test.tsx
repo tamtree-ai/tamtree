@@ -2,8 +2,17 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { GuardrailRule, GuardrailStats } from '../lib/guardrails';
+import { ToastProvider } from '../components/ui/toast';
 import { AskDrawerContext } from '../layouts/AppShell';
+import {
+  computeSummaryFreshness,
+  newEntriesSince,
+  type GuardrailRule,
+  type GuardrailStats,
+  type GuardrailSummary,
+  type GuardrailSummaryFingerprint,
+} from '../lib/guardrails';
+import type { Policy } from '../lib/policies';
 import { AiSummary, buildMechanicalSummary } from './AiSummary';
 
 const STATS: GuardrailStats = {
@@ -14,6 +23,14 @@ const STATS: GuardrailStats = {
   detector_errors: 4,
   by_detector_errors: {},
   by_bucket: [],
+};
+
+const NO_SUMMARY: GuardrailSummary = {
+  summary: null,
+  fingerprint: null,
+  model_profile: null,
+  days: null,
+  created_at: null,
 };
 
 const rule = (overrides: Partial<GuardrailRule> & { detector: string }): GuardrailRule => ({
@@ -28,22 +45,78 @@ const rule = (overrides: Partial<GuardrailRule> & { detector: string }): Guardra
   ...overrides,
 });
 
-function json(body: unknown) {
+const policy = (overrides: Partial<Policy> & { id: string }): Policy => ({
+  name: 'A policy',
+  content_md: '',
+  enforcement: 'advisory',
+  version: 1,
+  created_at: '2026-07-01T00:00:00Z',
+  updated_at: '2026-07-01T00:00:00Z',
+  ...overrides,
+});
+
+const FINGERPRINT: GuardrailSummaryFingerprint = {
+  prompt_version: 'v1',
+  days: 7,
+  actions_taken: 23,
+  detector_errors: 4,
+  by_detector: { pii: 14, moderation: 3 },
+  newest_event_id: 'evt-1',
+  newest_audit_id: 'aud-1',
+  guardrails: [
+    {
+      detector: 'pii',
+      enabled: true,
+      action: null,
+      fail_closed: false,
+      tier_override: null,
+      config: {},
+    },
+  ],
+  policies: [{ id: 'p1', name: 'A policy', enforcement: 'advisory', updated_at: '2026-07-01T00:00:00Z' }],
+};
+
+const GENERATED: GuardrailSummary = {
+  summary: 'Two things need your attention.',
+  fingerprint: FINGERPRINT,
+  model_profile: 'guard-judge',
+  days: 7,
+  created_at: '2026-07-25T10:00:00Z',
+};
+
+function json(body: unknown, status = 200) {
   return Promise.resolve(
-    new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }),
   );
 }
 
 function stubApi({
-  judge = 'gpt-4o' as string | null,
+  judge = 'guard-judge' as string | null,
   stats = STATS,
   guardrails = [rule({ detector: 'pii' })],
-  policies = [{ id: 'p1' }],
+  policies = [policy({ id: 'p1' })],
+  summary = NO_SUMMARY,
+  generateResponse,
+}: {
+  judge?: string | null;
+  stats?: GuardrailStats;
+  guardrails?: GuardrailRule[];
+  policies?: Policy[];
+  summary?: GuardrailSummary;
+  generateResponse?: { body: unknown; status: number };
 } = {}) {
-  const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+  const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    const method = init?.method ?? 'GET';
     if (url.startsWith('/api/guardrails/judge-profile')) return json({ profile_name: judge });
     if (url.startsWith('/api/guardrails/stats')) return json(stats);
+    if (url.startsWith('/api/guardrails/summary') && method === 'POST') {
+      const { body, status } = generateResponse ?? { body: GENERATED, status: 200 };
+      return status >= 400
+        ? json({ error: { code: 'error', message: (body as { message: string }).message } }, status)
+        : json(body, status);
+    }
+    if (url.startsWith('/api/guardrails/summary')) return json(summary);
     if (url.startsWith('/api/guardrails')) return json({ items: guardrails });
     if (url.startsWith('/api/policies')) return json({ items: policies });
     return json({ items: [] });
@@ -56,7 +129,9 @@ function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <AiSummary days={7} windowLabel="7 days" />
+      <ToastProvider>
+        <AiSummary days={7} windowLabel="7 days" />
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }
@@ -116,6 +191,74 @@ describe('buildMechanicalSummary', () => {
   });
 });
 
+describe('computeSummaryFreshness', () => {
+  const base = {
+    fingerprint: FINGERPRINT,
+    storedModelProfile: 'guard-judge',
+    currentDays: 7,
+    currentModelProfile: 'guard-judge',
+    stats: { actions_taken: 23, detector_errors: 4, by_detector: { pii: 14, moderation: 3 } },
+    guardrails: [rule({ detector: 'pii' })],
+    policies: [policy({ id: 'p1' })],
+  };
+
+  it('is "match" when nothing the fingerprint tracked has moved', () => {
+    expect(computeSummaryFreshness(base)).toBe('match');
+  });
+
+  it('is "log_moved" when only the counted activity changed', () => {
+    expect(
+      computeSummaryFreshness({ ...base, stats: { ...base.stats, actions_taken: 34 } }),
+    ).toBe('log_moved');
+  });
+
+  it('is "material" when a check was toggled', () => {
+    expect(
+      computeSummaryFreshness({
+        ...base,
+        guardrails: [rule({ detector: 'pii', enabled: false })],
+      }),
+    ).toBe('material');
+  });
+
+  it('is "material" when a policy changed', () => {
+    expect(
+      computeSummaryFreshness({
+        ...base,
+        policies: [policy({ id: 'p1', updated_at: '2026-07-26T00:00:00Z' })],
+      }),
+    ).toBe('material');
+  });
+
+  it('is "material" when the reviewer changed', () => {
+    expect(computeSummaryFreshness({ ...base, currentModelProfile: 'other-judge' })).toBe('material');
+  });
+
+  it('is "material" when the window changed, even with identical counts', () => {
+    expect(computeSummaryFreshness({ ...base, currentDays: 30 })).toBe('material');
+  });
+
+  it('prefers "material" over "log_moved" when both are true', () => {
+    expect(
+      computeSummaryFreshness({
+        ...base,
+        currentDays: 30,
+        stats: { ...base.stats, actions_taken: 99 },
+      }),
+    ).toBe('material');
+  });
+});
+
+describe('newEntriesSince', () => {
+  it('is the difference between the current and fingerprinted counts', () => {
+    expect(newEntriesSince(FINGERPRINT, 34)).toBe(11);
+  });
+
+  it('never goes negative when the window rolled entries out instead of in', () => {
+    expect(newEntriesSince(FINGERPRINT, 10)).toBe(0);
+  });
+});
+
 describe('AiSummary', () => {
   it('renders the mechanical summary from the same numbers the page tiles use', async () => {
     stubApi();
@@ -146,6 +289,88 @@ describe('AiSummary', () => {
     await screen.findByText(/checks stepped in 23 times/);
     expect(screen.queryByText(/couldn.t run/)).toBeNull();
   });
+
+  it('hides the Summarise button when no judge is configured', async () => {
+    stubApi({ judge: null });
+    mount();
+
+    await screen.findByText(/checks stepped in 23 times/);
+    expect(screen.queryByRole('button', { name: /Summarise with AI/ })).toBeNull();
+  });
+
+  it('renders the cached AI summary instead of the mechanical one when it is up to date', async () => {
+    stubApi({ summary: GENERATED });
+    mount();
+
+    expect(await screen.findByText('Two things need your attention.')).toBeTruthy();
+    expect(screen.queryByText(/checks stepped in 23 times/)).toBeNull();
+    expect(screen.getByText(/Up to date · written/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Rewrite' })).toBeTruthy();
+  });
+
+  it('marks the summary "log_moved" (grey, not a warning) when only activity moved on', async () => {
+    stubApi({ summary: GENERATED, stats: { ...STATS, actions_taken: 34 } });
+    mount();
+
+    expect(await screen.findByText(/11 new log entries since/)).toBeTruthy();
+    expect(screen.queryByText('This summary is out of date')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Update summary' })).toBeTruthy();
+  });
+
+  it('shows the warning notice and offers the mechanical fallback when a check changed', async () => {
+    stubApi({
+      summary: GENERATED,
+      guardrails: [rule({ detector: 'pii', enabled: false })],
+    });
+    mount();
+
+    expect(await screen.findByText('This summary is out of date')).toBeTruthy();
+    expect(screen.getByText(/a setting has changed since/)).toBeTruthy();
+
+    fireEvent.click(screen.getByText('Show the counted summary instead'));
+    expect(await screen.findByText(/checks stepped in/)).toBeTruthy();
+    expect(screen.queryByText('Two things need your attention.')).toBeNull();
+  });
+
+  it('writing a new summary replaces the mechanical prose', async () => {
+    stubApi();
+    mount();
+
+    await screen.findByText(/checks stepped in 23 times/);
+    fireEvent.click(screen.getByRole('button', { name: 'Summarise with AI' }));
+
+    expect(await screen.findByText('Two things need your attention.')).toBeTruthy();
+    expect(screen.queryByText(/checks stepped in 23 times/)).toBeNull();
+    // The just-written summary's own fingerprint matches current state exactly.
+    expect(screen.queryByText('This summary is out of date')).toBeNull();
+  });
+
+  it('toasts the server message and keeps the mechanical summary when generation fails', async () => {
+    stubApi({
+      generateResponse: {
+        body: { message: 'Set up a judge model to write an AI summary.' },
+        status: 409,
+      },
+    });
+    mount();
+
+    await screen.findByText(/checks stepped in 23 times/);
+    fireEvent.click(screen.getByRole('button', { name: 'Summarise with AI' }));
+
+    expect(await screen.findByText('Set up a judge model to write an AI summary.')).toBeTruthy();
+    expect(screen.getByText(/checks stepped in 23 times/)).toBeTruthy();
+  });
+
+  it('never calls the model on load — only the explicit button does', async () => {
+    const fetchMock = stubApi({ summary: GENERATED });
+    mount();
+    await screen.findByText('Two things need your attention.');
+
+    const posts = fetchMock.mock.calls.filter(
+      ([, init]) => (init as RequestInit | undefined)?.method === 'POST',
+    );
+    expect(posts).toHaveLength(0);
+  });
 });
 
 // E1 — the chips just open the drawer; nothing here sends a question or
@@ -157,9 +382,11 @@ describe('AiSummary ask chips', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
-        <AskDrawerContext.Provider value={openAsk}>
-          <AiSummary days={7} windowLabel="7 days" />
-        </AskDrawerContext.Provider>
+        <ToastProvider>
+          <AskDrawerContext.Provider value={openAsk}>
+            <AiSummary days={7} windowLabel="7 days" />
+          </AskDrawerContext.Provider>
+        </ToastProvider>
       </QueryClientProvider>,
     );
 

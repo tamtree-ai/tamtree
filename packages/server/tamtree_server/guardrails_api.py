@@ -16,7 +16,6 @@ carry a `created_at >=` window bound so the month-partitioned table prunes.
 
 import base64
 import binascii
-import hashlib
 import json
 import logging
 import uuid
@@ -673,30 +672,44 @@ def _change_summary(action: str, metadata: dict[str, Any]) -> str:
     return action.replace(".", " ").replace("_", " ")
 
 
-def _config_hash(overrides: list[Any], policy_rows: list[Any]) -> str:
-    """D1's fingerprint ingredient covering rule/check config: a hash of the
-    workspace's `guardrails` override rows and `policies` rows. Any edit to
-    either — enabling/disabling a check, editing a policy's content or
-    enforcement — changes `updated_at` or the row itself, so the hash moves
-    even though neither table is otherwise read by this endpoint's DATA."""
-    payload = {
+def _config_snapshot(overrides: list[Any], policy_rows: list[Any]) -> dict[str, Any]:
+    """D1/D3's fingerprint ingredient covering rule/check config: a plain,
+    directly-comparable snapshot of the workspace's `guardrails` override
+    rows and `policies` rows — not a hash. D3's frontend recomputes the same
+    shape from data it already has loaded (`listGuardrails`/`listPolicies`)
+    and compares field-by-field; a hash would force it to reimplement this
+    exact hash function in TypeScript, and `jsonb` gives no guarantee that a
+    dict's key order survives the round trip, which a hash (or a naive
+    `JSON.stringify` comparison) is silently sensitive to and a field
+    comparison is not."""
+    return {
         "guardrails": sorted(
             (
-                str(row.detector),
-                bool(row.enabled),
-                row.action,
-                bool(row.fail_closed),
-                row.tier_override,
-                _as_json(row.config),
-            )
-            for row in overrides
+                {
+                    "detector": str(row.detector),
+                    "enabled": bool(row.enabled),
+                    "action": row.action,
+                    "fail_closed": bool(row.fail_closed),
+                    "tier_override": row.tier_override,
+                    "config": _as_json(row.config),
+                }
+                for row in overrides
+            ),
+            key=lambda row: row["detector"],
         ),
         "policies": sorted(
-            (str(row.id), str(row.name), str(row.enforcement), row.updated_at.isoformat())
-            for row in policy_rows
+            (
+                {
+                    "id": str(row.id),
+                    "name": str(row.name),
+                    "enforcement": str(row.enforcement),
+                    "updated_at": row.updated_at.isoformat(),
+                }
+                for row in policy_rows
+            ),
+            key=lambda row: row["id"],
         ),
     }
-    return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
 
 
 async def _build_summary_data(
@@ -842,7 +855,7 @@ async def _build_summary_data(
         "by_detector": dict(sorted(by_detector.items())),
         "newest_event_id": str(newest_event.id) if newest_event is not None else None,
         "newest_audit_id": str(newest_audit.id) if newest_audit is not None else None,
-        "config_hash": _config_hash(list(overrides.values()), list(policy_rows)),
+        **_config_snapshot(list(overrides.values()), list(policy_rows)),
     }
     return data, fingerprint
 

@@ -11,6 +11,7 @@
  */
 
 import { api } from './api';
+import type { Policy } from './policies';
 
 export type GuardrailTier = 'inline' | 'async';
 
@@ -283,4 +284,160 @@ export const tierLabel = (tier: string): string =>
 export function eventHeadline(event: GuardrailEvent): string {
   if (event.detector_error) return `${detectorCopy(event.detector).name} couldn’t run`;
   return detectorCopy(event.detector).event;
+}
+
+// -- D1/D3: the cached AI summary --------------------------------------------
+
+/** A `guardrails` override row, reduced to the fields that change what the
+ * summary should say — the same shape the backend stores in a fingerprint
+ * (`guardrails_api.py`'s `_config_snapshot`). */
+export interface GuardrailConfigSnapshot {
+  detector: string;
+  enabled: boolean;
+  action: string | null;
+  fail_closed: boolean;
+  tier_override: string | null;
+  config: Record<string, unknown>;
+}
+
+export interface PolicySnapshot {
+  id: string;
+  name: string;
+  enforcement: string;
+  updated_at: string;
+}
+
+/** What the summary was written from — recomputed and compared on every
+ * load (D3), never trusted blindly. Opaque beyond the fields named here. */
+export interface GuardrailSummaryFingerprint {
+  prompt_version: string;
+  days: number;
+  actions_taken: number;
+  detector_errors: number;
+  by_detector: Record<string, number>;
+  newest_event_id: string | null;
+  newest_audit_id: string | null;
+  guardrails: GuardrailConfigSnapshot[];
+  policies: PolicySnapshot[];
+}
+
+export interface GuardrailSummary {
+  summary: string | null;
+  fingerprint: GuardrailSummaryFingerprint | null;
+  model_profile: string | null;
+  days: number | null;
+  created_at: string | null;
+}
+
+/** Never generates one — GET only ever reads what a prior POST wrote. */
+export const getGuardrailSummary = () => api<GuardrailSummary>('/api/guardrails/summary');
+
+/** The one call that costs a model call. */
+export const generateGuardrailSummary = (days: number) =>
+  api<GuardrailSummary>(`/api/guardrails/summary?days=${days}`, { method: 'POST' });
+
+export type SummaryFreshness = 'match' | 'log_moved' | 'material';
+
+function snapshotGuardrails(rules: GuardrailRule[]): GuardrailConfigSnapshot[] {
+  return rules
+    .map((r) => ({
+      detector: r.detector,
+      enabled: r.enabled,
+      action: r.action,
+      fail_closed: r.fail_closed,
+      tier_override: r.tier_override,
+      config: r.config,
+    }))
+    .sort((a, b) => a.detector.localeCompare(b.detector));
+}
+
+function snapshotPolicies(policies: Policy[]): PolicySnapshot[] {
+  return policies
+    .map((p) => ({ id: p.id, name: p.name, enforcement: p.enforcement, updated_at: p.updated_at }))
+    .sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/** Shallow key/value equality — detector `config` dicts are a handful of
+ * primitive tuning values (thresholds, flags), never nested structures, so
+ * a generic recursive deep-equal would be solving a problem this data
+ * doesn't have. Not `JSON.stringify` comparison: jsonb does not guarantee
+ * key order survives a round trip through Postgres, so an order-sensitive
+ * comparison would false-positive on a fingerprint that never actually
+ * changed. */
+function shallowEqual(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const aKeys = Object.keys(a);
+  if (aKeys.length !== Object.keys(b).length) return false;
+  return aKeys.every((key) => Object.is(a[key], b[key]));
+}
+
+function guardrailSnapshotsEqual(a: GuardrailConfigSnapshot[], b: GuardrailConfigSnapshot[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((row, i) => {
+    const other = b[i];
+    return (
+      row.detector === other.detector &&
+      row.enabled === other.enabled &&
+      row.action === other.action &&
+      row.fail_closed === other.fail_closed &&
+      row.tier_override === other.tier_override &&
+      shallowEqual(row.config, other.config)
+    );
+  });
+}
+
+function policySnapshotsEqual(a: PolicySnapshot[], b: PolicySnapshot[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every(
+    (row, i) =>
+      row.id === b[i].id &&
+      row.name === b[i].name &&
+      row.enforcement === b[i].enforcement &&
+      row.updated_at === b[i].updated_at,
+  );
+}
+
+function countsEqual(a: Record<string, number>, b: Record<string, number>): boolean {
+  const aKeys = Object.keys(a);
+  return aKeys.length === Object.keys(b).length && aKeys.every((key) => a[key] === b[key]);
+}
+
+export interface SummaryFreshnessInput {
+  fingerprint: GuardrailSummaryFingerprint;
+  storedModelProfile: string | null;
+  currentDays: number;
+  currentModelProfile: string | null;
+  stats: Pick<GuardrailStats, 'actions_taken' | 'detector_errors' | 'by_detector'>;
+  guardrails: GuardrailRule[];
+  policies: Policy[];
+}
+
+/**
+ * D3's three-tier staleness check, computed entirely from data the page has
+ * already fetched (no second network round trip beyond the summary's own
+ * GET). Precedence: a material change (a rule, check, reviewer, or the
+ * window itself) always wins over a merely-older log, because it's the one
+ * that can make the prose state something untrue.
+ */
+export function computeSummaryFreshness(input: SummaryFreshnessInput): SummaryFreshness {
+  const { fingerprint } = input;
+  const materialChanged =
+    input.currentDays !== fingerprint.days ||
+    input.currentModelProfile !== input.storedModelProfile ||
+    !guardrailSnapshotsEqual(snapshotGuardrails(input.guardrails), fingerprint.guardrails) ||
+    !policySnapshotsEqual(snapshotPolicies(input.policies), fingerprint.policies);
+  if (materialChanged) return 'material';
+
+  const logMoved =
+    input.stats.actions_taken !== fingerprint.actions_taken ||
+    input.stats.detector_errors !== fingerprint.detector_errors ||
+    !countsEqual(input.stats.by_detector, fingerprint.by_detector);
+  return logMoved ? 'log_moved' : 'match';
+}
+
+/** "11 new log entries since" — never negative (a rolling window can also
+ * make the count of what's still in view *fall*, which is a window change,
+ * not new activity, and is already caught by `computeSummaryFreshness`'s
+ * material tier via `currentDays`). */
+export function newEntriesSince(fingerprint: GuardrailSummaryFingerprint, actionsTaken: number): number {
+  return Math.max(0, actionsTaken - fingerprint.actions_taken);
 }

@@ -242,8 +242,10 @@ async def test_summary_fingerprint_changes_when_a_policy_is_added(
 
     second = await api.post("/api/guardrails/summary", headers=CSRF)
     assert second.status_code == 200, second.text
-    assert second.json()["fingerprint"] != first_fingerprint
-    assert second.json()["fingerprint"]["config_hash"] != first_fingerprint["config_hash"]
+    second_fingerprint = second.json()["fingerprint"]
+    assert second_fingerprint != first_fingerprint
+    assert len(second_fingerprint["policies"]) == len(first_fingerprint["policies"]) + 1
+    assert any(row["name"] == "New rule" for row in second_fingerprint["policies"])
 
 
 async def test_summary_data_mentions_a_written_rule_by_name(

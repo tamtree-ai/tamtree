@@ -279,9 +279,12 @@ export function RuleGroups({
                 }
               />
             ) : (
-              policies.map((policy) => (
-                <PolicyRow key={policy.id} policy={policy} canGovern={canGovern} />
-              ))
+              <>
+                <RuleTableHead itemLabel="Rule" />
+                {policies.map((policy) => (
+                  <PolicyRow key={policy.id} policy={policy} canGovern={canGovern} />
+                ))}
+              </>
             )}
             <div className="border-t border-hairline px-4 py-2.5 text-right">
               <button
@@ -303,9 +306,12 @@ export function RuleGroups({
             {safetyRules.length === 0 ? (
               <EmptyState className="border-0" title="No checks in this group." />
             ) : (
-              safetyRules.map((rule) => (
-                <ProtectionRow key={rule.detector} rule={rule} canGovern={canGovern} lockedOn={false} />
-              ))
+              <>
+                <RuleTableHead itemLabel="Check" />
+                {safetyRules.map((rule) => (
+                  <ProtectionRow key={rule.detector} rule={rule} canGovern={canGovern} lockedOn={false} />
+                ))}
+              </>
             )}
           </Card>
         </TabsContent>
@@ -318,15 +324,18 @@ export function RuleGroups({
             {qualityRules.length === 0 ? (
               <EmptyState className="border-0" title="No checks in this group." />
             ) : (
-              qualityRules.map((rule) => (
-                <ProtectionRow
-                  key={rule.detector}
-                  rule={rule}
-                  canGovern={canGovern}
-                  lockedOn={rule.detector === 'policy_compliance' && hasMandatoryPolicy}
-                  onJumpToVoice={() => setActiveTab('voice')}
-                />
-              ))
+              <>
+                <RuleTableHead itemLabel="Check" />
+                {qualityRules.map((rule) => (
+                  <ProtectionRow
+                    key={rule.detector}
+                    rule={rule}
+                    canGovern={canGovern}
+                    lockedOn={rule.detector === 'policy_compliance' && hasMandatoryPolicy}
+                    onJumpToVoice={() => setActiveTab('voice')}
+                  />
+                ))}
+              </>
             )}
           </Card>
         </TabsContent>
@@ -432,6 +441,30 @@ function JudgeMeta({ canGovern }: { canGovern: boolean }) {
   );
 }
 
+/**
+ * B3: one grid — icon / name+description / this window / setting — shared
+ * by every row in all three tabs. `.t`/`.s` (name/description) must be
+ * `display:block`: they're spans inside a grid cell and otherwise run
+ * together on one line.
+ */
+const RULE_ROW_GRID = 'grid grid-cols-[34px_minmax(0,1fr)_168px_250px] gap-3.5';
+
+function RuleTableHead({ itemLabel }: { itemLabel: string }) {
+  return (
+    <div
+      className={cn(
+        RULE_ROW_GRID,
+        'items-center border-b border-hairline bg-nested px-4 py-2.5 text-[11px] font-semibold tracking-[.05em] text-ink-3 uppercase',
+      )}
+    >
+      <span />
+      <span>{itemLabel}</span>
+      <span>This window</span>
+      <span className="text-right">Setting</span>
+    </div>
+  );
+}
+
 function PolicyRow({ policy, canGovern }: { policy: Policy; canGovern: boolean }) {
   const queryClient = useQueryClient();
   const mandatory = policy.enforcement === 'mandatory';
@@ -442,22 +475,21 @@ function PolicyRow({ policy, canGovern }: { policy: Policy; canGovern: boolean }
   const locked = mandatory && !canGovern;
 
   return (
-    <div className="border-b border-hairline p-4 last:border-b-0">
-      <div className="flex items-start gap-3">
-        <IconChip icon={POLICY_ICON} />
-        <Link to={`/trust/policies/${policy.id}`} className="group min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[13.5px] font-medium text-ink group-hover:text-brand">
-              {policy.name}
-            </span>
-            <Badge tone={mandatory ? 'serious' : 'neutral'}>
-              {enforcementLabel(policy.enforcement)}
-            </Badge>
-          </div>
-          <p className="mt-1 text-[12.5px] text-ink-3">
-            v{policy.version} · {relativeTime(policy.updated_at)}
-          </p>
-        </Link>
+    <div className={cn(RULE_ROW_GRID, 'items-start border-b border-hairline p-4 last:border-b-0')}>
+      <IconChip icon={POLICY_ICON} />
+      <Link to={`/trust/policies/${policy.id}`} className="group min-w-0">
+        <span className="block text-[13.5px] font-medium text-ink group-hover:text-brand">
+          {policy.name}
+        </span>
+        <span className="mt-0.5 block text-[12.5px] text-ink-3">
+          v{policy.version} · {relativeTime(policy.updated_at)}
+        </span>
+      </Link>
+      {/* B6 wires up a real per-policy figure. A policy_compliance hit can't
+       * be attributed to one policy (see the group total above the table). */}
+      <span className="pt-0.5 text-[12.5px] text-ink-3">—</span>
+      <div className="flex items-center justify-end gap-2.5">
+        <Badge tone={mandatory ? 'serious' : 'neutral'}>{enforcementLabel(policy.enforcement)}</Badge>
         <Button
           variant="ghost"
           size="sm"
@@ -469,7 +501,9 @@ function PolicyRow({ policy, canGovern }: { policy: Policy; canGovern: boolean }
         </Button>
       </div>
       {remove.isError && (
-        <p className="mt-2 pl-[28px] text-[12px] text-critical-ink">{errorMessage(remove.error)}</p>
+        <p className="col-span-3 col-start-2 text-[12px] text-critical-ink">
+          {errorMessage(remove.error)}
+        </p>
       )}
     </div>
   );
@@ -522,34 +556,42 @@ export function ProtectionRow({
   const inlineJudgeWarning = rule.tier_override === 'inline' && isJudgeDetector(rule.detector);
 
   return (
-    <div className="border-b border-hairline p-4 last:border-b-0">
-      <div className="flex items-start gap-3">
+    <div className={cn('border-b border-hairline last:border-b-0', !rule.enabled && 'bg-critical-soft/45')}>
+      <div className={cn(RULE_ROW_GRID, 'items-start p-4')}>
         <IconChip icon={detectorIcon(rule.detector)} tone={rule.enabled ? 'brand' : 'off'} />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[13.5px] font-medium text-ink">{copy.name}</span>
-            <span className="rounded-full bg-neutral-soft px-2 py-0.5 text-[11.5px] text-ink-2">
+        <div className="min-w-0">
+          <span className="block text-[13.5px] font-medium text-ink">
+            {copy.name}
+            <span className="ml-2 rounded-full bg-neutral-soft px-2 py-0.5 text-[11.5px] font-normal text-ink-2">
               {tierLabel(rule.tier)}
             </span>
             {rule.overridden && (
-              <span className="rounded-full bg-brand-soft px-2 py-0.5 text-[11.5px] font-medium text-brand">
+              <span className="ml-2 rounded-full bg-brand-soft px-2 py-0.5 text-[11.5px] font-medium text-brand">
                 Customised
               </span>
             )}
-          </div>
-          <p className="mt-1 text-[12.5px] text-ink-3">{copy.description}</p>
+            {!rule.enabled && (
+              <Badge tone="critical" size="xs" className="ml-2">
+                Off
+              </Badge>
+            )}
+          </span>
+          <span className="mt-0.5 block text-[12.5px] text-ink-3">{copy.description}</span>
           {lockedOn && (
-            <p className="mt-1.5 text-[12px] text-ink-2">
+            <span className="mt-1.5 block text-[12px] text-ink-2">
               Always on while a mandatory policy exists —{' '}
               <button type="button" className="text-brand hover:underline" onClick={onJumpToVoice}>
                 see your policies
               </button>
               .
-            </p>
+            </span>
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        {/* B6 wires up the real per-detector fired count and its zero state. */}
+        <span className="pt-0.5 text-[12.5px] text-ink-3">—</span>
+
+        <div className="flex items-center justify-end gap-2">
           <Select
             // Null means "whatever the detector decided" — see ACTION_DEFAULT.
             value={rule.action ?? ACTION_DEFAULT}
@@ -558,7 +600,7 @@ export function ProtectionRow({
             }
             disabled={disabled}
           >
-            <SelectTrigger aria-label={`${copy.name} — what happens`} className="w-[148px]">
+            <SelectTrigger aria-label={`${copy.name} — what happens`} className="w-[128px]">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -578,7 +620,7 @@ export function ProtectionRow({
         </div>
       </div>
 
-      <div className="mt-2 flex flex-wrap items-center gap-3 pl-[30px]">
+      <div className="flex flex-wrap items-center gap-3 px-4 pb-3 pl-[48px]">
         <button
           type="button"
           className="text-[12px] text-ink-3 hover:text-ink-2"
@@ -605,7 +647,7 @@ export function ProtectionRow({
       </div>
 
       {advanced && (
-        <div className="mt-3 ml-[30px] grid gap-3 rounded border border-hairline bg-surface-2 p-3">
+        <div className="mx-4 mb-4 ml-[48px] grid gap-3 rounded border border-hairline bg-surface-2 p-3">
           <div className="flex items-start justify-between gap-3">
             <div>
               <div className="text-[12.5px] font-medium text-ink">If this check itself errors</div>

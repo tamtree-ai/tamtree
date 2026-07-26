@@ -207,6 +207,11 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # viewer, like every other read-only surface.
     ("GET", "/api/guardrails/stats"): _VIEWER,
     ("GET", "/api/guardrail-events"): _VIEWER,
+    # D1: reading the cached summary is transparency (viewer); writing one
+    # costs a model call and an audit row but changes no safety config, same
+    # footing as the policy-preview judge call below (editor).
+    ("GET", "/api/guardrails/summary"): _VIEWER,
+    ("POST", "/api/guardrails/summary"): _EDITOR,
     ("DELETE", "/api/guardrails/{detector}"): _ADMIN,
     ("PUT", "/api/guardrails/{detector}"): _ADMIN,
     # -- insights (P9.5) — read-only spend/quality/activity rollup -----------

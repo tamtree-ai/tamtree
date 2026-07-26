@@ -3544,6 +3544,70 @@
         "title": "GuardrailStatsOut",
         "type": "object"
       },
+      "GuardrailSummaryOut": {
+        "description": "The Trust page's cached AI summary (D1). All fields are `None` when no\nsummary has ever been generated \u2014 GET never generates one (that costs a\nmodel call), so an empty response is a valid, expected state, not an\nerror. `fingerprint` is opaque to the client beyond D3's staleness\ncomparison; `model_profile` rides alongside it so a reviewer change is a\nplain string comparison rather than a fingerprint decode.",
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days"
+          },
+          "fingerprint": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fingerprint"
+          },
+          "model_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Profile"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          }
+        },
+        "title": "GuardrailSummaryOut",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {

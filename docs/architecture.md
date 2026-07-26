@@ -1497,6 +1497,10 @@ egress_allowlist = ["https://api.presidio.example"]
 
 **`PluginRegistry`** (one class, `packages/sdk`): discovers all entry-point groups at startup, validates each plugin's manifest — **contract-semver mismatch ⇒ fail fast, plugin refused with a clear error** (never a runtime surprise) — enforces declared capabilities (a plugin without `network` gets no egress; undeclared `secrets` access is refused), and exposes typed lookups (`registry.guardrails()`, `registry.judges()`, `registry.memory_stores()`, …). It is the **only** code that imports plugin modules; core packages resolve everything through it via `RuntimeContext` (§6.5). Built-in implementations (`packages/guardrails`, `packages/evals`, `packages/nodes`) register through the same mechanism — first-party code gets no private path.
 
+**One resolution point per family, two tiers behind it (D-G5).** `ServerIngestor` resolves a knowledge source through `resolve_knowledge_source()`, which checks the registry first and then the workspace's declarative rows, returning one handle either way. Nothing downstream knows which tier answered — the property that lets a family gain the declarative tier without disturbing its code tier.
+
+**Code wins a name clash**, and the clash is always surfaced, never silent: a 422 on the resource write naming the conflicting plugin, and a boot warning for a row that predates the plugin. An operator-installed plugin is a more privileged, more deliberate act than a row of tenant data, so letting the row shadow it would be a privilege inversion. Warn rather than refuse on the boot path, because one workspace's data must not be able to stop the instance.
+
 **Credential types are data, and both carriers are allowed.** `CredentialTypeSpec` describes fields and an auth kind — no behaviour — so it travels either as an entry-point contribution from a code package or as `spec.credential_types` on a template package. Deliberately *not* an eighth `ResourceKind`: a credential type is install-time vocabulary, not something a user CRUDs, and a kind would imply a resource surface we do not want. The merge is built-in → registry → declarative, and it is the *whole* vocabulary — listing, create validation and test-connection all resolve against it, so a contributed type is never listable-but-unusable.
 
 **A duplicate type name is refused at boot**, naming both contributors, rather than last-write-wins. Note the deliberate asymmetry with knowledge sources, where **code wins** a name clash: a source has a privilege ordering to appeal to — an operator-installed plugin is the more deliberate act than tenant data — and a credential type does not, because both carriers are equally authoritative. A silently shadowed credential type would mean a user's secret landing in a differently-shaped record than the form they filled in, so ambiguity has to be an error.
@@ -1574,7 +1578,7 @@ Validation (one function, used by editor save, publish, Git-sync pull, template 
 
 ```yaml
 apiVersion: tamtree.dev/v1
-kind: Flow                     # Flow | Agent | Skill | Persona | Policy | ModelProfile | Trigger | Widget
+kind: Flow                     # Flow | Agent | Skill | Persona | Policy | KnowledgeBase | ModelProfile | KnowledgeSource | Trigger | Widget
 metadata:
   name: support-triage         # workspace-unique slug per kind
   displayName: Support triage
@@ -1593,6 +1597,11 @@ Per-kind `spec` → §10.2 mapping (normative):
 | ModelProfile | provider, model, params, `credential: {secretRef}` — **refs only, never keys** | `model_profiles` |
 | Trigger | `type: api\|webhook\|schedule\|chat` + config — **imports disabled** | `triggers` |
 | Widget | widget config + origin allowlist | `widgets` |
+| KnowledgeSource | `KnowledgeSourceSpec` — declared `params`/`credentials` + an `HttpOperationSpec` (§17.3) + a record mapping | `declarative_extensions` |
+
+**`KnowledgeSource` is the first kind that carries an *extension* rather than content** (§17.8, declarative tier). Its `params` / `credentials` / `display_name` block *is* an `ExtensionManifest` in YAML form, materialized on install with `tier` **forced** to `declarative` — a resource cannot claim to be a code extension whatever it says. It installs at runtime through the existing template pipeline, so it inherits the secret scan, draft install and promotion gate, and no tenant code ever executes.
+
+Two rules meet awkwardly in this resource and both must hold. The A2 lint that bans a raw endpoint in a packaged resource applies to a resource *referencing* a dependency by slot, **not** to the dependency's own declaration — a `KnowledgeSource`'s `operation.url` is legitimately a literal endpoint, so that subtree is exempt while the rest of the resource is linted normally. The secret scan is *not* relaxed: `{credential.*}` is the correct way to author auth and passes, while a literal token pasted into `operation.headers` is caught, which is the obvious authoring mistake. Credential *binding* rides the existing `TemplateRequires.credentials` slot mechanism — no new machinery.
 
 **3. Worked example — Flow (pipeline), the golden-file shape** (`examples/` files are exactly this):
 

@@ -28,8 +28,18 @@ RESOURCE_API_VERSION: Final = "tamtree.dev/v1"
 # profiles as config (provider/model/params + a `secretRef` credential name),
 # where templates instead abstract them into capability slots. Append-only per
 # §20.3 — older packages that never emit a ModelProfile parse unchanged.
+# `KnowledgeSource` (DP-G/G5) is the first kind that carries an *extension*
+# rather than content: a knowledge source authored as YAML, interpreted by the
+# generic §17.3 runtime. It is what makes a YAML-only extension possible at all.
 ResourceKind = Literal[
-    "Flow", "Agent", "Skill", "Persona", "Policy", "KnowledgeBase", "ModelProfile"
+    "Flow",
+    "Agent",
+    "Skill",
+    "Persona",
+    "Policy",
+    "KnowledgeBase",
+    "ModelProfile",
+    "KnowledgeSource",
 ]
 
 

@@ -27,6 +27,7 @@ __all__ = [
 class CredentialTypeClash(RuntimeError):
     """Two contributors declare the same credential type name (D-G6)."""
 
+
 # The subset of a decrypted `aws_sigv4` payload that becomes LiteLLM per-call
 # params. Excludes the reserved AssumeRole fields (`aws_role_arn`,
 # `aws_external_id`) — those are stored but ignored in v1 (CHG-B2).

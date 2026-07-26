@@ -124,6 +124,9 @@ class PluginRegistry:
         self._hooks: dict[str, object] = {}
         self._plugins: dict[str, LoadedPlugin] = {}
         self._node_plugins: dict[str, str] = {}
+        # (group, name) -> owning plugin manifest name, for every family. The
+        # node-only map above predates it and stays for its existing callers.
+        self._family_plugins: dict[tuple[str, str], str] = {}
         self._plugin_by_root_package: dict[str, str] = {}
         self._credential_type_plugins: dict[str, str] = {}
 
@@ -237,6 +240,7 @@ class PluginRegistry:
             )
         self._validate_extension_manifest(group, name, implementation, plugin=plugin)
         self._families[group][name] = implementation
+        self._family_plugins[(group, name)] = plugin
         if group == GROUP_NODES:
             self._node_plugins[name] = plugin
 
@@ -270,6 +274,7 @@ class PluginRegistry:
                 "rename one of them."
             )
         self._families[GROUP_CREDENTIAL_TYPES][name] = spec
+        self._family_plugins[(GROUP_CREDENTIAL_TYPES, name)] = plugin
         self._credential_type_plugins[name] = plugin
 
     def _validate_extension_manifest(
@@ -316,6 +321,14 @@ class PluginRegistry:
     def node_plugins(self) -> dict[str, str]:
         """Map registered node name → owning plugin manifest name."""
         return dict(self._node_plugins)
+
+    def provider_plugin(self, group: str, name: str) -> str | None:
+        """The plugin that registered `name` in `group`, or `None`.
+
+        Needed wherever an error has to name what a caller collided with: a guess
+        derived from the implementation's module path is wrong often enough to be
+        harmful when the message says which plugin to uninstall."""
+        return self._family_plugins.get((group, name))
 
     def plugin_for_module(self, module: str) -> LoadedPlugin | None:
         """The discovered plugin that ships `module`, or `None` if none does.

@@ -244,7 +244,11 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         crew=crew,
         knowledge=PostgresKbStore(db_engine),
         ingestor=ServerIngestor(
-            engine=db_engine, registry=registry, object_store=object_store, models=models
+            engine=db_engine,
+            registry=registry,
+            object_store=object_store,
+            models=models,
+            block_private=settings.egress_block_private_effective(),
         ),
         guardrails=guardrails,
         evals=evals,

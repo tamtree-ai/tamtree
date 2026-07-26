@@ -15,6 +15,7 @@ from tamtree_sdk import PluginRegistry
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.vectorstore import Chunk, VectorStoreAdapter
 
+from tamtree_server.declarative_extensions import resolve_knowledge_source
 from tamtree_server.vectorstores import resolve_adapter
 
 __all__ = ["PostgresKbStore", "ServerIngestor"]
@@ -145,6 +146,7 @@ class ServerIngestor:
         registry: PluginRegistry,
         object_store: ObjectStore,
         models: ModelResolver,
+        block_private: bool = True,
     ) -> None:
         # `engine` is needed only to read the KB's `vector_store` (§17.5): the
         # heavy `IngestPlan` is an engine-package model this batch cannot extend
@@ -153,6 +155,10 @@ class ServerIngestor:
         self._registry = registry
         self._object_store = object_store
         self._models = models
+        # Declarative sources fetch through `SafeHttpClient`; the workspace egress
+        # posture travels here so the declarative tier gets no private-range
+        # exception the code tier would have to be granted explicitly (§17.3).
+        self._block_private = block_private
 
     async def _adapter(self, workspace_id: str, kb_id: str) -> VectorStoreAdapter:
         """Resolve the KB's configured vector store (§17.5). Raises
@@ -177,10 +183,19 @@ class ServerIngestor:
         from tamtree_ai.embeddings import embed_texts
         from tamtree_nodes.knowledge import chunk_text, parse_document
 
-        sources = self._registry.knowledge_sources()
-        source = sources.get(plan.source_kind)
-        if source is None:
-            raise RuntimeError(f"no knowledge source for kind {plan.source_kind!r}")
+        # One resolution point, two tiers behind it (D-G5): registry first, then
+        # this workspace's declarative rows, returning the same Protocol either
+        # way — nothing below here knows which tier it got.
+        try:
+            source = await resolve_knowledge_source(
+                self._registry,
+                workspace_id=plan.workspace_id,
+                kind=plan.source_kind,
+                engine=self._engine,
+                block_private=self._block_private,
+            )
+        except KeyError as exc:
+            raise RuntimeError(f"no knowledge source for kind {plan.source_kind!r}") from exc
         adapter = await self._adapter(plan.workspace_id, plan.kb_id)
         ctx = _IngestContext(self._object_store, plan.workspace_id, plan.kb_id)
 

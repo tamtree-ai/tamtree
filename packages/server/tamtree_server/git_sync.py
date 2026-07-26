@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import yaml
+from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_ai.skillmd import SkillMarkdownError, parse_skill_markdown
@@ -42,7 +43,13 @@ from tamtree_sdk import (
     ResourceMeta,
     uuid7,
 )
+from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES
+from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec
 
+from tamtree_server.declarative_extensions import (
+    DeclarativeExtensionClash,
+    upsert_declarative_extension,
+)
 from tamtree_server.template_io import (
     _KB_FIELDS,
     TemplateError,
@@ -62,6 +69,7 @@ _KIND_DIRS = {
     "ModelProfile": "models",
     "Persona": "personas",
     "KnowledgeBase": "knowledge",
+    "KnowledgeSource": "knowledge-sources",
 }
 _SKILLS_DIR = "skills"
 
@@ -283,6 +291,20 @@ async def export_workspace(conn: AsyncConnection, registry: PluginRegistry) -> W
             kb.name,
             {name: getattr(kb, name) for name in _KB_FIELDS},
         )
+    # G5: declarative knowledge sources are config, so a whole-workspace sync
+    # carries them like any other resource. Stamped `managed_by: code` on apply
+    # so the studio knows the repo owns them (B4).
+    declarative_rows = (
+        await conn.execute(
+            text(
+                "SELECT name, spec FROM declarative_extensions WHERE family = :family ORDER BY name"
+            ),
+            {"family": GROUP_KNOWLEDGE_SOURCES},
+        )
+    ).all()
+    for source in declarative_rows:
+        raw = source.spec if isinstance(source.spec, dict) else json.loads(source.spec)
+        _add("KnowledgeSource", str(source.name), str(source.name), raw)
     for profile in profile_rows:
         _add(
             "ModelProfile",
@@ -527,6 +549,29 @@ async def import_workspace(
         else:
             await _create_profile(conn, workspace_id, name, cols)
             report.created_("ModelProfile", name)
+
+    # --- declarative knowledge sources (G5) ---
+    for _, source in _envelopes(snapshot, "KnowledgeSource"):
+        try:
+            source_spec = KnowledgeSourceSpec.model_validate(source.spec)
+        except ValidationError as error:
+            raise TemplateError(
+                "sync_invalid",
+                f"KnowledgeSource {source.metadata.name!r} is not a valid spec: {error}",
+            ) from error
+        try:
+            await upsert_declarative_extension(
+                conn,
+                workspace_id=workspace_id,
+                family=GROUP_KNOWLEDGE_SOURCES,
+                name=source_spec.kind,
+                spec=source.spec,
+                registry=registry,
+                managed_by="code",
+            )
+        except DeclarativeExtensionClash as error:
+            raise TemplateError("declarative_extension_clash", str(error)) from error
+        report.updated_("KnowledgeSource", source.metadata.name)
 
     # --- agents (refs resolved by name) ---
     id_maps = {

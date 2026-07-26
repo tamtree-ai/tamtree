@@ -72,6 +72,7 @@ from tamtree_sdk.host import HostServices, ObjectStoreHandle, UsageEntry
 from tamtree_sdk.http_client import SafeHttpClient
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.items import BinaryRef, Item
+from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec, RecordMapping
 from tamtree_sdk.licensing import ManifestWarning, looks_like_spdx
 from tamtree_sdk.manifest import (
     MAX_PAGES_CAP,
@@ -191,6 +192,7 @@ __all__ = [
     "JudgeScore",
     "KnowledgeSlot",
     "KnowledgeSource",
+    "KnowledgeSourceSpec",
     "LoadedPlugin",
     "ManifestWarning",
     "McpSlot",
@@ -215,6 +217,7 @@ __all__ = [
     "PluginRequirement",
     "PortSpec",
     "ProgrammaticNode",
+    "RecordMapping",
     "ResourceEnvelope",
     "ResourceKind",
     "ResourceMeta",

@@ -133,12 +133,17 @@ class HttpOperationSpec(BaseModel):
 
     @model_validator(mode="after")
     def _templates_are_well_formed_and_safe(self) -> "HttpOperationSpec":
-        for text, where in self._templated_strings():
+        for text, where in self.templated_strings():
             validate_template(text, where=where)
         self._refuse_credentials_in_the_url_authority()
         return self
 
-    def _templated_strings(self) -> list[tuple[str, str]]:
+    def templated_strings(self) -> list[tuple[str, str]]:
+        """Every `(template, where)` pair in this spec, for validation.
+
+        Public because a spec that *embeds* an operation — a `KnowledgeSource`
+        resource — has to check the same strings against its own declared params.
+        """
         found: list[tuple[str, str]] = [(self.url, "url")]
         for key, value in self.headers.items():
             found.append((key, f"headers[{key!r}] name"))

@@ -72,6 +72,16 @@ export function errorMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : 'Something went wrong.';
 }
 
+/** B6: the rule table's "this window" cell. `undefined` means the stats
+ * query hasn't resolved yet — distinct from a real zero, which reads as
+ * reassurance rather than a loading gap. */
+export function firedCopy(count: number): string {
+  if (count === 0) return 'Hasn’t fired yet';
+  if (count === 1) return 'Stepped in once';
+  if (count === 2) return 'Stepped in twice';
+  return `Stepped in ${count} times`;
+}
+
 /**
  * B2: the tab strip's traffic light. green — every rule in the group is on
  * and nothing errored; amber — degraded, one or more of the group's
@@ -309,8 +319,18 @@ export function RuleGroups({
               <>
                 <RuleTableHead itemLabel="Check" />
                 {safetyRules.map((rule) => (
-                  <ProtectionRow key={rule.detector} rule={rule} canGovern={canGovern} lockedOn={false} />
+                  <ProtectionRow
+                    key={rule.detector}
+                    rule={rule}
+                    canGovern={canGovern}
+                    lockedOn={false}
+                    firedCount={stats ? (stats.by_detector[rule.detector] ?? 0) : undefined}
+                  />
                 ))}
+                <BuiltInFooter
+                  note="These four are built in. You can switch them on or off and change what they do, but they can’t be added or deleted."
+                  onAddRule={onAddRule}
+                />
               </>
             )}
           </Card>
@@ -333,8 +353,17 @@ export function RuleGroups({
                     canGovern={canGovern}
                     lockedOn={rule.detector === 'policy_compliance' && hasMandatoryPolicy}
                     onJumpToVoice={() => setActiveTab('voice')}
+                    firedCount={stats ? (stats.by_detector[rule.detector] ?? 0) : undefined}
                   />
                 ))}
+                <BuiltInFooter
+                  note={
+                    hasMandatoryPolicy
+                      ? 'These four are built in. “Follows your policies” stays on while you have a mandatory rule.'
+                      : 'These four are built in. You can switch them on or off and change what they do, but they can’t be added or deleted.'
+                  }
+                  onAddRule={onAddRule}
+                />
               </>
             )}
           </Card>
@@ -465,6 +494,26 @@ function RuleTableHead({ itemLabel }: { itemLabel: string }) {
   );
 }
 
+/** B6: answers "why can't I add one here?" on both check tabs — the eight
+ * first-party detectors are a fixed registry, not a list you extend from
+ * this page. `onAddRule` reuses the same wizard entry point as Voice &
+ * brand's "+ Add a rule" (`TrustPage` always opens it pre-set to "write a
+ * rule", the one kind that applies outside Voice & brand too). */
+function BuiltInFooter({ note, onAddRule }: { note: string; onAddRule: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2.5 border-t border-hairline px-4 py-3">
+      <span className="text-[12.5px] text-ink-3">{note}</span>
+      <button
+        type="button"
+        className="ml-auto text-[12.5px] font-medium text-brand hover:underline"
+        onClick={onAddRule}
+      >
+        Write your own rule instead
+      </button>
+    </div>
+  );
+}
+
 function PolicyRow({ policy, canGovern }: { policy: Policy; canGovern: boolean }) {
   const queryClient = useQueryClient();
   const mandatory = policy.enforcement === 'mandatory';
@@ -475,36 +524,46 @@ function PolicyRow({ policy, canGovern }: { policy: Policy; canGovern: boolean }
   const locked = mandatory && !canGovern;
 
   return (
-    <div className={cn(RULE_ROW_GRID, 'items-start border-b border-hairline p-4 last:border-b-0')}>
-      <IconChip icon={POLICY_ICON} />
-      <Link to={`/trust/policies/${policy.id}`} className="group min-w-0">
-        <span className="block text-[13.5px] font-medium text-ink group-hover:text-brand">
-          {policy.name}
-        </span>
-        <span className="mt-0.5 block text-[12.5px] text-ink-3">
-          v{policy.version} · {relativeTime(policy.updated_at)}
-        </span>
-      </Link>
-      {/* B6 wires up a real per-policy figure. A policy_compliance hit can't
-       * be attributed to one policy (see the group total above the table). */}
-      <span className="pt-0.5 text-[12.5px] text-ink-3">—</span>
-      <div className="flex items-center justify-end gap-2.5">
-        <Badge tone={mandatory ? 'serious' : 'neutral'}>{enforcementLabel(policy.enforcement)}</Badge>
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={locked || remove.isPending}
-          title={locked ? 'Only owners and admins can remove a mandatory policy' : undefined}
-          onClick={() => remove.mutate()}
-        >
-          Remove
-        </Button>
+    <div className="border-b border-hairline last:border-b-0">
+      <div className={cn(RULE_ROW_GRID, 'items-start p-4')}>
+        <IconChip icon={POLICY_ICON} />
+        <Link to={`/trust/policies/${policy.id}`} className="group min-w-0">
+          <span className="block text-[13.5px] font-medium text-ink group-hover:text-brand">
+            {policy.name}
+          </span>
+          <span className="mt-0.5 block text-[12.5px] text-ink-3">
+            v{policy.version} · {relativeTime(policy.updated_at)}
+          </span>
+        </Link>
+        {/* A policy_compliance hit can't be attributed to one policy — the
+         * only "stepped in" figure Voice & brand gets is the group total
+         * above the table (TC-D4). */}
+        <span className="pt-0.5 text-[12.5px] text-ink-3">—</span>
+        <div className="flex items-center justify-end gap-2.5">
+          <Badge tone={mandatory ? 'serious' : 'neutral'}>{enforcementLabel(policy.enforcement)}</Badge>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={locked || remove.isPending}
+            title={locked ? 'Only owners and admins can remove a mandatory policy' : undefined}
+            onClick={() => remove.mutate()}
+          >
+            Remove
+          </Button>
+        </div>
+        {remove.isError && (
+          <p className="col-span-3 col-start-2 text-[12px] text-critical-ink">
+            {errorMessage(remove.error)}
+          </p>
+        )}
       </div>
-      {remove.isError && (
-        <p className="col-span-3 col-start-2 text-[12px] text-critical-ink">
-          {errorMessage(remove.error)}
-        </p>
-      )}
+      {/* B6: the same trailing affordance every check row ends on, so the
+       * page's rhythm doesn't change tab to tab. */}
+      <div className="flex flex-wrap items-center gap-3 px-4 pb-3 pl-[48px]">
+        <Link to={`/trust/policies/${policy.id}`} className="text-[12px] text-ink-3 hover:text-ink-2">
+          Edit
+        </Link>
+      </div>
     </div>
   );
 }
@@ -514,6 +573,7 @@ export function ProtectionRow({
   canGovern,
   lockedOn,
   onJumpToVoice,
+  firedCount,
 }: {
   rule: GuardrailRule;
   canGovern: boolean;
@@ -522,6 +582,10 @@ export function ProtectionRow({
    * link to Voice & brand can't jump to a hidden panel — it switches the
    * tab instead. Only needed where `lockedOn` can be true (Quality). */
   onJumpToVoice?: () => void;
+  /** B6: `stats.by_detector[rule.detector]` for the window `RuleGroups` was
+   * given. `undefined` while stats are still loading — rendered as `—`,
+   * distinct from a real, confirmed zero. */
+  firedCount?: number;
 }) {
   const queryClient = useQueryClient();
   const [advanced, setAdvanced] = useState(false);
@@ -588,8 +652,9 @@ export function ProtectionRow({
           )}
         </div>
 
-        {/* B6 wires up the real per-detector fired count and its zero state. */}
-        <span className="pt-0.5 text-[12.5px] text-ink-3">—</span>
+        <span className={cn('pt-0.5 text-[12.5px]', firedCount ? 'text-ink-2' : 'text-ink-3')}>
+          {firedCount === undefined ? '—' : firedCopy(firedCount)}
+        </span>
 
         <div className="flex items-center justify-end gap-2">
           <Select

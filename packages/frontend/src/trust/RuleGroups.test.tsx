@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { GuardrailRule, GuardrailStats } from '../lib/guardrails';
 import type { Policy } from '../lib/policies';
-import { RuleGroups, groupStatus, voiceGroupStatus } from './RuleGroups';
+import { RuleGroups, firedCopy, groupStatus, voiceGroupStatus } from './RuleGroups';
 
 const rule = (overrides: Partial<GuardrailRule> & { detector: string }): GuardrailRule => ({
   tier: 'inline',
@@ -184,6 +184,19 @@ describe('voiceGroupStatus (B2 traffic light)', () => {
       status: 'green',
       message: '3 rules · all fine',
     });
+  });
+});
+
+describe('firedCopy (B6)', () => {
+  it('reads a zero as an honest zero state, not a bare number', () => {
+    expect(firedCopy(0)).toBe('Hasn’t fired yet');
+  });
+
+  it('pluralises small counts by word, then switches to a number', () => {
+    expect(firedCopy(1)).toBe('Stepped in once');
+    expect(firedCopy(2)).toBe('Stepped in twice');
+    expect(firedCopy(3)).toBe('Stepped in 3 times');
+    expect(firedCopy(40)).toBe('Stepped in 40 times');
   });
 });
 
@@ -542,6 +555,81 @@ describe('RuleGroups', () => {
       // pii(3) + injection(2) + size_format(1) = 6; moderation belongs to
       // Quality & accuracy and must not leak into this group's count.
       expect(await screen.findByText('instant · 6 stepped in')).toBeTruthy();
+    });
+  });
+
+  describe('B6: per-rule fired counts, zero states, footer, Edit affordance', () => {
+    it('shows a real per-detector fired count on a Safety & privacy row', async () => {
+      stubApi({ stats: { ...EMPTY_STATS, by_detector: { injection: 2 } } });
+      mount();
+      await switchTab(/Safety & privacy/);
+      expect(await screen.findByText('Stepped in twice')).toBeTruthy();
+    });
+
+    it("says 'Hasn't fired yet' rather than a bare 0 for a detector with no hits", async () => {
+      stubApi({ stats: { ...EMPTY_STATS, by_detector: { injection: 2 } } });
+      mount();
+      await switchTab(/Safety & privacy/);
+      // pii, schema and size_format all have no entry in by_detector at all —
+      // a missing key must read the same as a confirmed zero, not as "still
+      // loading" (that's the plain '—' case, covered by the loading state
+      // implicitly since these fixtures resolve stats immediately).
+      expect(await screen.findAllByText('Hasn’t fired yet')).toHaveLength(3);
+    });
+
+    it('pluralises the fired count correctly (once / twice / N times)', async () => {
+      stubApi({
+        stats: {
+          ...EMPTY_STATS,
+          by_detector: { moderation: 1, groundedness: 2, policy_compliance: 5 },
+        },
+      });
+      mount();
+      await switchTab(/Quality & accuracy/);
+      expect(await screen.findByText('Stepped in once')).toBeTruthy();
+      expect(screen.getByText('Stepped in twice')).toBeTruthy();
+      expect(screen.getByText('Stepped in 5 times')).toBeTruthy();
+    });
+
+    it('shows a built-in footer with a working "write your own rule" link on both check tabs', async () => {
+      const onAddRule = vi.fn();
+      stubApi();
+      mount(onAddRule);
+
+      await switchTab(/Safety & privacy/);
+      expect(
+        await screen.findByText(/These four are built in\. You can switch them on or off/),
+      ).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Write your own rule instead' }));
+      expect(onAddRule).toHaveBeenCalledTimes(1);
+
+      await switchTab(/Quality & accuracy/);
+      expect(
+        await screen.findByText(/These four are built in\. You can switch them on or off/),
+      ).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Write your own rule instead' }));
+      expect(onAddRule).toHaveBeenCalledTimes(2);
+    });
+
+    it("names the mandatory-policy caveat on Quality & accuracy's footer instead of the generic line", async () => {
+      stubApi({ policies: [policy({ id: 'p1', name: 'Refund promises', enforcement: 'mandatory' })] });
+      mount();
+      await switchTab(/Quality & accuracy/);
+      expect(
+        await screen.findByText(/“Follows your policies” stays on while you have a mandatory rule\./),
+      ).toBeTruthy();
+      expect(screen.queryByText(/they can’t be added or deleted/)).toBeNull();
+    });
+
+    it('gives every rule row — policies included — the same trailing Edit/Advanced affordance', async () => {
+      stubApi({ policies: [policy({ id: 'p1', name: 'Refund promises' })] });
+      mount();
+
+      expect(await screen.findByText('Refund promises')).toBeTruthy();
+      expect(screen.getByRole('link', { name: 'Edit' })).toBeTruthy();
+
+      await switchTab(/Safety & privacy/);
+      expect(await screen.findAllByRole('button', { name: 'Advanced' })).not.toHaveLength(0);
     });
   });
 });

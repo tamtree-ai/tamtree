@@ -6,9 +6,10 @@
  * wider protections → change history. All seven sections now land.
  */
 
-import { useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 
 import { Button } from '../components/ui/button';
+import { usePageHeader } from '../layouts/AppShell';
 import { ActivityFeed } from '../trust/ActivityFeed';
 import { ChangeHistory } from '../trust/ChangeHistory';
 import { RecentActivity } from '../trust/RecentActivity';
@@ -26,10 +27,20 @@ export function TrustPage() {
   // straight past that question.
   const [wizardKind, setWizardKind] = useState<WizardKind | undefined>(undefined);
 
-  const openWizard = (kind?: WizardKind) => {
+  const openWizard = useCallback((kind?: WizardKind) => {
     setWizardKind(kind);
     setWizardOpen(true);
-  };
+  }, []);
+
+  // B1: the shell header owns the page's one `<h1>` plus the "Add a rule"
+  // action, so it isn't duplicated as an in-page title. `action` must stay
+  // referentially stable across renders (usePageHeader's contract), hence
+  // useMemo/useCallback.
+  const headerAction = useMemo(
+    () => <Button onClick={() => openWizard()}>Add a rule</Button>,
+    [openWizard],
+  );
+  usePageHeader({ title: 'Trust', action: headerAction });
 
   // U1: one shared time window for the whole page. `RecentActivity`'s range
   // switch drives `RuleGroups`'s "stepped in" counts and `ActivityFeed`'s
@@ -48,16 +59,6 @@ export function TrustPage() {
 
   return (
     <div className="p-8">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="font-display text-xl font-semibold text-ink">Trust</h1>
-          <p className="mt-1 max-w-3xl text-sm text-ink-3">
-            Everything your AI is told to do, and everything it&apos;s protected from.
-          </p>
-        </div>
-        <Button onClick={() => openWizard()}>Add a rule</Button>
-      </div>
-
       <AddRuleWizard isOpen={wizardOpen} onClose={() => setWizardOpen(false)} initialKind={wizardKind} />
 
       <SetupBanner />

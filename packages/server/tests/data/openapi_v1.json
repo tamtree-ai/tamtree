@@ -3211,7 +3211,7 @@
         "type": "object"
       },
       "GuardrailBucketOut": {
-        "description": "One point on the Trust Centre timeline (TC-D13): a fixed-width slice\nof the window, gap-filled to zero so the line never has holes.",
+        "description": "One point on the Trust Centre timeline (TC-D13): a fixed-width slice\nof the window, gap-filled to zero so the chart never has holes.",
         "properties": {
           "blocked": {
             "title": "Blocked",
@@ -3219,6 +3219,10 @@
           },
           "errored": {
             "title": "Errored",
+            "type": "integer"
+          },
+          "redacted": {
+            "title": "Redacted",
             "type": "integer"
           },
           "start": {
@@ -3238,6 +3242,7 @@
         "required": [
           "start",
           "stepped_in",
+          "redacted",
           "blocked",
           "to_human",
           "errored"

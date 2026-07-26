@@ -140,7 +140,14 @@ describe('TrustPage', () => {
   it('narrows the activity log to a clicked chart bucket, with a way to clear it', async () => {
     const fetchMock = stubApi({
       byBucket: [
-        { start: '2026-07-20T00:00:00Z', stepped_in: 3, blocked: 1, to_human: 0, errored: 0 },
+        {
+          start: '2026-07-20T00:00:00Z',
+          stepped_in: 3,
+          redacted: 2,
+          blocked: 1,
+          to_human: 0,
+          errored: 0,
+        },
       ],
     });
     mount();

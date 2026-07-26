@@ -124,10 +124,11 @@ class GuardrailEventPage(BaseModel):
 
 class GuardrailBucketOut(BaseModel):
     """One point on the Trust Centre timeline (TC-D13): a fixed-width slice
-    of the window, gap-filled to zero so the line never has holes."""
+    of the window, gap-filled to zero so the chart never has holes."""
 
     start: datetime  # bucket start, UTC
-    stepped_in: int  # action <> 'allow'  — the line
+    stepped_in: int  # action <> 'allow'  — the total the bars sum to
+    redacted: int  # redact                               (B4 stacked bar)
     blocked: int  # block | retract_and_regenerate      ●
     to_human: int  # flag | escalate_to_human            ○
     errored: int  # detector_error                       ◇
@@ -354,7 +355,7 @@ async def guardrail_stats(
                 )
             ).all()
             totals: dict[datetime, dict[str, int]] = {
-                start: {"stepped_in": 0, "blocked": 0, "to_human": 0, "errored": 0}
+                start: {"stepped_in": 0, "redacted": 0, "blocked": 0, "to_human": 0, "errored": 0}
                 for start in _bucket_range(now, days, bucket)
             }
             for row in bucket_rows:
@@ -366,7 +367,9 @@ async def guardrail_stats(
                     entry["errored"] += total
                 if action != "allow":
                     entry["stepped_in"] += total
-                if action in ("block", "retract_and_regenerate"):
+                if action == "redact":
+                    entry["redacted"] += total
+                elif action in ("block", "retract_and_regenerate"):
                     entry["blocked"] += total
                 elif action in ("flag", "escalate_to_human"):
                     entry["to_human"] += total

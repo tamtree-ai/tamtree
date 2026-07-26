@@ -13,8 +13,8 @@ const STATS: GuardrailStats = {
   detector_errors: 0,
   by_detector_errors: {},
   by_bucket: [
-    { start: '2026-07-19T00:00:00Z', stepped_in: 2, blocked: 0, to_human: 0, errored: 0 },
-    { start: '2026-07-20T00:00:00Z', stepped_in: 5, blocked: 1, to_human: 1, errored: 0 },
+    { start: '2026-07-19T00:00:00Z', stepped_in: 2, redacted: 2, blocked: 0, to_human: 0, errored: 0 },
+    { start: '2026-07-20T00:00:00Z', stepped_in: 5, redacted: 4, blocked: 1, to_human: 0, errored: 0 },
   ],
 };
 

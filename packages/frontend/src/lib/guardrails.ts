@@ -59,11 +59,12 @@ export interface GuardrailEventPage {
 
 /**
  * One point on the Trust Centre timeline (TC-D13): a fixed-width slice of the
- * window, gap-filled to zero server-side so the line never has holes.
+ * window, gap-filled to zero server-side so the chart never has holes.
  */
 export interface GuardrailBucketOut {
   start: string;
   stepped_in: number;
+  redacted: number;
   blocked: number;
   to_human: number;
   errored: number;

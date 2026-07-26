@@ -411,6 +411,7 @@ async def test_stats_bucket_gap_fills_a_quiet_window_to_zero(
     assert len(stats["by_bucket"]) >= 24
     assert all(
         point["stepped_in"] == 0
+        and point["redacted"] == 0
         and point["blocked"] == 0
         and point["to_human"] == 0
         and point["errored"] == 0
@@ -442,6 +443,7 @@ async def test_stats_bucket_totals_agree_with_the_hero_tiles(
 
     stats = (await api.get("/api/guardrails/stats", params={"days": 1, "bucket": "hour"})).json()
     assert sum(p["stepped_in"] for p in stats["by_bucket"]) == stats["actions_taken"] == 3
+    assert sum(p["redacted"] for p in stats["by_bucket"]) == 1
     assert sum(p["blocked"] for p in stats["by_bucket"]) == 1  # redact isn't block/retract
     assert sum(p["to_human"] for p in stats["by_bucket"]) == 1
     assert sum(p["errored"] for p in stats["by_bucket"]) == stats["detector_errors"] == 1

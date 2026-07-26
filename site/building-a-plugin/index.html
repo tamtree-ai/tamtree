@@ -1286,6 +1286,21 @@ on purpose.</p>
 <li><a href="../cloud-extensibility/">Cloud extensibility</a> — why the tier split falls where
   it does.</li>
 <li><a href="../self-hosting/#installing-plugins">Self-hosting</a> — the operator's side.</li>
+<li><a href="../building-a-package/#shipping-a-second-version">Building a package</a> — how the
+  two tiers upgrade, and why it should shape which one you pick.</li>
+</ul>
+<h3 id="prior-art">Prior art<a class="headerlink" href="#prior-art" title="Permanent link">&para;</a></h3>
+<p>The two-tier split is not novel, and the places it was taken from are worth
+reading if you are designing an extension rather than writing one:</p>
+<ul>
+<li><strong>Zapier</strong> — trigger-first, with a one-way Visual Builder → CLI conversion.
+  That conversion is the direct precedent for
+  <a href="#outgrowing-the-declarative-tier">eject</a>, and the reason it is one-way.</li>
+<li><strong>n8n</strong> — the declarative/programmatic node split, and the community-node rule
+  of <em>zero external runtime dependencies</em> that the R7 criterion adopts.</li>
+<li><strong>Airbyte</strong> — the low-code connector spec (declarative streams, pagination
+  strategies, incremental sync), which is what a <code>trigger</code> cursor is a much
+  smaller version of.</li>
 </ul>
 
 

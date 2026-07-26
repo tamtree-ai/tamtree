@@ -660,6 +660,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#what-a-cloud-tenant-can-do-today-by-who-you-are" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a Cloud tenant can do today, by who you are
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-matrix-per-ladder-rung" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -670,6 +681,17 @@
   
     <nav class="md-nav" aria-label="The matrix (per ladder rung)">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-verified-will-mean-r7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What "verified" will mean (R7)
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#rung-4-the-declarative-tier" class="md-nav__link">
@@ -889,6 +911,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#what-a-cloud-tenant-can-do-today-by-who-you-are" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a Cloud tenant can do today, by who you are
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-matrix-per-ladder-rung" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -899,6 +932,17 @@
   
     <nav class="md-nav" aria-label="The matrix (per ladder rung)">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-verified-will-mean-r7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What "verified" will mean (R7)
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#rung-4-the-declarative-tier" class="md-nav__link">
@@ -963,6 +1007,24 @@ posture</em> question (which <code>ToolRuntime</code> / worker shape runs the co
 plugin architecture. The same artifact — compiled flow YAML, a plugin wheel, a
 template zip — is what the gates, secret scan, and marketplace review analyze,
 statically, on the laptop and on Cloud alike.</p>
+<h2 id="what-a-cloud-tenant-can-do-today-by-who-you-are">What a Cloud tenant can do today, by who you are<a class="headerlink" href="#what-a-cloud-tenant-can-do-today-by-who-you-are" title="Permanent link">&para;</a></h2>
+<p>The rungs below are a <em>capability</em> ladder, not a difficulty ladder, and reading
+them in order has misled people about which path is theirs. Ordered by persona
+instead:</p>
+<p><strong>If you do not write code</strong>, the declarative tier is your path, and it is a
+complete one. Author a connector, a canvas node, or a polling trigger as YAML;
+install it from a template package; bind your credential; test it against the
+vendor before you save. No pip, no restart, no operator — it is data, so it works
+on Cloud exactly as it works on a laptop. See
+<a href="../building-a-plugin/#the-declarative-tier-walked-through">Building a plugin</a>.</p>
+<p><strong>If you write code</strong>, you have three surfaces, in increasing order of effort:
+the sandboxed Code node (rung 3 below) for a few lines in a step; an <strong>MCP
+server you host</strong> (rung 4′) for a real service in the language you like; and, if
+you self-host or run a verified image, an in-process plugin (rung 4).</p>
+<p>The distinction that matters, and that this page used to blur: <strong>rung 4′ is the
+developer path</strong>. It is the official Cloud custom-<em>tool</em> path, and it requires
+you to host a service. It is not the no-code answer, and someone who does not
+want to operate a server should be pointed at the declarative tier instead.</p>
 <h2 id="the-matrix-per-ladder-rung">The matrix (per ladder rung)<a class="headerlink" href="#the-matrix-per-ladder-rung" title="Permanent link">&para;</a></h2>
 <p>The ladder: visual editor → <code>{{ }}</code> expressions → code nodes → Python SDK
 (custom nodes &amp; tools) → Git sync + CLI → full REST API.</p>
@@ -998,7 +1060,7 @@ statically, on the laptop and on Cloud alike.</p>
 <tr>
 <td><strong>4′. MCP servers</strong> (tenant-hosted)</td>
 <td>✅ register a local/remote MCP server as tools</td>
-<td>✅ <strong>the official Cloud custom-tool path</strong> — your code runs as <em>your</em> process; Tamtree only calls the protocol (<code>tamtree new tool --mcp</code>)</td>
+<td>✅ <strong>the official Cloud custom-tool path for developers</strong> — your code runs as <em>your</em> process and you host it; Tamtree only calls the protocol (<code>tamtree new tool --mcp</code>). The no-code Cloud path is rung 4″ below</td>
 </tr>
 <tr>
 <td><strong>4″. Declarative extensions</strong> (§17.8 declarative tier)</td>
@@ -1033,6 +1095,40 @@ Cloud by three isolation postures, in order of arrival:</p>
    dedicated tenant worker pools that pip-install the tenant's plugins into their
    own image on tenant-scoped task queues.</li>
 </ol>
+<h4 id="what-verified-will-mean-r7">What "verified" will mean (R7)<a class="headerlink" href="#what-verified-will-mean-r7" title="Permanent link">&para;</a></h4>
+<p>The program has had no stated bar, which is worse than a strict one: an author
+cannot aim at a criterion nobody wrote down. The <strong>initial</strong> criterion, adopted
+as such and expected to tighten:</p>
+<table>
+<thead>
+<tr>
+<th>Gate</th>
+<th>Why this one</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>OSI-permissive license</strong></td>
+<td>The plugin ships inside a shared image; a copyleft or bespoke licence makes that a legal question rather than a review question.</td>
+</tr>
+<tr>
+<td><strong>Zero external runtime dependencies</strong></td>
+<td>Borrowed from n8n's community-node rule, and the single highest-leverage gate: a plugin's transitive dependencies are the shared image's supply chain, and they are what review cannot meaningfully audit. Vendor SDKs are what MCP servers (rung 4′) and managed tools (R3) are <em>for</em>.</td>
+</tr>
+<tr>
+<td><strong>Contract tests green</strong></td>
+<td><code>tamtree plugin test</code> against the SDK's conformance suite, under <code>mypy --strict</code>. Boot checks member <em>presence</em>; the suite is what catches a wrong signature.</td>
+</tr>
+<tr>
+<td><strong>Manifest permissions minimal for the family</strong></td>
+<td>A knowledge source asking for <code>database</code> is a review conversation, not an approval.</td>
+</tr>
+</tbody>
+</table>
+<p>Mechanical and auditable beats aspirational and vague: every line above can be
+checked by a script, and a bar that can be checked is one an author can pass
+without negotiating. Tightening later is easy; loosening is not, which is why
+this starts strict.</p>
 <h3 id="rung-4-the-declarative-tier">Rung 4″: the declarative tier<a class="headerlink" href="#rung-4-the-declarative-tier" title="Permanent link">&para;</a></h3>
 <p>Rung 4″ is not a fourth isolation posture — it isolates nothing, because there is
 nothing to isolate. A declarative extension (§17.8) is a <strong>spec interpreted by a

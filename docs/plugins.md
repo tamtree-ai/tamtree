@@ -171,6 +171,37 @@ Prompt-bearing content that enters through a plugin — skills from a skill sour
 imported agent instructions — is scanned and held in **quarantine until clean**
 (D6). A source cannot bypass the scan.
 
+## Upgrading a plugin, honestly
+
+Worth knowing before you ship one, because it shapes how you version.
+
+**A code plugin upgrades with the image.** Discovery is boot-time entry points,
+so a new version reaches a running instance only by rebuilding the image (or the
+venv) and restarting the workers. There is no hot reload and no auto-update
+channel — [SEC-G1](architecture.md) is why: a plugin that could install itself at
+runtime would undo the property that plugins come only from what an operator put
+in the image.
+
+In practice that means:
+
+- **Self-host:** rebuild, redeploy, restart. Plan it as a deployment, not as an
+  install. An in-flight run keeps using the code it started with; the next run
+  picks up the new version.
+- **Cloud:** you do not upgrade a plugin, because in-process plugins are not a
+  Cloud mechanism at all — see
+  [Cloud extensibility](cloud-extensibility.md). Verified plugins (R7) will move
+  with the shared image on Tamtree's release cadence, not yours.
+
+**A declarative extension upgrades by re-import.** Bump `version`, re-import the
+package; the server refuses a changed spec whose version did not move
+([Changing it later](building-a-plugin.md#changing-it-later)). No restart, and it
+works on Cloud. There is no auto-update channel here either — nothing watches a
+registry for new versions and applies them. That is a marketplace-track question,
+and the version discipline is what keeps it answerable.
+
+So: if what you are building can be a spec, the upgrade story alone is a reason
+to keep it one.
+
 ## Reference
 
 ### The interfaces

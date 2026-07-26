@@ -642,6 +642,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#upgrading-a-plugin-honestly" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upgrading a plugin, honestly
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#reference" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1049,6 +1060,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#upgrading-a-plugin-honestly" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upgrading a plugin, honestly
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#reference" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1317,6 +1339,32 @@ bypassable.</p>
 <p>Prompt-bearing content that enters through a plugin — skills from a skill source,
 imported agent instructions — is scanned and held in <strong>quarantine until clean</strong>
 (D6). A source cannot bypass the scan.</p>
+<h2 id="upgrading-a-plugin-honestly">Upgrading a plugin, honestly<a class="headerlink" href="#upgrading-a-plugin-honestly" title="Permanent link">&para;</a></h2>
+<p>Worth knowing before you ship one, because it shapes how you version.</p>
+<p><strong>A code plugin upgrades with the image.</strong> Discovery is boot-time entry points,
+so a new version reaches a running instance only by rebuilding the image (or the
+venv) and restarting the workers. There is no hot reload and no auto-update
+channel — <a href="../architecture/">SEC-G1</a> is why: a plugin that could install itself at
+runtime would undo the property that plugins come only from what an operator put
+in the image.</p>
+<p>In practice that means:</p>
+<ul>
+<li><strong>Self-host:</strong> rebuild, redeploy, restart. Plan it as a deployment, not as an
+  install. An in-flight run keeps using the code it started with; the next run
+  picks up the new version.</li>
+<li><strong>Cloud:</strong> you do not upgrade a plugin, because in-process plugins are not a
+  Cloud mechanism at all — see
+  <a href="../cloud-extensibility/">Cloud extensibility</a>. Verified plugins (R7) will move
+  with the shared image on Tamtree's release cadence, not yours.</li>
+</ul>
+<p><strong>A declarative extension upgrades by re-import.</strong> Bump <code>version</code>, re-import the
+package; the server refuses a changed spec whose version did not move
+(<a href="../building-a-plugin/#changing-it-later">Changing it later</a>). No restart, and it
+works on Cloud. There is no auto-update channel here either — nothing watches a
+registry for new versions and applies them. That is a marketplace-track question,
+and the version discipline is what keeps it answerable.</p>
+<p>So: if what you are building can be a spec, the upgrade story alone is a reason
+to keep it one.</p>
 <h2 id="reference">Reference<a class="headerlink" href="#reference" title="Permanent link">&para;</a></h2>
 <h3 id="the-interfaces">The interfaces<a class="headerlink" href="#the-interfaces" title="Permanent link">&para;</a></h3>
 <p>Two things to know before reading any entry below.</p>

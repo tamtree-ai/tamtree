@@ -469,3 +469,19 @@ on purpose.
 - [Cloud extensibility](cloud-extensibility.md) — why the tier split falls where
   it does.
 - [Self-hosting](self-hosting.md#installing-plugins) — the operator's side.
+- [Building a package](building-a-package.md#shipping-a-second-version) — how the
+  two tiers upgrade, and why it should shape which one you pick.
+
+### Prior art
+
+The two-tier split is not novel, and the places it was taken from are worth
+reading if you are designing an extension rather than writing one:
+
+- **Zapier** — trigger-first, with a one-way Visual Builder → CLI conversion.
+  That conversion is the direct precedent for
+  [eject](#outgrowing-the-declarative-tier), and the reason it is one-way.
+- **n8n** — the declarative/programmatic node split, and the community-node rule
+  of *zero external runtime dependencies* that the R7 criterion adopts.
+- **Airbyte** — the low-code connector spec (declarative streams, pagination
+  strategies, incremental sync), which is what a `trigger` cursor is a much
+  smaller version of.

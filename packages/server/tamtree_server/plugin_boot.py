@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.host import ObjectStoreHandle
 
+from tamtree_server.credential_types import refuse_credential_type_clashes
 from tamtree_server.host_services import ServerHostServices
 from tamtree_server.settings import Settings
 
@@ -121,4 +122,7 @@ def build_registry(
         # Bound before discover() so a plugin's register() can already use it.
         host.bind(registry)
     registry.discover()
+    # D-G6: a contributed credential type that shadows a built-in stops the boot
+    # rather than winning — a shadowed type stores a secret in the wrong shape.
+    refuse_credential_type_clashes(registry)
     return registry

@@ -1,0 +1,50 @@
+"""§7 / §17.8 credential type specs — the one family that carries data, not code.
+
+`CredentialTypeSpec` describes fields and an auth kind. There is no behaviour in
+it, so it can travel either way: as an entry-point contribution from a code
+package (`tamtree.credential_types`) or as a list on a template package. The
+merge is the same either way, which is why both carriers are allowed (D-G6).
+
+They live in the SDK rather than the server because a plugin that needs its own
+credential shape — `pinecone_api_key`, say — must be able to declare one without
+a core commit. The built-in set (`CREDENTIAL_TYPES`) and its LiteLLM glue stay
+server-side: those are the shipped vocabulary, not the contract.
+
+**Duplicate type names are refused at boot**, naming both contributors, rather
+than last-write-wins. Note the deliberate asymmetry with knowledge sources, where
+code wins a name clash: sources have a privilege ordering to appeal to — an
+operator-installed plugin is the more deliberate act — and credential types do
+not. Both carriers are equally authoritative, so ambiguity has to be an error. A
+silently shadowed credential type would mean a user's secret landing in a
+differently-shaped store than the form they filled in.
+"""
+
+from pydantic import BaseModel, ConfigDict, Field
+
+__all__ = ["CredentialFieldSpec", "CredentialTypeSpec"]
+
+
+class CredentialFieldSpec(BaseModel):
+    name: str
+    label: str
+    secret: bool = False
+    required: bool = True
+    placeholder: str | None = None
+
+
+class CredentialTypeSpec(BaseModel):
+    """What a credential of this type asks the user for (§7).
+
+    `extra="forbid"` so a typo in a contributed spec is refused at boot rather
+    than silently dropping a field the author expected to be collected.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: str
+    display_name: str
+    description: str
+    icon: str | None = None
+    auth_kind: str  # api_key | basic | bearer | oauth2
+    fields: list[CredentialFieldSpec] = Field(default_factory=list)
+    test_url_field: str | None = None  # optional field holding a probe URL

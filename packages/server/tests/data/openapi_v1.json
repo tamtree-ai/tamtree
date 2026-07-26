@@ -1540,6 +1540,8 @@
         "type": "object"
       },
       "CredentialTypeSpec": {
+        "additionalProperties": false,
+        "description": "What a credential of this type asks the user for (\u00a77).\n\n`extra=\"forbid\"` so a typo in a contributed spec is refused at boot rather\nthan silently dropping a field the author expected to be collected.",
         "properties": {
           "auth_kind": {
             "title": "Auth Kind",

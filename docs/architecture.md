@@ -1329,8 +1329,8 @@ Both tiers share the same manifest, the same inventory endpoint, the same config
 | Model / embedding profile | ✅ **primary** — `ModelProfile` over LiteLLM | ✅ `tamtree.embedding_providers` *(planned)* | config covers every remote API; code is needed only for **in-process** execution LiteLLM cannot express (bundled ONNX, local runtimes) |
 | Reranker | ✅ `ModelProfile` with `modality: rerank` | ✅ `tamtree.rerankers` *(planned)* | same split as above |
 | Knowledge source | ✅ `KnowledgeSource` resource kind *(planned)* | ✅ `tamtree.knowledge_sources` | REST/HTTP shapes are pure config; SDK-shaped vendors (S3 pagination, OAuth refresh, native-format export) need code |
-| Node / connector | ✅ `HttpOperationSpec` *(planned)* | ✅ `tamtree.nodes` | already this document's stated intent: "declarative manifest or programmatic class" (§14.1) |
-| Credential type | ✅ declarative spec *(planned)* | ✅ `tamtree.credential_types` *(planned)* | data only, no behaviour — either carrier works |
+| Node / connector | ✅ `HttpOperationSpec` (§17.3); palette wiring is a follow-on | ✅ `tamtree.nodes` | already this document's stated intent: "declarative manifest or programmatic class" (§14.1) |
+| Credential type | ✅ `spec.credential_types` on a template package | ✅ `tamtree.credential_types` | data only, no behaviour — either carrier works |
 | **Vector store** | ❌ **code-only** | ✅ `tamtree.vector_stores` | wire protocols, client libraries, index lifecycle and hybrid-fusion semantics are not expressible in config |
 | Guardrail · eval judge · memory store · skill source | ❌ code-only (v1) | ✅ `tamtree.guardrails` / `.eval_judges` / `.memory_stores` / `.skill_sources` | out of scope for v1; the matrix records the honest answer rather than leaving it ambiguous |
 | Tool | ❌ code-only | ✅ `tamtree.tools` | tools execute; the Cloud answer is MCP (rung 4′) or `ToolRuntime` (R3), not a spec |
@@ -1466,6 +1466,10 @@ tamtree.skill_sources          SkillSource implementations
 tamtree.knowledge_sources      KnowledgeSource implementations
 tamtree.vector_stores          VectorStoreAdapter implementations (§17.5)
 tamtree.credential_providers   CredentialProvider implementations
+tamtree.credential_types       CredentialTypeSpec values — DATA, not an implementation:
+                               no Protocol, no _FAMILY_PROTOCOLS entry; read through
+                               registry.credential_types(). A duplicate type name is
+                               refused at boot naming both contributors (see below).
 tamtree.model_providers        RESERVED — not implemented in v1 (D9: LiteLLM is the only
                                provider layer; the group exists so the manifest format
                                never changes if that decision is revisited)
@@ -1492,6 +1496,10 @@ egress_allowlist = ["https://api.presidio.example"]
 ```
 
 **`PluginRegistry`** (one class, `packages/sdk`): discovers all entry-point groups at startup, validates each plugin's manifest — **contract-semver mismatch ⇒ fail fast, plugin refused with a clear error** (never a runtime surprise) — enforces declared capabilities (a plugin without `network` gets no egress; undeclared `secrets` access is refused), and exposes typed lookups (`registry.guardrails()`, `registry.judges()`, `registry.memory_stores()`, …). It is the **only** code that imports plugin modules; core packages resolve everything through it via `RuntimeContext` (§6.5). Built-in implementations (`packages/guardrails`, `packages/evals`, `packages/nodes`) register through the same mechanism — first-party code gets no private path.
+
+**Credential types are data, and both carriers are allowed.** `CredentialTypeSpec` describes fields and an auth kind — no behaviour — so it travels either as an entry-point contribution from a code package or as `spec.credential_types` on a template package. Deliberately *not* an eighth `ResourceKind`: a credential type is install-time vocabulary, not something a user CRUDs, and a kind would imply a resource surface we do not want. The merge is built-in → registry → declarative, and it is the *whole* vocabulary — listing, create validation and test-connection all resolve against it, so a contributed type is never listable-but-unusable.
+
+**A duplicate type name is refused at boot**, naming both contributors, rather than last-write-wins. Note the deliberate asymmetry with knowledge sources, where **code wins** a name clash: a source has a privilege ordering to appeal to — an operator-installed plugin is the more deliberate act than tenant data — and a credential type does not, because both carriers are equally authoritative. A silently shadowed credential type would mean a user's secret landing in a differently-shaped record than the form they filled in, so ambiguity has to be an error.
 
 **Plugin trust model (SEC-G1 — stated honestly):** in-process Python plugins cannot be sandboxed; the capability manifest is a *declaration*, enforceable only at install/boot time, never a runtime jail. The real controls: plugins load **only** from packages installed in the image/venv at boot (no runtime install/upload API in v1); optional `TAMTREE_PLUGINS_ALLOWED` (comma-separated names, §18.1) — when set, the registry refuses anything not listed; the boot-time plugin inventory (name, version, manifest hash) is written to `audit_log`.
 *Accept:* unexpected plugin with the allowlist set → refused at boot with a clear error; plugin inventory appears in `audit_log` after boot.

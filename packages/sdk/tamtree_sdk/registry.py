@@ -16,6 +16,7 @@ from typing import Literal, cast
 
 from tamtree_sdk._version import CONTRACTS_VERSION
 from tamtree_sdk.context import Node
+from tamtree_sdk.credential_types import CredentialTypeSpec
 from tamtree_sdk.extension_manifest import extension_manifest_of
 from tamtree_sdk.extensions import (
     CredentialProvider,
@@ -28,6 +29,7 @@ from tamtree_sdk.extensions import (
 from tamtree_sdk.groups import (
     ENTRY_POINT_GROUPS,
     GROUP_CREDENTIAL_PROVIDERS,
+    GROUP_CREDENTIAL_TYPES,
     GROUP_EVAL_JUDGES,
     GROUP_GUARDRAILS,
     GROUP_KNOWLEDGE_SOURCES,
@@ -123,6 +125,7 @@ class PluginRegistry:
         self._plugins: dict[str, LoadedPlugin] = {}
         self._node_plugins: dict[str, str] = {}
         self._plugin_by_root_package: dict[str, str] = {}
+        self._credential_type_plugins: dict[str, str] = {}
 
     @property
     def host(self) -> HostServices | None:
@@ -223,6 +226,9 @@ class PluginRegistry:
     def register(self, group: str, name: str, implementation: object, *, plugin: str) -> None:
         if group not in ENTRY_POINT_GROUPS:
             raise PluginRefusedError(f"unknown entry-point group {group!r}")
+        if group == GROUP_CREDENTIAL_TYPES:
+            self._register_credential_type(name, implementation, plugin=plugin)
+            return
         protocol = _FAMILY_PROTOCOLS.get(group)
         if protocol is not None and not isinstance(implementation, protocol):
             raise PluginRefusedError(
@@ -233,6 +239,38 @@ class PluginRegistry:
         self._families[group][name] = implementation
         if group == GROUP_NODES:
             self._node_plugins[name] = plugin
+
+    def _register_credential_type(self, name: str, spec: object, *, plugin: str) -> None:
+        """Register a `CredentialTypeSpec` — data, so no Protocol check applies.
+
+        The one family where a name clash is an **error rather than a
+        precedence**. Sources have a privilege ordering to appeal to (an
+        operator-installed plugin outranks tenant data); credential types do not,
+        because both carriers are equally authoritative. So a silent shadow would
+        mean a user's secret landing in a differently-shaped store than the form
+        they filled in, and ambiguity has to stop the boot instead (D-G6).
+        """
+        if not isinstance(spec, CredentialTypeSpec):
+            raise PluginRefusedError(
+                f"plugin {plugin!r}: {GROUP_CREDENTIAL_TYPES!r} entry {name!r} is a "
+                f"{type(spec).__name__}, not a CredentialTypeSpec — this group carries "
+                "data, not an implementation"
+            )
+        if spec.type != name:
+            raise PluginRefusedError(
+                f"plugin {plugin!r}: {GROUP_CREDENTIAL_TYPES!r} registers {name!r} but the "
+                f"spec declares type {spec.type!r} — the credential form would be unresolvable"
+            )
+        existing = self._credential_type_plugins.get(name)
+        if existing is not None and existing != plugin:
+            raise PluginRefusedError(
+                f"credential type {name!r} is contributed by both {existing!r} and "
+                f"{plugin!r} — refused at boot. A shadowed credential type would store a "
+                "user's secret in a differently-shaped record than the form they filled in; "
+                "rename one of them."
+            )
+        self._families[GROUP_CREDENTIAL_TYPES][name] = spec
+        self._credential_type_plugins[name] = plugin
 
     def _validate_extension_manifest(
         self, group: str, name: str, implementation: object, *, plugin: str
@@ -315,6 +353,17 @@ class PluginRegistry:
 
     def credential_providers(self) -> dict[str, CredentialProvider]:
         return cast(dict[str, CredentialProvider], dict(self._families[GROUP_CREDENTIAL_PROVIDERS]))
+
+    def credential_types(self) -> dict[str, CredentialTypeSpec]:
+        """Contributed `CredentialTypeSpec`s — data, not implementations (D-G6).
+
+        Not `_FAMILY_PROTOCOLS`-checked, because there is no Protocol to satisfy:
+        the merge with the server's built-in set is what consumes these."""
+        return cast(dict[str, CredentialTypeSpec], dict(self._families[GROUP_CREDENTIAL_TYPES]))
+
+    def credential_type_plugins(self) -> dict[str, str]:
+        """Map contributed credential type name → owning plugin manifest name."""
+        return dict(self._credential_type_plugins)
 
     def auth_provider(self) -> AuthProvider:
         return cast(AuthProvider, self._hooks["auth_provider"])

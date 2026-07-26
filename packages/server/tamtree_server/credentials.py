@@ -16,7 +16,7 @@ from tamtree_sdk.groups import GROUP_CREDENTIAL_PROVIDERS
 from tamtree_sdk.http_client import SafeHttpClient, credential_auth_headers
 from tamtree_sdk.ids import uuid7
 
-from tamtree_server.credential_types import CREDENTIAL_TYPES
+from tamtree_server.credential_types import CREDENTIAL_TYPES, CredentialTypeSpec
 from tamtree_server.crypto import EnvelopeCrypto, credential_aad
 
 if TYPE_CHECKING:
@@ -192,11 +192,17 @@ async def test_connection(
     type_: str,
     data: dict[str, str],
     block_private: bool,
+    types: dict[str, CredentialTypeSpec] | None = None,
 ) -> tuple[bool, str, int]:
-    """Best-effort probe for `/api/credentials/{id}/test` (P5.2)."""
+    """Best-effort probe for `/api/credentials/{id}/test` (P5.2).
+
+    `types` is the vocabulary to resolve `type_` against; the API passes the
+    merged set so a contributed type is testable and not just storable (D-G6).
+    Defaults to the built-ins for callers that have no registry.
+    """
     import time
 
-    spec = CREDENTIAL_TYPES.get(type_)
+    spec = (types if types is not None else CREDENTIAL_TYPES).get(type_)
     if spec is None:
         return False, f"unknown credential type {type_!r}", 0
     test_url = spec.test_url_field and data.get(spec.test_url_field, "").strip()

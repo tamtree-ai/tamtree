@@ -11,6 +11,12 @@ GROUP_SKILL_SOURCES: Final = "tamtree.skill_sources"
 GROUP_KNOWLEDGE_SOURCES: Final = "tamtree.knowledge_sources"
 GROUP_VECTOR_STORES: Final = "tamtree.vector_stores"
 GROUP_CREDENTIAL_PROVIDERS: Final = "tamtree.credential_providers"
+# Unlike every other family this group carries **data, not an implementation**:
+# its entry points yield `CredentialTypeSpec` values, so there is no Protocol to
+# check and no `_FAMILY_PROTOCOLS` entry. Read it through
+# `registry.credential_types()`. A reader expecting a Protocol here is the
+# mistake this comment exists to prevent (D-G6).
+GROUP_CREDENTIAL_TYPES: Final = "tamtree.credential_types"
 GROUP_MODEL_PROVIDERS: Final = "tamtree.model_providers"  # RESERVED — not implemented in v1 (D9)
 GROUP_PLUGINS: Final = "tamtree.plugins"  # ee/ hook implementations (§17.7)
 
@@ -25,6 +31,7 @@ ENTRY_POINT_GROUPS: Final[frozenset[str]] = frozenset(
         GROUP_KNOWLEDGE_SOURCES,
         GROUP_VECTOR_STORES,
         GROUP_CREDENTIAL_PROVIDERS,
+        GROUP_CREDENTIAL_TYPES,
         GROUP_MODEL_PROVIDERS,
         GROUP_PLUGINS,
     }

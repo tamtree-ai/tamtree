@@ -24,6 +24,7 @@ from typing import Final, Literal
 
 from tamtree_sdk.groups import (
     GROUP_CREDENTIAL_PROVIDERS,
+    GROUP_CREDENTIAL_TYPES,
     GROUP_EVAL_JUDGES,
     GROUP_GUARDRAILS,
     GROUP_KNOWLEDGE_SOURCES,
@@ -40,6 +41,8 @@ SUPPORTED_TIERS: Final[dict[str, frozenset[ExtensionTier]]] = {
     # Declarative + code — config covers the common shapes, code is the escape hatch.
     GROUP_NODES: frozenset({"declarative", "code"}),
     GROUP_KNOWLEDGE_SOURCES: frozenset({"declarative", "code"}),
+    # Data, no behaviour — either carrier expresses it fully (D-G6).
+    GROUP_CREDENTIAL_TYPES: frozenset({"declarative", "code"}),
     # Code-only. Each ❌ carries its one-line reason in §17.8's matrix: wire
     # protocols and index lifecycle for vector stores; the rest are out of scope
     # for v1 and recorded honestly rather than left ambiguous.

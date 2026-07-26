@@ -18,6 +18,7 @@ from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from tamtree_sdk.credential_types import CredentialTypeSpec
 from tamtree_sdk.licensing import warn_if_not_spdx
 
 RESOURCE_API_VERSION: Final = "tamtree.dev/v1"
@@ -182,6 +183,11 @@ class TemplateSpec(BaseModel):
 
     requires: TemplateRequires = Field(default_factory=TemplateRequires)
     resources: list[str] = Field(default_factory=list)  # package-relative file paths
+    # The declarative carrier for credential types (D-G6). Deliberately a list on
+    # the package rather than an eighth ResourceKind: a credential type is
+    # install-time vocabulary, not something a user CRUDs, and giving it a kind
+    # would imply a resource surface we do not want.
+    credential_types: list[CredentialTypeSpec] = Field(default_factory=list)
 
 
 class TemplateManifest(BaseModel):

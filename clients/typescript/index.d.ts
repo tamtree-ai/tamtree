@@ -1126,7 +1126,13 @@ export interface components {
             /** Items */
             items: components["schemas"]["CredentialTypeSpec"][];
         };
-        /** CredentialTypeSpec */
+        /**
+         * CredentialTypeSpec
+         * @description What a credential of this type asks the user for (§7).
+         *
+         *     `extra="forbid"` so a typo in a contributed spec is refused at boot rather
+         *     than silently dropping a field the author expected to be collected.
+         */
         CredentialTypeSpec: {
             /** Auth Kind */
             auth_kind: string;

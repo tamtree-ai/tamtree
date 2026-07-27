@@ -118,15 +118,50 @@ describe('ChangeHistory', () => {
     expect(screen.getByText('Follows your policies')).toBeTruthy();
   });
 
-  it('filters out audit rows that are not about a policy or a guardrail', async () => {
-    stubApi({
-      items: [
-        entry({ id: 'a1', target_type: 'workspace', target_id: null, metadata: { name: 'Acme' } }),
-      ],
-    });
+  // C4: filtering to policy/guardrail rows moved server-side (the new
+  // `target_type` param) so real pagination doesn't page through mostly-
+  // irrelevant rows — this asserts the request carries the filter, not a
+  // client-side re-filter of whatever came back.
+  it('asks the server for only policy/guardrail rows, not a client-side filter', async () => {
+    const fetchMock = stubApi({ items: [] });
     mount();
 
     fireEvent.click(await screen.findByText('Change history'));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([url]) => {
+          const s = String(url);
+          return s.startsWith('/api/audit') && s.includes('target_type=policy') && s.includes('target_type=guardrail');
+        }),
+      ).toBe(true),
+    );
     expect(await screen.findByText('No changes in the selected range.')).toBeTruthy();
+  });
+
+  it('pages forward and back with the shared pager', async () => {
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('/api/auth/me')) {
+        return json({ id: 'u1', email: 'a@example.com', name: 'Admin', workspace_id: 'w1', workspace_name: 'Acme', role: 'admin' });
+      }
+      if (url.startsWith('/api/audit')) {
+        return url.includes('before=')
+          ? json({ items: [entry({ id: 'a2', metadata: { name: 'Older policy' } })], next_before: null })
+          : json({ items: [entry({ id: 'a1', metadata: { name: 'Newer policy' } })], next_before: '2026-01-01T00:00:00Z' });
+      }
+      return json({ items: [] });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    mount();
+
+    fireEvent.click(await screen.findByText('Change history'));
+    expect(await screen.findByText('Newer policy')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Older policy')).toBeTruthy();
+    expect(screen.queryByText('Newer policy')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Prev' }));
+    expect(await screen.findByText('Newer policy')).toBeTruthy();
   });
 });

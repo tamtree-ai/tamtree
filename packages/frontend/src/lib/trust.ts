@@ -17,6 +17,22 @@ export interface TrustGroup {
   label: string;
 }
 
+/**
+ * The one time window `/trust` reads from (U1): `RecentActivity`'s range
+ * switch, `RuleGroups`'s "stepped in" counts, and `ActivityFeed`'s default
+ * window all derive from the same `RangeKey`, so the numbers on screen can
+ * never quietly disagree about what period they describe.
+ */
+export type RangeKey = '24h' | '7d' | '30d';
+
+export const RANGES: { key: RangeKey; label: string; days: number; bucket: 'hour' | 'day' }[] = [
+  { key: '24h', label: '24 hours', days: 1, bucket: 'hour' },
+  // 7 days is the default: on a quiet workspace a 24-hour view is usually a
+  // flat zero line, which is the wrong first impression of a working product.
+  { key: '7d', label: '7 days', days: 7, bucket: 'day' },
+  { key: '30d', label: '30 days', days: 30, bucket: 'day' },
+];
+
 /** Display order for the three "your rules" group cards (TC-D2). */
 export const TRUST_GROUPS: TrustGroup[] = [
   { key: 'voice_and_brand', label: 'Voice & brand' },

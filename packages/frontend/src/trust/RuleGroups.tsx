@@ -19,12 +19,13 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
+import { Card } from '../components/ui/card';
 import { EmptyState } from '../components/ui/empty-state';
+import { IconChip } from '../components/ui/icon-chip';
 import {
   Select,
   SelectContent,
@@ -33,7 +34,9 @@ import {
   SelectValue,
 } from '../components/ui/select';
 import { Switch } from '../components/ui/switch';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { relativeTime } from '../lib/format';
+import { POLICY_ICON, detectorIcon } from '../lib/icons';
 import {
   ACTION_DEFAULT,
   ACTION_OPTIONS,
@@ -52,6 +55,7 @@ import { listModelProfiles } from '../lib/models';
 import { deletePolicy, listPolicies, type Policy } from '../lib/policies';
 import { enforcementLabel, groupForDetector } from '../lib/trust';
 import { useSession } from '../lib/session';
+import { cn } from '../lib/utils';
 
 const WINDOW_DAYS = 14;
 
@@ -68,15 +72,132 @@ export function errorMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : 'Something went wrong.';
 }
 
-export function RuleGroups({ onAddRule }: { onAddRule: () => void }) {
+/** B6: the rule table's "this window" cell. `undefined` means the stats
+ * query hasn't resolved yet — distinct from a real zero, which reads as
+ * reassurance rather than a loading gap. */
+export function firedCopy(count: number): string {
+  if (count === 0) return 'Hasn’t fired yet';
+  if (count === 1) return 'Stepped in once';
+  if (count === 2) return 'Stepped in twice';
+  return `Stepped in ${count} times`;
+}
+
+/**
+ * B2: the tab strip's traffic light. green — every rule in the group is on
+ * and nothing errored; amber — degraded, one or more of the group's
+ * detectors errored in the window; red — a check is off (checked before
+ * amber, since "off" is worse than "erroring").
+ */
+export type GroupStatus = 'green' | 'amber' | 'red';
+
+export interface GroupStatusInfo {
+  status: GroupStatus;
+  message: string;
+}
+
+export function groupStatus(
+  rules: GuardrailRule[],
+  errorsByDetector: Record<string, number>,
+): GroupStatusInfo {
+  const off = rules.filter((rule) => !rule.enabled);
+  if (off.length > 0) {
+    return { status: 'red', message: off.length === 1 ? '1 switched off' : `${off.length} switched off` };
+  }
+  const errorTotal = rules.reduce((sum, rule) => sum + (errorsByDetector[rule.detector] ?? 0), 0);
+  if (errorTotal > 0) {
+    return {
+      status: 'amber',
+      message: errorTotal === 1 ? "1 couldn't run" : `${errorTotal} couldn't run`,
+    };
+  }
+  return { status: 'green', message: `${rules.length} ${rules.length === 1 ? 'check' : 'checks'} · all fine` };
+}
+
+/**
+ * Voice & brand has no per-rule enable switch of its own — its "red" is the
+ * same underlying fact Quality & accuracy's policy_compliance row shows as
+ * off: a mandatory policy exists but the check that enforces it isn't
+ * running. Its "amber" is that same check erroring rather than being off.
+ */
+export function voiceGroupStatus(
+  policyCount: number,
+  mandatoryUnenforced: boolean,
+  policyComplianceErrors: number,
+): GroupStatusInfo {
+  if (mandatoryUnenforced) {
+    return { status: 'red', message: 'A mandatory rule isn’t enforced' };
+  }
+  if (policyComplianceErrors > 0) {
+    return {
+      status: 'amber',
+      message:
+        policyComplianceErrors === 1 ? "1 couldn't be checked" : `${policyComplianceErrors} couldn't be checked`,
+    };
+  }
+  return { status: 'green', message: `${policyCount} ${policyCount === 1 ? 'rule' : 'rules'} · all fine` };
+}
+
+const STATUS_TEXT_TONE: Record<GroupStatus, string> = {
+  green: 'group-data-[state=active]:text-good-ink',
+  amber: 'group-data-[state=active]:text-warning-ink',
+  red: 'group-data-[state=active]:text-critical-ink',
+};
+
+function TrafficDot({ status }: { status: GroupStatus }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        'h-[9px] w-[9px] shrink-0 rounded-full',
+        status === 'green' && 'bg-good',
+        status === 'amber' && 'bg-warning',
+        status === 'red' && 'bg-critical',
+      )}
+    />
+  );
+}
+
+function GroupTabTrigger({
+  value,
+  title,
+  info,
+}: {
+  value: string;
+  title: string;
+  info: GroupStatusInfo;
+}) {
+  return (
+    <TabsTrigger value={value}>
+      <TrafficDot status={info.status} />
+      <span className="min-w-0">
+        <span className="block text-[13px] font-semibold">{title}</span>
+        <span className={cn('mt-0.5 block text-[11.5px] text-ink-3', STATUS_TEXT_TONE[info.status])}>
+          {info.message}
+        </span>
+      </span>
+    </TabsTrigger>
+  );
+}
+
+export function RuleGroups({
+  onAddRule,
+  days = WINDOW_DAYS,
+}: {
+  onAddRule: () => void;
+  /** Shares `RecentActivity`'s window (U1) so "stepped in" counts here never
+   * disagree with the hero tiles above. Defaults to the pre-U1 fallback for
+   * standalone use (e.g. tests). */
+  days?: number;
+}) {
   const { data: session } = useSession();
   const canGovern = session?.role === 'owner' || session?.role === 'admin';
+  const [activeTab, setActiveTab] = useState<'voice' | 'safety' | 'quality'>('voice');
 
   const policiesQuery = useQuery({ queryKey: ['policies'], queryFn: listPolicies });
   const guardrailsQuery = useQuery({ queryKey: ['guardrails'], queryFn: listGuardrails });
   const statsQuery = useQuery({
-    queryKey: ['guardrail-stats', WINDOW_DAYS],
-    queryFn: () => getGuardrailStats(WINDOW_DAYS),
+    queryKey: ['guardrail-stats', days],
+    queryFn: () => getGuardrailStats(days),
   });
 
   if (policiesQuery.isError || guardrailsQuery.isError) {
@@ -121,6 +242,17 @@ export function RuleGroups({ onAddRule }: { onAddRule: () => void }) {
   // the only "stepped in" count Voice & brand gets — one number, not a sum.
   const voiceSteppedIn = stats ? (stats.by_detector.policy_compliance ?? 0) : undefined;
 
+  const errorsByDetector = stats?.by_detector_errors ?? {};
+  const policyComplianceRule = rules.find((rule) => rule.detector === 'policy_compliance');
+  const mandatoryUnenforced = hasMandatoryPolicy && policyComplianceRule ? !policyComplianceRule.enabled : false;
+  const voiceStatus = voiceGroupStatus(
+    policies.length,
+    mandatoryUnenforced,
+    errorsByDetector.policy_compliance ?? 0,
+  );
+  const safetyStatus = groupStatus(safetyRules, errorsByDetector);
+  const qualityStatus = groupStatus(qualityRules, errorsByDetector);
+
   return (
     <section>
       <h2 className="text-[15px] font-semibold text-ink">Your rules</h2>
@@ -128,77 +260,121 @@ export function RuleGroups({ onAddRule }: { onAddRule: () => void }) {
         What your AI is told to do, and what runs automatically on every reply.
       </p>
 
-      <div className="mt-4 flex flex-col gap-4">
-        <GroupCard
-          id="voice-and-brand"
-          title="Voice & brand"
-          subtitle="The rules you’ve written — tone, promises, and things your AI should always or never say."
-          meta={`${policies.length} ${policies.length === 1 ? 'rule' : 'rules'} · ${
-            voiceSteppedIn ?? '—'
-          } stepped in`}
-          footer={
-            <button
-              type="button"
-              className="text-[12.5px] font-medium text-brand hover:underline"
-              onClick={onAddRule}
-            >
-              + Add a rule
-            </button>
-          }
-        >
-          {policies.length === 0 ? (
-            <EmptyState
-              className="border-0"
-              title="No policies yet."
-              detail="Rules you write will appear here."
-              action={
-                <Button className="mt-3" variant="soft" size="sm" onClick={onAddRule}>
-                  Add your first rule
-                </Button>
-              }
-            />
-          ) : (
-            policies.map((policy) => (
-              <PolicyRow key={policy.id} policy={policy} canGovern={canGovern} />
-            ))
-          )}
-        </GroupCard>
+      <Tabs
+        value={activeTab}
+        onValueChange={(value) => setActiveTab(value as typeof activeTab)}
+        className="mt-4"
+      >
+        <TabsList aria-label="Your rules, by group">
+          <GroupTabTrigger value="voice" title="Voice & brand" info={voiceStatus} />
+          <GroupTabTrigger value="safety" title="Safety & privacy" info={safetyStatus} />
+          <GroupTabTrigger value="quality" title="Quality & accuracy" info={qualityStatus} />
+        </TabsList>
 
-        <GroupCard
-          id="safety-and-privacy"
-          title="Safety & privacy"
-          subtitle="Automatic checks that run on every reply — instant, no AI review needed."
-          meta={`instant · ${safetySteppedIn ?? '—'} stepped in`}
-        >
-          {safetyRules.length === 0 ? (
-            <EmptyState className="border-0" title="No checks in this group." />
-          ) : (
-            safetyRules.map((rule) => (
-              <ProtectionRow key={rule.detector} rule={rule} canGovern={canGovern} lockedOn={false} />
-            ))
-          )}
-        </GroupCard>
-
-        <GroupCard
-          id="quality-and-accuracy"
-          title="Quality & accuracy"
-          subtitle="Deeper checks an AI reviewer runs after the reply goes out."
-          meta={<JudgeMeta canGovern={canGovern} />}
-        >
-          {qualityRules.length === 0 ? (
-            <EmptyState className="border-0" title="No checks in this group." />
-          ) : (
-            qualityRules.map((rule) => (
-              <ProtectionRow
-                key={rule.detector}
-                rule={rule}
-                canGovern={canGovern}
-                lockedOn={rule.detector === 'policy_compliance' && hasMandatoryPolicy}
+        <TabsContent value="voice" className="mt-0">
+          <Card as="section" className="overflow-hidden">
+            <p className="border-b border-hairline px-4 py-2.5 text-[12px] text-ink-3">
+              {policies.length} {policies.length === 1 ? 'rule' : 'rules'} · {voiceSteppedIn ?? '—'}{' '}
+              stepped in
+            </p>
+            {policies.length === 0 ? (
+              <EmptyState
+                className="border-0"
+                title="No policies yet."
+                detail="Rules you write will appear here."
+                action={
+                  <Button className="mt-3" variant="soft" size="sm" onClick={onAddRule}>
+                    Add your first rule
+                  </Button>
+                }
               />
-            ))
-          )}
-        </GroupCard>
-      </div>
+            ) : (
+              <>
+                <RuleTableHead itemLabel="Rule" />
+                {policies.map((policy) => (
+                  <PolicyRow key={policy.id} policy={policy} canGovern={canGovern} />
+                ))}
+              </>
+            )}
+            {/* Same footer shape as the two check tabs' `BuiltInFooter` (note +
+             * trailing link, `ml-auto`) so "add a rule" doesn't read as an
+             * orphaned link when a reader tabs between the three panels. */}
+            <div className="flex flex-wrap items-center gap-2.5 border-t border-hairline px-4 py-3">
+              <span className="text-[12.5px] text-ink-3">
+                Rules you write are checked in plain language against every reply.
+              </span>
+              <button
+                type="button"
+                className="ml-auto text-[12.5px] font-medium text-brand hover:underline"
+                onClick={onAddRule}
+              >
+                + Add a rule
+              </button>
+            </div>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="safety" className="mt-0">
+          <Card as="section" className="overflow-hidden">
+            <p className="border-b border-hairline px-4 py-2.5 text-[12px] text-ink-3">
+              instant · {safetySteppedIn ?? '—'} stepped in
+            </p>
+            {safetyRules.length === 0 ? (
+              <EmptyState className="border-0" title="No checks in this group." />
+            ) : (
+              <>
+                <RuleTableHead itemLabel="Check" />
+                {safetyRules.map((rule) => (
+                  <ProtectionRow
+                    key={rule.detector}
+                    rule={rule}
+                    canGovern={canGovern}
+                    lockedOn={false}
+                    firedCount={stats ? (stats.by_detector[rule.detector] ?? 0) : undefined}
+                  />
+                ))}
+                <BuiltInFooter
+                  note="These four are built in. You can switch them on or off and change what they do, but they can’t be added or deleted."
+                  onAddRule={onAddRule}
+                />
+              </>
+            )}
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="quality" className="mt-0">
+          <Card as="section" className="overflow-hidden">
+            <p className="border-b border-hairline px-4 py-2.5 text-[12px] text-ink-3">
+              <JudgeMeta canGovern={canGovern} />
+            </p>
+            {qualityRules.length === 0 ? (
+              <EmptyState className="border-0" title="No checks in this group." />
+            ) : (
+              <>
+                <RuleTableHead itemLabel="Check" />
+                {qualityRules.map((rule) => (
+                  <ProtectionRow
+                    key={rule.detector}
+                    rule={rule}
+                    canGovern={canGovern}
+                    lockedOn={rule.detector === 'policy_compliance' && hasMandatoryPolicy}
+                    onJumpToVoice={() => setActiveTab('voice')}
+                    firedCount={stats ? (stats.by_detector[rule.detector] ?? 0) : undefined}
+                  />
+                ))}
+                <BuiltInFooter
+                  note={
+                    hasMandatoryPolicy
+                      ? 'These four are built in. “Follows your policies” stays on while you have a mandatory rule.'
+                      : 'These four are built in. You can switch them on or off and change what they do, but they can’t be added or deleted.'
+                  }
+                  onAddRule={onAddRule}
+                />
+              </>
+            )}
+          </Card>
+        </TabsContent>
+      </Tabs>
 
       <p className="mt-3 rounded border border-hairline bg-neutral-soft px-3.5 py-3 text-[12.5px] text-ink-2">
         <span className="font-semibold text-ink">Instant vs after the reply:</span> instant
@@ -221,36 +397,6 @@ export function RuleGroups({ onAddRule }: { onAddRule: () => void }) {
           </div>
         </div>
       )}
-    </section>
-  );
-}
-
-function GroupCard({
-  id,
-  title,
-  subtitle,
-  meta,
-  footer,
-  children,
-}: {
-  id: string;
-  title: string;
-  subtitle: string;
-  meta: ReactNode;
-  footer?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <section id={id} className="overflow-hidden rounded border border-hairline bg-surface shadow-card">
-      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-hairline px-4 py-3">
-        <div>
-          <h3 className="text-[14px] font-semibold text-ink">{title}</h3>
-          <p className="mt-0.5 text-[12px] text-ink-3">{subtitle}</p>
-        </div>
-        <span className="shrink-0 text-[12px] text-ink-3">{meta}</span>
-      </div>
-      {children}
-      {footer && <div className="border-t border-hairline px-4 py-2.5 text-right">{footer}</div>}
     </section>
   );
 }
@@ -330,6 +476,57 @@ function JudgeMeta({ canGovern }: { canGovern: boolean }) {
   );
 }
 
+/**
+ * B3: one grid — icon / name+description / this window / setting — shared
+ * by every row in all three tabs. `.t`/`.s` (name/description) must be
+ * `display:block`: they're spans inside a grid cell and otherwise run
+ * together on one line.
+ *
+ * F1: below 900px (mockup's own breakpoint) the "this window" and "setting"
+ * columns don't fit next to a name column that's already fighting for space,
+ * so the grid drops to icon/name only and those two cells fall onto their
+ * own left-aligned rows under the name — see `RULE_ROW_MOVED_CELL` below,
+ * applied to the two cells that no longer have a column of their own.
+ */
+const RULE_ROW_GRID = 'grid grid-cols-[34px_minmax(0,1fr)_168px_250px] gap-3.5 max-[900px]:grid-cols-[34px_minmax(0,1fr)]';
+const RULE_ROW_MOVED_CELL = 'max-[900px]:col-start-2 max-[900px]:justify-self-start';
+
+function RuleTableHead({ itemLabel }: { itemLabel: string }) {
+  return (
+    <div
+      className={cn(
+        RULE_ROW_GRID,
+        'items-center border-b border-hairline bg-nested px-4 py-2.5 text-[11px] font-semibold tracking-[.05em] text-ink-3 uppercase max-[900px]:hidden',
+      )}
+    >
+      <span />
+      <span>{itemLabel}</span>
+      <span>This window</span>
+      <span className="text-right">Setting</span>
+    </div>
+  );
+}
+
+/** B6: answers "why can't I add one here?" on both check tabs — the eight
+ * first-party detectors are a fixed registry, not a list you extend from
+ * this page. `onAddRule` reuses the same wizard entry point as Voice &
+ * brand's "+ Add a rule" (`TrustPage` always opens it pre-set to "write a
+ * rule", the one kind that applies outside Voice & brand too). */
+function BuiltInFooter({ note, onAddRule }: { note: string; onAddRule: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2.5 border-t border-hairline px-4 py-3">
+      <span className="text-[12.5px] text-ink-3">{note}</span>
+      <button
+        type="button"
+        className="ml-auto text-[12.5px] font-medium text-brand hover:underline"
+        onClick={onAddRule}
+      >
+        Write your own rule instead
+      </button>
+    </div>
+  );
+}
+
 function PolicyRow({ policy, canGovern }: { policy: Policy; canGovern: boolean }) {
   const queryClient = useQueryClient();
   const mandatory = policy.enforcement === 'mandatory';
@@ -340,37 +537,46 @@ function PolicyRow({ policy, canGovern }: { policy: Policy; canGovern: boolean }
   const locked = mandatory && !canGovern;
 
   return (
-    <div className="border-b border-hairline p-4 last:border-b-0">
-      <div className="flex items-start gap-3">
-        <span aria-hidden className="text-[16px] leading-6">
-          ⚖️
-        </span>
-        <Link to={`/trust/policies/${policy.id}`} className="group min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[13.5px] font-medium text-ink group-hover:text-brand">
-              {policy.name}
-            </span>
-            <Badge tone={mandatory ? 'critical' : 'neutral'}>
-              {enforcementLabel(policy.enforcement)}
-            </Badge>
-          </div>
-          <p className="mt-1 text-[12.5px] text-ink-3">
+    <div className="border-b border-hairline last:border-b-0">
+      <div className={cn(RULE_ROW_GRID, 'items-start p-4')}>
+        <IconChip icon={POLICY_ICON} />
+        <Link to={`/trust/policies/${policy.id}`} className="group min-w-0">
+          <span className="block text-[13.5px] font-medium text-ink group-hover:text-brand">
+            {policy.name}
+          </span>
+          <span className="mt-0.5 block text-[12.5px] text-ink-3">
             v{policy.version} · {relativeTime(policy.updated_at)}
-          </p>
+          </span>
         </Link>
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={locked || remove.isPending}
-          title={locked ? 'Only owners and admins can remove a mandatory policy' : undefined}
-          onClick={() => remove.mutate()}
-        >
-          Remove
-        </Button>
+        {/* A policy_compliance hit can't be attributed to one policy — the
+         * only "stepped in" figure Voice & brand gets is the group total
+         * above the table (TC-D4). */}
+        <span className={cn('pt-0.5 text-[12.5px] text-ink-3', RULE_ROW_MOVED_CELL, 'max-[900px]:mt-1')}>—</span>
+        <div className={cn('flex items-center justify-end gap-2.5', RULE_ROW_MOVED_CELL, 'max-[900px]:mt-1.5')}>
+          <Badge tone={mandatory ? 'serious' : 'neutral'}>{enforcementLabel(policy.enforcement)}</Badge>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={locked || remove.isPending}
+            title={locked ? 'Only owners and admins can remove a mandatory policy' : undefined}
+            onClick={() => remove.mutate()}
+          >
+            Remove
+          </Button>
+        </div>
+        {remove.isError && (
+          <p className="col-span-3 col-start-2 text-[12px] text-critical-ink">
+            {errorMessage(remove.error)}
+          </p>
+        )}
       </div>
-      {remove.isError && (
-        <p className="mt-2 pl-[28px] text-[12px] text-critical-ink">{errorMessage(remove.error)}</p>
-      )}
+      {/* B6: the same trailing affordance every check row ends on, so the
+       * page's rhythm doesn't change tab to tab. */}
+      <div className="flex flex-wrap items-center gap-3 px-4 pb-3 pl-[48px]">
+        <Link to={`/trust/policies/${policy.id}`} className="text-[12px] text-ink-3 hover:text-ink-2">
+          Edit
+        </Link>
+      </div>
     </div>
   );
 }
@@ -379,10 +585,20 @@ export function ProtectionRow({
   rule,
   canGovern,
   lockedOn,
+  onJumpToVoice,
+  firedCount,
 }: {
   rule: GuardrailRule;
   canGovern: boolean;
   lockedOn: boolean;
+  /** B2: rows render inside one tab's panel at a time, so the old anchor
+   * link to Voice & brand can't jump to a hidden panel — it switches the
+   * tab instead. Only needed where `lockedOn` can be true (Quality). */
+  onJumpToVoice?: () => void;
+  /** B6: `stats.by_detector[rule.detector]` for the window `RuleGroups` was
+   * given. `undefined` while stats are still loading — rendered as `—`,
+   * distinct from a real, confirmed zero. */
+  firedCount?: number;
 }) {
   const queryClient = useQueryClient();
   const [advanced, setAdvanced] = useState(false);
@@ -417,36 +633,50 @@ export function ProtectionRow({
   const inlineJudgeWarning = rule.tier_override === 'inline' && isJudgeDetector(rule.detector);
 
   return (
-    <div className="border-b border-hairline p-4 last:border-b-0">
-      <div className="flex items-start gap-3">
-        <span aria-hidden className="text-[18px] leading-6">
-          {copy.icon}
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[13.5px] font-medium text-ink">{copy.name}</span>
-            <span className="rounded-full bg-neutral-soft px-2 py-0.5 text-[11.5px] text-ink-2">
+    <div className={cn('border-b border-hairline last:border-b-0', !rule.enabled && 'bg-critical-soft/45')}>
+      <div className={cn(RULE_ROW_GRID, 'items-start p-4')}>
+        <IconChip icon={detectorIcon(rule.detector)} tone={rule.enabled ? 'brand' : 'off'} />
+        <div className="min-w-0">
+          <span className="block text-[13.5px] font-medium text-ink">
+            {copy.name}
+            <span className="ml-2 rounded-full bg-neutral-soft px-2 py-0.5 text-[11.5px] font-normal text-ink-2">
               {tierLabel(rule.tier)}
             </span>
             {rule.overridden && (
-              <span className="rounded-full bg-brand-soft px-2 py-0.5 text-[11.5px] font-medium text-brand">
+              <span className="ml-2 rounded-full bg-brand-soft px-2 py-0.5 text-[11.5px] font-medium text-brand">
                 Customised
               </span>
             )}
-          </div>
-          <p className="mt-1 text-[12.5px] text-ink-3">{copy.description}</p>
+            {!rule.enabled && (
+              <Badge tone="critical" size="xs" className="ml-2">
+                Off
+              </Badge>
+            )}
+          </span>
+          <span className="mt-0.5 block text-[12.5px] text-ink-3">{copy.description}</span>
           {lockedOn && (
-            <p className="mt-1.5 text-[12px] text-ink-2">
+            <span className="mt-1.5 block text-[12px] text-ink-2">
               Always on while a mandatory policy exists —{' '}
-              <a href="#voice-and-brand" className="text-brand hover:underline">
+              <button type="button" className="text-brand hover:underline" onClick={onJumpToVoice}>
                 see your policies
-              </a>
+              </button>
               .
-            </p>
+            </span>
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <span
+          className={cn(
+            'pt-0.5 text-[12.5px]',
+            firedCount ? 'text-ink-2' : 'text-ink-3',
+            RULE_ROW_MOVED_CELL,
+            'max-[900px]:mt-1',
+          )}
+        >
+          {firedCount === undefined ? '—' : firedCopy(firedCount)}
+        </span>
+
+        <div className={cn('flex items-center justify-end gap-2', RULE_ROW_MOVED_CELL, 'max-[900px]:mt-1.5')}>
           <Select
             // Null means "whatever the detector decided" — see ACTION_DEFAULT.
             value={rule.action ?? ACTION_DEFAULT}
@@ -455,7 +685,7 @@ export function ProtectionRow({
             }
             disabled={disabled}
           >
-            <SelectTrigger aria-label={`${copy.name} — what happens`} className="w-[148px]">
+            <SelectTrigger aria-label={`${copy.name} — what happens`} className="w-[128px]">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -475,7 +705,7 @@ export function ProtectionRow({
         </div>
       </div>
 
-      <div className="mt-2 flex flex-wrap items-center gap-3 pl-[30px]">
+      <div className="flex flex-wrap items-center gap-3 px-4 pb-3 pl-[48px]">
         <button
           type="button"
           className="text-[12px] text-ink-3 hover:text-ink-2"
@@ -502,7 +732,7 @@ export function ProtectionRow({
       </div>
 
       {advanced && (
-        <div className="mt-3 ml-[30px] grid gap-3 rounded border border-hairline bg-surface-2 p-3">
+        <div className="mx-4 mb-4 ml-[48px] grid gap-3 rounded border border-hairline bg-surface-2 p-3">
           <div className="flex items-start justify-between gap-3">
             <div>
               <div className="text-[12.5px] font-medium text-ink">If this check itself errors</div>

@@ -84,10 +84,13 @@ export const createInvite = (body: {
 export const revokeInvite = (inviteId: string) =>
   api<void>(`/api/workspaces/invites/${inviteId}`, { method: 'DELETE' });
 
-export const listAudit = (options: { limit?: number; before?: string } = {}) => {
+export const listAudit = (
+  options: { limit?: number; before?: string; targetType?: string[] } = {},
+) => {
   const params = new URLSearchParams();
   if (options.limit) params.set('limit', String(options.limit));
   if (options.before) params.set('before', options.before);
+  for (const type of options.targetType ?? []) params.append('target_type', type);
   const query = params.toString();
   return api<AuditPage>(`/api/audit${query ? `?${query}` : ''}`);
 };

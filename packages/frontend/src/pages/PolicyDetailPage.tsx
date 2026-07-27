@@ -112,7 +112,7 @@ export function PolicyDetailPage() {
       <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-semibold text-ink">{policy.name}</h1>
+            <h1 className="font-display text-xl font-semibold text-ink">{policy.name}</h1>
             {enforcementBadge(policy)}
           </div>
           <p className="mt-1 text-sm text-ink-3">

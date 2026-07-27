@@ -409,7 +409,7 @@ export function RunDetailPage() {
       <div className="mt-2 flex items-start justify-between">
         <div>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-xl font-semibold text-ink">{run.flow_name}</h1>
+            <h1 className="font-display text-xl font-semibold text-ink">{run.flow_name}</h1>
             <RunStatusBadge status={run.status} />
           </div>
           <p className="mt-1 text-sm text-ink-3">

@@ -14,11 +14,15 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
+import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 
+import { Card } from '../components/ui/card';
+import { IconChip } from '../components/ui/icon-chip';
 import { getCodeEgressPolicy } from '../lib/codeEgress';
 import { listEvalSuites } from '../lib/evals';
+import { CODE_EGRESS_ICON, QUALITY_GATES_ICON } from '../lib/icons';
 import { useSession } from '../lib/session';
 
 export function WiderProtections() {
@@ -42,15 +46,15 @@ export function WiderProtections() {
         Safeguards that live outside guardrails and policies, but still shape what your AI can do.
       </p>
 
-      <div className="mt-4 overflow-hidden rounded border border-hairline bg-surface shadow-card">
-        <ProtectionRow icon="✅" title="Quality gates" href="/evals" linkLabel="Evals">
+      <Card className="mt-4 overflow-hidden">
+        <ProtectionRow icon={QUALITY_GATES_ICON} title="Quality gates" href="/evals" linkLabel="Evals">
           {suites.isLoading
             ? 'Loading…'
             : suiteCount > 0
               ? `${suiteCount} test ${suiteCount === 1 ? 'suite has' : 'suites have'} cases and can gate a flow's publish.`
               : 'No test suites with cases yet — an empty suite gates nothing.'}
         </ProtectionRow>
-        <ProtectionRow icon="🌐" title="Code internet access" href="/settings" linkLabel="Settings">
+        <ProtectionRow icon={CODE_EGRESS_ICON} title="Code internet access" href="/settings" linkLabel="Settings">
           {!canGovern
             ? 'Only workspace admins can see this.'
             : egress.isLoading
@@ -61,7 +65,7 @@ export function WiderProtections() {
                     egress.data.allowed_hosts.length === 1 ? 'website' : 'websites'
                   } allowed${egress.data.allow_full ? ' · full access available per node' : ''}.`}
         </ProtectionRow>
-      </div>
+      </Card>
     </section>
   );
 }
@@ -73,7 +77,7 @@ function ProtectionRow({
   linkLabel,
   children,
 }: {
-  icon: string;
+  icon: LucideIcon;
   title: string;
   href: string;
   linkLabel: string;
@@ -81,9 +85,7 @@ function ProtectionRow({
 }) {
   return (
     <div className="flex items-start gap-3 border-b border-hairline p-4 last:border-b-0">
-      <span aria-hidden className="text-[16px] leading-6">
-        {icon}
-      </span>
+      <IconChip icon={icon} />
       <div className="min-w-0 flex-1">
         <div className="text-[13.5px] font-medium text-ink">{title}</div>
         <p className="mt-1 text-[12.5px] text-ink-3">{children}</p>

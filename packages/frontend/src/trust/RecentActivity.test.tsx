@@ -11,9 +11,10 @@ const STATS: GuardrailStats = {
   by_action: { redact: 8, escalate_to_human: 2, flag: 1, allow: 3 },
   by_detector: { pii: 8, injection: 2, moderation: 1 },
   detector_errors: 0,
+  by_detector_errors: {},
   by_bucket: [
-    { start: '2026-07-19T00:00:00Z', stepped_in: 2, blocked: 0, to_human: 0, errored: 0 },
-    { start: '2026-07-20T00:00:00Z', stepped_in: 5, blocked: 1, to_human: 1, errored: 0 },
+    { start: '2026-07-19T00:00:00Z', stepped_in: 2, redacted: 2, blocked: 0, to_human: 0, errored: 0 },
+    { start: '2026-07-20T00:00:00Z', stepped_in: 5, redacted: 4, blocked: 1, to_human: 0, errored: 0 },
   ],
 };
 
@@ -104,6 +105,7 @@ describe('RecentActivity', () => {
         by_action: { redact: 57, block: 3, escalate_to_human: 1, allow: 12 },
         by_detector: { pii: 57, injection: 3, moderation: 1 },
         detector_errors: 2,
+        by_detector_errors: {},
         by_bucket: [],
       },
     });
@@ -123,6 +125,7 @@ describe('RecentActivity', () => {
         by_action: { allow: 45 },
         by_detector: {},
         detector_errors: 45,
+        by_detector_errors: {},
         by_bucket: [],
       },
     });
@@ -136,7 +139,15 @@ describe('RecentActivity', () => {
 
   it('shows an honest empty state before anything has run', async () => {
     stubApi({
-      stats: { days: 7, actions_taken: 0, by_action: {}, by_detector: {}, detector_errors: 0, by_bucket: [] },
+      stats: {
+        days: 7,
+        actions_taken: 0,
+        by_action: {},
+        by_detector: {},
+        detector_errors: 0,
+        by_detector_errors: {},
+        by_bucket: [],
+      },
     });
     mount();
 

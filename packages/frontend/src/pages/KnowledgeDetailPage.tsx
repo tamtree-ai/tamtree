@@ -134,7 +134,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
       <BackLink />
       <div className="mt-3 flex items-start justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-ink">{kb.name}</h1>
+          <h1 className="font-display text-xl font-semibold text-ink">{kb.name}</h1>
           {kb.description && <p className="mt-1 text-sm text-ink-3">{kb.description}</p>}
           <p className="mt-1 text-xs text-ink-3">
             Embedding: {kb.embed_profile || 'workspace default'} · Retrieval: {kb.retriever_mode} ·

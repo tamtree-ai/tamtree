@@ -123,7 +123,7 @@ export function FeedbackPage() {
 
   return (
     <div className="p-8">
-      <h1 className="text-xl font-semibold text-ink">Feedback</h1>
+      <h1 className="font-display text-xl font-semibold text-ink">Feedback</h1>
       <p className="mt-1 max-w-2xl text-sm text-ink-3">
         What real users think of your agents’ answers. Bad answers become test cases automatically —
         so the same mistake can’t ship again.

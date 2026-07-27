@@ -57,7 +57,7 @@ export function KnowledgePage() {
     <div className="p-8">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-ink">Knowledge</h1>
+          <h1 className="font-display text-xl font-semibold text-ink">Knowledge</h1>
           <p className="mt-1 text-sm text-ink-3">
             Collections your agents can search — add documents, and they’re chunked and indexed
             for retrieval.

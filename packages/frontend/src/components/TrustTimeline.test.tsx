@@ -2,34 +2,66 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { GuardrailBucketOut } from '../lib/guardrails';
-import { TrustTimeline } from './TrustTimeline';
+import { TrustTimeline, niceStep } from './TrustTimeline';
 
 const POINTS: GuardrailBucketOut[] = [
-  { start: '2026-07-19T00:00:00Z', stepped_in: 0, blocked: 0, to_human: 0, errored: 0 },
-  { start: '2026-07-20T00:00:00Z', stepped_in: 3, blocked: 1, to_human: 0, errored: 0 },
-  { start: '2026-07-21T00:00:00Z', stepped_in: 2, blocked: 0, to_human: 1, errored: 0 },
-  { start: '2026-07-22T00:00:00Z', stepped_in: 1, blocked: 0, to_human: 0, errored: 1 },
+  { start: '2026-07-19T00:00:00Z', stepped_in: 0, redacted: 0, blocked: 0, to_human: 0, errored: 0 },
+  { start: '2026-07-20T00:00:00Z', stepped_in: 3, redacted: 2, blocked: 1, to_human: 0, errored: 0 },
+  { start: '2026-07-21T00:00:00Z', stepped_in: 2, redacted: 1, blocked: 0, to_human: 1, errored: 0 },
+  { start: '2026-07-22T00:00:00Z', stepped_in: 1, redacted: 1, blocked: 0, to_human: 0, errored: 1 },
 ];
+
+describe('niceStep (U3)', () => {
+  it('is strictly increasing (0 < step < 2·step) for every rawMax the plan names', () => {
+    for (const rawMax of [0, 1, 2, 3, 4, 7, 12, 50]) {
+      const step = niceStep(rawMax);
+      expect(step).toBeGreaterThan(0);
+      expect(step * 2).toBeGreaterThan(step);
+      expect(step * 2).toBeGreaterThanOrEqual(rawMax);
+    }
+  });
+
+  it('picks a 1/2/5 × 10ⁿ step, matching the mockup\'s own worked example (max ~10 → step 5)', () => {
+    expect(niceStep(7)).toBe(5);
+    expect(niceStep(50)).toBe(50);
+  });
+});
 
 describe('TrustTimeline', () => {
   it('shows the flat-zero empty state honestly rather than a blank box', () => {
-    const zeroed = POINTS.map((p) => ({ ...p, stepped_in: 0, blocked: 0, to_human: 0, errored: 0 }));
+    const zeroed = POINTS.map((p) => ({
+      ...p,
+      stepped_in: 0,
+      redacted: 0,
+      blocked: 0,
+      to_human: 0,
+      errored: 0,
+    }));
     render(<TrustTimeline points={zeroed} bucket="day" />);
 
     expect(screen.getByText('No checks stepped in during this window.')).toBeTruthy();
     expect(screen.getByRole('img')).toBeTruthy();
   });
 
-  it('draws one highlight spot per notable bucket, reachable by keyboard', () => {
+  it('makes every day a click target, not just notable ones, reachable by keyboard', () => {
     const onSelectBucket = vi.fn();
     render(<TrustTimeline points={POINTS} bucket="day" onSelectBucket={onSelectBucket} />);
 
-    // blocked, to_human, errored — one spot each, none for the all-allow bucket.
-    const spots = screen.getAllByRole('button');
-    expect(spots).toHaveLength(3);
+    // B4: the whole column is the hit target now, including the all-allow
+    // (zero) day — one per bucket, not one per notable spot.
+    const bars = screen.getAllByRole('button');
+    expect(bars).toHaveLength(POINTS.length);
 
-    fireEvent.keyDown(spots[0], { key: 'Enter' });
+    fireEvent.keyDown(bars[1], { key: 'Enter' });
     expect(onSelectBucket).toHaveBeenCalledWith(POINTS[1]);
+  });
+
+  it('names the outcome breakdown in each bar\'s accessible label', () => {
+    render(<TrustTimeline points={POINTS} bucket="day" />);
+
+    expect(screen.getByRole('button', { name: /blocked or pulled back/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /sent to a human/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /couldn.t run/ })).toBeTruthy();
   });
 
   it('carries the a11y table with one row per bucket', () => {

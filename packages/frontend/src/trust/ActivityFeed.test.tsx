@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { GuardrailEvent } from '../lib/guardrails';
-import { ActivityFeed } from './ActivityFeed';
+import { ActivityFeed, groupFeedEvents } from './ActivityFeed';
 
 const event = (overrides: Partial<GuardrailEvent> & { id: string }): GuardrailEvent => ({
   run_id: null,
@@ -62,7 +62,53 @@ function mount() {
 
 afterEach(() => vi.unstubAllGlobals());
 
+// C2: the global jsdom shim (src/test/setup.ts) fires every observer
+// immediately, which is right for every other test here — they're testing
+// feed behaviour, not lazy-loading. This one test needs to hold the
+// intersection back on purpose, so it swaps in its own controllable mock
+// that only fires when told to.
+class ControllableIntersectionObserver implements IntersectionObserver {
+  static instances: ControllableIntersectionObserver[] = [];
+  readonly root = null;
+  readonly rootMargin = '';
+  readonly scrollMargin = '';
+  readonly thresholds: ReadonlyArray<number> = [];
+  constructor(private readonly callback: IntersectionObserverCallback) {
+    ControllableIntersectionObserver.instances.push(this);
+  }
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+  takeRecords(): IntersectionObserverEntry[] {
+    return [];
+  }
+  fire() {
+    this.callback([{ isIntersecting: true } as IntersectionObserverEntry], this);
+  }
+}
+
 describe('ActivityFeed', () => {
+  describe('C2: lazy load', () => {
+    it('does not request events until the section approaches the viewport', async () => {
+      ControllableIntersectionObserver.instances = [];
+      vi.stubGlobal('IntersectionObserver', ControllableIntersectionObserver);
+      const fetchMock = stubApi({ events: [event({ id: 'e1' })] });
+      mount();
+
+      // The judge-profile query (shared/dedup'd across the page) is allowed
+      // to fire; the event log itself must not.
+      expect(fetchMock.mock.calls.some((call) => String(call[0]).startsWith('/api/guardrail-events'))).toBe(
+        false,
+      );
+      expect(screen.queryByText('Personal data hidden')).toBeNull();
+
+      ControllableIntersectionObserver.instances[0]?.fire();
+
+      expect(await screen.findByText('Personal data hidden')).toBeTruthy();
+    });
+  });
+
+
   it('renders the decision feed and escapes detector-authored detail', async () => {
     stubApi({
       events: [
@@ -92,7 +138,9 @@ describe('ActivityFeed', () => {
     expect(screen.queryByText('Allowed')).toBeNull();
   });
 
-  it('appends the next page of events on load more', async () => {
+  // C3: cursor Prev/Next (decision 0c) replaces the page in place — it does
+  // not accumulate like the old "Load more" did.
+  it('replaces the page with the next one via the pager, and back again', async () => {
     stubApi({
       events: [event({ id: 'e1' })],
       nextCursor: 'cursor-2',
@@ -101,10 +149,14 @@ describe('ActivityFeed', () => {
     mount();
 
     expect(await screen.findByText('Personal data hidden')).toBeTruthy();
-    fireEvent.click(screen.getByText('Load more'));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
 
     expect(await screen.findByText('Inappropriate content found')).toBeTruthy();
-    expect(screen.getByText('Personal data hidden')).toBeTruthy();
+    expect(screen.queryByText('Personal data hidden')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Prev' }));
+    expect(await screen.findByText('Personal data hidden')).toBeTruthy();
+    expect(screen.queryByText('Inappropriate content found')).toBeNull();
   });
 
   it('shows an empty feed before anything has run', async () => {
@@ -144,6 +196,108 @@ describe('ActivityFeed', () => {
 
       expect(await screen.findByText('Check errored')).toBeTruthy();
       expect(screen.queryByText(/couldn.t run — show them/)).toBeNull();
+    });
+
+    // U4: the toggle must be reversible, not one-way.
+    it('lets the reveal be collapsed again', async () => {
+      stubApi({
+        judge: null,
+        events: [event({ id: 'e1', detector: 'moderation', action: 'allow', detector_error: true })],
+      });
+      mount();
+
+      const reveal = await screen.findByText(/1 check couldn.t run — show them/);
+      fireEvent.click(reveal);
+      expect(await screen.findByText('Check errored')).toBeTruthy();
+
+      const hide = screen.getByText(/Hide 1 check that couldn.t run/);
+      fireEvent.click(hide);
+
+      expect(await screen.findByText(/1 check couldn.t run — show them/)).toBeTruthy();
+      expect(screen.queryByText('Check errored')).toBeNull();
+    });
+  });
+
+  // U2: the SDK's raw exception string (e.g. "detector error (RuntimeError):
+  // …", packages/sdk/tamtree_sdk/guardrails.py:229) must never reach the UI.
+  it('never renders a raw exception string for an errored check', async () => {
+    stubApi({
+      judge: null,
+      events: [
+        event({
+          id: 'e1',
+          detector: 'moderation',
+          action: 'allow',
+          detector_error: true,
+          detail: 'detector error (RuntimeError): no guardrail_judge model configured',
+        }),
+      ],
+    });
+    mount();
+
+    fireEvent.click(await screen.findByText(/couldn.t run — show them/));
+
+    expect(screen.queryByText(/RuntimeError/)).toBeNull();
+    expect(screen.queryByText(/detector error/)).toBeNull();
+    expect(
+      await screen.findByText('The reply went out unchecked while this check is being fixed.'),
+    ).toBeTruthy();
+  });
+
+  describe('C5: grouped repeat rows', () => {
+    it('chunks consecutive same-kind events and leaves distinct ones alone', () => {
+      const e1 = event({ id: 'e1', detector: 'pii', action: 'redact' });
+      const e2 = event({ id: 'e2', detector: 'pii', action: 'redact' });
+      const e3 = event({ id: 'e3', detector: 'pii', action: 'redact' });
+      const e4 = event({ id: 'e4', detector: 'moderation', action: 'block' });
+      const e5 = event({ id: 'e5', detector: 'pii', action: 'redact' });
+
+      const groups = groupFeedEvents([e1, e2, e3, e4, e5]);
+
+      expect(groups).toEqual([[e1, e2, e3], [e4], [e5]]);
+      // Every input event lands in exactly one group — the displayed counts
+      // can never drift from the ungrouped total.
+      expect(groups.flat()).toEqual([e1, e2, e3, e4, e5]);
+    });
+
+    it('renders a run of identical-kind events as one row with a count', async () => {
+      stubApi({
+        events: [
+          event({ id: 'e1', detector: 'pii', action: 'redact', detail: 'Card ending 1234 redacted.' }),
+          event({ id: 'e2', detector: 'pii', action: 'redact', detail: 'Email address redacted.' }),
+          event({ id: 'e3', detector: 'pii', action: 'redact', detail: 'Phone number redacted.' }),
+        ],
+      });
+      mount();
+
+      expect(await screen.findByText('×3')).toBeTruthy();
+      // Only the group row renders until expanded — the per-event detail
+      // text isn't shown three times over.
+      expect(screen.queryByText('Card ending 1234 redacted.')).toBeNull();
+
+      fireEvent.click(screen.getByText('Show each one'));
+
+      expect(await screen.findByText('Card ending 1234 redacted.')).toBeTruthy();
+      expect(screen.getByText('Email address redacted.')).toBeTruthy();
+      expect(screen.getByText('Phone number redacted.')).toBeTruthy();
+
+      fireEvent.click(screen.getByText('Hide each one'));
+      expect(screen.queryByText('Card ending 1234 redacted.')).toBeNull();
+    });
+
+    it('does not group events of the same detector under different actions', async () => {
+      stubApi({
+        events: [
+          event({ id: 'e1', detector: 'pii', action: 'redact' }),
+          event({ id: 'e2', detector: 'pii', action: 'block' }),
+        ],
+      });
+      mount();
+
+      expect(await screen.findAllByText('Personal data hidden')).toHaveLength(2);
+      expect(screen.queryByText('×2')).toBeNull();
+      expect(screen.getByText('Redacted')).toBeTruthy();
+      expect(screen.getByText('Blocked')).toBeTruthy();
     });
   });
 });

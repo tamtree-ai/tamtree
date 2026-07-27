@@ -17,6 +17,7 @@ carry a `created_at >=` window bound so the month-partitioned table prunes.
 import base64
 import binascii
 import json
+import logging
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -27,12 +28,20 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
+from tamtree_ai.guardrail_summary_prompt import (
+    SUMMARY_PROMPT_VERSION,
+    SUMMARY_SYSTEM_PROMPT,
+    detector_display_name,
+    render_data_block,
+)
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.guardrails import detector_tier
 
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+
+logger = logging.getLogger(__name__)
 
 __all__ = ["guardrail_events_router", "guardrails_router"]
 
@@ -53,6 +62,23 @@ _ACTIONS = (
     "retract_and_regenerate",
 )
 _JUDGE_SETTING = "guardrail_model_profile"
+
+# D1: one regenerate per workspace per cooldown window — writing a summary
+# costs a model call, and there is nothing a second click 10s later would
+# see differently.
+_SUMMARY_COOLDOWN_S = 60
+
+# Past-tense outcome labels for the summary's DATA block — mirrors
+# `packages/frontend/src/lib/guardrails.ts`'s `ACTION_OUTCOME` (duplicated,
+# not imported, same reasoning as `DETECTOR_DISPLAY_NAMES`).
+_ACTION_OUTCOME = {
+    "redact": "redacted",
+    "block": "blocked",
+    "regenerate": "regenerated",
+    "escalate_to_human": "sent to a person",
+    "flag": "flagged",
+    "retract_and_regenerate": "retracted",
+}
 
 
 @asynccontextmanager
@@ -124,10 +150,11 @@ class GuardrailEventPage(BaseModel):
 
 class GuardrailBucketOut(BaseModel):
     """One point on the Trust Centre timeline (TC-D13): a fixed-width slice
-    of the window, gap-filled to zero so the line never has holes."""
+    of the window, gap-filled to zero so the chart never has holes."""
 
     start: datetime  # bucket start, UTC
-    stepped_in: int  # action <> 'allow'  — the line
+    stepped_in: int  # action <> 'allow'  — the total the bars sum to
+    redacted: int  # redact                               (B4 stacked bar)
     blocked: int  # block | retract_and_regenerate      ●
     to_human: int  # flag | escalate_to_human            ○
     errored: int  # detector_error                       ◇
@@ -148,7 +175,23 @@ class GuardrailStatsOut(BaseModel):
     by_action: dict[str, int]  # every recorded action, including noted allows
     by_detector: dict[str, int]  # non-allow decisions per detector
     detector_errors: int
+    by_detector_errors: dict[str, int] = Field(default_factory=dict)  # detector_errors per detector
     by_bucket: list[GuardrailBucketOut] = Field(default_factory=list)
+
+
+class GuardrailSummaryOut(BaseModel):
+    """The Trust page's cached AI summary (D1). All fields are `None` when no
+    summary has ever been generated — GET never generates one (that costs a
+    model call), so an empty response is a valid, expected state, not an
+    error. `fingerprint` is opaque to the client beyond D3's staleness
+    comparison; `model_profile` rides alongside it so a reviewer change is a
+    plain string comparison rather than a fingerprint decode."""
+
+    summary: str | None = None
+    fingerprint: dict[str, Any] | None = None
+    model_profile: str | None = None
+    days: int | None = None
+    created_at: datetime | None = None
 
 
 _SELECT = "SELECT detector, enabled, action, fail_closed, tier_override, config FROM guardrails"
@@ -203,11 +246,48 @@ def _bucket_range(now: datetime, days: int, bucket: str) -> list[datetime]:
     return buckets
 
 
+def _as_json(value: Any) -> dict[str, Any]:
+    if isinstance(value, str):
+        value = json.loads(value)
+    return value if isinstance(value, dict) else {}
+
+
 def _row_config(row: Any) -> dict[str, Any]:
-    config = row.config
-    if isinstance(config, str):
-        config = json.loads(config)
-    return config if isinstance(config, dict) else {}
+    return _as_json(row.config)
+
+
+async def _action_totals(
+    conn: AsyncConnection, days: int
+) -> tuple[dict[str, int], dict[str, int], dict[str, int], int, int]:
+    """Workspace-wide `(by_action, by_detector, by_detector_errors,
+    actions_taken, detector_errors)` over the window — the aggregate
+    `guardrail_stats` builds its non-bucketed fields from, and the summary
+    endpoint's DATA block (D1) reuses verbatim rather than re-deriving."""
+    rows = (
+        await conn.execute(
+            text(
+                "SELECT action, detector, detector_error, count(*) AS total"
+                f" FROM guardrail_events WHERE {_EVENT_WINDOW}"
+                " GROUP BY action, detector, detector_error"
+            ),
+            {"days": days},
+        )
+    ).all()
+    by_action: dict[str, int] = {}
+    by_detector: dict[str, int] = {}
+    by_detector_errors: dict[str, int] = {}
+    actions_taken = 0
+    detector_errors = 0
+    for row in rows:
+        action, detector, total = str(row.action), str(row.detector), int(row.total)
+        by_action[action] = by_action.get(action, 0) + total
+        if row.detector_error:
+            detector_errors += total
+            by_detector_errors[detector] = by_detector_errors.get(detector, 0) + total
+        if action != "allow":
+            actions_taken += total
+            by_detector[detector] = by_detector.get(detector, 0) + total
+    return by_action, by_detector, by_detector_errors, actions_taken, detector_errors
 
 
 @guardrails_router.get("")
@@ -327,16 +407,13 @@ async def guardrail_stats(
     if bucket == "hour" and days > 2:
         raise ApiError(422, "validation_error", "bucket=hour is only available for days<=2")
     async with _tx(deps, ctx.workspace_id) as conn:
-        rows = (
-            await conn.execute(
-                text(
-                    "SELECT action, detector, detector_error, count(*) AS total"
-                    f" FROM guardrail_events WHERE {_EVENT_WINDOW}"
-                    " GROUP BY action, detector, detector_error"
-                ),
-                {"days": days},
-            )
-        ).all()
+        (
+            by_action,
+            by_detector,
+            by_detector_errors,
+            actions_taken,
+            detector_errors,
+        ) = await _action_totals(conn, days)
         by_bucket: list[GuardrailBucketOut] = []
         if bucket is not None:
             now = (await conn.execute(text("SELECT now()"))).scalar_one()
@@ -353,7 +430,7 @@ async def guardrail_stats(
                 )
             ).all()
             totals: dict[datetime, dict[str, int]] = {
-                start: {"stepped_in": 0, "blocked": 0, "to_human": 0, "errored": 0}
+                start: {"stepped_in": 0, "redacted": 0, "blocked": 0, "to_human": 0, "errored": 0}
                 for start in _bucket_range(now, days, bucket)
             }
             for row in bucket_rows:
@@ -365,31 +442,22 @@ async def guardrail_stats(
                     entry["errored"] += total
                 if action != "allow":
                     entry["stepped_in"] += total
-                if action in ("block", "retract_and_regenerate"):
+                if action == "redact":
+                    entry["redacted"] += total
+                elif action in ("block", "retract_and_regenerate"):
                     entry["blocked"] += total
                 elif action in ("flag", "escalate_to_human"):
                     entry["to_human"] += total
             by_bucket = [
                 GuardrailBucketOut(start=start, **totals[start]) for start in sorted(totals)
             ]
-    by_action: dict[str, int] = {}
-    by_detector: dict[str, int] = {}
-    actions_taken = 0
-    detector_errors = 0
-    for row in rows:
-        action, detector, total = str(row.action), str(row.detector), int(row.total)
-        by_action[action] = by_action.get(action, 0) + total
-        if row.detector_error:
-            detector_errors += total
-        if action != "allow":
-            actions_taken += total
-            by_detector[detector] = by_detector.get(detector, 0) + total
     return GuardrailStatsOut(
         days=days,
         actions_taken=actions_taken,
         by_action=by_action,
         by_detector=by_detector,
         detector_errors=detector_errors,
+        by_detector_errors=by_detector_errors,
         by_bucket=by_bucket,
     )
 
@@ -567,3 +635,345 @@ async def list_guardrail_events(
         _encode_cursor(items[-1].created_at, items[-1].id) if len(items) == limit else None
     )
     return GuardrailEventPage(items=items, next_cursor=next_cursor)
+
+
+def _summary_out(row: Any) -> GuardrailSummaryOut:
+    if row is None:
+        return GuardrailSummaryOut()
+    return GuardrailSummaryOut(
+        summary=str(row.summary),
+        fingerprint=_as_json(row.fingerprint),
+        model_profile=str(row.model_profile),
+        days=int(row.days),
+        created_at=row.created_at,
+    )
+
+
+_CHANGE_TARGET_TYPES = ["policy", "guardrail"]
+
+
+def _change_summary(action: str, metadata: dict[str, Any]) -> str:
+    """A short, factual clause for one `recent_changes` row (D1's DATA
+    block) — built only from what `record_audit`'s own callers actually
+    stored (`policies_api.py`'s `metadata={"name": ..., ...}`), never
+    invented. Unrecognised actions fall back to the dotted verb itself,
+    de-punctuated, rather than silently dropping the row."""
+    name = metadata.get("name")
+    if action == "policy.create":
+        return f"created the policy “{name}”" if name else "created a policy"
+    if action == "policy.downgrade":
+        return f"downgraded “{name}” to advisory" if name else "downgraded a policy to advisory"
+    if action == "policy.update":
+        return f"updated “{name}”" if name else "updated a policy"
+    if action == "policy.delete":
+        return f"deleted “{name}”" if name else "deleted a policy"
+    if action == "guardrail.disable":
+        return "tried to switch off a mandatory check (blocked)"
+    return action.replace(".", " ").replace("_", " ")
+
+
+def _config_snapshot(overrides: list[Any], policy_rows: list[Any]) -> dict[str, Any]:
+    """D1/D3's fingerprint ingredient covering rule/check config: a plain,
+    directly-comparable snapshot of the workspace's `guardrails` override
+    rows and `policies` rows — not a hash. D3's frontend recomputes the same
+    shape from data it already has loaded (`listGuardrails`/`listPolicies`)
+    and compares field-by-field; a hash would force it to reimplement this
+    exact hash function in TypeScript, and `jsonb` gives no guarantee that a
+    dict's key order survives the round trip, which a hash (or a naive
+    `JSON.stringify` comparison) is silently sensitive to and a field
+    comparison is not."""
+    return {
+        "guardrails": sorted(
+            (
+                {
+                    "detector": str(row.detector),
+                    "enabled": bool(row.enabled),
+                    "action": row.action,
+                    "fail_closed": bool(row.fail_closed),
+                    "tier_override": row.tier_override,
+                    "config": _as_json(row.config),
+                }
+                for row in overrides
+            ),
+            key=lambda row: row["detector"],
+        ),
+        "policies": sorted(
+            (
+                {
+                    "id": str(row.id),
+                    "name": str(row.name),
+                    "enforcement": str(row.enforcement),
+                    "updated_at": row.updated_at.isoformat(),
+                }
+                for row in policy_rows
+            ),
+            key=lambda row: row["id"],
+        ),
+    }
+
+
+async def _build_summary_data(
+    request: Request, deps: V1Deps, workspace_id: str, days: int, profile_name: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Assembles the summary's DATA block (rendered by
+    `tamtree_ai.guardrail_summary_prompt.render_data_block`) and its
+    staleness fingerprint (D1/D3) from one consistent read of the
+    workspace's current rules, checks and recent activity."""
+    detectors = _registry(request).guardrails()
+    async with _tx(deps, workspace_id) as conn:
+        (
+            by_action,
+            by_detector,
+            by_detector_errors,
+            actions_taken,
+            detector_errors,
+        ) = await _action_totals(conn, days)
+        overrides = {str(row.detector): row for row in (await conn.execute(text(_SELECT))).all()}
+        policy_rows = (
+            await conn.execute(
+                text("SELECT id, name, enforcement, updated_at FROM policies ORDER BY name")
+            )
+        ).all()
+        # Not window-bound by `days` — "has the log moved at all" (D3's
+        # staleness tiers) is a different question from "what happened in
+        # the window", so this uses the file's own 90-day pruning bound
+        # instead (§10.4 partition pruning), independent of the requested
+        # summary window.
+        newest_event = (
+            await conn.execute(
+                text(
+                    "SELECT id FROM guardrail_events WHERE created_at >= now() - interval '90 days'"
+                    " ORDER BY created_at DESC, id DESC LIMIT 1"
+                )
+            )
+        ).first()
+        newest_audit = (
+            await conn.execute(
+                text(
+                    "SELECT id FROM audit_log WHERE workspace_id ="
+                    " NULLIF(current_setting('app.workspace_id', true), '')::uuid"
+                    " ORDER BY created_at DESC, id DESC LIMIT 1"
+                )
+            )
+        ).first()
+        event_rows = (
+            await conn.execute(
+                text(
+                    f"SELECT {_EVENT_COLUMNS} FROM guardrail_events"
+                    f" WHERE {_EVENT_WINDOW} AND {_SIGNIFICANT}"
+                    " ORDER BY created_at DESC, id DESC LIMIT 5"
+                ),
+                {"days": days},
+            )
+        ).all()
+        change_rows = (
+            await conn.execute(
+                text(
+                    "SELECT a.action, a.metadata, a.created_at, u.display_name AS actor_name"
+                    " FROM audit_log a LEFT JOIN users u ON u.id = a.actor_user_id"
+                    " WHERE a.workspace_id ="
+                    "  NULLIF(current_setting('app.workspace_id', true), '')::uuid"
+                    "  AND a.target_type = ANY(CAST(:target_types AS text[]))"
+                    "  AND a.created_at >= now() - interval '14 days'"
+                    " ORDER BY a.created_at DESC LIMIT 30"
+                ),
+                {"target_types": _CHANGE_TARGET_TYPES},
+            )
+        ).all()
+
+    now = datetime.now(UTC)
+    window_from = now - timedelta(days=days)
+
+    automatic_checks: list[dict[str, Any]] = []
+    for name in sorted(detectors):
+        detector = detectors[name]
+        row = overrides.get(name)
+        tier_override = str(row.tier_override) if row is not None and row.tier_override else None
+        automatic_checks.append(
+            {
+                "name": detector_display_name(name),
+                "enabled": bool(row.enabled) if row is not None else True,
+                "timing": tier_override or detector_tier(detector),
+                "fired_count": by_detector.get(name, 0),
+                "error_count": by_detector_errors.get(name, 0),
+            }
+        )
+
+    written_rules = [
+        {"name": str(row.name), "mandatory": row.enforcement == "mandatory"} for row in policy_rows
+    ]
+
+    breakdown = {
+        _ACTION_OUTCOME.get(action, action): count
+        for action, count in by_action.items()
+        if action != "allow"
+    }
+
+    recent_events = []
+    for row in event_rows:
+        name = detector_display_name(str(row.detector))
+        recent_events.append(
+            {
+                "headline": f"{name} couldn't run" if row.detector_error else name,
+                "outcome": "errored"
+                if row.detector_error
+                else _ACTION_OUTCOME.get(str(row.action), str(row.action)),
+                "when": row.created_at.isoformat(),
+            }
+        )
+
+    recent_changes = [
+        {
+            "who": str(row.actor_name) if row.actor_name else "Someone",
+            "what": _change_summary(str(row.action), _as_json(row.metadata)),
+            "when": row.created_at.isoformat(),
+        }
+        for row in change_rows
+    ]
+
+    data: dict[str, Any] = {
+        "window": {
+            "label": f"the last {days} {'day' if days == 1 else 'days'}",
+            "from": window_from.date().isoformat(),
+            "to": now.date().isoformat(),
+        },
+        "stepped_in": {"total": actions_taken, "breakdown": breakdown},
+        "sent_to_a_person": by_action.get("flag", 0) + by_action.get("escalate_to_human", 0),
+        "could_not_run": detector_errors,
+        "ai_reviewer": profile_name,
+        "written_rules": written_rules,
+        "written_rules_fired_total": by_detector.get("policy_compliance", 0),
+        "automatic_checks": automatic_checks,
+        "recent_events": recent_events,
+        "recent_changes": recent_changes,
+    }
+    fingerprint: dict[str, Any] = {
+        "prompt_version": SUMMARY_PROMPT_VERSION,
+        "days": days,
+        "actions_taken": actions_taken,
+        "detector_errors": detector_errors,
+        "by_detector": dict(sorted(by_detector.items())),
+        "newest_event_id": str(newest_event.id) if newest_event is not None else None,
+        "newest_audit_id": str(newest_audit.id) if newest_audit is not None else None,
+        **_config_snapshot(list(overrides.values()), list(policy_rows)),
+    }
+    return data, fingerprint
+
+
+@guardrails_router.get("/summary")
+async def get_guardrail_summary(ctx: WorkspaceDep, deps: DepsDep) -> GuardrailSummaryOut:
+    """The cached AI summary, or an empty body when none has ever been
+    generated. **Never generates one** — that costs a model call, so
+    generation is explicit via `POST` only (D1). The frontend's mechanical
+    summary (D2) is the always-present baseline this sits behind."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT summary, fingerprint, model_profile, days, created_at"
+                    " FROM guardrail_summaries WHERE workspace_id ="
+                    " NULLIF(current_setting('app.workspace_id', true), '')::uuid"
+                )
+            )
+        ).first()
+    return _summary_out(row)
+
+
+@guardrails_router.post("/summary")
+async def generate_guardrail_summary(
+    request: Request,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    days: int = Query(14, ge=1, le=90),
+) -> GuardrailSummaryOut:
+    """Writes a fresh AI summary (D1/D4) — the one route on this page that
+    costs a model call. Reuses the workspace's judge profile exactly as the
+    policy-preview judge call and the async detectors do (decision 0d: no
+    separate model for the summary) — a workspace with no judge configured
+    gets no AI summary at all; D2's mechanical summary already covers that
+    case, so this 409s rather than silently falling back to it.
+    """
+    if deps.crypto is None:
+        raise ApiError(503, "unavailable", "AI checks aren't configured on this deployment.")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        cooldown_row = (
+            await conn.execute(
+                text(
+                    "SELECT created_at FROM guardrail_summaries WHERE workspace_id ="
+                    " NULLIF(current_setting('app.workspace_id', true), '')::uuid"
+                )
+            )
+        ).first()
+        profile_row = (
+            await conn.execute(
+                text(
+                    "SELECT settings->>:key AS profile_name FROM workspaces"
+                    " WHERE id = NULLIF(current_setting('app.workspace_id', true), '')::uuid"
+                ),
+                {"key": _JUDGE_SETTING},
+            )
+        ).first()
+    if cooldown_row is not None:
+        elapsed = (datetime.now(UTC) - cooldown_row.created_at).total_seconds()
+        if elapsed < _SUMMARY_COOLDOWN_S:
+            raise ApiError(
+                429,
+                "rate_limited",
+                "Give it a moment before writing another summary.",
+                detail={"retry_after_s": int(_SUMMARY_COOLDOWN_S - elapsed) + 1},
+            )
+    profile_name = profile_row.profile_name if profile_row is not None else None
+    if not profile_name:
+        raise ApiError(409, "judge_not_configured", "Set up a judge model to write an AI summary.")
+
+    from tamtree_server.guardrail_gateway import PgGuardrailGateway
+    from tamtree_server.modelresolver import PostgresModelResolver
+
+    gateway = PgGuardrailGateway(deps.db, models=PostgresModelResolver(deps.db, deps.crypto))
+    judge = await gateway.judge(ctx.workspace_id)
+    if judge is None:
+        raise ApiError(409, "judge_not_configured", "Set up a judge model to write an AI summary.")
+
+    data, fingerprint = await _build_summary_data(
+        request, deps, ctx.workspace_id, days, str(profile_name)
+    )
+    try:
+        summary_text = await judge(SUMMARY_SYSTEM_PROMPT, render_data_block(data))
+    except Exception as error:  # TI-7: a provider error must not carry its payload
+        logger.warning("guardrail summary judge call failed", exc_info=True)
+        raise ApiError(
+            502, "upstream_error", "The model couldn't be reached. Try again in a moment."
+        ) from error
+    summary_text = summary_text.strip()
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "INSERT INTO guardrail_summaries"
+                    " (workspace_id, summary, fingerprint, model_profile, days)"
+                    " VALUES (NULLIF(current_setting('app.workspace_id', true), '')::uuid,"
+                    "  :summary, CAST(:fingerprint AS jsonb), :model_profile, :days)"
+                    " ON CONFLICT (workspace_id) DO UPDATE SET"
+                    "  summary = EXCLUDED.summary, fingerprint = EXCLUDED.fingerprint,"
+                    "  model_profile = EXCLUDED.model_profile, days = EXCLUDED.days,"
+                    "  created_at = now()"
+                    " RETURNING summary, fingerprint, model_profile, days, created_at"
+                ),
+                {
+                    "summary": summary_text,
+                    "fingerprint": json.dumps(fingerprint),
+                    "model_profile": profile_name,
+                    "days": days,
+                },
+            )
+        ).first()
+        await record_audit(
+            conn,
+            ctx,
+            action="guardrail_summary.generate",
+            target_type="guardrail_summary",
+            metadata={"days": days, "model_profile": profile_name},
+        )
+    assert row is not None
+    return _summary_out(row)

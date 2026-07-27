@@ -38,6 +38,17 @@ export function SetupBanner() {
   // Still loading, or already set: this banner has nothing to fix.
   if (judge.isLoading || judge.data?.profile_name) return null;
 
+  // The query itself failed (network/500) — `judge.data` is undefined here
+  // too, but that must not be read as "no judge configured": one may well be
+  // set and this banner would be lying about it (U4).
+  if (judge.isError) {
+    return (
+      <div className="mt-6 rounded bg-critical-soft px-4 py-3.5 text-[12.5px] text-critical-ink">
+        Couldn’t check your AI reviewer setup — refresh to try again.
+      </div>
+    );
+  }
+
   const profiles = models.data?.items ?? [];
   // Only an explicit default earns the one-click button — falling back to
   // "whichever profile sorts first" would silently pick for the workspace.

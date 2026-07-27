@@ -38,11 +38,13 @@ import {
   Wallet,
   Waypoints,
   Wrench,
+  type LucideIcon,
 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 
+import { AskDrawer } from '../ask/AskDrawer';
 import { ApiError } from '../lib/api';
 import { cn } from '../lib/utils';
 import {
@@ -162,6 +164,45 @@ function crumbFor(pathname: string): string {
     }
   }
   return 'Tamtree';
+}
+
+/**
+ * Lets a route replace the shell header's breadcrumb with a real `<h1>` plus
+ * a page-specific action (e.g. "Add a rule"), instead of duplicating both as
+ * an in-page title. Opt-in per page — pages that don't call `usePageHeader`
+ * keep today's breadcrumb + own `<h1>` unchanged. `action` must be a stable
+ * reference (wrap it in `useMemo`/`useCallback`): the effect below re-fires
+ * whenever it changes identity, and a fresh node on every render would loop.
+ */
+interface PageHeaderState {
+  title: string;
+  /** Same icon as the page's own sidebar nav entry (e.g. `ShieldCheck` for
+   * Trust) — ties the shell's title back to the nav item it came from. */
+  icon?: LucideIcon;
+  action?: ReactNode;
+}
+
+export const PageHeaderContext = createContext<(state: PageHeaderState | null) => void>(() => {});
+
+export function usePageHeader(state: PageHeaderState) {
+  const setPageHeader = useContext(PageHeaderContext);
+  useEffect(() => {
+    setPageHeader(state);
+    return () => setPageHeader(null);
+  }, [setPageHeader, state.title, state.icon, state.action]);
+}
+
+/**
+ * E1 — opens the `AskDrawer` mounted once at the bottom of `AppShell`. Any
+ * page reaches it through this hook rather than rendering its own drawer,
+ * the same opt-in-context shape as `usePageHeader` — Trust's summary chips
+ * are the first caller, not the only one; the ask-sidebar subproject adds
+ * more entry points on top of this same context.
+ */
+export const AskDrawerContext = createContext<() => void>(() => {});
+
+export function useAskDrawer() {
+  return useContext(AskDrawerContext);
 }
 
 function SidebarLink({ item }: { item: NavItem }) {
@@ -408,9 +449,21 @@ export function AppShell() {
   const navigate = useNavigate();
   const location = useLocation();
   const ThemeIcon = theme === 'dark' ? Sun : Moon;
+  const [pageHeader, setPageHeader] = useState<PageHeaderState | null>(null);
+  const [askOpen, setAskOpen] = useState(false);
+  const openAsk = useCallback(() => setAskOpen(true), []);
 
   return (
     <div className="flex h-screen">
+      {/* F2: the app's first tab stop. Invisible until focused, then pinned
+       * top-left over everything else — lets a keyboard/screen-reader user
+       * jump straight past the sidebar's ~20 links to the page content. */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-[8px] focus:bg-surface focus:px-3 focus:py-2 focus:text-[13px] focus:font-semibold focus:text-ink focus:shadow-card-lg focus:outline-2 focus:outline-brand"
+      >
+        Skip to main content
+      </a>
       <aside className="flex w-(--sidebar-w) shrink-0 flex-col overflow-y-auto border-r border-hairline bg-surface px-3 pt-[18px] pb-6">
         <WorkspaceSwitcher />
         <nav className="flex-1" aria-label="Primary">
@@ -459,10 +512,20 @@ export function AppShell() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-(--header-h) shrink-0 items-center gap-3.5 border-b border-hairline bg-surface px-8">
-          <span className="text-[13px] text-ink-3">
-            <b className="font-semibold text-ink">{crumbFor(location.pathname)}</b>
-          </span>
+          {pageHeader ? (
+            <h1 className="flex items-center gap-2 font-display text-[19px] font-bold text-ink">
+              {pageHeader.icon && (
+                <pageHeader.icon className="h-[18px] w-[18px] shrink-0 text-brand-ink" aria-hidden />
+              )}
+              {pageHeader.title}
+            </h1>
+          ) : (
+            <span className="text-[13px] text-ink-3">
+              <b className="font-semibold text-ink">{crumbFor(location.pathname)}</b>
+            </span>
+          )}
           <span className="flex-1" />
+          {pageHeader?.action}
           <span className="flex w-[300px] items-center gap-2 rounded-[10px] border border-hairline-2 bg-nested px-3 py-1.5 text-[13px] text-ink-3">
             <Search className="h-4 w-4" aria-hidden />
             Search flows, agents, runs…
@@ -489,10 +552,16 @@ export function AppShell() {
             Help
           </a>
         </header>
-        <main className="min-h-0 flex-1 overflow-y-auto">
-          <Outlet />
+        <main id="main-content" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto outline-none">
+          <PageHeaderContext.Provider value={setPageHeader}>
+            <AskDrawerContext.Provider value={openAsk}>
+              <Outlet />
+            </AskDrawerContext.Provider>
+          </PageHeaderContext.Provider>
         </main>
       </div>
+
+      <AskDrawer isOpen={askOpen} onClose={() => setAskOpen(false)} />
     </div>
   );
 }

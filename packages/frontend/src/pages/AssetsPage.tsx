@@ -115,7 +115,7 @@ export function AssetsPage() {
       <div className="min-w-0 flex-1 overflow-y-auto p-8">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h1 className="text-xl font-semibold text-ink">Assets</h1>
+            <h1 className="font-display text-xl font-semibold text-ink">Assets</h1>
             <p className="mt-1 text-sm text-ink-3">
               Your workspace’s library of images, audio, video, and brand files — uploaded here or
               saved by your workflows.

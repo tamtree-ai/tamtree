@@ -630,7 +630,7 @@ export function EvalsPage() {
     <div className="p-8">
       <div className="flex items-start justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-ink">Evaluations</h1>
+          <h1 className="font-display text-xl font-semibold text-ink">Evaluations</h1>
           <p className="mt-1 max-w-2xl text-sm text-ink-3">
             Test conversations that keep your agents honest. Before a new version can go live it
             must pass its checks — like tests for software, but written in plain language.

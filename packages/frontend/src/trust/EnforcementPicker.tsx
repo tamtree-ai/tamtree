@@ -5,26 +5,29 @@
  * call as T10's `ProtectionRow`/`OrphanRow`.
  */
 
+import type { LucideIcon } from 'lucide-react';
+
+import { ADVISORY_ICON, MANDATORY_ICON } from '../lib/icons';
 import { cn } from '../lib/utils';
 import type { PolicyEnforcement } from '../lib/policies';
 
 export const ENFORCEMENT_CHOICES: {
   value: PolicyEnforcement;
-  icon: string;
+  icon: LucideIcon;
   title: string;
   blurb: string;
   adminOnly: boolean;
 }[] = [
   {
     value: 'advisory',
-    icon: '💡',
+    icon: ADVISORY_ICON,
     title: 'Advisory',
     blurb: 'Guidance agents follow; teams can opt an agent out.',
     adminOnly: false,
   },
   {
     value: 'mandatory',
-    icon: '🔒',
+    icon: MANDATORY_ICON,
     title: 'Mandatory',
     blurb:
       'Applies to every agent, no opt-out; checked at publish and watched in production.',
@@ -64,8 +67,8 @@ export function EnforcementPicker({
                 blocked && 'cursor-not-allowed opacity-55',
               )}
             >
-              <span className="text-[13px] font-medium text-ink">
-                <span aria-hidden>{choice.icon}</span> {choice.title}
+              <span className="flex items-center gap-1.5 text-[13px] font-medium text-ink">
+                <choice.icon aria-hidden size={15} strokeWidth={2} /> {choice.title}
               </span>
               <span className="mt-1 block text-[12px] text-ink-3">{choice.blurb}</span>
             </button>

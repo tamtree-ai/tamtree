@@ -95,4 +95,17 @@ describe('SetupBanner', () => {
 
     expect(await screen.findByRole('link', { name: 'Add a model profile →' })).toBeTruthy();
   });
+
+  // U4: a failed judge-profile fetch must not be read as "no judge set" —
+  // one may well be configured and this would misreport it.
+  it('shows a distinct error, not the "not set up" banner, when the judge query itself fails', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(new Response('boom', { status: 500 })),
+    );
+    mount();
+
+    expect(await screen.findByText(/Couldn.t check your AI reviewer setup/)).toBeTruthy();
+    expect(screen.queryByText(/isn.t set up yet/)).toBeNull();
+  });
 });

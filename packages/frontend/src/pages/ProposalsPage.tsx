@@ -180,7 +180,7 @@ export function ProposalsPage() {
 
   return (
     <div className="p-8">
-      <h1 className="text-xl font-semibold text-ink">Suggested fixes</h1>
+      <h1 className="font-display text-xl font-semibold text-ink">Suggested fixes</h1>
       <p className="mt-1 text-sm text-ink-3">
         Instruction changes suggested from real runs. Applying edits the workflow’s draft — nothing
         goes live until the workflow is published, and publishing runs its eval gate.

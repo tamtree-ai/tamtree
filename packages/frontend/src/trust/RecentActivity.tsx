@@ -11,33 +11,32 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { TrustTimeline } from '../components/TrustTimeline';
+import { Card } from '../components/ui/card';
 import { StatTile } from '../components/ui/stat-tile';
 import { cn } from '../lib/utils';
+import { RANGES, type RangeKey } from '../lib/trust';
 import {
+  actionBreakdown,
   actionOutcome,
   getGuardrailStats,
   getJudgeProfile,
   type GuardrailBucketOut,
 } from '../lib/guardrails';
 
-type RangeKey = '24h' | '7d' | '30d';
-
-const RANGES: { key: RangeKey; label: string; days: number; bucket: 'hour' | 'day' }[] = [
-  { key: '24h', label: '24 hours', days: 1, bucket: 'hour' },
-  // 7 days is the default: on a quiet workspace a 24-hour view is usually a
-  // flat zero line, which is the wrong first impression of a working product.
-  { key: '7d', label: '7 days', days: 7, bucket: 'day' },
-  { key: '30d', label: '30 days', days: 30, bucket: 'day' },
-];
-
 export interface RecentActivityProps {
-  /** Narrows the activity feed below to one bucket's window (wired up when
-   * that feed lands). */
+  /** Controlled range — omit to let the component own its own state (e.g. in
+   * isolation/tests). `TrustPage` controls this so `RuleGroups` and
+   * `ActivityFeed` read the same window (U1). */
+  range?: RangeKey;
+  onRangeChange?: (range: RangeKey) => void;
+  /** Narrows the activity feed below to one bucket's window. */
   onSelectBucket?: (range: { from: string; to: string }) => void;
 }
 
-export function RecentActivity({ onSelectBucket }: RecentActivityProps) {
-  const [range, setRange] = useState<RangeKey>('7d');
+export function RecentActivity({ range: controlledRange, onRangeChange, onSelectBucket }: RecentActivityProps) {
+  const [internalRange, setInternalRange] = useState<RangeKey>('7d');
+  const range = controlledRange ?? internalRange;
+  const setRange = onRangeChange ?? setInternalRange;
   const active = RANGES.find((r) => r.key === range) ?? RANGES[1];
 
   const stats = useQuery({
@@ -52,10 +51,8 @@ export function RecentActivity({ onSelectBucket }: RecentActivityProps) {
   const points: GuardrailBucketOut[] = data?.by_bucket ?? [];
 
   const breakdown = data
-    ? Object.entries(data.by_action)
-        .filter(([action]) => action !== 'allow')
-        .sort((a, b) => b[1] - a[1])
-        .map(([action, count]) => `${count} ${actionOutcome(action).toLowerCase()}`)
+    ? actionBreakdown(data.by_action)
+        .map(({ action, count }) => `${count} ${actionOutcome(action).toLowerCase()}`)
         .join(' · ')
     : '';
   // Anything at all was written for this window — including noted allows and
@@ -105,7 +102,7 @@ export function RecentActivity({ onSelectBucket }: RecentActivityProps) {
         </p>
       )}
 
-      <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="mt-4 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         <StatTile
           label="Stepped in"
           value={data ? data.actions_taken : '—'}
@@ -130,6 +127,7 @@ export function RecentActivity({ onSelectBucket }: RecentActivityProps) {
         <StatTile
           label="Couldn’t run"
           value={hasJudge ? (data ? data.detector_errors : '—') : '—'}
+          tone={!hasJudge ? 'muted' : data && data.detector_errors > 0 ? 'alert' : undefined}
           detail={
             !hasJudge
               ? 'Set a judge model above to enable the deep checks.'
@@ -142,9 +140,9 @@ export function RecentActivity({ onSelectBucket }: RecentActivityProps) {
         />
       </div>
 
-      <div className="mt-4 rounded border border-hairline bg-surface p-4 shadow-card">
+      <Card className="mt-4 p-4">
         <TrustTimeline points={points} bucket={active.bucket} onSelectBucket={selectBucket} />
-      </div>
+      </Card>
     </section>
   );
 }

@@ -138,6 +138,13 @@ ENV PATH="/app/.venv/bin:$PATH" \
     TAMTREE_STATIC_DIR=/app/static \
     TAMTREE_WIDGET_BUNDLE=/app/widget/tamtree-widget.iife.js \
     TAMTREE_EXAMPLES_DIR=/app/examples
+# The Compose object store (`file:///data/objects`, A5) is a named volume, and
+# Docker seeds a volume's ownership from the image directory at that path — or
+# creates it **root-owned** when the path is absent from the image. The app runs
+# as non-root (SEC-D2), so without this every run that writes an object dies on
+# `PermissionError: [Errno 13] ... '/data/objects/ws'`. Creating it here, owned
+# by the runtime user, is what makes the shipped file:// store writable.
+RUN mkdir -p /data/objects && chown -R tamtree:tamtree /data
 USER tamtree
 EXPOSE 8000
 # Meaningful for the api role only (the worker serves no HTTP); compose/Helm

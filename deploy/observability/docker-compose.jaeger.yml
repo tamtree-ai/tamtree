@@ -1,0 +1,26 @@
+# A local trace backend, for trying out Tamtree's OpenTelemetry export before
+# pointing it at anything real. Jaeger all-in-one keeps traces in memory: it is
+# a look-at-it tool, not storage — restart it and they are gone.
+#
+#   docker compose -f deploy/observability/docker-compose.jaeger.yml up -d
+#
+# Then start the API and worker with the env in this directory's README, run a
+# workflow, and open http://localhost:16686 — one run is one trace.
+services:
+  jaeger:
+    image: jaegertracing/all-in-one:latest
+    container_name: tamtree-jaeger
+    ports:
+      - '16686:16686' # the UI you actually open
+      - '4318:4318' # OTLP/HTTP — the port TAMTREE's exporter posts to
+      - '4317:4317' # OTLP/gRPC, for collectors that prefer it
+    environment:
+      # Accept spans whose parent arrived first, or has not arrived at all: a
+      # Tamtree run is emitted from several processes with no live parent to
+      # propagate, so partial traces are normal in flight.
+      COLLECTOR_OTLP_ENABLED: 'true'
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://localhost:16686/']
+      interval: 10s
+      timeout: 3s
+      retries: 5

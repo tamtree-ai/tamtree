@@ -18,11 +18,8 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import {
-  getRunEventPayload,
-  type RunEventOut,
-  type StepOut,
-} from '../lib/flows';
+import { getRunEventPayload, type RunEventOut, type StepOut } from '../lib/flows';
+import { getObservabilityConfig } from '../lib/observability';
 import { formatDuration, formatTokens, formatUsd } from '../lib/format';
 import { cn } from '../lib/utils';
 
@@ -32,13 +29,18 @@ export function hasAgentTrace(step: StepOut): boolean {
 }
 
 /**
- * The events belonging to one step.
+ * The events belonging to one step — or, for `step: null`, to the whole run.
  *
- * A crew segment's events carry `step_id: "crew"` rather than the node id — the
- * segment is an agent loop, not a graph node — so a step with no id match falls
- * back to the whole run's agent events rather than showing nothing.
+ * The run-level case is not a convenience: a **crew run records no steps at
+ * all** (a crew flow only runs through a conversation, and a crew segment
+ * writes no `StepRecord`), so there is no step to hang its trace off and this
+ * is the only way its story is reachable.
+ *
+ * A crew segment's events carry `step_id: "crew"` rather than a node id, so a
+ * step with no id match falls back to those rather than showing nothing.
  */
-export function eventsForStep(events: RunEventOut[], step: StepOut): RunEventOut[] {
+export function eventsForStep(events: RunEventOut[], step: StepOut | null): RunEventOut[] {
+  if (step === null) return events;
   const exact = events.filter((event) => event.step_id === step.node_id);
   return exact.length > 0 ? exact : events.filter((event) => event.step_id === 'crew');
 }
@@ -46,6 +48,23 @@ export function eventsForStep(events: RunEventOut[], step: StepOut): RunEventOut
 function summaryOf(event: RunEventOut): string {
   const value = event.payload.summary;
   return typeof value === 'string' ? value : '';
+}
+
+/**
+ * Why there is no prompt to look at. Shown two ways: on a recorded call whose
+ * body could not be written, and — the common case — under a trace with no
+ * model calls at all, because capture-off means the event is never emitted.
+ */
+function CaptureOffNote() {
+  return (
+    <p className="text-[12px] text-ink-3">
+      Prompt capture is off for this workspace — turn it on in{' '}
+      <Link to="/settings/observability" className="font-semibold text-brand hover:underline">
+        Settings → Observability
+      </Link>{' '}
+      to see full prompts here.
+    </p>
+  );
 }
 
 function LlmCallRow({ runId, event }: { runId: string; event: RunEventOut }) {
@@ -130,13 +149,9 @@ function LlmCallRow({ runId, event }: { runId: string; event: RunEventOut }) {
           )}
         </>
       ) : (
-        <p className="mt-1 text-[12px] text-ink-3">
-          Prompt capture is off for this workspace — turn it on in{' '}
-          <Link to="/settings/observability" className="font-semibold text-brand hover:underline">
-            Settings → Observability
-          </Link>{' '}
-          to see full prompts here.
-        </p>
+        <div className="mt-1">
+          <CaptureOffNote />
+        </div>
       )}
     </div>
   );
@@ -220,20 +235,39 @@ function TraceRow({ runId, event }: { runId: string; event: RunEventOut }) {
 
 interface Props {
   runId: string;
-  step: StepOut;
+  /** The step whose slice to show, or `null` for the whole run (crew runs). */
+  step: StepOut | null;
   events: RunEventOut[];
   /** True while the run's events are still loading. */
   loading: boolean;
+  /** Standalone, rather than nested inside a step inspector. */
+  standalone?: boolean;
 }
 
-export function AgentTracePanel({ runId, step, events, loading }: Props) {
+export function AgentTracePanel({ runId, step, events, loading, standalone = false }: Props) {
   const mine = eventsForStep(events, step);
+  // Capture-off does not produce empty `llm_call` rows — OB-T2 emits the event
+  // only when capture is on — so the absence of model calls is silent unless we
+  // go and ask why. Viewer-readable, and cached across every step's panel.
+  const config = useQuery({
+    queryKey: ['observability-config'],
+    queryFn: getObservabilityConfig,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const captureOff = config.data?.capture_prompts === false;
+  const noModelCalls = mine.length > 0 && !mine.some((event) => event.event === 'llm_call');
 
   return (
-    <section className="mt-4 border-t border-hairline pt-3" data-testid="agent-trace">
-      <p className="text-[12px] font-semibold uppercase tracking-wide text-ink-3">
-        What the agent did
-      </p>
+    <section
+      className={standalone ? '' : 'mt-4 border-t border-hairline pt-3'}
+      data-testid="agent-trace"
+    >
+      {!standalone && (
+        <p className="text-[12px] font-semibold uppercase tracking-wide text-ink-3">
+          What the agent did
+        </p>
+      )}
       {loading ? (
         <p className="mt-2 text-[12.5px] text-ink-3">Loading…</p>
       ) : mine.length === 0 ? (
@@ -245,6 +279,7 @@ export function AgentTracePanel({ runId, step, events, loading }: Props) {
           {mine.map((event) => (
             <TraceRow key={event.seq} runId={runId} event={event} />
           ))}
+          {noModelCalls && captureOff && <CaptureOffNote />}
         </div>
       )}
     </section>

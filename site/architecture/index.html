@@ -501,6 +501,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../observability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Watching your workflows run
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../plugins/" class="md-nav__link">
         
   
@@ -5198,6 +5226,12 @@ GET  /api/flows/{id}/export           flow + dependency closure → template pac
 <td>a storage backend is behaviour — Vault / External Secrets clients, not config</td>
 </tr>
 <tr>
+<td>Telemetry exporter</td>
+<td>❌ code-only</td>
+<td>✅ <code>tamtree.telemetry_exporters</code></td>
+<td>the declarative form of "send spans somewhere" is not an extension at all — it is <code>OTEL_TRACES_EXPORTER=otlp</code> plus the standard <code>OTEL_*</code> variables, which core ships in-tree and every OTLP platform accepts (OB-D3). The group exists only for what OTLP cannot express: a proprietary wire format, an in-process collector</td>
+</tr>
+<tr>
 <td>Chat model provider</td>
 <td>✅ <strong>only</strong> — <code>ModelProfile</code> over LiteLLM</td>
 <td>⛔ <code>tamtree.model_providers</code> stays <strong>RESERVED</strong> (D9)</td>
@@ -5344,6 +5378,12 @@ tamtree.rerankers              Reranker implementations — same split, plus a p
                                position (over-fetch -&gt; rerank -&gt; cut to k) that the platform
                                has to invoke rather than configure
 tamtree.credential_providers   CredentialProvider implementations
+tamtree.telemetry_exporters    TelemetryExporter implementations — span exporters selected by
+                               OTEL_TRACES_EXPORTER. Core&#39;s `console` and `otlp` are in-tree,
+                               NOT entry points: generic OTLP already reaches Langfuse,
+                               Grafana Tempo, Jaeger, Datadog and Phoenix, so vendor setups
+                               are documentation and this group stays the exotic-case seam
+                               (OB-D3)
 tamtree.credential_types       CredentialTypeSpec values — DATA, not an implementation:
                                no Protocol, no _FAMILY_PROTOCOLS entry; read through
                                registry.credential_types(). A duplicate type name is

@@ -338,6 +338,49 @@ describe('run detail usage and timeline', () => {
     expect(screen.queryByTestId('run-timeline')).toBeNull();
     expect(screen.queryByText('Where the time went')).toBeNull();
   });
+
+  it('shows a stepless run’s agent trace at run level', async () => {
+    // A crew flow only runs through a conversation and records no steps, so
+    // there is no StepInspector to nest the trace inside. Without a run-level
+    // panel the agent's whole story would be unreachable for exactly the runs
+    // the panel was written for.
+    stubApi(
+      baseRoutes({
+        [`/api/runs/${RUN_ID}/steps`]: { items: [] },
+        [`/api/runs/${RUN_ID}/events`]: {
+          items: [
+            {
+              seq: 1,
+              event: 'act',
+              member: null,
+              iteration: 1,
+              step_id: 'crew',
+              created_at: '2026-07-06T10:00:01Z',
+              payload: { act_type: 'tool', target: 'send_refund' },
+            },
+            {
+              seq: 2,
+              event: 'observe',
+              member: null,
+              iteration: 1,
+              step_id: 'crew',
+              created_at: '2026-07-06T10:00:02Z',
+              payload: { summary: 'Refund sent.' },
+            },
+          ],
+          next_after_seq: null,
+        },
+      }),
+    );
+    mount();
+
+    expect(await screen.findByTestId('agent-trace')).toBeTruthy();
+    expect(screen.getByText('send_refund')).toBeTruthy();
+    expect(screen.getByText('Refund sent.')).toBeTruthy();
+    // ...and the step list explains itself rather than reading as a failure.
+    expect(screen.getByText(/worked as a single agent/)).toBeTruthy();
+    expect(screen.queryByText('No steps were recorded for this run.')).toBeNull();
+  });
 });
 
 describe('trace-to-fix actions', () => {

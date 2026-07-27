@@ -509,6 +509,7 @@ export function RunDetailPage() {
   const run = runQuery.data;
   const steps = stepsQuery.data?.items ?? [];
   const usage = runUsage(run, steps);
+  const traceEvents = traceQuery.data?.items ?? [];
   const stepLabel = (step: StepOut) =>
     manifests.get(step.node_type)?.display_name ?? step.node_type;
   const selected = (picked && steps.find((step) => step.node_id === picked)) || autoPickStep(steps);
@@ -574,6 +575,28 @@ export function RunDetailPage() {
         </div>
       )}
 
+      {/* A crew run records no steps — a crew flow only runs through a
+          conversation, and a crew segment writes no StepRecord — so its trace
+          has no step to hang off. Without this the agent's whole story would
+          be unreachable for exactly the runs it was written for. */}
+      {steps.length === 0 && traceEvents.length > 0 && (
+        <div className="mt-6 rounded border border-hairline bg-surface shadow-card">
+          <div className="flex items-center justify-between border-b border-hairline px-4.5 py-3">
+            <h2 className="text-[14.5px] font-[650] text-ink">What the agent did</h2>
+            <span className="text-[12px] text-ink-3">this run worked as one agent, not steps</span>
+          </div>
+          <div className="p-4.5">
+            <AgentTracePanel
+              runId={run.id}
+              step={null}
+              events={traceEvents}
+              loading={traceQuery.isLoading}
+              standalone
+            />
+          </div>
+        </div>
+      )}
+
       <div className="mt-6 grid items-start gap-4 lg:grid-cols-[1.1fr_0.9fr]">
         <div className="rounded border border-hairline bg-surface shadow-card">
           <div className="flex items-center justify-between border-b border-hairline px-4.5 py-3">
@@ -582,7 +605,13 @@ export function RunDetailPage() {
           </div>
           {steps.length === 0 && (
             <p className="px-4.5 py-6 text-[12.5px] text-ink-3">
-              {terminal ? 'No steps were recorded for this run.' : 'Waiting for the first step…'}
+              {!terminal
+                ? 'Waiting for the first step…'
+                : traceEvents.length > 0
+                  ? // Not an absence to explain away: this run genuinely had no
+                    // steps, and its story is in the panel above.
+                    'This run worked as a single agent — see what it did above.'
+                  : 'No steps were recorded for this run.'}
             </p>
           )}
           <div data-testid="step-list">
@@ -635,7 +664,7 @@ export function RunDetailPage() {
             step={selected}
             index={steps.indexOf(selected)}
             displayName={manifests.get(selected.node_type)?.display_name ?? selected.node_type}
-            traceEvents={traceQuery.data?.items ?? []}
+            traceEvents={traceEvents}
             traceLoading={traceQuery.isLoading}
           />
         ) : (

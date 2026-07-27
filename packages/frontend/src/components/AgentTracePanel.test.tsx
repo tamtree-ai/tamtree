@@ -76,6 +76,16 @@ describe('eventsForStep', () => {
     const crew = event({ event: 'think', step_id: 'crew' });
     expect(eventsForStep([crew], step({ node_id: 'lead' }))).toEqual([crew]);
   });
+
+  it('takes the whole run when there is no step to slice by', () => {
+    // The case that matters: a crew run records *no steps at all*, so the
+    // run-level panel is the only place its trace is reachable.
+    const all = [
+      event({ event: 'act', seq: 1, step_id: 'crew' }),
+      event({ event: 'observe', seq: 2, step_id: null }),
+    ];
+    expect(eventsForStep(all, null)).toEqual(all);
+  });
 });
 
 describe('AgentTracePanel', () => {
@@ -151,13 +161,18 @@ describe('AgentTracePanel', () => {
       }),
     ]);
 
-    // Nothing is fetched until the user asks — transcripts are not cheap.
-    expect(fetchMock).not.toHaveBeenCalled();
+    // The transcript is not fetched until the user asks — bodies are not cheap.
+    // (The panel does read the capture setting on mount; that is not a body.)
+    const payloadCalls = () =>
+      fetchMock.mock.calls.filter(([url]) => String(url).includes('/payload')).length;
+    expect(payloadCalls()).toBe(0);
     fireEvent.click(screen.getByText('View prompt & response'));
 
     expect(await screen.findByText('why was it refunded?')).toBeTruthy();
     expect(screen.getByText('Policy 4b.')).toBeTruthy();
-    expect(String(fetchMock.mock.calls[0]?.[0])).toContain(`/api/runs/${RUN_ID}/events/1/payload`);
+    expect(payloadCalls()).toBe(1);
+    const fetched = fetchMock.mock.calls.find(([url]) => String(url).includes('/payload'));
+    expect(String(fetched?.[0])).toContain(`/api/runs/${RUN_ID}/events/1/payload`);
   });
 
   it('says a transcript was shortened when it was', async () => {
@@ -182,6 +197,47 @@ describe('AgentTracePanel', () => {
     fireEvent.click(screen.getByText('View prompt & response'));
 
     expect(await screen.findByText(/too long to store in full/)).toBeTruthy();
+  });
+
+  it('explains a trace with no model calls at all when capture is off', async () => {
+    // The common capture-off shape: OB-T2 emits `llm_call` *only* when capture
+    // is on, so the calls are absent rather than present-and-empty. Without
+    // this note their absence reads as a missing feature.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
+        async () =>
+          new Response(JSON.stringify({ capture_prompts: false, retention_days: 30 }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+      ),
+    );
+    mount([event({ event: 'act', seq: 1, payload: { act_type: 'tool', target: 'lookup' } })]);
+
+    expect(await screen.findByText(/Prompt capture is off for this workspace/)).toBeTruthy();
+    // The rest of the story is unaffected — capture is about prompts only.
+    expect(screen.getByText('lookup')).toBeTruthy();
+  });
+
+  it('stays quiet about capture when the trace already has its model calls', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
+        async () =>
+          new Response(JSON.stringify({ capture_prompts: true, retention_days: 30 }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+      ),
+    );
+    mount([
+      event({ event: 'act', seq: 1, payload: { act_type: 'tool', target: 'lookup' } }),
+      event({ event: 'llm_call', seq: 2, payload: { model: 'm', payload_ref: 'k' } }),
+    ]);
+
+    await screen.findByText('Model call');
+    expect(screen.queryByText(/Prompt capture is off for this workspace/)).toBeNull();
   });
 
   it('is an empty state, never an error, for a run with no trace', () => {

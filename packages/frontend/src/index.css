@@ -51,10 +51,21 @@
   --series-5: #4a3aa7;
 
   /* Status (reserved — never series colors) */
-  --good: #0ca30c;
+  /* --good and --warning below are darkened from the original #0ca30c /
+     #fab219 (F3 contrast audit, 2026-07-27): both are used bare (not the
+     -soft/-ink pairs) only as small solid dots/swatches — B2's traffic-light
+     dots, D3's freshness dot, TrustTimeline's "sent to a human" bar segment,
+     DashboardPage's success legend — which WCAG 1.4.11 holds to 3:1 against
+     the surface behind them, not the 4.5:1 text threshold. The originals hit
+     just 2.92:1 (good, vs --surface-2) and 1.60–1.83:1 (warning, vs
+     --surface/--surface-2) in light mode — verified with the same
+     relative-luminance formula as --ink-3's fix above. Neither is redefined
+     in the dark blocks below (dark surfaces are dark, so both already clear
+     3:1 there — re-verified after darkening: still 3.92–5.26:1). */
+  --good: #0b9b0b;
   --good-soft: #e4f4e4;
   --good-ink: #006300;
-  --warning: #fab219;
+  --warning: #af7804;
   --warning-soft: #fdf1d7;
   --warning-ink: #8a5b00;
   --serious: #ec835a;

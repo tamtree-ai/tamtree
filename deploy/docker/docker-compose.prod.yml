@@ -1,0 +1,110 @@
+# Production overlay for the single-server shape (WS8, D-DI6/D-DI14).
+#
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+# What this overlay adds to the flagship 4-container stack:
+#
+#   * Caddy in front, terminating TLS with automatic Let's Encrypt (D-DI6).
+#   * No published app ports — Caddy is the only thing on 80/443. The app's
+#     8000/8001 stay on the compose network.
+#   * Restart policies, so a reboot brings the box back without a human.
+#   * Memory limits from measured numbers (docs/ops/sizing.md), not guesses.
+#   * Log rotation, so a busy month cannot fill the disk with json-file logs.
+#
+# Required in .env (see .env.example):
+#   DOMAIN=tamtree.example.com
+#   TAMTREE_PUBLIC_URL=https://tamtree.example.com
+# (ACME contact email is set in the Caddyfile, not here — see the note there.)
+#
+# For a local check with no public DNS: DOMAIN=localhost, then browse
+# https://localhost (Caddy issues from its own CA; your client will not trust it
+# unless you install that CA, so `curl -k` is expected).
+
+services:
+  caddy:
+    image: caddy:2.11.4-alpine
+    restart: unless-stopped
+    depends_on:
+      tamtree:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in deploy/docker/.env — the public hostname Caddy serves}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp" # HTTP/3
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Certificates and OCSP staples live here. Losing this volume means
+      # re-issuing on next boot, which Let's Encrypt rate-limits — keep it.
+      - caddy-data:/data
+      - caddy-config:/config
+    healthcheck:
+      test: ["CMD", "caddy", "validate", "--config", "/etc/caddy/Caddyfile"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    mem_limit: 256m
+    mem_reservation: 64m
+    logging: &json-logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  # The app no longer publishes host ports: `ports: !override []` replaces the
+  # base file's list rather than merging with it (compose merges sequences by
+  # default, so without the override the base 8000/8001 would still be exposed
+  # to the world alongside Caddy).
+  tamtree:
+    restart: unless-stopped
+    ports: !override []
+    environment:
+      TAMTREE_ENV: prod
+      TAMTREE_PUBLIC_URL: ${TAMTREE_PUBLIC_URL:?set TAMTREE_PUBLIC_URL — https://<your domain>}
+    # Measured: 1107 MiB idle, 1697 MiB p95 under load at 200 concurrent users
+    # (docs/ops/sizing.md). 2.5 GiB is that p95 with the stated 1.5x headroom.
+    # On a 4 GB "hobby" box, lower this and postgres together — the two of them
+    # are the whole memory budget.
+    mem_limit: ${TAMTREE_MEM_LIMIT:-2560m}
+    mem_reservation: 1g
+    logging: *json-logging
+
+  postgres:
+    restart: unless-stopped
+    # Measured 144 MiB idle; the rest is page cache, which is what makes a
+    # database fast. Give it room rather than trimming to the idle figure.
+    mem_limit: ${POSTGRES_MEM_LIMIT:-1g}
+    mem_reservation: 256m
+    logging: *json-logging
+
+  redis:
+    restart: unless-stopped
+    # Measured 9 MiB idle. Redis is transport here, never system-of-record
+    # (§19.4), so it holds bounded streams and stays small.
+    mem_limit: 256m
+    mem_reservation: 32m
+    logging: *json-logging
+
+  temporal:
+    restart: unless-stopped
+    # Measured 103 MiB idle. Grows with concurrent workflow state.
+    mem_limit: ${TEMPORAL_MEM_LIMIT:-1g}
+    mem_reservation: 128m
+    logging: *json-logging
+
+  # The one-shots inherit rotation but must never be restarted: they run to
+  # completion and exit, and `unless-stopped` would loop them forever.
+  migrate:
+    logging: *json-logging
+
+  provision-roles:
+    logging: *json-logging
+
+  temporal-namespaces:
+    logging: *json-logging
+
+volumes:
+  caddy-data:
+  caddy-config:

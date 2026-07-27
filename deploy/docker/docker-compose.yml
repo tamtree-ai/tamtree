@@ -83,7 +83,10 @@ services:
       retries: 12
 
   temporal:
-    image: temporalio/auto-setup:latest
+    # Pinned (D-DI14). NB: `:latest` on this repo is badly stale — it points at
+    # 1.15.12 (Feb 2026) while the current line is 1.29.x, so following `latest`
+    # gets an operator an *old* server, not a new one.
+    image: temporalio/auto-setup:1.29.7
     depends_on:
       postgres:
         condition: service_healthy
@@ -109,7 +112,8 @@ services:
 
   # One-shot: create the two Temporal namespaces the workers poll, then exit.
   temporal-namespaces:
-    image: temporalio/admin-tools:latest
+    # Pinned to the tag matching the server version above.
+    image: temporalio/admin-tools:1.29.7-tctl-1.18.4-cli-1.7.2
     depends_on:
       temporal:
         condition: service_healthy
@@ -182,7 +186,7 @@ services:
   # After `up`, add a model profile (provider=ollama, base_url http://ollama:11434)
   # in the studio, or seed it in a dev deployment.
   ollama:
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.32.5
     profiles: ["local-ai"]
     volumes:
       - ollama:/root/.ollama
@@ -192,7 +196,7 @@ services:
   # ---- profile: qdrant — external vector store (else KBs use pgvector) -------
   # Set TAMTREE_QDRANT_URL=http://qdrant:6333 on the app (see .env.example).
   qdrant:
-    image: qdrant/qdrant:latest
+    image: qdrant/qdrant:v1.18.3
     profiles: ["qdrant"]
     volumes:
       - qdrant:/qdrant/storage

@@ -339,6 +339,45 @@ def test_error_text_flattens_the_error_dict() -> None:
     assert telemetry._error_text({}) == ""
 
 
+# -- OB2-T4: the dimensions platforms segment on -------------------------------
+
+
+def test_the_run_span_carries_the_flow_version(spans: Any) -> None:
+    """ "Did this regress in v7?" is the question a version attribute answers,
+    and without it every run of a flow looks like every other one."""
+    _run_finished("run-ver", "succeeded", flow_version=7)
+
+    assert spans.finished()[0].attributes["tamtree.flow_version"] == 7
+
+
+def test_session_and_user_use_the_names_platforms_already_group_by(spans: Any) -> None:
+    """`session.id` / `user.id`, not `tamtree.*`: Langfuse and LangSmith build
+    their session and user views on these attribute names, so a bespoke key
+    would export the value and still leave the grouping empty."""
+    _run_finished(
+        "run-session",
+        "succeeded",
+        conversation_id="conv-1",
+        end_user_id="visitor-9",
+    )
+
+    attributes = spans.finished()[0].attributes
+    assert attributes["session.id"] == "conv-1"
+    assert attributes["user.id"] == "visitor-9"
+
+
+def test_absent_session_and_user_leave_no_attribute_behind(spans: Any) -> None:
+    """A run with no conversation is the common case (an API or schedule
+    trigger). An empty-string attribute would read as a real session id."""
+    _run_finished("run-nosession", "succeeded", flow_version=0)
+
+    attributes = spans.finished()[0].attributes
+    assert "session.id" not in attributes
+    assert "user.id" not in attributes
+    # ...but version 0 is a real version, not a missing one.
+    assert attributes["tamtree.flow_version"] == 0
+
+
 # -- D7: content is a second opt-in --------------------------------------------
 
 

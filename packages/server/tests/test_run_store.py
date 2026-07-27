@@ -3,6 +3,7 @@ jumps at the row; step writes are idempotent per (run_id, node_id); the
 store operates as the non-owner `tamtree_engine` role under FORCE RLS."""
 
 import uuid
+from typing import Any
 
 import pytest
 from sqlalchemy import text
@@ -168,6 +169,57 @@ async def test_terminal_transition_emits_run_telemetry(
     # The counter reads the run-row rollup (SUM over run_steps), not the step.
     assert sample("tamtree_tokens_total", {"direction": "input"}) == before_in + 70
     assert sample("tamtree_run_duration_seconds_count") == before_hist + 1
+
+
+async def test_the_terminal_span_carries_version_session_and_user(
+    store: PostgresRunStore, seeded_run: tuple[str, str], admin_engine: AsyncEngine, spans: Any
+) -> None:
+    """OB2-T4 end to end: `flow_version` and `conversation_id` come off the run
+    row, and the end user off the conversation the run belongs to — all three
+    from the terminal `UPDATE ... RETURNING`, because the alternative is extra
+    queries on the hot path of every finishing run."""
+    ws_id, run_id = seeded_run
+    conversation_id, end_user_id = str(uuid.uuid4()), str(uuid.uuid4())
+    row = await _run_row(admin_engine, run_id)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO end_users (id, workspace_id) VALUES (:id, :ws)"),
+            {"id": end_user_id, "ws": ws_id},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO conversations (id, workspace_id, flow_id, end_user_id)"
+                " VALUES (:id, :ws, :flow, :user)"
+            ),
+            {"id": conversation_id, "ws": ws_id, "flow": row["flow_id"], "user": end_user_id},
+        )
+        await conn.execute(
+            text("UPDATE runs SET flow_version = 7, conversation_id = :conv WHERE id = :id"),
+            {"conv": conversation_id, "id": run_id},
+        )
+
+    await store.transition_run(ws_id, run_id, "running")
+    await store.transition_run(ws_id, run_id, "succeeded")
+
+    span = next(s for s in spans.finished() if s.name == "run")
+    assert span.attributes["tamtree.flow_version"] == 7
+    assert span.attributes["session.id"] == conversation_id
+    assert span.attributes["user.id"] == end_user_id
+
+
+async def test_a_run_with_no_conversation_still_transitions(
+    store: PostgresRunStore, seeded_run: tuple[str, str], spans: Any
+) -> None:
+    """The correlated subselect for the end user must tolerate a null
+    `conversation_id` — the common case, since API and schedule triggers have
+    no conversation at all."""
+    ws_id, run_id = seeded_run
+    await store.transition_run(ws_id, run_id, "running")
+    await store.transition_run(ws_id, run_id, "succeeded")
+
+    span = next(s for s in spans.finished() if s.name == "run")
+    assert "session.id" not in span.attributes
+    assert "user.id" not in span.attributes
 
 
 async def _seed_handler_flow(

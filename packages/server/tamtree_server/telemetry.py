@@ -727,6 +727,9 @@ def record_run_finished(
     tokens_out: int,
     cost_usd: float,
     error: dict[str, str] | None = None,
+    flow_version: int | None = None,
+    conversation_id: str | None = None,
+    end_user_id: str | None = None,
 ) -> None:
     """A run reached a terminal status: the authoritative per-run rollup feeds
     the run counter, duration histogram and token/cost counters (once, from the
@@ -734,7 +737,15 @@ def record_run_finished(
 
     OB2-T1: a `failed` run's root span carries `StatusCode.ERROR`. `cancelled`
     does not — a run someone stopped on purpose is an outcome, not a fault, and
-    marking it red would train operators to ignore the colour."""
+    marking it red would train operators to ignore the colour.
+
+    OB2-T4: the three dimensions external platforms segment on. `flow_version`
+    is what "did this regress in v7?" needs; the other two go out under
+    `session.id` and `user.id` rather than `tamtree.*` names, because Langfuse
+    and LangSmith build their session and user views on those exact keys — a
+    bespoke key exports the value and leaves the grouping empty. All three are
+    opaque internal ids, never names or text, so they need no content gate; the
+    caller passes only what the committed run row already holds."""
     try:
         _RUNS.labels(status=status).inc()
         if duration_seconds is not None and duration_seconds >= 0:
@@ -758,6 +769,15 @@ def record_run_finished(
             }
             if flow_id:
                 attrs["tamtree.flow_id"] = flow_id
+            if flow_version is not None:
+                # Not `if flow_version:` — version 0 is a real version (the
+                # `runs` default for a flow with none published), and dropping
+                # it would read as "unversioned".
+                attrs["tamtree.flow_version"] = flow_version
+            if conversation_id:
+                attrs["session.id"] = conversation_id
+            if end_user_id:
+                attrs["user.id"] = end_user_id
             # The run span *is* the trace root now (OB-D4) — no parent, and no
             # synthetic extra root above it as in v1.
             _, run_span_id = _run_trace_ids(run_id)

@@ -204,8 +204,17 @@ class PostgresRunStore:
             updated = await conn.execute(
                 text(
                     f"UPDATE runs SET {sets} WHERE id = :run_id"
-                    " RETURNING flow_id, started_at, completed_at,"
-                    " tokens_in, tokens_out, total_cost_usd, error"
+                    " RETURNING flow_id, flow_version, conversation_id,"
+                    " started_at, completed_at,"
+                    " tokens_in, tokens_out, total_cost_usd, error,"
+                    # OB2-T4: the end user hangs off the conversation, not the
+                    # run. A correlated subselect in the RETURNING list keeps it
+                    # to one statement — a primary-key lookup on a row this
+                    # transaction is already entitled to see (RLS is satisfied
+                    # by the `app.workspace_id` set above, and every role holds
+                    # SELECT on `conversations` from 0002).
+                    " (SELECT c.end_user_id FROM conversations c"
+                    "  WHERE c.id = runs.conversation_id) AS end_user_id"
                 ),
                 params,
             )
@@ -231,6 +240,15 @@ class PostgresRunStore:
                 # this call's argument — a run can be failed by a transition
                 # that carries no text while the row already holds the cause.
                 error=terminal_row.error if isinstance(terminal_row.error, dict) else None,
+                # OB2-T4: the attributes external platforms segment on, all off
+                # the same RETURNING — never a second query on the terminal path.
+                flow_version=int(terminal_row.flow_version)
+                if terminal_row.flow_version is not None
+                else None,
+                conversation_id=str(terminal_row.conversation_id)
+                if terminal_row.conversation_id
+                else None,
+                end_user_id=str(terminal_row.end_user_id) if terminal_row.end_user_id else None,
             )
 
     async def record_step(self, record: StepRecord) -> None:

@@ -903,6 +903,91 @@ async def test_runs_list_newest_first_with_flow_filter(api: httpx.AsyncClient) -
     assert only_a["next_cursor"] is None
 
 
+async def test_runs_list_filters_by_status(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """OB-T7: the explorer's status filter. `status` takes a comma list so
+    "only with failures" is one request, not one per status."""
+    flow = await _create_flow(api)
+    ok = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    await asyncio.sleep(0.002)
+    bad = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    await _wait_terminal(api, ok["id"])
+    await _wait_terminal(api, bad["id"])
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE runs SET status = 'failed' WHERE id = :id"), {"id": bad["id"]}
+        )
+
+    failed = (await api.get("/api/runs?status=failed")).json()
+    assert [item["id"] for item in failed["items"]] == [bad["id"]]
+
+    both = (await api.get("/api/runs?status=failed,succeeded")).json()
+    assert {item["id"] for item in both["items"]} == {ok["id"], bad["id"]}
+
+
+async def test_runs_list_filters_by_a_date_window(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """`since`/`until` bound `created_at`, which is what the workspace index is
+    keyed on — so a date-ranged explorer query stays on the index."""
+    flow = await _create_flow(api)
+    recent = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    await asyncio.sleep(0.002)
+    old = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE runs SET created_at = now() - interval '40 days' WHERE id = :id"),
+            {"id": old["id"]},
+        )
+
+    last_week = (await api.get("/api/runs?since=7")).json()
+    assert [item["id"] for item in last_week["items"]] == [recent["id"]]
+
+    last_quarter = (await api.get("/api/runs?since=90")).json()
+    assert {item["id"] for item in last_quarter["items"]} == {recent["id"], old["id"]}
+
+
+async def test_runs_list_filters_combine_and_stay_scoped_to_the_workspace(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """Filters narrow; they never widen past the tenant. A status filter that
+    matched another workspace's run would be a leak, not a feature."""
+    flow = await _create_flow(api)
+    mine = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    await _wait_terminal(api, mine["id"])
+
+    async with admin_engine.begin() as conn:
+        other_ws = str(uuid.uuid4())
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, 'other', :slug)"),
+            {"id": other_ws, "slug": f"other-{other_ws[:8]}"},
+        )
+        other_flow, other_run = str(uuid.uuid4()), str(uuid.uuid4())
+        await conn.execute(
+            text("INSERT INTO flows (id, workspace_id, name) VALUES (:id, :ws, 'theirs')"),
+            {"id": other_flow, "ws": other_ws},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
+                " trigger_type) VALUES (:id, :ws, :flow, 1, 'succeeded', 'api')"
+            ),
+            {"id": other_run, "ws": other_ws, "flow": other_flow},
+        )
+
+    listed = (await api.get("/api/runs?status=succeeded&since=90&flow_id=" + flow["id"])).json()
+
+    assert [item["id"] for item in listed["items"]] == [mine["id"]]
+
+
+async def test_runs_list_rejects_an_unknown_status(api: httpx.AsyncClient) -> None:
+    """A typo'd status must not silently return everything."""
+    response = await api.get("/api/runs?status=explod")
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "validation_error"
+
+
 async def test_runs_list_paginates_and_counts_steps(api: httpx.AsyncClient) -> None:
     flow = await _create_flow(api)
     first = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()

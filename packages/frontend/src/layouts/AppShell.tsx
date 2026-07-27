@@ -7,6 +7,7 @@
  */
 
 import {
+  Activity,
   BookOpen,
   Bot,
   Boxes,
@@ -155,6 +156,8 @@ function initialsOf(name: string, email: string): string {
 }
 
 function crumbFor(pathname: string): string {
+  // Before the `/settings` prefix, which would otherwise claim it.
+  if (pathname.startsWith('/settings/observability')) return 'Observability';
   if (pathname.startsWith('/settings')) return 'Settings';
   if (pathname.startsWith('/budgets')) return 'Budgets';
   if (pathname.startsWith('/credentials')) return 'Credentials';
@@ -482,6 +485,11 @@ export function AppShell() {
         </nav>
         <div className="mt-auto border-t border-hairline pt-3.5">
           <SidebarLink item={{ to: '/budgets', label: 'Budgets', icon: Wallet }} />
+          {/* Not admin-gated: a viewer may read what this workspace records
+              about its runs, they just cannot change it (OB-T8). */}
+          <SidebarLink
+            item={{ to: '/settings/observability', label: 'Observability', icon: Activity }}
+          />
           {(user?.role === 'admin' || user?.role === 'owner') && (
             <SidebarLink item={{ to: '/settings', label: 'Settings', icon: Settings }} />
           )}

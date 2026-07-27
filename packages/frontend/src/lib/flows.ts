@@ -257,9 +257,23 @@ export const startTestRun = (flowId: string, startNodeId?: string) =>
     ...(startNodeId ? { body: { start_node_id: startNodeId } } : {}),
   });
 
-export const listRuns = (options: { flowId?: string; cursor?: string; limit?: number } = {}) => {
+export interface RunListFilters {
+  flowId?: string;
+  /** Comma list of run statuses; omitted means every status (OB-T7). */
+  status?: string;
+  /** Window bounds in *days ago* — `since: 7` is "the last week". */
+  since?: number;
+  until?: number;
+}
+
+export const listRuns = (
+  options: RunListFilters & { cursor?: string; limit?: number } = {},
+) => {
   const params = new URLSearchParams();
   if (options.flowId) params.set('flow_id', options.flowId);
+  if (options.status) params.set('status', options.status);
+  if (options.since != null) params.set('since', String(options.since));
+  if (options.until != null) params.set('until', String(options.until));
   if (options.cursor) params.set('cursor', options.cursor);
   if (options.limit) params.set('limit', String(options.limit));
   const query = params.toString();

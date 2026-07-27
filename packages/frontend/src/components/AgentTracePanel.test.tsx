@@ -128,7 +128,7 @@ describe('AgentTracePanel', () => {
   });
 
   it('opens the captured prompt and response on demand', async () => {
-    const fetchMock = vi.fn(
+    const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
       async () =>
         new Response(
           JSON.stringify({

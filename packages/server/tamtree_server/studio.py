@@ -1735,17 +1735,45 @@ async def generate_code(
 _EVENTS_DEFAULT_LIMIT = 200
 _EVENTS_MAX_LIMIT = 500
 
+# OB-T7 explorer filters. The `run_status` enum's members — a value outside
+# this set would fail the cast anyway; checking here turns a 500 into a 422
+# that names the typo.
+_RUN_STATUSES = frozenset(
+    {"queued", "running", "succeeded", "failed", "cancelled", "awaiting_human"}
+)
+_MAX_FILTER_DAYS = 3650
+
+
+def _clamp_days(value: int, field: str) -> int:
+    if value < 0:
+        raise ApiError(422, "validation_error", f"{field} must not be negative")
+    return min(value, _MAX_FILTER_DAYS)
+
 
 @studio_flows_router.get("/runs")
 async def list_runs(
     ctx: WorkspaceDep,
     deps: DepsDep,
     flow_id: str | None = None,
+    status: str | None = None,
+    since: int | None = None,
+    until: int | None = None,
     limit: int = DEFAULT_PAGE_LIMIT,
     cursor: str | None = None,
 ) -> StudioRunPage:
     """The executions list (P2.7): the workspace's runs newest first (uuid7
-    run ids are time-ordered), optionally narrowed to one flow."""
+    run ids are time-ordered), optionally narrowed.
+
+    The OB-T7 filters are all `AND`ed and all narrowing — none of them can
+    widen the query past the tenant, which stays pinned by `workspace_id` plus
+    RLS. `status` is a comma list so "only the failures" is one request;
+    an unknown value is a 422 rather than a silently unfiltered list.
+
+    `since`/`until` are **days ago**, bounding `created_at` — the column
+    `runs_workspace_id_created_at_idx` is keyed on, so a date-ranged query
+    stays on the index. (`runs` is not partitioned, so there is no pruning
+    requirement here, unlike `run_events`.)
+    """
     limit, cursor = _page_query(limit, cursor)
     if flow_id is not None:
         try:
@@ -1757,6 +1785,20 @@ async def list_runs(
     if flow_id is not None:
         where.append("r.flow_id = :flow_id")
         params["flow_id"] = flow_id
+    if status is not None:
+        wanted = [value.strip() for value in status.split(",") if value.strip()]
+        unknown = sorted(set(wanted) - _RUN_STATUSES)
+        if unknown:
+            raise ApiError(422, "validation_error", f"unknown status: {', '.join(unknown)}")
+        if wanted:
+            where.append("r.status = ANY(CAST(:statuses AS run_status[]))")
+            params["statuses"] = wanted
+    if since is not None:
+        where.append("r.created_at >= now() - make_interval(days => :since)")
+        params["since"] = _clamp_days(since, "since")
+    if until is not None:
+        where.append("r.created_at <= now() - make_interval(days => :until)")
+        params["until"] = _clamp_days(until, "until")
     if cursor is not None:
         where.append("r.id < :cursor")
         params["cursor"] = cursor

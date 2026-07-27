@@ -1,0 +1,4 @@
+# Transient per-step dumps written during a run; the final dataset is the
+# sizing-<shape>-<timestamp>.json file next to this one.
+_step-*.json
+_step-*.log

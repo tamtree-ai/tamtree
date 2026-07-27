@@ -14,7 +14,7 @@
         <link rel="prev" href="../../building-a-plugin/">
       
       
-        <link rel="next" href="../../api-reference/">
+        <link rel="next" href="../sizing/">
       
       
         
@@ -1094,10 +1094,49 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#25-the-production-image-did-not-build-fixed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        25. The production image did not build — fixed
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sizing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sizing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -1492,6 +1531,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#25-the-production-image-did-not-build-fixed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        25. The production image did not build — fixed
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1674,6 +1724,11 @@ reading one file. Re-verify before acting on a row — this document ages the mo
 <td><code>journey.sh</code> is documented as release-blocking CI and is in no workflow</td>
 <td><strong>referred</strong></td>
 </tr>
+<tr>
+<td>25</td>
+<td><strong>The production image did not build at all</strong> — two workspace members were never copied</td>
+<td><strong>fixed in P1.2</strong></td>
+</tr>
 </tbody>
 </table>
 <hr />
@@ -1778,8 +1833,9 @@ metrics export and alert channels out of scope.</p>
 and the Compose files set no limits at all (<code>mem_limit</code>, <code>cpus</code>, <code>deploy.resources</code> appear in none
 of them). There is no published "runs per vCPU", no memory-per-service figure, and nothing an
 operator can use to choose an instance type.</p>
-<p><strong>Disposition: measured in P1</strong> (this phase — the numbers land in <code>docs/ops/sizing.md</code>), applied
-to Compose in P2 and to <code>values-small/medium/large</code> presets in P5.</p>
+<p><strong>Disposition: measured in P1</strong> — see <a href="../sizing/">Sizing</a>, which also lists which chart defaults
+the measurements contradict. Applied to Compose in P2 and to <code>values-small/medium/large</code> presets
+in P5.</p>
 <h2 id="7-the-chart-has-no-production-posture">7. The chart has no production posture<a class="headerlink" href="#7-the-chart-has-no-production-posture" title="Permanent link">&para;</a></h2>
 <p><code>grep -rli "poddisruptionbudget\|topologySpread\|NetworkPolicy" deploy/helm/</code> returns nothing. The
 chart renders, installs, and passes a kind smoke — and will happily schedule every replica of a
@@ -1972,6 +2028,35 @@ a fixture-auth defect.</p>
 <p><strong>Disposition: referred</strong> — a one-line docs correction, plus a decision about whether the journey
 <em>should</em> be a CI gate. Recorded here because this review inherited the false claim into its own
 gate list before catching it.</p>
+<h2 id="25-the-production-image-did-not-build-fixed">25. The production image did not build — <strong>fixed</strong><a class="headerlink" href="#25-the-production-image-did-not-build-fixed" title="Permanent link">&para;</a></h2>
+<p>Found by trying to build it. <code>docker compose build</code> failed at
+<code>uv sync --frozen --no-dev --no-editable</code>:</p>
+<div class="highlight"><pre><span></span><code>error: Failed to determine installation plan
+  Caused by: Distribution not found at: file:///app/packages/authoring
+</code></pre></div>
+<p><code>uv sync --frozen</code> resolves the <strong>whole workspace</strong>, so every member listed in the root
+<code>[tool.uv.workspace] members</code> must exist on disk — even members this image never installs. Three
+were missing from the Dockerfile's <code>COPY</code> set: <code>packages/authoring</code>, <code>packages/testkit</code>, and
+<code>plugins/tamtree-vectorstore-qdrant</code>. The first two became workspace members when the
+developer-platform work merged (<code>e319342</code>, 2026-07-25); the Dockerfile's last change predates that
+and its comment still read "all 9 members".</p>
+<p>So the production image had been unbuildable for two days, which also means the <code>build-image</code> CI
+job — and every job downstream of it, including both smokes — cannot have been passing on <code>main</code>.</p>
+<p><strong>Disposition: fixed here</strong> (P1.2, in <code>deploy/docker/Dockerfile</code>), because it is a <code>deploy/</code> file
+and every measurement, smoke and phase in this workstream is blocked without it. Manifest-only
+copies are enough: uv needs the member to <em>resolve</em>, not to install.</p>
+<p><strong>Two things this surfaced that are working as designed, and one to watch:</strong></p>
+<ul>
+<li>Not shipping <code>tamtree_authoring</code> in the runtime image is correct — import-linter Rule 6 forbids a
+  service depending on the authoring SDK, and <code>tamtree compile</code> deliberately shells out to
+  <code>python -m tamtree_authoring</code> as a subprocess rather than importing it.</li>
+<li>Which means <code>tamtree compile</code> is offered by the CLI inside the production image and <strong>cannot
+  work there</strong>. Harmless (it is a developer-machine verb) but worth either hiding or erroring
+  clearly. Not fixed here.</li>
+<li>Nothing in the repository would have caught this except building the image. If <code>build-image</code> is
+  in fact red on <code>main</code>, the more interesting question is why that was not noticed — that is a CI
+  signal problem, not a Dockerfile problem.</li>
+</ul>
 
 
 

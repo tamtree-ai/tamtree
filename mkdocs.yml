@@ -53,6 +53,7 @@ nav:
       - Building a plugin (both tiers): building-a-plugin.md
   - Operations:
       - Deployment review: ops/deployment-review.md
+      - Sizing: ops/sizing.md
   - API reference: api-reference.md
   - Contributing: contributing.md
   - Architecture: architecture.md

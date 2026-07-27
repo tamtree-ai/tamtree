@@ -143,8 +143,9 @@ and the Compose files set no limits at all (`mem_limit`, `cpus`, `deploy.resourc
 of them). There is no published "runs per vCPU", no memory-per-service figure, and nothing an
 operator can use to choose an instance type.
 
-**Disposition: measured in P1** (this phase — the numbers land in `docs/ops/sizing.md`), applied
-to Compose in P2 and to `values-small/medium/large` presets in P5.
+**Disposition: measured in P1** — see [Sizing](sizing.md), which also lists which chart defaults
+the measurements contradict. Applied to Compose in P2 and to `values-small/medium/large` presets
+in P5.
 
 ## 7. The chart has no production posture
 

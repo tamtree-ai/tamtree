@@ -341,7 +341,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 # trace outlives the stream's 24 h TTL. The API's own publish is
                 # the `human_message` reply, which belongs in that trace too.
                 events=PersistentRunEventSink(
-                    RedisRunEventStream(Redis.from_url(settings.redis_url)), engine
+                    RedisRunEventStream(Redis.from_url(settings.redis_url)),
+                    engine,
+                    object_store=object_store,
                 ),
                 object_store=object_store,
                 crypto=crypto,

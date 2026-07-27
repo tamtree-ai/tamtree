@@ -11,6 +11,13 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, TypeAdapter
 
+#: The `step_id` a crew segment's events carry. A crew segment is one agent
+#: loop, not a graph node: it records no `StepRecord`, so nothing downstream may
+#: assume a step exists for it (OB-T3's span parentage turns on exactly this).
+#: Defined beside the vocabulary that carries it so the producer
+#: (`packages/ai`) and its consumers agree on one spelling.
+CREW_STEP_ID = "crew"
+
 
 class _Base(BaseModel):
     event: str

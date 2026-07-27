@@ -20,6 +20,7 @@ from typing import Any, Literal, Protocol, runtime_checkable
 
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from tamtree_sdk.events import (
+    CREW_STEP_ID,
     ActEvent,
     AwaitingHumanEvent,
     GuardrailEvent,
@@ -46,7 +47,7 @@ __all__ = [
     "set_token_sink",
 ]
 
-_CREW_STEP_ID = "crew"
+_CREW_STEP_ID = CREW_STEP_ID  # re-exported spelling; the SDK owns the value
 _WRITE_TODOS = "write_todos"
 _DELEGATE_TOOL = "task"
 _OBSERVE_MAX = 500
@@ -152,12 +153,6 @@ def _truncate_content(content: Any) -> str:
     if len(text) <= limit:
         return text
     return text[: limit - 1] + "…"
-
-
-_CREW_STEP_ID = "crew"
-_WRITE_TODOS = "write_todos"
-_DELEGATE_TOOL = "task"
-_OBSERVE_MAX = 500
 
 
 @runtime_checkable

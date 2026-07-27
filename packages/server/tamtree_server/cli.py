@@ -188,7 +188,9 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.runevents import PersistentRunEventSink, PgTraceStore
 
     events = PersistentRunEventSink(
-        RedisRunEventStream(Redis.from_url(settings.redis_url)), db_engine
+        RedisRunEventStream(Redis.from_url(settings.redis_url)),
+        db_engine,
+        object_store=object_store,
     )
     traces = PgTraceStore(db_engine, object_store)
     from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor

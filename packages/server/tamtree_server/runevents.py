@@ -30,7 +30,7 @@ import logging
 import time
 from collections.abc import AsyncIterator, Iterable
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Protocol
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -38,7 +38,7 @@ from tamtree_engine import ObjectStore
 from tamtree_sdk.events import RunEvent, TokenEvent
 
 from tamtree_server.events import TERMINAL_EVENTS, RedisRunEventStream
-from tamtree_server.telemetry import record_llm_call
+from tamtree_server.telemetry import otel_content_enabled, record_llm_call
 
 __all__ = [
     "CAPTURE_SETTING",
@@ -47,6 +47,7 @@ __all__ = [
     "MIN_RETENTION_DAYS",
     "PERSISTED_COLUMNS",
     "RETENTION_SETTING",
+    "CaptureReader",
     "PersistentRunEventSink",
     "PgTraceStore",
 ]
@@ -84,6 +85,16 @@ def _row(event: RunEvent, workspace_id: str) -> dict[str, Any]:
     }
 
 
+class CaptureReader(Protocol):
+    """The one thing the sink needs from the object store: read a body by key.
+
+    Narrower than `ObjectStore` on purpose — the sink never writes, lists or
+    deletes, and saying so keeps the export path's reach obvious.
+    """
+
+    async def get_bytes(self, key: str) -> bytes | None: ...
+
+
 class PersistentRunEventSink:
     """`EventPublisher` that publishes live *and* persists (OB-D1).
 
@@ -99,11 +110,15 @@ class PersistentRunEventSink:
         inner: RedisRunEventStream,
         engine: AsyncEngine,
         *,
+        object_store: CaptureReader | None = None,
         batch_size: int = 32,
         flush_interval_s: float = 2.0,
     ) -> None:
         self._inner = inner
         self._engine = engine
+        # Only read from when the operator turned prompt *export* on (D7) — the
+        # captured bodies live here, not on the slim event.
+        self._object_store = object_store
         self._batch_size = batch_size
         self._flush_interval_s = flush_interval_s
         self._buffer: list[dict[str, Any]] = []
@@ -183,37 +198,71 @@ class PersistentRunEventSink:
             logger.warning(
                 "run_events flush failed; dropped %d trace row(s)", len(pending), exc_info=True
             )
-        _emit_llm_spans(pending)
+        await self._emit_llm_spans(pending)
 
+    async def _emit_llm_spans(self, rows: list[dict[str, Any]]) -> None:
+        """OB-T3: each captured model call as a `gen_ai.chat` span under its step.
 
-def _emit_llm_spans(rows: list[dict[str, Any]]) -> None:
-    """OB-T3: each captured model call as a `gen_ai.chat` span under its step.
+        Emitted here rather than from `PostgresRunStore` because `llm_call` data
+        reaches the server on the event stream, not through the run store — and
+        this flush is activity-side, so the §19 replay-safety rule still holds.
+        Runs after the DB write and independently of it: a Postgres hiccup must
+        not also cost the operator their trace export.
 
-    Emitted here rather than from `PostgresRunStore` because `llm_call` data
-    reaches the server on the event stream, not through the run store — and
-    this flush is activity-side, so the §19 replay-safety rule still holds.
-    Runs after the DB write and independently of it: a Postgres hiccup must not
-    also cost the operator their trace export.
-    """
-    for row in rows:
-        if row["event"] != "llm_call":
-            continue
+        The prompt and completion are *not* on the event — OB-T2 puts the body
+        in the object store and leaves a `payload_ref` — so exporting the words
+        means reading them back. That read happens only under
+        `TAMTREE_OTEL_CONTENT`, the operator's separate yes to sending content
+        off the box: with it off, the body is never even fetched. When it *is*
+        on, the read runs inside the flush lock and so adds an object-store
+        round trip per captured call to the publish path — the accepted price of
+        a debugging posture nobody runs by default.
+        """
+        for row in rows:
+            if row["event"] != "llm_call":
+                continue
+            try:
+                payload = json.loads(row["payload"])
+                messages, completion = await self._export_content(payload)
+                record_llm_call(
+                    run_id=row["run_id"],
+                    workspace_id=row["workspace_id"],
+                    step_id=str(payload.get("step_id") or ""),
+                    seq=int(row["seq"]),
+                    model=str(payload.get("model") or ""),
+                    provider=str(payload.get("provider") or ""),
+                    tokens_in=int(payload.get("tokens_in") or 0),
+                    tokens_out=int(payload.get("tokens_out") or 0),
+                    cost_usd=float(payload.get("cost_usd") or 0.0),
+                    duration_ms=int(payload.get("duration_ms") or 0),
+                    messages=messages,
+                    completion=completion,
+                )
+            except Exception:  # pragma: no cover - defensive: telemetry is never fatal
+                logger.debug("llm_call span emission failed", exc_info=True)
+
+    async def _export_content(
+        self, payload: dict[str, Any]
+    ) -> tuple[list[dict[str, Any]] | None, Any | None]:
+        """The captured body, but only when it may leave the box.
+
+        Fail-soft in both directions: capture writes are best-effort, so the
+        object may not exist, and a span carrying only tokens and timings is
+        still worth exporting.
+        """
+        ref = payload.get("payload_ref")
+        if not ref or self._object_store is None or not otel_content_enabled():
+            return None, None
         try:
-            payload = json.loads(row["payload"])
-            record_llm_call(
-                run_id=row["run_id"],
-                workspace_id=row["workspace_id"],
-                step_id=str(payload.get("step_id") or ""),
-                seq=int(row["seq"]),
-                model=str(payload.get("model") or ""),
-                provider=str(payload.get("provider") or ""),
-                tokens_in=int(payload.get("tokens_in") or 0),
-                tokens_out=int(payload.get("tokens_out") or 0),
-                cost_usd=float(payload.get("cost_usd") or 0.0),
-                duration_ms=int(payload.get("duration_ms") or 0),
-            )
-        except Exception:  # pragma: no cover - defensive: telemetry is never fatal
-            logger.debug("llm_call span emission failed", exc_info=True)
+            raw = await self._object_store.get_bytes(str(ref))
+        except Exception:
+            logger.debug("llm capture read-back failed; exporting timings only", exc_info=True)
+            return None, None
+        if raw is None:
+            return None, None
+        body = json.loads(raw)
+        messages = body.get("messages")
+        return (messages if isinstance(messages, list) else None), body.get("completion")
 
 
 def clamp_retention_days(value: int) -> int:

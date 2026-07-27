@@ -17,6 +17,7 @@ from typing import Any, cast
 import pytest
 from tamtree_engine import StepRecord
 from tamtree_sdk import PluginRegistry
+from tamtree_sdk.events import CREW_STEP_ID
 from tamtree_sdk.groups import GROUP_TELEMETRY_EXPORTERS
 from tamtree_server import telemetry
 
@@ -179,6 +180,67 @@ def test_run_step_and_llm_call_form_one_nested_trace(spans: Any) -> None:
     assert by_name["gen_ai.chat"].parent.span_id == telemetry._step_span_id(run_id, "agent-1")
 
 
+def test_a_crew_segments_llm_call_hangs_off_the_run_not_a_phantom_step(spans: Any) -> None:
+    """A crew segment is not a graph node: it records no `StepRecord`, so no
+    step span is ever emitted for it. Parenting its `gen_ai.chat` at the usual
+    step id would reference a span that never arrives, and the collector shows a
+    broken trace. The run span is the real parent in that case."""
+    run_id = "22222222-2222-2222-2222-222222222222"
+    telemetry.record_llm_call(
+        run_id=run_id,
+        workspace_id="ws-1",
+        step_id=CREW_STEP_ID,
+        seq=2,
+        model="fake",
+        provider="tamtree-litellm",
+        tokens_in=0,
+        tokens_out=0,
+        cost_usd=0.0,
+        duration_ms=1,
+    )
+    telemetry.record_run_finished(
+        run_id=run_id,
+        workspace_id="ws-1",
+        flow_id="flow-1",
+        status="succeeded",
+        duration_seconds=1.0,
+        tokens_in=0,
+        tokens_out=0,
+        cost_usd=0.0,
+    )
+
+    by_name = {span.name: span for span in spans.finished()}
+    assert set(by_name) == {"run", "gen_ai.chat"}
+    _, run_span_id = telemetry._run_trace_ids(run_id)
+    assert by_name["gen_ai.chat"].parent.span_id == run_span_id
+
+    # Every emitted span's parent is a span that exists in the same trace.
+    emitted = {span.context.span_id for span in by_name.values()}
+    parents = {s.parent.span_id for s in by_name.values() if s.parent is not None}
+    assert parents <= emitted
+
+
+def test_an_llm_call_with_no_step_at_all_still_hangs_off_the_run(spans: Any) -> None:
+    """Same rule for a missing step id — never invent a parent."""
+    run_id = "33333333-3333-3333-3333-333333333333"
+    telemetry.record_llm_call(
+        run_id=run_id,
+        workspace_id="ws-1",
+        step_id="",
+        seq=1,
+        model="fake",
+        provider="p",
+        tokens_in=0,
+        tokens_out=0,
+        cost_usd=0.0,
+        duration_ms=1,
+    )
+
+    span = next(s for s in spans.finished() if s.name == "gen_ai.chat")
+    _, run_span_id = telemetry._run_trace_ids(run_id)
+    assert span.parent.span_id == run_span_id
+
+
 def test_llm_call_span_carries_gen_ai_usage_attributes(spans: Any) -> None:
     telemetry.record_llm_call(
         run_id="run-2",
@@ -327,6 +389,43 @@ def test_otlp_endpoint_is_reported_as_a_host_never_a_url_with_credentials() -> N
         "collector.example.com:4318"
     )
     assert telemetry._endpoint_host("") == ""
+
+
+def test_otlp_base_endpoint_gets_the_traces_signal_path() -> None:
+    """`OTEL_EXPORTER_OTLP_ENDPOINT` is a *base* URL by the OTLP spec — the
+    signal path is appended. The SDK only does that when it reads the env
+    itself; passing `endpoint=` hands it the full URL verbatim, so a bare base
+    endpoint would POST to the collector root and 404 every batch."""
+    exporter, host = telemetry._build_exporter(
+        "otlp", _Settings("otlp", "http://localhost:4318"), None
+    )
+
+    assert exporter._endpoint == "http://localhost:4318/v1/traces"
+    assert host == "localhost:4318"
+
+
+def test_otlp_endpoint_that_already_names_the_signal_is_left_alone() -> None:
+    """Operators who set the signal-specific URL (or point at a collector path)
+    must not get `/v1/traces` appended twice."""
+    exporter, _ = telemetry._build_exporter(
+        "otlp", _Settings("otlp", "https://collector.example.com/v1/traces"), None
+    )
+
+    assert exporter._endpoint == "https://collector.example.com/v1/traces"
+
+
+def test_otlp_signal_specific_env_wins_over_the_base_endpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is used verbatim and outranks the
+    base endpoint — the SDK's own precedence, which we must not invert."""
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "https://traces.example.com/ingest")
+    exporter, host = telemetry._build_exporter(
+        "otlp", _Settings("otlp", "http://localhost:4318"), None
+    )
+
+    assert exporter._endpoint == "https://traces.example.com/ingest"
+    assert host == "traces.example.com"
 
 
 def test_otlp_exporter_receives_the_standard_auth_headers_env(

@@ -14,6 +14,7 @@ import json
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import httpx
 import pytest
@@ -25,10 +26,12 @@ from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.events import (
     ActEvent,
+    LlmCallEvent,
     RunCompleteEvent,
     ThinkEvent,
     TokenEvent,
 )
+from tamtree_server import runevents
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.events import RedisRunEventStream
@@ -304,6 +307,121 @@ async def test_sink_never_raises_when_postgres_is_unavailable(
 
     assert entry_id  # the live stream was served regardless
     await dead.dispose()
+
+
+class _RecordingStore:
+    """Object store that remembers whether the sink read anything at all."""
+
+    def __init__(self, objects: dict[str, bytes] | None = None) -> None:
+        self.objects = objects or {}
+        self.reads: list[str] = []
+
+    async def get_bytes(self, key: str) -> bytes | None:
+        self.reads.append(key)
+        return self.objects.get(key)
+
+    async def put_bytes(self, key: str, data: bytes) -> None:
+        self.objects[key] = data
+
+    async def get_json(self, key: str) -> Any | None:
+        raw = self.objects.get(key)
+        return json.loads(raw) if raw is not None else None
+
+    async def put_json(self, key: str, value: Any) -> None:
+        self.objects[key] = json.dumps(value).encode()
+
+    async def delete(self, key: str) -> None:
+        self.objects.pop(key, None)
+
+
+def _llm_call_event(run_id: str, ref: str) -> LlmCallEvent:
+    return LlmCallEvent(
+        run_id=run_id,
+        seq=0,
+        ts=datetime.now(UTC),
+        step_id="crew",
+        iteration=0,
+        model="gpt-test",
+        provider="fake",
+        tokens_in=3,
+        tokens_out=4,
+        cost_usd=0.01,
+        duration_ms=12,
+        payload_ref=ref,
+    )
+
+
+async def test_prompt_text_reaches_the_exported_span_under_the_second_opt_in(
+    app_engine: AsyncEngine, redis_client: Redis, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OB-T3's content export is wired end to end.
+
+    The bodies live in the object store, not on the event, so the span emitter
+    has to read them back — without that the `TAMTREE_OTEL_CONTENT` branch is
+    unreachable and the operator's second opt-in silently does nothing.
+    """
+    monkeypatch.setenv("TAMTREE_OTEL_CONTENT", "1")
+    run_id, ref = str(uuid.uuid4()), "ws/w/runs/r/llm/0-0.json"
+    store = _RecordingStore(
+        {
+            ref: json.dumps(
+                {
+                    "messages": [{"role": "user", "content": "what is the weather"}],
+                    "completion": {"role": "assistant", "content": "sunny"},
+                }
+            ).encode()
+        }
+    )
+    recorded: list[dict[str, Any]] = []
+    monkeypatch.setattr(runevents, "record_llm_call", lambda **kwargs: recorded.append(kwargs))
+    sink = PersistentRunEventSink(RedisRunEventStream(redis_client), app_engine, object_store=store)
+
+    await sink.publish(_llm_call_event(run_id, ref), workspace_id=str(uuid.uuid4()))
+    await sink.flush()
+
+    assert store.reads == [ref]
+    assert len(recorded) == 1
+    assert recorded[0]["messages"] == [{"role": "user", "content": "what is the weather"}]
+    assert recorded[0]["completion"] == {"role": "assistant", "content": "sunny"}
+
+
+async def test_the_bodies_are_never_read_back_without_the_content_opt_in(
+    app_engine: AsyncEngine, redis_client: Redis, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D7: storing a prompt is not consent to export it. With the content flag
+    off the sink must not even fetch the body — no read, no attributes."""
+    monkeypatch.delenv("TAMTREE_OTEL_CONTENT", raising=False)
+    run_id, ref = str(uuid.uuid4()), "ws/w/runs/r/llm/0-0.json"
+    store = _RecordingStore({ref: b'{"messages": [], "completion": null}'})
+    recorded: list[dict[str, Any]] = []
+    monkeypatch.setattr(runevents, "record_llm_call", lambda **kwargs: recorded.append(kwargs))
+    sink = PersistentRunEventSink(RedisRunEventStream(redis_client), app_engine, object_store=store)
+
+    await sink.publish(_llm_call_event(run_id, ref), workspace_id=str(uuid.uuid4()))
+    await sink.flush()
+
+    assert store.reads == []
+    assert recorded and recorded[0]["messages"] is None
+    assert recorded[0]["completion"] is None
+
+
+async def test_a_missing_body_still_exports_the_calls_timings(
+    app_engine: AsyncEngine, redis_client: Redis, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The capture write is fail-soft, so a body may be absent. Tokens, cost and
+    duration are the point of the span — they must survive a lost transcript."""
+    monkeypatch.setenv("TAMTREE_OTEL_CONTENT", "1")
+    run_id, ref = str(uuid.uuid4()), "ws/w/runs/r/llm/0-0.json"
+    store = _RecordingStore()  # the object was never written
+    recorded: list[dict[str, Any]] = []
+    monkeypatch.setattr(runevents, "record_llm_call", lambda **kwargs: recorded.append(kwargs))
+    sink = PersistentRunEventSink(RedisRunEventStream(redis_client), app_engine, object_store=store)
+
+    await sink.publish(_llm_call_event(run_id, ref), workspace_id=str(uuid.uuid4()))
+    await sink.flush()
+
+    assert recorded[0]["messages"] is None
+    assert recorded[0]["tokens_in"] == 3 and recorded[0]["duration_ms"] == 12
 
 
 # -- the read API --------------------------------------------------------------

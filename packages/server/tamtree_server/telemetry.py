@@ -26,6 +26,12 @@ a synthetic extra root — with real nesting. Emission order across processes
 still does not matter: the backend assembles the tree from ids, so a step span
 exported before its run span reads correctly once both arrive.
 
+The one rule the id scheme cannot express is *absence*: a crew segment is an
+agent loop, not a graph node, so it records no `StepRecord` and its step span is
+never emitted. Its model calls therefore hang off the **run** span directly
+(`_llm_parent_span_id`) — computing the usual step id there would name a parent
+that never arrives, which a collector reads as a broken trace.
+
 Minting a span with a chosen id needs an `IdGenerator`, which OTel consults at
 `start_span` time. `_ForcedIdGenerator` reads a `ContextVar` set immediately
 around that call, so concurrent emitters on one worker cannot take each other's
@@ -43,6 +49,7 @@ from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlparse
 
 from prometheus_client import Counter, Histogram
+from tamtree_sdk.events import CREW_STEP_ID
 
 if TYPE_CHECKING:
     from tamtree_engine import StepRecord
@@ -164,10 +171,10 @@ def _build_exporter(kind: str, settings: Any, registry: Any) -> tuple[Any, str]:
     if kind == "otlp":
         from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 
-        endpoint = getattr(settings, "otel_exporter_otlp_endpoint", "") or ""
-        # The OTel SDK reads OTEL_EXPORTER_OTLP_HEADERS (and the endpoint) from
-        # the environment itself, so auth headers reach the exporter without
-        # Tamtree ever handling — or logging — the credential.
+        # The OTel SDK reads OTEL_EXPORTER_OTLP_HEADERS from the environment
+        # itself, so auth headers reach the exporter without Tamtree ever
+        # handling — or logging — the credential.
+        endpoint = _otlp_traces_endpoint(getattr(settings, "otel_exporter_otlp_endpoint", ""))
         exporter = OTLPSpanExporter(endpoint=endpoint) if endpoint else OTLPSpanExporter()
         return exporter, _endpoint_host(endpoint or getattr(exporter, "_endpoint", "") or "")
     plugins = registry.telemetry_exporters() if registry is not None else {}
@@ -175,6 +182,29 @@ def _build_exporter(kind: str, settings: Any, registry: Any) -> tuple[Any, str]:
     if plugin is None:
         raise LookupError(f"no telemetry exporter named {kind!r}")
     return plugin.build(dict(os.environ)), ""
+
+
+def _otlp_traces_endpoint(base: str) -> str:
+    """Resolve the URL the OTLP/HTTP span exporter should POST to.
+
+    `OTEL_EXPORTER_OTLP_ENDPOINT` is a **base** endpoint by the OTLP spec: the
+    per-signal path (`/v1/traces`) is appended to it. The SDK only applies that
+    rule when it reads the env var itself — passing `endpoint=` overrides the
+    whole URL, path included. So a plain `http://collector:4318` would POST to
+    the collector root and 404 every batch. Two rules, both the SDK's own:
+
+    * `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is signal-specific — verbatim, and it
+      outranks the base endpoint.
+    * a base endpoint gets `/v1/traces` appended, unless it already names a path.
+    """
+    signal = os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "").strip()
+    if signal:
+        return signal
+    base = (base or "").strip()
+    if not base:
+        return ""
+    path = urlparse(base if "//" in base else f"//{base}").path.strip("/")
+    return base if path else f"{base.rstrip('/')}/v1/traces"
 
 
 def _endpoint_host(endpoint: str) -> str:
@@ -262,6 +292,19 @@ def _step_span_id(run_id: str, node_id: str) -> int:
     emitting itself, and later an `llm_call` naming it as parent."""
     digest = hashlib.sha256(f"{run_id}:{node_id}".encode()).digest()
     return int.from_bytes(digest[:8], "big") or 1
+
+
+def _llm_parent_span_id(run_id: str, step_id: str) -> int:
+    """The span a model call hangs off.
+
+    Its step, when that step is a graph node that emits a span of its own —
+    otherwise the run span. A crew segment (`CREW_STEP_ID`) records no
+    `StepRecord`, so naming a step id for it would point at a span that is never
+    emitted; the same goes for a call that arrives with no step at all.
+    """
+    if not step_id or step_id == CREW_STEP_ID:
+        return _run_trace_ids(run_id)[1]
+    return _step_span_id(run_id, step_id)
 
 
 def _child_span_id(run_id: str, node_id: str, seq: int) -> int:
@@ -400,7 +443,7 @@ def record_llm_call(
     cost_usd: float,
     duration_ms: int,
     messages: list[dict[str, Any]] | None = None,
-    completion: str | None = None,
+    completion: Any | None = None,
 ) -> None:
     """OB-T3: one model call as a `gen_ai.chat` span nested under its step.
 
@@ -436,7 +479,11 @@ def record_llm_call(
             if messages is not None:
                 attrs["gen_ai.prompt"] = _json_attr(messages)
             if completion is not None:
-                attrs["gen_ai.completion"] = completion
+                # A stored completion is the provider's message object, not a
+                # string; span attributes take primitives only.
+                attrs["gen_ai.completion"] = (
+                    completion if isinstance(completion, str) else _json_attr(completion)
+                )
         _emit_span(
             run_id,
             "gen_ai.chat",
@@ -444,7 +491,7 @@ def record_llm_call(
             start_ns,
             end_ns,
             span_id=_child_span_id(run_id, step_id, seq),
-            parent_span_id=_step_span_id(run_id, step_id),
+            parent_span_id=_llm_parent_span_id(run_id, step_id),
         )
     except Exception:  # pragma: no cover - defensive
         logger.debug("llm call telemetry failed", exc_info=True)

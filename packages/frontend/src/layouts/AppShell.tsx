@@ -455,6 +455,15 @@ export function AppShell() {
 
   return (
     <div className="flex h-screen">
+      {/* F2: the app's first tab stop. Invisible until focused, then pinned
+       * top-left over everything else — lets a keyboard/screen-reader user
+       * jump straight past the sidebar's ~20 links to the page content. */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-[8px] focus:bg-surface focus:px-3 focus:py-2 focus:text-[13px] focus:font-semibold focus:text-ink focus:shadow-card-lg focus:outline-2 focus:outline-brand"
+      >
+        Skip to main content
+      </a>
       <aside className="flex w-(--sidebar-w) shrink-0 flex-col overflow-y-auto border-r border-hairline bg-surface px-3 pt-[18px] pb-6">
         <WorkspaceSwitcher />
         <nav className="flex-1" aria-label="Primary">
@@ -543,7 +552,7 @@ export function AppShell() {
             Help
           </a>
         </header>
-        <main className="min-h-0 flex-1 overflow-y-auto">
+        <main id="main-content" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto outline-none">
           <PageHeaderContext.Provider value={setPageHeader}>
             <AskDrawerContext.Provider value={openAsk}>
               <Outlet />

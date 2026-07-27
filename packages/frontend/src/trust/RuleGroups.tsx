@@ -481,15 +481,22 @@ function JudgeMeta({ canGovern }: { canGovern: boolean }) {
  * by every row in all three tabs. `.t`/`.s` (name/description) must be
  * `display:block`: they're spans inside a grid cell and otherwise run
  * together on one line.
+ *
+ * F1: below 900px (mockup's own breakpoint) the "this window" and "setting"
+ * columns don't fit next to a name column that's already fighting for space,
+ * so the grid drops to icon/name only and those two cells fall onto their
+ * own left-aligned rows under the name — see `RULE_ROW_MOVED_CELL` below,
+ * applied to the two cells that no longer have a column of their own.
  */
-const RULE_ROW_GRID = 'grid grid-cols-[34px_minmax(0,1fr)_168px_250px] gap-3.5';
+const RULE_ROW_GRID = 'grid grid-cols-[34px_minmax(0,1fr)_168px_250px] gap-3.5 max-[900px]:grid-cols-[34px_minmax(0,1fr)]';
+const RULE_ROW_MOVED_CELL = 'max-[900px]:col-start-2 max-[900px]:justify-self-start';
 
 function RuleTableHead({ itemLabel }: { itemLabel: string }) {
   return (
     <div
       className={cn(
         RULE_ROW_GRID,
-        'items-center border-b border-hairline bg-nested px-4 py-2.5 text-[11px] font-semibold tracking-[.05em] text-ink-3 uppercase',
+        'items-center border-b border-hairline bg-nested px-4 py-2.5 text-[11px] font-semibold tracking-[.05em] text-ink-3 uppercase max-[900px]:hidden',
       )}
     >
       <span />
@@ -544,8 +551,8 @@ function PolicyRow({ policy, canGovern }: { policy: Policy; canGovern: boolean }
         {/* A policy_compliance hit can't be attributed to one policy — the
          * only "stepped in" figure Voice & brand gets is the group total
          * above the table (TC-D4). */}
-        <span className="pt-0.5 text-[12.5px] text-ink-3">—</span>
-        <div className="flex items-center justify-end gap-2.5">
+        <span className={cn('pt-0.5 text-[12.5px] text-ink-3', RULE_ROW_MOVED_CELL, 'max-[900px]:mt-1')}>—</span>
+        <div className={cn('flex items-center justify-end gap-2.5', RULE_ROW_MOVED_CELL, 'max-[900px]:mt-1.5')}>
           <Badge tone={mandatory ? 'serious' : 'neutral'}>{enforcementLabel(policy.enforcement)}</Badge>
           <Button
             variant="ghost"
@@ -658,11 +665,18 @@ export function ProtectionRow({
           )}
         </div>
 
-        <span className={cn('pt-0.5 text-[12.5px]', firedCount ? 'text-ink-2' : 'text-ink-3')}>
+        <span
+          className={cn(
+            'pt-0.5 text-[12.5px]',
+            firedCount ? 'text-ink-2' : 'text-ink-3',
+            RULE_ROW_MOVED_CELL,
+            'max-[900px]:mt-1',
+          )}
+        >
           {firedCount === undefined ? '—' : firedCopy(firedCount)}
         </span>
 
-        <div className="flex items-center justify-end gap-2">
+        <div className={cn('flex items-center justify-end gap-2', RULE_ROW_MOVED_CELL, 'max-[900px]:mt-1.5')}>
           <Select
             // Null means "whatever the detector decided" — see ACTION_DEFAULT.
             value={rule.action ?? ACTION_DEFAULT}

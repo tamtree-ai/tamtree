@@ -183,6 +183,91 @@ jobs:
           TAMTREE_JWT_SECRET: ci
         run: docker compose down -v
 
+  prod-compose-smoke:
+    name: Prod overlay smoke (TLS → health → no leaked ports or secrets)
+    needs: build-image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: tamtree-image
+          path: /tmp
+      - run: docker load --input /tmp/tamtree-image.tar
+      # File-backed secrets are the shape this overlay exists to prove, so the
+      # smoke runs the same init script an operator does rather than exporting
+      # the values — which would exercise the thing we are eliminating.
+      - name: Generate secret files
+        working-directory: deploy/docker
+        run: ./secrets/init.sh
+      - name: Bring the stack up behind Caddy, wait for health
+        working-directory: deploy/docker
+        env:
+          COMPOSE_FILE: docker-compose.yml:docker-compose.prod.yml
+          TAMTREE_IMAGE: tamtree:ci
+          # localhost is not a public name, so Caddy issues from its own
+          # internal CA and makes no ACME request. That keeps the smoke offline
+          # and off Let's Encrypt's rate limits.
+          DOMAIN: localhost
+          TAMTREE_PUBLIC_URL: https://localhost
+        run: docker compose up -d --wait --wait-timeout 420
+      - name: Studio and API answer over TLS
+        run: |
+          set -eux
+          # --insecure: the certificate comes from Caddy's internal CA, which
+          # this runner has no reason to trust. Termination is under test here,
+          # not the trust chain.
+          test "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/)" = 200
+          test "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/api/health)" = 200
+          # Plain HTTP must redirect, never serve.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost/)" = 308
+      # The functional half. A health check would not have caught a broken
+      # publish path or an unwritable object store; a real run does.
+      - name: Scripted flow run over TLS (register → publish → run → succeeded)
+        run: uv run --with httpx python scripts/deploy_smoke.py --base-url https://localhost --insecure
+      - name: Only Caddy publishes ports
+        run: |
+          set -eu
+          leaked=$(docker ps --filter "label=com.docker.compose.project=tamtree" \
+                     --format '{{.Names}} {{.Ports}}' \
+                   | grep -- '->' | grep -v caddy || true)
+          if [ -n "$leaked" ]; then
+            echo "::error::app ports are published to the host:"; echo "$leaked"; exit 1
+          fi
+      - name: No secret values in `docker inspect`
+        working-directory: deploy/docker
+        run: |
+          set -eu
+          inspect=$(docker inspect tamtree-tamtree-1)
+          leaks=0
+          for f in root_key jwt_secret database_url_runtime engine_database_url; do
+            value=$(cat "secrets/$f.txt")
+            if printf '%s' "$inspect" | grep -qF "$value"; then
+              echo "::error::$f leaked into the container environment"; leaks=1
+            fi
+          done
+          # Also prove the indirection is in use, so a regression that supplies
+          # empty secrets cannot pass this job by leaking nothing at all.
+          printf '%s' "$inspect" | grep -q 'TAMTREE_ROOT_KEY_FILE=/run/secrets/root_key'
+          exit $leaks
+      - name: Dump logs on failure
+        if: failure()
+        working-directory: deploy/docker
+        env:
+          COMPOSE_FILE: docker-compose.yml:docker-compose.prod.yml
+          DOMAIN: localhost
+          TAMTREE_PUBLIC_URL: https://localhost
+        run: docker compose logs --tail 200
+      - name: Tear down
+        if: always()
+        working-directory: deploy/docker
+        env:
+          COMPOSE_FILE: docker-compose.yml:docker-compose.prod.yml
+          DOMAIN: localhost
+          TAMTREE_PUBLIC_URL: https://localhost
+        run: docker compose down -v
+
   helm-smoke:
     name: kind Helm install + smoke
     needs: build-image

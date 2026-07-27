@@ -52,8 +52,9 @@ nav:
       - Building a package (end to end): building-a-package.md
       - Building a plugin (both tiers): building-a-plugin.md
   - Operations:
-      - Deployment review: ops/deployment-review.md
+      - Running on one server: ops/single-server.md
       - Sizing: ops/sizing.md
+      - Deployment review: ops/deployment-review.md
   - API reference: api-reference.md
   - Contributing: contributing.md
   - Architecture: architecture.md

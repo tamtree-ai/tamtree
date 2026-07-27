@@ -49,6 +49,14 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base-url", default="http://localhost:8000")
     parser.add_argument("--timeout", type=float, default=120.0, help="run poll budget (s)")
+    parser.add_argument(
+        "--insecure",
+        action="store_true",
+        help=(
+            "skip TLS verification — for smoking the production overlay with "
+            "DOMAIN=localhost, where Caddy issues from its own internal CA"
+        ),
+    )
     args = parser.parse_args()
     base = args.base_url.rstrip("/")
 
@@ -56,7 +64,7 @@ def main() -> int:
     email = f"smoke-{suffix}@tamtree.test"
     # SEC-A4: mutating /api requests must carry the studio-client header.
     studio = {"X-Tamtree-Client": "studio"}
-    with httpx.Client(base_url=base, timeout=30.0) as client:
+    with httpx.Client(base_url=base, timeout=30.0, verify=not args.insecure) as client:
         # 1. Register a fresh workspace (sets the studio session cookie).
         reg = client.post(
             "/api/auth/register",

@@ -224,11 +224,6 @@ class CuratedCliToolRuntime:
         if is_hosted_profile():
             return fail(_HOSTED_REFUSAL)
 
-        try:
-            binary = backend.resolve_binary()
-        except MissingRuntime as error:
-            return fail(str(error))
-
         preset_name = str(input.get("preset") or "")
         preset = backend.presets.get(preset_name)
         if preset is None:
@@ -238,10 +233,18 @@ class CuratedCliToolRuntime:
         # The security boundary: knobs are validated to the preset's typed,
         # bounded schema before any argv is built. An out-of-vocabulary or
         # out-of-range value is rejected here, never interpolated into a command.
+        # It runs before binary resolution so a hostile request is refused with
+        # the same validation error on every worker, whether or not the tool's
+        # binary happens to be installed on it.
         try:
             params = preset.params_model.model_validate(input.get("params") or {})
         except ValidationError as error:
             return fail(f"invalid parameters for preset {preset.name!r}: {error}")
+
+        try:
+            binary = backend.resolve_binary()
+        except MissingRuntime as error:
+            return fail(str(error))
 
         refs = input.get("inputs") or []
         if not refs:

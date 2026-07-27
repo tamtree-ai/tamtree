@@ -15,6 +15,22 @@ from tamtree_engine import FileObjectStore, gc_orphan_binaries
 from tamtree_server.objectstore import build_object_store
 from tamtree_server.s3store import S3ObjectStore
 
+
+@pytest.fixture(autouse=True)
+def _isolated_aws_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    """boto3 resolves credentials eagerly when the client is built, so without
+    this the developer's own `~/.aws` config decides whether the test passes.
+    Pin dummy env credentials (first in the provider chain) and point the shared
+    config/credentials files at empty paths: no ambient AWS state, no network.
+    """
+    for name in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test-access-key")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-secret-key")
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "aws-config"))
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "aws-credentials"))
+
+
 # ---- build_object_store dispatch -------------------------------------------
 
 

@@ -1,11 +1,91 @@
 """§18.1 settings — the only module that reads the environment."""
 
+import os
+from pathlib import Path
+from typing import Any
+
 from pydantic import AliasChoices, Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic.fields import FieldInfo
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
+
+
+def _env_aliases(field: FieldInfo) -> list[str]:
+    """Every environment variable name a field can be read from."""
+    alias = field.validation_alias
+    if isinstance(alias, AliasChoices):
+        return [str(choice) for choice in alias.choices]
+    return [str(alias)] if alias else []
+
+
+class _FileBackedEnvSource(PydanticBaseSettingsSource):
+    """Reads any setting from a file named by `<ENV_VAR>_FILE`.
+
+    The point is to keep secrets out of the process environment. A value passed
+    as `TAMTREE_ROOT_KEY=...` is visible to anyone who can run `docker inspect`
+    and lands in shell history; `TAMTREE_ROOT_KEY_FILE=/run/secrets/root_key`
+    leaves only a path there. That is what lets the production Compose overlay
+    use `secrets:` — Docker mounts each secret as a file, and this is the half
+    that reads it.
+
+    Applies to **every** field, not a curated list of the secret-shaped ones:
+    a curated list is a thing to forget to update, and there is no harm in
+    supporting the indirection for a log level nobody will ever use it for.
+
+    `<VAR>_FILE` wins over a directly-set `<VAR>`. The two are not meant to be
+    combined, and if an operator has set both, honouring the file is the safer
+    reading of the intent. Only a trailing newline is stripped — editors add
+    those, and a secret's interior whitespace is the operator's business.
+    """
+
+    def get_field_value(self, field: FieldInfo, field_name: str) -> tuple[Any, str, bool]:
+        # Required by the base class, but this source resolves everything in
+        # __call__ (one pass over the fields) rather than per field.
+        raise NotImplementedError
+
+    def __call__(self) -> dict[str, Any]:
+        values: dict[str, Any] = {}
+        for field in self.settings_cls.model_fields.values():
+            for alias in _env_aliases(field):
+                path = os.environ.get(f"{alias}_FILE")
+                if not path:
+                    continue
+                try:
+                    # Keyed by the alias, not the field name: these fields
+                    # declare a validation_alias, so that is the name the model
+                    # resolves them under.
+                    values[alias] = Path(path).read_text(encoding="utf-8").rstrip("\r\n")
+                except OSError as exc:
+                    # Failing loudly beats booting with a silently empty
+                    # secret: an unreadable root key would surface much later
+                    # as undecryptable credentials.
+                    raise RuntimeError(
+                        f"{alias}_FILE is set but {path} could not be read: {exc}"
+                    ) from exc
+                break
+        return values
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(extra="ignore")
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        # Ahead of `env_settings`, because earlier sources win: `<VAR>_FILE`
+        # takes precedence over a directly-set `<VAR>` (see the source's docs).
+        return (
+            init_settings,
+            _FileBackedEnvSource(settings_cls),
+            env_settings,
+            dotenv_settings,
+            file_secret_settings,
+        )
 
     # SEC-C1 / multi-tenancy foundation (§10.1): `database_url` is the
     # **admin/owner** connection — it owns the schema and can create roles, so

@@ -42,9 +42,18 @@ x-app-env: &app-env
   TAMTREE_TEMPORAL_ADDRESS: temporal:7233
   TAMTREE_TEMPORAL_NAMESPACE_RUNS: tamtree-runs
   TAMTREE_TEMPORAL_NAMESPACE_SYSTEM: tamtree-system
-  # Single-node object store: a shared host volume. (Cross-host multi-node needs
-  # an S3 backend — not yet implemented, so no S3/MULTI_NODE knobs here.)
-  TAMTREE_OBJECT_STORE: file:///data/objects
+  # Single-node object store: a shared host volume. Overridable, because the
+  # `minio` profile (and any BYO S3-compatible bucket) is switched on from .env
+  # rather than by editing this file:
+  #   TAMTREE_OBJECT_STORE=s3://tamtree
+  #   TAMTREE_S3_ENDPOINT_URL=http://minio:9000
+  # Multi-node still refuses file:// at boot (A5) — that check is untouched.
+  TAMTREE_OBJECT_STORE: ${TAMTREE_OBJECT_STORE:-file:///data/objects}
+  TAMTREE_S3_ENDPOINT_URL: ${TAMTREE_S3_ENDPOINT_URL:-}
+  TAMTREE_S3_REGION: ${TAMTREE_S3_REGION:-}
+  # Standard AWS chain, read by boto3 for any s3:// store (MinIO included).
+  AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+  AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
   # Empty ⇒ KBs use built-in pgvector. Set to http://qdrant:6333 with --profile qdrant.
   TAMTREE_QDRANT_URL: ${TAMTREE_QDRANT_URL:-}
   TAMTREE_PUBLIC_URL: ${TAMTREE_PUBLIC_URL:-http://localhost:8000}
@@ -193,8 +202,52 @@ services:
     ports:
       - "11434:11434"
 
+  # ---- profile: minio — S3-compatible object store (D-DI10) -----------------
+  # The base shape keeps objects on a local volume (`file:///data/objects`),
+  # which is correct for one host and refused outright in any multi-node shape
+  # (A5 — with TAMTREE_MULTI_NODE=true the boot rejects file://). This profile
+  # is the answer for multi-host, and the local stand-in for S3 when you want to
+  # rehearse that shape first.
+  #
+  #   docker compose --profile minio up -d
+  #
+  # then point the app at it in .env:
+  #
+  #   TAMTREE_OBJECT_STORE=s3://tamtree
+  #   TAMTREE_S3_ENDPOINT_URL=http://minio:9000
+  #   AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY   (the values in the two files)
+  #
+  # Credentials come from files rather than a default password written into the
+  # compose file — see secrets/README.md. MinIO is AGPL-3.0 and runs as a
+  # separate process; the app links only Apache-2.0 S3 client code.
+  minio:
+    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+    profiles: ["minio"]
+    command: ["server", "/data"] # no --console-address: the console stays off
+    environment:
+      MINIO_ROOT_USER_FILE: /run/secrets/minio_root_user
+      MINIO_ROOT_PASSWORD_FILE: /run/secrets/minio_root_password
+    secrets:
+      - minio_root_user
+      - minio_root_password
+    volumes:
+      - minio:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
   # ---- profile: qdrant — external vector store (else KBs use pgvector) -------
   # Set TAMTREE_QDRANT_URL=http://qdrant:6333 on the app (see .env.example).
+  #
+  # NB (2026-07-27): the production image cannot reach Qdrant. The adapter was
+  # extracted to plugins/tamtree-vectorstore-qdrant/ as a dev-only dependency,
+  # and the image installs neither. Starting this profile gives you a healthy
+  # Qdrant that nothing talks to — knowledge bases keep using pgvector. To use
+  # it in production, declare the plugin in your plugin set, run `tamtree plugin
+  # export-requirements`, and rebuild the image. See docs/ops/deployment-review.md.
   qdrant:
     image: qdrant/qdrant:v1.18.3
     profiles: ["qdrant"]
@@ -203,8 +256,18 @@ services:
     ports:
       - "6333:6333"
 
+# File-backed secrets. Docker mounts each at /run/secrets/<name> inside the
+# containers that ask for it, so the value never appears in `docker inspect`.
+# The files are gitignored; secrets/README.md says how to create them.
+secrets:
+  minio_root_user:
+    file: ./secrets/minio_root_user.txt
+  minio_root_password:
+    file: ./secrets/minio_root_password.txt
+
 volumes:
   pgdata:
   objects:
   ollama:
   qdrant:
+  minio:

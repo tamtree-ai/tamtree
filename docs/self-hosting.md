@@ -299,3 +299,69 @@ tenant-facing extension path is the declarative tier
   `rediss://` for Redis, TLS/mTLS for Temporal. A prod boot logs a warning for
   any plaintext backing connection (it warns rather than refuses — private
   networks are legitimate).
+
+### Keep secrets out of the environment
+
+Anything passed as an environment variable is readable by anyone who can run
+`docker inspect`, and it lands in shell history. On Compose that includes the
+root key, the JWT secret, and three database URLs with passwords in them.
+
+Every setting can instead be read from a file, by appending `_FILE` to the
+variable name and pointing it at a path:
+
+```sh
+TAMTREE_ROOT_KEY_FILE=/run/secrets/root_key
+```
+
+The value is read at startup and a single trailing newline is stripped.
+`*_FILE` wins over the direct variable if both are set, and an unreadable file
+stops the boot rather than starting with an empty secret.
+
+The production overlay wires this to Docker's own `secrets:`, so each value
+exists only as a file inside the containers that need it:
+
+```sh
+cd deploy/docker
+./secrets/init.sh                 # root key, JWT secret, per-role DB URLs
+chmod 700 secrets && chmod 600 secrets/*.txt
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+```
+
+`deploy/docker/secrets/` is gitignored apart from its README and that script.
+
+To confirm it worked, look for what is no longer there:
+
+```sh
+docker inspect tamtree-tamtree-1 | grep ROOT_KEY
+#   TAMTREE_ROOT_KEY=                              <- empty
+#   TAMTREE_ROOT_KEY_FILE=/run/secrets/root_key
+```
+
+One gap to know about: the bundled Postgres container still takes
+`POSTGRES_PASSWORD` from its environment, because that is where the official
+image reads it. What these files protect is the application's connection to it.
+Where the difference matters, use the image's own `POSTGRES_PASSWORD_FILE`, or a
+managed database whose credentials never touch this host.
+
+### Object storage beyond one host
+
+The bundled shape keeps objects on a local volume, which is correct for a single
+host and refused outright when `TAMTREE_MULTI_NODE=true`. For anything
+multi-host, point Tamtree at an S3-compatible bucket — your provider's, or the
+bundled MinIO:
+
+```sh
+docker compose --profile minio -f docker-compose.yml -f docker-compose.prod.yml up -d
+```
+
+then in `.env`:
+
+```sh
+TAMTREE_OBJECT_STORE=s3://tamtree
+TAMTREE_S3_ENDPOINT_URL=http://minio:9000
+AWS_ACCESS_KEY_ID=...
+AWS_SECRET_ACCESS_KEY=...
+```
+
+Create the bucket once (`mc mb local/tamtree`). MinIO's credentials come from
+the same `secrets/` directory, not from a default password in the compose file.

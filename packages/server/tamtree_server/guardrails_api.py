@@ -28,12 +28,6 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
-from tamtree_ai.guardrail_summary_prompt import (
-    SUMMARY_PROMPT_VERSION,
-    SUMMARY_SYSTEM_PROMPT,
-    detector_display_name,
-    render_data_block,
-)
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.guardrails import detector_tier
 
@@ -719,6 +713,11 @@ async def _build_summary_data(
     `tamtree_ai.guardrail_summary_prompt.render_data_block`) and its
     staleness fingerprint (D1/D3) from one consistent read of the
     workspace's current rules, checks and recent activity."""
+    # Deferred, like every other server → ai import: `packages/ai` is not in
+    # the minimal kernel environment, and §20.1 requires the API to boot
+    # without it. A module-scope import here fails `make kernel-smoke`.
+    from tamtree_ai.guardrail_summary_prompt import SUMMARY_PROMPT_VERSION, detector_display_name
+
     detectors = _registry(request).guardrails()
     async with _tx(deps, workspace_id) as conn:
         (
@@ -893,6 +892,8 @@ async def generate_guardrail_summary(
     gets no AI summary at all; D2's mechanical summary already covers that
     case, so this 409s rather than silently falling back to it.
     """
+    from tamtree_ai.guardrail_summary_prompt import SUMMARY_SYSTEM_PROMPT, render_data_block
+
     if deps.crypto is None:
         raise ApiError(503, "unavailable", "AI checks aren't configured on this deployment.")
     async with _tx(deps, ctx.workspace_id) as conn:

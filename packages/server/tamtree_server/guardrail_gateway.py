@@ -20,6 +20,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_sdk.guardrails import GuardrailEventRecord, GuardrailRule
 
+from tamtree_server import telemetry
+
 __all__ = ["PgGuardrailGateway"]
 
 _JUDGE_SETTING = "guardrail_model_profile"
@@ -156,6 +158,11 @@ class PgGuardrailGateway:
                 ),
                 record.model_dump(),
             )
+        # OB2-T2/T3: both tiers land here, so this is the one place the trust
+        # layer becomes visible to Prometheus and to exported traces. After the
+        # commit and fail-soft on the telemetry side — observability never fails
+        # a guardrail write, and never blocks the check that produced it.
+        telemetry.record_guardrail_event(record)
 
     async def chunk_texts(self, workspace_id: str, chunk_ids: list[str]) -> list[str]:
         if not chunk_ids:

@@ -54,6 +54,9 @@ async def test_metrics_endpoint_exposes_the_registry() -> None:
         "tamtree_steps_total",
         "tamtree_tokens_total",
         "tamtree_cost_usd_total",
+        # OB2-T2: the trust layer is scrapeable, not only visible in the UI.
+        "tamtree_guardrail_events_total",
+        "tamtree_guardrail_fail_open_total",
     ):
         assert name in body
 

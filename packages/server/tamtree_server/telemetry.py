@@ -53,6 +53,7 @@ from tamtree_sdk.events import CREW_STEP_ID
 
 if TYPE_CHECKING:
     from tamtree_engine import StepRecord
+    from tamtree_sdk.guardrails import GuardrailEventRecord
 
 logger = logging.getLogger("tamtree.telemetry")
 
@@ -85,6 +86,27 @@ _PKG_BUILD_DURATION = Histogram(
     "Wall-clock duration of a Code-node package cache build (install).",
     ["language"],
     buckets=(0.5, 1, 2, 5, 10, 20, 30, 45, 60),
+)
+
+# OB2-T2 (WS4): the trust layer's operator-facing signal. `guardrail_events`
+# feeds the Trust page, but a page nobody is watching is not an alerting story —
+# these are what an operator can page on. Label cardinality is bounded: `action`
+# is the closed WS4 applied-action vocabulary (7 values), `tier` is 2, and
+# `detector` is the set of *installed* detector plugins, which an operator
+# chooses.
+_GUARDRAIL_EVENTS = Counter(
+    "tamtree_guardrail_events_total",
+    "Guardrail decisions recorded, by detector, applied action and tier.",
+    ["detector", "action", "tier"],
+)
+# A detector that crashes and is not fail-closed lets the text through with a
+# warning event — the failure mode that is invisible in the product but changes
+# what the platform is actually enforcing. Fail-*closed* errors need no counter
+# of their own: they arrive above as `action="block"`.
+_GUARDRAIL_FAIL_OPEN = Counter(
+    "tamtree_guardrail_fail_open_total",
+    "Guardrail detectors that errored and let the text through (fail-open).",
+    ["detector"],
 )
 
 _TERMINAL_STEP = frozenset({"succeeded", "failed", "skipped"})
@@ -520,6 +542,28 @@ def record_llm_call(
         )
     except Exception:  # pragma: no cover - defensive
         logger.debug("llm call telemetry failed", exc_info=True)
+
+
+def record_guardrail_event(record: GuardrailEventRecord) -> None:
+    """OB2-T2: one guardrail decision, counted.
+
+    Called from `PgGuardrailGateway.record_event` after the INSERT commits, so
+    the counters describe decisions that are actually in the log. Fail-soft and
+    Prometheus-free on the gateway side: a metrics problem must never fail a
+    guardrail write, and the trust plane must never depend on telemetry being
+    configured.
+
+    OB2-D1: the record's `detail` may quote the matched text and is never
+    touched here — only the decision's shape becomes a label.
+    """
+    try:
+        _GUARDRAIL_EVENTS.labels(
+            detector=record.detector, action=record.action, tier=record.tier
+        ).inc()
+        if record.detector_error and record.action != "block":
+            _GUARDRAIL_FAIL_OPEN.labels(detector=record.detector).inc()
+    except Exception:  # pragma: no cover - defensive
+        logger.debug("guardrail telemetry failed", exc_info=True)
 
 
 def send_test_span(*, workspace_id: str) -> dict[str, Any]:

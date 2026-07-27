@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { useWorkspaceGuard, type SessionUser, type WorkspaceMembership } from '../lib/session';
-import { WorkspaceSwitcher } from './AppShell';
+import { AppShell, WorkspaceSwitcher } from './AppShell';
 
 // Radix Popover positions against real layout jsdom lacks — standard shims.
 beforeAll(() => {
@@ -229,6 +229,39 @@ describe('WorkspaceSwitcher', () => {
       await screen.findByText('A workspace must keep at least one owner'),
     ).toBeInTheDocument();
     expect(clearSpy).not.toHaveBeenCalled(); // no cache wipe on a failed leave
+  });
+});
+
+// -- sidebar active state ------------------------------------------------------
+
+function mountShell(path: string) {
+  stubApi({ me: userIn('wsA', 'Alpha'), workspaces: [alpha] });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[path]}>
+        <AppShell />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+const current = (name: string) =>
+  screen.getByRole('link', { name }).getAttribute('aria-current');
+
+describe('AppShell sidebar', () => {
+  it('marks only Observability on /settings/observability', async () => {
+    mountShell('/settings/observability');
+    await screen.findByRole('link', { name: 'Settings' });
+    expect(current('Observability')).toBe('page');
+    expect(current('Settings')).toBeNull();
+  });
+
+  it('still marks Settings on /settings and its other children', async () => {
+    mountShell('/settings/members');
+    await screen.findByRole('link', { name: 'Settings' });
+    expect(current('Settings')).toBe('page');
+    expect(current('Observability')).toBeNull();
   });
 });
 

@@ -47,6 +47,7 @@ reading one file. Re-verify before acting on a row — this document ages the mo
 | 22 | The curated Media node needs `ffmpeg`, which the image does not install | **referred** |
 | 23 | Nothing creates future table partitions — trace rows drop silently after ~2 months | **referred**, visibility owned by P2.3/P3.3/P4.2 |
 | 24 | `journey.sh` is documented as release-blocking CI and is in no workflow | **referred** |
+| 25 | **The production image did not build at all** — two workspace members were never copied | **fixed in P1.2** |
 
 ---
 
@@ -394,3 +395,39 @@ a fixture-auth defect.
 **Disposition: referred** — a one-line docs correction, plus a decision about whether the journey
 *should* be a CI gate. Recorded here because this review inherited the false claim into its own
 gate list before catching it.
+
+## 25. The production image did not build — **fixed**
+
+Found by trying to build it. `docker compose build` failed at
+`uv sync --frozen --no-dev --no-editable`:
+
+```
+error: Failed to determine installation plan
+  Caused by: Distribution not found at: file:///app/packages/authoring
+```
+
+`uv sync --frozen` resolves the **whole workspace**, so every member listed in the root
+`[tool.uv.workspace] members` must exist on disk — even members this image never installs. Three
+were missing from the Dockerfile's `COPY` set: `packages/authoring`, `packages/testkit`, and
+`plugins/tamtree-vectorstore-qdrant`. The first two became workspace members when the
+developer-platform work merged (`e319342`, 2026-07-25); the Dockerfile's last change predates that
+and its comment still read "all 9 members".
+
+So the production image had been unbuildable for two days, which also means the `build-image` CI
+job — and every job downstream of it, including both smokes — cannot have been passing on `main`.
+
+**Disposition: fixed here** (P1.2, in `deploy/docker/Dockerfile`), because it is a `deploy/` file
+and every measurement, smoke and phase in this workstream is blocked without it. Manifest-only
+copies are enough: uv needs the member to *resolve*, not to install.
+
+**Two things this surfaced that are working as designed, and one to watch:**
+
+- Not shipping `tamtree_authoring` in the runtime image is correct — import-linter Rule 6 forbids a
+  service depending on the authoring SDK, and `tamtree compile` deliberately shells out to
+  `python -m tamtree_authoring` as a subprocess rather than importing it.
+- Which means `tamtree compile` is offered by the CLI inside the production image and **cannot
+  work there**. Harmless (it is a developer-machine verb) but worth either hiding or erroring
+  clearly. Not fixed here.
+- Nothing in the repository would have caught this except building the image. If `build-image` is
+  in fact red on `main`, the more interesting question is why that was not noticed — that is a CI
+  signal problem, not a Dockerfile problem.

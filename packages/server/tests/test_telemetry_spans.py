@@ -12,7 +12,7 @@ D7 is checked too: nothing is exported until an exporter is named, and prompt
 
 import os
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from tamtree_engine import StepRecord
@@ -29,41 +29,6 @@ class _Settings:
         self.otel_traces_exporter = exporter
         self.otel_exporter_otlp_endpoint = endpoint
         self.otel_service_name = "tamtree-test"
-
-
-class _Spans:
-    """An in-memory tracer bound straight to `telemetry._TRACER`.
-
-    Deliberately not via `configure_telemetry`: OTel refuses to replace the
-    process-global TracerProvider once set, so a fixture that went through the
-    global would silently record into whichever provider won the race. Owning
-    the provider here keeps these assertions about `_emit_span`'s parentage —
-    which is what OB-D4 changed — rather than about global setup, which the
-    exporter-seam tests below cover on their own.
-    """
-
-    def __init__(self) -> None:
-        from opentelemetry.sdk.trace import TracerProvider
-        from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-        from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
-
-        self.exporter = InMemorySpanExporter()
-        self.provider = TracerProvider(id_generator=cast(Any, telemetry._ForcedIdGenerator()))
-        self.provider.add_span_processor(SimpleSpanProcessor(self.exporter))
-        self.tracer = self.provider.get_tracer("tamtree.runs.test")
-
-    def finished(self) -> Any:
-        self.provider.force_flush()
-        return self.exporter.get_finished_spans()
-
-
-@pytest.fixture
-def spans() -> Any:
-    recorder = _Spans()
-    saved = telemetry._TRACER
-    telemetry._TRACER = recorder.tracer
-    yield recorder
-    telemetry._TRACER = saved
 
 
 def _step(run_id: str, node_id: str, **overrides: Any) -> StepRecord:

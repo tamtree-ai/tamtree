@@ -17,6 +17,7 @@ from typing import Any
 from prometheus_client import REGISTRY
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_sdk.events import CREW_STEP_ID
 from tamtree_sdk.guardrails import GuardrailEventRecord
 from tamtree_server import telemetry
 from tamtree_server.guardrail_gateway import PgGuardrailGateway
@@ -105,6 +106,245 @@ def test_the_seam_is_fail_soft() -> None:
             raise RuntimeError("no")
 
     telemetry.record_guardrail_event(Exploding())  # type: ignore[arg-type]
+
+
+# -- OB2-T3: verdicts on the exported trace ------------------------------------
+
+RUN = "44444444-4444-4444-4444-444444444444"
+
+
+def _guardrail(run_id: str = RUN, **over: Any) -> GuardrailEventRecord:
+    return _record(**({"run_id": run_id, "step_id": "agent-1"} | over))
+
+
+def test_a_verdict_becomes_a_child_span_under_its_step(spans: Any) -> None:
+    """OB2-D3, amended: the overview said inline verdicts would be span
+    *events*, but the step span is already ended by `record_step_finished` by
+    the time a verdict is recorded, and a span cannot gain an event after it
+    ends. A child span is the only honest shape for either tier."""
+    telemetry.record_guardrail_event(_guardrail(), event_id="e-1")
+
+    span = spans.finished()[0]
+    assert span.name == "guardrail.pii"
+    assert span.parent.span_id == telemetry._step_span_id(RUN, "agent-1")
+    assert span.context.trace_id == telemetry._run_trace_ids(RUN)[0]
+
+
+def test_a_crew_verdict_hangs_off_the_run_span(spans: Any) -> None:
+    """Same rule as `gen_ai.chat`: a crew segment emits no step span, so naming
+    a step id as parent would point at a span that never arrives."""
+    telemetry.record_guardrail_event(_guardrail(step_id=CREW_STEP_ID), event_id="e-2")
+
+    _, run_span_id = telemetry._run_trace_ids(RUN)
+    assert spans.finished()[0].parent.span_id == run_span_id
+
+
+def test_a_verdict_with_no_step_hangs_off_the_run_span(spans: Any) -> None:
+    telemetry.record_guardrail_event(_guardrail(step_id=None), event_id="e-3")
+
+    _, run_span_id = telemetry._run_trace_ids(RUN)
+    assert spans.finished()[0].parent.span_id == run_span_id
+
+
+def test_an_async_verdict_after_the_run_span_still_joins_the_same_trace(spans: Any) -> None:
+    """The point of the deterministic-id scheme: an async-tier verdict lands
+    from a different activity, long after the run span shipped, and the backend
+    still assembles it into the same trace from the ids alone."""
+    telemetry.record_run_finished(
+        run_id=RUN,
+        workspace_id="ws-1",
+        flow_id="flow-1",
+        status="succeeded",
+        duration_seconds=1.0,
+        tokens_in=0,
+        tokens_out=0,
+        cost_usd=0.0,
+    )
+    telemetry.record_guardrail_event(
+        _guardrail(detector="judge", tier="async", action="flag"), event_id="e-4"
+    )
+
+    finished = spans.finished()
+    assert {span.name for span in finished} == {"run", "guardrail.judge"}
+    assert len({span.context.trace_id for span in finished}) == 1
+
+
+def test_the_span_carries_the_decision_shape_and_never_the_detail(spans: Any) -> None:
+    """OB2-D1: a verdict's shape is metadata and exports; `detail` may quote the
+    matched text — the very thing the detector fired on — and never does."""
+    telemetry.record_guardrail_event(
+        _guardrail(
+            detector="pii",
+            action="redact",
+            direction="out",
+            confidence=0.82,
+            detail="matched ssn 123-45-6789",
+        ),
+        event_id="e-5",
+    )
+
+    attributes = spans.finished()[0].attributes
+    assert attributes["tamtree.guardrail.detector"] == "pii"
+    assert attributes["tamtree.guardrail.action"] == "redact"
+    assert attributes["tamtree.guardrail.tier"] == "inline"
+    assert attributes["tamtree.guardrail.direction"] == "out"
+    assert attributes["tamtree.guardrail.confidence"] == 0.82
+    assert attributes["tamtree.guardrail.detector_error"] is False
+    assert attributes["tamtree.run_id"] == RUN
+    assert attributes["tamtree.workspace_id"] == "ws-1"
+    assert attributes["tamtree.step_id"] == "agent-1"
+    assert "123-45-6789" not in repr(dict(attributes))
+
+
+def test_the_detail_stays_off_the_span_even_with_content_export_on(
+    spans: Any, monkeypatch: Any
+) -> None:
+    """Unlike a prompt or an error message, a guardrail `detail` has no opt-in
+    that lets it out: it is the matched text of a check that fired, so there is
+    no configuration in which exporting it is what the operator asked for."""
+    monkeypatch.setenv("TAMTREE_OTEL_CONTENT", "1")
+    telemetry.record_guardrail_event(_guardrail(detail="matched ssn 123-45-6789"), event_id="e-6")
+
+    span = spans.finished()[0]
+    assert "123-45-6789" not in repr(dict(span.attributes))
+    assert "123-45-6789" not in repr(span.status.description)
+
+
+def test_a_blocked_verdict_marks_the_span_error(spans: Any) -> None:
+    """OB2-D2 names blocked outcomes alongside failures: something the platform
+    refused to let through is what an operator wants their trace view to
+    surface."""
+    from opentelemetry.trace import StatusCode
+
+    telemetry.record_guardrail_event(_guardrail(action="block"), event_id="e-7")
+
+    assert spans.finished()[0].status.status_code is StatusCode.ERROR
+
+
+def test_a_non_blocking_verdict_stays_unset(spans: Any) -> None:
+    """A redaction did its job and the run carried on; a flag is a note. Neither
+    is a fault, and painting them red trains operators to ignore the colour —
+    the same reasoning that keeps `cancelled` runs UNSET (OB2-T1)."""
+    from opentelemetry.trace import StatusCode
+
+    telemetry.record_guardrail_event(_guardrail(action="redact"), event_id="e-8a")
+    telemetry.record_guardrail_event(_guardrail(action="flag"), event_id="e-8b")
+
+    assert {span.status.status_code for span in spans.finished()} == {StatusCode.UNSET}
+
+
+def test_two_verdicts_from_one_detector_in_one_step_get_distinct_spans(spans: Any) -> None:
+    """The identity has to come from the event row, not from the decision's
+    shape: a detector that fires twice in a step produces two identical shapes,
+    and two spans sharing an id are one span to any backend."""
+    telemetry.record_guardrail_event(_guardrail(), event_id="row-a")
+    telemetry.record_guardrail_event(_guardrail(), event_id="row-b")
+
+    finished = spans.finished()
+    assert len({span.context.span_id for span in finished}) == 2
+
+
+def test_the_span_id_is_a_pure_function_of_the_event_row() -> None:
+    """Re-exported spans must land on the same id, or one decision shows up
+    twice in the trace."""
+    assert telemetry._guardrail_span_id(RUN, "agent-1", "row-a") == telemetry._guardrail_span_id(
+        RUN, "agent-1", "row-a"
+    )
+    assert telemetry._guardrail_span_id(RUN, "agent-1", "row-a") != telemetry._guardrail_span_id(
+        RUN, "agent-1", "row-b"
+    )
+    # ...and namespaced away from the model-call children of the same step.
+    assert telemetry._guardrail_span_id(RUN, "agent-1", "1") != telemetry._child_span_id(
+        RUN, "agent-1", 1
+    )
+
+
+def test_a_verdict_with_no_run_is_counted_but_not_traced(spans: Any) -> None:
+    """A trace is a run. A guardrail can fire outside one (the record's `run_id`
+    is optional), and there is no trace for that span to join — inventing a
+    trace id from nothing would scatter orphan single-span traces across the
+    backend."""
+    labels = {"detector": "standalone", "action": "redact", "tier": "inline"}
+    before = _sample("tamtree_guardrail_events_total", labels)
+
+    telemetry.record_guardrail_event(_record(detector="standalone", run_id=None), event_id="e-9")
+
+    assert spans.finished() == ()
+    assert _sample("tamtree_guardrail_events_total", labels) == before + 1
+
+
+def test_a_span_failure_does_not_cost_the_counters(spans: Any) -> None:
+    """The two planes fail independently: a tracer problem must not silently
+    stop the metric an operator alerts on."""
+    labels = {"detector": "pii", "action": "redact", "tier": "inline"}
+    before = _sample("tamtree_guardrail_events_total", labels)
+
+    class Exploding:
+        def start_span(self, *args: Any, **kwargs: Any) -> Any:
+            raise RuntimeError("tracer down")
+
+    saved = telemetry._TRACER
+    telemetry._TRACER = Exploding()
+    try:
+        telemetry.record_guardrail_event(_guardrail(), event_id="e-10")
+    finally:
+        telemetry._TRACER = saved
+
+    assert _sample("tamtree_guardrail_events_total", labels) == before + 1
+
+
+async def test_the_gateway_traces_the_row_it_just_wrote(
+    admin_engine: AsyncEngine, spans: Any
+) -> None:
+    """The span identity is the `guardrail_events` row id, so the INSERT has to
+    hand it back — the row is the only stable identity a decision has (the
+    record itself carries no seq, and its shape collides)."""
+    workspace_id = str(uuid.uuid4())
+    run_id = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, 'gspan', :slug)"),
+            {"id": workspace_id, "slug": f"gspan-{uuid.uuid4().hex[:8]}"},
+        )
+
+    gateway = PgGuardrailGateway(admin_engine)
+    await gateway.record_event(
+        _record(workspace_id=workspace_id, run_id=run_id, step_id="agent-1", detector="pii")
+    )
+
+    async with admin_engine.begin() as conn:
+        row_id = (
+            await conn.execute(
+                text(
+                    "SELECT id FROM guardrail_events WHERE workspace_id = :ws"
+                    " AND created_at >= now() - interval '1 hour'"
+                ),
+                {"ws": workspace_id},
+            )
+        ).scalar_one()
+
+    span = spans.finished()[0]
+    assert span.name == "guardrail.pii"
+    assert span.context.span_id == telemetry._guardrail_span_id(run_id, "agent-1", str(row_id))
+
+
+async def test_the_writer_roles_may_read_back_the_id_they_just_inserted(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """`RETURNING` needs SELECT on the returned column, not just INSERT — and
+    the guardrail tiers write as `tamtree_engine`/`tamtree_ai` under forced RLS,
+    never as the owner. 0022 grants both roles SELECT, so this holds; the test
+    is here because a missing grant would fail only in production, where the
+    admin-engine tests above would still be green."""
+    workspace_id = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, 'grole', :slug)"),
+            {"id": workspace_id, "slug": f"grole-{uuid.uuid4().hex[:8]}"},
+        )
+
+    gateway = PgGuardrailGateway(engine_role_engine)
+    await gateway.record_event(_record(workspace_id=workspace_id, run_id=str(uuid.uuid4())))
 
 
 async def test_the_gateway_records_the_decision_after_the_insert_commits(

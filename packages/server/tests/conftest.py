@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 import tamtree_server
@@ -16,6 +17,50 @@ from testcontainers.redis import RedisContainer
 MIGRATIONS_DIR = Path(tamtree_server.__file__).parent / "migrations"
 APP_ROLE_PASSWORD = "app-test-password"  # test-container-only
 ENGINE_ROLE_PASSWORD = "engine-test-password"  # test-container-only
+
+
+class SpanRecorder:
+    """An in-memory tracer bound straight to `telemetry._TRACER`.
+
+    Deliberately not via `configure_telemetry`: OTel refuses to replace the
+    process-global TracerProvider once set, so a fixture that went through the
+    global would silently record into whichever provider won the race. Owning
+    the provider here keeps the assertions about what the emission seams do —
+    parentage, ids, status, attributes — rather than about global setup, which
+    the exporter-seam tests cover on their own.
+    """
+
+    def __init__(self) -> None:
+        from opentelemetry.sdk.trace import TracerProvider
+        from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+        from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+        from tamtree_server import telemetry
+
+        self.exporter = InMemorySpanExporter()
+        self.provider = TracerProvider(id_generator=cast(Any, telemetry._ForcedIdGenerator()))
+        self.provider.add_span_processor(SimpleSpanProcessor(self.exporter))
+        self.tracer = self.provider.get_tracer("tamtree.runs.test")
+
+    def finished(self) -> Any:
+        self.provider.force_flush()
+        return self.exporter.get_finished_spans()
+
+
+@pytest.fixture
+def spans() -> Iterator[SpanRecorder]:
+    """Capture whatever the telemetry seams emit, for the duration of one test.
+
+    Shared by the span-hierarchy, guardrail-verdict and tool-call suites — all
+    three assert against `_emit_span`'s output, and each standing up its own
+    provider would be the same twenty lines three times.
+    """
+    from tamtree_server import telemetry
+
+    recorder = SpanRecorder()
+    saved = telemetry._TRACER
+    telemetry._TRACER = recorder.tracer
+    yield recorder
+    telemetry._TRACER = saved
 
 
 @pytest.fixture(scope="session")

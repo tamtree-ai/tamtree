@@ -148,21 +148,29 @@ class PgGuardrailGateway:
     async def record_event(self, record: GuardrailEventRecord) -> None:
         async with self._engine.begin() as conn:
             await self._begin(conn, record.workspace_id)
-            await conn.execute(
-                text(
-                    "INSERT INTO guardrail_events"
-                    " (workspace_id, run_id, step_id, detector, direction, tier,"
-                    "  action, detail, confidence, detector_error)"
-                    " VALUES (:workspace_id, :run_id, :step_id, :detector, :direction,"
-                    "  :tier, :action, :detail, :confidence, :detector_error)"
-                ),
-                record.model_dump(),
-            )
+            # OB2-T3: `RETURNING id` because the row is the only stable identity
+            # a decision has — the record carries no sequence, and its shape
+            # repeats when one detector fires twice in a step. The id keys the
+            # verdict's span, so a re-export lands on the same span rather than
+            # showing the decision twice.
+            event_id = (
+                await conn.execute(
+                    text(
+                        "INSERT INTO guardrail_events"
+                        " (workspace_id, run_id, step_id, detector, direction, tier,"
+                        "  action, detail, confidence, detector_error)"
+                        " VALUES (:workspace_id, :run_id, :step_id, :detector, :direction,"
+                        "  :tier, :action, :detail, :confidence, :detector_error)"
+                        " RETURNING id"
+                    ),
+                    record.model_dump(),
+                )
+            ).scalar_one()
         # OB2-T2/T3: both tiers land here, so this is the one place the trust
         # layer becomes visible to Prometheus and to exported traces. After the
         # commit and fail-soft on the telemetry side — observability never fails
         # a guardrail write, and never blocks the check that produced it.
-        telemetry.record_guardrail_event(record)
+        telemetry.record_guardrail_event(record, event_id=str(event_id))
 
     async def chunk_texts(self, workspace_id: str, chunk_ids: list[str]) -> list[str]:
         if not chunk_ids:

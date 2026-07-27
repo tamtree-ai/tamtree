@@ -111,6 +111,14 @@ _GUARDRAIL_FAIL_OPEN = Counter(
 
 _TERMINAL_STEP = frozenset({"succeeded", "failed", "skipped"})
 
+# OB2-D2 names blocked outcomes alongside failures as span-status `ERROR`:
+# something the platform refused to let through is what an operator wants a
+# trace view to surface. Nothing else in the applied-action vocabulary
+# qualifies — `redact` and `flag` are the check doing its job while the run
+# carried on, and `regenerate`/`escalate_to_human` are remediations rather than
+# refusals. Painting those red is the mistake OB2-T1 avoided for `cancelled`.
+_BLOCKING_ACTIONS = frozenset({"block"})
+
 # -- OpenTelemetry tracer (lazily configured; None ⇒ tracing is a no-op) --
 
 _TRACER: Any = None
@@ -336,6 +344,19 @@ def _child_span_id(run_id: str, node_id: str, seq: int) -> int:
     return int.from_bytes(digest[:8], "big") or 1
 
 
+def _guardrail_span_id(run_id: str, step_id: str, event_id: str) -> int:
+    """A guardrail verdict's span id — the same scheme with a `guardrail`
+    namespace, so a verdict and a model call in one step can never collide.
+
+    Keyed on the `guardrail_events` row id, because a decision's *shape* is not
+    an identity: one detector firing twice in a step produces two decisions with
+    identical `(detector, direction, tier, action)`, and two spans sharing an id
+    are one span to any backend.
+    """
+    digest = hashlib.sha256(f"{run_id}:{step_id}:guardrail:{event_id}".encode()).digest()
+    return int.from_bytes(digest[:8], "big") or 1
+
+
 class _ForcedIdGenerator:
     """`IdGenerator` that hands back the id the caller just computed.
 
@@ -544,17 +565,21 @@ def record_llm_call(
         logger.debug("llm call telemetry failed", exc_info=True)
 
 
-def record_guardrail_event(record: GuardrailEventRecord) -> None:
-    """OB2-T2: one guardrail decision, counted.
+def record_guardrail_event(record: GuardrailEventRecord, *, event_id: str | None = None) -> None:
+    """OB2-T2/T3: one guardrail decision, counted and traced.
 
     Called from `PgGuardrailGateway.record_event` after the INSERT commits, so
-    the counters describe decisions that are actually in the log. Fail-soft and
+    both planes describe decisions that are actually in the log. `event_id` is
+    that row's id — the span identity (see `_guardrail_span_id`). Fail-soft and
     Prometheus-free on the gateway side: a metrics problem must never fail a
     guardrail write, and the trust plane must never depend on telemetry being
     configured.
 
-    OB2-D1: the record's `detail` may quote the matched text and is never
-    touched here — only the decision's shape becomes a label.
+    The two planes fail independently, deliberately: a tracer problem must not
+    silently stop the counter an operator alerts on, and vice versa.
+
+    OB2-D1: the record's `detail` may quote the matched text and never leaves
+    this module — only the decision's shape becomes a label or an attribute.
     """
     try:
         _GUARDRAIL_EVENTS.labels(
@@ -564,6 +589,67 @@ def record_guardrail_event(record: GuardrailEventRecord) -> None:
             _GUARDRAIL_FAIL_OPEN.labels(detector=record.detector).inc()
     except Exception:  # pragma: no cover - defensive
         logger.debug("guardrail telemetry failed", exc_info=True)
+    _emit_guardrail_span(record, event_id)
+
+
+def _emit_guardrail_span(record: GuardrailEventRecord, event_id: str | None) -> None:
+    """OB2-T3: one verdict as a `guardrail.{detector}` span in its run's trace.
+
+    **A child span, for both tiers** — OB2-D3 wrote inline verdicts as span
+    *events* on the step span, which turns out to be impossible: `record_step`
+    ends that span before the verdict is recorded, and a span cannot gain an
+    event after it ends. Async-tier verdicts have it worse, arriving from a
+    different activity after the whole run span shipped. The deterministic-id
+    scheme is what makes the late child honest anyway: the backend assembles the
+    trace from ids, so a span exported minutes after its parent still lands in
+    the right place (OB-D4).
+
+    A verdict outside a run is counted but not traced: a trace *is* a run here,
+    and minting a trace id for a decision with no run would scatter orphan
+    single-span traces through the operator's backend.
+    """
+    if _TRACER is None or not record.run_id:
+        return
+    try:
+        step_id = record.step_id or ""
+        # A point in time, not an interval: the record carries the decision, not
+        # how long the detector took (that is the runner's timeout budget, and
+        # nothing persists it today).
+        now_ns = time.time_ns()
+        attrs: dict[str, Any] = {
+            "tamtree.run_id": record.run_id,
+            "tamtree.workspace_id": record.workspace_id,
+            "tamtree.guardrail.detector": record.detector,
+            "tamtree.guardrail.action": record.action,
+            "tamtree.guardrail.tier": record.tier,
+            "tamtree.guardrail.direction": record.direction,
+            "tamtree.guardrail.confidence": record.confidence,
+            "tamtree.guardrail.detector_error": record.detector_error,
+        }
+        if step_id:
+            attrs["tamtree.step_id"] = step_id
+        _emit_span(
+            record.run_id,
+            f"guardrail.{record.detector}",
+            attrs,
+            now_ns,
+            now_ns,
+            # No row id in hand means no stable identity to compute one from;
+            # a random id duplicates a re-export, where a derived one would
+            # collide with a sibling verdict — and a merged span is the worse
+            # failure. The gateway always passes the id.
+            span_id=(
+                _guardrail_span_id(record.run_id, step_id, event_id)
+                if event_id
+                else int.from_bytes(os.urandom(8), "big") or 1
+            ),
+            parent_span_id=_llm_parent_span_id(record.run_id, step_id),
+            # `""`, never the detail: the status marks the block, and the
+            # description would be the matched text (OB2-D1).
+            error="" if record.action in _BLOCKING_ACTIONS else None,
+        )
+    except Exception:  # pragma: no cover - defensive
+        logger.debug("guardrail span emission failed", exc_info=True)
 
 
 def send_test_span(*, workspace_id: str) -> dict[str, Any]:

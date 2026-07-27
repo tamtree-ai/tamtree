@@ -29,6 +29,7 @@ import json
 import logging
 import time
 from collections.abc import AsyncIterator, Iterable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
@@ -38,7 +39,7 @@ from tamtree_engine import ObjectStore
 from tamtree_sdk.events import RunEvent, TokenEvent
 
 from tamtree_server.events import TERMINAL_EVENTS, RedisRunEventStream
-from tamtree_server.telemetry import otel_content_enabled, record_llm_call
+from tamtree_server.telemetry import otel_content_enabled, record_llm_call, record_tool_call
 
 __all__ = [
     "CAPTURE_SETTING",
@@ -69,6 +70,39 @@ _INSERT = (
     " VALUES (:workspace_id, :run_id, :seq, :event, :member, :iteration, :step_id,"
     " CAST(:payload AS jsonb))"
 )
+
+
+def _ts_ns(value: Any) -> int:
+    """An event's ISO `ts` as epoch nanoseconds — the span clock for tool calls,
+    which are timed by the events themselves rather than by when the sink got
+    round to flushing them. Falls back to now for an unparseable stamp, so a bad
+    timestamp costs a duration, not the span."""
+    if isinstance(value, str):
+        try:
+            return int(datetime.fromisoformat(value).timestamp() * 1_000_000_000)
+        except ValueError:
+            pass
+    return time.time_ns()
+
+
+@dataclass(slots=True)
+class _PendingAct:
+    """OB2-T5: an `act` waiting for the `observe` that ends its tool call.
+
+    Held on the sink rather than resolved within one flush, because the two
+    events routinely land in different batches — the buffer flushes every 32
+    rows or 2 s, and a tool call takes as long as it takes. Pairing per flush
+    would report almost every call as unobserved, which is the one thing that
+    signal must not say when it isn't true.
+    """
+
+    run_id: str
+    workspace_id: str
+    seq: int
+    iteration: int
+    target: str
+    act_type: str
+    start_ns: int
 
 
 def _row(event: RunEvent, workspace_id: str) -> dict[str, Any]:
@@ -124,6 +158,11 @@ class PersistentRunEventSink:
         self._buffer: list[dict[str, Any]] = []
         self._last_flush = time.monotonic()
         self._lock: asyncio.Lock | None = None
+        # OB2-T5: acts awaiting their observe, per run. Mutated only under the
+        # flush lock. Emptied at `close_run`, which is where a run's unpaired
+        # acts become spans — so the map cannot grow past the tool calls
+        # currently in flight on this worker.
+        self._pending_acts: dict[str, list[_PendingAct]] = {}
 
     def _get_lock(self) -> asyncio.Lock:
         # Built lazily: the sink is constructed at boot, before the worker's
@@ -154,6 +193,7 @@ class PersistentRunEventSink:
     async def close_run(self, run_id: str) -> None:
         async with self._get_lock():
             await self._flush_locked()
+            self._flush_pending_acts(run_id)
         await self._inner.close_run(run_id)
 
     async def flush(self) -> None:
@@ -199,6 +239,7 @@ class PersistentRunEventSink:
                 "run_events flush failed; dropped %d trace row(s)", len(pending), exc_info=True
             )
         await self._emit_llm_spans(pending)
+        self._emit_tool_spans(pending)
 
     async def _emit_llm_spans(self, rows: list[dict[str, Any]]) -> None:
         """OB-T3: each captured model call as a `gen_ai.chat` span under its step.
@@ -240,6 +281,90 @@ class PersistentRunEventSink:
                 )
             except Exception:  # pragma: no cover - defensive: telemetry is never fatal
                 logger.debug("llm_call span emission failed", exc_info=True)
+
+    def _emit_tool_spans(self, rows: list[dict[str, Any]]) -> None:
+        """OB2-T5: each tool call as an `execute_tool` span, from the act/observe
+        pair that brackets it.
+
+        The events carry no call id, so the pairing is positional within an
+        iteration: one AI message can request several tools at once, and the
+        results come back in the order they were requested. That is the only
+        correlation the §17.4 vocabulary offers — widening it would mean adding
+        a field to a frozen event, which this task is not the place for.
+
+        An `observe` with no pending act is dropped rather than guessed at: the
+        `write_todos` tool reports as a `think` event but still produces a tool
+        message, so orphan observes are normal, and the event carries no tool
+        name to build a span from anyway.
+        """
+        for row in rows:
+            if row["event"] not in ("act", "observe"):
+                continue
+            try:
+                payload = json.loads(row["payload"])
+                if row["event"] == "act":
+                    self._pending_acts.setdefault(row["run_id"], []).append(
+                        _PendingAct(
+                            run_id=row["run_id"],
+                            workspace_id=row["workspace_id"],
+                            seq=int(row["seq"]),
+                            iteration=int(payload.get("iteration") or 0),
+                            target=str(payload.get("target") or ""),
+                            act_type=str(payload.get("act_type") or "tool"),
+                            start_ns=_ts_ns(payload.get("ts")),
+                        )
+                    )
+                    continue
+                act = self._take_pending_act(row["run_id"], int(payload.get("iteration") or 0))
+                if act is None:
+                    continue
+                record_tool_call(
+                    run_id=act.run_id,
+                    workspace_id=act.workspace_id,
+                    step_id=str(row["step_id"] or ""),
+                    seq=act.seq,
+                    tool_name=act.target,
+                    act_type=act.act_type,
+                    member=payload.get("member"),
+                    start_ns=act.start_ns,
+                    end_ns=max(_ts_ns(payload.get("ts")), act.start_ns),
+                    summary=payload.get("summary"),
+                )
+            except Exception:  # pragma: no cover - defensive: telemetry is never fatal
+                logger.debug("tool span emission failed", exc_info=True)
+
+    def _take_pending_act(self, run_id: str, iteration: int) -> _PendingAct | None:
+        """The oldest unobserved act of this iteration, removed from the queue."""
+        pending = self._pending_acts.get(run_id)
+        if not pending:
+            return None
+        for index, act in enumerate(pending):
+            if act.iteration == iteration:
+                return pending.pop(index)
+        return None
+
+    def _flush_pending_acts(self, run_id: str) -> None:
+        """The run is over: whatever act never got an observe never will.
+
+        Emitted as zero-duration spans marked unobserved rather than dropped —
+        "the last thing this run did was call X and never come back" is the
+        diagnosis, and a missing span looks like a tool that was never called.
+        """
+        for act in self._pending_acts.pop(run_id, []):
+            try:
+                record_tool_call(
+                    run_id=act.run_id,
+                    workspace_id=act.workspace_id,
+                    step_id="",
+                    seq=act.seq,
+                    tool_name=act.target,
+                    act_type=act.act_type,
+                    start_ns=act.start_ns,
+                    end_ns=act.start_ns,
+                    observed=False,
+                )
+            except Exception:  # pragma: no cover - defensive
+                logger.debug("dangling tool span emission failed", exc_info=True)
 
     async def _export_content(
         self, payload: dict[str, Any]

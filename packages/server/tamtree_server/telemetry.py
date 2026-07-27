@@ -344,6 +344,14 @@ def _child_span_id(run_id: str, node_id: str, seq: int) -> int:
     return int.from_bytes(digest[:8], "big") or 1
 
 
+def _tool_span_id(run_id: str, step_id: str, seq: int) -> int:
+    """A tool call's span id, keyed on the `act` event's per-run sequence — the
+    one coordinate that is stable across a re-export and unique per call, even
+    when a model asks for the same tool twice in one iteration."""
+    digest = hashlib.sha256(f"{run_id}:{step_id}:tool:{seq}".encode()).digest()
+    return int.from_bytes(digest[:8], "big") or 1
+
+
 def _guardrail_span_id(run_id: str, step_id: str, event_id: str) -> int:
     """A guardrail verdict's span id — the same scheme with a `guardrail`
     namespace, so a verdict and a model call in one step can never collide.
@@ -563,6 +571,68 @@ def record_llm_call(
         )
     except Exception:  # pragma: no cover - defensive
         logger.debug("llm call telemetry failed", exc_info=True)
+
+
+def record_tool_call(
+    *,
+    run_id: str,
+    workspace_id: str,
+    step_id: str,
+    seq: int,
+    tool_name: str,
+    act_type: str,
+    start_ns: int,
+    end_ns: int,
+    member: str | None = None,
+    observed: bool = True,
+    summary: str | None = None,
+) -> None:
+    """OB2-T5: one tool call as a gen_ai `execute_tool` span.
+
+    Tool calls were in the persisted agent trace but nowhere on the wire, so an
+    exported trace showed the model calls of an agent loop and nothing about
+    what the agent actually *did* — usually the slow part.
+
+    Called from the event sink's flush, which pairs the `act` that started the
+    call with the `observe` that ended it (§19: activity-side, replay-safe).
+    `observed=False` marks an act with no observe — a run that died mid-tool.
+    That span is worth exporting: "the last thing this run did was call X and
+    never come back" is the whole diagnosis, and dropping it hides exactly the
+    failure the operator is chasing.
+
+    The result summary is tool *output* and exports only under
+    `otel_content_enabled()` — a tool that reads a record returns that record.
+    The tool's name is metadata and always exports.
+    """
+    if _TRACER is None:
+        return
+    try:
+        attrs: dict[str, Any] = {
+            "tamtree.run_id": run_id,
+            "tamtree.workspace_id": workspace_id,
+            "gen_ai.operation.name": "execute_tool",
+            "gen_ai.tool.name": tool_name,
+            "gen_ai.tool.type": act_type,
+        }
+        if step_id:
+            attrs["tamtree.step_id"] = step_id
+        if member:
+            attrs["tamtree.crew.member"] = member
+        if not observed:
+            attrs["tamtree.tool.observed"] = False
+        if summary and otel_content_enabled():
+            attrs["tamtree.tool.result_summary"] = summary[:500]
+        _emit_span(
+            run_id,
+            f"execute_tool {tool_name}",
+            attrs,
+            start_ns,
+            end_ns,
+            span_id=_tool_span_id(run_id, step_id, seq),
+            parent_span_id=_llm_parent_span_id(run_id, step_id),
+        )
+    except Exception:  # pragma: no cover - defensive
+        logger.debug("tool call telemetry failed", exc_info=True)
 
 
 def record_guardrail_event(record: GuardrailEventRecord, *, event_id: str | None = None) -> None:

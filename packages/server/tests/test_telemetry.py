@@ -4,6 +4,7 @@ grouping. No database — the run-store integration lives in test_run_store.py."
 
 from collections.abc import Iterator
 from decimal import Decimal
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -120,7 +121,10 @@ def test_run_trace_ids_are_deterministic_and_valid() -> None:
 @pytest.fixture
 def in_memory_tracer() -> Iterator[InMemorySpanExporter]:
     exporter = InMemorySpanExporter()
-    provider = TracerProvider()
+    # OB-D4: spans are minted with computed ids, which needs the forced-id
+    # generator — without it the provider assigns random ones and the
+    # parentage assertions below could not hold.
+    provider = TracerProvider(id_generator=cast(Any, telemetry._ForcedIdGenerator()))
     provider.add_span_processor(SimpleSpanProcessor(exporter))
     saved = telemetry._TRACER
     telemetry._TRACER = provider.get_tracer("test")
@@ -146,12 +150,19 @@ def test_step_and_run_spans_share_one_trace_with_gen_ai_attrs(
     )
     spans = in_memory_tracer.get_finished_spans()
     assert {s.name for s in spans} == {"tamtree.llm_chat", "run"}
-    # "a run is a trace": both spans carry the run's deterministic trace id and
-    # hang off its synthetic root.
-    trace_id, root = telemetry._run_trace_ids("run-trace")
+    # "a run is a trace": both spans carry the run's deterministic trace id.
+    # OB-D4 changed the *shape* below them — the run span is now the trace root
+    # and the step hangs beneath it, where v1 made the two siblings under a
+    # synthetic extra root that no backend could render as a tree.
+    trace_id, run_span_id = telemetry._run_trace_ids("run-trace")
     for span in spans:
         assert span.context.trace_id == trace_id
-        assert span.parent is not None and span.parent.span_id == root
+
+    run_span = next(s for s in spans if s.name == "run")
+    step_span = next(s for s in spans if s.name == "tamtree.llm_chat")
+    assert run_span.parent is None
+    assert run_span.context.span_id == run_span_id
+    assert step_span.parent is not None and step_span.parent.span_id == run_span_id
 
     step = next(s for s in spans if s.name == "tamtree.llm_chat")
     assert step.attributes is not None

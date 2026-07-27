@@ -26,6 +26,7 @@ import { KnowledgeDetailPage } from './pages/KnowledgeDetailPage';
 import { KnowledgePage } from './pages/KnowledgePage';
 import { MemoriesPage } from './pages/MemoriesPage';
 import { ModelsPage } from './pages/ModelsPage';
+import { ObservabilityPage } from './pages/ObservabilityPage';
 import { PersonasPage } from './pages/PersonasPage';
 import { PluginsPage } from './pages/PluginsPage';
 import { Placeholder } from './pages/Placeholder';
@@ -80,6 +81,10 @@ export function App() {
           <Route path="/budgets" element={<BudgetsPage />} />
           <Route path="/credentials" element={<CredentialsPage />} />
           <Route path="/widgets" element={<WidgetsPage />} />
+          {/* Ahead of the `/settings/*` catch-all, which would otherwise
+              swallow it — and its own page rather than a Settings tab because
+              a viewer may read it while SettingsPage is admin-only (OB-T8). */}
+          <Route path="/settings/observability" element={<ObservabilityPage />} />
           <Route path="/settings/*" element={<SettingsPage />} />
           <Route path="*" element={<Placeholder title="Not found" lands="a valid route" />} />
         </Route>

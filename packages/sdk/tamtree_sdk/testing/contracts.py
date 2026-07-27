@@ -26,6 +26,7 @@ from tamtree_sdk.extensions import (
     SkillDocument,
     SkillSource,
     SourceDocument,
+    TelemetryExporter,
 )
 from tamtree_sdk.hooks import (
     AuditEntry,
@@ -86,6 +87,31 @@ class EvalJudgeContract:
         assert isinstance(result, JudgeScore)
         assert 1.0 <= result.score <= 5.0
         assert result.rationale
+
+
+class TelemetryExporterContract:
+    """OB-D3: a span exporter must build without touching the network.
+
+    `build` runs at process boot, before anything is serving. An exporter that
+    dials its collector there turns a wrong endpoint into a failed boot rather
+    than a disabled trace pipeline — which is precisely the D7 posture this
+    family must not break.
+    """
+
+    def make_exporter(self) -> TelemetryExporter:
+        raise NotImplementedError("override make_exporter()")
+
+    def test_declares_name(self) -> None:
+        exporter = self.make_exporter()
+        assert isinstance(exporter, TelemetryExporter)
+        assert isinstance(exporter.name, str) and exporter.name
+
+    def test_builds_a_span_exporter_from_plain_settings(self) -> None:
+        exporter = self.make_exporter()
+        built = exporter.build({})
+        assert built is not None
+        assert callable(getattr(built, "export", None)), "build() must return a SpanExporter"
+        assert callable(getattr(built, "shutdown", None))
 
 
 class MemoryStoreContract:

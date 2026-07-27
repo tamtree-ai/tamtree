@@ -246,6 +246,7 @@ lookup misses in silence.
 | `tamtree.vector_stores` | `VectorStoreAdapter` | `capabilities`, `delete`, `dense_search`, `ensure_collection`, `hybrid_search`, `keyword_search`, `upsert` | the entry-point name | `VectorStoreAdapterContract` |
 | `tamtree.credential_providers` | `CredentialProvider` | `delete`, `get`, `put` | the entry-point name | `CredentialProviderContract` |
 | `tamtree.tools` | `ToolRuntime` | `execute` | the entry-point name | `ToolRuntimeContract` |
+| `tamtree.telemetry_exporters` | `TelemetryExporter` | `build`, `name` | `name` (a Protocol member) | `TelemetryExporterContract` |
 | `tamtree.credential_types` | *(none — data)* | — | `spec.type`, which must equal it | *(none)* |
 
 ⚠️ **`tamtree.tools` gets no boot check.** It is the one live family absent from

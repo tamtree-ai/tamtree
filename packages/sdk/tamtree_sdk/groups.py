@@ -17,6 +17,12 @@ GROUP_VECTOR_STORES: Final = "tamtree.vector_stores"
 GROUP_EMBEDDING_PROVIDERS: Final = "tamtree.embedding_providers"
 GROUP_RERANKERS: Final = "tamtree.rerankers"
 GROUP_CREDENTIAL_PROVIDERS: Final = "tamtree.credential_providers"
+# OB-D3: where a run's spans go. Core ships `console` and `otlp` in-tree, and
+# OTLP already reaches Langfuse, Grafana Tempo, Jaeger, Datadog and Phoenix —
+# so this group is deliberately NOT the "one connector per vendor" seam it
+# looks like. It exists for the exporter OTLP cannot express (a proprietary
+# wire format, an in-process collector); vendor setups stay documentation.
+GROUP_TELEMETRY_EXPORTERS: Final = "tamtree.telemetry_exporters"
 # Unlike every other family this group carries **data, not an implementation**:
 # its entry points yield `CredentialTypeSpec` values, so there is no Protocol to
 # check and no `_FAMILY_PROTOCOLS` entry. Read it through
@@ -40,6 +46,7 @@ ENTRY_POINT_GROUPS: Final[frozenset[str]] = frozenset(
         GROUP_RERANKERS,
         GROUP_CREDENTIAL_PROVIDERS,
         GROUP_CREDENTIAL_TYPES,
+        GROUP_TELEMETRY_EXPORTERS,
         GROUP_MODEL_PROVIDERS,
         GROUP_PLUGINS,
     }

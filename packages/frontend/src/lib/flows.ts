@@ -94,6 +94,20 @@ export interface StepOut {
   output_ref: string | null;
   duration_ms: number | null;
   error: Record<string, unknown> | null;
+  /** OB-T5 usage chips. Zero for a step that spent nothing. */
+  tokens_in: number;
+  tokens_out: number;
+  cost_usd: number;
+  /** From `usage_ledger` — null for steps that never called a model. */
+  model: string | null;
+  provider: string | null;
+  /**
+   * The timeline's window. `run_steps` stores neither, so the server derives
+   * them from the step's finish and its duration — `started_at` is null when
+   * the duration is, and a step with no window gets no bar.
+   */
+  started_at: string | null;
+  finished_at: string | null;
 }
 
 /** A run as the executions list sees it (server `StudioRunOut`). */
@@ -101,6 +115,10 @@ export interface StudioRun extends RunOut {
   flow_name: string;
   trigger_type: string;
   step_count: number;
+  /** Rolled up onto the run row when it ends — zero until then (OB-T5). */
+  tokens_in: number;
+  tokens_out: number;
+  total_cost_usd: number;
 }
 
 export interface StudioRunPage {
@@ -239,9 +257,23 @@ export const startTestRun = (flowId: string, startNodeId?: string) =>
     ...(startNodeId ? { body: { start_node_id: startNodeId } } : {}),
   });
 
-export const listRuns = (options: { flowId?: string; cursor?: string; limit?: number } = {}) => {
+export interface RunListFilters {
+  flowId?: string;
+  /** Comma list of run statuses; omitted means every status (OB-T7). */
+  status?: string;
+  /** Window bounds in *days ago* — `since: 7` is "the last week". */
+  since?: number;
+  until?: number;
+}
+
+export const listRuns = (
+  options: RunListFilters & { cursor?: string; limit?: number } = {},
+) => {
   const params = new URLSearchParams();
   if (options.flowId) params.set('flow_id', options.flowId);
+  if (options.status) params.set('status', options.status);
+  if (options.since != null) params.set('since', String(options.since));
+  if (options.until != null) params.set('until', String(options.until));
   if (options.cursor) params.set('cursor', options.cursor);
   if (options.limit) params.set('limit', String(options.limit));
   const query = params.toString();
@@ -254,6 +286,44 @@ export const getRunSteps = (id: string) => api<{ items: StepOut[] }>(`/api/runs/
 
 export const getNodeOutput = (runId: string, nodeId: string) =>
   api<NodeOutput>(`/api/runs/${runId}/nodes/${nodeId}/output`);
+
+/**
+ * One persisted §17.4 trace event (OB-T1). Note the shape: this is an
+ * *envelope* — the promoted columns the read API filters on, plus the whole
+ * stored event under `payload`. A model call's tokens and cost live in there,
+ * not at the top level.
+ */
+export interface RunEventOut {
+  seq: number;
+  event: string;
+  member: string | null;
+  iteration: number | null;
+  step_id: string | null;
+  created_at: string;
+  payload: Record<string, unknown>;
+}
+
+/** OB-T2: the captured prompt and response behind one `llm_call`. */
+export interface RunEventPayload {
+  seq: number;
+  model: string;
+  provider: string;
+  truncated: boolean;
+  messages: Array<{ role?: string; content?: unknown }>;
+  completion: Record<string, unknown>;
+}
+
+/** The event types the agent-trace panel renders (OB-T6). */
+export const TRACE_EVENT_TYPES =
+  'think,act,observe,guardrail,awaiting_human,human_message,llm_call';
+
+export const getRunEvents = (runId: string, types = TRACE_EVENT_TYPES) =>
+  api<{ items: RunEventOut[]; next_after_seq: number | null }>(
+    `/api/runs/${runId}/events?types=${encodeURIComponent(types)}&limit=500`,
+  );
+
+export const getRunEventPayload = (runId: string, seq: number) =>
+  api<RunEventPayload>(`/api/runs/${runId}/events/${seq}/payload`);
 
 /** The SSE endpoint the editor tails during a test run. */
 export const runStreamUrl = (runId: string, after?: string) => {

@@ -14,12 +14,18 @@ Implements the engine's `EventPublisher` protocol (worker side) plus the
 import asyncio
 import contextlib
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 from redis.asyncio import Redis
 from tamtree_sdk.events import RunEvent, TokenEvent, run_event_adapter
 
-__all__ = ["FINISHED_STREAM_GRACE_S", "RedisRunEventStream", "run_sse_frames", "sse_frame"]
+__all__ = [
+    "FINISHED_STREAM_GRACE_S",
+    "RedisRunEventStream",
+    "RunEventStream",
+    "run_sse_frames",
+    "sse_frame",
+]
 
 TERMINAL_EVENTS = frozenset({"run_complete", "run_failed"})
 POST_TERMINAL_TTL_SECONDS = 86_400  # 24 h (§6.10)
@@ -28,6 +34,28 @@ STREAM_MAXLEN = 4096
 # replay) ends after this grace instead of hanging — the caller falls back to
 # `GET …/steps`.
 FINISHED_STREAM_GRACE_S = 5.0
+
+
+@runtime_checkable
+class RunEventStream(Protocol):
+    """What the API holds as `deps.events`: the engine's `EventPublisher` plus
+    the two reader methods the SSE route needs. `RedisRunEventStream` is the
+    transport; `PersistentRunEventSink` (OB-T1) wraps it and is substitutable
+    here, which is why the API depends on this shape rather than the class."""
+
+    async def publish(self, event: RunEvent, *, workspace_id: str) -> str: ...
+
+    async def publish_token(self, event: TokenEvent) -> None: ...
+
+    async def close_run(self, run_id: str) -> None: ...
+
+    def subscribe(
+        self, run_id: str, last_event_id: str | None = None, *, block_ms: int = 1_000
+    ) -> AsyncIterator[tuple[str, RunEvent]]: ...
+
+    def subscribe_with_tokens(
+        self, run_id: str, last_event_id: str | None = None, *, block_ms: int = 1_000
+    ) -> AsyncIterator[tuple[str, RunEvent]]: ...
 
 
 def sse_frame(entry_id: str, event_name: str, data: str) -> str:
@@ -56,9 +84,19 @@ class RedisRunEventStream:
     def __init__(self, redis: Redis) -> None:
         self._redis = redis
 
-    async def publish(self, event: RunEvent) -> str:
+    async def publish(self, event: RunEvent, *, workspace_id: str) -> str:
         """Stamp the per-run monotonic `seq`, append to the stream, return
-        the entry ID (the SSE `id:`)."""
+        the entry ID (the SSE `id:`). `workspace_id` is part of the
+        `EventPublisher` contract for the persisting sink (OB-T1); the live
+        transport is already keyed by run and ignores it."""
+        entry_id, _stamped = await self.publish_stamped(event, workspace_id=workspace_id)
+        return entry_id
+
+    async def publish_stamped(self, event: RunEvent, *, workspace_id: str) -> tuple[str, RunEvent]:
+        """`publish`, also returning the seq-stamped event. `seq` is assigned
+        here (Redis `INCR`) and is not recoverable from the stream entry ID, so
+        `PersistentRunEventSink` — which must store it — needs the stamped copy
+        rather than re-deriving one (OB-T1)."""
         seq = int(await self._redis.incr(_seq_key(event.run_id)))
         stamped = event.model_copy(update={"seq": seq})
         entry_id = await self._redis.xadd(
@@ -67,7 +105,7 @@ class RedisRunEventStream:
             maxlen=STREAM_MAXLEN,
             approximate=True,
         )
-        return _text(entry_id)
+        return _text(entry_id), stamped
 
     async def publish_token(self, event: TokenEvent) -> None:
         """Best-effort token delta — no replay, no delivery guarantee."""
@@ -170,7 +208,7 @@ class RedisRunEventStream:
 
 
 async def run_sse_frames(
-    events: RedisRunEventStream,
+    events: RunEventStream,
     run_id: str,
     *,
     last_event_id: str | None,

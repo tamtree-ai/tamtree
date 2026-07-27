@@ -12,8 +12,17 @@ promotion dispatch)."""
 import contextlib
 from datetime import timedelta
 
-from tamtree_engine import TQ_DEFAULT, BinaryGcInput, OnlineEvalTickInput
-from tamtree_engine.workflows import BinaryGcWorkflow, OnlineEvalWorkflow
+from tamtree_engine import (
+    TQ_DEFAULT,
+    BinaryGcInput,
+    OnlineEvalTickInput,
+    TraceRetentionInput,
+)
+from tamtree_engine.workflows import (
+    BinaryGcWorkflow,
+    OnlineEvalWorkflow,
+    TraceRetentionWorkflow,
+)
 from temporalio.client import (
     Client,
     Schedule,
@@ -28,8 +37,10 @@ from temporalio.client import (
 __all__ = [
     "BINARY_GC_SCHEDULE_ID",
     "ONLINE_EVAL_SCHEDULE_ID",
+    "TRACE_RETENTION_SCHEDULE_ID",
     "ensure_binary_gc_schedule",
     "ensure_online_eval_schedule",
+    "ensure_trace_retention_schedule",
 ]
 
 ONLINE_EVAL_SCHEDULE_ID = "tamtree-online-eval"
@@ -40,6 +51,12 @@ _TICK_MINUTES = 60
 _LOOKBACK_HOURS = 2.0
 
 BINARY_GC_SCHEDULE_ID = "tamtree-binary-gc"
+
+TRACE_RETENTION_SCHEDULE_ID = "tamtree-trace-retention"
+
+# OB-T1: retention windows are measured in days (default 30), so a daily tick
+# is as fine-grained as the setting can be.
+_TRACE_RETENTION_INTERVAL_HOURS = 24
 
 # T9.2 orphan-scratch GC runs daily — the TTL is measured in days (default 30d),
 # so an hourly cadence would just re-list the bucket for nothing.
@@ -61,6 +78,30 @@ async def ensure_online_eval_schedule(client: Client) -> None:
                 ),
                 spec=ScheduleSpec(
                     intervals=[ScheduleIntervalSpec(every=timedelta(minutes=_TICK_MINUTES))]
+                ),
+                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+            ),
+        )
+
+
+async def ensure_trace_retention_schedule(client: Client) -> None:
+    """Create the daily persisted-trace retention Schedule if it does not exist
+    yet (OB-T1). Overlap SKIP so a long sweep is never doubled; the per-tick
+    delete cap drains a backlog over several days."""
+    with contextlib.suppress(ScheduleAlreadyRunningError):
+        await client.create_schedule(
+            TRACE_RETENTION_SCHEDULE_ID,
+            Schedule(
+                action=ScheduleActionStartWorkflow(
+                    TraceRetentionWorkflow.run,
+                    TraceRetentionInput(),
+                    id="trace-retention-sweep",
+                    task_queue=TQ_DEFAULT,
+                ),
+                spec=ScheduleSpec(
+                    intervals=[
+                        ScheduleIntervalSpec(every=timedelta(hours=_TRACE_RETENTION_INTERVAL_HOURS))
+                    ]
                 ),
                 policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
             ),

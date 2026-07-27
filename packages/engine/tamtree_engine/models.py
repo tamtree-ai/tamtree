@@ -307,6 +307,11 @@ class CrewSegmentInput(BaseModel):
     # deterministic per-segment ordinal that keys the segment's usage step
     # (`crew-usage:{segment_seq}`) so at-least-once retries stay idempotent.
     segment_seq: int = 0
+    # OB-T2: whether this segment stores each model call's prompt and
+    # response. Resolved from the workspace setting by the activity (never
+    # read in a workflow body), so a mid-run toggle cannot leave one run half
+    # captured. Off by default — capture is opt-in per workspace (OB-D2).
+    capture_prompts: bool = False
 
 
 class SegmentResult(BaseModel):
@@ -915,6 +920,25 @@ class BinaryGcInput(BaseModel):
 
 class BinaryGcResult(BaseModel):
     """How many orphan `ws/{ws}/binary/{id}` objects the sweep reclaimed."""
+
+    deleted: int = 0
+
+
+# -- OB-T1 persisted-trace retention (tamtree-system) ----------------------------
+
+
+class TraceRetentionInput(BaseModel):
+    """`TraceRetentionWorkflow` argument (tamtree-system, OB-T1): one daily
+    sweep of `run_events` past each workspace's `trace_retention_days` window.
+    `max_deletes_per_workspace` bounds a single tick so a large backlog drains
+    over several days rather than holding one long transaction — the cutoff
+    makes every tick idempotent."""
+
+    max_deletes_per_workspace: int = 50_000
+
+
+class TraceRetentionResult(BaseModel):
+    """How many expired trace rows the sweep deleted."""
 
     deleted: int = 0
 

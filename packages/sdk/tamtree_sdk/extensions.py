@@ -4,7 +4,7 @@
 here (spec-silent shapes; recorded in ROADMAP session notes).
 """
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from typing import Any, ClassVar, Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
@@ -57,6 +57,28 @@ class EvalJudge(Protocol):
     async def score(
         self, rubric: str, input: str, output: str, context: dict[str, Any]
     ) -> JudgeScore: ...
+
+
+@runtime_checkable
+class TelemetryExporter(Protocol):
+    """OB-D3: where a run's OpenTelemetry spans go.
+
+    `build` returns an OpenTelemetry `SpanExporter`. The return type is `Any`
+    on purpose — the SDK stays dependency-light and never imports
+    `opentelemetry`, while any plugin shipping an exporter necessarily depends
+    on it already. `settings` is the operator's environment as a plain mapping,
+    so an exporter reads its own configuration (endpoint, headers, auth) the
+    same way the built-in OTLP exporter reads the standard `OTEL_*` variables.
+
+    Selected by name through `OTEL_TRACES_EXPORTER`, and built only when the
+    operator names one: with nothing configured no span leaves the box (D7).
+    `build` should not raise for a recoverable reason — a misconfigured
+    exporter disables tracing, it never stops a process from booting.
+    """
+
+    name: ClassVar[str]
+
+    def build(self, settings: Mapping[str, Any]) -> Any: ...
 
 
 class MemoryRecord(BaseModel):

@@ -91,6 +91,8 @@ with workflow.unsafe.imports_passed_through():
         SkillScanResult,
         StageSubflowInput,
         StepResult,
+        TraceRetentionInput,
+        TraceRetentionResult,
         WorkflowPlan,
     )
 
@@ -107,6 +109,7 @@ __all__ = [
     "PromotionWorkflow",
     "ScheduleFireWorkflow",
     "SkillScanWorkflow",
+    "TraceRetentionWorkflow",
 ]
 
 _INGEST_RETRY = RetryPolicy(
@@ -965,6 +968,26 @@ class BinaryGcWorkflow:
     async def run(self, inp: BinaryGcInput) -> BinaryGcResult:
         return await workflow.execute_activity_method(
             PipelineActivities.sweep_orphan_binaries,
+            inp,
+            start_to_close_timeout=_GC_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+
+
+@workflow.defn
+class TraceRetentionWorkflow:
+    """OB-T1 persisted-trace retention (tamtree-system): the daily sweep that
+    drops `run_events` past each workspace's `trace_retention_days` window,
+    plus the captured LLM payloads those rows referenced (OB-T2).
+
+    Fail-soft and idempotent for the same reasons as `BinaryGcWorkflow`: the
+    cutoff is absolute, so a retried or skipped tick converges — the next one
+    simply deletes a slightly larger set."""
+
+    @workflow.run
+    async def run(self, inp: TraceRetentionInput) -> TraceRetentionResult:
+        return await workflow.execute_activity_method(
+            PipelineActivities.purge_expired_traces,
             inp,
             start_to_close_timeout=_GC_TIMEOUT,
             retry_policy=_HOUSEKEEPING_RETRY,

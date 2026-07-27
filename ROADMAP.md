@@ -517,6 +517,44 @@
 
 ## Session notes
 
+**2026-07-27 — SEC-C1 follow-up #2: the *worker* role, the audit 0053 left
+undone (migration 0057).** `make worker` logged two
+`InsufficientPrivilegeError`s: `permission denied for table
+plugin_set_boot_reports` (boot report dropped) and `permission denied for table
+idempotency_keys` — the latter failing every side-effecting tool call, which
+took `run_crew_segment` down with it. Both are the gap the 2026-07-26 note
+closed with "Not done: no audit of the `tamtree_ai`/`tamtree_batch` roles".
+Root causes, one per table: (1) **there is no ai process.** §10.1 files
+`idempotency_keys` under the ai package and 0011 granted it to `tamtree_ai` +
+`tamtree_app`, but the harness runs *inside the worker*, so the store is reached
+as `tamtree_engine` — and `provision-roles` never mints a login for
+`tamtree_ai` at all (it is `NOLOGIN` on a provisioned box; `tamtree_batch` does
+not exist as a role yet). (2) **`ON CONFLICT DO UPDATE` needs SELECT on its own
+target.** 0055 deliberately withheld SELECT from the engine and granted
+INSERT + UPDATE for the boot upsert; Postgres rejects that pair, and a
+column-scoped `SELECT (component)` is not enough (verified both by hand) — the
+relation-level check happens before any column ACL.
+Fix: migration 0057 grants `SELECT, INSERT, UPDATE` on `idempotency_keys`
+(the store's two statements; no DELETE — nothing in the worker path expires
+keys) and table `SELECT` on `plugin_set_boot_reports`. `plugin_set_revisions`,
+the operator's desired state, stays app-role-only, so 0055's "a worker reports
+facts and never decides from the declaration" holds. New
+`test_worker_role_runtime_grants.py` runs the real statements as
+`tamtree_engine` — the boot report is fail-open, so it asserts the row *lands*,
+not merely that nothing raised. §10.1 gained a normative "there is no ai
+process" paragraph beside 0053's admission one.
+Audit (the part 0053 deferred, now done): comparing every table-level grant of
+`tamtree_ai` against `tamtree_engine`, `idempotency_keys` was the **only** table
+the ai role held and the engine role did not. `tamtree_batch` holds nothing —
+the role was never created, so its §10.1 tables are already carried by
+app/engine. Residue, deliberately not widened: the ai role's INSERT/DELETE on
+`model_pricing`/`model_profiles` has no caller in any process (no
+`INSERT INTO model_pricing` outside migrations).
+Verified live: `make worker` boots clean against the dev DB — zero permission
+denials, and `plugin_set_boot_reports` now carries a `worker` row beside `api`.
+Gates green (2770 passed, 38 skipped; ruff, mypy, lint-imports clean). No JS
+touched, so the pnpm gates were not run.
+
 **2026-07-26 — SEC-C1 follow-up: the app role could not perform the API's own
 writes (migration 0053).** A studio test chat returned 500 —
 `InsufficientPrivilegeError: permission denied for table conversations`. Root

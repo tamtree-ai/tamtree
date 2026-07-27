@@ -7,6 +7,7 @@
  */
 
 import {
+  Activity,
   BookOpen,
   Bot,
   Boxes,
@@ -42,7 +43,7 @@ import {
 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 
 import { AskDrawer } from '../ask/AskDrawer';
 import { ApiError } from '../lib/api';
@@ -74,6 +75,12 @@ interface NavItem {
   to: string;
   label: string;
   icon: typeof Home;
+  /**
+   * Paths that live under `to` but belong to another nav entry — NavLink
+   * matches by prefix, so `/settings` would otherwise light up alongside
+   * `/settings/observability`. Same precedence `crumbFor` applies.
+   */
+  excludes?: string[];
 }
 
 const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
@@ -155,6 +162,8 @@ function initialsOf(name: string, email: string): string {
 }
 
 function crumbFor(pathname: string): string {
+  // Before the `/settings` prefix, which would otherwise claim it.
+  if (pathname.startsWith('/settings/observability')) return 'Observability';
   if (pathname.startsWith('/settings')) return 'Settings';
   if (pathname.startsWith('/budgets')) return 'Budgets';
   if (pathname.startsWith('/credentials')) return 'Credentials';
@@ -205,29 +214,37 @@ export function useAskDrawer() {
   return useContext(AskDrawerContext);
 }
 
+function matchesPath(pathname: string, path: string): boolean {
+  return pathname === path || pathname.startsWith(`${path}/`);
+}
+
+/**
+ * Active state is computed here rather than left to NavLink so `excludes` can
+ * veto it — NavLink's own `isActive` (and the `aria-current` it sets) is
+ * prefix-only, with no way to carve a nested route back out.
+ */
 function SidebarLink({ item }: { item: NavItem }) {
   const Icon = item.icon;
+  const { pathname } = useLocation();
+  const isActive =
+    matchesPath(pathname, item.to) &&
+    !(item.excludes ?? []).some((path) => matchesPath(pathname, path));
   return (
-    <NavLink
+    <Link
       to={item.to}
-      className={({ isActive }) =>
-        cn(
-          'flex items-center gap-2.5 rounded-sm px-2.5 py-2 text-[14px] font-medium text-ink-2',
-          'hover:bg-surface-2 hover:text-ink',
-          isActive && 'bg-brand-soft font-semibold text-brand-ink hover:bg-brand-soft',
-        )
-      }
-    >
-      {({ isActive }) => (
-        <>
-          <Icon
-            className={cn('h-4 w-4 shrink-0', isActive ? 'opacity-100' : 'opacity-75')}
-            aria-hidden
-          />
-          {item.label}
-        </>
+      aria-current={isActive ? 'page' : undefined}
+      className={cn(
+        'flex items-center gap-2.5 rounded-sm px-2.5 py-2 text-[14px] font-medium text-ink-2',
+        'hover:bg-surface-2 hover:text-ink',
+        isActive && 'bg-brand-soft font-semibold text-brand-ink hover:bg-brand-soft',
       )}
-    </NavLink>
+    >
+      <Icon
+        className={cn('h-4 w-4 shrink-0', isActive ? 'opacity-100' : 'opacity-75')}
+        aria-hidden
+      />
+      {item.label}
+    </Link>
   );
 }
 
@@ -482,8 +499,20 @@ export function AppShell() {
         </nav>
         <div className="mt-auto border-t border-hairline pt-3.5">
           <SidebarLink item={{ to: '/budgets', label: 'Budgets', icon: Wallet }} />
+          {/* Not admin-gated: a viewer may read what this workspace records
+              about its runs, they just cannot change it (OB-T8). */}
+          <SidebarLink
+            item={{ to: '/settings/observability', label: 'Observability', icon: Activity }}
+          />
           {(user?.role === 'admin' || user?.role === 'owner') && (
-            <SidebarLink item={{ to: '/settings', label: 'Settings', icon: Settings }} />
+            <SidebarLink
+              item={{
+                to: '/settings',
+                label: 'Settings',
+                icon: Settings,
+                excludes: ['/settings/observability'],
+              }}
+            />
           )}
           <div className="flex items-center gap-2.5 px-2.5 pt-2.5">
             <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-brand-gradient text-[12.5px] font-bold text-white">

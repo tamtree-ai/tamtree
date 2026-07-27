@@ -300,9 +300,20 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/routing-rules"): _VIEWER,
     ("DELETE", "/api/routing-rules/{tier}"): _ADMIN,
     ("PUT", "/api/routing-rules/{tier}"): _ADMIN,
+    # -- observability (OB-T4) --------------------------------------------------
+    # Status and config are read-only facts about the workspace; changing them
+    # is admin work — turning prompt capture on changes who can read what.
+    ("GET", "/api/observability/status"): _VIEWER,
+    ("GET", "/api/observability/config"): _VIEWER,
+    ("PUT", "/api/observability/config"): _ADMIN,
+    ("POST", "/api/observability/test-trace"): _ADMIN,
     # -- runs (P2.7) ------------------------------------------------------------
     ("GET", "/api/runs"): _VIEWER,
     ("GET", "/api/runs/{run_id}"): _VIEWER,
+    # OB-T1: the persisted trace reads like the step list it belongs to.
+    ("GET", "/api/runs/{run_id}/events"): _VIEWER,
+    # OB-T2/OB-D2: prompt visibility equals step-output visibility.
+    ("GET", "/api/runs/{run_id}/events/{seq}/payload"): _VIEWER,
     ("GET", "/api/runs/{run_id}/nodes/{node_id}/output"): _VIEWER,
     ("GET", "/api/runs/{run_id}/steps"): _VIEWER,
     ("GET", "/api/runs/{run_id}/stream"): _VIEWER,

@@ -34,6 +34,27 @@ export function formatDuration(ms: number | null | undefined): string {
   return `${minutes} m ${String(seconds).padStart(2, '0')} s`;
 }
 
+/** Token counts, abbreviated once they stop being worth reading digit by digit. */
+export function formatTokens(tokens: number | null | undefined): string {
+  if (tokens == null) return '—';
+  if (tokens < 1000) return String(tokens);
+  const thousands = tokens / 1000;
+  return `${thousands < 10 ? thousands.toFixed(1) : Math.round(thousands)}k`;
+}
+
+/**
+ * Money, at the precision the number deserves. Model calls routinely cost a
+ * fraction of a cent, and rounding those to `$0.00` would tell the user their
+ * run was free — so small amounts keep four decimals, and a genuine zero says
+ * so in words.
+ */
+export function formatUsd(cost: number | null | undefined): string {
+  if (cost == null) return '—';
+  if (cost === 0) return 'free';
+  if (cost < 0.01) return `$${cost.toFixed(4)}`;
+  return `$${cost.toFixed(2)}`;
+}
+
 /** Wall-clock duration of a run: start → finish, or start → now while live. */
 export function runDurationMs(
   run: { started_at: string | null; completed_at: string | null },

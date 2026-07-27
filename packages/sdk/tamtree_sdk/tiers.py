@@ -54,6 +54,7 @@ from tamtree_sdk.groups import (
     GROUP_NODES,
     GROUP_RERANKERS,
     GROUP_SKILL_SOURCES,
+    GROUP_TELEMETRY_EXPORTERS,
     GROUP_TOOLS,
     GROUP_VECTOR_STORES,
 )
@@ -82,6 +83,13 @@ SUPPORTED_TIERS: Final[dict[str, frozenset[ExtensionTier]]] = {
     GROUP_MEMORY_STORES: frozenset({"code"}),
     GROUP_SKILL_SOURCES: frozenset({"code"}),
     GROUP_CREDENTIAL_PROVIDERS: frozenset({"code"}),
+    # Code-only, and deliberately so (OB-D3). The declarative form of "send
+    # spans somewhere" already exists and is not an extension at all: it is
+    # `OTEL_TRACES_EXPORTER=otlp` plus the standard `OTEL_*` variables, which
+    # core ships in-tree and which every OTLP-compatible platform accepts. This
+    # family exists only for the exporter OTLP cannot express — a proprietary
+    # wire format, an in-process collector — and that is necessarily code.
+    GROUP_TELEMETRY_EXPORTERS: frozenset({"code"}),
     # GROUP_MODEL_PROVIDERS stays RESERVED (D9) — no tier. Chat is served by a
     # `ModelProfile` over LiteLLM, and no in-process case exists. Absent from this
     # table on purpose; `RESERVED_ENTRY_POINT_GROUPS` is what covers it.

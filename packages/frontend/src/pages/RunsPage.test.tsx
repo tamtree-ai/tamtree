@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -18,6 +18,9 @@ const run = (overrides: Partial<StudioRun>): StudioRun => ({
   flow_name: 'Support Assistant',
   trigger_type: 'api',
   step_count: 2,
+  tokens_in: 0,
+  tokens_out: 0,
+  total_cost_usd: 0,
   ...overrides,
 });
 
@@ -35,33 +38,44 @@ const attentionItem = (overrides: Partial<TriggerAttention> = {}): TriggerAttent
 
 /** Route the stubbed fetch by URL: the page loads runs *and* the workspace
  *  "needs attention" strip, so the two endpoints must answer independently. */
-function stubApi(opts: { runs?: StudioRun[]; attention?: TriggerAttention[] } = {}) {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn((input: RequestInfo | URL) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      const body = url.includes('/api/triggers/attention')
-        ? { items: opts.attention ?? [] }
+function stubApi(
+  opts: { runs?: StudioRun[]; attention?: TriggerAttention[]; flows?: Array<{ id: string; name: string }> } = {},
+) {
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    const body = url.includes('/api/triggers/attention')
+      ? { items: opts.attention ?? [] }
+      : url.includes('/api/flows')
+        ? { items: opts.flows ?? [] }
         : { items: opts.runs ?? [], next_cursor: null };
-      return Promise.resolve(
-        new Response(JSON.stringify(body), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-      );
-    }),
-  );
+    return Promise.resolve(
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
 }
 
-function mount() {
+function mount(entry = '/runs') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/runs']}>
+      <MemoryRouter initialEntries={[entry]}>
         <RunsPage />
       </MemoryRouter>
     </QueryClientProvider>,
   );
+}
+
+/** The `/api/runs` request the page actually made, as a URL. */
+function runsRequest(fetchMock: ReturnType<typeof stubApi>): URL {
+  const call = [...fetchMock.mock.calls]
+    .reverse()
+    .find(([input]) => String(input).includes('/api/runs'));
+  return new URL(String(call?.[0]), 'http://test');
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -83,10 +97,13 @@ describe('RunsPage', () => {
     mount();
 
     expect(await screen.findByText('Support Assistant')).toBeTruthy();
-    expect(screen.getByText('Invoice sync')).toBeTruthy();
-    expect(screen.getByText('Succeeded')).toBeTruthy();
-    expect(screen.getByText('Failed')).toBeTruthy();
-    expect(screen.getAllByText('Manual test')).toHaveLength(2); // flow_version 0
+    // Scoped to the table: the OB-T7 status filter offers the same words as
+    // the badges, so an unscoped query now matches the dropdown too.
+    const table = screen.getByRole('table');
+    expect(within(table).getByText('Invoice sync')).toBeTruthy();
+    expect(within(table).getByText('Succeeded')).toBeTruthy();
+    expect(within(table).getByText('Failed')).toBeTruthy();
+    expect(within(table).getAllByText('Manual test')).toHaveLength(2); // flow_version 0
     expect(screen.getByText('2.0 s')).toBeTruthy(); // 10:00:01 → 10:00:03
     expect(screen.getByText('12 s')).toBeTruthy(); // 10:00:01 → 10:00:13
   });
@@ -118,5 +135,89 @@ describe('RunsPage', () => {
     mount();
     expect(await screen.findByText('Support Assistant')).toBeTruthy();
     expect(screen.queryByText(/isn’t triggering|aren’t triggering/)).toBeNull();
+  });
+});
+
+describe('runs explorer filters (OB-T7)', () => {
+  it('defaults to the last 30 days and asks the server for exactly that', async () => {
+    const fetchMock = stubApi({ runs: [run({})] });
+    mount();
+    await screen.findByText('Support Assistant');
+
+    expect(runsRequest(fetchMock).searchParams.get('since')).toBe('30');
+    expect(runsRequest(fetchMock).searchParams.get('status')).toBeNull();
+  });
+
+  it('reads its filters out of the URL, so a filtered list is a shareable link', async () => {
+    const fetchMock = stubApi({ runs: [run({ status: 'failed' })] });
+    mount('/runs?status=failed&since=7&flow=flow-1');
+    await screen.findByText('Support Assistant');
+
+    const query = runsRequest(fetchMock).searchParams;
+    expect(query.get('status')).toBe('failed');
+    expect(query.get('since')).toBe('7');
+    expect(query.get('flow_id')).toBe('flow-1');
+  });
+
+  it('writes a chosen filter back to the URL', async () => {
+    const fetchMock = stubApi({ runs: [run({})] });
+    mount();
+    await screen.findByText('Support Assistant');
+
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'failed' } });
+
+    await vi.waitFor(() => {
+      expect(runsRequest(fetchMock).searchParams.get('status')).toBe('failed');
+    });
+  });
+
+  it('drops the time bound entirely for "Any time"', async () => {
+    // Absence of the param, not a huge number — the server then applies none.
+    const fetchMock = stubApi({ runs: [run({})] });
+    mount('/runs?since=');
+    await screen.findByText('Support Assistant');
+
+    expect(runsRequest(fetchMock).searchParams.get('since')).toBeNull();
+  });
+
+  it('makes "only runs that failed" win over the status dropdown', async () => {
+    // One shortcut over one filter: the two can never disagree about what the
+    // server was asked for.
+    const fetchMock = stubApi({ runs: [run({ status: 'failed' })] });
+    mount('/runs?status=succeeded&failures=1');
+    await screen.findByText('Support Assistant');
+
+    expect(runsRequest(fetchMock).searchParams.get('status')).toBe('failed');
+    expect((screen.getByLabelText('Status') as HTMLSelectElement).disabled).toBe(true);
+  });
+
+  it('shows the cost of a finished run, and no guess for a moving one', async () => {
+    stubApi({
+      runs: [
+        run({ total_cost_usd: 0.0031 }),
+        run({
+          id: '01980000-0000-7000-8000-000000000002',
+          flow_name: 'Invoice sync',
+          status: 'running',
+          completed_at: null,
+          total_cost_usd: 0,
+        }),
+      ],
+    });
+    mount();
+    await screen.findByText('Support Assistant');
+
+    expect(screen.getByText('$0.0031')).toBeTruthy();
+    // A run still going has not rolled up its usage; "$0.00" would be a lie.
+    const movingRow = screen.getByText('Invoice sync').closest('tr');
+    expect(movingRow?.textContent).toContain('—');
+  });
+
+  it('distinguishes "nothing matched" from "nothing exists"', async () => {
+    stubApi({ runs: [] });
+    mount('/runs?status=failed');
+
+    expect(await screen.findByText('No runs match these filters.')).toBeTruthy();
+    expect(screen.queryByText('No runs yet.')).toBeNull();
   });
 });

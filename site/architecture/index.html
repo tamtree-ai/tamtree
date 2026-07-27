@@ -501,6 +501,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../observability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Watching your workflows run
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../plugins/" class="md-nav__link">
         
   
@@ -4593,7 +4621,7 @@ Case passes iff all assertions pass; suite score = pass-rate (per-case weights d
 <tr>
 <td>ai</td>
 <td><code>agents</code> + <code>agent_*</code> joins, <code>model_profiles</code>, <code>model_pricing</code>, <code>conversations</code>, <code>end_users</code>, <code>agent_memories</code>, <code>personas</code>, <code>policies</code>, <code>skills</code>, <code>skill_versions</code>, <code>tools</code>, <code>idempotency_keys</code></td>
-<td><code>tamtree_ai</code>; <code>conversations</code> <strong>admission</strong> also <code>tamtree_app</code></td>
+<td><code>tamtree_ai</code>; <code>conversations</code> <strong>admission</strong> also <code>tamtree_app</code>; <code>idempotency_keys</code> also <code>tamtree_engine</code> (the harness runs <em>in</em> the worker — migration 0057)</td>
 </tr>
 <tr>
 <td>knowledge (batch)</td>
@@ -4628,7 +4656,8 @@ Case passes iff all assertions pass; suite score = pass-rate (per-case weights d
 </tbody>
 </table>
 <p><strong>Admission is an API write (normative, migration 0053).</strong> The API is the <em>admission</em> writer for engine- and ai-owned rows, and the split is by verb, not by table: the request path creates the row, the worker moves it through its lifecycle. <code>tamtree_app</code> therefore holds <code>INSERT</code> on <code>runs</code> (every entry surface — <code>/v1/flows/{id}/run</code>, the studio test run, the webhook receiver, the MCP server, a chat message), <code>conversations</code> (studio test chat, widget), <code>flow_versions</code> (publish stages the immutable candidate), and <code>triggers</code>/<code>trigger_state</code>/<code>webhooks</code> (registration follows publish); <code>DELETE</code> on <code>flows</code>/<code>triggers</code>/<code>webhooks</code>; and a <strong>column-scoped</strong> <code>UPDATE</code> on <code>flows</code> (<code>name</code>, <code>folder_id</code>, <code>is_active</code>, <code>active_version_id</code>, <code>updated_at</code>, plus <code>draft_definition</code>/<code>flow_type</code>/<code>task_queue</code> from 0037 and <code>managed_by</code> from 0050), <code>conversations</code> (<code>current_workflow_id</code>, <code>last_active_at</code>, <code>updated_at</code>, <code>end_user_id</code>), and <code>triggers</code> (<code>temporal_schedule_id</code>). What stays out of reach is the point: the app role cannot write a run's <code>status</code>, a <code>run_steps</code> row, a <code>flow_versions</code> <code>definition</code>, or any row's <code>workspace_id</code>. The API process connects on exactly one engine (<code>runtime_database_url()</code>), so there is no second role to fall back on — an ungranted request-path write is a 500, not a downgrade.</p>
-<p><em>Validation:</em> a grants test connects as each role and asserts a write to a non-owned table fails at the DB layer; the app role's full admission matrix (positive <em>and</em> denied) is exercised as <code>tamtree_app</code> in <code>test_app_role_admission_grants.py</code>, because the rest of the suite connects as the schema owner, where a missing grant is invisible. Adding a table without an ownership row fails a CI schema-inventory check (§19.4).</p>
+<p><strong>There is no ai process (normative, migration 0057).</strong> <code>tamtree_ai</code> names a <em>package's</em> tables in the map above, not a role anything connects as: the AI harness runs inside the worker, so its writes land as <code>tamtree_engine</code> (<code>provision-roles</code> mints logins for <code>tamtree_app</code>, <code>tamtree_engine</code> and <code>tamtree_threads</code> only). Where an ai-owned table is on a worker path it needs the engine grant too — <code>idempotency_keys</code>, which every side-effecting tool call reads before it executes. The ai role's grants stay in place for the day the harness is extracted; until then they are the specification, not the enforcement point.</p>
+<p><em>Validation:</em> a grants test connects as each role and asserts a write to a non-owned table fails at the DB layer; the app role's full admission matrix (positive <em>and</em> denied) is exercised as <code>tamtree_app</code> in <code>test_app_role_admission_grants.py</code>, and the worker's runtime writes as <code>tamtree_engine</code> in <code>test_worker_role_runtime_grants.py</code>, because the rest of the suite connects as the schema owner, where a missing grant is invisible. Adding a table without an ownership row fails a CI schema-inventory check (§19.4).</p>
 <h3 id="102-core-tables-column-level-normative">10.2 Core tables (column-level, normative)<a class="headerlink" href="#102-core-tables-column-level-normative" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="n">workspaces</span><span class="p">(</span><span class="n">id</span><span class="p">,</span><span class="w"> </span><span class="n">name</span><span class="p">,</span><span class="w"> </span><span class="n">slug</span><span class="w"> </span><span class="k">UNIQUE</span><span class="p">,</span><span class="w"> </span><span class="n">settings</span><span class="w"> </span><span class="n">jsonb</span><span class="p">,</span><span class="w"> </span><span class="n">created_at</span><span class="p">,</span><span class="w"> </span><span class="n">updated_at</span><span class="p">)</span>
 <span class="w">  </span><span class="c1">-- settings keys include: retention_days (§10.4), capture_prompts (WS3)</span>
@@ -5198,6 +5227,12 @@ GET  /api/flows/{id}/export           flow + dependency closure → template pac
 <td>a storage backend is behaviour — Vault / External Secrets clients, not config</td>
 </tr>
 <tr>
+<td>Telemetry exporter</td>
+<td>❌ code-only</td>
+<td>✅ <code>tamtree.telemetry_exporters</code></td>
+<td>the declarative form of "send spans somewhere" is not an extension at all — it is <code>OTEL_TRACES_EXPORTER=otlp</code> plus the standard <code>OTEL_*</code> variables, which core ships in-tree and every OTLP platform accepts (OB-D3). The group exists only for what OTLP cannot express: a proprietary wire format, an in-process collector</td>
+</tr>
+<tr>
 <td>Chat model provider</td>
 <td>✅ <strong>only</strong> — <code>ModelProfile</code> over LiteLLM</td>
 <td>⛔ <code>tamtree.model_providers</code> stays <strong>RESERVED</strong> (D9)</td>
@@ -5344,6 +5379,12 @@ tamtree.rerankers              Reranker implementations — same split, plus a p
                                position (over-fetch -&gt; rerank -&gt; cut to k) that the platform
                                has to invoke rather than configure
 tamtree.credential_providers   CredentialProvider implementations
+tamtree.telemetry_exporters    TelemetryExporter implementations — span exporters selected by
+                               OTEL_TRACES_EXPORTER. Core&#39;s `console` and `otlp` are in-tree,
+                               NOT entry points: generic OTLP already reaches Langfuse,
+                               Grafana Tempo, Jaeger, Datadog and Phoenix, so vendor setups
+                               are documentation and this group stays the exotic-case seam
+                               (OB-D3)
 tamtree.credential_types       CredentialTypeSpec values — DATA, not an implementation:
                                no Protocol, no _FAMILY_PROTOCOLS entry; read through
                                registry.credential_types(). A duplicate type name is

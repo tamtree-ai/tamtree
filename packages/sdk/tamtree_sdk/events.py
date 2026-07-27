@@ -11,6 +11,13 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, TypeAdapter
 
+#: The `step_id` a crew segment's events carry. A crew segment is one agent
+#: loop, not a graph node: it records no `StepRecord`, so nothing downstream may
+#: assume a step exists for it (OB-T3's span parentage turns on exactly this).
+#: Defined beside the vocabulary that carries it so the producer
+#: (`packages/ai`) and its consumers agree on one spelling.
+CREW_STEP_ID = "crew"
+
 
 class _Base(BaseModel):
     event: str
@@ -115,6 +122,29 @@ class RunFailedEvent(_Base):
     message: str
 
 
+class LlmCallEvent(_Base):
+    """OB-T2: one completed model call inside an agent step.
+
+    Emitted **only when the workspace has prompt capture on** — an existing
+    consumer that predates this type therefore never sees it in the default
+    configuration. `payload_ref` points at the object-store body holding the
+    messages and completion; the row itself stays slim so the trace table does
+    not carry model output twice.
+    """
+
+    event: Literal["llm_call"] = "llm_call"
+    step_id: str
+    iteration: int
+    member: str | None = None
+    model: str
+    provider: str
+    tokens_in: int
+    tokens_out: int
+    cost_usd: float
+    duration_ms: int
+    payload_ref: str | None = None
+
+
 RunEvent = Annotated[
     TokenEvent
     | StepStartEvent
@@ -127,7 +157,10 @@ RunEvent = Annotated[
     | GuardrailEvent
     | UsageEvent
     | RunCompleteEvent
-    | RunFailedEvent,
+    | RunFailedEvent
+    # Additive (OB-T2): new types go at the end of the union so an older
+    # consumer's payloads keep parsing unchanged.
+    | LlmCallEvent,
     Field(discriminator="event"),
 ]
 

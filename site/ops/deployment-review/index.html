@@ -1,0 +1,2037 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Agent-first workflow orchestrator — self-host docs">
+      
+      
+      
+      
+        <link rel="prev" href="../../building-a-plugin/">
+      
+      
+        <link rel="next" href="../../api-reference/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+    
+    
+      
+        <title>Deployment review - Tamtree</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="green" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#deployment-review" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Tamtree" class="md-header__button md-logo" aria-label="Tamtree" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Tamtree
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Deployment review
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="green" data-md-color-accent="indigo"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="green" data-md-color-accent="indigo"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/tamtree/tamtree" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Tamtree" class="md-nav__button md-logo" aria-label="Tamtree" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Tamtree
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/tamtree/tamtree" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quickstart (Compose)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../self-hosting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Self-host production guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../plugin-developer-guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How to build a plugin
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../authoring-nodes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Authoring nodes & tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../triggers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Triggers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../polling-triggers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Polling triggers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../observability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Watching your workflows run
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../plugins/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP (client & server)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../widgets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embeddable widget
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cloud-extensibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cloud extensibility (what runs where)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../building-a-package/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building a package (end to end)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../building-a-plugin/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building a plugin (both tiers)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operations
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Operations
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment review
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment review
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#summary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Summary
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1-no-single-server-production-shape" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. No single-server production shape
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-unpinned-images" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Unpinned images
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-compose-secrets-are-readable-from-docker-inspect" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Compose secrets are readable from docker inspect
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-no-backup-or-dr-story" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. No backup or DR story
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-no-monitoring-deployment" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. No monitoring deployment
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-resource-sizing-is-guesswork" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Resource sizing is guesswork
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-the-chart-has-no-production-posture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. The chart has no production posture
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-bundled-kubernetes-infrastructure-is-hand-rolled" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Bundled Kubernetes infrastructure is hand-rolled
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9-no-infrastructure-as-code" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. No infrastructure-as-code
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#10-no-cost-documentation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10. No cost documentation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#11-no-saas-reference-architecture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11. No SaaS reference architecture
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#12-spec-contradiction-image-strategy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        12. Spec contradiction: image strategy
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#13-spec-contradiction-the-scale-profiles-object-store" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        13. Spec contradiction: the scale profile's object store
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#14-no-upgrade-or-rollback-runbook" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        14. No upgrade or rollback runbook
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#15-qdrant-is-advertised-but-unreachable" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        15. Qdrant is advertised but unreachable
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#16-settings-that-exist-in-code-and-in-no-deploy-artifact" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        16. Settings that exist in code and in no deploy artifact
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#17-the-chart-schema-validates-almost-nothing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        17. The chart schema validates almost nothing
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#18-no-ci-gate-on-plugin-set-drift" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        18. No CI gate on plugin-set drift
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#19-kubernetes-writability-and-ephemeral-disk" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        19. Kubernetes writability and ephemeral disk
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#20-the-api-process-makes-arbitrary-outbound-http" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        20. The API process makes arbitrary outbound HTTP
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#21-the-webhook-component-never-reports-its-plugin-set-hash-referred" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        21. The webhook component never reports its plugin-set hash — referred
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#22-the-curated-media-node-needs-ffmpeg-referred" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        22. The curated Media node needs ffmpeg — referred
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#23-nothing-creates-future-table-partitions-referred" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        23. Nothing creates future table partitions — referred
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#24-a-documented-ci-gate-that-does-not-exist-referred" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        24. A documented CI gate that does not exist — referred
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api-reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#summary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Summary
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1-no-single-server-production-shape" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. No single-server production shape
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-unpinned-images" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Unpinned images
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-compose-secrets-are-readable-from-docker-inspect" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Compose secrets are readable from docker inspect
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-no-backup-or-dr-story" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. No backup or DR story
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-no-monitoring-deployment" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. No monitoring deployment
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-resource-sizing-is-guesswork" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Resource sizing is guesswork
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-the-chart-has-no-production-posture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. The chart has no production posture
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-bundled-kubernetes-infrastructure-is-hand-rolled" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Bundled Kubernetes infrastructure is hand-rolled
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9-no-infrastructure-as-code" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. No infrastructure-as-code
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#10-no-cost-documentation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10. No cost documentation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#11-no-saas-reference-architecture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11. No SaaS reference architecture
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#12-spec-contradiction-image-strategy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        12. Spec contradiction: image strategy
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#13-spec-contradiction-the-scale-profiles-object-store" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        13. Spec contradiction: the scale profile's object store
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#14-no-upgrade-or-rollback-runbook" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        14. No upgrade or rollback runbook
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#15-qdrant-is-advertised-but-unreachable" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        15. Qdrant is advertised but unreachable
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#16-settings-that-exist-in-code-and-in-no-deploy-artifact" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        16. Settings that exist in code and in no deploy artifact
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#17-the-chart-schema-validates-almost-nothing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        17. The chart schema validates almost nothing
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#18-no-ci-gate-on-plugin-set-drift" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        18. No CI gate on plugin-set drift
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#19-kubernetes-writability-and-ephemeral-disk" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        19. Kubernetes writability and ephemeral disk
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#20-the-api-process-makes-arbitrary-outbound-http" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        20. The API process makes arbitrary outbound HTTP
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#21-the-webhook-component-never-reports-its-plugin-set-hash-referred" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        21. The webhook component never reports its plugin-set hash — referred
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#22-the-curated-media-node-needs-ffmpeg-referred" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        22. The curated Media node needs ffmpeg — referred
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#23-nothing-creates-future-table-partitions-referred" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        23. Nothing creates future table partitions — referred
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#24-a-documented-ci-gate-that-does-not-exist-referred" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        24. A documented CI gate that does not exist — referred
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="deployment-review">Deployment review<a class="headerlink" href="#deployment-review" title="Permanent link">&para;</a></h1>
+<p>A standing review of the gap between what Tamtree's deployment artifacts ship today and what a
+production self-host actually needs. Every gap has a <strong>disposition</strong>, so nothing here is a
+complaint without an owner.</p>
+<p><strong>Verified against <code>main</code> @ <code>46f1686</code> (2026-07-27.)</strong> Every claim below was read at that commit;
+absence claims ("nothing in the repo does X") were checked by grep across the whole tree, not by
+reading one file. Re-verify before acting on a row — this document ages the moment it is written.</p>
+<p><strong>Dispositions</strong> are one of:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>fixed in P<em>n</em></strong></td>
+<td>A phase of the deployment-infrastructure workstream closes it. The phase number is the commitment.</td>
+</tr>
+<tr>
+<td><strong>documented</strong></td>
+<td>The behaviour is correct but surprising; the fix is that we say so, with a link.</td>
+</tr>
+<tr>
+<td><strong>deferred</strong></td>
+<td>Deliberately not doing it, with a reason.</td>
+</tr>
+<tr>
+<td><strong>referred</strong></td>
+<td>A real defect, but not deployment's to fix. Recorded here so it is not lost.</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="summary">Summary<a class="headerlink" href="#summary" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Gap</th>
+<th>Disposition</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>No single-server production shape — no TLS, no reverse proxy anywhere in <code>deploy/</code></td>
+<td>fixed in P2</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Unpinned images in every shape</td>
+<td>fixed in P2</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Compose secrets ride the environment and are readable from <code>docker inspect</code></td>
+<td>fixed in P2</td>
+</tr>
+<tr>
+<td>4</td>
+<td>No backup or DR story at all</td>
+<td>fixed in P3</td>
+</tr>
+<tr>
+<td>5</td>
+<td>No monitoring deployment — no Prometheus, dashboards, alerts or exporters</td>
+<td>fixed in P4</td>
+</tr>
+<tr>
+<td>6</td>
+<td>Helm resource requests are unvalidated guesses; Compose has no limits</td>
+<td>measured in P1, applied in P2/P5</td>
+</tr>
+<tr>
+<td>7</td>
+<td>Chart lacks production posture — no PDB, no topology spread, no NetworkPolicy</td>
+<td>fixed in P5</td>
+</tr>
+<tr>
+<td>8</td>
+<td>Bundled k8s infra is hand-rolled, with a default MinIO password</td>
+<td>fixed in P5</td>
+</tr>
+<tr>
+<td>9</td>
+<td>No infrastructure-as-code</td>
+<td>fixed in P6/P7</td>
+</tr>
+<tr>
+<td>10</td>
+<td>No cost documentation anywhere</td>
+<td>fixed in P8</td>
+</tr>
+<tr>
+<td>11</td>
+<td>No SaaS reference architecture</td>
+<td>fixed in P9</td>
+</tr>
+<tr>
+<td>12</td>
+<td>Spec contradiction: "six slim per-service images" vs one multi-role image</td>
+<td>resolved by decision, spec amendment pending</td>
+</tr>
+<tr>
+<td>13</td>
+<td>Spec contradiction: <code>scale</code> profile "requires S3" vs shipped <code>file://</code></td>
+<td>resolved by decision, spec amendment pending</td>
+</tr>
+<tr>
+<td>14</td>
+<td>No upgrade or rollback runbook for any shape</td>
+<td>fixed in P2 (Compose) + P5 (Helm)</td>
+</tr>
+<tr>
+<td>15</td>
+<td>Qdrant is advertised in deploy artifacts but unreachable from the production image</td>
+<td>documented + fixed in P2.5</td>
+</tr>
+<tr>
+<td>16</td>
+<td>~20 settings exist in code and in no deploy artifact</td>
+<td>fixed in P2.5 + P5.5</td>
+</tr>
+<tr>
+<td>17</td>
+<td><code>values.schema.json</code> validates almost nothing added since July</td>
+<td>fixed in P5.5</td>
+</tr>
+<tr>
+<td>18</td>
+<td>No CI gate on plugin-set drift</td>
+<td>fixed in P2.5</td>
+</tr>
+<tr>
+<td>19</td>
+<td>K8s writability and ephemeral-disk sizing are unverified</td>
+<td>fixed in P5.2, sized in P1.3</td>
+</tr>
+<tr>
+<td>20</td>
+<td>The API process now makes arbitrary outbound HTTP</td>
+<td>fixed in P5.2</td>
+</tr>
+<tr>
+<td>21</td>
+<td>The <code>webhook</code> component never reports its plugin-set hash</td>
+<td><strong>referred</strong></td>
+</tr>
+<tr>
+<td>22</td>
+<td>The curated Media node needs <code>ffmpeg</code>, which the image does not install</td>
+<td><strong>referred</strong></td>
+</tr>
+<tr>
+<td>23</td>
+<td>Nothing creates future table partitions — trace rows drop silently after ~2 months</td>
+<td><strong>referred</strong>, visibility owned by P2.3/P3.3/P4.2</td>
+</tr>
+<tr>
+<td>24</td>
+<td><code>journey.sh</code> is documented as release-blocking CI and is in no workflow</td>
+<td><strong>referred</strong></td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="1-no-single-server-production-shape">1. No single-server production shape<a class="headerlink" href="#1-no-single-server-production-shape" title="Permanent link">&para;</a></h2>
+<p>Between the four-container quickstart and a full Kubernetes install there is nothing. There is no
+reverse proxy in the repo at all: <code>grep -rli "caddy\|traefik\|nginx" deploy/</code> matches only
+<code>deploy/helm/README.md</code>, and that is prose. So a self-hoster who wants one VM with HTTPS is on
+their own for TLS termination, certificate renewal, and keeping app ports off the public interface
+— the flagship <code>docker-compose.yml</code> publishes the app directly.</p>
+<p><strong>Disposition: fixed in P2.</strong> A production overlay with Caddy for automatic Let's Encrypt
+issuance and renewal, app ports unpublished, resource limits, a systemd unit, and runbooks.</p>
+<h2 id="2-unpinned-images">2. Unpinned images<a class="headerlink" href="#2-unpinned-images" title="Permanent link">&para;</a></h2>
+<p><code>:latest</code> in production is not a version, it is a promise that your next <code>docker compose pull</code> is
+a surprise.</p>
+<table>
+<thead>
+<tr>
+<th>Image</th>
+<th>Where</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>temporalio/auto-setup:latest</code></td>
+<td><code>deploy/docker/docker-compose.yml:86</code></td>
+</tr>
+<tr>
+<td><code>temporalio/admin-tools:latest</code></td>
+<td><code>deploy/docker/docker-compose.yml:112</code></td>
+</tr>
+<tr>
+<td><code>ollama/ollama:latest</code></td>
+<td><code>deploy/docker/docker-compose.yml:185</code> (<code>local-ai</code> profile)</td>
+</tr>
+<tr>
+<td><code>qdrant/qdrant:latest</code></td>
+<td><code>deploy/docker/docker-compose.yml:195</code> (<code>qdrant</code> profile)</td>
+</tr>
+<tr>
+<td><code>minio/minio:latest</code></td>
+<td><code>deploy/helm/tamtree/values.yaml:273</code></td>
+</tr>
+<tr>
+<td><code>minio/mc:latest</code></td>
+<td><code>deploy/helm/tamtree/templates/infra-minio.yaml:113</code></td>
+</tr>
+<tr>
+<td><code>jaegertracing/all-in-one:latest</code></td>
+<td><code>deploy/observability/docker-compose.jaeger.yml:11</code></td>
+</tr>
+</tbody>
+</table>
+<p>Tamtree's own image is already pinned and published properly — <code>release.yml</code> pushes a versioned
+GHCR image and chart on <code>v*.*.*</code> tags with a version-agreement check. The gap is entirely in the
+dependencies.</p>
+<p><strong>Disposition: fixed in P2.</strong> Everything gets an exact tag; upgrades become an explicit tag bump.
+Jaeger is pinned <strong>and</strong> labelled dev-only — it is a local trace-trial asset (all-in-one, traces
+in memory, lost on restart), not a production shape.</p>
+<h2 id="3-compose-secrets-are-readable-from-docker-inspect">3. Compose secrets are readable from <code>docker inspect</code><a class="headerlink" href="#3-compose-secrets-are-readable-from-docker-inspect" title="Permanent link">&para;</a></h2>
+<p><code>TAMTREE_ROOT_KEY</code> (credential encryption), <code>TAMTREE_JWT_SECRET</code> (sessions) and three runtime
+database URLs with embedded passwords all ride the shared <code>x-app-env</code> anchor
+(<code>deploy/docker/docker-compose.yml:24-56</code>). Anything in a container's environment is visible to
+any user who can run <code>docker inspect</code>, and lands in shell history when set inline.</p>
+<p><strong>Correction to an earlier version of this review:</strong> it claimed <code>docs/self-hosting.md</code> already
+documents this caveat. It does not. That page's "Secrets &amp; transport" section
+(<code>docs/self-hosting.md:293-302</code>) says the two secrets are required, that boot refuses weak values,
+and "never commit them" — it never mentions environment visibility. So this is an undocumented
+exposure, not a documented one.</p>
+<p><strong>Disposition: fixed in P2.</strong> Compose <code>secrets:</code> for sensitive values, with the residual caveats
+stated plainly.</p>
+<h2 id="4-no-backup-or-dr-story">4. No backup or DR story<a class="headerlink" href="#4-no-backup-or-dr-story" title="Permanent link">&para;</a></h2>
+<p><code>pg_dump</code>, <code>restic</code> and <code>wal-g</code> appear <strong>nowhere</strong> in the repository. RPO and RTO are undefined for
+the app database, the Temporal database, and the object store. Two things make this worse than a
+missing script:</p>
+<ul>
+<li>Migration 0048 creates <code>CREATE SCHEMA threads AUTHORIZATION tamtree_threads</code> with no grant to
+  the app or engine roles, so a dump taken as the app role <strong>silently omits conversation state</strong>.
+  It succeeds, it is quiet, and it is incomplete.</li>
+<li>The app database now carries the month-partitioned <code>run_events</code> table (migration 0056), which is
+  the highest-growth table in the schema.</li>
+</ul>
+<p><strong>Disposition: fixed in P3</strong> — a backup sidecar, a restore script, RPO/RTO tiers, and a CI restore
+smoke test. A backup that has never been restored is not a backup.</p>
+<h2 id="5-no-monitoring-deployment">5. No monitoring deployment<a class="headerlink" href="#5-no-monitoring-deployment" title="Permanent link">&para;</a></h2>
+<p><code>/metrics</code> has existed since P9.5 and exposes eight application metrics today
+(<code>packages/server/tamtree_server/telemetry.py</code>): <code>tamtree_runs_total</code>,
+<code>tamtree_run_duration_seconds</code>, <code>tamtree_steps_total</code>, <code>tamtree_tokens_total</code>,
+<code>tamtree_cost_usd_total</code>, <code>tamtree_code_package_cache_total</code>,
+<code>tamtree_code_package_build_seconds</code>, <code>tamtree_trace_export_total</code>. Nothing scrapes them. There is
+no Prometheus, no Grafana, no dashboard, no alert rule, no Postgres or Redis exporter, and no
+<code>ServiceMonitor</code>/<code>PrometheusRule</code> seam for clusters running kube-prometheus-stack.</p>
+<p><strong>Boundary with in-product observability.</strong> The observability workstream (merged <code>46f1686</code>) owns
+the <em>product</em> side: persisted run events, span hierarchy, prompt capture, the OTLP export seam, the
+run-detail UI, and <a href="../../observability/">Watching your workflows run</a> as the operator guide for
+trace <strong>export</strong>. This review's P4 owns the <em>infra</em> side: shipping and wiring the metrics stack,
+exporters, dashboards and alert rules. That split is by agreement, not by omission — trace export
+and metrics deployment are different problems, and the observability plan explicitly left OTLP
+metrics export and alert channels out of scope.</p>
+<p><strong>Disposition: fixed in P4.</strong></p>
+<h2 id="6-resource-sizing-is-guesswork">6. Resource sizing is guesswork<a class="headerlink" href="#6-resource-sizing-is-guesswork" title="Permanent link">&para;</a></h2>
+<p><code>deploy/helm/tamtree/values.yaml</code> carries per-service requests and limits that were never measured,
+and the Compose files set no limits at all (<code>mem_limit</code>, <code>cpus</code>, <code>deploy.resources</code> appear in none
+of them). There is no published "runs per vCPU", no memory-per-service figure, and nothing an
+operator can use to choose an instance type.</p>
+<p><strong>Disposition: measured in P1</strong> (this phase — the numbers land in <code>docs/ops/sizing.md</code>), applied
+to Compose in P2 and to <code>values-small/medium/large</code> presets in P5.</p>
+<h2 id="7-the-chart-has-no-production-posture">7. The chart has no production posture<a class="headerlink" href="#7-the-chart-has-no-production-posture" title="Permanent link">&para;</a></h2>
+<p><code>grep -rli "poddisruptionbudget\|topologySpread\|NetworkPolicy" deploy/helm/</code> returns nothing. The
+chart renders, installs, and passes a kind smoke — and will happily schedule every replica of a
+service onto one node, let a drain take them all down at once, and permit unrestricted pod egress.</p>
+<p><strong>Disposition: fixed in P5.</strong></p>
+<h2 id="8-bundled-kubernetes-infrastructure-is-hand-rolled">8. Bundled Kubernetes infrastructure is hand-rolled<a class="headerlink" href="#8-bundled-kubernetes-infrastructure-is-hand-rolled" title="Permanent link">&para;</a></h2>
+<p>Postgres, Redis and MinIO ship as hand-written templates (<code>infra-postgres.yaml</code>, <code>infra-redis.yaml</code>,
+<code>infra-minio.yaml</code>) rather than maintained upstream charts, and the bundled MinIO has a default
+root password of <code>tamtree-minio-dev</code> (<code>deploy/helm/tamtree/values.yaml:276</code>) — fine for the demo it
+was written for, dangerous the first time someone ships it.</p>
+<p><strong>Bitnami catalog risk, for whoever does the migration:</strong> Broadcom deprecated Bitnami's free public
+image catalog in August 2025 in favour of paid Bitnami Secure Images, freezing the old public
+images on <code>docker.io/bitnamilegacy</code> where they are unmaintained. So "use the Bitnami sub-chart"
+must never mean "use its default image". Pin explicit maintained upstream images, and treat
+Bitnami Secure Images as the paid hardened option.</p>
+<p><strong>Disposition: fixed in P5.</strong></p>
+<h2 id="9-no-infrastructure-as-code">9. No infrastructure-as-code<a class="headerlink" href="#9-no-infrastructure-as-code" title="Permanent link">&para;</a></h2>
+<p><code>deploy/</code> contains <code>docker/</code>, <code>helm/</code>, <code>load/</code> and <code>observability/</code>. There is no Terraform,
+OpenTofu, Pulumi or CloudFormation anywhere, and the architecture spec defers Terraform to
+post-v0.1.</p>
+<p><strong>Disposition: fixed in P6 and P7</strong>, overriding that deferral: an OpenTofu module set covering
+single-VM (Hetzner, DigitalOcean), managed Kubernetes (EKS, GKE), and a plan-only SaaS reference.
+OpenTofu rather than Terraform because Terraform ≥ 1.6 is BUSL-licensed and 1.5.x is end-of-life.</p>
+<h2 id="10-no-cost-documentation">10. No cost documentation<a class="headerlink" href="#10-no-cost-documentation" title="Permanent link">&para;</a></h2>
+<p>Nothing in the repository tells a self-hoster what any shape costs per month, which bring-your-own
+choices are cost traps, or when Temporal Cloud becomes cheaper than running it yourself.</p>
+<p><strong>Disposition: fixed in P8.</strong></p>
+<h2 id="11-no-saas-reference-architecture">11. No SaaS reference architecture<a class="headerlink" href="#11-no-saas-reference-architecture" title="Permanent link">&para;</a></h2>
+<p><code>ee/</code> is a licensing boundary with nothing behind it. There is no tenancy topology, no per-tenant
+cost model, and no answer for hosted Code-node execution.</p>
+<p><strong>Disposition: fixed in P9</strong>, as a reference architecture and a validate-only stack — not a
+supported product.</p>
+<h2 id="12-spec-contradiction-image-strategy">12. Spec contradiction: image strategy<a class="headerlink" href="#12-spec-contradiction-image-strategy" title="Permanent link">&para;</a></h2>
+<p>The architecture spec says, at §4:</p>
+<blockquote>
+<p>Helm deploys six Deployments from six slim per-service images; every pod runs exactly <strong>one</strong>
+service.</p>
+</blockquote>
+<p>and again in §9 (WS8):</p>
+<blockquote>
+<p><strong>Helm:</strong> <strong>six Deployments from six slim per-service images</strong> (uv workspaces make per-service
+dependency sets buildable; every pod runs exactly one service […])</p>
+</blockquote>
+<p>What shipped is <strong>one multi-role image</strong>. <code>deploy/docker/Dockerfile</code> builds a single image with
+<code>ENTRYPOINT ["tamtree"]</code>; the role is selected by the command. The chart runs six Deployments — but
+all six from that one image.</p>
+<p><strong>Disposition: resolved in the shipped code's favour.</strong> One image for v0.x: one artifact, one CI
+matrix, one shared layer cache. Per-service images become a measured-trigger deferral — build them
+only if the image exceeds 1.5 GB compressed or cold start exceeds 20 s, measured in P5.3 against
+the stock image with an empty plugin set. The spec is amended to match. Note the image is no longer
+a fixed target: it carries a build-time third-party-plugin stage whose contents are
+operator-variable.</p>
+<h2 id="13-spec-contradiction-the-scale-profiles-object-store">13. Spec contradiction: the <code>scale</code> profile's object store<a class="headerlink" href="#13-spec-contradiction-the-scale-profiles-object-store" title="Permanent link">&para;</a></h2>
+<p>The spec says, at §9 (WS8):</p>
+<blockquote>
+<p>Profiles: <code>scale</code> (six services split into separate containers of the same image; <strong>requires an
+S3-compatible object store — startup refuses <code>file://</code> in any multi-node shape</strong>, A5/§18.1 […])</p>
+</blockquote>
+<p>What shipped is <code>docker-compose.scale.yml</code> running on <code>file:///data/objects</code> over one shared named
+volume. That is not a violation: the overlay splits services across containers on <strong>one Docker
+host</strong>, so a shared volume is genuinely single-node, and the <code>TAMTREE_MULTI_NODE=true</code> boot refusal
+is untouched. The spec sentence conflates "split into containers" with "multi-node".</p>
+<p><strong>Disposition: resolved by amendment.</strong> The spec is corrected to read: single-Docker-host <code>scale</code>
+keeps <code>file://</code>; <strong>multi-host</strong> requires an S3-compatible store. The <code>minio</code> profile added in P2
+is the shipped answer for that case.</p>
+<h2 id="14-no-upgrade-or-rollback-runbook">14. No upgrade or rollback runbook<a class="headerlink" href="#14-no-upgrade-or-rollback-runbook" title="Permanent link">&para;</a></h2>
+<p>No shape documents how to upgrade or roll back. The correct Compose sequence has a step that is
+easy to miss and fatal when missed:</p>
+<ol>
+<li>Back up (P3).</li>
+<li>Pull the new pinned tag.</li>
+<li><code>migrate</code>.</li>
+<li><strong><code>provision-roles</code></strong> — the app no longer connects as the migration owner, and a production boot
+   <em>refuses</em> to start if a runtime URL resolves to a superuser or <code>BYPASSRLS</code> role. Skipping this
+   is not a degraded start; it is no start.</li>
+<li>If the plugin set changed: <code>tamtree plugin export-requirements</code>, then rebuild the image.</li>
+<li>Restart: <code>make plugins-recycle</code> (Compose) or <code>helm upgrade --atomic</code> (Kubernetes).</li>
+<li><code>tamtree plugin rollout --wait</code> — the convergence gate.</li>
+</ol>
+<p>Do not skip step 3 on the grounds that "no schema changed": migration <code>0057</code> is grants-only, and
+without it a role-split instance fails every side-effecting tool call's idempotency lookup with
+<code>InsufficientPrivilegeError</code> — at runtime under load, not at boot.</p>
+<p>Rollback is the previous <strong>image tag</strong> only. Migrations are additive, so the N−1 application runs
+against the N schema; there are no down-migrations.</p>
+<p><strong>Disposition: fixed in P2 (Compose) and P5 (Helm).</strong></p>
+<h2 id="15-qdrant-is-advertised-but-unreachable">15. Qdrant is advertised but unreachable<a class="headerlink" href="#15-qdrant-is-advertised-but-unreachable" title="Permanent link">&para;</a></h2>
+<p>The Qdrant adapter was extracted to <code>plugins/tamtree-vectorstore-qdrant/</code> as a <strong>dev-only</strong>
+dependency. The production image cannot load it: <code>deploy/docker/Dockerfile</code> runs
+<code>uv sync --frozen --no-dev --no-editable</code> (lines 49, 60) and never copies <code>plugins/</code>. Meanwhile
+<code>TAMTREE_QDRANT_URL</code> is still advertised in <code>deploy/docker/docker-compose.yml:48</code>, both
+<code>.env.example</code> files, and <code>deploy/helm/tamtree/templates/configmap.yaml:20</code>, and the flagship
+compose still ships a <code>qdrant</code> profile. An operator can set the URL, start the profile, see a
+healthy Qdrant container — and get pgvector.</p>
+<p><strong>Disposition: documented + fixed in P2.5.</strong> The production path is the plugin-set loop: declare
+<code>tamtree-vectorstore-qdrant</code> in the plugin set, <code>tamtree plugin export-requirements</code>, rebuild the
+image. The compose profile stays but is marked dev-only in place, and the <code>TAMTREE_QDRANT_URL</code>
+comment stops implying the stock image can reach it.</p>
+<p><em>This disposition is the executor's call, not an owner decision.</em> Removing the profile and the
+variable outright is the cleaner alternative and remains open — it would need a CHANGELOG entry for
+anyone already using it.</p>
+<h2 id="16-settings-that-exist-in-code-and-in-no-deploy-artifact">16. Settings that exist in code and in no deploy artifact<a class="headerlink" href="#16-settings-that-exist-in-code-and-in-no-deploy-artifact" title="Permanent link">&para;</a></h2>
+<p>About twenty settings are readable by the application and appear in no <code>.env.example</code>, no compose
+<code>x-app-env</code> anchor, and no Helm ConfigMap. The consequential ones:</p>
+<ul>
+<li><strong><code>TAMTREE_PLUGINS_ALLOWED</code></strong> — the boot allowlist. <strong>Empty means allow-all</strong>, and
+  <code>docs/self-hosting.md</code> requires it for any shared install. Absent from every artifact.</li>
+<li><strong><code>TAMTREE_DEPLOYMENT_PROFILE</code></strong> — <code>self_host</code> (default) or <code>hosted</code>; the latter refuses
+  subprocess Code-node execution, the in-editor Run Code endpoint, curated Media, and the entire
+  plugin-set surface.</li>
+<li><code>TAMTREE_PKG_CACHE</code>, <code>TAMTREE_CODE_PKG_SET_MAX_MB</code>, <code>TAMTREE_CODE_INSTALL_TIMEOUT_S</code>,
+  <code>TAMTREE_BINARY_GC_TTL_DAYS</code>, <code>TAMTREE_ASSET_PRESIGN</code>, <code>TAMTREE_ASSET_URL_TTL_S</code>, the three
+  polling caps, <code>TAMTREE_LOG_LEVEL</code>, <code>TAMTREE_METRICS_PORT</code>, <code>TAMTREE_ROOT_KEY_PREVIOUS</code>,
+  <code>TAMTREE_ALLOW_WORKSPACE_CREATE</code>, the Code-node rate limits.</li>
+<li>The OTel trio — <code>TAMTREE_OTEL_CONTENT</code>, <code>OTEL_EXPORTER_OTLP_TRACES_ENDPOINT</code>,
+  <code>OTEL_EXPORTER_OTLP_HEADERS</code> — read straight from the process environment rather than through
+  <code>Settings</code>. <code>TAMTREE_OTEL_CONTENT=1</code> sends prompt and completion text to whatever the OTLP
+  endpoint is, so it must never be defaulted on, and the headers variable carries a credential.</li>
+<li>Per-plugin <code>TAMTREE_PLUGIN_&lt;SLUG&gt;_*</code> settings, which must reach the api and worker alike.</li>
+</ul>
+<p>On the Helm side this is <strong>structural, not a missing list</strong>: <code>templates/configmap.yaml</code> hardcodes
+13 keys plus <code>TMPDIR</code>/<code>HOME</code>, and <code>extraEnv</code> appears nowhere in the chart. An operator cannot set
+<em>any</em> unanticipated key without editing templates, so enumerating more keys does not fix it.</p>
+<p><strong>Disposition: fixed in P2.5</strong> (surface the keys in Compose and <code>.env.example</code>) <strong>and P5.5</strong> (an
+<code>extraEnv</code>/<code>extraEnvFrom</code> passthrough on all three Deployments, so the gap has a floor).</p>
+<h2 id="17-the-chart-schema-validates-almost-nothing">17. The chart schema validates almost nothing<a class="headerlink" href="#17-the-chart-schema-validates-almost-nothing" title="Permanent link">&para;</a></h2>
+<p><code>deploy/helm/tamtree/values.schema.json</code> has not been touched since 2026-07-13. It validates none
+of <code>plugins.setHash</code>, the three runtime database URLs, <code>externalDatabase.*Url</code>, or
+<code>postgresql.auth.*</code>, and the root object has no <code>additionalProperties: false</code> — so a typo in any
+of those keys passes <code>helm lint</code> silently and fails at runtime.</p>
+<p><strong>Disposition: fixed in P5.5.</strong></p>
+<h2 id="18-no-ci-gate-on-plugin-set-drift">18. No CI gate on plugin-set drift<a class="headerlink" href="#18-no-ci-gate-on-plugin-set-drift" title="Permanent link">&para;</a></h2>
+<p><code>make plugins-requirements-check</code> exists (<code>Makefile:112</code>) and is wired into no workflow. Neither
+the compose smoke nor the Helm smoke sets <code>TAMTREE_PLUGINS_ALLOWED</code>, exercises <code>plugins.setHash</code>,
+or asserts rollout convergence. So <code>deploy/docker/third-party-plugins.txt</code> — a generated file that
+must equal the render of the declared plugin set — can drift from the database with nothing
+noticing.</p>
+<p><strong>Disposition: fixed in P2.5</strong>, running it inside the existing compose smoke (which already has a
+database up).</p>
+<h2 id="19-kubernetes-writability-and-ephemeral-disk">19. Kubernetes writability and ephemeral disk<a class="headerlink" href="#19-kubernetes-writability-and-ephemeral-disk" title="Permanent link">&para;</a></h2>
+<p>Two unverified assumptions in the current chart:</p>
+<ul>
+<li>The image sets <code>DENO_DIR=/app/deno-cache</code> (<code>deploy/docker/Dockerfile:117</code>), but the pod runs with
+  <code>readOnlyRootFilesystem: true</code> and only <code>/tmp</code> and the sandbox scratch dir mounted writable
+  (<code>deploy/helm/tamtree/templates/_helpers.tpl:75-101</code>). Whether JavaScript Code nodes work on
+  Kubernetes needs proving, not assuming.</li>
+<li>The code-package cache defaults to <code>/tmp/tamtree-packages</code> at up to <strong>250 MB per package set</strong>
+  (<code>packages/server/tamtree_server/code_package_store.py:47-52</code>) on an <strong>unsized <code>emptyDir</code></strong> — a
+  node disk-pressure risk, and a cold cache on every pod roll.</li>
+</ul>
+<p><strong>Disposition: fixed in P5.2, sized in P1.3.</strong></p>
+<h2 id="20-the-api-process-makes-arbitrary-outbound-http">20. The API process makes arbitrary outbound HTTP<a class="headerlink" href="#20-the-api-process-makes-arbitrary-outbound-http" title="Permanent link">&para;</a></h2>
+<p>Declarative-extension probes and <code>load_options</code> execute author-supplied HTTP specs <strong>in the API
+process</strong> on user request (<code>packages/server/tamtree_server/declarative_ops.py</code>, behind
+<code>SafeHttpClient</code> and the private-range egress block). The API also now makes a synchronous LLM call
+inside a request path for guardrail summaries. So "only workers need egress" is no longer true, and
+<code>TAMTREE_EGRESS_BLOCK_PRIVATE</code> is load-bearing on the api pod.</p>
+<p><strong>Disposition: fixed in P5.2</strong> — the NetworkPolicy scope is corrected to match.</p>
+<h2 id="21-the-webhook-component-never-reports-its-plugin-set-hash-referred">21. The <code>webhook</code> component never reports its plugin-set hash — <strong>referred</strong><a class="headerlink" href="#21-the-webhook-component-never-reports-its-plugin-set-hash-referred" title="Permanent link">&para;</a></h2>
+<p>Boot reports are written for <code>api</code> and <code>worker</code> only. The <code>webhook</code> component writes no
+<code>plugin_set_boot_reports</code> row, so <code>tamtree plugin rollout --wait</code> can report <strong>converged while a
+stale webhook process is still running old plugin code</strong> — which undercuts the convergence gate the
+upgrade runbooks depend on.</p>
+<p>The complementary half of this hole is <strong>fixed</strong>: migration <code>0057</code> grants <code>tamtree_engine</code> the
+<code>SELECT</code> it needed for its boot-report upsert, so worker reports now land. Only <code>webhook</code> is blind.</p>
+<p><strong>Disposition: referred</strong> to the extensibility track. Until it is fixed, the P2.3 upgrade runbook
+states the caveat.</p>
+<h2 id="22-the-curated-media-node-needs-ffmpeg-referred">22. The curated Media node needs <code>ffmpeg</code> — <strong>referred</strong><a class="headerlink" href="#22-the-curated-media-node-needs-ffmpeg-referred" title="Permanent link">&para;</a></h2>
+<p>The node shells out to <code>ffmpeg</code>, which <code>deploy/docker/Dockerfile</code> does not install. It fails on the
+stock image.</p>
+<p><strong>Disposition: referred</strong> to the nodes track. It is a one-line Dockerfile change, but adding a
+media toolchain to the base image is a size and licence decision, not a deployment fix.</p>
+<h2 id="23-nothing-creates-future-table-partitions-referred">23. Nothing creates future table partitions — <strong>referred</strong><a class="headerlink" href="#23-nothing-creates-future-table-partitions-referred" title="Permanent link">&para;</a></h2>
+<p>Migration <code>0056_run_events.py</code> creates partitions for the current month and the next one only (a
+<code>range(2)</code> loop at upgrade time), and the partition-maintenance workflow the architecture specifies
+does not exist anywhere in the tree. The <code>run_events</code> sink is deliberately fail-soft: when an
+insert finds no partition it logs and continues.</p>
+<p>The consequence is quiet and bad. Roughly <strong>two months after deploy, trace rows stop being
+recorded while runs keep succeeding</strong>. Four sibling tables carry the same deviation: <code>run_steps</code>,
+<code>guardrail_events</code>, <code>usage_ledger</code>, <code>online_eval_samples</code>.</p>
+<p><strong>Disposition: referred</strong> for the fix — it is a schema-lifecycle defect across five tables, not
+deployment work. <strong>Owned here for visibility:</strong> a Prometheus alert that fires <em>before</em> the newest
+partition's upper bound arrives (P4.2), a check in the upgrade runbook with the
+<code>CREATE TABLE … PARTITION OF …</code> one-liner (P2.3), and a restore caveat (P3.3).</p>
+<h2 id="24-a-documented-ci-gate-that-does-not-exist-referred">24. A documented CI gate that does not exist — <strong>referred</strong><a class="headerlink" href="#24-a-documented-ci-gate-that-does-not-exist-referred" title="Permanent link">&para;</a></h2>
+<p><code>docs/building-a-package.md:18</code> states that <code>examples/packages/support-triage-suite/journey.sh</code> "is
+wired as release-blocking CI". It is referenced in no workflow; the only <code>journey</code> Make target runs
+a different suite (<code>@tamtree/e2e</code>). The script is a useful local journey — it is simply not a gate,
+and describing it as one means nobody notices it is not running. It also still aborts at step 9a on
+a fixture-auth defect.</p>
+<p><strong>Disposition: referred</strong> — a one-line docs correction, plus a decision about whether the journey
+<em>should</em> be a CI gate. Recorded here because this review inherited the false claim into its own
+gate list before catching it.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.sections", "navigation.top", "content.code.copy"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      
+    
+  </body>
+</html>

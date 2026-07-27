@@ -51,6 +51,8 @@ nav:
       - Cloud extensibility (what runs where): cloud-extensibility.md
       - Building a package (end to end): building-a-package.md
       - Building a plugin (both tiers): building-a-plugin.md
+  - Operations:
+      - Deployment review: ops/deployment-review.md
   - API reference: api-reference.md
   - Contributing: contributing.md
   - Architecture: architecture.md

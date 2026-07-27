@@ -1,0 +1,396 @@
+# Deployment review
+
+A standing review of the gap between what Tamtree's deployment artifacts ship today and what a
+production self-host actually needs. Every gap has a **disposition**, so nothing here is a
+complaint without an owner.
+
+**Verified against `main` @ `46f1686` (2026-07-27.)** Every claim below was read at that commit;
+absence claims ("nothing in the repo does X") were checked by grep across the whole tree, not by
+reading one file. Re-verify before acting on a row — this document ages the moment it is written.
+
+**Dispositions** are one of:
+
+| | Meaning |
+|---|---|
+| **fixed in P*n*** | A phase of the deployment-infrastructure workstream closes it. The phase number is the commitment. |
+| **documented** | The behaviour is correct but surprising; the fix is that we say so, with a link. |
+| **deferred** | Deliberately not doing it, with a reason. |
+| **referred** | A real defect, but not deployment's to fix. Recorded here so it is not lost. |
+
+---
+
+## Summary
+
+| # | Gap | Disposition |
+|---|---|---|
+| 1 | No single-server production shape — no TLS, no reverse proxy anywhere in `deploy/` | fixed in P2 |
+| 2 | Unpinned images in every shape | fixed in P2 |
+| 3 | Compose secrets ride the environment and are readable from `docker inspect` | fixed in P2 |
+| 4 | No backup or DR story at all | fixed in P3 |
+| 5 | No monitoring deployment — no Prometheus, dashboards, alerts or exporters | fixed in P4 |
+| 6 | Helm resource requests are unvalidated guesses; Compose has no limits | measured in P1, applied in P2/P5 |
+| 7 | Chart lacks production posture — no PDB, no topology spread, no NetworkPolicy | fixed in P5 |
+| 8 | Bundled k8s infra is hand-rolled, with a default MinIO password | fixed in P5 |
+| 9 | No infrastructure-as-code | fixed in P6/P7 |
+| 10 | No cost documentation anywhere | fixed in P8 |
+| 11 | No SaaS reference architecture | fixed in P9 |
+| 12 | Spec contradiction: "six slim per-service images" vs one multi-role image | resolved by decision, spec amendment pending |
+| 13 | Spec contradiction: `scale` profile "requires S3" vs shipped `file://` | resolved by decision, spec amendment pending |
+| 14 | No upgrade or rollback runbook for any shape | fixed in P2 (Compose) + P5 (Helm) |
+| 15 | Qdrant is advertised in deploy artifacts but unreachable from the production image | documented + fixed in P2.5 |
+| 16 | ~20 settings exist in code and in no deploy artifact | fixed in P2.5 + P5.5 |
+| 17 | `values.schema.json` validates almost nothing added since July | fixed in P5.5 |
+| 18 | No CI gate on plugin-set drift | fixed in P2.5 |
+| 19 | K8s writability and ephemeral-disk sizing are unverified | fixed in P5.2, sized in P1.3 |
+| 20 | The API process now makes arbitrary outbound HTTP | fixed in P5.2 |
+| 21 | The `webhook` component never reports its plugin-set hash | **referred** |
+| 22 | The curated Media node needs `ffmpeg`, which the image does not install | **referred** |
+| 23 | Nothing creates future table partitions — trace rows drop silently after ~2 months | **referred**, visibility owned by P2.3/P3.3/P4.2 |
+| 24 | `journey.sh` is documented as release-blocking CI and is in no workflow | **referred** |
+
+---
+
+## 1. No single-server production shape
+
+Between the four-container quickstart and a full Kubernetes install there is nothing. There is no
+reverse proxy in the repo at all: `grep -rli "caddy\|traefik\|nginx" deploy/` matches only
+`deploy/helm/README.md`, and that is prose. So a self-hoster who wants one VM with HTTPS is on
+their own for TLS termination, certificate renewal, and keeping app ports off the public interface
+— the flagship `docker-compose.yml` publishes the app directly.
+
+**Disposition: fixed in P2.** A production overlay with Caddy for automatic Let's Encrypt
+issuance and renewal, app ports unpublished, resource limits, a systemd unit, and runbooks.
+
+## 2. Unpinned images
+
+`:latest` in production is not a version, it is a promise that your next `docker compose pull` is
+a surprise.
+
+| Image | Where |
+|---|---|
+| `temporalio/auto-setup:latest` | `deploy/docker/docker-compose.yml:86` |
+| `temporalio/admin-tools:latest` | `deploy/docker/docker-compose.yml:112` |
+| `ollama/ollama:latest` | `deploy/docker/docker-compose.yml:185` (`local-ai` profile) |
+| `qdrant/qdrant:latest` | `deploy/docker/docker-compose.yml:195` (`qdrant` profile) |
+| `minio/minio:latest` | `deploy/helm/tamtree/values.yaml:273` |
+| `minio/mc:latest` | `deploy/helm/tamtree/templates/infra-minio.yaml:113` |
+| `jaegertracing/all-in-one:latest` | `deploy/observability/docker-compose.jaeger.yml:11` |
+
+Tamtree's own image is already pinned and published properly — `release.yml` pushes a versioned
+GHCR image and chart on `v*.*.*` tags with a version-agreement check. The gap is entirely in the
+dependencies.
+
+**Disposition: fixed in P2.** Everything gets an exact tag; upgrades become an explicit tag bump.
+Jaeger is pinned **and** labelled dev-only — it is a local trace-trial asset (all-in-one, traces
+in memory, lost on restart), not a production shape.
+
+## 3. Compose secrets are readable from `docker inspect`
+
+`TAMTREE_ROOT_KEY` (credential encryption), `TAMTREE_JWT_SECRET` (sessions) and three runtime
+database URLs with embedded passwords all ride the shared `x-app-env` anchor
+(`deploy/docker/docker-compose.yml:24-56`). Anything in a container's environment is visible to
+any user who can run `docker inspect`, and lands in shell history when set inline.
+
+**Correction to an earlier version of this review:** it claimed `docs/self-hosting.md` already
+documents this caveat. It does not. That page's "Secrets & transport" section
+(`docs/self-hosting.md:293-302`) says the two secrets are required, that boot refuses weak values,
+and "never commit them" — it never mentions environment visibility. So this is an undocumented
+exposure, not a documented one.
+
+**Disposition: fixed in P2.** Compose `secrets:` for sensitive values, with the residual caveats
+stated plainly.
+
+## 4. No backup or DR story
+
+`pg_dump`, `restic` and `wal-g` appear **nowhere** in the repository. RPO and RTO are undefined for
+the app database, the Temporal database, and the object store. Two things make this worse than a
+missing script:
+
+- Migration 0048 creates `CREATE SCHEMA threads AUTHORIZATION tamtree_threads` with no grant to
+  the app or engine roles, so a dump taken as the app role **silently omits conversation state**.
+  It succeeds, it is quiet, and it is incomplete.
+- The app database now carries the month-partitioned `run_events` table (migration 0056), which is
+  the highest-growth table in the schema.
+
+**Disposition: fixed in P3** — a backup sidecar, a restore script, RPO/RTO tiers, and a CI restore
+smoke test. A backup that has never been restored is not a backup.
+
+## 5. No monitoring deployment
+
+`/metrics` has existed since P9.5 and exposes eight application metrics today
+(`packages/server/tamtree_server/telemetry.py`): `tamtree_runs_total`,
+`tamtree_run_duration_seconds`, `tamtree_steps_total`, `tamtree_tokens_total`,
+`tamtree_cost_usd_total`, `tamtree_code_package_cache_total`,
+`tamtree_code_package_build_seconds`, `tamtree_trace_export_total`. Nothing scrapes them. There is
+no Prometheus, no Grafana, no dashboard, no alert rule, no Postgres or Redis exporter, and no
+`ServiceMonitor`/`PrometheusRule` seam for clusters running kube-prometheus-stack.
+
+**Boundary with in-product observability.** The observability workstream (merged `46f1686`) owns
+the *product* side: persisted run events, span hierarchy, prompt capture, the OTLP export seam, the
+run-detail UI, and [Watching your workflows run](../observability.md) as the operator guide for
+trace **export**. This review's P4 owns the *infra* side: shipping and wiring the metrics stack,
+exporters, dashboards and alert rules. That split is by agreement, not by omission — trace export
+and metrics deployment are different problems, and the observability plan explicitly left OTLP
+metrics export and alert channels out of scope.
+
+**Disposition: fixed in P4.**
+
+## 6. Resource sizing is guesswork
+
+`deploy/helm/tamtree/values.yaml` carries per-service requests and limits that were never measured,
+and the Compose files set no limits at all (`mem_limit`, `cpus`, `deploy.resources` appear in none
+of them). There is no published "runs per vCPU", no memory-per-service figure, and nothing an
+operator can use to choose an instance type.
+
+**Disposition: measured in P1** (this phase — the numbers land in `docs/ops/sizing.md`), applied
+to Compose in P2 and to `values-small/medium/large` presets in P5.
+
+## 7. The chart has no production posture
+
+`grep -rli "poddisruptionbudget\|topologySpread\|NetworkPolicy" deploy/helm/` returns nothing. The
+chart renders, installs, and passes a kind smoke — and will happily schedule every replica of a
+service onto one node, let a drain take them all down at once, and permit unrestricted pod egress.
+
+**Disposition: fixed in P5.**
+
+## 8. Bundled Kubernetes infrastructure is hand-rolled
+
+Postgres, Redis and MinIO ship as hand-written templates (`infra-postgres.yaml`, `infra-redis.yaml`,
+`infra-minio.yaml`) rather than maintained upstream charts, and the bundled MinIO has a default
+root password of `tamtree-minio-dev` (`deploy/helm/tamtree/values.yaml:276`) — fine for the demo it
+was written for, dangerous the first time someone ships it.
+
+**Bitnami catalog risk, for whoever does the migration:** Broadcom deprecated Bitnami's free public
+image catalog in August 2025 in favour of paid Bitnami Secure Images, freezing the old public
+images on `docker.io/bitnamilegacy` where they are unmaintained. So "use the Bitnami sub-chart"
+must never mean "use its default image". Pin explicit maintained upstream images, and treat
+Bitnami Secure Images as the paid hardened option.
+
+**Disposition: fixed in P5.**
+
+## 9. No infrastructure-as-code
+
+`deploy/` contains `docker/`, `helm/`, `load/` and `observability/`. There is no Terraform,
+OpenTofu, Pulumi or CloudFormation anywhere, and the architecture spec defers Terraform to
+post-v0.1.
+
+**Disposition: fixed in P6 and P7**, overriding that deferral: an OpenTofu module set covering
+single-VM (Hetzner, DigitalOcean), managed Kubernetes (EKS, GKE), and a plan-only SaaS reference.
+OpenTofu rather than Terraform because Terraform ≥ 1.6 is BUSL-licensed and 1.5.x is end-of-life.
+
+## 10. No cost documentation
+
+Nothing in the repository tells a self-hoster what any shape costs per month, which bring-your-own
+choices are cost traps, or when Temporal Cloud becomes cheaper than running it yourself.
+
+**Disposition: fixed in P8.**
+
+## 11. No SaaS reference architecture
+
+`ee/` is a licensing boundary with nothing behind it. There is no tenancy topology, no per-tenant
+cost model, and no answer for hosted Code-node execution.
+
+**Disposition: fixed in P9**, as a reference architecture and a validate-only stack — not a
+supported product.
+
+## 12. Spec contradiction: image strategy
+
+The architecture spec says, at §4:
+
+> Helm deploys six Deployments from six slim per-service images; every pod runs exactly **one**
+> service.
+
+and again in §9 (WS8):
+
+> **Helm:** **six Deployments from six slim per-service images** (uv workspaces make per-service
+> dependency sets buildable; every pod runs exactly one service […])
+
+What shipped is **one multi-role image**. `deploy/docker/Dockerfile` builds a single image with
+`ENTRYPOINT ["tamtree"]`; the role is selected by the command. The chart runs six Deployments — but
+all six from that one image.
+
+**Disposition: resolved in the shipped code's favour.** One image for v0.x: one artifact, one CI
+matrix, one shared layer cache. Per-service images become a measured-trigger deferral — build them
+only if the image exceeds 1.5 GB compressed or cold start exceeds 20 s, measured in P5.3 against
+the stock image with an empty plugin set. The spec is amended to match. Note the image is no longer
+a fixed target: it carries a build-time third-party-plugin stage whose contents are
+operator-variable.
+
+## 13. Spec contradiction: the `scale` profile's object store
+
+The spec says, at §9 (WS8):
+
+> Profiles: `scale` (six services split into separate containers of the same image; **requires an
+> S3-compatible object store — startup refuses `file://` in any multi-node shape**, A5/§18.1 […])
+
+What shipped is `docker-compose.scale.yml` running on `file:///data/objects` over one shared named
+volume. That is not a violation: the overlay splits services across containers on **one Docker
+host**, so a shared volume is genuinely single-node, and the `TAMTREE_MULTI_NODE=true` boot refusal
+is untouched. The spec sentence conflates "split into containers" with "multi-node".
+
+**Disposition: resolved by amendment.** The spec is corrected to read: single-Docker-host `scale`
+keeps `file://`; **multi-host** requires an S3-compatible store. The `minio` profile added in P2
+is the shipped answer for that case.
+
+## 14. No upgrade or rollback runbook
+
+No shape documents how to upgrade or roll back. The correct Compose sequence has a step that is
+easy to miss and fatal when missed:
+
+1. Back up (P3).
+2. Pull the new pinned tag.
+3. `migrate`.
+4. **`provision-roles`** — the app no longer connects as the migration owner, and a production boot
+   *refuses* to start if a runtime URL resolves to a superuser or `BYPASSRLS` role. Skipping this
+   is not a degraded start; it is no start.
+5. If the plugin set changed: `tamtree plugin export-requirements`, then rebuild the image.
+6. Restart: `make plugins-recycle` (Compose) or `helm upgrade --atomic` (Kubernetes).
+7. `tamtree plugin rollout --wait` — the convergence gate.
+
+Do not skip step 3 on the grounds that "no schema changed": migration `0057` is grants-only, and
+without it a role-split instance fails every side-effecting tool call's idempotency lookup with
+`InsufficientPrivilegeError` — at runtime under load, not at boot.
+
+Rollback is the previous **image tag** only. Migrations are additive, so the N−1 application runs
+against the N schema; there are no down-migrations.
+
+**Disposition: fixed in P2 (Compose) and P5 (Helm).**
+
+## 15. Qdrant is advertised but unreachable
+
+The Qdrant adapter was extracted to `plugins/tamtree-vectorstore-qdrant/` as a **dev-only**
+dependency. The production image cannot load it: `deploy/docker/Dockerfile` runs
+`uv sync --frozen --no-dev --no-editable` (lines 49, 60) and never copies `plugins/`. Meanwhile
+`TAMTREE_QDRANT_URL` is still advertised in `deploy/docker/docker-compose.yml:48`, both
+`.env.example` files, and `deploy/helm/tamtree/templates/configmap.yaml:20`, and the flagship
+compose still ships a `qdrant` profile. An operator can set the URL, start the profile, see a
+healthy Qdrant container — and get pgvector.
+
+**Disposition: documented + fixed in P2.5.** The production path is the plugin-set loop: declare
+`tamtree-vectorstore-qdrant` in the plugin set, `tamtree plugin export-requirements`, rebuild the
+image. The compose profile stays but is marked dev-only in place, and the `TAMTREE_QDRANT_URL`
+comment stops implying the stock image can reach it.
+
+*This disposition is the executor's call, not an owner decision.* Removing the profile and the
+variable outright is the cleaner alternative and remains open — it would need a CHANGELOG entry for
+anyone already using it.
+
+## 16. Settings that exist in code and in no deploy artifact
+
+About twenty settings are readable by the application and appear in no `.env.example`, no compose
+`x-app-env` anchor, and no Helm ConfigMap. The consequential ones:
+
+- **`TAMTREE_PLUGINS_ALLOWED`** — the boot allowlist. **Empty means allow-all**, and
+  `docs/self-hosting.md` requires it for any shared install. Absent from every artifact.
+- **`TAMTREE_DEPLOYMENT_PROFILE`** — `self_host` (default) or `hosted`; the latter refuses
+  subprocess Code-node execution, the in-editor Run Code endpoint, curated Media, and the entire
+  plugin-set surface.
+- `TAMTREE_PKG_CACHE`, `TAMTREE_CODE_PKG_SET_MAX_MB`, `TAMTREE_CODE_INSTALL_TIMEOUT_S`,
+  `TAMTREE_BINARY_GC_TTL_DAYS`, `TAMTREE_ASSET_PRESIGN`, `TAMTREE_ASSET_URL_TTL_S`, the three
+  polling caps, `TAMTREE_LOG_LEVEL`, `TAMTREE_METRICS_PORT`, `TAMTREE_ROOT_KEY_PREVIOUS`,
+  `TAMTREE_ALLOW_WORKSPACE_CREATE`, the Code-node rate limits.
+- The OTel trio — `TAMTREE_OTEL_CONTENT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`,
+  `OTEL_EXPORTER_OTLP_HEADERS` — read straight from the process environment rather than through
+  `Settings`. `TAMTREE_OTEL_CONTENT=1` sends prompt and completion text to whatever the OTLP
+  endpoint is, so it must never be defaulted on, and the headers variable carries a credential.
+- Per-plugin `TAMTREE_PLUGIN_<SLUG>_*` settings, which must reach the api and worker alike.
+
+On the Helm side this is **structural, not a missing list**: `templates/configmap.yaml` hardcodes
+13 keys plus `TMPDIR`/`HOME`, and `extraEnv` appears nowhere in the chart. An operator cannot set
+*any* unanticipated key without editing templates, so enumerating more keys does not fix it.
+
+**Disposition: fixed in P2.5** (surface the keys in Compose and `.env.example`) **and P5.5** (an
+`extraEnv`/`extraEnvFrom` passthrough on all three Deployments, so the gap has a floor).
+
+## 17. The chart schema validates almost nothing
+
+`deploy/helm/tamtree/values.schema.json` has not been touched since 2026-07-13. It validates none
+of `plugins.setHash`, the three runtime database URLs, `externalDatabase.*Url`, or
+`postgresql.auth.*`, and the root object has no `additionalProperties: false` — so a typo in any
+of those keys passes `helm lint` silently and fails at runtime.
+
+**Disposition: fixed in P5.5.**
+
+## 18. No CI gate on plugin-set drift
+
+`make plugins-requirements-check` exists (`Makefile:112`) and is wired into no workflow. Neither
+the compose smoke nor the Helm smoke sets `TAMTREE_PLUGINS_ALLOWED`, exercises `plugins.setHash`,
+or asserts rollout convergence. So `deploy/docker/third-party-plugins.txt` — a generated file that
+must equal the render of the declared plugin set — can drift from the database with nothing
+noticing.
+
+**Disposition: fixed in P2.5**, running it inside the existing compose smoke (which already has a
+database up).
+
+## 19. Kubernetes writability and ephemeral disk
+
+Two unverified assumptions in the current chart:
+
+- The image sets `DENO_DIR=/app/deno-cache` (`deploy/docker/Dockerfile:117`), but the pod runs with
+  `readOnlyRootFilesystem: true` and only `/tmp` and the sandbox scratch dir mounted writable
+  (`deploy/helm/tamtree/templates/_helpers.tpl:75-101`). Whether JavaScript Code nodes work on
+  Kubernetes needs proving, not assuming.
+- The code-package cache defaults to `/tmp/tamtree-packages` at up to **250 MB per package set**
+  (`packages/server/tamtree_server/code_package_store.py:47-52`) on an **unsized `emptyDir`** — a
+  node disk-pressure risk, and a cold cache on every pod roll.
+
+**Disposition: fixed in P5.2, sized in P1.3.**
+
+## 20. The API process makes arbitrary outbound HTTP
+
+Declarative-extension probes and `load_options` execute author-supplied HTTP specs **in the API
+process** on user request (`packages/server/tamtree_server/declarative_ops.py`, behind
+`SafeHttpClient` and the private-range egress block). The API also now makes a synchronous LLM call
+inside a request path for guardrail summaries. So "only workers need egress" is no longer true, and
+`TAMTREE_EGRESS_BLOCK_PRIVATE` is load-bearing on the api pod.
+
+**Disposition: fixed in P5.2** — the NetworkPolicy scope is corrected to match.
+
+## 21. The `webhook` component never reports its plugin-set hash — **referred**
+
+Boot reports are written for `api` and `worker` only. The `webhook` component writes no
+`plugin_set_boot_reports` row, so `tamtree plugin rollout --wait` can report **converged while a
+stale webhook process is still running old plugin code** — which undercuts the convergence gate the
+upgrade runbooks depend on.
+
+The complementary half of this hole is **fixed**: migration `0057` grants `tamtree_engine` the
+`SELECT` it needed for its boot-report upsert, so worker reports now land. Only `webhook` is blind.
+
+**Disposition: referred** to the extensibility track. Until it is fixed, the P2.3 upgrade runbook
+states the caveat.
+
+## 22. The curated Media node needs `ffmpeg` — **referred**
+
+The node shells out to `ffmpeg`, which `deploy/docker/Dockerfile` does not install. It fails on the
+stock image.
+
+**Disposition: referred** to the nodes track. It is a one-line Dockerfile change, but adding a
+media toolchain to the base image is a size and licence decision, not a deployment fix.
+
+## 23. Nothing creates future table partitions — **referred**
+
+Migration `0056_run_events.py` creates partitions for the current month and the next one only (a
+`range(2)` loop at upgrade time), and the partition-maintenance workflow the architecture specifies
+does not exist anywhere in the tree. The `run_events` sink is deliberately fail-soft: when an
+insert finds no partition it logs and continues.
+
+The consequence is quiet and bad. Roughly **two months after deploy, trace rows stop being
+recorded while runs keep succeeding**. Four sibling tables carry the same deviation: `run_steps`,
+`guardrail_events`, `usage_ledger`, `online_eval_samples`.
+
+**Disposition: referred** for the fix — it is a schema-lifecycle defect across five tables, not
+deployment work. **Owned here for visibility:** a Prometheus alert that fires *before* the newest
+partition's upper bound arrives (P4.2), a check in the upgrade runbook with the
+`CREATE TABLE … PARTITION OF …` one-liner (P2.3), and a restore caveat (P3.3).
+
+## 24. A documented CI gate that does not exist — **referred**
+
+`docs/building-a-package.md:18` states that `examples/packages/support-triage-suite/journey.sh` "is
+wired as release-blocking CI". It is referenced in no workflow; the only `journey` Make target runs
+a different suite (`@tamtree/e2e`). The script is a useful local journey — it is simply not a gate,
+and describing it as one means nobody notices it is not running. It also still aborts at step 9a on
+a fixture-auth defect.
+
+**Disposition: referred** — a one-line docs correction, plus a decision about whether the journey
+*should* be a CI gate. Recorded here because this review inherited the false claim into its own
+gate list before catching it.

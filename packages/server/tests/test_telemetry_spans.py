@@ -66,21 +66,22 @@ def spans() -> Any:
     telemetry._TRACER = saved
 
 
-def _step(run_id: str, node_id: str) -> StepRecord:
-    return StepRecord(
-        run_id=run_id,
-        workspace_id="ws-1",
-        node_id=node_id,
-        node_type="agent",
-        step_index=0,
-        status="succeeded",
-        duration_ms=120,
-        tokens_in=10,
-        tokens_out=5,
-        cost_usd=Decimal("0.01"),
-        provider="openai",
-        model="gpt-4o",
-    )
+def _step(run_id: str, node_id: str, **overrides: Any) -> StepRecord:
+    fields: dict[str, Any] = {
+        "run_id": run_id,
+        "workspace_id": "ws-1",
+        "node_id": node_id,
+        "node_type": "agent",
+        "step_index": 0,
+        "status": "succeeded",
+        "duration_ms": 120,
+        "tokens_in": 10,
+        "tokens_out": 5,
+        "cost_usd": Decimal("0.01"),
+        "provider": "openai",
+        "model": "gpt-4o",
+    }
+    return StepRecord(**(fields | overrides))
 
 
 # -- deterministic ids ---------------------------------------------------------
@@ -261,6 +262,116 @@ def test_llm_call_span_carries_gen_ai_usage_attributes(spans: Any) -> None:
     assert span.attributes["gen_ai.usage.input_tokens"] == 11
     assert span.attributes["gen_ai.usage.output_tokens"] == 7
     assert span.attributes["tamtree.cost_usd"] == 0.03
+
+
+# -- OB2-T1: failures are honest on the wire -----------------------------------
+
+
+def _run_finished(run_id: str, status: str, **overrides: Any) -> None:
+    telemetry.record_run_finished(
+        run_id=run_id,
+        workspace_id="ws-1",
+        flow_id="flow-1",
+        status=status,
+        duration_seconds=1.0,
+        tokens_in=0,
+        tokens_out=0,
+        cost_usd=0.0,
+        **overrides,
+    )
+
+
+def test_a_failed_run_span_is_marked_error(spans: Any) -> None:
+    """Every external platform keys its error UX and alerting on span status.
+    v1 never set it, so a failed run looked exactly like a clean one."""
+    from opentelemetry.trace import StatusCode
+
+    _run_finished("run-failed", "failed", error={"code": "ToolError", "message": "boom"})
+
+    span = spans.finished()[0]
+    assert span.status.status_code is StatusCode.ERROR
+
+
+def test_a_succeeded_run_span_stays_unset(spans: Any) -> None:
+    """UNSET, not OK: OTel reserves OK for an explicit assertion by the
+    instrumentation, and marking every success OK would suppress a backend's
+    own judgement."""
+    from opentelemetry.trace import StatusCode
+
+    _run_finished("run-ok", "succeeded")
+
+    assert spans.finished()[0].status.status_code is StatusCode.UNSET
+
+
+def test_a_cancelled_run_is_not_an_error(spans: Any) -> None:
+    """A run someone stopped on purpose is an outcome, not a fault — flagging
+    it red teaches operators to ignore the colour."""
+    from opentelemetry.trace import StatusCode
+
+    _run_finished("run-cancelled", "cancelled")
+
+    assert spans.finished()[0].status.status_code is StatusCode.UNSET
+
+
+def test_a_failed_step_span_is_marked_error(spans: Any) -> None:
+    from opentelemetry.trace import StatusCode
+
+    telemetry.record_step_finished(
+        _step("run-step-fail", "agent-1", status="failed", error={"code": "X", "message": "y"})
+    )
+    telemetry.record_step_finished(_step("run-step-fail", "agent-2"))
+
+    by_id = {s.context.span_id: s for s in spans.finished()}
+    failed = by_id[telemetry._step_span_id("run-step-fail", "agent-1")]
+    ok = by_id[telemetry._step_span_id("run-step-fail", "agent-2")]
+    assert failed.status.status_code is StatusCode.ERROR
+    assert ok.status.status_code is StatusCode.UNSET
+
+
+def test_the_error_description_is_content_and_stays_off_by_default(spans: Any) -> None:
+    """OB2-D2: the *status* is metadata and always exports; the message is
+    content — error strings routinely quote the input that broke."""
+    _run_finished(
+        "run-desc-off",
+        "failed",
+        error={"code": "ValidationError", "message": "invalid ssn 123-45-6789"},
+    )
+
+    span = spans.finished()[0]
+    assert span.status.description is None
+    assert "123-45-6789" not in repr(span.status.description)
+
+
+def test_the_error_description_exports_when_the_operator_asks_twice(
+    spans: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TAMTREE_OTEL_CONTENT", "1")
+    _run_finished("run-desc-on", "failed", error={"code": "ValidationError", "message": "bad ssn"})
+
+    assert spans.finished()[0].status.description == "ValidationError: bad ssn"
+
+
+def test_a_failed_run_with_no_error_text_is_still_marked_error(
+    spans: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The status must not depend on having text to describe it — a failure
+    recorded without a cause is exactly when the operator needs the signal."""
+    from opentelemetry.trace import StatusCode
+
+    monkeypatch.setenv("TAMTREE_OTEL_CONTENT", "1")
+    _run_finished("run-no-text", "failed", error=None)
+
+    span = spans.finished()[0]
+    assert span.status.status_code is StatusCode.ERROR
+    assert span.status.description is None
+
+
+def test_error_text_flattens_the_error_dict() -> None:
+    assert telemetry._error_text({"code": "E", "message": "m"}) == "E: m"
+    assert telemetry._error_text({"code": "E"}) == "E"
+    assert telemetry._error_text({"message": "m"}) == "m"
+    assert telemetry._error_text(None) == ""
+    assert telemetry._error_text({}) == ""
 
 
 # -- D7: content is a second opt-in --------------------------------------------

@@ -352,18 +352,28 @@ def _emit_span(
     *,
     span_id: int,
     parent_span_id: int | None,
+    error: str | None = None,
 ) -> None:
     """One span with a chosen id, parented by id rather than by a live context.
 
     `parent_span_id=None` makes this the trace root (the run span). Everything
     else names its parent through a `NonRecordingSpan`, which is how a span can
     hang off a parent this process never saw.
+
+    OB2-D2: `error` **not None** marks the span `StatusCode.ERROR` — the signal
+    every external platform keys its error UX and alerting on, and which v1
+    never set, leaving a failed run indistinguishable from a clean one. Pass
+    `""` for "this failed and no text is available"; the text itself becomes the
+    status *description* only under `otel_content_enabled()`, because error
+    strings routinely quote the input that broke (same D7 logic as prompts).
     """
     if _TRACER is None:
         return
     from opentelemetry.trace import (
         NonRecordingSpan,
         SpanContext,
+        Status,
+        StatusCode,
         TraceFlags,
         set_span_in_context,
     )
@@ -382,10 +392,24 @@ def _emit_span(
     trace_token = _forced_trace_id.set(trace_id)
     try:
         span = _TRACER.start_span(name, context=ctx, start_time=start_ns, attributes=attributes)
+        if error is not None:
+            description = error[:500] if (error and otel_content_enabled()) else None
+            span.set_status(Status(StatusCode.ERROR, description))
         span.end(end_time=end_ns)
     finally:
         _forced_span_id.reset(span_token)
         _forced_trace_id.reset(trace_token)
+
+
+def _error_text(error: dict[str, str] | None) -> str:
+    """The `{"code", "message"}` error dict as one line for a span's status
+    description. Always safe to call: the caller decides *whether* a span is an
+    error, and `_emit_span` decides whether this text may leave the box."""
+    if not error:
+        return ""
+    code = error.get("code", "")
+    message = error.get("message", "")
+    return f"{code}: {message}" if code and message else (code or message)
 
 
 # -- emission seams (called from PostgresRunStore; all fail-soft) --
@@ -425,6 +449,7 @@ def record_step_finished(record: StepRecord) -> None:
                 end_ns,
                 span_id=_step_span_id(record.run_id, record.node_id),
                 parent_span_id=run_span_id,
+                error=_error_text(record.error) if record.status == "failed" else None,
             )
     except Exception:  # pragma: no cover - defensive
         logger.debug("step telemetry failed", exc_info=True)
@@ -571,10 +596,15 @@ def record_run_finished(
     tokens_in: int,
     tokens_out: int,
     cost_usd: float,
+    error: dict[str, str] | None = None,
 ) -> None:
     """A run reached a terminal status: the authoritative per-run rollup feeds
     the run counter, duration histogram and token/cost counters (once, from the
-    committed run row — retry-safe), plus the run's root trace span."""
+    committed run row — retry-safe), plus the run's root trace span.
+
+    OB2-T1: a `failed` run's root span carries `StatusCode.ERROR`. `cancelled`
+    does not — a run someone stopped on purpose is an outcome, not a fault, and
+    marking it red would train operators to ignore the colour."""
     try:
         _RUNS.labels(status=status).inc()
         if duration_seconds is not None and duration_seconds >= 0:
@@ -609,6 +639,7 @@ def record_run_finished(
                 end_ns,
                 span_id=run_span_id,
                 parent_span_id=None,
+                error=_error_text(error) if status == "failed" else None,
             )
     except Exception:  # pragma: no cover - defensive
         logger.debug("run telemetry failed", exc_info=True)

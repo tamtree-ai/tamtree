@@ -205,7 +205,7 @@ class PostgresRunStore:
                 text(
                     f"UPDATE runs SET {sets} WHERE id = :run_id"
                     " RETURNING flow_id, started_at, completed_at,"
-                    " tokens_in, tokens_out, total_cost_usd"
+                    " tokens_in, tokens_out, total_cost_usd, error"
                 ),
                 params,
             )
@@ -227,6 +227,10 @@ class PostgresRunStore:
                 tokens_in=int(terminal_row.tokens_in or 0),
                 tokens_out=int(terminal_row.tokens_out or 0),
                 cost_usd=float(terminal_row.total_cost_usd or 0),
+                # OB2-T1: read back off the committed row rather than trusting
+                # this call's argument — a run can be failed by a transition
+                # that carries no text while the row already holds the cause.
+                error=terminal_row.error if isinstance(terminal_row.error, dict) else None,
             )
 
     async def record_step(self, record: StepRecord) -> None:

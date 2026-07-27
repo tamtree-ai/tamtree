@@ -8,6 +8,7 @@ import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -786,6 +787,98 @@ async def test_run_from_unknown_node_is_422(api: httpx.AsyncClient) -> None:
         headers=CSRF,
     )
     assert response.status_code == 422
+
+
+async def test_steps_carry_the_usage_and_timings_the_timeline_draws(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """OB-T5: the run-detail timeline and usage chips read this payload.
+
+    `run_steps` stores neither a start nor a finish — `record_step` writes the
+    row once, when the step is already over — so the server derives the pair
+    from `updated_at` and `duration_ms` rather than making every client repeat
+    the trick. `model`/`provider` are not on `run_steps` either (the column is
+    never written); `usage_ledger` is where they actually live.
+    """
+    flow = await _create_flow(api)
+    started = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    finished = await _wait_terminal(api, started["id"])
+
+    async with admin_engine.begin() as conn:
+        workspace_id = (
+            await conn.execute(
+                text("SELECT workspace_id FROM runs WHERE id = :id"), {"id": finished["id"]}
+            )
+        ).scalar_one()
+        await conn.execute(
+            text(
+                "UPDATE run_steps SET tokens_in = 120, tokens_out = 45,"
+                " cost_usd = 0.0031, duration_ms = 250"
+                " WHERE run_id = :run AND node_id = 'greet'"
+            ),
+            {"run": finished["id"]},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO usage_ledger (workspace_id, run_id, node_id, provider,"
+                " model, tokens_in, tokens_out, cost_usd)"
+                " VALUES (:ws, :run, 'greet', 'openai', 'gpt-4o', 120, 45, 0.0031)"
+            ),
+            {"ws": str(workspace_id), "run": finished["id"]},
+        )
+
+    steps = (await api.get(f"/api/runs/{finished['id']}/steps")).json()["items"]
+    greet = next(step for step in steps if step["node_id"] == "greet")
+
+    assert greet["tokens_in"] == 120
+    assert greet["tokens_out"] == 45
+    assert float(greet["cost_usd"]) == pytest.approx(0.0031)
+    assert greet["model"] == "gpt-4o"
+    assert greet["provider"] == "openai"
+
+    # The derived window: finish - duration = start, to the millisecond.
+    started_at = datetime.fromisoformat(greet["started_at"])
+    finished_at = datetime.fromisoformat(greet["finished_at"])
+    assert (finished_at - started_at).total_seconds() == pytest.approx(0.250, abs=0.001)
+
+
+async def test_a_step_with_no_duration_reports_no_window(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """A running (or never-timed) step has no width to draw. Inventing one
+    would put a bar on the timeline that claims a duration nobody measured."""
+    flow = await _create_flow(api)
+    started = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    finished = await _wait_terminal(api, started["id"])
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE run_steps SET duration_ms = NULL WHERE run_id = :run AND node_id = 'greet'"
+            ),
+            {"run": finished["id"]},
+        )
+
+    steps = (await api.get(f"/api/runs/{finished['id']}/steps")).json()["items"]
+    greet = next(step for step in steps if step["node_id"] == "greet")
+
+    assert greet["duration_ms"] is None
+    assert greet["started_at"] is None
+    assert greet["finished_at"] is not None  # it did finish; we just can't say when it began
+
+
+async def test_a_run_carries_its_usage_rollup(api: httpx.AsyncClient) -> None:
+    """The run header's totals come from the run row, not a client-side sum:
+    `record_run_status` rolls them up in the terminal transition, so the server
+    already holds the truth (and it stays right when steps are paginated)."""
+    flow = await _create_flow(api)
+    started = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    finished = await _wait_terminal(api, started["id"])
+
+    detail = (await api.get(f"/api/runs/{finished['id']}")).json()
+
+    assert detail["tokens_in"] == 0  # a Set-node flow spends nothing...
+    assert detail["tokens_out"] == 0
+    assert float(detail["total_cost_usd"]) == 0.0  # ...but the fields are there to read
 
 
 # -- executions list (P2.7) -------------------------------------------------------

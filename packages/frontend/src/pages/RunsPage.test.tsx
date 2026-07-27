@@ -18,6 +18,9 @@ const run = (overrides: Partial<StudioRun>): StudioRun => ({
   flow_name: 'Support Assistant',
   trigger_type: 'api',
   step_count: 2,
+  tokens_in: 0,
+  tokens_out: 0,
+  total_cost_usd: 0,
   ...overrides,
 });
 

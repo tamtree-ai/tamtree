@@ -1,0 +1,198 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import type { RunEventOut, StepOut } from '../lib/flows';
+import { AgentTracePanel, eventsForStep, hasAgentTrace } from './AgentTracePanel';
+
+const RUN_ID = '01980000-0000-7000-8000-00000000000a';
+
+const step = (overrides: Partial<StepOut> = {}): StepOut => ({
+  step_index: 0,
+  node_id: 'lead',
+  node_type: 'crew.iteration',
+  status: 'succeeded',
+  output_ref: null,
+  duration_ms: 12,
+  error: null,
+  tokens_in: 0,
+  tokens_out: 0,
+  cost_usd: 0,
+  model: null,
+  provider: null,
+  started_at: null,
+  finished_at: null,
+  ...overrides,
+});
+
+const event = (overrides: Partial<RunEventOut> & { event: string }): RunEventOut => ({
+  seq: 1,
+  member: null,
+  iteration: 1,
+  step_id: 'lead',
+  created_at: '2026-07-06T10:00:01Z',
+  payload: {},
+  ...overrides,
+});
+
+function mount(events: RunEventOut[], props: Partial<{ step: StepOut; loading: boolean }> = {}) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <AgentTracePanel
+          runId={RUN_ID}
+          step={props.step ?? step()}
+          events={events}
+          loading={props.loading ?? false}
+        />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('hasAgentTrace', () => {
+  it('claims crew and agent steps, and nothing else', () => {
+    expect(hasAgentTrace(step({ node_type: 'crew.iteration' }))).toBe(true);
+    expect(hasAgentTrace(step({ node_type: 'crew.delegate' }))).toBe(true);
+    expect(hasAgentTrace(step({ node_type: 'tamtree.agent' }))).toBe(true);
+    expect(hasAgentTrace(step({ node_type: 'tamtree.set' }))).toBe(false);
+  });
+});
+
+describe('eventsForStep', () => {
+  it('takes the events stamped with this step’s node id', () => {
+    const mine = event({ event: 'think', step_id: 'lead' });
+    const theirs = event({ event: 'think', seq: 2, step_id: 'other' });
+    expect(eventsForStep([mine, theirs], step({ node_id: 'lead' }))).toEqual([mine]);
+  });
+
+  it('falls back to the crew segment’s events when no node id matches', () => {
+    // A crew segment stamps `step_id: "crew"` — it is an agent loop, not a
+    // graph node — so a crew step would otherwise show an empty panel.
+    const crew = event({ event: 'think', step_id: 'crew' });
+    expect(eventsForStep([crew], step({ node_id: 'lead' }))).toEqual([crew]);
+  });
+});
+
+describe('AgentTracePanel', () => {
+  it('renders the iteration story in plain language', () => {
+    mount([
+      event({ event: 'think', seq: 1, payload: { summary: 'I should look up the order.' } }),
+      event({ event: 'act', seq: 2, payload: { act_type: 'tool', target: 'lookup_order' } }),
+      event({ event: 'observe', seq: 3, payload: { summary: 'Order #4021, $120.' } }),
+      event({ event: 'act', seq: 4, payload: { act_type: 'delegate', target: 'researcher' } }),
+    ]);
+
+    expect(screen.getByText('I should look up the order.')).toBeTruthy();
+    expect(screen.getByText('lookup_order')).toBeTruthy();
+    expect(screen.getByText('Order #4021, $120.')).toBeTruthy();
+    // A delegation reads as asking a teammate, not as "calling a tool".
+    expect(screen.getByText(/Asked/)).toBeTruthy();
+    expect(screen.getByText('researcher')).toBeTruthy();
+  });
+
+  it('attributes an event to the crew member that produced it', () => {
+    mount([
+      event({ event: 'observe', seq: 1, member: 'researcher', payload: { summary: 'Found it.' } }),
+    ]);
+    expect(screen.getByText('researcher')).toBeTruthy();
+  });
+
+  it('colours a blocking guardrail differently from an advisory one', () => {
+    const { container } = mount([
+      event({ event: 'guardrail', seq: 1, payload: { action: 'block', rule: 'No refunds' } }),
+    ]);
+    expect(screen.getByText(/Guardrail block · No refunds/)).toBeTruthy();
+    expect(container.querySelector('.bg-critical-soft')).toBeTruthy();
+  });
+
+  it('offers the setting when prompt capture is off', () => {
+    // Capture off ⇒ the call is still recorded, just without a body to show.
+    mount([
+      event({
+        event: 'llm_call',
+        seq: 1,
+        payload: { model: 'gpt-4o', tokens_in: 100, tokens_out: 20, payload_ref: null },
+      }),
+    ]);
+
+    expect(screen.getByText(/Prompt capture is off for this workspace/)).toBeTruthy();
+    expect(screen.queryByText('View prompt & response')).toBeNull();
+    // The call's measurements survive even with no transcript.
+    expect(screen.getByText('gpt-4o')).toBeTruthy();
+    expect(screen.getByText('120 tokens')).toBeTruthy();
+  });
+
+  it('opens the captured prompt and response on demand', async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            seq: 1,
+            model: 'gpt-4o',
+            provider: 'openai',
+            truncated: false,
+            messages: [{ role: 'user', content: 'why was it refunded?' }],
+            completion: { role: 'assistant', content: 'Policy 4b.' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    mount([
+      event({
+        event: 'llm_call',
+        seq: 1,
+        payload: { model: 'gpt-4o', payload_ref: 'ws/w/runs/r/llm/0-0.json' },
+      }),
+    ]);
+
+    // Nothing is fetched until the user asks — transcripts are not cheap.
+    expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('View prompt & response'));
+
+    expect(await screen.findByText('why was it refunded?')).toBeTruthy();
+    expect(screen.getByText('Policy 4b.')).toBeTruthy();
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain(`/api/runs/${RUN_ID}/events/1/payload`);
+  });
+
+  it('says a transcript was shortened when it was', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              seq: 1,
+              model: 'm',
+              provider: 'p',
+              truncated: true,
+              messages: [{ role: 'user', content: 'long…' }],
+              completion: { content: 'ok' },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+      ),
+    );
+    mount([event({ event: 'llm_call', seq: 1, payload: { payload_ref: 'k' } })]);
+    fireEvent.click(screen.getByText('View prompt & response'));
+
+    expect(await screen.findByText(/too long to store in full/)).toBeTruthy();
+  });
+
+  it('is an empty state, never an error, for a run with no trace', () => {
+    // Every run from before OB-T1 shipped looks like this.
+    mount([]);
+    expect(screen.getByText('No agent trace was recorded for this run.')).toBeTruthy();
+  });
+
+  it('says it is loading rather than claiming there is nothing', () => {
+    mount([], { loading: true });
+    expect(screen.getByText('Loading…')).toBeTruthy();
+    expect(screen.queryByText('No agent trace was recorded for this run.')).toBeNull();
+  });
+});

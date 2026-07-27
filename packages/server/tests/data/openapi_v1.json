@@ -8757,7 +8757,7 @@
         "type": "object"
       },
       "StudioRunOut": {
-        "description": "A run as the executions list sees it: `RunOut` plus the flow's name,\nhow the run started, and how many steps have been recorded so far.",
+        "description": "A run as the executions list sees it: `RunOut` plus the flow's name,\nhow the run started, and how many steps have been recorded so far.\n\nThe usage rollup (OB-T5) is the run row's own, written by\n`record_run_status` in the terminal transition \u2014 server truth beats summing\nsteps on the client, which would drift the moment steps are paginated. It\nreads zero until the run ends, which is why the header falls back to the\nstep sum while a run is still going.",
         "properties": {
           "completed_at": {
             "anyOf": [
@@ -8824,6 +8824,18 @@
             "title": "Step Count",
             "type": "integer"
           },
+          "tokens_in": {
+            "title": "Tokens In",
+            "type": "integer"
+          },
+          "tokens_out": {
+            "title": "Tokens Out",
+            "type": "integer"
+          },
+          "total_cost_usd": {
+            "title": "Total Cost Usd",
+            "type": "number"
+          },
           "trigger_type": {
             "title": "Trigger Type",
             "type": "string"
@@ -8840,7 +8852,10 @@
           "completed_at",
           "flow_name",
           "trigger_type",
-          "step_count"
+          "step_count",
+          "tokens_in",
+          "tokens_out",
+          "total_cost_usd"
         ],
         "title": "StudioRunOut",
         "type": "object"
@@ -8873,11 +8888,149 @@
         "title": "StudioRunPage",
         "type": "object"
       },
+      "StudioStepOut": {
+        "description": "A step as the run-detail timeline needs it (OB-T5).\n\nExtends the `/v1` `StepOut` rather than widening it: the public contract is\nfrozen, and everything added here is studio chrome.\n\nTwo of these fields are derived, because `run_steps` does not store what the\nUI wants:\n\n* **`started_at`/`finished_at`** \u2014 the table keeps `duration_ms` and no\n  timestamps of its own (`record_step` writes the row once, after the step\n  is over, so `updated_at` *is* the finish). The start is that finish minus\n  the duration, and is `None` when the duration is \u2014 a bar whose width was\n  never measured must not be drawn.\n* **`model`/`provider`** \u2014 `run_steps.model` exists but `record_step` never\n  writes it; `usage_ledger` is the row that actually carries both, keyed by\n  the same `(run_id, node_id)`.",
+        "properties": {
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id"
+          },
+          "node_type": {
+            "title": "Node Type",
+            "type": "string"
+          },
+          "output_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Ref"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "step_index": {
+            "title": "Step Index",
+            "type": "integer"
+          },
+          "tokens_in": {
+            "title": "Tokens In",
+            "type": "integer"
+          },
+          "tokens_out": {
+            "title": "Tokens Out",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "step_index",
+          "node_id",
+          "node_type",
+          "status",
+          "output_ref",
+          "duration_ms",
+          "error",
+          "tokens_in",
+          "tokens_out",
+          "cost_usd",
+          "model",
+          "provider",
+          "started_at",
+          "finished_at"
+        ],
+        "title": "StudioStepOut",
+        "type": "object"
+      },
       "StudioStepPage": {
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/StepOut"
+              "$ref": "#/components/schemas/StudioStepOut"
             },
             "title": "Items",
             "type": "array"

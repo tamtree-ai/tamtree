@@ -33,6 +33,12 @@ export interface UseRunStreamOptions {
   onEvent: (data: unknown) => void;
   /** Fires once when a terminal `run_complete` / `run_failed` arrives. */
   onTerminal?: () => void;
+  /**
+   * The connection dropped or never opened. `EventSource` reconnects on its
+   * own, so this is advisory — a consumer that has a polling fallback (the run
+   * detail does) uses it to stop depending on the stream (OB-T5).
+   */
+  onError?: () => void;
   /** Resume from a prior stream entry id (`?after=`). */
   after?: string | null;
   /** When false, any open connection is closed. Default true. */
@@ -40,16 +46,21 @@ export interface UseRunStreamOptions {
 }
 
 export function useRunStream(runId: string | null, options: UseRunStreamOptions): void {
-  const { onEvent, onTerminal, after, enabled = true } = options;
+  const { onEvent, onTerminal, onError, after, enabled = true } = options;
   const onEventRef = useRef(onEvent);
   const onTerminalRef = useRef(onTerminal);
+  const onErrorRef = useRef(onError);
   onEventRef.current = onEvent;
   onTerminalRef.current = onTerminal;
+  onErrorRef.current = onError;
 
   useEffect(() => {
     if (!runId || !enabled) return;
 
     const source = new EventSource(runStreamUrl(runId, after ?? undefined));
+    source.onerror = () => {
+      onErrorRef.current?.();
+    };
 
     const handle = (event: MessageEvent<string>) => {
       let data: unknown;

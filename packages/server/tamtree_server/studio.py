@@ -286,8 +286,36 @@ class StudioFlowPage(BaseModel):
     items: list[StudioFlowOut]
 
 
+class StudioStepOut(StepOut):
+    """A step as the run-detail timeline needs it (OB-T5).
+
+    Extends the `/v1` `StepOut` rather than widening it: the public contract is
+    frozen, and everything added here is studio chrome.
+
+    Two of these fields are derived, because `run_steps` does not store what the
+    UI wants:
+
+    * **`started_at`/`finished_at`** — the table keeps `duration_ms` and no
+      timestamps of its own (`record_step` writes the row once, after the step
+      is over, so `updated_at` *is* the finish). The start is that finish minus
+      the duration, and is `None` when the duration is — a bar whose width was
+      never measured must not be drawn.
+    * **`model`/`provider`** — `run_steps.model` exists but `record_step` never
+      writes it; `usage_ledger` is the row that actually carries both, keyed by
+      the same `(run_id, node_id)`.
+    """
+
+    tokens_in: int
+    tokens_out: int
+    cost_usd: float
+    model: str | None
+    provider: str | None
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
 class StudioStepPage(BaseModel):
-    items: list[StepOut]
+    items: list[StudioStepOut]
 
 
 class RunEventOut(BaseModel):
@@ -324,11 +352,21 @@ class RunEventPayloadOut(BaseModel):
 
 class StudioRunOut(RunOut):
     """A run as the executions list sees it: `RunOut` plus the flow's name,
-    how the run started, and how many steps have been recorded so far."""
+    how the run started, and how many steps have been recorded so far.
+
+    The usage rollup (OB-T5) is the run row's own, written by
+    `record_run_status` in the terminal transition — server truth beats summing
+    steps on the client, which would drift the moment steps are paginated. It
+    reads zero until the run ends, which is why the header falls back to the
+    step sum while a run is still going.
+    """
 
     flow_name: str
     trigger_type: str
     step_count: int
+    tokens_in: int
+    tokens_out: int
+    total_cost_usd: float
 
 
 class StudioRunPage(BaseModel):
@@ -404,7 +442,8 @@ async def _fetch_flow(conn: AsyncConnection, workspace_id: str, flow_id: str) ->
 
 _STUDIO_RUN_SELECT = (
     "SELECT r.id, r.flow_id, r.flow_version, r.status, r.error, r.trigger_type,"
-    " r.created_at, r.started_at, r.completed_at, f.name AS flow_name,"
+    " r.created_at, r.started_at, r.completed_at, r.tokens_in, r.tokens_out,"
+    " r.total_cost_usd, f.name AS flow_name,"
     " (SELECT count(*) FROM run_steps s WHERE s.run_id = r.id) AS step_count"
     " FROM runs r JOIN flows f ON f.id = r.flow_id"
 )
@@ -416,6 +455,9 @@ def _studio_run_out(row: Any) -> StudioRunOut:
         flow_name=row.flow_name,
         trigger_type=row.trigger_type,
         step_count=row.step_count,
+        tokens_in=int(row.tokens_in or 0),
+        tokens_out=int(row.tokens_out or 0),
+        total_cost_usd=float(row.total_cost_usd or 0),
     )
 
 
@@ -1743,19 +1785,53 @@ async def get_run(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> StudioRunOut
 
 @studio_flows_router.get("/runs/{run_id}/steps")
 async def get_run_steps(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> StudioStepPage:
+    """The run's steps with the usage and timings OB-T5's timeline draws.
+
+    The `usage_ledger` join is a LEFT one on purpose: only steps that spent
+    tokens have a ledger row, and a Set node is still a step worth showing.
+    """
     async with _tx(deps, ctx.workspace_id) as conn:
         await _fetch_run(conn, ctx.workspace_id, run_id)
         rows = (
             await conn.execute(
                 text(
-                    "SELECT step_index, node_id, node_type, status, output_ref,"
-                    " duration_ms, error FROM run_steps"
-                    " WHERE run_id = :id AND workspace_id = :ws ORDER BY step_index"
+                    "SELECT s.step_index, s.node_id, s.node_type, s.status, s.output_ref,"
+                    " s.duration_ms, s.error, s.tokens_in, s.tokens_out, s.cost_usd,"
+                    " s.updated_at AS finished_at, u.model, u.provider FROM run_steps s"
+                    " LEFT JOIN usage_ledger u"
+                    "   ON u.run_id = s.run_id AND u.node_id = s.node_id"
+                    " WHERE s.run_id = :id AND s.workspace_id = :ws ORDER BY s.step_index"
                 ),
                 {"id": run_id, "ws": ctx.workspace_id},
             )
         ).all()
-    return StudioStepPage(items=[StepOut(**dict(row._mapping)) for row in rows])
+    return StudioStepPage(items=[_studio_step_out(row) for row in rows])
+
+
+def _studio_step_out(row: Any) -> StudioStepOut:
+    finished_at = row.finished_at
+    duration_ms = row.duration_ms
+    return StudioStepOut(
+        step_index=row.step_index,
+        node_id=row.node_id,
+        node_type=row.node_type,
+        status=row.status,
+        output_ref=row.output_ref,
+        duration_ms=duration_ms,
+        error=row.error,
+        tokens_in=int(row.tokens_in or 0),
+        tokens_out=int(row.tokens_out or 0),
+        cost_usd=float(row.cost_usd or 0),
+        model=row.model,
+        provider=row.provider,
+        # Derived, not stored — see `StudioStepOut`. No duration, no window.
+        started_at=(
+            finished_at - timedelta(milliseconds=duration_ms)
+            if finished_at is not None and duration_ms is not None
+            else None
+        ),
+        finished_at=finished_at,
+    )
 
 
 @studio_flows_router.get("/runs/{run_id}/events")

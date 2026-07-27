@@ -14,6 +14,7 @@ import { usePageHeader } from '../layouts/AppShell';
 import { ActivityFeed } from '../trust/ActivityFeed';
 import { AiSummary } from '../trust/AiSummary';
 import { ChangeHistory } from '../trust/ChangeHistory';
+import { JudgeModelBar } from '../trust/JudgeModelBar';
 import { RecentActivity } from '../trust/RecentActivity';
 import { RuleGroups } from '../trust/RuleGroups';
 import { SetupBanner } from '../trust/SetupBanner';
@@ -68,6 +69,8 @@ export function TrustPage() {
       <AddRuleWizard isOpen={wizardOpen} onClose={() => setWizardOpen(false)} initialKind={wizardKind} />
 
       <SetupBanner />
+
+      <JudgeModelBar />
 
       <div className="mt-6">
         <AiSummary days={activeRange.days} windowLabel={activeRange.label} />

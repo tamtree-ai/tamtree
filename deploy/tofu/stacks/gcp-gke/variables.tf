@@ -54,11 +54,17 @@ variable "regional" {
     Spread the cluster across every zone in the region instead of pinning it to
     one.
 
-    COST: the control plane costs the same either way — GKE's cluster fee is
-    per cluster, not per zone, which is worth knowing because the older advice
-    that regional control planes cost extra is out of date. What actually
-    multiplies is **nodes**: `node_count` is per zone on a regional cluster, so
-    a regional cluster with node_count = 2 runs 6 nodes across 3 zones, not 2.
+    COST, in two parts — the second is the one that is easy to miss:
+
+    1. The cluster management **fee** is $0.10/hr flat, identical for zonal,
+       multi-zonal, regional and Autopilot. But GKE's **free tier** ($74.40/mo
+       in credits per billing account) applies to **zonal and Autopilot
+       clusters only**. So a regional cluster pays the full ~$73/mo that a
+       first zonal cluster does not.
+    2. Usually larger: `node_count` is **per zone**, so a regional cluster with
+       node_count = 2 runs 6 nodes across 3 zones, not 2.
+
+    See docs/ops/costs.md, where both are priced.
 
     What you buy: a control plane and nodes that survive a zone. On a zonal
     cluster, losing the zone loses the whole cluster, control plane included.

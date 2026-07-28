@@ -162,6 +162,12 @@ cluster (zonal by default) with private nodes and Workload Identity, Cloud SQL
 PostgreSQL 16 on a private IP, Memorystore Redis, a GCS bucket, ingress-nginx,
 KEDA, and the chart.
 
+**Zonal by default is a cost decision.** GKE's cluster fee is $0.10/hour flat
+whatever the topology, but its free tier — $74.40/month in credits per billing
+account — applies to **zonal and Autopilot clusters only**. A regional cluster
+pays the full ~$73/month that a first zonal cluster does not, *and* multiplies
+`node_count` by the region's zone count. [costs.md](costs.md) prices both.
+
 **The object store here does use a key, and that is not an inconsistency.**
 Tamtree's object store speaks S3 — `boto3` is the only client in the tree — so
 GCS is reached over its S3-compatible XML API, which authenticates with HMAC

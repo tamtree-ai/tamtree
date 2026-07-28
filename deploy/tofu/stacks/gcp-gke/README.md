@@ -93,7 +93,7 @@ only `tamtree` is not backing up your run history.
 
 | Lever | Default | What turning it on costs |
 |---|---|---|
-| `regional` | off | **Nodes multiply by zone count** — `node_count` is per zone. The control-plane fee is unchanged. |
+| `regional` | off | **Nodes multiply by zone count** — `node_count` is per zone. The control-plane *fee* is unchanged, but GKE's free tier is zonal-only, so a regional cluster also pays the ~$73/mo a first zonal cluster does not. |
 | `db_availability_type` | `ZONAL` | `REGIONAL` roughly doubles the instance bill |
 | `redis_tier` | `BASIC` | `STANDARD_HA` roughly doubles it |
 | `node_machine_type` | `e2-standard-2` | arm (`t2a-*`) is cheaper where offered |

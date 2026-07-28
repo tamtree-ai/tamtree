@@ -26,7 +26,13 @@ theme:
 
 markdown_extensions:
   - admonition
-  - pymdownx.superfences
+  - pymdownx.superfences:
+      custom_fences:
+        # Renders ```mermaid blocks as diagrams rather than as code. Material
+        # ships the JS; this is the wiring it expects.
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
   - pymdownx.highlight
   - toc:
       permalink: true
@@ -59,6 +65,7 @@ nav:
       - Sizing: ops/sizing.md
       - Backup and restore: ops/backup-restore.md
       - Monitoring: ops/monitoring.md
+      - What it costs: ops/costs.md
       - Deployment review: ops/deployment-review.md
   - API reference: api-reference.md
   - Contributing: contributing.md

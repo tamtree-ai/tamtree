@@ -18,6 +18,7 @@ import { Link, useParams } from 'react-router';
 
 import { AgentTracePanel, hasAgentTrace } from '../components/AgentTracePanel';
 import { RunStatusBadge, startedByLabel } from '../components/RunStatusBadge';
+import { TrustStatusBadge } from '../components/TrustStatusBadge';
 import { RunTimeline } from '../components/RunTimeline';
 import { Button } from '../components/ui/button';
 import { fieldClass } from '../components/ui/input';
@@ -531,6 +532,10 @@ export function RunDetailPage() {
           <div className="flex items-center gap-2.5">
             <h1 className="font-display text-xl font-semibold text-ink">{run.flow_name}</h1>
             <RunStatusBadge status={run.status} />
+            {/* OB2-T8: what the checks did to this run, next to how it ended —
+                the two are independent, and a blocked run that still succeeded
+                is exactly the case a single badge would misreport. */}
+            <TrustStatusBadge status={run.trust_status} />
           </div>
           <p className="mt-1 text-sm text-ink-3">
             Started by {startedByLabel(run)} · {formatTimestamp(run.created_at)} ·{' '}

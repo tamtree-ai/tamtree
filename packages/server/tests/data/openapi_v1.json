@@ -8861,6 +8861,10 @@
           "trigger_type": {
             "title": "Trigger Type",
             "type": "string"
+          },
+          "trust_status": {
+            "title": "Trust Status",
+            "type": "string"
           }
         },
         "required": [
@@ -8877,7 +8881,8 @@
           "step_count",
           "tokens_in",
           "tokens_out",
-          "total_cost_usd"
+          "total_cost_usd",
+          "trust_status"
         ],
         "title": "StudioRunOut",
         "type": "object"

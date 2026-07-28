@@ -78,6 +78,7 @@ from tamtree_server.publishing import dispatch_promotion, stage_publish
 from tamtree_server.ratelimit import KeyLimits, RateLimited
 from tamtree_server.settings import Settings
 from tamtree_server.triggers import deregister_flow_triggers, register_flow_triggers
+from tamtree_server.trust import TRUST_STATUSES
 from tamtree_server.v1 import (
     DEFAULT_PAGE_LIMIT,
     ApiError,
@@ -367,6 +368,10 @@ class StudioRunOut(RunOut):
     tokens_in: int
     tokens_out: int
     total_cost_usd: float
+    # OB2-T8: the worst thing the guardrails did to this run. On the Studio
+    # model, not `RunOut` — the /v1 run contract is frozen, and this is a
+    # trust-surface field, not part of what an API client was promised.
+    trust_status: str
 
 
 class StudioRunPage(BaseModel):
@@ -443,7 +448,7 @@ async def _fetch_flow(conn: AsyncConnection, workspace_id: str, flow_id: str) ->
 _STUDIO_RUN_SELECT = (
     "SELECT r.id, r.flow_id, r.flow_version, r.status, r.error, r.trigger_type,"
     " r.created_at, r.started_at, r.completed_at, r.tokens_in, r.tokens_out,"
-    " r.total_cost_usd, f.name AS flow_name,"
+    " r.total_cost_usd, r.trust_status, f.name AS flow_name,"
     " (SELECT count(*) FROM run_steps s WHERE s.run_id = r.id) AS step_count"
     " FROM runs r JOIN flows f ON f.id = r.flow_id"
 )
@@ -458,6 +463,7 @@ def _studio_run_out(row: Any) -> StudioRunOut:
         tokens_in=int(row.tokens_in or 0),
         tokens_out=int(row.tokens_out or 0),
         total_cost_usd=float(row.total_cost_usd or 0),
+        trust_status=str(row.trust_status),
     )
 
 
@@ -1756,6 +1762,7 @@ async def list_runs(
     deps: DepsDep,
     flow_id: str | None = None,
     status: str | None = None,
+    trust_status: str | None = None,
     since: int | None = None,
     until: int | None = None,
     limit: int = DEFAULT_PAGE_LIMIT,
@@ -1768,6 +1775,8 @@ async def list_runs(
     widen the query past the tenant, which stays pinned by `workspace_id` plus
     RLS. `status` is a comma list so "only the failures" is one request;
     an unknown value is a 422 rather than a silently unfiltered list.
+    `trust_status` (OB2-T8) has the same shape over a different question —
+    what the guardrails did to the run, which is independent of how it ended.
 
     `since`/`until` are **days ago**, bounding `created_at` — the column
     `runs_workspace_id_created_at_idx` is keyed on, so a date-ranged query
@@ -1793,6 +1802,19 @@ async def list_runs(
         if wanted:
             where.append("r.status = ANY(CAST(:statuses AS run_status[]))")
             params["statuses"] = wanted
+    if trust_status is not None:
+        # OB2-T8: same comma-list shape as `status` — "show me every run the
+        # guardrails acted on" is `blocked,escalated,regenerated,redacted,flagged`,
+        # and an unknown rung is a 422 rather than a silently empty list.
+        wanted_trust = [value.strip() for value in trust_status.split(",") if value.strip()]
+        unknown_trust = sorted(set(wanted_trust) - TRUST_STATUSES)
+        if unknown_trust:
+            raise ApiError(
+                422, "validation_error", f"unknown trust_status: {', '.join(unknown_trust)}"
+            )
+        if wanted_trust:
+            where.append("r.trust_status = ANY(CAST(:trust_statuses AS text[]))")
+            params["trust_statuses"] = wanted_trust
     if since is not None:
         where.append("r.created_at >= now() - make_interval(days => :since)")
         params["since"] = _clamp_days(since, "since")

@@ -7,7 +7,9 @@ texts, policy documents).
 
 Every statement runs inside a transaction carrying `app.workspace_id`
 (RLS, §10.1); the worker roles hold SELECT on the config tables and INSERT
-on `guardrail_events` (0022). The judge lazily imports the LiteLLM router
+on `guardrail_events` (0022) — plus UPDATE on `runs` since 0002, which is what
+lets the same write roll the verdict onto `runs.trust_status` (OB2-T8) without
+a second connection. The judge lazily imports the LiteLLM router
 glue from `tamtree_ai.models` — pipeline-only workers that never hit a judge
 detector never load it.
 """
@@ -21,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_sdk.guardrails import GuardrailEventRecord, GuardrailRule
 
 from tamtree_server import telemetry
+from tamtree_server.trust import TRUST_STATUS_LADDER, trust_status_for_action
 
 __all__ = ["PgGuardrailGateway"]
 
@@ -170,11 +173,45 @@ class PgGuardrailGateway:
                     record.model_dump(),
                 )
             ).scalar_one()
+            await self._raise_trust_status(conn, record)
         # OB2-T2/T3: both tiers land here, so this is the one place the trust
         # layer becomes visible to Prometheus and to exported traces. After the
         # commit and fail-soft on the telemetry side — observability never fails
         # a guardrail write, and never blocks the check that produced it.
         telemetry.record_guardrail_event(record, event_id=str(event_id))
+
+    @staticmethod
+    async def _raise_trust_status(conn: AsyncConnection, record: GuardrailEventRecord) -> None:
+        """OB2-T8: roll this decision onto `runs.trust_status`, worst wins.
+
+        In the same transaction as the INSERT — the rollup and the log entry
+        are one fact, and a crash between them would leave a run whose status
+        disagrees with its own decision log.
+
+        One statement, and the comparison is in the `WHERE`: `array_position`
+        over the ladder means the update simply does not match when the run is
+        already at or above this rung, so concurrent tiers cannot lose a
+        verdict to a read-then-write race (the row lock serialises them and the
+        loser re-evaluates against the committed value).
+
+        A detector error raises nothing (`trust_status_for_action` returns None
+        for `allow`), and a decision with no run has no run to roll up. The
+        update deliberately does **not** exclude terminal runs: the async tier
+        legitimately escalates a run that already finished, which is precisely
+        when an operator most needs the rollup to say so.
+        """
+        status = trust_status_for_action(record.action)
+        if status is None or not record.run_id:
+            return
+        await conn.execute(
+            text(
+                "UPDATE runs SET trust_status = :status, updated_at = now()"
+                " WHERE id = CAST(:run_id AS uuid)"
+                " AND array_position(CAST(:ladder AS text[]), trust_status)"
+                "   < array_position(CAST(:ladder AS text[]), :status)"
+            ),
+            {"status": status, "run_id": record.run_id, "ladder": list(TRUST_STATUS_LADDER)},
+        )
 
     async def chunk_texts(self, workspace_id: str, chunk_ids: list[str]) -> list[str]:
         if not chunk_ids:

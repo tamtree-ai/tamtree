@@ -206,7 +206,7 @@ class PostgresRunStore:
                     f"UPDATE runs SET {sets} WHERE id = :run_id"
                     " RETURNING flow_id, flow_version, conversation_id,"
                     " started_at, completed_at,"
-                    " tokens_in, tokens_out, total_cost_usd, error,"
+                    " tokens_in, tokens_out, total_cost_usd, error, trust_status,"
                     # OB2-T4: the end user hangs off the conversation, not the
                     # run. A correlated subselect in the RETURNING list keeps it
                     # to one statement — a primary-key lookup on a row this
@@ -249,6 +249,12 @@ class PostgresRunStore:
                 if terminal_row.conversation_id
                 else None,
                 end_user_id=str(terminal_row.end_user_id) if terminal_row.end_user_id else None,
+                # OB2-T8: the rollup as it stands at the terminal transition.
+                # Best-effort by design (OB2-D4): an async-tier verdict that
+                # lands after this point raises the row but not the span — the
+                # span is already exported, and the run's own decision log
+                # stays the record for late escalations.
+                trust_status=str(terminal_row.trust_status) if terminal_row.trust_status else None,
             )
 
     async def record_step(self, record: StepRecord) -> None:

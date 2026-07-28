@@ -9,6 +9,8 @@ import { ActivityFeed, groupFeedEvents } from './ActivityFeed';
 const event = (overrides: Partial<GuardrailEvent> & { id: string }): GuardrailEvent => ({
   run_id: null,
   step_id: null,
+  flow_id: null,
+  flow_version: null,
   detector: 'pii',
   direction: 'out',
   tier: 'inline',

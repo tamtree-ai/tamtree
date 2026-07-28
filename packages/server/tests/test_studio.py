@@ -981,6 +981,52 @@ async def test_runs_list_filters_combine_and_stay_scoped_to_the_workspace(
     assert [item["id"] for item in listed["items"]] == [mine["id"]]
 
 
+async def test_runs_list_filters_by_what_the_checks_did(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """OB2-T8: `trust_status` is a second, independent axis — a run that
+    succeeded can still have been blocked, so filtering on one must not be
+    answerable from the other."""
+    flow = await _create_flow(api)
+    clean = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    await asyncio.sleep(0.002)
+    blocked = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    await _wait_terminal(api, clean["id"])
+    await _wait_terminal(api, blocked["id"])
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE runs SET trust_status = 'blocked' WHERE id = :id"), {"id": blocked["id"]}
+        )
+
+    # Every run defaults to clean, and the field is on the list, not just detail.
+    listed = (await api.get("/api/runs")).json()
+    assert {item["id"]: item["trust_status"] for item in listed["items"]} == {
+        clean["id"]: "clean",
+        blocked["id"]: "blocked",
+    }
+
+    only_blocked = (await api.get("/api/runs?trust_status=blocked")).json()
+    assert [item["id"] for item in only_blocked["items"]] == [blocked["id"]]
+
+    # "Anything the checks did" is one request over the comma list.
+    acted = (
+        await api.get("/api/runs?trust_status=flagged,redacted,regenerated,escalated,blocked")
+    ).json()
+    assert [item["id"] for item in acted["items"]] == [blocked["id"]]
+
+    # ...and it is independent of how the run ended: both succeeded.
+    assert {item["status"] for item in listed["items"]} == {"succeeded"}
+
+
+async def test_runs_list_rejects_an_unknown_trust_status(api: httpx.AsyncClient) -> None:
+    """A rung that does not exist must not read as "no filter" — that would
+    quietly answer "which runs were tampered with?" with "all of them"."""
+    response = await api.get("/api/runs?trust_status=singed")
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "validation_error"
+    assert "singed" in response.json()["error"]["message"]
+
+
 async def test_runs_list_rejects_an_unknown_status(api: httpx.AsyncClient) -> None:
     """A typo'd status must not silently return everything."""
     response = await api.get("/api/runs?status=explod")

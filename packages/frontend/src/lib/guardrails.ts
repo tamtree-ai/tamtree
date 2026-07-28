@@ -43,6 +43,10 @@ export interface GuardrailEvent {
   id: string;
   run_id: string | null;
   step_id: string | null;
+  /** OB2-T7. Null on rows written before attribution existed, and on any
+   * verdict that fired outside a flow — "unattributed", never "no flow". */
+  flow_id: string | null;
+  flow_version: number | null;
   detector: string;
   direction: string;
   tier: string;

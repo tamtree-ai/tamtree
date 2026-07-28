@@ -591,3 +591,27 @@ def test_os_environ_is_not_mutated_by_configuration() -> None:
     before = dict(os.environ)
     telemetry._endpoint_host("http://x:1")
     assert dict(os.environ) == before
+
+
+# -- OB2-T8: the guardrail rollup on the run span ------------------------------
+
+
+def test_the_run_span_carries_the_trust_rollup(spans: Any) -> None:
+    """What the checks did to the run, exported alongside how it ended — a
+    reviewer filtering a backend for "runs the platform intervened in" has no
+    other key to filter on."""
+    _run_finished("run-trust", "succeeded", trust_status="blocked")
+
+    attributes = spans.finished()[0].attributes
+    assert attributes["tamtree.trust_status"] == "blocked"
+    # Deliberately not folded into the run's own status: the platform
+    # substituted a refusal and the flow still finished.
+    assert attributes["tamtree.status"] == "succeeded"
+
+
+def test_a_clean_run_says_so_rather_than_saying_nothing(spans: Any) -> None:
+    """`clean` is a claim ("nothing was done to this run"), not a missing
+    value — unlike `session.id`, whose absence means there was no session."""
+    _run_finished("run-trust-clean", "succeeded", trust_status="clean")
+
+    assert spans.finished()[0].attributes["tamtree.trust_status"] == "clean"

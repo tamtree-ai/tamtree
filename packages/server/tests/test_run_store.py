@@ -207,6 +207,40 @@ async def test_the_terminal_span_carries_version_session_and_user(
     assert span.attributes["user.id"] == end_user_id
 
 
+async def test_the_terminal_span_carries_the_trust_rollup(
+    store: PostgresRunStore, seeded_run: tuple[str, str], admin_engine: AsyncEngine, spans: Any
+) -> None:
+    """OB2-T8 end to end: the rollup rides the same terminal `RETURNING` as the
+    OB2-T4 attributes — the value as it stands when the run ends. A verdict
+    that lands afterwards raises the row but not the span (OB2-D4), which is
+    why the span is best-effort and the decision log is the record."""
+    ws_id, run_id = seeded_run
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE runs SET trust_status = 'escalated' WHERE id = :id"), {"id": run_id}
+        )
+
+    await store.transition_run(ws_id, run_id, "running")
+    await store.transition_run(ws_id, run_id, "succeeded")
+
+    span = next(s for s in spans.finished() if s.name == "run")
+    assert span.attributes["tamtree.trust_status"] == "escalated"
+    assert span.attributes["tamtree.status"] == "succeeded"
+
+
+async def test_an_untouched_run_reports_a_clean_rollup(
+    store: PostgresRunStore, seeded_run: tuple[str, str], spans: Any
+) -> None:
+    """The column defaults to `clean`, so every terminal span carries the
+    attribute — "the checks did nothing" is a fact worth exporting."""
+    ws_id, run_id = seeded_run
+    await store.transition_run(ws_id, run_id, "running")
+    await store.transition_run(ws_id, run_id, "succeeded")
+
+    span = next(s for s in spans.finished() if s.name == "run")
+    assert span.attributes["tamtree.trust_status"] == "clean"
+
+
 async def test_a_run_with_no_conversation_still_transitions(
     store: PostgresRunStore, seeded_run: tuple[str, str], spans: Any
 ) -> None:

@@ -807,6 +807,7 @@ def record_run_finished(
     flow_version: int | None = None,
     conversation_id: str | None = None,
     end_user_id: str | None = None,
+    trust_status: str | None = None,
 ) -> None:
     """A run reached a terminal status: the authoritative per-run rollup feeds
     the run counter, duration histogram and token/cost counters (once, from the
@@ -822,7 +823,12 @@ def record_run_finished(
     and LangSmith build their session and user views on those exact keys — a
     bespoke key exports the value and leaves the grouping empty. All three are
     opaque internal ids, never names or text, so they need no content gate; the
-    caller passes only what the committed run row already holds."""
+    caller passes only what the committed run row already holds.
+
+    OB2-T8: `tamtree.trust_status` is the guardrail rollup as it stood when the
+    run ended. Deliberately not a status of its own — a blocked run can still
+    have *succeeded* (the platform substituted a refusal and the flow finished),
+    and conflating the two would hide either the outcome or the intervention."""
     try:
         _RUNS.labels(status=status).inc()
         if duration_seconds is not None and duration_seconds >= 0:
@@ -855,6 +861,8 @@ def record_run_finished(
                 attrs["session.id"] = conversation_id
             if end_user_id:
                 attrs["user.id"] = end_user_id
+            if trust_status:
+                attrs["tamtree.trust_status"] = trust_status
             # The run span *is* the trace root now (OB-D4) — no parent, and no
             # synthetic extra root above it as in v1.
             _, run_span_id = _run_trace_ids(run_id)

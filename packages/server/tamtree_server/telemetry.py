@@ -226,6 +226,11 @@ def _otlp_traces_endpoint(base: str) -> str:
     * `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is signal-specific — verbatim, and it
       outranks the base endpoint.
     * a base endpoint gets `/v1/traces` appended, unless it already names a path.
+
+    The second rule is a *guess*, and only safe here: an operator's env var may
+    be either form and nothing else knows which. OB2-T11's presets declare the
+    form instead, so `observability_presets.resolve_endpoint` deliberately does
+    not share this rule — see the deviation note there.
     """
     signal = os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "").strip()
     if signal:
@@ -237,13 +242,21 @@ def _otlp_traces_endpoint(base: str) -> str:
     return base if path else f"{base.rstrip('/')}/v1/traces"
 
 
-def _endpoint_host(endpoint: str) -> str:
+def endpoint_host(endpoint: str) -> str:
     """Host (and port) only — never the full URL, and never the headers. Both
-    routinely embed credentials, and this value is shown in the UI (OB-T4)."""
+    routinely embed credentials, and this value is shown in the UI (OB-T4).
+
+    Public since OB2-T11: a workspace connector's endpoint is shown under the
+    same rule, and one redaction is worth more than two."""
     if not endpoint:
         return ""
     parsed = urlparse(endpoint if "//" in endpoint else f"//{endpoint}")
     return parsed.netloc or ""
+
+
+#: The w1 name, kept so existing call sites and their tests keep pinning the
+#: same function rather than a copy of it.
+_endpoint_host = endpoint_host
 
 
 def configure_telemetry(settings: Any, *, component: str, registry: Any = None) -> None:

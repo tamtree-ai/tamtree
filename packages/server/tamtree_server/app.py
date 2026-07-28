@@ -55,6 +55,7 @@ from tamtree_server.knowledge_api import knowledge_router
 from tamtree_server.memories_api import memories_router
 from tamtree_server.oauth_api import oauth_router
 from tamtree_server.observability_api import observability_router
+from tamtree_server.observability_connectors_api import observability_connectors_router
 from tamtree_server.organization_api import organization_router
 from tamtree_server.personas_api import personas_router
 from tamtree_server.plugin_boot import build_registry
@@ -430,6 +431,7 @@ def create_app(
         guardrail_events_router,  # guardrail decision log feed (P7.1)
         insights_router,  # spend/quality/activity dashboard rollup (P9.5)
         observability_router,  # trace export status + capture/retention config (OB-T4)
+        observability_connectors_router,  # per-workspace vendor connectors (OB2-T11)
         change_proposals_router,  # trace-to-fix instruction edits (P7.7)
         vector_stores_router,  # vector store inventory (P6.3) — superseded by extensions_router
         extensions_router,  # generic extension inventory + probe (G9, §17.8)

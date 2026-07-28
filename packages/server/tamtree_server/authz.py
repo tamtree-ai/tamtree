@@ -317,6 +317,17 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/observability/config"): _VIEWER,
     ("PUT", "/api/observability/config"): _ADMIN,
     ("POST", "/api/observability/test-trace"): _ADMIN,
+    # -- workspace trace connectors (OB2-T11) -----------------------------------
+    # Admin on *every* verb including the reads, unlike the config above: a
+    # connector names a third party this workspace's traces are sent to, and the
+    # listing carries the endpoint host and the id of the credential behind it.
+    # That is egress configuration (OB2-D6), not a fact about the workspace, so
+    # viewers do not see it at all.
+    ("GET", "/api/observability/presets"): _ADMIN,
+    ("GET", "/api/observability/connectors"): _ADMIN,
+    ("POST", "/api/observability/connectors"): _ADMIN,
+    ("PATCH", "/api/observability/connectors/{connector_id}"): _ADMIN,
+    ("DELETE", "/api/observability/connectors/{connector_id}"): _ADMIN,
     # -- runs (P2.7) ------------------------------------------------------------
     ("GET", "/api/runs"): _VIEWER,
     ("GET", "/api/runs/{run_id}"): _VIEWER,

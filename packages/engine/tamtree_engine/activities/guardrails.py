@@ -117,6 +117,10 @@ class StepGuard:
                 workspace_id=self._run.workspace_id,
                 run_id=self._run.run_id,
                 step_id=self._step_id,
+                # OB2-T7: the inline tier runs inside the step, so the run's
+                # own coordinates are the decision's attribution.
+                flow_id=self._run.flow_id,
+                flow_version=self._run.flow_version,
             )
         )
         await self._publish(
@@ -310,6 +314,11 @@ class GuardrailActivities:
                     workspace_id=inp.run.workspace_id,
                     run_id=inp.run.run_id,
                     step_id=inp.step_id,
+                    # OB2-T7: the async tier runs after the answer shipped, but
+                    # it is handed the same `RunInput` — the attribution is the
+                    # run's, not the moment's.
+                    flow_id=inp.run.flow_id,
+                    flow_version=inp.run.flow_version,
                 )
             )
             if self._ctx.events is not None:

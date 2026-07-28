@@ -127,6 +127,10 @@ class GuardrailEventOut(BaseModel):
     id: str
     run_id: str | None = None
     step_id: str | None = None
+    # OB2-T7. Null on rows written before attribution existed, and on any
+    # verdict that fired outside a flow — "unattributed", never "no flow".
+    flow_id: str | None = None
+    flow_version: int | None = None
     detector: str
     direction: str
     tier: str
@@ -194,7 +198,7 @@ _SELECT = "SELECT detector, enabled, action, fail_closed, tier_override, config 
 # table prunes to the window's partitions (§10.4).
 _EVENT_WINDOW = "created_at >= now() - make_interval(days => :days)"
 _EVENT_COLUMNS = (
-    "id, run_id, step_id, detector, direction, tier, action, detail,"
+    "id, run_id, step_id, flow_id, flow_version, detector, direction, tier, action, detail,"
     " confidence, detector_error, created_at"
 )
 # GP-D4: the feed's default is "something happened" — an action was applied,
@@ -561,6 +565,8 @@ async def list_guardrail_events(
     days: int = Query(14, ge=1, le=90),
     detector: str | None = None,
     action: str | None = None,
+    flow_id: str | None = None,
+    flow_version: int | None = None,
     significant: bool = True,
     limit: int = Query(50, ge=1, le=200),
     cursor: str | None = None,
@@ -573,7 +579,8 @@ async def list_guardrail_events(
     default) hides decisions that neither acted nor errored. `from`/`to`
     (TC-D8) are additive and ANDed into the existing `days` window — they are
     what makes a Trust Centre timeline bucket clickable to its own slice of
-    the feed.
+    the feed. `flow_id`/`flow_version` (OB2-T7) narrow to one flow, or to one
+    version of it — the comparison "did the new version start tripping this?"
     """
     clauses = [_EVENT_WINDOW]
     params: dict[str, Any] = {"days": days, "limit": limit}
@@ -585,6 +592,14 @@ async def list_guardrail_events(
     if action is not None:
         clauses.append("action = :action")
         params["action"] = action
+    if flow_id is not None:
+        # OB2-T7: cast on the parameter, not the column — an uncast comparison
+        # would keep `guardrail_events_flow_idx` out of the plan.
+        clauses.append("flow_id = CAST(:flow_id AS uuid)")
+        params["flow_id"] = flow_id
+    if flow_version is not None:
+        clauses.append("flow_version = :flow_version")
+        params["flow_version"] = flow_version
     if from_at is not None:
         clauses.append("created_at >= :from_at")
         params["from_at"] = from_at
@@ -614,6 +629,8 @@ async def list_guardrail_events(
             id=str(row.id),
             run_id=str(row.run_id) if row.run_id else None,
             step_id=str(row.step_id) if row.step_id else None,
+            flow_id=str(row.flow_id) if row.flow_id else None,
+            flow_version=int(row.flow_version) if row.flow_version is not None else None,
             detector=str(row.detector),
             direction=str(row.direction),
             tier=str(row.tier),

@@ -156,11 +156,15 @@ class PgGuardrailGateway:
             event_id = (
                 await conn.execute(
                     text(
+                        # OB2-T7: `flow_id`/`flow_version` ride the same
+                        # statement — `model_dump()` already carries them, so
+                        # attribution costs a column list, not a round trip.
                         "INSERT INTO guardrail_events"
-                        " (workspace_id, run_id, step_id, detector, direction, tier,"
-                        "  action, detail, confidence, detector_error)"
-                        " VALUES (:workspace_id, :run_id, :step_id, :detector, :direction,"
-                        "  :tier, :action, :detail, :confidence, :detector_error)"
+                        " (workspace_id, run_id, step_id, flow_id, flow_version, detector,"
+                        "  direction, tier, action, detail, confidence, detector_error)"
+                        " VALUES (:workspace_id, :run_id, :step_id, :flow_id, :flow_version,"
+                        "  :detector, :direction, :tier, :action, :detail, :confidence,"
+                        "  :detector_error)"
                         " RETURNING id"
                     ),
                     record.model_dump(),

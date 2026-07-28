@@ -698,6 +698,13 @@ def _emit_guardrail_span(record: GuardrailEventRecord, event_id: str | None) -> 
         }
         if step_id:
             attrs["tamtree.step_id"] = step_id
+        # OB2-T7: the same attribute names the run span carries (T4), so one
+        # key groups a flow's verdicts and its runs. `flow_version` guards on
+        # `is not None` — 0 is a real version, not a missing one.
+        if record.flow_id:
+            attrs["tamtree.flow_id"] = record.flow_id
+        if record.flow_version is not None:
+            attrs["tamtree.flow_version"] = record.flow_version
         _emit_span(
             record.run_id,
             f"guardrail.{record.detector}",

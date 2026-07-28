@@ -196,6 +196,28 @@ def test_the_span_carries_the_decision_shape_and_never_the_detail(spans: Any) ->
     assert "123-45-6789" not in repr(dict(attributes))
 
 
+def test_the_span_carries_the_flow_attribution_under_the_run_span_names(spans: Any) -> None:
+    """OB2-T7: the verdict span uses the same `tamtree.flow_id` /
+    `tamtree.flow_version` keys the run span carries (OB2-T4), so one key groups
+    a flow's runs and its verdicts rather than two."""
+    telemetry.record_guardrail_event(_guardrail(flow_id="flow-7", flow_version=0), event_id="e-f1")
+
+    attributes = spans.finished()[0].attributes
+    assert attributes["tamtree.flow_id"] == "flow-7"
+    # Version 0 is a real version (the `runs` default), not a missing one.
+    assert attributes["tamtree.flow_version"] == 0
+
+
+def test_an_unattributed_verdict_omits_the_flow_attributes(spans: Any) -> None:
+    """A decision that fired outside a flow says nothing about one — an empty
+    attribute would read as a flow whose id happens to be blank."""
+    telemetry.record_guardrail_event(_guardrail(), event_id="e-f2")
+
+    attributes = spans.finished()[0].attributes
+    assert "tamtree.flow_id" not in attributes
+    assert "tamtree.flow_version" not in attributes
+
+
 def test_the_detail_stays_off_the_span_even_with_content_export_on(
     spans: Any, monkeypatch: Any
 ) -> None:
@@ -388,3 +410,44 @@ async def test_the_gateway_records_the_decision_after_the_insert_commits(
     assert [(row.action, row.detail) for row in stored] == [
         ("block", "matched: ignore all previous instructions")
     ]
+
+
+async def test_the_gateway_persists_the_flow_attribution(admin_engine: AsyncEngine) -> None:
+    """OB2-T7: attribution rides the same INSERT the decision already made —
+    the record carries it, so the log gains a dimension without gaining a
+    round trip."""
+    workspace_id = str(uuid.uuid4())
+    flow_id = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, 'gflow', :slug)"),
+            {"id": workspace_id, "slug": f"gflow-{uuid.uuid4().hex[:8]}"},
+        )
+
+    gateway = PgGuardrailGateway(admin_engine)
+    await gateway.record_event(
+        _record(
+            workspace_id=workspace_id,
+            run_id=str(uuid.uuid4()),
+            flow_id=flow_id,
+            flow_version=3,
+            detector="pii",
+        )
+    )
+    # A decision with no flow stays unattributed rather than borrowing one.
+    await gateway.record_event(_record(workspace_id=workspace_id, detector="standalone"))
+
+    async with admin_engine.begin() as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT detector, flow_id, flow_version FROM guardrail_events"
+                    " WHERE workspace_id = :ws AND created_at >= now() - interval '1 hour'"
+                ),
+                {"ws": workspace_id},
+            )
+        ).all()
+    assert {
+        str(row.detector): (str(row.flow_id) if row.flow_id else None, row.flow_version)
+        for row in rows
+    } == {"pii": (flow_id, 3), "standalone": (None, None)}

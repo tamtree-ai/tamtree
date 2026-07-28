@@ -87,9 +87,9 @@ async def _workspace_id(api: httpx.AsyncClient, admin_engine: AsyncEngine) -> st
 
 
 async def _ensure_partition(admin_engine: AsyncEngine, when: datetime) -> None:
-    """0022 pre-creates only the current and next month (the tamtree-system
-    workflow rolls the rest). A test that seeds outside that span has to
-    create its own partition, exactly as that workflow would."""
+    """0022 pre-creates only the current and next month; the tamtree-system
+    partition workflow (OB2-T6) rolls the rest at runtime. A test that seeds
+    outside that span creates its own partition, as the admin role."""
     start = datetime(when.year, when.month, 1, tzinfo=UTC)
     end = datetime(
         start.year + 1 if start.month == 12 else start.year,
@@ -121,6 +121,8 @@ async def _seed_event(
     confidence: float = 1.0,
     detector_error: bool = False,
     at: datetime | None = None,
+    flow_id: str | None = None,
+    flow_version: int | None = None,
 ) -> str:
     when = at or datetime.now(UTC) - timedelta(days=days_ago, minutes=minutes_ago)
     if days_ago:
@@ -130,9 +132,11 @@ async def _seed_event(
         await conn.execute(
             text(
                 "INSERT INTO guardrail_events (id, workspace_id, detector, direction,"
-                " tier, action, detail, confidence, detector_error, created_at)"
+                " tier, action, detail, confidence, detector_error, created_at,"
+                " flow_id, flow_version)"
                 " VALUES (:id, :workspace_id, :detector, :direction, :tier, :action,"
-                " :detail, :confidence, :detector_error, :created_at)"
+                " :detail, :confidence, :detector_error, :created_at,"
+                " CAST(:flow_id AS uuid), :flow_version)"
             ),
             {
                 "id": event_id,
@@ -145,6 +149,8 @@ async def _seed_event(
                 "confidence": confidence,
                 "detector_error": detector_error,
                 "created_at": when,
+                "flow_id": flow_id,
+                "flow_version": flow_version,
             },
         )
     return event_id
@@ -521,3 +527,57 @@ async def test_feed_from_and_to_compose_with_other_filters(
         },
     )
     assert [item["detector"] for item in resp.json()["items"]] == ["pii"]
+
+
+async def test_feed_filters_by_flow_and_by_version(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """OB2-T7: the question the trust layer is actually asked — "did the new
+    version of this flow start tripping this check?" — needs both halves of the
+    attribution, so each is a filter and they compose."""
+    ws = await _workspace_id(api, admin_engine)
+    flow = str(uuid.uuid4())
+    other_flow = str(uuid.uuid4())
+    v1 = await _seed_event(
+        admin_engine, ws, detector="pii", action="redact", flow_id=flow, flow_version=1
+    )
+    v2 = await _seed_event(
+        admin_engine, ws, detector="pii", action="redact", flow_id=flow, flow_version=2
+    )
+    elsewhere = await _seed_event(
+        admin_engine, ws, detector="pii", action="redact", flow_id=other_flow, flow_version=1
+    )
+    unattributed = await _seed_event(admin_engine, ws, detector="pii", action="block")
+
+    by_flow = await api.get("/api/guardrail-events", params={"flow_id": flow})
+    assert set(item["id"] for item in by_flow.json()["items"]) == {v1, v2}
+
+    by_version = await api.get("/api/guardrail-events", params={"flow_id": flow, "flow_version": 2})
+    assert [item["id"] for item in by_version.json()["items"]] == [v2]
+
+    # Unfiltered, the feed still carries everything — including the rows that
+    # have no flow to speak of.
+    everything = await api.get("/api/guardrail-events")
+    assert {elsewhere, unattributed} <= {item["id"] for item in everything.json()["items"]}
+
+
+async def test_feed_reports_attribution_and_leaves_unattributed_rows_null(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """Null means "unattributed" — the rows written before OB2-T7, and any
+    verdict that fired outside a flow. A reader must not see a flow there."""
+    ws = await _workspace_id(api, admin_engine)
+    flow = str(uuid.uuid4())
+    await _seed_event(
+        admin_engine, ws, detector="pii", action="redact", flow_id=flow, flow_version=0
+    )
+    await _seed_event(admin_engine, ws, detector="injection", action="block", minutes_ago=10)
+
+    items = {
+        item["detector"]: item for item in (await api.get("/api/guardrail-events")).json()["items"]
+    }
+    assert items["pii"]["flow_id"] == flow
+    # Version 0 is a real version, and must survive the round trip as 0.
+    assert items["pii"]["flow_version"] == 0
+    assert items["injection"]["flow_id"] is None
+    assert items["injection"]["flow_version"] is None

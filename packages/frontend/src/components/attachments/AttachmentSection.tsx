@@ -11,7 +11,7 @@
 import { Plus } from 'lucide-react';
 
 import { Button } from '../ui/button';
-import { Section } from './Section';
+import { Section } from '../ui/section';
 import { AttachmentRow } from './AttachmentRow';
 import type { AttachmentItem } from './attachment-items';
 
@@ -20,6 +20,9 @@ export interface AttachmentSectionProps {
   /** Plain-language subtitle for the card head, e.g. "what it's allowed to do". */
   hint?: string;
   anchorId?: string;
+  /** Passed through to `Section`. Task 5.1 keeps every caller on `compact` so
+   *  nothing moves; task 5.6 flips the page surface to `page`. */
+  density?: 'page' | 'compact';
   items: AttachmentItem[];
   /** One sentence for the no-attachments state — say what that means, not "none". */
   empty: string;
@@ -37,6 +40,7 @@ export function AttachmentSection({
   title,
   hint,
   anchorId,
+  density = 'compact',
   items,
   empty,
   addLabel,
@@ -46,7 +50,7 @@ export function AttachmentSection({
   footnote,
 }: AttachmentSectionProps) {
   return (
-    <Section title={title} hint={hint} anchorId={anchorId}>
+    <Section title={title} description={hint} anchorId={anchorId} density={density}>
       <div className="-mt-1 mb-2 flex items-center justify-between gap-3">
         <span className="text-[12px] text-ink-3">
           {items.length === 0

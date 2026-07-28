@@ -19,7 +19,6 @@ import { Link } from 'react-router';
 import { AttachmentPicker } from './AttachmentPicker';
 import { AttachmentSection } from './AttachmentSection';
 import { PickerDialog, type PickerOption } from './PickerDialog';
-import { Section } from './Section';
 import { AGENT_SECTION_ANCHORS } from './agent-anchors';
 import {
   buildAttachmentItems,
@@ -37,6 +36,7 @@ import type { useAttachmentCatalogs } from './useAttachmentCatalogs';
 import type { AgentEditor } from './useAgentEditor';
 import type { Agent } from '../../lib/agents';
 import { InstructionsEditor } from '../editor/InstructionsEditor';
+import { Section } from '../ui/section';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
@@ -124,7 +124,7 @@ export function AgentConfigSections({
 
   const capabilities = (
     <div className="flex flex-col gap-5">
-      <Section title="Job description" hint="plain words work best">
+      <Section title="Job description" description="plain words work best" density="compact">
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="name">Name</Label>
@@ -184,7 +184,7 @@ export function AgentConfigSections({
 
   const behaviour = (
     <div className="flex flex-col gap-5">
-      <Section title="Model & behaviour">
+      <Section title="Model & behaviour" density="compact">
         <div className="flex flex-col gap-4">
           <div id={AGENT_SECTION_ANCHORS.model} className="flex scroll-mt-20 flex-col gap-1.5">
             <Label htmlFor="model-profile">Which model it thinks with</Label>
@@ -283,8 +283,9 @@ export function AgentConfigSections({
 
       <Section
         title="Rules that apply here"
-        hint="mandatory rules can’t be switched off"
+        description="mandatory rules can’t be switched off"
         anchorId={AGENT_SECTION_ANCHORS.guardrails}
+        density="compact"
       >
         {mandatoryPolicies.length > 0 && (
           <div className="mb-3 rounded-[8px] border border-hairline-2 bg-neutral-soft/40 p-3">

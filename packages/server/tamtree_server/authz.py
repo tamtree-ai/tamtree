@@ -325,7 +325,9 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # viewers do not see it at all.
     ("GET", "/api/observability/presets"): _ADMIN,
     ("GET", "/api/observability/connectors"): _ADMIN,
+    ("GET", "/api/observability/connectors/health"): _ADMIN,
     ("POST", "/api/observability/connectors"): _ADMIN,
+    ("POST", "/api/observability/connectors/{connector_id}/test"): _ADMIN,
     ("PATCH", "/api/observability/connectors/{connector_id}"): _ADMIN,
     ("DELETE", "/api/observability/connectors/{connector_id}"): _ADMIN,
     # -- runs (P2.7) ------------------------------------------------------------

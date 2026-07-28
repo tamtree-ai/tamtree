@@ -40,7 +40,7 @@ from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.observability_presets import PRESETS, PresetSpec, resolve_endpoint
 from tamtree_server.settings import Settings
-from tamtree_server.telemetry import endpoint_host
+from tamtree_server.telemetry import connector_status, endpoint_host, send_test_span
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 __all__ = ["observability_connectors_router", "workspace_export_available"]
@@ -205,6 +205,35 @@ class ConnectorOut(BaseModel):
     export_content: bool
     created_at: datetime
     updated_at: datetime
+
+
+class ConnectorHealthOut(BaseModel):
+    """What *this* process's queue for one connector last did.
+
+    Process-local, exactly like the operator's `export_status` — the useful
+    question is "is this destination reachable from here", and aggregating
+    across replicas would answer a different one badly."""
+
+    id: str
+    name: str
+    preset: str
+    endpoint_host: str
+    export_content: bool
+    last_export_at: float | None
+    last_ok: bool | None
+    last_error: str | None
+    spans_exported: int
+
+
+class TestConnectorResult(BaseModel):
+    """`not_loaded` is not a failure: config reaches each process within a
+    refresh interval, so a connector saved seconds ago has simply not arrived
+    here yet."""
+
+    sent: bool
+    ok: bool | None = None
+    error: str | None = None
+    reason: str | None = None
 
 
 class PresetOut(BaseModel):
@@ -478,6 +507,38 @@ async def delete_connector(connector_id: str, ctx: WorkspaceDep, deps: DepsDep) 
             target_id=connector_id,
             metadata={"preset": row.preset, "endpoint_host": endpoint_host(row.endpoint or "")},
         )
+
+
+@observability_connectors_router.get("/connectors/health")
+async def connector_health(ctx: WorkspaceDep, deps: DepsDep) -> list[ConnectorHealthOut]:
+    await _require_available(ctx, deps)
+    return [ConnectorHealthOut(**row) for row in connector_status(ctx.workspace_id)]
+
+
+@observability_connectors_router.post("/connectors/{connector_id}/test")
+async def test_connector(
+    connector_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> TestConnectorResult:
+    """Send one test span to this connector alone and report what it said.
+
+    Scoped before it is sent: the id is resolved against this workspace's own
+    rows, so a caller cannot flush — or learn the health of — another
+    workspace's destination."""
+    await _require_available(ctx, deps)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        exists = (
+            await conn.execute(
+                text(
+                    "SELECT 1 FROM observability_connectors WHERE workspace_id = :ws AND id = :id"
+                ),
+                {"ws": ctx.workspace_id, "id": connector_id},
+            )
+        ).first()
+    if exists is None:
+        raise ApiError(404, "not_found", "connector not found")
+    return TestConnectorResult(
+        **send_test_span(workspace_id=ctx.workspace_id, connector_id=connector_id)
+    )
 
 
 def _principal_user_id(principal: str) -> str | None:

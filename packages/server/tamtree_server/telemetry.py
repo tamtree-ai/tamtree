@@ -260,21 +260,39 @@ _endpoint_host = endpoint_host
 
 
 def configure_telemetry(settings: Any, *, component: str, registry: Any = None) -> None:
-    """Wire the OTel exporter once per process, at API/worker boot. A no-op
-    unless the operator named an exporter (D7). Never raises — a broken
-    telemetry config must not stop the app from booting."""
+    """Wire the OTel pipeline once per process, at API/worker boot.
+
+    Two independent reasons to build one, and either is enough (OB2-T12):
+
+    * the **operator** named an exporter (`OTEL_TRACES_EXPORTER`) — the D7
+      original; or
+    * the operator allowed **workspaces** to name their own
+      (`TAMTREE_WORKSPACE_EXPORT=1`), in which case a provider must exist even
+      with no collector of the operator's own, or a workspace connector would
+      have no spans to route.
+
+    Neither ⇒ `_TRACER` stays `None` and every span call is a no-op, exactly as
+    before. Never raises: a broken telemetry config must not stop a boot.
+    """
     global _TRACER, _CONFIGURED, _RECORDER
     if _CONFIGURED:
         return
     _CONFIGURED = True
     kind = (getattr(settings, "otel_traces_exporter", "") or "").strip().lower()
-    if kind in ("", "none"):
-        return  # D7: no exporter ⇒ traces stay local no-ops
+    operator_exports = kind not in ("", "none")
+    workspace_exports = bool(getattr(settings, "workspace_export_enabled", False))
+    if not operator_exports and not workspace_exports:
+        return  # D7: nobody named a destination ⇒ traces stay local no-ops
     try:
         from opentelemetry import trace
         from opentelemetry.sdk.resources import Resource
         from opentelemetry.sdk.trace import TracerProvider
         from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+        from tamtree_server.telemetry_connectors import (
+            OperatorContentFilter,
+            WorkspaceRoutingSpanProcessor,
+        )
 
         resource = Resource.create(
             {
@@ -282,17 +300,32 @@ def configure_telemetry(settings: Any, *, component: str, registry: Any = None) 
                 "tamtree.component": component,
             }
         )
-        exporter, endpoint_host = _build_exporter(kind, settings, registry)
-        _RECORDER = ExportRecorder(exporter, kind=kind, endpoint=endpoint_host)
         # Structurally typed, not subclassed: this module imports opentelemetry
         # lazily on purpose, so `_ForcedIdGenerator` and `ExportRecorder` cannot
         # inherit from SDK base classes at definition time. Both implement the
         # full interface OTel calls.
         provider = TracerProvider(resource=resource, id_generator=cast(Any, _ForcedIdGenerator()))
-        provider.add_span_processor(BatchSpanProcessor(cast(Any, _RECORDER)))
+        if operator_exports:
+            exporter, exporter_host = _build_exporter(kind, settings, registry)
+            # The content filter sits *under* the recorder so what the recorder
+            # counts is what was sent. It restores w1's exact wire behaviour now
+            # that content is stripped per consumer rather than at emission.
+            _RECORDER = ExportRecorder(
+                OperatorContentFilter(exporter), kind=kind, endpoint=exporter_host
+            )
+            provider.add_span_processor(BatchSpanProcessor(cast(Any, _RECORDER)))
+        if workspace_exports:
+            # Alongside, never instead of: the operator's pipeline above cannot
+            # be changed by anything a workspace configures (OB2-D6).
+            provider.add_span_processor(cast(Any, WorkspaceRoutingSpanProcessor()))
         trace.set_tracer_provider(provider)
         _TRACER = trace.get_tracer("tamtree.runs")
-        logger.info("otel traces enabled (exporter=%s, component=%s)", kind, component)
+        logger.info(
+            "otel traces enabled (exporter=%s, workspace_connectors=%s, component=%s)",
+            kind or "none",
+            workspace_exports,
+            component,
+        )
     except Exception:  # pragma: no cover - defensive: telemetry is never fatal
         logger.exception("otel setup failed; traces disabled")
         _TRACER = None
@@ -318,6 +351,18 @@ def export_status() -> dict[str, Any]:
         "last_error": _RECORDER.last_error,
         "spans_exported": _RECORDER.spans_exported,
     }
+
+
+def connector_status(workspace_id: str) -> list[dict[str, Any]]:
+    """OB2-T12: the same health, per workspace connector, for this process.
+
+    Kept out of `export_status()` rather than folded into it: that payload is
+    about the *operator's* pipeline and the Settings page reads it as a fixed
+    shape. A workspace's destinations are a separate list with a separate
+    audience — and, unlike the operator's, one the caller must be scoped to."""
+    from tamtree_server.telemetry_connectors import router
+
+    return router.status(workspace_id)
 
 
 def _run_trace_ids(run_id: str) -> tuple[int, int]:
@@ -457,7 +502,8 @@ def _emit_span(
     try:
         span = _TRACER.start_span(name, context=ctx, start_time=start_ns, attributes=attributes)
         if error is not None:
-            description = error[:500] if (error and otel_content_enabled()) else None
+            workspace_id = str((attributes or {}).get("tamtree.workspace_id", ""))
+            description = error[:500] if (error and content_wanted(workspace_id)) else None
             span.set_status(Status(StatusCode.ERROR, description))
         span.end(end_time=end_ns)
     finally:
@@ -564,7 +610,7 @@ def record_llm_call(
             attrs["gen_ai.system"] = provider
         if model:
             attrs["gen_ai.request.model"] = model
-        if otel_content_enabled():
+        if content_wanted(workspace_id):
             if messages is not None:
                 attrs["gen_ai.prompt"] = _json_attr(messages)
             if completion is not None:
@@ -633,7 +679,7 @@ def record_tool_call(
             attrs["tamtree.crew.member"] = member
         if not observed:
             attrs["tamtree.tool.observed"] = False
-        if summary and otel_content_enabled():
+        if summary and content_wanted(workspace_id):
             attrs["tamtree.tool.result_summary"] = summary[:500]
         _emit_span(
             run_id,
@@ -742,7 +788,7 @@ def _emit_guardrail_span(record: GuardrailEventRecord, event_id: str | None) -> 
         logger.debug("guardrail span emission failed", exc_info=True)
 
 
-def send_test_span(*, workspace_id: str) -> dict[str, Any]:
+def send_test_span(*, workspace_id: str, connector_id: str | None = None) -> dict[str, Any]:
     """OB-T4: prove the export pipeline end to end.
 
     Emits one span marked `tamtree.test = true` and force-flushes, so the
@@ -750,7 +796,18 @@ def send_test_span(*, workspace_id: str) -> dict[str, Any]:
     sitting in the batch queue. With no exporter configured this reports
     `not_configured` — the D7 default, not a failure, which is why the route
     around it answers 200.
+
+    OB2-T12: with `connector_id`, the answer is about **that connector** — its
+    queue is flushed and its recorder read, so "my Langfuse key is wrong" is a
+    question an admin can ask without waiting for a run, and without the
+    operator's collector (which may not exist) confusing the answer.
     """
+    from tamtree_server.telemetry_connectors import router
+
+    if connector_id is not None:
+        if _TRACER is None:
+            return {"sent": False, "ok": None, "error": None, "reason": "not_configured"}
+        return _test_connector(workspace_id, connector_id, router)
     if _TRACER is None or _RECORDER is None:
         return {"sent": False, "ok": None, "error": None, "reason": "not_configured"}
     try:
@@ -782,10 +839,63 @@ def send_test_span(*, workspace_id: str) -> dict[str, Any]:
         return {"sent": True, "ok": False, "error": str(error)[:500], "reason": None}
 
 
+def _test_connector(workspace_id: str, connector_id: str, target: Any) -> dict[str, Any]:
+    """One connector's own round trip: emit, flush *its* queue, read *its*
+    recorder. A connector this process has not loaded yet reports
+    `not_loaded` rather than a failure — config reaches each process within a
+    refresh interval, and "wait a moment" is the honest answer."""
+    statuses = {row["id"]: row for row in target.status(workspace_id)}
+    if connector_id not in statuses:
+        return {"sent": False, "ok": None, "error": None, "reason": "not_loaded"}
+    try:
+        now_ns = time.time_ns()
+        _emit_span(
+            f"test-{workspace_id}",
+            "tamtree.test_trace",
+            {"tamtree.test": True, "tamtree.workspace_id": workspace_id},
+            now_ns,
+            now_ns + 1_000_000,
+            span_id=int.from_bytes(os.urandom(8), "big") or 1,
+            parent_span_id=None,
+        )
+        target.force_flush(workspace_id, connector_id)
+        after = {row["id"]: row for row in target.status(workspace_id)}.get(connector_id, {})
+        return {
+            "sent": True,
+            "ok": after.get("last_ok"),
+            "error": after.get("last_error"),
+            "reason": None,
+        }
+    except Exception as error:  # pragma: no cover - defensive
+        logger.debug("connector test trace failed", exc_info=True)
+        return {"sent": True, "ok": False, "error": str(error)[:500], "reason": None}
+
+
 def otel_content_enabled() -> bool:
     """`TAMTREE_OTEL_CONTENT=1` — the operator's separate yes to *exporting*
-    prompt text, on top of the workspace's yes to storing it (OB-T2)."""
+    prompt text, on top of the workspace's yes to storing it (OB-T2).
+
+    Governs the **operator's** exporter only, now and after OB2-T12: a
+    workspace connector answers for itself through `export_content`."""
     return os.environ.get("TAMTREE_OTEL_CONTENT", "").strip().lower() in ("1", "true", "yes")
+
+
+def content_wanted(workspace_id: str) -> bool:
+    """Whether prompt text should be *attached* to a span at all.
+
+    True when the operator's exporter may see it, or when any of this
+    workspace's connectors asked for it (OB2-T12). Attaching is not exporting:
+    each consumer strips what it may not have — the operator's pipeline unless
+    `TAMTREE_OTEL_CONTENT`, a connector unless its own `export_content` — so a
+    yes here never widens who can read the text, only who *can be* shown it.
+    """
+    if otel_content_enabled():
+        return True
+    if not workspace_id:
+        return False
+    from tamtree_server.telemetry_connectors import router
+
+    return router.wants_content(workspace_id)
 
 
 def _json_attr(value: Any) -> str:

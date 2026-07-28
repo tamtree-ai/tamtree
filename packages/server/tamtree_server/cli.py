@@ -167,6 +167,17 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     # P9.5 OTel (D7: off by default). After the registry, because OB-D3 lets a
     # plugin supply the exporter `OTEL_TRACES_EXPORTER` names.
     configure_telemetry(settings, component="worker", registry=registry)
+    # OB2-T12: the worker emits spans too (step, gen_ai.chat, guardrail, tool),
+    # so it needs the same routing table the API has — loaded on its own loop.
+    if settings.workspace_export_enabled:
+        from tamtree_server.credentials import EnvelopeEncryptionProvider
+        from tamtree_server.telemetry_connectors import start_connector_refresh
+
+        start_connector_refresh(
+            db_engine,
+            credentials=EnvelopeEncryptionProvider(db_engine, crypto),
+            block_private=settings.egress_block_private_effective(),
+        )
     # Hook-recorded audit entries (budget.kill_switch, …) land in audit_log
     # instead of the sdk logging default (P9.5, SEC-H1).
     from tamtree_server.audit_sink import PgAuditSink

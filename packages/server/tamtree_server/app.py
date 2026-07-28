@@ -255,6 +255,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # P9.5 OTel exporter (D7: off by default). After the registry, because
     # OB-D3 lets a plugin supply the exporter `OTEL_TRACES_EXPORTER` names.
     configure_telemetry(settings, component="api", registry=registry)
+    # OB2-T12: when the operator allows workspace export, keep each process's
+    # connector routing table fresh. Guarded by the same flag the CRUD surface
+    # reads, so a flag left off costs one boolean and no polling.
+    if settings.workspace_export_enabled:
+        from tamtree_server.credentials import EnvelopeEncryptionProvider
+        from tamtree_server.telemetry_connectors import start_connector_refresh
+
+        start_connector_refresh(
+            engine,
+            credentials=EnvelopeEncryptionProvider(engine, crypto),
+            block_private=settings.egress_block_private_effective(),
+        )
     # Session auth replaces the OSS default hooks (P2.2, §17.7).
     registry.register_hook("auth_provider", SessionAuthProvider())
     registry.register_hook("workspace_resolver", SessionWorkspaceResolver())

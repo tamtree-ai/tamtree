@@ -1069,6 +1069,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../terraform/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Infrastructure as code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../sizing/" class="md-nav__link">
         
   
@@ -1493,6 +1521,10 @@ one per worker pool — all from a <strong>single image</strong>, with the role 
 <p>If you are running one server rather than a cluster, read
 <a href="../single-server/">Running on one server</a> instead. Compose is the better shape below the team
 band, not the lesser one.</p>
+<p><strong>If you do not have a cluster yet</strong>, <a href="../terraform/">Infrastructure as code</a> builds one — the
+<code>aws-eks</code> and <code>gcp-gke</code> stacks provision the cluster, the managed database, cache and object store,
+and install this chart on top with the values already wired together. This page is what you need
+when the cluster is yours and only the chart is ours.</p>
 <h2 id="choosing-a-preset">Choosing a preset<a class="headerlink" href="#choosing-a-preset" title="Permanent link">&para;</a></h2>
 <table>
 <thead>

@@ -13,6 +13,11 @@ If you are running one server rather than a cluster, read
 [Running on one server](single-server.md) instead. Compose is the better shape below the team
 band, not the lesser one.
 
+**If you do not have a cluster yet**, [Infrastructure as code](terraform.md) builds one — the
+`aws-eks` and `gcp-gke` stacks provision the cluster, the managed database, cache and object store,
+and install this chart on top with the values already wired together. This page is what you need
+when the cluster is yours and only the chart is ours.
+
 ## Choosing a preset
 
 | Preset | Band | Concurrent runs | Bundled infra | Posture |

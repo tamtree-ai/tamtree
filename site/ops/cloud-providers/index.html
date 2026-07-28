@@ -14,7 +14,7 @@
         <link rel="prev" href="../kubernetes/">
       
       
-        <link rel="next" href="../sizing/">
+        <link rel="next" href="../terraform/">
       
       
         
@@ -952,6 +952,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../terraform/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Infrastructure as code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../sizing/" class="md-nav__link">
         
   
@@ -1251,7 +1279,7 @@
 
 <h1 id="provisioning-on-a-cloud-provider">Provisioning on a cloud provider<a class="headerlink" href="#provisioning-on-a-cloud-provider" title="Permanent link">&para;</a></h1>
 <p>Two OpenTofu stacks take a fresh account to a running, TLS-terminated, backed-up
-single-server Tamtree, and one provider gets a documented recipe instead.</p>
+<strong>single-server</strong> Tamtree, and one provider gets a documented recipe instead.</p>
 <table>
 <thead>
 <tr>
@@ -1278,6 +1306,9 @@ single-server Tamtree, and one provider gets a documented recipe instead.</p>
 </tr>
 </tbody>
 </table>
+<p><strong>Past one server, see <a href="../terraform/">Infrastructure as code</a></strong> — it covers
+these two stacks alongside the managed-Kubernetes pair (<code>aws-eks</code>, <code>gcp-gke</code>),
+plus state backends, upgrades and teardown for all four.</p>
 <p>Read <a href="https://github.com/checkolo/tamtree/blob/main/deploy/tofu/README.md">deploy/tofu/README.md</a>
 before your first <code>apply</code>. The short version: <strong>state holds every generated
 secret in cleartext</strong>, so encrypt it and keep the restic password somewhere else.</p>

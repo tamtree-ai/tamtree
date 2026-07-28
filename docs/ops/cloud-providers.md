@@ -1,13 +1,17 @@
 # Provisioning on a cloud provider
 
 Two OpenTofu stacks take a fresh account to a running, TLS-terminated, backed-up
-single-server Tamtree, and one provider gets a documented recipe instead.
+**single-server** Tamtree, and one provider gets a documented recipe instead.
 
 | Provider | How | Why |
 |---|---|---|
 | **Hetzner** | `deploy/tofu/stacks/hetzner-single-vm` | Cheapest per GB of RAM, and RAM is what sizes this product |
 | **DigitalOcean** | `deploy/tofu/stacks/do-single-vm` | Managed Postgres and Spaces in the same stack |
 | **Fly.io** | [recipe below](#flyio-a-recipe-not-a-stack) | Its model does not fit the shape — see the reasoning |
+
+**Past one server, see [Infrastructure as code](terraform.md)** — it covers
+these two stacks alongside the managed-Kubernetes pair (`aws-eks`, `gcp-gke`),
+plus state backends, upgrades and teardown for all four.
 
 Read [deploy/tofu/README.md](https://github.com/checkolo/tamtree/blob/main/deploy/tofu/README.md)
 before your first `apply`. The short version: **state holds every generated

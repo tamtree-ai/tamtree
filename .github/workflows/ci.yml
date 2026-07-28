@@ -276,6 +276,49 @@ jobs:
           TAMTREE_PUBLIC_URL: https://localhost
         run: docker compose down -v
 
+  restore-smoke:
+    name: Restore smoke (seed → back up → destroy → restore → assert)
+    needs: build-image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: tamtree-image
+          path: /tmp
+      - run: docker load --input /tmp/tamtree-image.tar
+      # The whole cycle lives in a script so it can be run locally. A gate that
+      # can only be exercised on a runner is a gate nobody exercises.
+      - name: Seed, back up, destroy, restore, assert
+        env:
+          TAMTREE_IMAGE: tamtree:ci
+          DOMAIN: localhost
+          TAMTREE_PUBLIC_URL: https://localhost
+          # A local path inside the sidecar's volume: CI needs no cloud
+          # credentials to prove that restore works, and §8's cost discipline
+          # says it should not have any.
+          RESTIC_REPOSITORY: /var/backups/repo
+        run: ./scripts/restore_smoke.sh
+      - name: Dump logs on failure
+        if: failure()
+        working-directory: deploy/docker
+        env:
+          COMPOSE_FILE: docker-compose.yml:docker-compose.prod.yml
+          DOMAIN: localhost
+          TAMTREE_PUBLIC_URL: https://localhost
+          RESTIC_REPOSITORY: /var/backups/repo
+        run: docker compose --profile backup logs --tail 200
+      - name: Tear down
+        if: always()
+        working-directory: deploy/docker
+        env:
+          COMPOSE_FILE: docker-compose.yml:docker-compose.prod.yml
+          DOMAIN: localhost
+          TAMTREE_PUBLIC_URL: https://localhost
+          RESTIC_REPOSITORY: /var/backups/repo
+        run: docker compose --profile backup down -v
+
   helm-smoke:
     name: kind Helm install + smoke
     needs: build-image

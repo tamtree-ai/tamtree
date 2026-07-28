@@ -54,6 +54,7 @@ nav:
   - Operations:
       - Running on one server: ops/single-server.md
       - Sizing: ops/sizing.md
+      - Backup and restore: ops/backup-restore.md
       - Deployment review: ops/deployment-review.md
   - API reference: api-reference.md
   - Contributing: contributing.md

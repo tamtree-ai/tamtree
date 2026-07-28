@@ -115,6 +115,111 @@
         "title": "AgentCreate",
         "type": "object"
       },
+      "AgentInsights": {
+        "properties": {
+          "avg_cost_per_run_usd": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Cost Per Run Usd"
+          },
+          "avg_run_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Run Ms"
+          },
+          "avg_tokens_in_per_turn": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Tokens In Per Turn"
+          },
+          "avg_tokens_out_per_turn": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Tokens Out Per Turn"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/AgentModelUsage"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          },
+          "spend_today_usd": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Spend Today Usd",
+            "type": "string"
+          },
+          "total_cost_usd": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Total Cost Usd",
+            "type": "string"
+          },
+          "total_tokens_in": {
+            "title": "Total Tokens In",
+            "type": "integer"
+          },
+          "total_tokens_out": {
+            "title": "Total Tokens Out",
+            "type": "integer"
+          },
+          "used_by": {
+            "items": {
+              "$ref": "#/components/schemas/AgentUsedByFlow"
+            },
+            "title": "Used By",
+            "type": "array"
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "window_days",
+          "used_by",
+          "runs",
+          "avg_run_ms",
+          "avg_cost_per_run_usd",
+          "avg_tokens_in_per_turn",
+          "avg_tokens_out_per_turn",
+          "total_tokens_in",
+          "total_tokens_out",
+          "total_cost_usd",
+          "spend_today_usd",
+          "models"
+        ],
+        "title": "AgentInsights",
+        "type": "object"
+      },
       "AgentKnowledgeSummary": {
         "properties": {
           "id": {
@@ -131,6 +236,29 @@
           "name"
         ],
         "title": "AgentKnowledgeSummary",
+        "type": "object"
+      },
+      "AgentModelUsage": {
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "model",
+          "calls"
+        ],
+        "title": "AgentModelUsage",
         "type": "object"
       },
       "AgentOut": {
@@ -581,6 +709,42 @@
           }
         },
         "title": "AgentUpdate",
+        "type": "object"
+      },
+      "AgentUsedByFlow": {
+        "properties": {
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "flow_id",
+          "name",
+          "runs",
+          "last_run_at"
+        ],
+        "title": "AgentUsedByFlow",
         "type": "object"
       },
       "ApplyProposal": {

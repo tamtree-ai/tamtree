@@ -623,12 +623,48 @@ export interface components {
             /** Tool Ids */
             tool_ids?: string[];
         };
+        /** AgentInsights */
+        AgentInsights: {
+            /** Avg Cost Per Run Usd */
+            avg_cost_per_run_usd: string | null;
+            /** Avg Run Ms */
+            avg_run_ms: number | null;
+            /** Avg Tokens In Per Turn */
+            avg_tokens_in_per_turn: number | null;
+            /** Avg Tokens Out Per Turn */
+            avg_tokens_out_per_turn: number | null;
+            /** Models */
+            models: components["schemas"]["AgentModelUsage"][];
+            /** Runs */
+            runs: number;
+            /** Spend Today Usd */
+            spend_today_usd: string;
+            /** Total Cost Usd */
+            total_cost_usd: string;
+            /** Total Tokens In */
+            total_tokens_in: number;
+            /** Total Tokens Out */
+            total_tokens_out: number;
+            /** Used By */
+            used_by: components["schemas"]["AgentUsedByFlow"][];
+            /** Window Days */
+            window_days: number;
+        };
         /** AgentKnowledgeSummary */
         AgentKnowledgeSummary: {
             /** Id */
             id: string;
             /** Name */
             name: string;
+        };
+        /** AgentModelUsage */
+        AgentModelUsage: {
+            /** Calls */
+            calls: number;
+            /** Model */
+            model: string;
+            /** Provider */
+            provider: string;
         };
         /** AgentOut */
         AgentOut: {
@@ -744,6 +780,17 @@ export interface components {
             skill_version_ids?: string[] | null;
             /** Tool Ids */
             tool_ids?: string[] | null;
+        };
+        /** AgentUsedByFlow */
+        AgentUsedByFlow: {
+            /** Flow Id */
+            flow_id: string;
+            /** Last Run At */
+            last_run_at: string | null;
+            /** Name */
+            name: string;
+            /** Runs */
+            runs: number;
         };
         /** ApplyProposal */
         ApplyProposal: {

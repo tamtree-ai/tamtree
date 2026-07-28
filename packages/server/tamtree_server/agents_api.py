@@ -14,9 +14,10 @@ from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -162,6 +163,34 @@ class AgentOut(BaseModel):
 
 class AgentPage(BaseModel):
     items: list[AgentOut]
+
+
+class AgentUsedByFlow(BaseModel):
+    flow_id: str
+    name: str
+    runs: int
+    last_run_at: datetime | None
+
+
+class AgentModelUsage(BaseModel):
+    provider: str
+    model: str
+    calls: int
+
+
+class AgentInsights(BaseModel):
+    window_days: int
+    used_by: list[AgentUsedByFlow]
+    runs: int
+    avg_run_ms: float | None  # None when no completed run in the window
+    avg_cost_per_run_usd: Decimal | None  # None when `runs` is 0 (IA10: never a fabricated 0)
+    avg_tokens_in_per_turn: int | None
+    avg_tokens_out_per_turn: int | None
+    total_tokens_in: int
+    total_tokens_out: int
+    total_cost_usd: Decimal
+    spend_today_usd: Decimal
+    models: list[AgentModelUsage]
 
 
 @dataclass(frozen=True)
@@ -317,6 +346,111 @@ async def _load(conn: AsyncConnection, agent_id: str) -> AgentOut:
     return agent
 
 
+# -- insights (task 5.4) -------------------------------------------------
+#
+# Attribution is per RUN, not per node. `usage_ledger.node_id` is not the
+# flow-graph node id for a crew: the harness (`tamtree_ai/harness.py`) writes
+# one aggregated row per *segment* (up to `segment_max_turns`, default 10,
+# turns) keyed `crew-usage:{segment_seq}`, and members are priced at the
+# lead's rate with no per-member split (`events.py: CrewEventEmitter`) — so a
+# multi-member crew's tokens cannot be carved up by which agent produced
+# them. What *is* knowable is which RUNS executed a graph that referenced
+# this agent at all. So: join each run to the exact `flow_versions` row it
+# ran (`runs.flow_version`, not `flows.active_version_id` — this also makes
+# the count exact for the executed graph, not just "as it reads now"), scan
+# that version's node params for `agent_id` (crew root) or any
+# `members[].agent_id` (crew member) match, and attribute the run's *whole*
+# usage_ledger total to this agent. For a single-member (root-only) crew —
+# the common case — that total is this agent's own spend. For a crew with
+# other members, it also includes their turns; there is no honest way to
+# narrow it further with the data the harness records today.
+#
+# "Per turn" in `avg_tokens_in_per_turn`/`avg_tokens_out_per_turn` means per
+# usage_ledger row, i.e. per execution segment (up to `segment_max_turns`
+# turns), not per single model call — the harness has no finer-grained
+# record. See `05a-phase5-visual-relayout.md` §5.4 for the full note.
+_CANDIDATE_RUNS = (
+    "candidate_runs AS ("
+    "  SELECT r.id AS run_id, r.flow_id, r.created_at, r.started_at, r.completed_at"
+    "  FROM runs r"
+    "  JOIN flow_versions fv ON fv.flow_id = r.flow_id AND fv.version = r.flow_version"
+    "  WHERE r.workspace_id = :ws"
+    "    AND r.created_at >= now() - make_interval(days => :days)"
+    "    AND jsonb_typeof(fv.definition -> 'nodes') = 'array'"
+    "    AND EXISTS ("
+    "      SELECT 1 FROM jsonb_array_elements(fv.definition -> 'nodes') AS node"
+    "      WHERE node -> 'params' ->> 'agent_id' = :agent_id"
+    "         OR ("
+    "           jsonb_typeof(node -> 'params' -> 'members') = 'array'"
+    "           AND EXISTS ("
+    "             SELECT 1 FROM jsonb_array_elements(node -> 'params' -> 'members') AS member"
+    "             WHERE member ->> 'agent_id' = :agent_id"
+    "           )"
+    "         )"
+    "    )"
+    ")"
+)
+
+_INSIGHTS_DURATION_MS = (
+    "avg(extract(epoch from (r.completed_at - r.started_at)) * 1000)"
+    " filter (where r.completed_at is not null and r.started_at is not null)"
+)
+
+_INSIGHTS_RUN_TOTALS = (
+    f"WITH {_CANDIDATE_RUNS}"
+    f" SELECT count(*) AS runs, {_INSIGHTS_DURATION_MS} AS avg_ms FROM candidate_runs r"
+)
+
+_INSIGHTS_USED_BY = (
+    f"WITH {_CANDIDATE_RUNS}"
+    " SELECT cr.flow_id::text AS flow_id, f.name,"
+    " count(*) AS runs, max(cr.created_at) AS last_run_at"
+    " FROM candidate_runs cr JOIN flows f ON f.id = cr.flow_id"
+    " GROUP BY cr.flow_id, f.name"
+    " ORDER BY runs DESC, f.name ASC"
+    " LIMIT 50"
+)
+
+# Bounding `u.created_at` directly (not just via the `candidate_runs` join) is
+# what lets the planner prune `usage_ledger`'s monthly RANGE partitions.
+_INSIGHTS_USAGE_TOTALS = (
+    f"WITH {_CANDIDATE_RUNS}"
+    " SELECT COALESCE(SUM(u.tokens_in), 0) AS total_tokens_in,"
+    " COALESCE(SUM(u.tokens_out), 0) AS total_tokens_out,"
+    " COALESCE(SUM(u.cost_usd), 0) AS total_cost_usd,"
+    " AVG(u.tokens_in) AS avg_tokens_in, AVG(u.tokens_out) AS avg_tokens_out"
+    " FROM usage_ledger u JOIN candidate_runs cr ON cr.run_id = u.run_id"
+    " WHERE u.workspace_id = :ws AND u.created_at >= now() - make_interval(days => :days)"
+)
+
+# Independent of `days` (any days>=1 window already covers all of today), so
+# this reuses `candidate_runs` rather than a second unbounded scan.
+_INSIGHTS_SPEND_TODAY = (
+    f"WITH {_CANDIDATE_RUNS}"
+    " SELECT COALESCE(SUM(u.cost_usd), 0) AS spend_today_usd"
+    " FROM usage_ledger u JOIN candidate_runs cr ON cr.run_id = u.run_id"
+    " WHERE u.workspace_id = :ws AND u.created_at >= date_trunc('day', now())"
+)
+
+_INSIGHTS_MODELS = (
+    f"WITH {_CANDIDATE_RUNS}"
+    " SELECT u.provider, u.model, count(*) AS calls"
+    " FROM usage_ledger u JOIN candidate_runs cr ON cr.run_id = u.run_id"
+    " WHERE u.workspace_id = :ws AND u.created_at >= now() - make_interval(days => :days)"
+    " GROUP BY u.provider, u.model"
+    " ORDER BY calls DESC, u.provider ASC, u.model ASC"
+    " LIMIT 10"
+)
+
+
+def _insights_avg_ms(value: float | None) -> float | None:
+    return None if value is None else float(value)
+
+
+def _insights_avg_tokens(value: float | None) -> int | None:
+    return None if value is None else round(value)
+
+
 async def _validate_attachments(conn: AsyncConnection, fields: _VersionFields) -> None:
     await check_model_profile_id(conn, fields.model_profile_id)
     await check_persona_id(conn, fields.persona_id)
@@ -407,6 +541,52 @@ async def list_agents(ctx: WorkspaceDep, deps: DepsDep) -> AgentPage:
 async def get_agent(agent_id: str, ctx: WorkspaceDep, deps: DepsDep) -> AgentOut:
     async with _tx(deps, ctx.workspace_id) as conn:
         return await _load(conn, agent_id)
+
+
+@agents_router.get("/{agent_id}/insights")
+async def get_agent_insights(
+    agent_id: str, ctx: WorkspaceDep, deps: DepsDep, days: int = Query(7, ge=1, le=90)
+) -> AgentInsights:
+    params = {"ws": ctx.workspace_id, "days": days, "agent_id": agent_id}
+    async with _tx(deps, ctx.workspace_id) as conn:
+        exists = (
+            await conn.execute(text("SELECT 1 FROM agents WHERE id = :id"), {"id": agent_id})
+        ).first()
+        if exists is None:
+            raise ApiError(404, "not_found", f"agent {agent_id} not found")
+        run_totals = (await conn.execute(text(_INSIGHTS_RUN_TOTALS), params)).one()
+        used_by = (await conn.execute(text(_INSIGHTS_USED_BY), params)).all()
+        usage_totals = (await conn.execute(text(_INSIGHTS_USAGE_TOTALS), params)).one()
+        spend_today = (await conn.execute(text(_INSIGHTS_SPEND_TODAY), params)).scalar_one()
+        models = (await conn.execute(text(_INSIGHTS_MODELS), params)).all()
+
+    runs = int(run_totals.runs)
+    total_cost_usd: Decimal = usage_totals.total_cost_usd
+    return AgentInsights(
+        window_days=days,
+        used_by=[
+            AgentUsedByFlow(
+                flow_id=row.flow_id,
+                name=row.name,
+                runs=int(row.runs),
+                last_run_at=row.last_run_at,
+            )
+            for row in used_by
+        ],
+        runs=runs,
+        avg_run_ms=_insights_avg_ms(run_totals.avg_ms),
+        avg_cost_per_run_usd=(total_cost_usd / runs) if runs else None,
+        avg_tokens_in_per_turn=_insights_avg_tokens(usage_totals.avg_tokens_in),
+        avg_tokens_out_per_turn=_insights_avg_tokens(usage_totals.avg_tokens_out),
+        total_tokens_in=int(usage_totals.total_tokens_in),
+        total_tokens_out=int(usage_totals.total_tokens_out),
+        total_cost_usd=total_cost_usd,
+        spend_today_usd=spend_today,
+        models=[
+            AgentModelUsage(provider=row.provider, model=row.model, calls=int(row.calls))
+            for row in models
+        ],
+    )
 
 
 @agents_router.post("", status_code=201)

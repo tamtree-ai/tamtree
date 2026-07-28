@@ -3,7 +3,9 @@
 from .agent_create import AgentCreate
 from .agent_create_memory_mode import AgentCreateMemoryMode
 from .agent_create_model_tier_type_0 import AgentCreateModelTierType0
+from .agent_insights import AgentInsights
 from .agent_knowledge_summary import AgentKnowledgeSummary
+from .agent_model_usage import AgentModelUsage
 from .agent_out import AgentOut
 from .agent_page import AgentPage
 from .agent_skill_summary import AgentSkillSummary
@@ -11,6 +13,7 @@ from .agent_tool_summary import AgentToolSummary
 from .agent_update import AgentUpdate
 from .agent_update_memory_mode_type_0 import AgentUpdateMemoryModeType0
 from .agent_update_model_tier_type_0 import AgentUpdateModelTierType0
+from .agent_used_by_flow import AgentUsedByFlow
 from .apply_proposal import ApplyProposal
 from .asset_out import AssetOut
 from .asset_out_metadata import AssetOutMetadata
@@ -375,7 +378,9 @@ __all__ = (
     "AgentCreate",
     "AgentCreateMemoryMode",
     "AgentCreateModelTierType0",
+    "AgentInsights",
     "AgentKnowledgeSummary",
+    "AgentModelUsage",
     "AgentOut",
     "AgentPage",
     "AgentSkillSummary",
@@ -383,6 +388,7 @@ __all__ = (
     "AgentUpdate",
     "AgentUpdateMemoryModeType0",
     "AgentUpdateModelTierType0",
+    "AgentUsedByFlow",
     "ApplyProposal",
     "AssetOut",
     "AssetOutMetadata",

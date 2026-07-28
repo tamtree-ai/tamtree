@@ -108,6 +108,9 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("DELETE", "/api/agents/{agent_id}"): _EDITOR,
     ("GET", "/api/agents/{agent_id}"): _VIEWER,
     ("PATCH", "/api/agents/{agent_id}"): _EDITOR,
+    # read-only spend/activity rollup, same footing as /api/insights/summary
+    # and /api/usage/summary (task 5.4; absorbs D-AI9's separate usage endpoint)
+    ("GET", "/api/agents/{agent_id}/insights"): _VIEWER,
     # -- embeddable widgets (P8.4, WS6) — content CRUD, so editor --
     ("GET", "/api/widgets"): _VIEWER,
     ("POST", "/api/widgets"): _EDITOR,

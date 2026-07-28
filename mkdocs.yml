@@ -54,6 +54,7 @@ nav:
   - Operations:
       - Running on one server: ops/single-server.md
       - Running on Kubernetes: ops/kubernetes.md
+      - Provisioning on a cloud provider: ops/cloud-providers.md
       - Sizing: ops/sizing.md
       - Backup and restore: ops/backup-restore.md
       - Monitoring: ops/monitoring.md

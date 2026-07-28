@@ -512,3 +512,56 @@ def test_the_http_roles_stay_a_fixed_pair_with_no_autoscaler() -> None:
     }
     assert not any(name.endswith(("-api", "-webhook")) for name in targets), targets
     assert _kinds("HorizontalPodAutoscaler") == []
+
+
+# --- P5.4 (partial): bundled-MinIO credentials and image pinning ------------
+
+
+def test_no_default_minio_password_and_no_plaintext_root_credential() -> None:
+    """`tamtree-minio-dev` was the default root password, so every install that
+    did not think about it shipped a known credential on the store holding run
+    assets and step payloads. It is generated now, and read from the Secret
+    rather than rendered into the Deployment."""
+    out = _template().stdout
+    assert "tamtree-minio-dev" not in out
+
+    for doc in _kinds("Deployment"):
+        if doc["metadata"]["labels"]["app.kubernetes.io/component"] != "minio":
+            continue
+        env = {e["name"]: e for e in doc["spec"]["template"]["spec"]["containers"][0]["env"]}
+        for key in ("MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD"):
+            assert "value" not in env[key], f"{key} is rendered inline"
+            assert env[key]["valueFrom"]["secretKeyRef"]["name"].endswith("-secret")
+
+
+def test_an_explicit_minio_password_is_still_honoured() -> None:
+    out = _template("--set", "minio.auth.rootPassword=operator-chosen-value").stdout
+    assert "operator-chosen-value" in out
+
+
+def test_the_bucket_job_does_not_put_credentials_on_a_command_line() -> None:
+    """An argv is visible in `kubectl describe job` and in the node's process
+    table, so the mc client takes its credentials through the environment."""
+    for doc in _kinds("Job"):
+        if "minio-bucket" not in doc["metadata"]["name"]:
+            continue
+        container = doc["spec"]["template"]["spec"]["containers"][0]
+        assert "mc alias set" in " ".join(container["command"])
+        assert "$MC_PASSWORD" in " ".join(container["command"])
+        env = {e["name"] for e in container["env"]}
+        assert {"MC_USER", "MC_PASSWORD"} <= env
+
+
+def test_every_bundled_infra_image_is_pinned() -> None:
+    """docs/ops/deployment-review.md §2: `:latest` in production is not a
+    version. P2's pinning pass covered Compose and never came back for the
+    chart, which kept two of the images that review lists."""
+    for doc in _docs():
+        if doc.get("kind") not in {"Deployment", "StatefulSet", "Job"}:
+            continue
+        for container in doc["spec"]["template"]["spec"]["containers"]:
+            image = container["image"]
+            assert not image.endswith(":latest"), f"{doc['metadata']['name']}: {image}"
+            assert ":" in image.rsplit("/", 1)[-1], (
+                f"{doc['metadata']['name']}: {image} is untagged"
+            )

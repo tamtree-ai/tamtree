@@ -215,6 +215,38 @@ capabilities:
 {{- end -}}
 {{- end -}}
 
+{{/* Bundled-MinIO root password (P5.4).
+
+     `tamtree-minio-dev` used to be the default, which meant every install that
+     did not think about it shipped the same known credential on its object
+     store — and the object store holds run assets and step payloads. The value
+     is now empty by default and a password is **generated** instead.
+
+     `lookup` is what makes that safe across upgrades: `randAlphaNum` alone
+     would mint a new password on every `helm upgrade`, and MinIO's data volume
+     still holds the old one, so the bundled store would lock itself out on the
+     second release. Reading back the Secret keeps a generated password stable
+     for the life of the release.
+
+     `lookup` returns empty during `helm template` and `--dry-run` (there is no
+     cluster to read), so a rendered manifest shows a throwaway value. That is
+     expected: the generated password only becomes real at install time. */}}
+{{- define "tamtree.minioRootPassword" -}}
+{{- if .Values.minio.auth.rootPassword -}}
+{{- .Values.minio.auth.rootPassword -}}
+{{- else if .Values.secrets.awsSecretAccessKey -}}
+{{- .Values.secrets.awsSecretAccessKey -}}
+{{- else -}}
+{{- $name := printf "%s-secret" (include "tamtree.fullname" .) -}}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace $name -}}
+{{- if and $existing (index ($existing.data | default dict) "AWS_SECRET_ACCESS_KEY") -}}
+{{- index $existing.data "AWS_SECRET_ACCESS_KEY" | b64dec -}}
+{{- else -}}
+{{- randAlphaNum 24 -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{/* Pod annotations for every Tamtree Deployment (H11/H12, O2).
 
      `tamtree.dev/plugin-set-hash` is what makes a plugin rollout a *rolling

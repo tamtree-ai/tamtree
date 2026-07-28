@@ -453,10 +453,27 @@ minio:
   # default). PRODUCTION: set enabled=false and point config.objectStore at real
   # S3/GCS/R2 (+ credentials via existingSecret).
   enabled: true
-  image: minio/minio:latest
+  # Pinned (P5.4). Both were `:latest` — the chart kept the two images
+  # `docs/ops/deployment-review.md` §2 lists, because P2's pinning pass covered
+  # Compose and never came back for the chart.
+  image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+  clientImage: minio/mc:RELEASE.2025-08-13T08-35-41Z
   auth:
     rootUser: tamtree
-    rootPassword: tamtree-minio-dev
+    # **Empty by default (P5.4).** This was `tamtree-minio-dev`, which meant
+    # every install that did not think about it shipped a known credential on
+    # the store holding run assets and step payloads.
+    #
+    # Empty ⇒ the chart generates one and keeps it in the release Secret, stable
+    # across upgrades (it reads the existing Secret back rather than minting a
+    # new password each time). Retrieve it with:
+    #
+    #   kubectl get secret <release>-tamtree-secret \
+    #     -o jsonpath='{.data.AWS_SECRET_ACCESS_KEY}' | base64 -d
+    #
+    # Set it explicitly if you would rather manage it yourself. It doubles as
+    # the S3 secret key the application uses against the bundled store.
+    rootPassword: ""
   storage: 20Gi
   resources:
     requests: { cpu: 100m, memory: 256Mi }

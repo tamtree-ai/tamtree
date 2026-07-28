@@ -24,13 +24,13 @@ reading one file. Re-verify before acting on a row — this document ages the mo
 | # | Gap | Disposition |
 |---|---|---|
 | 1 | No single-server production shape — no TLS, no reverse proxy anywhere in `deploy/` | fixed in P2 |
-| 2 | Unpinned images in every shape | fixed in P2 |
+| 2 | Unpinned images in every shape | fixed in P2 (Compose) + **P5.4** (the chart's two, which P2 missed) |
 | 3 | Compose secrets ride the environment and are readable from `docker inspect` | fixed in P2 |
 | 4 | No backup or DR story at all | fixed in P3 |
 | 5 | No monitoring deployment — no Prometheus, dashboards, alerts or exporters | fixed in P4 |
 | 6 | Helm resource requests are unvalidated guesses; Compose has no limits | measured in P1, applied in P2/P5 |
 | 7 | Chart lacks production posture — no PDB, no topology spread, no NetworkPolicy | fixed in P5 |
-| 8 | Bundled k8s infra is hand-rolled, with a default MinIO password | fixed in P5 |
+| 8 | Bundled k8s infra is hand-rolled, with a default MinIO password | password **fixed in P5.4**; sub-chart migration awaiting the ⛔ D-DI15 decision — evidence in §8 |
 | 9 | No infrastructure-as-code | fixed in P6/P7 |
 | 10 | No cost documentation anywhere | fixed in P8 |
 | 11 | No SaaS reference architecture | fixed in P9 |
@@ -49,6 +49,7 @@ reading one file. Re-verify before acting on a row — this document ages the mo
 | 24 | `journey.sh` is documented as release-blocking CI and is in no workflow | **referred** |
 | 25 | **The production image did not build at all** — two workspace members were never copied | **fixed in P1.2** |
 | 26 | **The JavaScript Code node cannot start on any Linux deployment** — `RLIMIT_NPROC=64` is below what Deno needs; macOS ignores the limit and CI never installs Deno, so the tests skip | **referred** |
+| 27 | **A worker gives no sign that it has started** — no logs, no probes, so k8s reports Ready before it polls | **referred** |
 
 ---
 
@@ -169,7 +170,65 @@ images on `docker.io/bitnamilegacy` where they are unmaintained. So "use the Bit
 must never mean "use its default image". Pin explicit maintained upstream images, and treat
 Bitnami Secure Images as the paid hardened option.
 
-**Disposition: fixed in P5.**
+**Disposition: password fixed in P5.4** (empty by default, generated into the release Secret, read
+by reference rather than rendered inline). **The sub-chart migration itself is at the ⛔ D-DI15
+checkpoint**; the evidence gathered for it is below.
+
+### P5.4 findings — what the Bitnami charts actually look like today (2026-07-28)
+
+D-DI15's rule was: adopt the Bitnami sub-charts, but override every image to a **maintained
+upstream** one (`docker.io/library/redis:7.x`, `minio/minio:RELEASE.x`), never `bitnamilegacy`.
+Checked live, that rule is **not implementable**, for two independent reasons.
+
+**1. The current charts default to unpinned `:latest`.**
+
+| Chart | Version | Default image |
+|---|---|---|
+| `redis` | 27.0.18 | `registry-1.docker.io/bitnami/redis:`**`latest`** |
+| `postgresql` | 18.8.1 | `registry-1.docker.io/bitnami/postgresql:`**`latest`** |
+| `minio` | 17.0.21 | `docker.io/bitnami/minio:2025.7.23-debian-12-r3` |
+
+That is the post-August-2025 catalog policy showing through: versioned free images moved to
+`bitnamilegacy` (frozen, unpatched) and the free `bitnami/*` tags collapsed to a moving `latest`.
+Adopting these as-is would reintroduce §2 — the gap P2 and P5.4 just closed — in the same release
+that closes it.
+
+**2. The charts are structurally coupled to the Bitnami image layout**, so the override escape
+hatch does not work. Rendering the `redis` chart shows the container is not "redis with some
+config"; it is a Bitnami filesystem contract:
+
+```
+command:  /opt/bitnami/scripts/start-scripts/start-master.sh
+mounts:   /opt/bitnami/redis/mounted-etc, /opt/bitnami/redis/etc/, /opt/bitnami/redis/secrets/
+config:   loadmodule /opt/bitnami/redis/lib/redis/modules/redisearch.so
+user:     runAsUser 1001
+```
+
+The start script copies config into `/opt/bitnami/redis/etc/` and execs redis with
+`--include /opt/bitnami/redis/etc/redis.conf`. Point `image.repository` at `library/redis` and none
+of those paths exist, so the pod fails at exec. The same coupling is present in the other two
+charts (9 Bitnami-path references in `postgresql`, 8 in `minio`), plus the same hardcoded uid 1001.
+
+So the four available options are:
+
+| Option | Cost |
+|---|---|
+| Bitnami charts + `bitnami/*:latest` | Unpinned production images. Reopens §2. |
+| Bitnami charts + `bitnamilegacy/*` pinned | Frozen, unpatched images. D-DI15 says never. |
+| Bitnami charts + Bitnami Secure Images | Paid. Forces a licence decision on every self-hoster. |
+| **Keep the hand-rolled templates** | Status quo. Already pinned to maintained upstream images; ~200 lines we own; no Postgres HA, no Redis Sentinel. |
+
+Reproduce:
+
+```sh
+helm show values oci://registry-1.docker.io/bitnamicharts/redis | grep -A3 '^image:'
+helm template r oci://registry-1.docker.io/bitnamicharts/redis --set architecture=standalone \
+  | grep -E 'image:|/opt/bitnami/scripts|runAsUser'
+```
+
+The plan already anticipated a partial version of this — "if it fights back, keep the hand-rolled
+`infra-postgres.yaml`; that is an acceptable outcome". The finding is that it fights back for **all
+three**, and for a reason no amount of values-plumbing gets around.
 
 ## 9. No infrastructure-as-code
 
@@ -218,6 +277,52 @@ only if the image exceeds 1.5 GB compressed or cold start exceeds 20 s, measured
 the stock image with an empty plugin set. The spec is amended to match. Note the image is no longer
 a fixed target: it carries a build-time third-party-plugin stage whose contents are
 operator-variable.
+
+### P5.3 measurement — the trigger is nowhere near firing
+
+Measured 2026-07-28 on the stock image with an empty plugin set. Both thresholds are missed by a
+wide margin, so **the single multi-role image stands** and per-service images stay deferred.
+
+| Threshold | Measured | Headroom |
+|---|---|---|
+| Compressed size > **1.5 GB** | **226 MB** (arm64), **227 MB** (amd64) | uses **15%** of the budget |
+| Cold start > **20 s** | **3.7–3.9 s** (container create → first 200 from `/api/health`, 4 boots) | uses **19%** of the budget |
+
+The task also asked for "container create → **worker** polling". **That number could not be taken,
+and the reason is itself a finding — see §27.** The gate resolves on the api figure regardless:
+both roles run the same image and the same import graph, so the image's start cost is what was
+being measured, and it is 3.8 s against a 20 s threshold.
+
+```sh
+# compressed size, per arch (registry-equivalent: gzipped layers)
+docker save tamtree:local | gzip -c | wc -c
+docker buildx build --platform linux/amd64 -f deploy/docker/Dockerfile -t tamtree:amd64 --load .
+
+# cold start, with infra already up so only the app process is timed
+docker compose -f docker-compose.yml -f docker-compose.scale.yml rm -sf api
+# time `up -d api` until curl -fsS localhost:8000/api/health succeeds
+```
+
+**Do not confuse this with `sizing.md`'s 15.1–15.4 s.** That figure times a whole
+`docker compose up` — image create plus the `migrate` and `provision-roles` jobs — which is the
+number an operator waits through on a first boot. D-DI9's gate is about the *image*: how long one
+container takes to become ready once infrastructure exists, which is what a rolling update or a
+scale-up actually pays. That is 3.8 s.
+
+Layer breakdown (uncompressed, arm64 — the two layers worth knowing):
+
+| Layer | Size |
+|---|---|
+| `COPY /app/.venv` (Python dependency tree) | **511 MB** |
+| Deno runtime download | **96.7 MB** |
+| Debian base + Python build | ~59 MB |
+| Frontend `dist` + widget + examples | ~2.6 MB |
+
+Splitting per-service would attack the 511 MB venv, since that is where per-service dependency sets
+would diverge. At 226 MB compressed there is nothing to buy: the pull is not the bottleneck, and a
+single image keeps one artifact, one CI matrix and one layer cache. **Re-measure if an operator
+ships heavy third-party plugins** — the plugin stage is build-time and operator-variable, so this
+number is ours, not theirs.
 
 ## 13. Spec contradiction: the `scale` profile's object store
 
@@ -487,3 +592,35 @@ Two things hid it:
 is a security decision for the nodes/extensibility track, not a deployment one. The deployment-side
 recommendation is to install Deno in CI so the tests stop skipping — a gate that skips is not a
 gate. Python Code nodes are unaffected.
+
+## 27. A worker gives no sign that it has started
+
+Found while trying to measure "container create → worker polling" for §12's D-DI9 gate. The number
+could not be taken, because **nothing observable happens when a worker becomes ready**:
+
+- **It logs nothing.** A `worker-runs` container 20 seconds after start has completely empty
+  output — not a startup line, not a connection line, not a queue list.
+- **It has no probes.** `deploy/helm/tamtree/templates/workers.yaml` renders neither a
+  `readinessProbe` nor a `livenessProbe`, where `api.yaml` renders both. The worker has no HTTP
+  server of its own to probe unless `config.metricsPort` is set, which is off by default.
+- **Compose gives it no healthcheck** either — only `api` has one.
+
+Two consequences, in order of how much they matter:
+
+1. **Kubernetes marks a worker pod Ready the instant its container starts** — before it has
+   connected to Temporal and registered as a poller. During a rolling update the old pod can
+   therefore be terminated while the replacement is not yet polling. Temporal makes this mostly
+   invisible (tasks queue rather than fail), but a pool at `minReplicas: 1` gets a window with no
+   poller on its queues, and nothing reports that the window happened.
+2. **An operator has no way to answer "is the worker running?"** short of submitting work and
+   watching for it to be picked up. Every runbook instruction of the form "check the worker
+   started" is currently unactionable.
+
+**Disposition: referred.** The fix is a readiness signal from the worker process — a log line at
+minimum, better a probe target once the worker is polling — and that belongs to whoever owns the
+worker entrypoint, not to deployment. The chart cannot add a `readinessProbe` for a port nothing
+listens on: P4.3 already declined to point a PodMonitor at one for the same reason, and a probe
+against a dead port would fail the pod outright rather than merely fail to inform.
+
+Deployment-side mitigation available today: set `config.metricsPort`, which gives the worker an
+HTTP server, and a probe becomes possible. That is a workaround, not the fix.

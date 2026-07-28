@@ -1028,6 +1028,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="8. Bundled Kubernetes infrastructure is hand-rolled">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#p54-findings-what-the-bitnami-charts-actually-look-like-today-2026-07-28" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        P5.4 findings — what the Bitnami charts actually look like today (2026-07-28)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1071,6 +1088,23 @@
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="12. Spec contradiction: image strategy">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#p53-measurement-the-trigger-is-nowhere-near-firing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        P5.3 measurement — the trigger is nowhere near firing
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -1222,6 +1256,17 @@
     <span class="md-ellipsis">
       
         26. The JavaScript Code node cannot start on any Linux deployment
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#27-a-worker-gives-no-sign-that-it-has-started" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        27. A worker gives no sign that it has started
       
     </span>
   </a>
@@ -1448,6 +1493,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="8. Bundled Kubernetes infrastructure is hand-rolled">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#p54-findings-what-the-bitnami-charts-actually-look-like-today-2026-07-28" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        P5.4 findings — what the Bitnami charts actually look like today (2026-07-28)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1491,6 +1553,23 @@
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="12. Spec contradiction: image strategy">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#p53-measurement-the-trigger-is-nowhere-near-firing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        P5.3 measurement — the trigger is nowhere near firing
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -1648,6 +1727,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#27-a-worker-gives-no-sign-that-it-has-started" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        27. A worker gives no sign that it has started
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1718,7 +1808,7 @@ reading one file. Re-verify before acting on a row — this document ages the mo
 <tr>
 <td>2</td>
 <td>Unpinned images in every shape</td>
-<td>fixed in P2</td>
+<td>fixed in P2 (Compose) + <strong>P5.4</strong> (the chart's two, which P2 missed)</td>
 </tr>
 <tr>
 <td>3</td>
@@ -1748,7 +1838,7 @@ reading one file. Re-verify before acting on a row — this document ages the mo
 <tr>
 <td>8</td>
 <td>Bundled k8s infra is hand-rolled, with a default MinIO password</td>
-<td>fixed in P5</td>
+<td>password <strong>fixed in P5.4</strong>; sub-chart migration awaiting the ⛔ D-DI15 decision — evidence in §8</td>
 </tr>
 <tr>
 <td>9</td>
@@ -1838,6 +1928,11 @@ reading one file. Re-verify before acting on a row — this document ages the mo
 <tr>
 <td>26</td>
 <td><strong>The JavaScript Code node cannot start on any Linux deployment</strong> — <code>RLIMIT_NPROC=64</code> is below what Deno needs; macOS ignores the limit and CI never installs Deno, so the tests skip</td>
+<td><strong>referred</strong></td>
+</tr>
+<tr>
+<td>27</td>
+<td><strong>A worker gives no sign that it has started</strong> — no logs, no probes, so k8s reports Ready before it polls</td>
 <td><strong>referred</strong></td>
 </tr>
 </tbody>
@@ -1962,7 +2057,91 @@ image catalog in August 2025 in favour of paid Bitnami Secure Images, freezing t
 images on <code>docker.io/bitnamilegacy</code> where they are unmaintained. So "use the Bitnami sub-chart"
 must never mean "use its default image". Pin explicit maintained upstream images, and treat
 Bitnami Secure Images as the paid hardened option.</p>
-<p><strong>Disposition: fixed in P5.</strong></p>
+<p><strong>Disposition: password fixed in P5.4</strong> (empty by default, generated into the release Secret, read
+by reference rather than rendered inline). <strong>The sub-chart migration itself is at the ⛔ D-DI15
+checkpoint</strong>; the evidence gathered for it is below.</p>
+<h3 id="p54-findings-what-the-bitnami-charts-actually-look-like-today-2026-07-28">P5.4 findings — what the Bitnami charts actually look like today (2026-07-28)<a class="headerlink" href="#p54-findings-what-the-bitnami-charts-actually-look-like-today-2026-07-28" title="Permanent link">&para;</a></h3>
+<p>D-DI15's rule was: adopt the Bitnami sub-charts, but override every image to a <strong>maintained
+upstream</strong> one (<code>docker.io/library/redis:7.x</code>, <code>minio/minio:RELEASE.x</code>), never <code>bitnamilegacy</code>.
+Checked live, that rule is <strong>not implementable</strong>, for two independent reasons.</p>
+<p><strong>1. The current charts default to unpinned <code>:latest</code>.</strong></p>
+<table>
+<thead>
+<tr>
+<th>Chart</th>
+<th>Version</th>
+<th>Default image</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>redis</code></td>
+<td>27.0.18</td>
+<td><code>registry-1.docker.io/bitnami/redis:</code><strong><code>latest</code></strong></td>
+</tr>
+<tr>
+<td><code>postgresql</code></td>
+<td>18.8.1</td>
+<td><code>registry-1.docker.io/bitnami/postgresql:</code><strong><code>latest</code></strong></td>
+</tr>
+<tr>
+<td><code>minio</code></td>
+<td>17.0.21</td>
+<td><code>docker.io/bitnami/minio:2025.7.23-debian-12-r3</code></td>
+</tr>
+</tbody>
+</table>
+<p>That is the post-August-2025 catalog policy showing through: versioned free images moved to
+<code>bitnamilegacy</code> (frozen, unpatched) and the free <code>bitnami/*</code> tags collapsed to a moving <code>latest</code>.
+Adopting these as-is would reintroduce §2 — the gap P2 and P5.4 just closed — in the same release
+that closes it.</p>
+<p><strong>2. The charts are structurally coupled to the Bitnami image layout</strong>, so the override escape
+hatch does not work. Rendering the <code>redis</code> chart shows the container is not "redis with some
+config"; it is a Bitnami filesystem contract:</p>
+<div class="highlight"><pre><span></span><code>command:  /opt/bitnami/scripts/start-scripts/start-master.sh
+mounts:   /opt/bitnami/redis/mounted-etc, /opt/bitnami/redis/etc/, /opt/bitnami/redis/secrets/
+config:   loadmodule /opt/bitnami/redis/lib/redis/modules/redisearch.so
+user:     runAsUser 1001
+</code></pre></div>
+<p>The start script copies config into <code>/opt/bitnami/redis/etc/</code> and execs redis with
+<code>--include /opt/bitnami/redis/etc/redis.conf</code>. Point <code>image.repository</code> at <code>library/redis</code> and none
+of those paths exist, so the pod fails at exec. The same coupling is present in the other two
+charts (9 Bitnami-path references in <code>postgresql</code>, 8 in <code>minio</code>), plus the same hardcoded uid 1001.</p>
+<p>So the four available options are:</p>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Cost</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Bitnami charts + <code>bitnami/*:latest</code></td>
+<td>Unpinned production images. Reopens §2.</td>
+</tr>
+<tr>
+<td>Bitnami charts + <code>bitnamilegacy/*</code> pinned</td>
+<td>Frozen, unpatched images. D-DI15 says never.</td>
+</tr>
+<tr>
+<td>Bitnami charts + Bitnami Secure Images</td>
+<td>Paid. Forces a licence decision on every self-hoster.</td>
+</tr>
+<tr>
+<td><strong>Keep the hand-rolled templates</strong></td>
+<td>Status quo. Already pinned to maintained upstream images; ~200 lines we own; no Postgres HA, no Redis Sentinel.</td>
+</tr>
+</tbody>
+</table>
+<p>Reproduce:</p>
+<div class="highlight"><pre><span></span><code>helm<span class="w"> </span>show<span class="w"> </span>values<span class="w"> </span>oci://registry-1.docker.io/bitnamicharts/redis<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-A3<span class="w"> </span><span class="s1">&#39;^image:&#39;</span>
+helm<span class="w"> </span>template<span class="w"> </span>r<span class="w"> </span>oci://registry-1.docker.io/bitnamicharts/redis<span class="w"> </span>--set<span class="w"> </span><span class="nv">architecture</span><span class="o">=</span>standalone<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-E<span class="w"> </span><span class="s1">&#39;image:|/opt/bitnami/scripts|runAsUser&#39;</span>
+</code></pre></div>
+<p>The plan already anticipated a partial version of this — "if it fights back, keep the hand-rolled
+<code>infra-postgres.yaml</code>; that is an acceptable outcome". The finding is that it fights back for <strong>all
+three</strong>, and for a reason no amount of values-plumbing gets around.</p>
 <h2 id="9-no-infrastructure-as-code">9. No infrastructure-as-code<a class="headerlink" href="#9-no-infrastructure-as-code" title="Permanent link">&para;</a></h2>
 <p><code>deploy/</code> contains <code>docker/</code>, <code>helm/</code>, <code>load/</code> and <code>observability/</code>. There is no Terraform,
 OpenTofu, Pulumi or CloudFormation anywhere, and the architecture spec defers Terraform to
@@ -1999,6 +2178,79 @@ only if the image exceeds 1.5 GB compressed or cold start exceeds 20 s, measured
 the stock image with an empty plugin set. The spec is amended to match. Note the image is no longer
 a fixed target: it carries a build-time third-party-plugin stage whose contents are
 operator-variable.</p>
+<h3 id="p53-measurement-the-trigger-is-nowhere-near-firing">P5.3 measurement — the trigger is nowhere near firing<a class="headerlink" href="#p53-measurement-the-trigger-is-nowhere-near-firing" title="Permanent link">&para;</a></h3>
+<p>Measured 2026-07-28 on the stock image with an empty plugin set. Both thresholds are missed by a
+wide margin, so <strong>the single multi-role image stands</strong> and per-service images stay deferred.</p>
+<table>
+<thead>
+<tr>
+<th>Threshold</th>
+<th>Measured</th>
+<th>Headroom</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Compressed size &gt; <strong>1.5 GB</strong></td>
+<td><strong>226 MB</strong> (arm64), <strong>227 MB</strong> (amd64)</td>
+<td>uses <strong>15%</strong> of the budget</td>
+</tr>
+<tr>
+<td>Cold start &gt; <strong>20 s</strong></td>
+<td><strong>3.7–3.9 s</strong> (container create → first 200 from <code>/api/health</code>, 4 boots)</td>
+<td>uses <strong>19%</strong> of the budget</td>
+</tr>
+</tbody>
+</table>
+<p>The task also asked for "container create → <strong>worker</strong> polling". <strong>That number could not be taken,
+and the reason is itself a finding — see §27.</strong> The gate resolves on the api figure regardless:
+both roles run the same image and the same import graph, so the image's start cost is what was
+being measured, and it is 3.8 s against a 20 s threshold.</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># compressed size, per arch (registry-equivalent: gzipped layers)</span>
+docker<span class="w"> </span>save<span class="w"> </span>tamtree:local<span class="w"> </span><span class="p">|</span><span class="w"> </span>gzip<span class="w"> </span>-c<span class="w"> </span><span class="p">|</span><span class="w"> </span>wc<span class="w"> </span>-c
+docker<span class="w"> </span>buildx<span class="w"> </span>build<span class="w"> </span>--platform<span class="w"> </span>linux/amd64<span class="w"> </span>-f<span class="w"> </span>deploy/docker/Dockerfile<span class="w"> </span>-t<span class="w"> </span>tamtree:amd64<span class="w"> </span>--load<span class="w"> </span>.
+
+<span class="c1"># cold start, with infra already up so only the app process is timed</span>
+docker<span class="w"> </span>compose<span class="w"> </span>-f<span class="w"> </span>docker-compose.yml<span class="w"> </span>-f<span class="w"> </span>docker-compose.scale.yml<span class="w"> </span>rm<span class="w"> </span>-sf<span class="w"> </span>api
+<span class="c1"># time `up -d api` until curl -fsS localhost:8000/api/health succeeds</span>
+</code></pre></div>
+<p><strong>Do not confuse this with <code>sizing.md</code>'s 15.1–15.4 s.</strong> That figure times a whole
+<code>docker compose up</code> — image create plus the <code>migrate</code> and <code>provision-roles</code> jobs — which is the
+number an operator waits through on a first boot. D-DI9's gate is about the <em>image</em>: how long one
+container takes to become ready once infrastructure exists, which is what a rolling update or a
+scale-up actually pays. That is 3.8 s.</p>
+<p>Layer breakdown (uncompressed, arm64 — the two layers worth knowing):</p>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>Size</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>COPY /app/.venv</code> (Python dependency tree)</td>
+<td><strong>511 MB</strong></td>
+</tr>
+<tr>
+<td>Deno runtime download</td>
+<td><strong>96.7 MB</strong></td>
+</tr>
+<tr>
+<td>Debian base + Python build</td>
+<td>~59 MB</td>
+</tr>
+<tr>
+<td>Frontend <code>dist</code> + widget + examples</td>
+<td>~2.6 MB</td>
+</tr>
+</tbody>
+</table>
+<p>Splitting per-service would attack the 511 MB venv, since that is where per-service dependency sets
+would diverge. At 226 MB compressed there is nothing to buy: the pull is not the bottleneck, and a
+single image keeps one artifact, one CI matrix and one layer cache. <strong>Re-measure if an operator
+ships heavy third-party plugins</strong> — the plugin stage is build-time and operator-variable, so this
+number is ours, not theirs.</p>
 <h2 id="13-spec-contradiction-the-scale-profiles-object-store">13. Spec contradiction: the <code>scale</code> profile's object store<a class="headerlink" href="#13-spec-contradiction-the-scale-profiles-object-store" title="Permanent link">&para;</a></h2>
 <p>The spec says, at §9 (WS8):</p>
 <blockquote>
@@ -2214,6 +2466,35 @@ Two things hid it:</p>
 is a security decision for the nodes/extensibility track, not a deployment one. The deployment-side
 recommendation is to install Deno in CI so the tests stop skipping — a gate that skips is not a
 gate. Python Code nodes are unaffected.</p>
+<h2 id="27-a-worker-gives-no-sign-that-it-has-started">27. A worker gives no sign that it has started<a class="headerlink" href="#27-a-worker-gives-no-sign-that-it-has-started" title="Permanent link">&para;</a></h2>
+<p>Found while trying to measure "container create → worker polling" for §12's D-DI9 gate. The number
+could not be taken, because <strong>nothing observable happens when a worker becomes ready</strong>:</p>
+<ul>
+<li><strong>It logs nothing.</strong> A <code>worker-runs</code> container 20 seconds after start has completely empty
+  output — not a startup line, not a connection line, not a queue list.</li>
+<li><strong>It has no probes.</strong> <code>deploy/helm/tamtree/templates/workers.yaml</code> renders neither a
+  <code>readinessProbe</code> nor a <code>livenessProbe</code>, where <code>api.yaml</code> renders both. The worker has no HTTP
+  server of its own to probe unless <code>config.metricsPort</code> is set, which is off by default.</li>
+<li><strong>Compose gives it no healthcheck</strong> either — only <code>api</code> has one.</li>
+</ul>
+<p>Two consequences, in order of how much they matter:</p>
+<ol>
+<li><strong>Kubernetes marks a worker pod Ready the instant its container starts</strong> — before it has
+   connected to Temporal and registered as a poller. During a rolling update the old pod can
+   therefore be terminated while the replacement is not yet polling. Temporal makes this mostly
+   invisible (tasks queue rather than fail), but a pool at <code>minReplicas: 1</code> gets a window with no
+   poller on its queues, and nothing reports that the window happened.</li>
+<li><strong>An operator has no way to answer "is the worker running?"</strong> short of submitting work and
+   watching for it to be picked up. Every runbook instruction of the form "check the worker
+   started" is currently unactionable.</li>
+</ol>
+<p><strong>Disposition: referred.</strong> The fix is a readiness signal from the worker process — a log line at
+minimum, better a probe target once the worker is polling — and that belongs to whoever owns the
+worker entrypoint, not to deployment. The chart cannot add a <code>readinessProbe</code> for a port nothing
+listens on: P4.3 already declined to point a PodMonitor at one for the same reason, and a probe
+against a dead port would fail the pod outright rather than merely fail to inform.</p>
+<p>Deployment-side mitigation available today: set <code>config.metricsPort</code>, which gives the worker an
+HTTP server, and a probe becomes possible. That is a workaround, not the fix.</p>
 
 
 

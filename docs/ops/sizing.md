@@ -60,6 +60,40 @@ per-service images, so the single multi-role image stands. Measured on the stock
 empty plugin set — the build-time third-party-plugin stage makes this operator-variable, and an
 operator who installs heavy plugins should re-measure.
 
+### Per-service idle, measured on the `scale` overlay
+
+The 1107 MiB above is **one container running four roles**, which is the wrong number to size a
+Kubernetes Deployment with. Booting the six-container `scale` overlay and reading each container
+at rest gives the per-role figure directly — no load applied, so this is a boot-and-probe rather
+than a load run:
+
+| Container | Idle RSS |
+|---|---|
+| `api` | **264 MiB** |
+| `webhook` | **263 MiB** |
+| `worker-runs` | **262 MiB** |
+| `worker-system` | **269 MiB** |
+| `postgres` | 139 MiB |
+| `temporal` | 124 MiB |
+| `redis` | 9 MiB |
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.scale.yml up -d
+# wait for a 200 from /api/health, then let it settle ~90 s
+docker stats --no-stream --format '{{.Name}}\t{{.MemUsage}}'
+```
+
+The headline: **every application role costs about the same ~265 MiB at rest**, whatever it does.
+That is the interpreter, the SDK, the node registry and the Temporal client — a fixed per-process
+tax, paid four times over in the split shape. Splitting roles buys independent scaling, not
+efficiency; the split shape's idle floor is *higher* than the all-in-one's, not lower.
+
+This **corrects an inference in this page's first version**. The `api` role was flagged as needing
+more than a 1 GiB limit because the all-in-one container idled at 1107 MiB. It does not — that
+container ran four roles. `api` alone idles at 264 MiB, and the 1 GiB limit is generous rather than
+tight. What *was* wrong is the request side: `api` requested 256 Mi and `webhook` 128 Mi, both at or
+below their own idle. See [Reconciliation](#reconciliation-with-the-helm-chart).
+
 ## Measured: throughput and latency
 
 Load mix is the acceptance shape: **2 webhook users : 1 chat user**, FakeModel so the numbers
@@ -148,26 +182,41 @@ provider. Model spend is usually the largest line on the bill.
 The chart's `values.yaml` requests and limits were written before anything was measured. Against
 these numbers, several are wrong in the direction that causes `OOMKilled`:
 
-| Service | Chart request / limit | Measured | Verdict |
-|---|---|---|---|
-| `api` | 256 Mi / **1 Gi** | all-in-one container idles at **1107 MiB** | **Limit too low.** The single-container shape exceeds it at rest. Per-service RSS is unmeasured, so the exact api figure is unknown — but a 1 Gi ceiling is not defensible on this evidence |
-| `webhook` | 128 Mi / 512 Mi | unmeasured separately | Unvalidated |
-| `worker` (default) | 512 Mi / 2 Gi | unmeasured separately | Plausible; unvalidated |
-| `worker` (ai) | 1 Gi / 4 Gi | unmeasured separately | Plausible; unvalidated |
-| Postgres | 256 Mi request | **144 MiB** idle, grows with cache | Reasonable floor |
-| Redis | 64 Mi request | **9 MiB** idle | Generous, harmless |
+The chart's `values.yaml` requests and limits were written before anything was measured. The
+per-service idle numbers above have now replaced them. The rule applied is **memory request ≥
+measured idle, with margin** — a pod that idles above its own request is a first-choice eviction
+candidate the moment the node comes under pressure, which is the worst possible time to lose it.
+Limits carry the load headroom instead.
 
-**These values are not changed here.** Adjusting them is P5.1's job, with the presets, and doing it
-before per-service memory is measured would replace one guess with another. The one firm
-conclusion: **`api`'s 1 Gi limit needs to be re-derived from a per-service measurement**, and the
-scale-overlay run that produces those numbers has not happened yet.
+| Service | Was | Measured idle | Now | Why |
+|---|---|---|---|---|
+| `api` | 256 Mi / 1 Gi | **264 MiB** | **384 Mi** / 1 Gi | Request sat *below* idle. The limit was never the problem — see the correction above |
+| `webhook` | 128 Mi / 512 Mi | **263 MiB** | **320 Mi** / **768 Mi** | Request was off by 2×: the webhook role is a full application process, not a thin proxy |
+| `worker` (default) | 512 Mi / 2 Gi | **262 MiB** | unchanged | Already clears idle with margin |
+| `worker` (crew) | 1 Gi / 4 Gi | 262 MiB for a *bare* worker | unchanged | Holds model clients and crew state on top; unmeasured under crew load |
+| `worker` (system) | 512 Mi / 2 Gi | **269 MiB** | unchanged | Highest idle of the four — it polls every runs queue as well as its own namespace |
+| Postgres | 256 Mi request | **139 MiB** | unchanged | Reasonable floor; wants the room for shared_buffers |
+| Temporal | 256 Mi request | **124 MiB** | unchanged | Fine |
+| Redis | 64 Mi request | **9 MiB** | unchanged | Generous, harmless |
+
+Three preset files map the bands onto chart values —
+`values-small.yaml` (hobby), `values-medium.yaml` (team), `values-large.yaml` (org). Read
+`deploy/helm/tamtree/README.md` before choosing one; in particular, the **Kubernetes small preset
+needs the team band's hardware**, because the hobby row above was measured against Compose, which
+carries no kubelet, CNI or control plane.
+
+**Still unvalidated:** per-service memory *under load*. Every limit in the table is a headroom
+judgement scaled from the all-in-one container's behaviour (1107 → 1697 MiB across an 8×
+concurrency increase), not an observation of that role under load.
 
 ## What is not measured
 
 Stated plainly, because a gap that is not named becomes an assumption:
 
-1. **The six-service `scale` overlay** — not measured at all. Every per-service memory figure, and
-   therefore every chart limit above, is unvalidated. `--shape scale` exists and is ready to run.
+1. **The six-service `scale` overlay under load** — its *idle* per-service memory is now measured
+   (above), which is what the chart's requests are derived from. What is still missing is each
+   role's behaviour under sustained load, so every per-service **limit** remains a headroom
+   judgement rather than an observation. `--shape scale` exists and is ready to run.
 2. **The p95 latency knee** — not found. p95 was still 1000 ms at 200 users against a 1500 ms
    budget, so the breach point is *above* the range searched. The saturation point (~150 users) is
    measured; the budget-breach point is not.

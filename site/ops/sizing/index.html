@@ -878,6 +878,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Measured: startup and idle">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#per-service-idle-measured-on-the-scale-overlay" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Per-service idle, measured on the scale overlay
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1173,6 +1190,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Measured: startup and idle">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#per-service-idle-measured-on-the-scale-overlay" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Per-service idle, measured on the scale overlay
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1352,6 +1386,62 @@ existing <code>deploy/load/locustfile.py</code> — the same file the acceptance
 per-service images, so the single multi-role image stands. Measured on the stock image with an
 empty plugin set — the build-time third-party-plugin stage makes this operator-variable, and an
 operator who installs heavy plugins should re-measure.</p>
+<h3 id="per-service-idle-measured-on-the-scale-overlay">Per-service idle, measured on the <code>scale</code> overlay<a class="headerlink" href="#per-service-idle-measured-on-the-scale-overlay" title="Permanent link">&para;</a></h3>
+<p>The 1107 MiB above is <strong>one container running four roles</strong>, which is the wrong number to size a
+Kubernetes Deployment with. Booting the six-container <code>scale</code> overlay and reading each container
+at rest gives the per-role figure directly — no load applied, so this is a boot-and-probe rather
+than a load run:</p>
+<table>
+<thead>
+<tr>
+<th>Container</th>
+<th>Idle RSS</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>api</code></td>
+<td><strong>264 MiB</strong></td>
+</tr>
+<tr>
+<td><code>webhook</code></td>
+<td><strong>263 MiB</strong></td>
+</tr>
+<tr>
+<td><code>worker-runs</code></td>
+<td><strong>262 MiB</strong></td>
+</tr>
+<tr>
+<td><code>worker-system</code></td>
+<td><strong>269 MiB</strong></td>
+</tr>
+<tr>
+<td><code>postgres</code></td>
+<td>139 MiB</td>
+</tr>
+<tr>
+<td><code>temporal</code></td>
+<td>124 MiB</td>
+</tr>
+<tr>
+<td><code>redis</code></td>
+<td>9 MiB</td>
+</tr>
+</tbody>
+</table>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>compose<span class="w"> </span>-f<span class="w"> </span>docker-compose.yml<span class="w"> </span>-f<span class="w"> </span>docker-compose.scale.yml<span class="w"> </span>up<span class="w"> </span>-d
+<span class="c1"># wait for a 200 from /api/health, then let it settle ~90 s</span>
+docker<span class="w"> </span>stats<span class="w"> </span>--no-stream<span class="w"> </span>--format<span class="w"> </span><span class="s1">&#39;{{.Name}}\t{{.MemUsage}}&#39;</span>
+</code></pre></div>
+<p>The headline: <strong>every application role costs about the same ~265 MiB at rest</strong>, whatever it does.
+That is the interpreter, the SDK, the node registry and the Temporal client — a fixed per-process
+tax, paid four times over in the split shape. Splitting roles buys independent scaling, not
+efficiency; the split shape's idle floor is <em>higher</em> than the all-in-one's, not lower.</p>
+<p>This <strong>corrects an inference in this page's first version</strong>. The <code>api</code> role was flagged as needing
+more than a 1 GiB limit because the all-in-one container idled at 1107 MiB. It does not — that
+container ran four roles. <code>api</code> alone idles at 264 MiB, and the 1 GiB limit is generous rather than
+tight. What <em>was</em> wrong is the request side: <code>api</code> requested 256 Mi and <code>webhook</code> 128 Mi, both at or
+below their own idle. See <a href="#reconciliation-with-the-helm-chart">Reconciliation</a>.</p>
 <h2 id="measured-throughput-and-latency">Measured: throughput and latency<a class="headerlink" href="#measured-throughput-and-latency" title="Permanent link">&para;</a></h2>
 <p>Load mix is the acceptance shape: <strong>2 webhook users : 1 chat user</strong>, FakeModel so the numbers
 measure the platform rather than a model vendor. 90 s per step, <code>p95</code> of the accept path.</p>
@@ -1536,63 +1626,95 @@ provider. Model spend is usually the largest line on the bill.</p>
 <h2 id="reconciliation-with-the-helm-chart">Reconciliation with the Helm chart<a class="headerlink" href="#reconciliation-with-the-helm-chart" title="Permanent link">&para;</a></h2>
 <p>The chart's <code>values.yaml</code> requests and limits were written before anything was measured. Against
 these numbers, several are wrong in the direction that causes <code>OOMKilled</code>:</p>
+<p>The chart's <code>values.yaml</code> requests and limits were written before anything was measured. The
+per-service idle numbers above have now replaced them. The rule applied is <strong>memory request ≥
+measured idle, with margin</strong> — a pod that idles above its own request is a first-choice eviction
+candidate the moment the node comes under pressure, which is the worst possible time to lose it.
+Limits carry the load headroom instead.</p>
 <table>
 <thead>
 <tr>
 <th>Service</th>
-<th>Chart request / limit</th>
-<th>Measured</th>
-<th>Verdict</th>
+<th>Was</th>
+<th>Measured idle</th>
+<th>Now</th>
+<th>Why</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td><code>api</code></td>
-<td>256 Mi / <strong>1 Gi</strong></td>
-<td>all-in-one container idles at <strong>1107 MiB</strong></td>
-<td><strong>Limit too low.</strong> The single-container shape exceeds it at rest. Per-service RSS is unmeasured, so the exact api figure is unknown — but a 1 Gi ceiling is not defensible on this evidence</td>
+<td>256 Mi / 1 Gi</td>
+<td><strong>264 MiB</strong></td>
+<td><strong>384 Mi</strong> / 1 Gi</td>
+<td>Request sat <em>below</em> idle. The limit was never the problem — see the correction above</td>
 </tr>
 <tr>
 <td><code>webhook</code></td>
 <td>128 Mi / 512 Mi</td>
-<td>unmeasured separately</td>
-<td>Unvalidated</td>
+<td><strong>263 MiB</strong></td>
+<td><strong>320 Mi</strong> / <strong>768 Mi</strong></td>
+<td>Request was off by 2×: the webhook role is a full application process, not a thin proxy</td>
 </tr>
 <tr>
 <td><code>worker</code> (default)</td>
 <td>512 Mi / 2 Gi</td>
-<td>unmeasured separately</td>
-<td>Plausible; unvalidated</td>
+<td><strong>262 MiB</strong></td>
+<td>unchanged</td>
+<td>Already clears idle with margin</td>
 </tr>
 <tr>
-<td><code>worker</code> (ai)</td>
+<td><code>worker</code> (crew)</td>
 <td>1 Gi / 4 Gi</td>
-<td>unmeasured separately</td>
-<td>Plausible; unvalidated</td>
+<td>262 MiB for a <em>bare</em> worker</td>
+<td>unchanged</td>
+<td>Holds model clients and crew state on top; unmeasured under crew load</td>
+</tr>
+<tr>
+<td><code>worker</code> (system)</td>
+<td>512 Mi / 2 Gi</td>
+<td><strong>269 MiB</strong></td>
+<td>unchanged</td>
+<td>Highest idle of the four — it polls every runs queue as well as its own namespace</td>
 </tr>
 <tr>
 <td>Postgres</td>
 <td>256 Mi request</td>
-<td><strong>144 MiB</strong> idle, grows with cache</td>
-<td>Reasonable floor</td>
+<td><strong>139 MiB</strong></td>
+<td>unchanged</td>
+<td>Reasonable floor; wants the room for shared_buffers</td>
+</tr>
+<tr>
+<td>Temporal</td>
+<td>256 Mi request</td>
+<td><strong>124 MiB</strong></td>
+<td>unchanged</td>
+<td>Fine</td>
 </tr>
 <tr>
 <td>Redis</td>
 <td>64 Mi request</td>
-<td><strong>9 MiB</strong> idle</td>
+<td><strong>9 MiB</strong></td>
+<td>unchanged</td>
 <td>Generous, harmless</td>
 </tr>
 </tbody>
 </table>
-<p><strong>These values are not changed here.</strong> Adjusting them is P5.1's job, with the presets, and doing it
-before per-service memory is measured would replace one guess with another. The one firm
-conclusion: <strong><code>api</code>'s 1 Gi limit needs to be re-derived from a per-service measurement</strong>, and the
-scale-overlay run that produces those numbers has not happened yet.</p>
+<p>Three preset files map the bands onto chart values —
+<code>values-small.yaml</code> (hobby), <code>values-medium.yaml</code> (team), <code>values-large.yaml</code> (org). Read
+<code>deploy/helm/tamtree/README.md</code> before choosing one; in particular, the <strong>Kubernetes small preset
+needs the team band's hardware</strong>, because the hobby row above was measured against Compose, which
+carries no kubelet, CNI or control plane.</p>
+<p><strong>Still unvalidated:</strong> per-service memory <em>under load</em>. Every limit in the table is a headroom
+judgement scaled from the all-in-one container's behaviour (1107 → 1697 MiB across an 8×
+concurrency increase), not an observation of that role under load.</p>
 <h2 id="what-is-not-measured">What is not measured<a class="headerlink" href="#what-is-not-measured" title="Permanent link">&para;</a></h2>
 <p>Stated plainly, because a gap that is not named becomes an assumption:</p>
 <ol>
-<li><strong>The six-service <code>scale</code> overlay</strong> — not measured at all. Every per-service memory figure, and
-   therefore every chart limit above, is unvalidated. <code>--shape scale</code> exists and is ready to run.</li>
+<li><strong>The six-service <code>scale</code> overlay under load</strong> — its <em>idle</em> per-service memory is now measured
+   (above), which is what the chart's requests are derived from. What is still missing is each
+   role's behaviour under sustained load, so every per-service <strong>limit</strong> remains a headroom
+   judgement rather than an observation. <code>--shape scale</code> exists and is ready to run.</li>
 <li><strong>The p95 latency knee</strong> — not found. p95 was still 1000 ms at 200 users against a 1500 ms
    budget, so the breach point is <em>above</em> the range searched. The saturation point (~150 users) is
    measured; the budget-breach point is not.</li>

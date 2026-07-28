@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 _HELM = shutil.which("helm")
 _CHART = Path(__file__).resolve().parents[3] / "deploy" / "helm" / "tamtree"
@@ -150,7 +151,12 @@ def test_operator_pod_annotations_still_merge() -> None:
 # without the CRDs is silent rather than a failed install.
 
 _CRD = ("--api-versions", "monitoring.coreos.com/v1")
-_ON = ("--set", "metrics.serviceMonitor.enabled=true", "--set", "metrics.prometheusRule.enabled=true")
+_ON = (
+    "--set",
+    "metrics.serviceMonitor.enabled=true",
+    "--set",
+    "metrics.prometheusRule.enabled=true",
+)
 
 
 def test_monitors_are_absent_by_default() -> None:
@@ -191,3 +197,96 @@ def test_prometheus_rules_are_embedded_from_the_shared_file() -> None:
     out = _template(*_ON, *_CRD).stdout
     assert "TamtreeApiDown" in out
     assert "tamtree-availability" in out
+
+
+# --- P5.1 sizing presets ----------------------------------------------------
+# The presets are values files, so the only way they can be wrong is by
+# rendering wrong. Each is asserted against the band it claims, not just for
+# "does it parse".
+
+_PRESETS = ("values-small.yaml", "values-medium.yaml", "values-large.yaml")
+
+#: Measured per-service idle RSS (MiB) from the six-container `scale` overlay.
+#: docs/ops/sizing.md carries the method; the presets must never request less.
+_MEASURED_IDLE_MIB = {"api": 264, "webhook": 263, "worker": 262}
+
+
+def _preset(name: str, *extra: str) -> subprocess.CompletedProcess[str]:
+    return _template("-f", str(_CHART / name), *extra)
+
+
+@pytest.mark.parametrize("preset", _PRESETS)
+def test_every_preset_renders_and_passes_schema_validation(preset: str) -> None:
+    """`helm template` runs values.schema.json, so a preset that violates the
+    schema fails here rather than at install time on someone's cluster."""
+    out = _preset(preset)
+    assert out.returncode == 0, out.stderr
+    assert "kind: Deployment" in out.stdout
+
+
+@pytest.mark.parametrize("preset", _PRESETS)
+def test_no_preset_requests_less_memory_than_the_role_idles_at(preset: str) -> None:
+    """The rule the defaults were re-derived under: a pod whose request sits
+    below its own idle RSS is a first-choice eviction candidate exactly when the
+    node is under pressure. A preset must not reintroduce that."""
+    docs = list(yaml.safe_load_all(_preset(preset).stdout))
+    seen = 0
+    for doc in docs:
+        if not doc or doc.get("kind") != "Deployment":
+            continue
+        component = doc["metadata"]["labels"]["app.kubernetes.io/component"]
+        role = "worker" if component.startswith("worker-") else component
+        floor = _MEASURED_IDLE_MIB.get(role)
+        if floor is None:
+            continue
+        request = doc["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"][
+            "memory"
+        ]
+        assert request.endswith("Mi") or request.endswith("Gi"), request
+        mib = int(request[:-2]) * (1024 if request.endswith("Gi") else 1)
+        assert mib >= floor, f"{preset}: {component} requests {request} but idles at {floor}Mi"
+        seen += 1
+    assert seen == 5, f"{preset}: expected 5 Tamtree Deployments, saw {seen}"
+
+
+def test_small_preset_is_self_contained_and_the_others_are_not() -> None:
+    """The band difference that matters most: small bundles infra so a first
+    install needs nothing external; medium and large refuse to, because a
+    single-replica in-cluster Postgres is not a production database."""
+    small = _preset("values-small.yaml").stdout
+    assert "component: postgresql" in small
+    assert "component: minio" in small
+
+    for preset in ("values-medium.yaml", "values-large.yaml"):
+        out = _preset(preset).stdout
+        assert "component: postgresql" not in out, preset
+        assert "component: redis" not in out, preset
+        assert "component: minio" not in out, preset
+
+
+def test_latency_sensitive_pools_keep_a_warm_replica_in_every_preset() -> None:
+    """§6.11: only the tamtree-system batch pool may scale to zero. A cold start
+    on tq-default is a user waiting for a pod to schedule."""
+    for preset in _PRESETS:
+        docs = list(yaml.safe_load_all(_preset(preset).stdout))
+        for doc in docs:
+            if not doc or doc.get("kind") != "ScaledObject":
+                continue
+            name = doc["metadata"]["name"]
+            minimum = doc["spec"].get("minReplicaCount", 0)
+            if name.endswith("-system"):
+                continue
+            assert minimum >= 1, f"{preset}: {name} may scale to zero"
+
+
+def test_replica_counts_climb_with_the_band() -> None:
+    """A preset set that does not actually differ by band is decoration."""
+
+    def api_replicas(preset: str) -> int:
+        for doc in yaml.safe_load_all(_preset(preset, "--set", "keda.enabled=false").stdout):
+            if doc and doc.get("kind") == "Deployment" and doc["metadata"]["name"].endswith("-api"):
+                return int(doc["spec"]["replicas"])
+        raise AssertionError(f"{preset}: no api Deployment")
+
+    small, medium, large = (api_replicas(p) for p in _PRESETS)
+    assert small < medium < large, (small, medium, large)

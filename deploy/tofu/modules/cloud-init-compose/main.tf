@@ -12,13 +12,35 @@ locals {
   # Role passwords are never operator-supplied: they exist only inside the three
   # runtime URLs, and `provision-roles` mints each login from the URL file. One
   # source of truth per role (SEC-C1, §10.1).
-  pg_host = "postgres"
-  pg_db   = "tamtree"
+  managed_pg = var.external_database_host != ""
 
-  database_url         = "postgresql+asyncpg://tamtree:${local.postgres_password}@${local.pg_host}:5432/${local.pg_db}"
-  database_url_runtime = "postgresql+asyncpg://tamtree_app:${random_password.app_role.result}@${local.pg_host}:5432/${local.pg_db}"
-  engine_database_url  = "postgresql+asyncpg://tamtree_engine:${random_password.engine_role.result}@${local.pg_host}:5432/${local.pg_db}"
-  threads_database_url = "postgresql+asyncpg://tamtree_threads:${random_password.threads_role.result}@${local.pg_host}:5432/${local.pg_db}"
+  # One switch, applied everywhere: the app URLs, Temporal's own settings, and
+  # whether the bundled Postgres runs at all.
+  pg_host     = local.managed_pg ? var.external_database_host : "postgres"
+  pg_port     = local.managed_pg ? var.external_database_port : 5432
+  pg_db       = local.managed_pg ? var.external_database_name : "tamtree"
+  pg_owner    = local.managed_pg ? var.external_database_user : "tamtree"
+  pg_owner_pw = local.managed_pg ? var.external_database_password : local.postgres_password
+
+  # Managed providers require TLS; the bundled one has none to require.
+  pg_query = local.managed_pg ? "?ssl=${var.external_database_sslmode}" : ""
+
+  database_url         = "postgresql+asyncpg://${local.pg_owner}:${local.pg_owner_pw}@${local.pg_host}:${local.pg_port}/${local.pg_db}${local.pg_query}"
+  database_url_runtime = "postgresql+asyncpg://tamtree_app:${random_password.app_role.result}@${local.pg_host}:${local.pg_port}/${local.pg_db}${local.pg_query}"
+  engine_database_url  = "postgresql+asyncpg://tamtree_engine:${random_password.engine_role.result}@${local.pg_host}:${local.pg_port}/${local.pg_db}${local.pg_query}"
+  threads_database_url = "postgresql+asyncpg://tamtree_threads:${random_password.threads_role.result}@${local.pg_host}:${local.pg_port}/${local.pg_db}${local.pg_query}"
+
+  managed_pg_override = local.managed_pg ? templatefile("${path.module}/templates/managed-pg.yml.tftpl", {
+    db_host                = var.external_database_host
+    db_port                = var.external_database_port
+    db_user                = var.external_database_user
+    db_password            = var.external_database_password
+    temporal_db            = "temporal"
+    temporal_visibility_db = "temporal_visibility"
+    # Temporal takes a boolean where the app takes an sslmode; deriving one
+    # from the other keeps a single knob honest across both.
+    sql_tls = var.external_database_sslmode != "disable" ? "true" : "false"
+  }) : ""
 
   # `backup` needs a target; refusing here beats a stack that boots and quietly
   # never takes a backup.
@@ -30,23 +52,25 @@ locals {
   ])
 
   cloud_init = templatefile("${path.module}/templates/cloud-init.yaml.tftpl", {
-    domain            = var.domain
-    acme_email        = var.acme_email
-    repo_url          = var.tamtree_repo_url
-    ref               = var.tamtree_ref
-    image             = var.tamtree_image
-    operator_user     = var.operator_user
-    ssh_keys          = var.ssh_authorized_keys
-    ssh_allowed_cidr  = var.ssh_allowed_cidr
-    timezone          = var.timezone
-    data_device       = var.data_device
-    memory_limit      = var.memory_limit
-    enable_minio      = var.enable_minio
-    backup_enabled    = local.backup_enabled
-    restic_repository = var.restic_repository
-    restic_env        = var.restic_env
-    backup_schedule   = var.backup_schedule
-    compose_profiles  = local.compose_profiles
+    domain              = var.domain
+    acme_email          = var.acme_email
+    repo_url            = var.tamtree_repo_url
+    ref                 = var.tamtree_ref
+    image               = var.tamtree_image
+    operator_user       = var.operator_user
+    ssh_keys            = var.ssh_authorized_keys
+    ssh_allowed_cidr    = var.ssh_allowed_cidr
+    timezone            = var.timezone
+    data_device         = var.data_device
+    memory_limit        = var.memory_limit
+    enable_minio        = var.enable_minio
+    backup_enabled      = local.backup_enabled
+    restic_repository   = var.restic_repository
+    restic_env          = var.restic_env
+    backup_schedule     = var.backup_schedule
+    compose_profiles    = local.compose_profiles
+    managed_pg          = local.managed_pg
+    managed_pg_override = local.managed_pg_override
 
     root_key             = local.root_key
     jwt_secret           = local.jwt_secret

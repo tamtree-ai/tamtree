@@ -83,6 +83,12 @@ write_files:
 %{ endfor ~}
 %{ endif ~}
 
+%{ if managed_pg ~}
+  - path: /opt/tamtree/docker-compose.managed-pg.yml
+    permissions: "0644"
+    content: ${jsonencode(managed_pg_override)}
+%{ endif ~}
+
   - path: /opt/tamtree/first-boot.sh
     permissions: "0700"
     content: |
@@ -124,7 +130,14 @@ write_files:
 
       # `docker compose up` with the prod overlay. Ports stay unpublished except
       # Caddy's, which is what the overlay exists to guarantee (P2.1).
+%{ if managed_pg ~}
+      # Layered last so its !override directives win. Symlinked rather than
+      # copied, for the same reason as the secrets: one copy on disk.
+      ln -sf /opt/tamtree/docker-compose.managed-pg.yml docker-compose.managed-pg.yml
+      export COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml:docker-compose.managed-pg.yml
+%{ else ~}
       export COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml
+%{ endif ~}
       docker compose ${join(" ", formatlist("--profile %s", compose_profiles))} up -d --wait --wait-timeout 600
 
       systemctl enable --now tamtree.service || true

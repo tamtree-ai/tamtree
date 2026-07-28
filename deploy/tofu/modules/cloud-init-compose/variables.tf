@@ -132,3 +132,46 @@ variable "postgres_password" {
   default     = ""
   sensitive   = true
 }
+
+# -- External (managed) Postgres ----------------------------------------------
+# Set external_database_host to move off the bundled Postgres. Temporal moves
+# with it — it keeps its own two databases on the same instance — so the whole
+# group has to be pointed at once, which is why this is a block of variables
+# rather than one URL.
+
+variable "external_database_host" {
+  description = "Managed Postgres host. Empty runs the bundled Postgres. Requires the pgvector extension to be available on the cluster."
+  type        = string
+  default     = ""
+}
+
+variable "external_database_port" {
+  description = "Managed Postgres port."
+  type        = number
+  default     = 5432
+}
+
+variable "external_database_user" {
+  description = "Owner/admin role. Needs CREATEROLE, because provision-roles mints the three non-owner runtime logins (SEC-C1)."
+  type        = string
+  default     = ""
+}
+
+variable "external_database_password" {
+  description = "Password for that role."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "external_database_name" {
+  description = "Application database on the managed cluster."
+  type        = string
+  default     = "tamtree"
+}
+
+variable "external_database_sslmode" {
+  description = "libpq sslmode for the application connection. Managed providers generally require `require` or stricter."
+  type        = string
+  default     = "require"
+}

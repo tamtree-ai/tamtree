@@ -130,6 +130,22 @@ write_files:
       systemctl enable --now tamtree.service || true
 
 runcmd:
+%{ if data_device != "" ~}
+  # The data volume goes under /var/lib/docker BEFORE Docker is installed —
+  # mounting it afterwards would leave the images and the database on the root
+  # disk with an empty volume beside them, which looks fine until the root disk
+  # fills and takes the server with it. `mkfs` only when the device has no
+  # filesystem, so a re-apply or a rebuild never reformats live data.
+  - |
+    set -eux
+    DEV=${data_device}
+    for _ in $(seq 1 30); do [ -b "$DEV" ] && break; sleep 2; done
+    if ! blkid "$DEV" >/dev/null 2>&1; then mkfs.ext4 -F "$DEV"; fi
+    mkdir -p /var/lib/docker
+    grep -q "^$DEV " /etc/fstab || echo "$DEV /var/lib/docker ext4 defaults,nofail 0 2" >> /etc/fstab
+    mount -a
+%{ endif ~}
+
   # Docker from the official repository, not the distro's: the compose plugin
   # and a current engine are both needed and the distro lags on both.
   - install -m 0755 -d /etc/apt/keyrings

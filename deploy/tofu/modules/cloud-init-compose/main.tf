@@ -39,6 +39,7 @@ locals {
     ssh_keys          = var.ssh_authorized_keys
     ssh_allowed_cidr  = var.ssh_allowed_cidr
     timezone          = var.timezone
+    data_device       = var.data_device
     memory_limit      = var.memory_limit
     enable_minio      = var.enable_minio
     backup_enabled    = local.backup_enabled

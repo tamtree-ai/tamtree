@@ -53,6 +53,12 @@ variable "ssh_allowed_cidr" {
   default     = "0.0.0.0/0"
 }
 
+variable "data_device" {
+  description = "Block device to hold /var/lib/docker (images, volumes, the database). Empty keeps everything on the root disk, which is fine until it is not — a full root disk takes the whole server down, and Postgres plus images fill one faster than operators expect. Formatted ext4 only if it has no filesystem, so re-applying never eats data."
+  type        = string
+  default     = ""
+}
+
 variable "timezone" {
   description = "System timezone. Affects log timestamps and the backup sidecar's schedule."
   type        = string

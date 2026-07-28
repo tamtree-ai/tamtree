@@ -123,6 +123,12 @@ services:
 
   temporal:
     restart: unless-stopped
+    environment:
+      # auto-setup serves Prometheus metrics only when told where to bind. The
+      # monitoring profile scrapes temporal:8000, and without this that target
+      # is permanently red — which is worse than absent, because a red target
+      # people learn to ignore is a red target that hides a real outage.
+      PROMETHEUS_ENDPOINT: 0.0.0.0:8000
     # Measured 103 MiB idle. Grows with concurrent workflow state.
     mem_limit: ${TEMPORAL_MEM_LIMIT:-1g}
     mem_reservation: 128m
@@ -230,6 +236,136 @@ services:
       - backup-staging:/var/backups
     logging: *json-logging
 
+  # ---- profile: monitoring — Prometheus + Grafana (P4.1, D-DI8) -------------
+  #
+  #   docker compose --profile monitoring up -d
+  #   → Grafana on http://localhost:3000 (admin / secrets/grafana_password.txt)
+  #
+  # LICENSING, stated plainly because it is a choice you inherit: Grafana is
+  # AGPL-3.0, as is Loki in the optional `logs` profile below. They run as
+  # separate processes from upstream images — Tamtree neither links nor
+  # redistributes them, so nothing here affects Tamtree's own licence. If your
+  # organisation bans AGPL software outright, skip these two services and keep
+  # Prometheus: the dashboards in deploy/monitoring/dashboards/ are ordinary
+  # Grafana JSON and import into an existing Grafana unchanged.
+  #
+  # D7: no external writes. No remote_write, telemetry and update checks off,
+  # anonymous access off.
+  #
+  # SCOPE: metrics and alerting only. Tracing lives in
+  # deploy/observability/docker-compose.jaeger.yml — a separate file, separate
+  # ports, no overlap. See deploy/monitoring/README.md.
+  prometheus:
+    image: prom/prometheus:v3.7.3
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # 15 days holds a fortnight of "is this worse than last week", which is
+      # the question a single-server operator actually asks.
+      - --storage.tsdb.retention.time=15d
+      - --web.enable-lifecycle
+    volumes:
+      - ../monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../monitoring/alerts:/etc/prometheus/alerts:ro
+      - prometheus-data:/prometheus
+    ports:
+      # Bound to loopback: useful for curl and port-forwarding, not exposed to
+      # the internet. Grafana reaches it over the compose network regardless.
+      - "127.0.0.1:9090:9090"
+    mem_limit: ${PROMETHEUS_MEM_LIMIT:-512m}
+    logging: *json-logging
+
+  grafana:
+    image: grafana/grafana:13.1.0
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    depends_on:
+      prometheus:
+        condition: service_started
+    environment:
+      GF_PATHS_CONFIG: /etc/grafana/grafana.ini
+      # By file, not by value — same posture as every other credential here.
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_password
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://localhost:3000}
+    secrets:
+      - grafana_password
+    volumes:
+      - ../monitoring/grafana/grafana.ini:/etc/grafana/grafana.ini:ro
+      - ../monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../monitoring/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    mem_limit: 256m
+    logging: *json-logging
+
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.20.1
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # postgres_exporter takes the DSN in pieces, and only the password can
+      # come from a file. It does NOT understand a SQLAlchemy URL: the
+      # `+asyncpg` driver suffix in TAMTREE_DATABASE_URL is not valid libpq, so
+      # the URL cannot be reused here even though it names the same database.
+      DATA_SOURCE_URI: postgres:5432/tamtree?sslmode=disable
+      DATA_SOURCE_USER: tamtree
+      DATA_SOURCE_PASS_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+    volumes:
+      - ../monitoring/postgres-queries.yaml:/etc/postgres_exporter/queries.yaml:ro
+    mem_limit: 128m
+    logging: *json-logging
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.88.0-alpine
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    command: ["--redis.addr", "redis://redis:6379"]
+    mem_limit: 64m
+    logging: *json-logging
+
+  # ---- profile: logs — Loki + Promtail (AGPL-3.0, opt-in separately) --------
+  # A second profile on purpose: logs are the half most single-VM operators do
+  # not need (the json-file driver plus `docker compose logs` covers a lot), and
+  # keeping it separate keeps the AGPL surface and the memory footprint down.
+  #
+  #   docker compose --profile monitoring --profile logs up -d
+  loki:
+    image: grafana/loki:3.6.13
+    profiles: ["logs"]
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/local-config.yaml"]
+    volumes:
+      - loki-data:/loki
+    mem_limit: ${LOKI_MEM_LIMIT:-512m}
+    logging: *json-logging
+
+  promtail:
+    image: grafana/promtail:3.6.11
+    profiles: ["logs"]
+    restart: unless-stopped
+    depends_on:
+      loki:
+        condition: service_started
+    command: ["-config.file=/etc/promtail/config.yml"]
+    volumes:
+      - ../monitoring/promtail.yml:/etc/promtail/config.yml:ro
+      # The json-file logs P2.1 capped and rotated, read-only.
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    mem_limit: 128m
+    logging: *json-logging
+
 secrets:
   root_key:
     file: ./secrets/root_key.txt
@@ -247,8 +383,16 @@ secrets:
   # keep a copy somewhere other than the machine being backed up.
   restic_password:
     file: ./secrets/restic_password.txt
+  grafana_password:
+    file: ./secrets/grafana_password.txt
+  # Just the password, for tools that take a DSN in pieces rather than a URL.
+  postgres_password:
+    file: ./secrets/postgres_password.txt
 
 volumes:
   caddy-data:
   caddy-config:
   backup-staging:
+  prometheus-data:
+  grafana-data:
+  loki-data:

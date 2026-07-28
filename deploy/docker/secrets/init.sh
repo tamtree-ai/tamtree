@@ -55,6 +55,13 @@ write minio_root_password "$(rand | tr -d '/+=' | cut -c1-32)"
 # system must not have.
 write restic_password "$(rand)"
 
+# Grafana admin password (--profile monitoring).
+write grafana_password "$(rand | tr -d '/+=' | cut -c1-24)"
+
+# The bundled Postgres's own password, on its own, for tools that take a DSN in
+# pieces (postgres_exporter). Must match POSTGRES_PASSWORD in the compose file.
+write postgres_password "${OWNER_PW}"
+
 chmod 700 .
 
 cat <<'NOTE'

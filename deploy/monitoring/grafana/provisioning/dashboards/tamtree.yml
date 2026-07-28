@@ -1,0 +1,17 @@
+apiVersion: 1
+
+# Dashboards are files in the repo, not clicks in a UI: they are reviewable,
+# diffable, and they come back after a container is recreated.
+providers:
+  - name: tamtree
+    orgId: 1
+    folder: Tamtree
+    type: file
+    disableDeletion: false
+    # Edits made in the UI are overwritten on the next reload. Change the JSON
+    # in deploy/monitoring/dashboards/ and commit it — that is the point.
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: false

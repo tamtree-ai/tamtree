@@ -10,23 +10,23 @@
 
 module "eks" {
   source  = "terraform-aws-modules/eks/aws"
-  version = "~> 20.37"
+  version = "~> 21.24"
 
-  cluster_name    = var.name
-  cluster_version = var.kubernetes_version
+  name               = var.name
+  kubernetes_version = var.kubernetes_version
 
   vpc_id     = module.vpc.vpc_id
   subnet_ids = module.vpc.private_subnets
 
-  cluster_endpoint_public_access       = var.cluster_endpoint_public_access
-  cluster_endpoint_public_access_cidrs = var.cluster_public_access_cidrs
+  endpoint_public_access       = var.cluster_endpoint_public_access
+  endpoint_public_access_cidrs = var.cluster_public_access_cidrs
 
   # Whoever runs `tofu apply` gets cluster-admin. Without this the cluster is
   # created and then unreachable by its own creator, which is EKS's default and
   # is a genuinely confusing first experience.
   enable_cluster_creator_admin_permissions = true
 
-  cluster_addons = {
+  addons = {
     coredns    = {}
     kube-proxy = {}
     vpc-cni = {
@@ -39,7 +39,7 @@ module "eks" {
       # Prometheus with retention, a self-hosted Temporal's own storage — will,
       # and a PVC that stays Pending with no CSI driver is an unpleasant way to
       # find that out.
-      service_account_role_arn = module.ebs_csi_irsa.iam_role_arn
+      service_account_role_arn = module.ebs_csi_irsa.arn
     }
   }
 
@@ -64,10 +64,10 @@ module "eks" {
 # IRSA for the EBS CSI driver: the controller assumes this role through the
 # cluster's OIDC provider instead of holding a static key.
 module "ebs_csi_irsa" {
-  source  = "terraform-aws-modules/iam/aws//modules/iam-role-for-service-accounts-eks"
-  version = "~> 5.52"
+  source  = "terraform-aws-modules/iam/aws//modules/iam-role-for-service-accounts"
+  version = "~> 6.6"
 
-  role_name             = "${var.name}-ebs-csi"
+  name                  = "${var.name}-ebs-csi"
   attach_ebs_csi_policy = true
 
   oidc_providers = {

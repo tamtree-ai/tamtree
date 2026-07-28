@@ -259,7 +259,7 @@ variable "install_ingress_nginx" {
 variable "ingress_nginx_version" {
   description = "ingress-nginx chart version."
   type        = string
-  default     = "4.13.3"
+  default     = "4.15.1"
 }
 
 variable "install_cert_manager" {
@@ -271,7 +271,7 @@ variable "install_cert_manager" {
 variable "cert_manager_version" {
   description = "cert-manager chart version."
   type        = string
-  default     = "v1.16.2"
+  default     = "v1.21.0"
 }
 
 variable "install_external_dns" {
@@ -283,7 +283,7 @@ variable "install_external_dns" {
 variable "external_dns_version" {
   description = "external-dns chart version."
   type        = string
-  default     = "1.15.0"
+  default     = "1.21.1"
 }
 
 variable "route53_zone_id" {
@@ -370,7 +370,7 @@ variable "install_keda" {
 variable "keda_version" {
   description = "KEDA chart version."
   type        = string
-  default     = "2.16.0"
+  default     = "2.20.1"
 }
 
 variable "preset" {

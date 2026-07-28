@@ -4,6 +4,13 @@ Tamtree is Compose-first, Helm for production and scale. Compose gets you
 running on one host in minutes; Kubernetes is the scale and SaaS path — never a
 prerequisite.
 
+**Where to go from here:** [Running on one server](ops/single-server.md) is the
+shape most self-hosters want; [Sizing](ops/sizing.md) says what to buy and
+[What it costs](ops/costs.md) says what it costs (a working team-band install
+is ≈€13/month). If you would rather not click through a console,
+[Infrastructure as code](ops/terraform.md) provisions any of it with one
+`tofu apply`.
+
 ## Deployment shapes
 
 | Shape | Command | When |

@@ -1069,34 +1069,6 @@
   
   
     <li class="md-nav__item">
-      <a href="../sizing/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Sizing
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
       <a href="../backup-restore/" class="md-nav__link">
         
   
@@ -1133,6 +1105,34 @@
     
   
     Monitoring
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sizing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sizing
   
 
     
@@ -1488,6 +1488,9 @@
 without a human, operable by one person. It sits between the
 <a href="../../quickstart/">quickstart</a> — which is four containers on plain HTTP, meant
 for your laptop — and Kubernetes, which you do not need yet.</p>
+<p>Don't have the server yet? <a href="../terraform/">Infrastructure as code</a> builds one and
+runs everything below on first boot, and <a href="../costs/">What it costs</a> prices it —
+<strong>≈€7–13/month</strong> on current Hetzner Arm pricing.</p>
 <p>Everything here uses the production overlay:</p>
 <div class="highlight"><pre><span></span><code>docker<span class="w"> </span>compose<span class="w"> </span>-f<span class="w"> </span>docker-compose.yml<span class="w"> </span>-f<span class="w"> </span>docker-compose.prod.yml<span class="w"> </span>up<span class="w"> </span>-d
 </code></pre></div>

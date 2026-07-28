@@ -11,7 +11,10 @@ Two OpenTofu stacks take a fresh account to a running, TLS-terminated, backed-up
 
 **Past one server, see [Infrastructure as code](terraform.md)** — it covers
 these two stacks alongside the managed-Kubernetes pair (`aws-eks`, `gcp-gke`),
-plus state backends, upgrades and teardown for all four.
+plus state backends, upgrades and teardown for all four. [What it costs](costs.md)
+prices all four, and is worth a look before picking a provider: the June 2026
+Hetzner repricing made its **Arm** line roughly a third of the x86 price for the
+same vCPU and RAM, which the image is now built for.
 
 Read [deploy/tofu/README.md](https://github.com/checkolo/tamtree/blob/main/deploy/tofu/README.md)
 before your first `apply`. The short version: **state holds every generated

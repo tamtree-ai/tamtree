@@ -7,6 +7,16 @@ The mechanism is one sidecar container: `pg_dump` for both databases, then
 [restic](https://restic.net/) to an encrypted, deduplicated repository that
 lives somewhere other than this machine.
 
+!!! warning ""Both databases" means Temporal's too — check yours does"
+    Temporal keeps its own `temporal` and `temporal_visibility` databases, and
+    they grow **faster than the application's own** (5.76 MB per 1 000 runs
+    against 1.96 — [Sizing](sizing.md)). A backup that dumps only `tamtree` is
+    not backing up your run history.
+
+    This matters most on the managed-database paths, where Temporal's databases
+    sit on the same managed instance and are covered by the provider's PITR
+    rather than by this sidecar — see [Infrastructure as code](terraform.md).
+
 ```sh
 cd deploy/docker
 export COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml

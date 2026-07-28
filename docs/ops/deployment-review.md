@@ -267,7 +267,27 @@ OpenTofu rather than Terraform because Terraform ≥ 1.6 is BUSL-licensed and 1.
 Nothing in the repository tells a self-hoster what any shape costs per month, which bring-your-own
 choices are cost traps, or when Temporal Cloud becomes cheaper than running it yourself.
 
-**Disposition: fixed in P8.**
+**Disposition: fixed in P8 — [costs.md](costs.md).** Three worked bills (Hetzner ≈€12.78,
+DigitalOcean ≈$108.90, EKS ≈$288.35 verified), nine cost traps each with its formula rather than a
+verdict, a storage-growth forecast from the 54 075-run measurement, and a decision tree for
+choosing a shape. Every price is a list price read from the provider's own page on **2026-07-28**
+with a link to re-check; where a pricing page could not be read, the row carries a link and **no
+number** rather than an invented one.
+
+Three things the exercise turned up that were not part of the gap as written:
+
+- **Hetzner repriced on 15 June 2026** — x86 up 2.4–2.75×, Arm up ~1.31×. Arm is now roughly a
+  third of the x86 price for identical vCPU and RAM, and §29's multi-arch work is what makes it
+  usable. The single-VM stack's `cpx31` default predates both facts.
+- **GKE's free tier is zonal-only**, which makes a regional cluster ≈$73/month more expensive than
+  §7.2's own note claimed. Corrected in the stack, its README and terraform.md.
+- **Nothing purges the object store.** Temporal plateaus at the chart's 72h namespace retention;
+  run artefacts do not, accumulating ~70 GB/year at a million runs a month. It is a housekeeping
+  problem well before it is a cost one, but nothing in the product addresses it.
+
+The Temporal Cloud crossover is published with its formula and three worked points, and carries the
+caveat that it is **currently academic** — §31's sibling finding is that the application cannot
+authenticate to Temporal Cloud at all, so both stacks refuse the mode.
 
 ## 11. No SaaS reference architecture
 

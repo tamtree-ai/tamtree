@@ -18,6 +18,12 @@ band, not the lesser one.
 and install this chart on top with the values already wired together. This page is what you need
 when the cluster is yours and only the chart is ours.
 
+**And before you commit to this shape**, read [What it costs](costs.md): the verified EKS floor is
+**≈$285/month** against **≈€13** for a single server carrying the same team band, and the control
+plane plus one NAT gateway cost more than the compute running the application. Kubernetes earns
+that when you need more workers than one machine holds, or when one host being a single point of
+failure is unacceptable — not before.
+
 ## Choosing a preset
 
 | Preset | Band | Concurrent runs | Bundled infra | Posture |

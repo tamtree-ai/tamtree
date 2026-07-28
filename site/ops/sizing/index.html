@@ -11,10 +11,10 @@
       
       
       
-        <link rel="prev" href="../terraform/">
+        <link rel="prev" href="../monitoring/">
       
       
-        <link rel="next" href="../backup-restore/">
+        <link rel="next" href="../costs/">
       
       
         
@@ -869,6 +869,62 @@
                 
   
   
+  
+  
+    <li class="md-nav__item">
+      <a href="../backup-restore/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backup and restore
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../monitoring/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Monitoring
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
     
   
   
@@ -1012,6 +1068,73 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Bands">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#instances-that-fit-each-band" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Instances that fit each band
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#leave-this-shape-when" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Leave this shape when…
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Leave this shape when…">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#leave-the-all-in-one-container-when" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Leave the all-in-one container when…
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#leave-one-server-when" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Leave one server when…
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#do-not-leave-one-server-merely-because" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Do not leave one server merely because…
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1040,62 +1163,6 @@
   
 </nav>
       
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../backup-restore/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Backup and restore
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../monitoring/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Monitoring
-  
-
-    
-  </span>
-  
-  
-
-      </a>
     </li>
   
 
@@ -1351,6 +1418,73 @@
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="Bands">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#instances-that-fit-each-band" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Instances that fit each band
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#leave-this-shape-when" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Leave this shape when…
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Leave this shape when…">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#leave-the-all-in-one-container-when" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Leave the all-in-one container when…
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#leave-one-server-when" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Leave one server when…
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#do-not-leave-one-server-merely-because" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Do not leave one server merely because…
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -1685,7 +1819,7 @@ rounded to instance sizes that exist. "Concurrent runs" means runs in flight, no
 <th>vCPU</th>
 <th>RAM</th>
 <th>Disk</th>
-<th>Example instances</th>
+<th>Chart preset</th>
 </tr>
 </thead>
 <tbody>
@@ -1695,7 +1829,7 @@ rounded to instance sizes that exist. "Concurrent runs" means runs in flight, no
 <td>2</td>
 <td><strong>4 GB</strong></td>
 <td>20 GB + growth</td>
-<td>Hetzner CX22, DO Basic 4 GB, <code>t4g.medium</code></td>
+<td><code>values-small.yaml</code></td>
 </tr>
 <tr>
 <td><strong>Team</strong></td>
@@ -1703,7 +1837,7 @@ rounded to instance sizes that exist. "Concurrent runs" means runs in flight, no
 <td>4</td>
 <td><strong>8 GB</strong></td>
 <td>40 GB + growth</td>
-<td>Hetzner CPX31, DO 8 GB, <code>m7g.large</code></td>
+<td><code>values-medium.yaml</code></td>
 </tr>
 <tr>
 <td><strong>Org</strong></td>
@@ -1711,10 +1845,64 @@ rounded to instance sizes that exist. "Concurrent runs" means runs in flight, no
 <td>8+</td>
 <td><strong>16 GB+</strong></td>
 <td>100 GB + growth</td>
-<td>Hetzner CPX41+, k8s node pool — <strong>extrapolated, see below</strong></td>
+<td><code>values-large.yaml</code> — <strong>extrapolated, see below</strong></td>
 </tr>
 </tbody>
 </table>
+<h3 id="instances-that-fit-each-band">Instances that fit each band<a class="headerlink" href="#instances-that-fit-each-band" title="Permanent link">&para;</a></h3>
+<p>Updated 2026-07-28 for the Hetzner repricing and for the image becoming
+multi-arch. <a href="../costs/">What it costs</a> prices every row.</p>
+<table>
+<thead>
+<tr>
+<th>Band</th>
+<th>Hetzner (Arm)</th>
+<th>DigitalOcean</th>
+<th>AWS</th>
+<th>GCP</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Hobby</strong></td>
+<td><code>CAX11</code> — 2/4</td>
+<td>Basic 4 GB</td>
+<td><code>t4g.medium</code> — 2/4</td>
+<td><code>e2-medium</code> — 2/4</td>
+</tr>
+<tr>
+<td><strong>Team</strong></td>
+<td><code>CAX21</code> — 4/8</td>
+<td>Basic 8 GB</td>
+<td><code>m7g.large</code> — 2/8 †</td>
+<td><code>e2-standard-2</code> — 2/8 †</td>
+</tr>
+<tr>
+<td><strong>Org</strong></td>
+<td><code>CAX31</code> — 8/16</td>
+<td>—</td>
+<td>node pool</td>
+<td>node pool</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Prefer Arm wherever it is offered.</strong> The published image is built for
+<code>linux/arm64</code> as well as <code>linux/amd64</code>, so this is a supported path rather than
+a gamble — and on Hetzner it is now roughly <strong>a third of the x86 price for
+identical vCPU and RAM</strong>, because the June 2026 repricing raised the x86 lines
+2.4–2.75× and the Arm line only ~1.31×. On GCP, check availability first: the
+<code>t2a</code>/<code>c4a</code> families exist in a subset of regions.</p>
+<p>† These are 2 vCPU rather than the band's 4, and they are listed anyway because
+<strong>RAM is the binding constraint here, not CPU</strong> — see the derivation below. On
+the Kubernetes tier <code>m7g.large</code> is the <em>node</em> unit the EKS stack pools, not the
+whole deployment.</p>
+<div class="admonition warning">
+<p class="admonition-title">Hetzner plan names have churned across three generations</p>
+<p><code>CX22</code>/<code>CPX31</code> (which earlier versions of this page recommended) belong to
+older lineups, and <code>deploy/tofu/stacks/hetzner-single-vm</code> still defaults to
+<code>cpx31</code>. Check what is currently orderable in your region before trusting
+any name here — this repository has no account to confirm it with.</p>
+</div>
 <p>How each row was derived:</p>
 <ul>
 <li><strong>RAM is what sizes this product, not CPU.</strong> The idle floor is 1.33 GiB and the app container
@@ -1735,6 +1923,86 @@ rounded to instance sizes that exist. "Concurrent runs" means runs in flight, no
 Size it at 250 MB × concurrent package sets, or a pod will evict a node.</p>
 <p><strong>LLM and API spend is not in any of these numbers.</strong> They measure the platform with a fake model
 provider. Model spend is usually the largest line on the bill.</p>
+<h2 id="leave-this-shape-when">Leave this shape when…<a class="headerlink" href="#leave-this-shape-when" title="Permanent link">&para;</a></h2>
+<p>Bands tell you what to buy. These tell you when what you have stops being the
+right <em>shape</em> — which is a different and more useful question, because the
+answer is usually "move", not "buy a bigger one".</p>
+<p>Every threshold below is a measured knee, not a rule of thumb. The
+<a href="../costs/#which-shape-am-i">cost decision tree</a> has the same logic as a
+flowchart.</p>
+<h3 id="leave-the-all-in-one-container-when">Leave the all-in-one container when…<a class="headerlink" href="#leave-the-all-in-one-container-when" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Signal</th>
+<th>Threshold</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Sustained concurrency</td>
+<td><strong>≈ 150 concurrent users</strong></td>
+<td>Measured saturation. 150 users did 195 req/s; <strong>200 users did 193</strong> — past the knee, extra concurrency buys queueing, not work.</td>
+</tr>
+<tr>
+<td>p95 on the accept path</td>
+<td><strong>≈ 600 ms</strong></td>
+<td>The last measured point before the curve steepens: 570–600 ms at 150 users becomes 1000 ms at 200, against a 1500 ms budget.</td>
+</tr>
+<tr>
+<td>You want to scale one role</td>
+<td>any</td>
+<td>Splitting is the only way to give workers more capacity without also paying for more <code>api</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>Note what is <em>not</em> a signal: <strong>failures</strong>. There were zero at every level
+measured, including well past saturation. This system degrades by getting
+slower, not by dropping work, so waiting for errors means waiting far too long.</p>
+<h3 id="leave-one-server-when">Leave one server when…<a class="headerlink" href="#leave-one-server-when" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Signal</th>
+<th>Threshold</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Concurrency past the split shape</td>
+<td>≈ 150+ sustained</td>
+<td>One Docker host is where the measurement stopped. Beyond it you are extrapolating.</td>
+</tr>
+<tr>
+<td>Losing the host is unacceptable</td>
+<td>any</td>
+<td>One server is one point of failure. No amount of sizing fixes that — only a second machine does.</td>
+</tr>
+<tr>
+<td>Worker demand is spiky</td>
+<td>any</td>
+<td>KEDA scales worker pools on Temporal backlog. Compose has no equivalent.</td>
+</tr>
+<tr>
+<td>Memory</td>
+<td>&gt; ~8 GB in use</td>
+<td>The idle floor is 1.33 GiB and load adds gently; if you are near 8 GB, something other than sizing is wrong — check plugin weight and prompt capture.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="do-not-leave-one-server-merely-because">Do <strong>not</strong> leave one server merely because…<a class="headerlink" href="#do-not-leave-one-server-merely-because" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>The run count is large.</strong> Growth is 13.7 MB per 1 000 runs; disk is not what
+  forces the move.</li>
+<li><strong>You added workers.</strong> Each role costs ~265 MiB at rest, so a few more worker
+  processes fit comfortably in the team band.</li>
+<li><strong>Kubernetes feels more professional.</strong> The EKS floor is <strong>≈$285/month
+  verified</strong> against <strong>≈€13</strong> for the Hetzner team band, and the control plane
+  plus one NAT gateway cost more than the compute running the application.
+  <a href="../costs/">costs.md</a> has the full bill.</li>
+</ul>
 <h2 id="reconciliation-with-the-helm-chart">Reconciliation with the Helm chart<a class="headerlink" href="#reconciliation-with-the-helm-chart" title="Permanent link">&para;</a></h2>
 <p>The chart's <code>values.yaml</code> requests and limits were written before anything was measured. Against
 these numbers, several are wrong in the direction that causes <code>OOMKilled</code>:</p>

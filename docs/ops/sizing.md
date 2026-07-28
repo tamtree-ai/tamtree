@@ -149,11 +149,40 @@ extrapolating the row counts to a workload with deeper graphs.
 Derived from the measurements above with an explicit **headroom policy: observed p95 × 1.5**, and
 rounded to instance sizes that exist. "Concurrent runs" means runs in flight, not runs per day.
 
-| Band | Definition | vCPU | RAM | Disk | Example instances |
+| Band | Definition | vCPU | RAM | Disk | Chart preset |
 |---|---|---|---|---|---|
-| **Hobby** | ≤ 10 concurrent runs | 2 | **4 GB** | 20 GB + growth | Hetzner CX22, DO Basic 4 GB, `t4g.medium` |
-| **Team** | ≤ 50 concurrent runs | 4 | **8 GB** | 40 GB + growth | Hetzner CPX31, DO 8 GB, `m7g.large` |
-| **Org** | ≤ 250 concurrent runs | 8+ | **16 GB+** | 100 GB + growth | Hetzner CPX41+, k8s node pool — **extrapolated, see below** |
+| **Hobby** | ≤ 10 concurrent runs | 2 | **4 GB** | 20 GB + growth | `values-small.yaml` |
+| **Team** | ≤ 50 concurrent runs | 4 | **8 GB** | 40 GB + growth | `values-medium.yaml` |
+| **Org** | ≤ 250 concurrent runs | 8+ | **16 GB+** | 100 GB + growth | `values-large.yaml` — **extrapolated, see below** |
+
+### Instances that fit each band
+
+Updated 2026-07-28 for the Hetzner repricing and for the image becoming
+multi-arch. [What it costs](costs.md) prices every row.
+
+| Band | Hetzner (Arm) | DigitalOcean | AWS | GCP |
+|---|---|---|---|---|
+| **Hobby** | `CAX11` — 2/4 | Basic 4 GB | `t4g.medium` — 2/4 | `e2-medium` — 2/4 |
+| **Team** | `CAX21` — 4/8 | Basic 8 GB | `m7g.large` — 2/8 † | `e2-standard-2` — 2/8 † |
+| **Org** | `CAX31` — 8/16 | — | node pool | node pool |
+
+**Prefer Arm wherever it is offered.** The published image is built for
+`linux/arm64` as well as `linux/amd64`, so this is a supported path rather than
+a gamble — and on Hetzner it is now roughly **a third of the x86 price for
+identical vCPU and RAM**, because the June 2026 repricing raised the x86 lines
+2.4–2.75× and the Arm line only ~1.31×. On GCP, check availability first: the
+`t2a`/`c4a` families exist in a subset of regions.
+
+† These are 2 vCPU rather than the band's 4, and they are listed anyway because
+**RAM is the binding constraint here, not CPU** — see the derivation below. On
+the Kubernetes tier `m7g.large` is the *node* unit the EKS stack pools, not the
+whole deployment.
+
+!!! warning "Hetzner plan names have churned across three generations"
+    `CX22`/`CPX31` (which earlier versions of this page recommended) belong to
+    older lineups, and `deploy/tofu/stacks/hetzner-single-vm` still defaults to
+    `cpx31`. Check what is currently orderable in your region before trusting
+    any name here — this repository has no account to confirm it with.
 
 How each row was derived:
 
@@ -176,6 +205,48 @@ Size it at 250 MB × concurrent package sets, or a pod will evict a node.
 
 **LLM and API spend is not in any of these numbers.** They measure the platform with a fake model
 provider. Model spend is usually the largest line on the bill.
+
+## Leave this shape when…
+
+Bands tell you what to buy. These tell you when what you have stops being the
+right *shape* — which is a different and more useful question, because the
+answer is usually "move", not "buy a bigger one".
+
+Every threshold below is a measured knee, not a rule of thumb. The
+[cost decision tree](costs.md#which-shape-am-i) has the same logic as a
+flowchart.
+
+### Leave the all-in-one container when…
+
+| Signal | Threshold | Why |
+|---|---|---|
+| Sustained concurrency | **≈ 150 concurrent users** | Measured saturation. 150 users did 195 req/s; **200 users did 193** — past the knee, extra concurrency buys queueing, not work. |
+| p95 on the accept path | **≈ 600 ms** | The last measured point before the curve steepens: 570–600 ms at 150 users becomes 1000 ms at 200, against a 1500 ms budget. |
+| You want to scale one role | any | Splitting is the only way to give workers more capacity without also paying for more `api`. |
+
+Note what is *not* a signal: **failures**. There were zero at every level
+measured, including well past saturation. This system degrades by getting
+slower, not by dropping work, so waiting for errors means waiting far too long.
+
+### Leave one server when…
+
+| Signal | Threshold | Why |
+|---|---|---|
+| Concurrency past the split shape | ≈ 150+ sustained | One Docker host is where the measurement stopped. Beyond it you are extrapolating. |
+| Losing the host is unacceptable | any | One server is one point of failure. No amount of sizing fixes that — only a second machine does. |
+| Worker demand is spiky | any | KEDA scales worker pools on Temporal backlog. Compose has no equivalent. |
+| Memory | > ~8 GB in use | The idle floor is 1.33 GiB and load adds gently; if you are near 8 GB, something other than sizing is wrong — check plugin weight and prompt capture. |
+
+### Do **not** leave one server merely because…
+
+- **The run count is large.** Growth is 13.7 MB per 1 000 runs; disk is not what
+  forces the move.
+- **You added workers.** Each role costs ~265 MiB at rest, so a few more worker
+  processes fit comfortably in the team band.
+- **Kubernetes feels more professional.** The EKS floor is **≈$285/month
+  verified** against **≈€13** for the Hetzner team band, and the control plane
+  plus one NAT gateway cost more than the compute running the application.
+  [costs.md](costs.md) has the full bill.
 
 ## Reconciliation with the Helm chart
 

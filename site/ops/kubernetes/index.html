@@ -1097,34 +1097,6 @@
   
   
     <li class="md-nav__item">
-      <a href="../sizing/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Sizing
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
       <a href="../backup-restore/" class="md-nav__link">
         
   
@@ -1161,6 +1133,34 @@
     
   
     Monitoring
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sizing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sizing
   
 
     
@@ -1553,6 +1553,11 @@ band, not the lesser one.</p>
 <code>aws-eks</code> and <code>gcp-gke</code> stacks provision the cluster, the managed database, cache and object store,
 and install this chart on top with the values already wired together. This page is what you need
 when the cluster is yours and only the chart is ours.</p>
+<p><strong>And before you commit to this shape</strong>, read <a href="../costs/">What it costs</a>: the verified EKS floor is
+<strong>≈$285/month</strong> against <strong>≈€13</strong> for a single server carrying the same team band, and the control
+plane plus one NAT gateway cost more than the compute running the application. Kubernetes earns
+that when you need more workers than one machine holds, or when one host being a single point of
+failure is unacceptable — not before.</p>
 <h2 id="choosing-a-preset">Choosing a preset<a class="headerlink" href="#choosing-a-preset" title="Permanent link">&para;</a></h2>
 <table>
 <thead>

@@ -11,7 +11,7 @@
       
       
       
-        <link rel="prev" href="../sizing/">
+        <link rel="prev" href="../terraform/">
       
       
         <link rel="next" href="../monitoring/">
@@ -869,34 +869,6 @@
                 
   
   
-  
-  
-    <li class="md-nav__item">
-      <a href="../sizing/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Sizing
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
     
   
   
@@ -1122,6 +1094,34 @@
     
   
     Monitoring
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sizing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sizing
   
 
     
@@ -1467,6 +1467,16 @@ to take one, how to put it back, and what it does not cover.</p>
 <p>The mechanism is one sidecar container: <code>pg_dump</code> for both databases, then
 <a href="https://restic.net/">restic</a> to an encrypted, deduplicated repository that
 lives somewhere other than this machine.</p>
+<div class="admonition warning">
+<p class="admonition-title">"Both databases" means Temporal's too — check yours does</p>
+<p>Temporal keeps its own <code>temporal</code> and <code>temporal_visibility</code> databases, and
+they grow <strong>faster than the application's own</strong> (5.76 MB per 1 000 runs
+against 1.96 — <a href="../sizing/">Sizing</a>). A backup that dumps only <code>tamtree</code> is
+not backing up your run history.</p>
+<p>This matters most on the managed-database paths, where Temporal's databases
+sit on the same managed instance and are covered by the provider's PITR
+rather than by this sidecar — see <a href="../terraform/">Infrastructure as code</a>.</p>
+</div>
 <div class="highlight"><pre><span></span><code><span class="nb">cd</span><span class="w"> </span>deploy/docker
 <span class="nb">export</span><span class="w"> </span><span class="nv">COMPOSE_FILE</span><span class="o">=</span>docker-compose.yml:docker-compose.prod.yml
 

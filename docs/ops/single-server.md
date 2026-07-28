@@ -5,6 +5,10 @@ without a human, operable by one person. It sits between the
 [quickstart](../quickstart.md) — which is four containers on plain HTTP, meant
 for your laptop — and Kubernetes, which you do not need yet.
 
+Don't have the server yet? [Infrastructure as code](terraform.md) builds one and
+runs everything below on first boot, and [What it costs](costs.md) prices it —
+**≈€7–13/month** on current Hetzner Arm pricing.
+
 Everything here uses the production overlay:
 
 ```sh

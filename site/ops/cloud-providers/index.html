@@ -980,34 +980,6 @@
   
   
     <li class="md-nav__item">
-      <a href="../sizing/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Sizing
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
       <a href="../backup-restore/" class="md-nav__link">
         
   
@@ -1044,6 +1016,34 @@
     
   
     Monitoring
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sizing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sizing
   
 
     
@@ -1336,7 +1336,10 @@
 </table>
 <p><strong>Past one server, see <a href="../terraform/">Infrastructure as code</a></strong> — it covers
 these two stacks alongside the managed-Kubernetes pair (<code>aws-eks</code>, <code>gcp-gke</code>),
-plus state backends, upgrades and teardown for all four.</p>
+plus state backends, upgrades and teardown for all four. <a href="../costs/">What it costs</a>
+prices all four, and is worth a look before picking a provider: the June 2026
+Hetzner repricing made its <strong>Arm</strong> line roughly a third of the x86 price for the
+same vCPU and RAM, which the image is now built for.</p>
 <p>Read <a href="https://github.com/checkolo/tamtree/blob/main/deploy/tofu/README.md">deploy/tofu/README.md</a>
 before your first <code>apply</code>. The short version: <strong>state holds every generated
 secret in cleartext</strong>, so encrypt it and keep the restic password somewhere else.</p>

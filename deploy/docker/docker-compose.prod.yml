@@ -149,6 +149,87 @@ services:
   temporal-namespaces:
     logging: *json-logging
 
+  # ---- profile: backup — nightly pg_dump + restic (D-DI7) -------------------
+  #
+  #   docker compose --profile backup up -d          # scheduled
+  #   docker compose --profile backup run --rm backup backup.sh    # now
+  #   docker compose --profile backup run --rm backup restore.sh --yes
+  #
+  # Set RESTIC_REPOSITORY to somewhere that is NOT this machine. A backup on the
+  # same disk as the database survives `rm -rf` and nothing else.
+  backup:
+    profiles: ["backup"]
+    build:
+      context: ./backup
+    image: ${TAMTREE_BACKUP_IMAGE:-tamtree-backup:local}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # The OWNER connection. A runtime role cannot see the `threads` schema,
+      # and its dump would silently omit every conversation — backup.sh refuses
+      # to run as one rather than producing that dump.
+      TAMTREE_DATABASE_URL: ""
+      TAMTREE_DATABASE_URL_FILE: /run/secrets/database_url
+      RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:?set RESTIC_REPOSITORY — an OFF-BOX restic target}
+      RESTIC_PASSWORD_FILE: /run/secrets/restic_password
+      # Credentials for an S3-compatible restic target, if that is what you use.
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      BACKUP_CRON: ${BACKUP_CRON:-0 3 * * *}
+      BACKUP_KEEP_DAILY: ${BACKUP_KEEP_DAILY:-7}
+      BACKUP_KEEP_WEEKLY: ${BACKUP_KEEP_WEEKLY:-4}
+      BACKUP_KEEP_MONTHLY: ${BACKUP_KEEP_MONTHLY:-6}
+    secrets:
+      - database_url
+      - restic_password
+    volumes:
+      # The object store, read-only: a backup process has no business writing to
+      # the data it is copying.
+      - objects:/data/objects:ro
+      - backup-staging:/var/backups
+    logging: *json-logging
+
+  # Restore is a separate service purely so the object store can be mounted
+  # READ-WRITE here and read-only above. Same image, same secrets; the only
+  # difference is the direction data flows. Never scheduled — it exists to be
+  # invoked deliberately:
+  #
+  #   docker compose --profile backup run --rm restore restore.sh --yes
+  #
+  # Stop the app containers first: this rewrites the database underneath them.
+  restore:
+    profiles: ["backup"]
+    build:
+      context: ./backup
+    image: ${TAMTREE_BACKUP_IMAGE:-tamtree-backup:local}
+    restart: "no"
+    # Root, deliberately, and ONLY here. Restoring the object store means
+    # writing files that must end up owned by the app's uid (999) from a
+    # container whose own user is postgres (70) — no amount of mode juggling
+    # makes that work as a non-root user. The scheduled `backup` service above
+    # stays non-root with a read-only mount; this one is invoked by hand, does
+    # one thing, and exits.
+    user: "0:0"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      TAMTREE_DATABASE_URL: ""
+      TAMTREE_DATABASE_URL_FILE: /run/secrets/database_url
+      RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:?set RESTIC_REPOSITORY — an OFF-BOX restic target}
+      RESTIC_PASSWORD_FILE: /run/secrets/restic_password
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+    secrets:
+      - database_url
+      - restic_password
+    volumes:
+      - objects:/data/objects
+      - backup-staging:/var/backups
+    logging: *json-logging
+
 secrets:
   root_key:
     file: ./secrets/root_key.txt
@@ -162,7 +243,12 @@ secrets:
     file: ./secrets/engine_database_url.txt
   threads_database_url:
     file: ./secrets/threads_database_url.txt
+  # Encrypts the restic repository. Lose this and the backups are unreadable —
+  # keep a copy somewhere other than the machine being backed up.
+  restic_password:
+    file: ./secrets/restic_password.txt
 
 volumes:
   caddy-data:
   caddy-config:
+  backup-staging:

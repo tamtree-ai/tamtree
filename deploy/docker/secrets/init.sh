@@ -50,6 +50,11 @@ write threads_database_url "postgresql+asyncpg://tamtree_threads:${THREADS_PW}@$
 write minio_root_user "tamtree"
 write minio_root_password "$(rand | tr -d '/+=' | cut -c1-32)"
 
+# Encrypts the restic repository (--profile backup). Back this up SEPARATELY:
+# without it the backups cannot be read, which is the one failure a backup
+# system must not have.
+write restic_password "$(rand)"
+
 chmod 700 .
 
 cat <<'NOTE'

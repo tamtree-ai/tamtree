@@ -1,0 +1,4 @@
+# Placeholder: the real schedule is rendered from BACKUP_CRON at container start
+# (see the Dockerfile ENTRYPOINT), so the schedule is configuration rather than
+# a rebuild. Kept so the image has a valid file if supercronic is pointed here.
+0 3 * * * /usr/local/bin/backup.sh

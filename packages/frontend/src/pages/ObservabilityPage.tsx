@@ -22,6 +22,7 @@ import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Switch } from '../components/ui/switch';
 import { useSession } from '../lib/session';
+import { ObservabilityConnectors } from './ObservabilityConnectors';
 import {
   getObservabilityConfig,
   getObservabilityStatus,
@@ -270,6 +271,11 @@ export function ObservabilityPage() {
             </div>
           )}
         </Card>
+
+        {/* OB2-T13: only rendered where the operator allowed workspace export —
+            the component answers with nothing when the surface is unavailable.
+            Admin-only on the server, so a viewer never sees it either. */}
+        {canEdit && <ObservabilityConnectors capturePrompts={config.data?.capture_prompts ?? false} />}
 
         <Card
           title="Connect an external platform"

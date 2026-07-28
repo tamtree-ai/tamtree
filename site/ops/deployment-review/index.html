@@ -1362,6 +1362,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#31-gke-cannot-use-workload-identity-for-the-object-store-design-constraint-documented" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        31. GKE cannot use Workload Identity for the object store — design constraint, documented
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1854,6 +1865,17 @@
     <span class="md-ellipsis">
       
         30. The chart made keyless S3 access impossible — fixed
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#31-gke-cannot-use-workload-identity-for-the-object-store-design-constraint-documented" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        31. GKE cannot use Workload Identity for the object store — design constraint, documented
       
     </span>
   </a>
@@ -2766,6 +2788,59 @@ on — its Deployment reads both by <code>secretKeyRef</code>, and a missing key
 (<code>packages/server/tests/test_helm_chart.py</code>). Note what the tests can and cannot show: they prove
 the chart no longer emits a shadowing credential, which is the defect. They cannot prove IRSA works
 end to end — that needs a cluster, and §20 still applies.</p>
+<h2 id="31-gke-cannot-use-workload-identity-for-the-object-store-design-constraint-documented">31. GKE cannot use Workload Identity for the object store — <strong>design constraint, documented</strong><a class="headerlink" href="#31-gke-cannot-use-workload-identity-for-the-object-store-design-constraint-documented" title="Permanent link">&para;</a></h2>
+<p>Not a defect, but it falsified a plan assumption and it changes the security posture of a whole
+tier, so it belongs here.</p>
+<p>P7.2's spec called for "GCS bucket + <strong>Workload Identity</strong> binding for the app's object-store
+access (no static keys)" — the GCP mirror of what EKS gets from IRSA. That is not achievable with
+this application, and the reason is in the application rather than in GCP.</p>
+<p>Tamtree's object store speaks <strong>S3</strong>. <code>boto3</code> is the only client in the tree; there is no
+<code>google-cloud-storage</code> dependency anywhere. GCS <em>is</em> reachable that way, over its S3-compatible XML
+API — but that API authenticates with <strong>HMAC keys</strong>: an access key id and a secret, signed SigV4.
+Workload Identity issues OAuth tokens for Google APIs. boto3 cannot present one, and the XML API
+would not accept it.</p>
+<p>So the two managed-Kubernetes stacks have genuinely different postures, and it is worth being
+precise about why rather than letting it look like inconsistency:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>EKS</th>
+<th>GKE</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Object-store credential</td>
+<td><strong>None.</strong> IRSA, via a projected service-account token</td>
+<td><strong>One HMAC key</strong>, scoped to one bucket</td>
+</tr>
+<tr>
+<td>What binds it</td>
+<td><code>eks.amazonaws.com/role-arn</code> on the ServiceAccount</td>
+<td><code>AWS_ACCESS_KEY_ID</code> / <code>AWS_SECRET_ACCESS_KEY</code></td>
+</tr>
+<tr>
+<td>Workload Identity</td>
+<td>n/a</td>
+<td>Enabled and bound, but grants nothing today</td>
+</tr>
+</tbody>
+</table>
+<p>The GKE stack still enables and binds Workload Identity, because anything else an operator adds
+(Secret Manager, Cloud SQL proxy, their own workloads) will want it, and turning it on afterwards
+means recreating node pools.</p>
+<p><strong>Consequences worth stating plainly.</strong> The GKE tier has a static credential that the EKS tier does
+not, living in Terraform state and in a Kubernetes Secret, and rotating it is a three-step manual
+operation (taint the key, apply, roll the release). Anyone whose policy forbids long-lived object
+storage credentials cannot satisfy it on GKE today. The two ways out are pointing
+<code>config.objectStore</code> at real S3, or adding a GCS client to the application — the second is a
+product change and is not in this subproject.</p>
+<p><strong>This is what §30's chart fix was for.</strong> The chart now emits the <code>AWS_*</code> keys only when there is a
+real credential, which is exactly what lets these two postures coexist: EKS renders no keys and
+reaches its role, GKE renders the HMAC key it genuinely needs. <code>scripts/check_tofu_chart_values.py</code>
+asserts <strong>both</strong> directions, because each is the other's inverse — the EKS render must contain no
+<code>AWS_*</code> keys and the GKE render must contain them. Fault-injected both ways.</p>
 
 
 

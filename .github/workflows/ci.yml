@@ -402,6 +402,7 @@ jobs:
           - deploy/tofu/stacks/hetzner-single-vm
           - deploy/tofu/stacks/do-single-vm
           - deploy/tofu/stacks/aws-eks
+          - deploy/tofu/stacks/gcp-gke
     steps:
       - uses: actions/checkout@v4
       - uses: opentofu/setup-opentofu@v1

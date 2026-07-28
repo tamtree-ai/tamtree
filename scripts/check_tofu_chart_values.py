@@ -47,10 +47,28 @@ DUMMY: dict[str, object] = {
     "root_key": "0" * 32,
     "jwt_secret": "1" * 32,
     "service_account_name": "tamtree",
-    "service_account_annotations": {
-        "eks.amazonaws.com/role-arn": "arn:aws:iam::123456789012:role/tamtree-app",
-    },
     "temporal_address": "temporal-frontend.temporal.svc.cluster.local:7233",
+}
+
+#: The two identity shapes the stacks actually produce. They differ because the
+#: application speaks S3 and nothing else: on EKS that is IRSA with no key at
+#: all, and on GKE it has to be an HMAC key against GCS's S3-compatible
+#: endpoint, because Workload Identity issues OAuth tokens boto3 cannot present.
+#: Both have to keep rendering, and each has an invariant the other inverts.
+VARIANTS: dict[str, dict[str, object]] = {
+    "eks": {
+        "service_account_annotations": {
+            "eks.amazonaws.com/role-arn": "arn:aws:iam::123456789012:role/tamtree-app",
+        },
+    },
+    "gke": {
+        "service_account_annotations": {
+            "iam.gke.io/gcp-service-account": "tamtree-app@example.iam.gserviceaccount.com",
+        },
+        "object_store_endpoint": "https://storage.googleapis.com",
+        "object_store_access_key": "GOOG1EEXAMPLE",
+        "object_store_secret_key": "s3cret",
+    },
 }
 
 #: Every preset the stacks offer must accept the generated values.
@@ -115,7 +133,7 @@ def helm_template(helm: str, values_yaml: str, preset: str) -> str:
         return result.stdout
 
 
-def check_invariants(manifests: str, preset: str) -> list[str]:
+def check_invariants(manifests: str, preset: str, variant: str) -> list[str]:
     """The things that must be true of a managed-Kubernetes render, whatever
     the chart's internals look like."""
     docs = [d for d in yaml.safe_load_all(manifests) if d]
@@ -130,39 +148,50 @@ def check_invariants(manifests: str, preset: str) -> list[str]:
     # production database, and this tier's whole premise is managed services.
     for bundled in ("postgresql", "redis", "minio"):
         if bundled in components:
-            failures.append(f"[{preset}] bundled {bundled} was rendered")
+            failures.append(f"[{variant}/{preset}] bundled {bundled} was rendered")
 
     # SEC-H3 / A5 / §18.1.
     secrets = [d for d in docs if d["kind"] == "Secret"]
     if not secrets:
-        failures.append(f"[{preset}] no Secret rendered")
+        failures.append(f"[{variant}/{preset}] no Secret rendered")
     for secret in secrets:
         data = secret.get("stringData", {})
-        # The keyless posture: an AWS_* variable would shadow the pod's
-        # web identity in boto3's credential chain.
-        for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"):
-            if key in data:
-                failures.append(f"[{preset}] {key} present — it would shadow the workload identity")
+        keys = {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}
+        if variant == "eks":
+            # The keyless posture: an AWS_* variable sits above the web identity
+            # token in boto3's chain and would shadow the role.
+            for key in sorted(keys & set(data)):
+                failures.append(
+                    f"[{variant}/{preset}] {key} present — it would shadow the IRSA role"
+                )
+        else:
+            # GCS's S3-compatible API authenticates with an HMAC key and has no
+            # keyless path at all, so the opposite must hold.
+            for key in sorted(keys - set(data)):
+                failures.append(f"[{variant}/{preset}] {key} missing — GCS has no keyless path")
 
     configmaps = [d for d in docs if d["kind"] == "ConfigMap"]
     config = {}
     for cm in configmaps:
         config.update(cm.get("data", {}))
     if config.get("TAMTREE_MULTI_NODE") != "true":
-        failures.append(f"[{preset}] TAMTREE_MULTI_NODE is not true")
+        failures.append(f"[{variant}/{preset}] TAMTREE_MULTI_NODE is not true")
     if not str(config.get("TAMTREE_OBJECT_STORE", "")).startswith("s3://"):
-        failures.append(f"[{preset}] object store is not s3://")
+        failures.append(f"[{variant}/{preset}] object store is not s3://")
 
     if "Ingress" not in kinds:
-        failures.append(f"[{preset}] no Ingress rendered")
+        failures.append(f"[{variant}/{preset}] no Ingress rendered")
     for ingress in (d for d in docs if d["kind"] == "Ingress"):
         if not ingress["spec"].get("tls"):
-            failures.append(f"[{preset}] Ingress has no TLS (SEC-H3)")
+            failures.append(f"[{variant}/{preset}] Ingress has no TLS (SEC-H3)")
 
-    # The identity annotation is the only thing granting object-store access.
+    # The cloud identity must survive onto the ServiceAccount either way.
+    expected = (
+        "eks.amazonaws.com/role-arn" if variant == "eks" else "iam.gke.io/gcp-service-account"
+    )
     for sa in (d for d in docs if d["kind"] == "ServiceAccount"):
-        if "eks.amazonaws.com/role-arn" not in sa["metadata"].get("annotations", {}):
-            failures.append(f"[{preset}] ServiceAccount lost its identity annotation")
+        if expected not in sa["metadata"].get("annotations", {}):
+            failures.append(f"[{variant}/{preset}] ServiceAccount lost its {expected} annotation")
 
     return failures
 
@@ -177,13 +206,16 @@ def main() -> int:
 
     failures: list[str] = []
 
-    values_yaml = render_values(tofu, {})
-    for preset in PRESETS:
-        failures += check_invariants(helm_template(helm, values_yaml, preset), preset)
+    for variant, overrides in VARIANTS.items():
+        values_yaml = render_values(tofu, overrides)
+        for preset in PRESETS:
+            failures += check_invariants(helm_template(helm, values_yaml, preset), preset, variant)
 
     # The bundled-Temporal path takes a different branch through the values and
     # is the one an evaluator hits first.
-    bundled = render_values(tofu, {"temporal_bundled": True, "temporal_address": ""})
+    bundled = render_values(
+        tofu, {**VARIANTS["eks"], "temporal_bundled": True, "temporal_address": ""}
+    )
     helm_template(helm, bundled, "small")
 
     if failures:
@@ -192,7 +224,10 @@ def main() -> int:
             print(f"  - {failure}")
         return 1
 
-    print(f"OK: stack-generated values render against the chart ({', '.join(PRESETS)} + bundled)")
+    print(
+        "OK: stack-generated values render against the chart "
+        f"({'/'.join(VARIANTS)} x {', '.join(PRESETS)}, + bundled Temporal)"
+    )
     return 0
 
 

@@ -86,9 +86,35 @@ variable "service_account_name" {
 }
 
 variable "service_account_annotations" {
-  description = "Annotations that bind the pod to a cloud identity — `eks.amazonaws.com/role-arn` on EKS, `iam.gke.io/gcp-service-account` on GKE. This is the ONLY thing granting object-store access: no access key is set anywhere, because an AWS_* environment variable would sit above the web identity token in boto3's chain and shadow the real identity."
+  description = "Annotations binding the pod to a cloud identity — `eks.amazonaws.com/role-arn` on EKS, `iam.gke.io/gcp-service-account` on GKE."
   type        = map(string)
   default     = {}
+}
+
+variable "object_store_access_key" {
+  description = <<-EOT
+    S3 access key id. **Leave empty wherever you can.**
+
+    Empty is the keyless posture: the pod authenticates through the identity
+    annotated on its ServiceAccount, because the application passes nothing to
+    boto3 and lets the default credential chain resolve one. Setting this puts
+    an environment variable ABOVE the web identity token in that chain, which
+    shadows the role rather than supplementing it.
+
+    It is not always avoidable. GCS is reached over its S3-compatible XML API,
+    which authenticates with HMAC keys and cannot use Workload Identity — so
+    the GKE stack sets this and the EKS stack does not.
+  EOT
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "object_store_secret_key" {
+  description = "S3 secret access key. Same reasoning as object_store_access_key."
+  type        = string
+  default     = ""
+  sensitive   = true
 }
 
 # -- Temporal -----------------------------------------------------------------

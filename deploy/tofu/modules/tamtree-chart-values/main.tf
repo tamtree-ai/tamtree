@@ -63,11 +63,18 @@ locals {
       url = var.redis_url
     }
 
-    secrets = {
-      rootKey   = var.root_key
-      jwtSecret = var.jwt_secret
-      # No AWS_* keys, deliberately — see service_account_annotations.
-    }
+    # The S3 credential keys are present only when there is one, so the chart
+    # can leave them out of its Secret entirely and boto3's default chain can
+    # reach the pod's cloud identity. On EKS that is IRSA and these stay empty;
+    # on GKE the S3-compatible GCS endpoint needs HMAC keys and they do not.
+    secrets = merge(
+      {
+        rootKey   = var.root_key
+        jwtSecret = var.jwt_secret
+      },
+      var.object_store_access_key != "" ? { awsAccessKeyId = var.object_store_access_key } : {},
+      var.object_store_secret_key != "" ? { awsSecretAccessKey = var.object_store_secret_key } : {},
+    )
 
     serviceAccount = {
       create      = true

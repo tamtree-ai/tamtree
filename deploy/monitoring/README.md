@@ -60,6 +60,33 @@ Anonymous access is off and the admin password comes from a file, not an
 environment variable. If you want metrics shipped to a vendor, add it
 deliberately — it is not the default and will not become one.
 
+## Which metrics were actually observed
+
+Verified against a running stack rather than assumed from the source, because a
+panel reading a metric nothing emits is an empty panel that looks like a healthy
+one:
+
+| Metric | Observed live? |
+|---|---|
+| `pg_*` (2806 series), `redis_*`, `up` | **yes** |
+| `tamtree_cost_usd_total`, `tamtree_run_duration_seconds_*` | **yes**, on both the api and worker endpoints |
+| `tamtree_runs_total`, `tamtree_steps_total`, `tamtree_tokens_total` | **not yet** — see below |
+| `tamtree_trace_export_total` | not yet (needs an exporter configured) |
+
+**Two process-level facts drive this.** `prometheus_client` registries are *per
+process*, and `tamtree all` supervises the api and the workers separately — so
+the api's `/metrics` carries only what the api recorded. That is why
+`TAMTREE_METRICS_PORT` is set in the monitoring wiring and scraped as a second
+`tamtree-worker` target; without it the worker's registry is invisible entirely.
+
+Separately, a **labelled** counter does not exist in the exposition format until
+its first increment. `tamtree_runs_total{status="succeeded"}` therefore appears
+only once a run has completed *in the process being scraped*. After a successful
+smoke run neither endpoint had it, which means either the increment happens
+somewhere neither target covers, or it needs a code-side look. **Unresolved —
+tracked as a P4 follow-up.** Until it is settled, the overview dashboard's
+run-count, step and token panels may read empty on a working system.
+
 ## Known gaps
 
 Three signals an operator might reasonably expect are **not** covered. They are

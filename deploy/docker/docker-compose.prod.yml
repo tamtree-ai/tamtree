@@ -96,6 +96,14 @@ services:
       <<: *secret-env
       TAMTREE_ENV: prod
       TAMTREE_PUBLIC_URL: ${TAMTREE_PUBLIC_URL:?set TAMTREE_PUBLIC_URL — https://<your domain>}
+      # prometheus_client registries are PER PROCESS, and `tamtree all`
+      # supervises the api and the workers as separate processes. The api's
+      # /metrics therefore carries only what the api itself recorded — run,
+      # step and token counters are incremented in the worker and are invisible
+      # until the worker serves its own endpoint, which it does only when this
+      # is non-zero. Without it the overview dashboard's headline panels are
+      # permanently empty, which looks exactly like a quiet system.
+      TAMTREE_METRICS_PORT: ${TAMTREE_METRICS_PORT:-9100}
     secrets: *app-secrets
     # Measured: 1107 MiB idle, 1697 MiB p95 under load at 200 concurrent users
     # (docs/ops/sizing.md). 2.5 GiB is that p95 with the stated 1.5x headroom.

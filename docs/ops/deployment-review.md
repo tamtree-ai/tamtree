@@ -734,3 +734,37 @@ natively on arm64 and copied into an amd64 runtime.
 native arch and amd64 is the emulated one; in CI that is reversed, and the slow, failure-prone part
 (`uv sync` compiling under QEMU) is the one that has not run in the direction CI will run it. The
 first tagged release after the billing block clears should be watched, not assumed.
+
+## 30. The chart made keyless S3 access impossible — **fixed**
+
+Found while writing the EKS stack, whose whole point on this axis is that the app reaches its
+bucket through **IRSA** — a role assumed via a projected service-account token — with no access key
+stored anywhere.
+
+The application never passes credentials to boto3; it constructs the client bare and lets the
+default chain resolve an identity, which is exactly what makes IRSA (and Workload Identity on GKE,
+and an instance role anywhere else) work. But the chart's Secret emitted `AWS_ACCESS_KEY_ID` and
+`AWS_SECRET_ACCESS_KEY` **unconditionally**, falling back to MinIO's defaults when no real
+credential was given. In the production posture — `minio.enabled=false`, `config.objectStore`
+pointed at real S3 — every pod therefore received:
+
+```
+AWS_ACCESS_KEY_ID: "tamtree"
+AWS_SECRET_ACCESS_KEY: "<24 random characters>"
+```
+
+Environment credentials sit **above** the web identity token in boto3's resolution order. So this
+was not a harmless placeholder that IRSA would override — it shadowed the real identity, and every
+object write would have failed with `InvalidAccessKeyId` against a key that never existed. The
+keyless posture was unreachable through this chart.
+
+**Disposition: fixed in the chart, not worked around in the stack.** The two keys are now emitted
+only when there is a real credential to emit: explicit values win, bundled MinIO supplies them
+otherwise, and when neither applies the keys are left out of the Secret entirely. Each falls back
+independently, so setting only the access key id still leaves bundled MinIO a root password to boot
+on — its Deployment reads both by `secretKeyRef`, and a missing key is a pod that never starts.
+
+Five render tests cover the four paths and the ServiceAccount annotation that carries the role ARN
+(`packages/server/tests/test_helm_chart.py`). Note what the tests can and cannot show: they prove
+the chart no longer emits a shadowing credential, which is the defect. They cannot prove IRSA works
+end to end — that needs a cluster, and §20 still applies.

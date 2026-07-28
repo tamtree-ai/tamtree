@@ -1351,6 +1351,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#30-the-chart-made-keyless-s3-access-impossible-fixed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        30. The chart made keyless S3 access impossible — fixed
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1832,6 +1843,17 @@
     <span class="md-ellipsis">
       
         29. The published image was amd64-only — fixed
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#30-the-chart-made-keyless-s3-access-impossible-fixed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        30. The chart made keyless S3 access impossible — fixed
       
     </span>
   </a>
@@ -2718,6 +2740,32 @@ natively on arm64 and copied into an amd64 runtime.</p>
 native arch and amd64 is the emulated one; in CI that is reversed, and the slow, failure-prone part
 (<code>uv sync</code> compiling under QEMU) is the one that has not run in the direction CI will run it. The
 first tagged release after the billing block clears should be watched, not assumed.</p>
+<h2 id="30-the-chart-made-keyless-s3-access-impossible-fixed">30. The chart made keyless S3 access impossible — <strong>fixed</strong><a class="headerlink" href="#30-the-chart-made-keyless-s3-access-impossible-fixed" title="Permanent link">&para;</a></h2>
+<p>Found while writing the EKS stack, whose whole point on this axis is that the app reaches its
+bucket through <strong>IRSA</strong> — a role assumed via a projected service-account token — with no access key
+stored anywhere.</p>
+<p>The application never passes credentials to boto3; it constructs the client bare and lets the
+default chain resolve an identity, which is exactly what makes IRSA (and Workload Identity on GKE,
+and an instance role anywhere else) work. But the chart's Secret emitted <code>AWS_ACCESS_KEY_ID</code> and
+<code>AWS_SECRET_ACCESS_KEY</code> <strong>unconditionally</strong>, falling back to MinIO's defaults when no real
+credential was given. In the production posture — <code>minio.enabled=false</code>, <code>config.objectStore</code>
+pointed at real S3 — every pod therefore received:</p>
+<div class="highlight"><pre><span></span><code>AWS_ACCESS_KEY_ID: &quot;tamtree&quot;
+AWS_SECRET_ACCESS_KEY: &quot;&lt;24 random characters&gt;&quot;
+</code></pre></div>
+<p>Environment credentials sit <strong>above</strong> the web identity token in boto3's resolution order. So this
+was not a harmless placeholder that IRSA would override — it shadowed the real identity, and every
+object write would have failed with <code>InvalidAccessKeyId</code> against a key that never existed. The
+keyless posture was unreachable through this chart.</p>
+<p><strong>Disposition: fixed in the chart, not worked around in the stack.</strong> The two keys are now emitted
+only when there is a real credential to emit: explicit values win, bundled MinIO supplies them
+otherwise, and when neither applies the keys are left out of the Secret entirely. Each falls back
+independently, so setting only the access key id still leaves bundled MinIO a root password to boot
+on — its Deployment reads both by <code>secretKeyRef</code>, and a missing key is a pod that never starts.</p>
+<p>Five render tests cover the four paths and the ServiceAccount annotation that carries the role ARN
+(<code>packages/server/tests/test_helm_chart.py</code>). Note what the tests can and cannot show: they prove
+the chart no longer emits a shadowing credential, which is the defect. They cannot prove IRSA works
+end to end — that needs a cluster, and §20 still applies.</p>
 
 
 

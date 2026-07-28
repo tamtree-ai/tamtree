@@ -732,3 +732,74 @@ def test_app_pods_wait_for_bundled_postgres() -> None:
     )
     for doc in external:
         assert not doc["spec"]["template"]["spec"].get("initContainers"), doc["metadata"]["name"]
+
+
+# --- P7.1 keyless object-store access (IRSA / Workload Identity) ------------
+
+
+def _chart_secret(*extra: str) -> dict[str, Any]:
+    secrets = [d for d in _kinds("Secret", *extra) if d["metadata"]["name"].endswith("-secret")]
+    assert len(secrets) == 1, [s["metadata"]["name"] for s in secrets]
+    data: dict[str, Any] = secrets[0]["stringData"]
+    return data
+
+
+def test_no_s3_credentials_are_invented_when_there_are_none() -> None:
+    """The managed-Kubernetes stacks (P7) give the app its bucket through IRSA
+    on EKS and Workload Identity on GKE — a role assumed via a projected
+    service-account token, with no key anywhere.
+
+    That only works if the pod has no AWS_* environment variables, because the
+    application passes nothing to boto3 and environment credentials sit ABOVE
+    the web identity token in boto3's chain. Until P7 this chart emitted
+    `AWS_ACCESS_KEY_ID: "tamtree"` — MinIO's default user — even with MinIO
+    disabled, which did not merely fail to help: it shadowed the real identity
+    and every object write would have failed with InvalidAccessKeyId.
+    """
+    data = _chart_secret("--set", "minio.enabled=false")
+    assert "AWS_ACCESS_KEY_ID" not in data
+    assert "AWS_SECRET_ACCESS_KEY" not in data
+
+
+def test_bundled_minio_still_gets_its_root_credentials() -> None:
+    data = _chart_secret("--set", "minio.enabled=true")
+    assert data["AWS_ACCESS_KEY_ID"] == "tamtree"
+    assert data["AWS_SECRET_ACCESS_KEY"]
+
+
+def test_explicit_s3_credentials_win_over_everything() -> None:
+    data = _chart_secret(
+        "--set",
+        "minio.enabled=false",
+        "--set",
+        "secrets.awsAccessKeyId=AKIAEXAMPLE",
+        "--set",
+        "secrets.awsSecretAccessKey=s3cret",
+    )
+    assert data["AWS_ACCESS_KEY_ID"] == "AKIAEXAMPLE"
+    assert data["AWS_SECRET_ACCESS_KEY"] == "s3cret"
+
+
+def test_a_half_supplied_credential_does_not_starve_bundled_minio() -> None:
+    """Setting only the access key id must still leave MinIO a root password:
+    its Deployment reads both keys from this Secret by secretKeyRef, and a
+    missing key is a pod that never starts.
+    """
+    data = _chart_secret("--set", "minio.enabled=true", "--set", "secrets.awsAccessKeyId=AKIA")
+    assert data["AWS_ACCESS_KEY_ID"] == "AKIA"
+    assert data["AWS_SECRET_ACCESS_KEY"]
+
+
+def test_service_account_annotations_reach_the_manifest() -> None:
+    """How the P7 stacks bind the pod identity: IRSA is an annotation on the
+    ServiceAccount and nothing else.
+    """
+    sas = _kinds(
+        "ServiceAccount",
+        "--set",
+        "serviceAccount.annotations.eks\\.amazonaws\\.com/role-arn=arn:aws:iam::1:role/x",
+    )
+    assert len(sas) == 1
+    assert (
+        sas[0]["metadata"]["annotations"]["eks.amazonaws.com/role-arn"] == "arn:aws:iam::1:role/x"
+    )

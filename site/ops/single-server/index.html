@@ -1420,13 +1420,26 @@ not at boot.</p>
 <h3 id="when-the-plugin-set-changed">When the plugin set changed<a class="headerlink" href="#when-the-plugin-set-changed" title="Permanent link">&para;</a></h3>
 <p>Plugins are installed at build time, never at runtime, so a plugin change means
 a new image:</p>
-<div class="highlight"><pre><span></span><code>tamtree<span class="w"> </span>plugin<span class="w"> </span>export-requirements<span class="w">       </span><span class="c1"># regenerates third-party-plugins.txt</span>
-docker<span class="w"> </span>compose<span class="w"> </span>build<span class="w"> </span>tamtree<span class="w">             </span><span class="c1"># or build and push in CI, then pull</span>
-make<span class="w"> </span>plugins-recycle<span class="w">                     </span><span class="c1"># replaces the processes</span>
-tamtree<span class="w"> </span>plugin<span class="w"> </span>rollout<span class="w"> </span>--wait<span class="w">            </span><span class="c1"># convergence gate; non-zero while divergent</span>
+<div class="highlight"><pre><span></span><code>make<span class="w"> </span>plugins-recycle<span class="w"> </span><span class="nv">PLUGIN_SHAPE</span><span class="o">=</span>prod
 </code></pre></div>
+<p>That single target does the whole loop: renders <code>third-party-plugins.txt</code> from
+the declared plugin set, rebuilds the image, recreates <strong>only</strong> the app
+container (<code>--no-deps</code>, so Postgres, Redis and Temporal are untouched), and then
+blocks on <code>plugin rollout --wait</code> until every component reports the new set.</p>
+<p><code>PLUGIN_SHAPE=prod</code> matters — without it the recycle recreates your container
+from the base file's defaults, dropping the prod overlay's memory limits and
+file-backed secrets.</p>
 <p>That loop is your CD pipeline. Tamtree ships no reconciliation controller on
 purpose, and divergence is reported, never enforced by refusing a boot.</p>
+<div class="admonition note">
+<p class="admonition-title">Expect a brief 502 on this shape</p>
+<p>Measured on a real recycle: one second of <code>502</code> while the single app
+container restarts, with every other probe returning 200. Caddy stays up
+throughout — it is the app behind it that is briefly absent. That is
+inherent to running one replica, and no amount of <code>--no-deps</code> fixes it.
+If you need a genuinely zero-downtime recycle, you need more than one app
+replica: the <code>scale</code> overlay, or Kubernetes with a rolling update.</p>
+</div>
 <div class="admonition warning">
 <p class="admonition-title">The convergence gate has a blind spot</p>
 <p><code>rollout --wait</code> can report converged while a stale <strong>webhook</strong> process is

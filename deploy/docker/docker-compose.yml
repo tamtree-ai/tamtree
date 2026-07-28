@@ -62,6 +62,61 @@ x-app-env: &app-env
   TAMTREE_JWT_SECRET: ${TAMTREE_JWT_SECRET:?set TAMTREE_JWT_SECRET in deploy/docker/.env (see .env.example)}
   TAMTREE_EGRESS_BLOCK_PRIVATE: ${TAMTREE_EGRESS_BLOCK_PRIVATE:-true}
 
+  # ---- settings that exist in code and used to exist in no deploy artifact --
+  # Each default below is the one the application already applies, so listing
+  # them here changes no behaviour — it makes them discoverable and settable
+  # from .env instead of requiring a code read to find out they exist.
+  #
+  # Plugin set (SEC-G1). Loading is boot-only and doubly gated: a plugin must be
+  # installed in the image AND named here. **Empty means allow-all**, which is
+  # why any shared install must set it. An installed-but-unlisted plugin refuses
+  # the boot rather than loading quietly.
+  TAMTREE_PLUGINS_ALLOWED: ${TAMTREE_PLUGINS_ALLOWED:-}
+  # self_host | hosted. Under `hosted` the platform refuses subprocess Code-node
+  # execution, the in-editor Run Code endpoint, curated Media, and the whole
+  # plugin-set surface.
+  TAMTREE_DEPLOYMENT_PROFILE: ${TAMTREE_DEPLOYMENT_PROFILE:-self_host}
+  # Code-node package cache. Sized per node, not per workspace: up to
+  # TAMTREE_CODE_PKG_SET_MAX_MB per package set (docs/ops/sizing.md).
+  TAMTREE_PKG_CACHE: ${TAMTREE_PKG_CACHE:-/tmp/tamtree-packages}
+  TAMTREE_CODE_PKG_SET_MAX_MB: ${TAMTREE_CODE_PKG_SET_MAX_MB:-250}
+  TAMTREE_CODE_INSTALL_TIMEOUT_S: ${TAMTREE_CODE_INSTALL_TIMEOUT_S:-60}
+  # Age (days) an orphaned binary must exceed before the daily GC sweep takes
+  # it. Keep well above the longest run/conversation lifetime.
+  TAMTREE_BINARY_GC_TTL_DAYS: ${TAMTREE_BINARY_GC_TTL_DAYS:-30}
+  # Presigned asset URLs: only meaningful on an s3:// store.
+  TAMTREE_ASSET_PRESIGN: ${TAMTREE_ASSET_PRESIGN:-false}
+  TAMTREE_ASSET_URL_TTL_S: ${TAMTREE_ASSET_URL_TTL_S:-300}
+  # Polling-trigger caps. One Temporal Schedule exists per polling trigger, so
+  # the per-workspace cap is also a capacity dimension for the namespace.
+  TAMTREE_MIN_POLL_INTERVAL_MINUTES: ${TAMTREE_MIN_POLL_INTERVAL_MINUTES:-1}
+  TAMTREE_MAX_POLLING_TRIGGERS_PER_WORKSPACE: ${TAMTREE_MAX_POLLING_TRIGGERS_PER_WORKSPACE:-50}
+  TAMTREE_MAX_POLL_RESPONSE_BYTES: ${TAMTREE_MAX_POLL_RESPONSE_BYTES:-10485760}
+  # Set false once your users exist, so a self-registration cannot create a new
+  # workspace on a shared install.
+  TAMTREE_ALLOW_WORKSPACE_CREATE: ${TAMTREE_ALLOW_WORKSPACE_CREATE:-true}
+  TAMTREE_LOG_LEVEL: ${TAMTREE_LOG_LEVEL:-info}
+  # 0 = off. The api serves /metrics on its own port regardless; this is what
+  # makes the worker serve them, and it has no HTTP server otherwise.
+  TAMTREE_METRICS_PORT: ${TAMTREE_METRICS_PORT:-0}
+  # SEC-B2: during `tamtree keys rotate-root`, the previous root key so DEKs
+  # still wrapped under it stay decryptable until re-wrapped. Empty otherwise.
+  TAMTREE_ROOT_KEY_PREVIOUS: ${TAMTREE_ROOT_KEY_PREVIOUS:-}
+  # Trace export (see docs/observability.md). Off unless an exporter is named:
+  # nothing leaves the machine by default (D7).
+  OTEL_TRACES_EXPORTER: ${OTEL_TRACES_EXPORTER:-}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+  OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-tamtree}
+  # Attaches prompt and completion TEXT to exported spans. A second, separate
+  # opt-in from enabling export at all — it sends user content off the box.
+  TAMTREE_OTEL_CONTENT: ${TAMTREE_OTEL_CONTENT:-}
+  #
+  # Per-plugin settings are not listed here and cannot be: a plugin declares its
+  # own `TAMTREE_PLUGIN_<SLUG>_*` names in its manifest, and they are read from
+  # the process environment rather than through Settings. Add the ones your
+  # plugin set needs to this anchor — they must reach api and worker alike, and
+  # the anchor is what guarantees that.
+
 x-app-build: &app-build
   build:
     context: ../..

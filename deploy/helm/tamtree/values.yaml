@@ -70,7 +70,52 @@ config:
     endpointUrl: "" # derived from minio.* when minio.enabled and left empty
     region: us-east-1
   # Optional external Qdrant vector store; empty ⇒ built-in pgvector.
+  # NB: the production image cannot reach Qdrant — the adapter is a dev-only
+  # plugin. To use it, declare it in your plugin set and rebuild the image.
   qdrantUrl: ""
+
+  # -- Settings that exist in code and used to reach no deploy artifact -------
+  # Every default here is the one the application already applies, so surfacing
+  # them changes nothing until you change a value.
+
+  # SEC-G1 plugin allowlist. Loading is boot-only and doubly gated: a plugin
+  # must be installed in the image AND named here. **Empty means allow-all**, so
+  # set it on any shared install. Comma-separated.
+  pluginsAllowed: ""
+  # self_host | hosted. `hosted` refuses subprocess Code-node execution, the
+  # in-editor Run Code endpoint, curated Media, and the plugin-set surface.
+  deploymentProfile: self_host
+  logLevel: info
+  # 0 = off. The worker has no HTTP server of its own, so this is the only way
+  # it serves /metrics — set it before pointing a ServiceMonitor at the workers.
+  metricsPort: 0
+  # Set false once your users exist, so self-registration cannot mint new
+  # workspaces on a shared install.
+  allowWorkspaceCreate: true
+  binaryGcTtlDays: 30
+  codePackages:
+    # Under readOnlyRootFilesystem only /tmp is writable, and /tmp is an unsized
+    # emptyDir — size the node's ephemeral disk at setMaxMb x concurrent sets.
+    cacheDir: /tmp/tamtree-packages
+    setMaxMb: 250
+  assets:
+    presign: false
+    urlTtlSeconds: 300
+  polling:
+    # One Temporal Schedule exists per polling trigger, so the per-workspace cap
+    # is also a capacity dimension for the namespace.
+    minIntervalMinutes: 1
+    maxTriggersPerWorkspace: 50
+    maxResponseBytes: 10485760
+  # Trace export (docs/observability.md). Nothing leaves the cluster unless an
+  # exporter is named — that is the D7 default, not an oversight.
+  otel:
+    tracesExporter: "" # "otlp" to export, "console" to debug locally
+    endpoint: "" # base URL; /v1/traces is appended for you
+    serviceName: tamtree
+    # Attaches prompt and completion TEXT to exported spans: a second, separate
+    # opt-in, because it sends user content off the cluster.
+    captureContent: ""
 
 # -- Database connection (app DB) --------------------------------------------
 # When postgresql.enabled=false, set externalDatabase.url (or provide

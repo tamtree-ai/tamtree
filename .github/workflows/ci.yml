@@ -171,6 +171,14 @@ jobs:
         run: docker compose up -d --wait --wait-timeout 300
       - name: Scripted API flow run (register → publish → run → succeeded)
         run: uv run --with httpx python scripts/deploy_smoke.py --base-url http://localhost:8000
+      # Plugin-set drift gate (P2.5). third-party-plugins.txt is GENERATED from
+      # the declared plugin set and installed at image build time, so a stale
+      # file means the image ships different code from what the operator
+      # declared. The check needs a database, which this job already has up —
+      # standing up another one for it would be the only reason it stayed
+      # unwired for so long.
+      - name: Plugin requirements match the declared set
+        run: make plugins-requirements-check
       - name: Dump logs on failure
         if: failure()
         working-directory: deploy/docker

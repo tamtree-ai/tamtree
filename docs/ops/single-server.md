@@ -135,14 +135,28 @@ Plugins are installed at build time, never at runtime, so a plugin change means
 a new image:
 
 ```sh
-tamtree plugin export-requirements       # regenerates third-party-plugins.txt
-docker compose build tamtree             # or build and push in CI, then pull
-make plugins-recycle                     # replaces the processes
-tamtree plugin rollout --wait            # convergence gate; non-zero while divergent
+make plugins-recycle PLUGIN_SHAPE=prod
 ```
+
+That single target does the whole loop: renders `third-party-plugins.txt` from
+the declared plugin set, rebuilds the image, recreates **only** the app
+container (`--no-deps`, so Postgres, Redis and Temporal are untouched), and then
+blocks on `plugin rollout --wait` until every component reports the new set.
+
+`PLUGIN_SHAPE=prod` matters — without it the recycle recreates your container
+from the base file's defaults, dropping the prod overlay's memory limits and
+file-backed secrets.
 
 That loop is your CD pipeline. Tamtree ships no reconciliation controller on
 purpose, and divergence is reported, never enforced by refusing a boot.
+
+!!! note "Expect a brief 502 on this shape"
+    Measured on a real recycle: one second of `502` while the single app
+    container restarts, with every other probe returning 200. Caddy stays up
+    throughout — it is the app behind it that is briefly absent. That is
+    inherent to running one replica, and no amount of `--no-deps` fixes it.
+    If you need a genuinely zero-downtime recycle, you need more than one app
+    replica: the `scale` overlay, or Kubernetes with a rolling update.
 
 !!! warning "The convergence gate has a blind spot"
     `rollout --wait` can report converged while a stale **webhook** process is

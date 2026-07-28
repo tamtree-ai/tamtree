@@ -8,14 +8,40 @@ COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 .PHONY: bootstrap infra infra-down dev worker provision-roles gates test lint kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check journey docs docs-build clean
 
 # O2 drain-and-recycle (H12). Defaults to the single-container Compose shape
-# (`deploy/docker/docker-compose.yml`, service `tamtree`); override both for the
-# split shape:
+# (`deploy/docker/docker-compose.yml`, service `tamtree`). Three shapes exist
+# now; the other two are one override each:
+#
+#   # production overlay (P2.1) — same service, both files, so the recycle
+#   # inherits the prod limits and secrets instead of recreating the container
+#   # on base defaults:
+#   make plugins-recycle PLUGIN_SHAPE=prod
+#
+#   # six-service split:
 #   make plugins-recycle \
 #     PLUGIN_COMPOSE="docker compose -f deploy/docker/docker-compose.scale.yml" \
 #     PLUGIN_SERVICES="api webhook worker-runs worker-system"
+#
+# Recycling never names Caddy, so the proxy keeps serving across the recreate —
+# that is what makes the prod shape's recycle a rolling one rather than an
+# outage.
+PLUGIN_SHAPE ?= base
+ifeq ($(PLUGIN_SHAPE),prod)
+PLUGIN_COMPOSE ?= docker compose -f deploy/docker/docker-compose.yml -f deploy/docker/docker-compose.prod.yml
+else
 PLUGIN_COMPOSE ?= docker compose -f deploy/docker/docker-compose.yml
+endif
 PLUGIN_SERVICES ?= tamtree
 PLUGIN_REQUIREMENTS := deploy/docker/third-party-plugins.txt
+
+# Where the `tamtree` CLI runs during a recycle. This has to be wherever the
+# database is reachable, and on every Compose shape that is *inside* a
+# container: neither the base file nor the prod overlay publishes Postgres on
+# the host, so a host-side CLI resolves TAMTREE_DATABASE_URL to the developer's
+# own dev database — a different instance with a different plugin set, or (as
+# found in P2.5) no plugin_set_revisions table at all.
+# Override for a bare-metal deployment where the app runs on the host:
+#   make plugins-recycle PLUGIN_CLI="uv run tamtree"
+PLUGIN_CLI ?= $(PLUGIN_COMPOSE) exec -T $(firstword $(PLUGIN_SERVICES)) tamtree
 
 # Local dev runs the api/worker as the non-owner NOBYPASSRLS roles — the api as
 # `tamtree_app`, the worker as `tamtree_engine` (+ `tamtree_threads` for its
@@ -94,7 +120,7 @@ schemas-check: schemas ## fail if the committed schemas/ are stale (CI determini
 
 plugins-recycle: ## O2/H12: install the declared plugin set into running processes (self-host)
 	@echo "== 1/4 render the build input from the declared plugin set =========="
-	uv run tamtree plugin export-requirements --out $(PLUGIN_REQUIREMENTS)
+	$(PLUGIN_CLI) plugin export-requirements > $(PLUGIN_REQUIREMENTS)
 	@echo "== 2/4 build the image ============================================="
 	$(PLUGIN_COMPOSE) build $(PLUGIN_SERVICES)
 	@echo "== 3/4 recreate app services ($(PLUGIN_SERVICES)) =================="
@@ -103,14 +129,17 @@ plugins-recycle: ## O2/H12: install the declared plugin set into running process
 	@echo "   of everything. In-flight runs survive because Temporal activities"
 	@echo "   are at-least-once with retries, workflows resume from history, the"
 	@echo "   crew harness resumes from its last durable checkpoint, and the API"
-	@echo "   sits behind the load balancer. The process restarts; your service"
-	@echo "   doesn't."
+	@echo "   sits behind the load balancer."
+	@echo "   Caveat, measured: on a SINGLE-container shape there is one replica,"
+	@echo "   so expect ~1s of 502 while it restarts. Zero-downtime needs more"
+	@echo "   than one app replica (scale overlay / k8s), not more flags."
 	$(PLUGIN_COMPOSE) up -d --force-recreate --no-deps $(PLUGIN_SERVICES)
 	@echo "== 4/4 wait for every component to report the declared set ========="
-	uv run tamtree plugin rollout --wait --timeout $${TAMTREE_RECYCLE_TIMEOUT:-180}
+	$(PLUGIN_CLI) plugin rollout --wait --timeout $${TAMTREE_RECYCLE_TIMEOUT:-180}
 
 plugins-requirements-check: ## fail if the committed requirements file disagrees with the declared plugin set (needs a DB)
-	uv run tamtree plugin export-requirements --out $(PLUGIN_REQUIREMENTS) --check
+	$(PLUGIN_CLI) plugin export-requirements > /tmp/tamtree-declared-plugins.txt
+	diff -u $(PLUGIN_REQUIREMENTS) /tmp/tamtree-declared-plugins.txt
 
 journey: ## P2.8 build → run → inspect (needs infra + `make dev` + `uv run tamtree worker`)
 	pnpm --filter @tamtree/e2e journey

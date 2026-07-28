@@ -3851,6 +3851,11 @@
             ],
             "title": "Action"
           },
+          "auto_seed": {
+            "default": false,
+            "title": "Auto Seed",
+            "type": "boolean"
+          },
           "config": {
             "additionalProperties": true,
             "title": "Config",
@@ -3934,6 +3939,11 @@
               }
             ],
             "title": "Action"
+          },
+          "auto_seed": {
+            "default": false,
+            "title": "Auto Seed",
+            "type": "boolean"
           },
           "config": {
             "additionalProperties": true,
@@ -8408,6 +8418,30 @@
           }
         },
         "title": "SeedFromRun",
+        "type": "object"
+      },
+      "SeededCaseOut": {
+        "description": "What the feed's \"add to eval suite\" action gives back: the case, and\nthe suite it landed in (lazily created on the first catch).",
+        "properties": {
+          "case_id": {
+            "title": "Case Id",
+            "type": "string"
+          },
+          "suite_id": {
+            "title": "Suite Id",
+            "type": "string"
+          },
+          "suite_name": {
+            "title": "Suite Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "case_id",
+          "suite_id",
+          "suite_name"
+        ],
+        "title": "SeededCaseOut",
         "type": "object"
       },
       "SessionIn": {

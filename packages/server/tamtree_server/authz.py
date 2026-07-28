@@ -226,6 +226,10 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # viewer, like every other read-only surface.
     ("GET", "/api/guardrails/stats"): _VIEWER,
     ("GET", "/api/guardrail-events"): _VIEWER,
+    # OB2-T10: seeding a case from a catch creates workspace content (an eval
+    # case), which is editor work — the same footing as the policy-preview
+    # judge call and `POST /api/guardrails/summary`.
+    ("POST", "/api/guardrail-events/{event_id}/eval-case"): _EDITOR,
     # OB2-T9: seeing which checks are firing more than they used to is the
     # same transparency; changing when that alert fires is safety config, so
     # it sits with the judge profile above.

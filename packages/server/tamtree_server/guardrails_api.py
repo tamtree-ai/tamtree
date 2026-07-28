@@ -42,6 +42,7 @@ from tamtree_server.guardrail_gateway import (
     DRIFT_WINDOW_SETTING,
     MAX_DRIFT_WINDOW_DAYS,
 )
+from tamtree_server.guardrail_seeding import SUITE_NAME, seed_guardrail_case
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 logger = logging.getLogger(__name__)
@@ -111,6 +112,10 @@ class GuardrailRuleOut(BaseModel):
     enabled: bool = True
     action: str | None = None
     fail_closed: bool = False
+    # OB2-T10: every catch by this detector seeds an eval case. Off by
+    # default — a check a workspace has not vetted would fill the suite with
+    # the same catch over and over.
+    auto_seed: bool = False
     tier_override: str | None = None
     config: dict[str, Any] = Field(default_factory=dict)
     overridden: bool = False  # a guardrails row exists for this detector
@@ -124,6 +129,7 @@ class GuardrailRuleUpsert(BaseModel):
     enabled: bool = True
     action: str | None = None
     fail_closed: bool = False
+    auto_seed: bool = False
     tier_override: Literal["inline", "async"] | None = None
     config: dict[str, Any] = Field(default_factory=dict)
 
@@ -232,7 +238,10 @@ class GuardrailSummaryOut(BaseModel):
     created_at: datetime | None = None
 
 
-_SELECT = "SELECT detector, enabled, action, fail_closed, tier_override, config FROM guardrails"
+_SELECT = (
+    "SELECT detector, enabled, action, fail_closed, tier_override, config, auto_seed"
+    " FROM guardrails"
+)
 
 # Every `guardrail_events` read carries this bound so the month-partitioned
 # table prunes to the window's partitions (§10.4).
@@ -347,6 +356,7 @@ async def list_guardrails(request: Request, ctx: WorkspaceDep, deps: DepsDep) ->
                 enabled=bool(row.enabled) if row is not None else True,
                 action=str(row.action) if row is not None and row.action else None,
                 fail_closed=bool(row.fail_closed) if row is not None else False,
+                auto_seed=bool(row.auto_seed) if row is not None else False,
                 tier_override=tier_override,
                 config=_row_config(row) if row is not None else {},
                 overridden=row is not None,
@@ -365,6 +375,7 @@ async def list_guardrails(request: Request, ctx: WorkspaceDep, deps: DepsDep) ->
                 enabled=bool(row.enabled),
                 action=str(row.action) if row.action else None,
                 fail_closed=bool(row.fail_closed),
+                auto_seed=bool(row.auto_seed),
                 tier_override=str(row.tier_override) if row.tier_override else None,
                 config=_row_config(row),
                 overridden=True,
@@ -642,16 +653,18 @@ async def upsert_guardrail(
                 text(
                     "INSERT INTO guardrails"
                     " (workspace_id, detector, enabled, action, fail_closed, tier_override,"
-                    "  config)"
+                    "  config, auto_seed)"
                     " VALUES (NULLIF(current_setting('app.workspace_id', true), '')::uuid,"
                     "  :detector, :enabled, :action, :fail_closed, :tier_override,"
-                    "  CAST(:config AS jsonb))"
+                    "  CAST(:config AS jsonb), :auto_seed)"
                     " ON CONFLICT (workspace_id, detector) DO UPDATE SET"
                     "  enabled = EXCLUDED.enabled, action = EXCLUDED.action,"
                     "  fail_closed = EXCLUDED.fail_closed,"
                     "  tier_override = EXCLUDED.tier_override,"
-                    "  config = EXCLUDED.config, updated_at = now()"
-                    " RETURNING detector, enabled, action, fail_closed, tier_override, config"
+                    "  config = EXCLUDED.config, auto_seed = EXCLUDED.auto_seed,"
+                    "  updated_at = now()"
+                    " RETURNING detector, enabled, action, fail_closed, tier_override, config,"
+                    "  auto_seed"
                 ),
                 {
                     "detector": detector,
@@ -660,6 +673,7 @@ async def upsert_guardrail(
                     "fail_closed": body.fail_closed,
                     "tier_override": body.tier_override,
                     "config": json.dumps(body.config),
+                    "auto_seed": body.auto_seed,
                 },
             )
         ).first()
@@ -673,6 +687,7 @@ async def upsert_guardrail(
         enabled=bool(row.enabled),
         action=str(row.action) if row.action else None,
         fail_closed=bool(row.fail_closed),
+        auto_seed=bool(row.auto_seed),
         tier_override=tier_override,
         config=_row_config(row),
         overridden=True,
@@ -690,6 +705,103 @@ async def delete_guardrail(detector: str, ctx: WorkspaceDep, deps: DepsDep) -> R
         if result.first() is None:
             raise ApiError(404, "not_found", f"no guardrail override for {detector!r}")
     return Response(status_code=204)
+
+
+class SeededCaseOut(BaseModel):
+    """What the feed's "add to eval suite" action gives back: the case, and
+    the suite it landed in (lazily created on the first catch)."""
+
+    case_id: str
+    suite_id: str
+    suite_name: str
+
+
+@guardrail_events_router.post("/{event_id}/eval-case", status_code=201)
+async def seed_case_from_event(
+    event_id: str, ctx: WorkspaceDep, deps: DepsDep, days: int = Query(90, ge=1, le=365)
+) -> SeededCaseOut:
+    """OB2-T10: turn one catch in the feed into an eval case.
+
+    The manual half of the loop — the automatic half is the per-detector
+    `auto_seed` flag, which the worker's gateway acts on. A person choosing a
+    row *is* the decision, so there is no flag to check here; what there is
+    instead is an honest error when the run cannot furnish a case, because a
+    button that silently does nothing is worse than one that says why.
+
+    `days` bounds the partitioned read (§10.4) — the feed's own default window
+    is narrower, so a row a reader can see is a row this can find.
+    """
+    try:
+        uuid.UUID(event_id)
+    except ValueError as error:
+        raise ApiError(422, "validation_error", "invalid event id") from error
+    async with _tx(deps, ctx.workspace_id) as conn:
+        event = (
+            await conn.execute(
+                text(
+                    "SELECT run_id, step_id, detector, action, detector_error"
+                    " FROM guardrail_events WHERE id = CAST(:id AS uuid)"
+                    f" AND {_EVENT_WINDOW}"
+                ),
+                {"id": event_id, "days": days},
+            )
+        ).first()
+        if event is None:
+            raise ApiError(404, "not_found", f"guardrail event {event_id} not found")
+        if not event.run_id:
+            raise ApiError(
+                422,
+                "no_run",
+                "this check fired outside a run, so there is no input to build a case from",
+            )
+        case_id = await seed_guardrail_case(
+            conn,
+            deps.object_store,
+            workspace_id=ctx.workspace_id,
+            run_id=str(event.run_id),
+            step_id=str(event.step_id) if event.step_id else None,
+            detector=str(event.detector),
+            action=str(event.action),
+        )
+        if case_id is None:
+            # The two reasons a person can act on, told apart: one is "already
+            # done" and the other is "this run kept nothing to build from".
+            already = (
+                await conn.execute(
+                    text(
+                        "SELECT id FROM eval_cases WHERE source = 'guardrail'"
+                        " AND source_run_id = CAST(:run_id AS uuid)"
+                    ),
+                    {"run_id": str(event.run_id)},
+                )
+            ).first()
+            if already is not None:
+                raise ApiError(
+                    409, "already_seeded", "this run is already an eval case in that suite"
+                )
+            raise ApiError(
+                422,
+                "run_has_no_payloads",
+                "that run's payloads are gone (retention), so there is nothing to build a case"
+                " from",
+            )
+        suite = (
+            await conn.execute(
+                text("SELECT id, name FROM eval_suites WHERE name = :name"),
+                {"name": SUITE_NAME},
+            )
+        ).first()
+        assert suite is not None
+        await record_audit(
+            conn,
+            ctx,
+            action="guardrail.seed_eval_case",
+            target_type="eval_case",
+            target_id=case_id,
+            outcome="success",
+            metadata={"detector": str(event.detector), "run_id": str(event.run_id)},
+        )
+    return SeededCaseOut(case_id=case_id, suite_id=str(suite.id), suite_name=str(suite.name))
 
 
 @guardrail_events_router.get("")

@@ -128,6 +128,13 @@ export interface GuardrailDriftAlert {
   first_alerted_at: string;
 }
 
+/** OB2-T10: turn one catch into an eval case in the "Guardrail catches" suite. */
+export const seedEvalCaseFromEvent = (eventId: string) =>
+  api<{ case_id: string; suite_id: string; suite_name: string }>(
+    `/api/guardrail-events/${eventId}/eval-case`,
+    { method: 'POST' },
+  );
+
 export const listDriftAlerts = () =>
   api<{ items: GuardrailDriftAlert[] }>('/api/guardrails/drift-alerts');
 

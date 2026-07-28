@@ -204,7 +204,9 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     tool_runtime = build_tool_runtime(
         db_engine=db_engine, registry=registry, crypto=crypto, models=models
     )
-    guardrails = PgGuardrailGateway(db_engine, models=models)
+    # OB2-T10: the object store is the seeding path's reader (the caught
+    # run's input and the response it produced).
+    guardrails = PgGuardrailGateway(db_engine, models=models, object_store=object_store)
     from tamtree_server.evalgateway import PgEvalGateway
 
     evals = PgEvalGateway(db_engine, registry=registry, object_store=object_store, models=models)

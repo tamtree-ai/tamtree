@@ -15,6 +15,7 @@ detector never load it.
 """
 
 import json
+import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -24,7 +25,10 @@ from tamtree_engine.models import GuardrailDriftTarget
 from tamtree_sdk.guardrails import GuardrailEventRecord, GuardrailRule
 
 from tamtree_server import telemetry
+from tamtree_server.guardrail_seeding import seed_guardrail_case
 from tamtree_server.trust import TRUST_STATUS_LADDER, trust_status_for_action
+
+logger = logging.getLogger("tamtree.guardrails")
 
 __all__ = [
     "DEFAULT_DRIFT_FACTOR",
@@ -93,11 +97,16 @@ def _drift_verdict(row: Any, target: GuardrailDriftTarget) -> tuple[float, float
 
 
 class PgGuardrailGateway:
-    def __init__(self, engine: AsyncEngine, *, models: Any = None) -> None:
+    def __init__(
+        self, engine: AsyncEngine, *, models: Any = None, object_store: Any = None
+    ) -> None:
         # `models` is the boot-time ModelResolver (decrypts profile keys);
-        # None disables the judge (local detectors still run).
+        # None disables the judge (local detectors still run). `object_store`
+        # is OB2-T10's eval seeding, which reads the caught run's payloads;
+        # None disables seeding the same way — the verdict is still recorded.
         self._engine = engine
         self._models = models
+        self._object_store = object_store
 
     @staticmethod
     async def _begin(conn: AsyncConnection, workspace_id: str) -> None:
@@ -236,11 +245,56 @@ class PgGuardrailGateway:
                 )
             ).scalar_one()
             await self._raise_trust_status(conn, record)
+        await self._maybe_seed_eval_case(record)
         # OB2-T2/T3: both tiers land here, so this is the one place the trust
         # layer becomes visible to Prometheus and to exported traces. After the
         # commit and fail-soft on the telemetry side — observability never fails
         # a guardrail write, and never blocks the check that produced it.
         telemetry.record_guardrail_event(record, event_id=str(event_id))
+
+    async def _maybe_seed_eval_case(self, record: GuardrailEventRecord) -> None:
+        """OB2-T10: when the workspace has opted this detector in, turn the
+        catch into an eval case.
+
+        Its own transaction, after the event's has committed, and fail-soft: a
+        seeding problem must never fail the guardrail write, and a case that
+        does not get created is recoverable by hand from the feed. That is the
+        same posture as the telemetry call below, for the same reason — the
+        decision itself is what the tier owes the run.
+
+        Only significant verdicts seed: an `allow` caught nothing, and a
+        detector *error* means the check did not run, so there is nothing for
+        a case to assert.
+        """
+        if not record.run_id or self._object_store is None:
+            return
+        if record.detector_error or record.action == "allow":
+            return
+        try:
+            async with self._engine.begin() as conn:
+                await self._begin(conn, record.workspace_id)
+                opted_in = (
+                    await conn.execute(
+                        text(
+                            "SELECT auto_seed FROM guardrails"
+                            " WHERE workspace_id = CAST(:ws AS uuid) AND detector = :detector"
+                        ),
+                        {"ws": record.workspace_id, "detector": record.detector},
+                    )
+                ).scalar_one_or_none()
+                if not opted_in:
+                    return
+                await seed_guardrail_case(
+                    conn,
+                    self._object_store,
+                    workspace_id=record.workspace_id,
+                    run_id=record.run_id,
+                    step_id=record.step_id,
+                    detector=record.detector,
+                    action=record.action,
+                )
+        except Exception:  # pragma: no cover - defensive
+            logger.warning("guardrail eval-case seeding failed", exc_info=True)
 
     @staticmethod
     async def _raise_trust_status(conn: AsyncConnection, record: GuardrailEventRecord) -> None:

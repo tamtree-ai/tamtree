@@ -284,10 +284,36 @@ topologySpreadConstraints:
 {{- end -}}
 {{- end -}}
 
-{{/* Shared envFrom for every Tamtree role: non-secret ConfigMap + secret. */}}
+{{/* Shared envFrom for every Tamtree role: non-secret ConfigMap + secret, then
+     any operator-supplied ConfigMap/Secret refs (`extraEnvFrom`).
+
+     Order matters: `extraEnvFrom` comes last, so a key an operator supplies wins
+     over the chart's own. That is the point of an escape hatch — if it lost, it
+     would not be one. */}}
 {{- define "tamtree.envFrom" -}}
 - configMapRef:
     name: {{ include "tamtree.fullname" . }}-env
 - secretRef:
     name: {{ include "tamtree.secretName" . }}
+{{- with .Values.extraEnvFrom }}
+{{ toYaml . | trim }}
+{{- end }}
+{{- end -}}
+
+{{/* Operator-supplied literal env vars, applied to every Tamtree role.
+
+     The chart's ConfigMap enumerates the settings it knows about, and that list
+     can never be complete: settings land in the application faster than deploy
+     artifacts learn about them. The observability merge made this concrete —
+     `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and friends are read straight from the
+     process environment and were unreachable through the chart at any price
+     short of editing templates.
+
+     Container `env` beats `envFrom`, so anything set here overrides both the
+     ConfigMap and the Secret. */}}
+{{- define "tamtree.extraEnv" -}}
+{{- with .Values.extraEnv }}
+env:
+{{- toYaml . | nindent 2 }}
+{{- end }}
 {{- end -}}

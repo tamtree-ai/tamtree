@@ -158,6 +158,31 @@ serviceAccount:
 
 podAnnotations: {}
 
+# -- Escape hatch: arbitrary env on every Tamtree role (P5.5) -----------------
+# `config:` above enumerates the settings this chart knows about, and that list
+# can never be complete — settings land in the application faster than deploy
+# artifacts learn about them. Rather than pretend otherwise, these two pass
+# anything through.
+#
+# Precedence, highest first: `extraEnv` → `extraEnvFrom` → the chart's Secret →
+# the chart's ConfigMap. An escape hatch that lost to the thing it is escaping
+# would not be one.
+#
+# Literal values. Anything non-secret:
+#   extraEnv:
+#     - name: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+#       value: http://otel-collector.observability.svc:4318
+extraEnv: []
+#
+# References to a ConfigMap or Secret you manage. **Anything carrying a
+# credential belongs here, never in `extraEnv`** — values.yaml ends up in your
+# release, your git history and `helm get values`.
+# `OTEL_EXPORTER_OTLP_HEADERS` is the obvious one: it carries an auth token.
+#   extraEnvFrom:
+#     - secretRef:
+#         name: tamtree-otel-headers
+extraEnvFrom: []
+
 # -- Third-party plugins (O2, D-H8) ------------------------------------------
 # `setHash` is the sha256 of the declared plugin set (see `tamtree plugin
 # export-requirements` and `GET /api/admin/plugin-set`). It is rendered as the

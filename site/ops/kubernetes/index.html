@@ -965,6 +965,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#setting-something-the-chart-does-not-have-a-value-for" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Setting something the chart does not have a value for
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Setting something the chart does not have a value for">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#values-validation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Values validation
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#autoscaling" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1350,6 +1378,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#setting-something-the-chart-does-not-have-a-value-for" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Setting something the chart does not have a value for
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Setting something the chart does not have a value for">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#values-validation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Values validation
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#autoscaling" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1597,6 +1653,34 @@ emptyDirs on the node's ephemeral storage. <code>/tmp</code> carries the code-pa
 <code>config.codePackages.setMaxMb</code> (250 MB) <strong>per package set</strong>, so it is a real ceiling. Both are
 sized (<code>ephemeral.tmpSizeLimit</code>, <code>ephemeral.sandboxSizeLimit</code>): unsized, one pod filling the node's
 disk evicts every pod on it; with a limit the kubelet evicts only the pod that crossed its own.</p>
+<h2 id="setting-something-the-chart-does-not-have-a-value-for">Setting something the chart does not have a value for<a class="headerlink" href="#setting-something-the-chart-does-not-have-a-value-for" title="Permanent link">&para;</a></h2>
+<p><code>config:</code> enumerates the settings this chart knows about, and that list can never be complete —
+settings land in the application faster than deploy artifacts learn about them. Rather than pretend
+otherwise, two passthroughs reach every Tamtree role:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">extraEnv</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">OTEL_EXPORTER_OTLP_TRACES_ENDPOINT</span>
+<span class="w">    </span><span class="nt">value</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">http://otel-collector.observability.svc:4318</span>
+
+<span class="nt">extraEnvFrom</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">secretRef</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">tamtree-otel-headers</span>
+</code></pre></div>
+<p>Precedence, highest first: <code>extraEnv</code> → <code>extraEnvFrom</code> → the chart's Secret → the chart's ConfigMap.
+An escape hatch that lost to the thing it is escaping would not be one.</p>
+<div class="admonition warning">
+<p class="admonition-title">Credentials go in <code>extraEnvFrom</code>, never <code>extraEnv</code></p>
+<p><code>extraEnv</code> values are literals: they end up in your <code>values.yaml</code>, in your git history, in the
+release, and in <code>helm get values</code>. <code>OTEL_EXPORTER_OTLP_HEADERS</code> is the obvious trap — it carries
+an auth token. Put it in a Secret and reference it with <code>extraEnvFrom</code>.</p>
+</div>
+<h3 id="values-validation">Values validation<a class="headerlink" href="#values-validation" title="Permanent link">&para;</a></h3>
+<p><code>values.schema.json</code> is checked on every <code>helm install</code>, <code>upgrade</code>, <code>template</code> and <code>lint</code>, and the
+<strong>root object is closed</strong>: an unrecognised top-level key fails the install rather than being
+ignored. That is a deliberate trade. Charts usually leave the root open so unknown keys forward to
+sub-charts — this one has no sub-charts (see above), so an unrecognised top-level key is always a
+typo, and a typo'd setting that silently never applies is the worst kind of configuration bug.</p>
+<p>One level down, <code>config</code>, the worker pools and the bundled-infra blocks stay open, so adding a
+setting stays a one-file change.</p>
 <h2 id="autoscaling">Autoscaling<a class="headerlink" href="#autoscaling" title="Permanent link">&para;</a></h2>
 <p>KEDA scales each worker pool on its queues' Temporal backlog, one <code>ScaledObject</code> per pool. It must
 be installed cluster-wide — the chart does not bundle it. With <code>keda.enabled=false</code> the pools run at

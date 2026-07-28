@@ -5,6 +5,7 @@ kind smoke)."""
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -565,3 +566,109 @@ def test_every_bundled_infra_image_is_pinned() -> None:
             assert ":" in image.rsplit("/", 1)[-1], (
                 f"{doc['metadata']['name']}: {image} is untagged"
             )
+
+
+# --- P5.5 schema refresh + extraEnv passthrough -----------------------------
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "config.deploymentProfile=hostd",  # typo in a security-relevant enum
+        "config.metricsPort=99999",  # not a port
+        "topologySpread.whenUnsatisfiable=Always",  # not a k8s value
+        "ephemeral.tmpSizeLimit=1gigabyte",  # not a quantity
+        "api.replicas=0",  # an HTTP role at zero replicas is an outage
+        "keda.pollingInterval=0",
+        "typoKeyThatDoesNotExist=oops",  # the root is closed
+    ],
+)
+def test_malformed_values_fail_at_lint_not_at_runtime(bad: str) -> None:
+    """A schema whose constraints never fire is decoration. Each of these used
+    to pass validation and take effect as a silently-ignored (or actively wrong)
+    setting."""
+    assert _template("--set", bad).returncode != 0, f"schema accepted {bad}"
+
+
+def test_the_root_is_closed_because_there_are_no_subcharts() -> None:
+    """The usual reason to leave a chart's root open is forwarding unknown keys
+    to sub-charts. D-DI15 was retracted and this chart has none, so an
+    unrecognised top-level key is always a typo — and a typo'd setting that
+    silently never applies is the worst kind of configuration bug."""
+    chart = json.loads((_CHART / "values.schema.json").read_text())
+    assert chart["additionalProperties"] is False
+    # `global` stays allowed: Helm itself defines it.
+    assert "global" in chart["properties"]
+    assert not (_CHART / "Chart.lock").exists()
+    assert "dependencies:" not in (_CHART / "Chart.yaml").read_text()
+
+
+def test_every_top_level_values_key_is_described_by_the_schema() -> None:
+    """The failure mode this file exists to prevent: values.yaml grows a key,
+    the schema does not, and the key is validated by nothing. With a closed root
+    that would now fail loudly — this asserts the two stay in step anyway."""
+    values = yaml.safe_load((_CHART / "values.yaml").read_text())
+    schema = json.loads((_CHART / "values.schema.json").read_text())
+    undescribed = set(values) - set(schema["properties"])
+    assert not undescribed, f"values.yaml keys missing from the schema: {sorted(undescribed)}"
+
+
+def test_extra_env_reaches_every_tamtree_role() -> None:
+    """`templates/configmap.yaml` enumerates the settings the chart knows about,
+    and that list can never be complete — the observability merge landed three
+    OTEL_* variables read straight from the process environment that no chart
+    value could reach. This is the escape hatch."""
+    extra = _CHART.parent.parent.parent / "packages/server/tests/_helm_extra_env.yaml"
+    extra.write_text(
+        "extraEnv:\n"
+        "  - name: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT\n"
+        "    value: http://collector:4318\n"
+        "extraEnvFrom:\n"
+        "  - secretRef:\n"
+        "      name: tamtree-otel-headers\n"
+    )
+    try:
+        deployments = _app_deployments("-f", str(extra))
+        assert len(deployments) == 5
+        for doc in deployments:
+            container = doc["spec"]["template"]["spec"]["containers"][0]
+            names = {e["name"] for e in container["env"]}
+            assert "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT" in names, doc["metadata"]["name"]
+            sources = [next(iter(e.values()))["name"] for e in container["envFrom"]]
+            # Last wins in Kubernetes, so the operator's refs must come last.
+            assert sources[-1] == "tamtree-otel-headers", sources
+    finally:
+        extra.unlink(missing_ok=True)
+
+
+def test_no_extra_env_renders_no_env_block() -> None:
+    """Empty by default must mean absent, not an empty list — an `env: []` on
+    every container is noise in every diff forever."""
+    for doc in _app_deployments():
+        assert "env" not in doc["spec"]["template"]["spec"]["containers"][0]
+
+
+def test_a_dp_t_style_tenant_pool_validates_and_renders() -> None:
+    """Coordination with the tenant-scoped-pools subproject (DP-T). Its T4 adds
+    per-tenant pools to this same map: a `tq-ws-{prefix}-{base}` queue set and a
+    per-pool KEDA block that may scale to zero. Rendering one here is the
+    written-down agreement — if the shape changes, this test fails and whoever
+    changed it has to update both subprojects rather than discover it in a
+    conflict."""
+    pool = (
+        "--set",
+        "workers.wsacme.queues=tq-ws-acme-default\\,tq-ws-acme-io",
+        "--set",
+        "workers.wsacme.keda.minReplicas=0",
+        "--set",
+        "workers.wsacme.keda.maxReplicas=5",
+        "--set",
+        "workers.wsacme.keda.scaleQueues[0]=tq-ws-acme-default",
+        "--set",
+        "workers.wsacme.keda.targetQueueSize=5",
+    )
+    names = {d["metadata"]["name"] for d in _kinds("Deployment", *pool)}
+    assert "rel-tamtree-worker-wsacme" in names
+
+    scaled = {d["spec"]["scaleTargetRef"]["name"]: d for d in _kinds("ScaledObject", *pool)}
+    assert scaled["rel-tamtree-worker-wsacme"]["spec"].get("minReplicaCount", 0) == 0

@@ -212,6 +212,41 @@ emptyDirs on the node's ephemeral storage. `/tmp` carries the code-package cache
 sized (`ephemeral.tmpSizeLimit`, `ephemeral.sandboxSizeLimit`): unsized, one pod filling the node's
 disk evicts every pod on it; with a limit the kubelet evicts only the pod that crossed its own.
 
+## Setting something the chart does not have a value for
+
+`config:` enumerates the settings this chart knows about, and that list can never be complete —
+settings land in the application faster than deploy artifacts learn about them. Rather than pretend
+otherwise, two passthroughs reach every Tamtree role:
+
+```yaml
+extraEnv:
+  - name: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+    value: http://otel-collector.observability.svc:4318
+
+extraEnvFrom:
+  - secretRef:
+      name: tamtree-otel-headers
+```
+
+Precedence, highest first: `extraEnv` → `extraEnvFrom` → the chart's Secret → the chart's ConfigMap.
+An escape hatch that lost to the thing it is escaping would not be one.
+
+!!! warning "Credentials go in `extraEnvFrom`, never `extraEnv`"
+    `extraEnv` values are literals: they end up in your `values.yaml`, in your git history, in the
+    release, and in `helm get values`. `OTEL_EXPORTER_OTLP_HEADERS` is the obvious trap — it carries
+    an auth token. Put it in a Secret and reference it with `extraEnvFrom`.
+
+### Values validation
+
+`values.schema.json` is checked on every `helm install`, `upgrade`, `template` and `lint`, and the
+**root object is closed**: an unrecognised top-level key fails the install rather than being
+ignored. That is a deliberate trade. Charts usually leave the root open so unknown keys forward to
+sub-charts — this one has no sub-charts (see above), so an unrecognised top-level key is always a
+typo, and a typo'd setting that silently never applies is the worst kind of configuration bug.
+
+One level down, `config`, the worker pools and the bundled-infra blocks stay open, so adding a
+setting stays a one-file change.
+
 ## Autoscaling
 
 KEDA scales each worker pool on its queues' Temporal backlog, one `ScaledObject` per pool. It must

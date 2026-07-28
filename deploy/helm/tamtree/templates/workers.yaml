@@ -42,6 +42,7 @@ spec:
             {{- include "tamtree.containerSecurityContext" $ | nindent 12 }}
           envFrom:
             {{- include "tamtree.envFrom" $ | nindent 12 }}
+          {{- include "tamtree.extraEnv" $ | nindent 10 }}
           resources:
             {{- toYaml $pool.resources | nindent 12 }}
           volumeMounts:

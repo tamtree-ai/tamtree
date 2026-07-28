@@ -1,0 +1,162 @@
+#cloud-config
+# Rendered by deploy/tofu/modules/cloud-init-compose. Do not edit on the server:
+# a rebuild replaces it. Change the module inputs and re-apply.
+timezone: ${timezone}
+package_update: true
+package_upgrade: true
+
+packages:
+  - ca-certificates
+  - curl
+  - git
+  - ufw
+
+users:
+  - name: ${operator_user}
+    # The docker group is root-equivalent: anyone in it can mount the host
+    # filesystem into a container. That is the price of a non-root operator who
+    # can run compose, and it is the usual trade for a single-VM install.
+    groups: [docker]
+    shell: /bin/bash
+    sudo: ["ALL=(ALL) NOPASSWD:ALL"]
+%{ if length(ssh_keys) > 0 ~}
+    ssh_authorized_keys:
+%{ for key in ssh_keys ~}
+      - ${key}
+%{ endfor ~}
+%{ endif ~}
+
+write_files:
+  # Secret files, 0600, owned by root. The compose `secrets:` mounts read them;
+  # nothing puts these values in the environment, so `docker inspect` shows
+  # paths rather than material (P2.2).
+  - path: /opt/tamtree/secrets/root_key.txt
+    permissions: "0600"
+    content: ${jsonencode(root_key)}
+  - path: /opt/tamtree/secrets/jwt_secret.txt
+    permissions: "0600"
+    content: ${jsonencode(jwt_secret)}
+  - path: /opt/tamtree/secrets/postgres_password.txt
+    permissions: "0600"
+    content: ${jsonencode(postgres_password)}
+  - path: /opt/tamtree/secrets/database_url.txt
+    permissions: "0600"
+    content: ${jsonencode(database_url)}
+  - path: /opt/tamtree/secrets/database_url_runtime.txt
+    permissions: "0600"
+    content: ${jsonencode(database_url_runtime)}
+  - path: /opt/tamtree/secrets/engine_database_url.txt
+    permissions: "0600"
+    content: ${jsonencode(engine_database_url)}
+  - path: /opt/tamtree/secrets/threads_database_url.txt
+    permissions: "0600"
+    content: ${jsonencode(threads_database_url)}
+  - path: /opt/tamtree/secrets/minio_root_user.txt
+    permissions: "0600"
+    content: ${jsonencode(minio_root_user)}
+  - path: /opt/tamtree/secrets/minio_root_password.txt
+    permissions: "0600"
+    content: ${jsonencode(minio_root_password)}
+  - path: /opt/tamtree/secrets/restic_password.txt
+    permissions: "0600"
+    content: ${jsonencode(restic_password)}
+  - path: /opt/tamtree/secrets/grafana_password.txt
+    permissions: "0600"
+    content: ${jsonencode(grafana_password)}
+
+  - path: /opt/tamtree/env
+    permissions: "0600"
+    content: |
+      DOMAIN=${domain}
+      ACME_EMAIL=${acme_email}
+      TAMTREE_PUBLIC_URL=https://${domain}
+      TAMTREE_MEM_LIMIT=${memory_limit}
+      POSTGRES_PASSWORD=${postgres_password}
+%{ if image != "" ~}
+      TAMTREE_IMAGE=${image}
+%{ endif ~}
+%{ if backup_enabled ~}
+      RESTIC_REPOSITORY=${restic_repository}
+      BACKUP_SCHEDULE=${backup_schedule}
+%{ for k, v in restic_env ~}
+      ${k}=${v}
+%{ endfor ~}
+%{ endif ~}
+
+  - path: /opt/tamtree/first-boot.sh
+    permissions: "0700"
+    content: |
+      #!/usr/bin/env bash
+      # First boot. Re-runnable: every step is idempotent, so a failed boot can
+      # be retried with `bash /opt/tamtree/first-boot.sh` after fixing whatever
+      # broke, rather than rebuilding the server.
+      set -euxo pipefail
+
+      SRC=/opt/tamtree/src
+
+      if [ ! -d "$SRC/.git" ]; then
+        git clone --depth 1 --branch "${ref}" "${repo_url}" "$SRC"
+      else
+        git -C "$SRC" fetch --depth 1 origin "${ref}"
+        git -C "$SRC" checkout --force FETCH_HEAD
+      fi
+
+      # The secrets were written to /opt/tamtree/secrets; the compose files
+      # expect them beside the compose file. Symlink rather than copy so there
+      # is one copy on disk and rotation has one place to happen.
+      ln -sfn /opt/tamtree/secrets "$SRC/deploy/docker/secrets"
+      ln -sf /opt/tamtree/env "$SRC/deploy/docker/.env"
+
+      cd "$SRC/deploy/docker"
+
+%{ if acme_email != "" ~}
+      # The ACME contact address is a documented one-line hand edit, because the
+      # Caddyfile has no conditionals and an unset variable would expand to a
+      # bare `email` token and crash-loop the proxy (see the comment at the top
+      # of deploy/docker/Caddyfile). Automating that edit is exactly what IaC is
+      # for, so do it here rather than shipping a variable that does nothing.
+      # Idempotent: skipped when the directive is already present.
+      if ! grep -qE '^\s*email\s' Caddyfile; then
+        sed -i '0,/^\s*admin off$/s//\tadmin off\n\temail ${acme_email}/' Caddyfile
+      fi
+      grep -qE '^\s*email\s+\S+' Caddyfile  # fail loudly if the edit did not take
+%{ endif ~}
+
+      # `docker compose up` with the prod overlay. Ports stay unpublished except
+      # Caddy's, which is what the overlay exists to guarantee (P2.1).
+      export COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml
+      docker compose ${join(" ", formatlist("--profile %s", compose_profiles))} up -d --wait --wait-timeout 600
+
+      systemctl enable --now tamtree.service || true
+
+runcmd:
+  # Docker from the official repository, not the distro's: the compose plugin
+  # and a current engine are both needed and the distro lags on both.
+  - install -m 0755 -d /etc/apt/keyrings
+  - curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+  - chmod a+r /etc/apt/keyrings/docker.asc
+  - >
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc]
+    https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo $VERSION_CODENAME) stable"
+    > /etc/apt/sources.list.d/docker.list
+  - apt-get update
+  - DEBIAN_FRONTEND=noninteractive apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+  - systemctl enable --now docker
+
+  # ufw before the app is reachable, not after.
+  - ufw default deny incoming
+  - ufw default allow outgoing
+  - ufw allow from ${ssh_allowed_cidr} to any port 22 proto tcp
+  - ufw allow 80/tcp
+  - ufw allow 443/tcp
+  - ufw --force enable
+
+  - install -d -m 0700 /opt/tamtree/secrets
+  - chown -R ${operator_user}:${operator_user} /opt/tamtree
+  - chmod 700 /opt/tamtree/secrets
+
+  # The systemd unit ships in the repo (P2.3), so it can only be installed after
+  # the clone — first-boot.sh enables it at the end.
+  - bash /opt/tamtree/first-boot.sh
+
+final_message: "Tamtree first boot finished after $UPTIME s — https://${domain}"

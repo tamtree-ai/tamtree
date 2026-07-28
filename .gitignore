@@ -51,3 +51,18 @@ snapshots/**/*
 
 # local dev runtime output
 var/
+
+# OpenTofu / Terraform (deploy/tofu). State holds every generated secret in
+# cleartext — root key, JWT secret, database role passwords, restic password.
+# `.terraform.lock.hcl` is deliberately NOT ignored: it is committed per stack.
+*.tfstate
+*.tfstate.*
+*.tfstate.backup
+.terraform/
+.terraform.tfstate.lock.info
+crash.log
+crash.*.log
+# Real variable files; the checked-in examples end .tfvars.example.
+*.tfvars
+*.tfvars.json
+!*.tfvars.example

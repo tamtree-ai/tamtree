@@ -3605,6 +3605,108 @@
         "title": "GuardrailBucketOut",
         "type": "object"
       },
+      "GuardrailDriftAlertOut": {
+        "description": "One firing rate that has moved, as the Trust page reads it.",
+        "properties": {
+          "baseline_rate": {
+            "title": "Baseline Rate",
+            "type": "number"
+          },
+          "detector": {
+            "title": "Detector",
+            "type": "string"
+          },
+          "events": {
+            "title": "Events",
+            "type": "integer"
+          },
+          "first_alerted_at": {
+            "format": "date-time",
+            "title": "First Alerted At",
+            "type": "string"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "flow_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flow Name"
+          },
+          "flow_version": {
+            "title": "Flow Version",
+            "type": "integer"
+          },
+          "rate": {
+            "title": "Rate",
+            "type": "number"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "detector",
+          "flow_id",
+          "flow_version",
+          "rate",
+          "baseline_rate",
+          "events",
+          "runs",
+          "first_alerted_at"
+        ],
+        "title": "GuardrailDriftAlertOut",
+        "type": "object"
+      },
+      "GuardrailDriftAlerts": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GuardrailDriftAlertOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "title": "GuardrailDriftAlerts",
+        "type": "object"
+      },
+      "GuardrailDriftConfig": {
+        "description": "OB2-T9 thresholds, per workspace (the P7.6 online-config shape).\n\n`window_days` is both the comparison window and the baseline window: the\nrate over the last N days against the N days before those. `factor` is how\nmuch higher the current rate must be, and `min_events` is the floor below\nwhich a rate is arithmetic rather than a signal.",
+        "properties": {
+          "factor": {
+            "default": 2.0,
+            "exclusiveMinimum": 1.0,
+            "maximum": 100.0,
+            "title": "Factor",
+            "type": "number"
+          },
+          "min_events": {
+            "default": 10,
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Min Events",
+            "type": "integer"
+          },
+          "window_days": {
+            "default": 7,
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "title": "GuardrailDriftConfig",
+        "type": "object"
+      },
       "GuardrailEventOut": {
         "properties": {
           "action": {

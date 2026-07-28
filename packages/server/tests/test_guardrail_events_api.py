@@ -581,3 +581,72 @@ async def test_feed_reports_attribution_and_leaves_unattributed_rows_null(
     assert items["pii"]["flow_version"] == 0
     assert items["injection"]["flow_id"] is None
     assert items["injection"]["flow_version"] is None
+
+
+# -- OB2-T9: drift thresholds and the alert feed -------------------------------
+
+
+async def test_drift_config_round_trips_through_the_workspace_settings(
+    api: httpx.AsyncClient,
+) -> None:
+    """The thresholds are settings, not code — an owner tunes them without a
+    deploy, and the tick reads whatever is current when it lists targets."""
+    defaults = (await api.get("/api/guardrails/drift-config")).json()
+    assert defaults == {"window_days": 7, "factor": 2.0, "min_events": 10}
+
+    saved = await api.put(
+        "/api/guardrails/drift-config",
+        json={"window_days": 14, "factor": 3.0, "min_events": 25},
+        headers=CSRF,
+    )
+    assert saved.status_code == 200, saved.text
+
+    assert (await api.get("/api/guardrails/drift-config")).json() == {
+        "window_days": 14,
+        "factor": 3.0,
+        "min_events": 25,
+    }
+
+
+async def test_drift_config_rejects_a_factor_that_cannot_mean_anything(
+    api: httpx.AsyncClient,
+) -> None:
+    """A factor of 1.0 alerts on any rate at all — that is not a threshold, it
+    is an off switch wearing a threshold's name."""
+    response = await api.put(
+        "/api/guardrails/drift-config",
+        json={"window_days": 7, "factor": 1.0, "min_events": 10},
+        headers=CSRF,
+    )
+    assert response.status_code == 422, response.text
+
+
+async def test_the_alert_feed_shows_only_what_is_alerting_now(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """Active alerts only: a resolved row is history, and this surface answers
+    "what should I look at now?"."""
+    ws = await _workspace_id(api, admin_engine)
+    flow_id = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO flows (id, workspace_id, name) VALUES (:id, :ws, 'Drifter')"),
+            {"id": flow_id, "ws": ws},
+        )
+        for detector, active in (("pii", True), ("groundedness", False)):
+            await conn.execute(
+                text(
+                    "INSERT INTO guardrail_drift_alerts (workspace_id, detector, flow_id,"
+                    " flow_version, active, rate, baseline_rate, events, runs)"
+                    " VALUES (:ws, :detector, :flow, 1, :active, 0.4, 0.1, 40, 100)"
+                ),
+                {"ws": ws, "detector": detector, "flow": flow_id, "active": active},
+            )
+
+    items = (await api.get("/api/guardrails/drift-alerts")).json()["items"]
+
+    assert [item["detector"] for item in items] == ["pii"]
+    # The flow's name is joined in: an alert that names a uuid asks its reader
+    # to go and look the uuid up.
+    assert items[0]["flow_name"] == "Drifter"
+    assert (items[0]["rate"], items[0]["baseline_rate"]) == (0.4, 0.1)

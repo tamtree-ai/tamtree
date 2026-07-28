@@ -32,6 +32,11 @@ __all__ = [
     "FinalizeConversationInput",
     "FinalizeEvalRunInput",
     "FinalizeRunInput",
+    "GuardrailDriftInput",
+    "GuardrailDriftResult",
+    "GuardrailDriftTarget",
+    "GuardrailDriftTargets",
+    "GuardrailDriftTickResult",
     "HumanDecision",
     "HumanKind",
     "HumanMessage",
@@ -944,6 +949,47 @@ class TraceRetentionResult(BaseModel):
 
 
 # -- OB2-T6 §10.4 partition maintenance (tamtree-system) -------------------------
+
+
+# -- OB2-T9 guardrail drift (tamtree-system) -------------------------------------
+
+
+class GuardrailDriftInput(BaseModel):
+    """`GuardrailDriftWorkflow` argument (tamtree-system, OB2-T9). Empty by
+    design: every threshold is per workspace and read at target-listing time,
+    so a tick carries no policy of its own — which is what lets an owner change
+    a threshold without touching the Schedule."""
+
+
+class GuardrailDriftTarget(BaseModel):
+    """One workspace worth a drift pass, with its thresholds resolved from the
+    workspace settings (defaults: a 7-day window, a doubling, ten firings).
+
+    The thresholds travel *with* the target so the per-workspace activity is a
+    pure function of its input — a setting changed mid-tick cannot make one
+    workspace's pass disagree with the alert it writes."""
+
+    workspace_id: str
+    window_days: int = 7
+    factor: float = 2.0
+    min_events: int = 10
+
+
+class GuardrailDriftTargets(BaseModel):
+    targets: list[GuardrailDriftTarget] = Field(default_factory=list)
+
+
+class GuardrailDriftResult(BaseModel):
+    """Which (detector, flow, version) alerts *rose* this pass —
+    `"{detector}:{flow_id}:{version}"`. Already-alerting pairs are not
+    re-reported: the alert is edge-triggered, and so is this list."""
+
+    alerts: list[str] = Field(default_factory=list)
+
+
+class GuardrailDriftTickResult(BaseModel):
+    workspaces: int = 0
+    alerts: int = 0
 
 
 class PartitionMaintenanceInput(BaseModel):

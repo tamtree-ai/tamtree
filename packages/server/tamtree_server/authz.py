@@ -226,6 +226,12 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # viewer, like every other read-only surface.
     ("GET", "/api/guardrails/stats"): _VIEWER,
     ("GET", "/api/guardrail-events"): _VIEWER,
+    # OB2-T9: seeing which checks are firing more than they used to is the
+    # same transparency; changing when that alert fires is safety config, so
+    # it sits with the judge profile above.
+    ("GET", "/api/guardrails/drift-alerts"): _VIEWER,
+    ("GET", "/api/guardrails/drift-config"): _VIEWER,
+    ("PUT", "/api/guardrails/drift-config"): _ADMIN,
     # D1: reading the cached summary is transparency (viewer); writing one
     # costs a model call and an audit row but changes no safety config, same
     # footing as the policy-preview judge call below (editor).

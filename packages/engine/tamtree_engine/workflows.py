@@ -56,6 +56,8 @@ with workflow.unsafe.imports_passed_through():
         FinalizeConversationInput,
         FinalizeEvalRunInput,
         FinalizeRunInput,
+        GuardrailDriftInput,
+        GuardrailDriftTickResult,
         HumanMessage,
         IngestResult,
         KbIngestComplete,
@@ -103,6 +105,7 @@ __all__ = [
     "CodePackageResolveWorkflow",
     "CrewWorkflow",
     "EvalRunWorkflow",
+    "GuardrailDriftWorkflow",
     "KbIngestWorkflow",
     "OnlineEvalWorkflow",
     "PartitionMaintenanceWorkflow",
@@ -995,6 +998,43 @@ class TraceRetentionWorkflow:
             start_to_close_timeout=_GC_TIMEOUT,
             retry_policy=_HOUSEKEEPING_RETRY,
         )
+
+
+@workflow.defn
+class GuardrailDriftWorkflow:
+    """OB2-T9 guardrail drift (tamtree-system): the daily tick that asks, per
+    (workspace, detector, flow, flow_version), whether a check's firing rate
+    per run has moved against the window before it.
+
+    Per-workspace fan-out with per-workspace fail isolation, the same shape
+    P7.6's `OnlineEvalWorkflow` uses: a tenant whose pass raises is skipped for
+    this tick and picked up by the next one, because the comparison is over a
+    trailing window and nothing about it is cumulative. Observability, never
+    enforcement — a drift alert tells someone; it stops nothing."""
+
+    @workflow.run
+    async def run(self, inp: GuardrailDriftInput) -> GuardrailDriftTickResult:
+        targets = await workflow.execute_activity_method(
+            GuardrailActivities.list_drift_targets,
+            start_to_close_timeout=_GC_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+        result = GuardrailDriftTickResult(workspaces=len(targets.targets))
+        for target in targets.targets:
+            try:
+                pass_result = await workflow.execute_activity_method(
+                    GuardrailActivities.detect_guardrail_drift,
+                    target,
+                    start_to_close_timeout=_GC_TIMEOUT,
+                    retry_policy=_HOUSEKEEPING_RETRY,
+                )
+            except ActivityError:
+                workflow.logger.warning(
+                    "guardrail drift pass failed; skipping workspace this tick", exc_info=True
+                )
+                continue
+            result.alerts += len(pass_result.alerts)
+        return result
 
 
 @workflow.defn

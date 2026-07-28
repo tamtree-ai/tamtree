@@ -14,6 +14,7 @@ import { usePageHeader } from '../layouts/AppShell';
 import { ActivityFeed } from '../trust/ActivityFeed';
 import { AiSummary } from '../trust/AiSummary';
 import { ChangeHistory } from '../trust/ChangeHistory';
+import { DriftAlerts } from '../trust/DriftAlerts';
 import { JudgeModelBar } from '../trust/JudgeModelBar';
 import { RecentActivity } from '../trust/RecentActivity';
 import { RuleGroups } from '../trust/RuleGroups';
@@ -69,6 +70,10 @@ export function TrustPage() {
       <AddRuleWizard isOpen={wizardOpen} onClose={() => setWizardOpen(false)} initialKind={wizardKind} />
 
       <SetupBanner />
+
+      {/* OB2-T9: above the summary — "what changed this week" is why someone
+          opens this page, and the panels below describe the steady state. */}
+      <DriftAlerts />
 
       <JudgeModelBar />
 

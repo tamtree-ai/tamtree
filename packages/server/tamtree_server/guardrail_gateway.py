@@ -20,14 +20,76 @@ from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from tamtree_engine.models import GuardrailDriftTarget
 from tamtree_sdk.guardrails import GuardrailEventRecord, GuardrailRule
 
 from tamtree_server import telemetry
 from tamtree_server.trust import TRUST_STATUS_LADDER, trust_status_for_action
 
-__all__ = ["PgGuardrailGateway"]
+__all__ = [
+    "DEFAULT_DRIFT_FACTOR",
+    "DEFAULT_DRIFT_MIN_EVENTS",
+    "DEFAULT_DRIFT_WINDOW_DAYS",
+    "DRIFT_FACTOR_SETTING",
+    "DRIFT_MIN_EVENTS_SETTING",
+    "DRIFT_WINDOW_SETTING",
+    "MAX_DRIFT_WINDOW_DAYS",
+    "PgGuardrailGateway",
+]
 
 _JUDGE_SETTING = "guardrail_model_profile"
+
+# OB2-T9 drift thresholds, per workspace, written by the
+# `/api/guardrails/drift-config` endpoints (the P7.6 online-config shape).
+DRIFT_WINDOW_SETTING = "guardrail_drift_window_days"
+DRIFT_FACTOR_SETTING = "guardrail_drift_factor"
+DRIFT_MIN_EVENTS_SETTING = "guardrail_drift_min_events"
+
+DEFAULT_DRIFT_WINDOW_DAYS = 7
+DEFAULT_DRIFT_FACTOR = 2.0
+DEFAULT_DRIFT_MIN_EVENTS = 10
+# The tick reads two windows, so the widest configurable window bounds how far
+# back any workspace's pass can reach.
+MAX_DRIFT_WINDOW_DAYS = 30
+
+_DRIFT_WINDOW_SETTING = DRIFT_WINDOW_SETTING
+_DRIFT_FACTOR_SETTING = DRIFT_FACTOR_SETTING
+_DRIFT_MIN_EVENTS_SETTING = DRIFT_MIN_EVENTS_SETTING
+
+# The feed's own definition of a firing (GP-D4, `guardrails_api._SIGNIFICANT`):
+# an action was applied, or the detector errored (fail-open leaves 'allow').
+# Duplicated rather than imported — `guardrails_api` is the API layer and the
+# gateway is reached from the worker, which never loads it.
+_SIGNIFICANT = "(action <> 'allow' OR detector_error)"
+
+
+def _drift_verdict(row: Any, target: GuardrailDriftTarget) -> tuple[float, float, bool]:
+    """`(rate, baseline_rate, tripped)` for one (detector, flow, version).
+
+    Rates are firings per run. The guards, in the order they matter:
+
+    - **no baseline runs** → nothing to compare against. A flow version that
+      did not exist a window ago cannot have *drifted*; calling its first busy
+      week a regression would make every new version alert.
+    - **below the event floor** → a rate over three firings is noise, and the
+      floor is what keeps a quiet flow from alerting on a rounding error.
+    - **no current runs** → the version stopped running; a rate of x/0 is not a
+      rate. (Firings without runs in the window can happen — an async verdict
+      lands after the run row's window — so this is a real case, not a
+      theoretical one.)
+    - **baseline rate of zero** → a check that never fired here now fires often
+      enough to clear the floor. No factor can be computed from zero, and this
+      is the clearest drift there is, so it trips.
+    """
+    events, runs = int(row.events), int(row.runs)
+    base_events, base_runs = int(row.base_events), int(row.base_runs)
+    rate = events / runs if runs else 0.0
+    baseline = base_events / base_runs if base_runs else 0.0
+    if not base_runs or events < target.min_events or not runs:
+        return rate, baseline, False
+    if baseline == 0.0:
+        return rate, baseline, True
+    return rate, baseline, rate > baseline * target.factor
 
 
 class PgGuardrailGateway:
@@ -207,10 +269,20 @@ class PgGuardrailGateway:
             text(
                 "UPDATE runs SET trust_status = :status, updated_at = now()"
                 " WHERE id = CAST(:run_id AS uuid)"
+                # RLS already fences this, but the predicate is written out:
+                # a statement whose tenant scoping lives only in the session
+                # changes meaning on a connection that bypasses RLS (a dev box
+                # still running as the owner), and this one writes.
+                " AND workspace_id = CAST(:workspace_id AS uuid)"
                 " AND array_position(CAST(:ladder AS text[]), trust_status)"
                 "   < array_position(CAST(:ladder AS text[]), :status)"
             ),
-            {"status": status, "run_id": record.run_id, "ladder": list(TRUST_STATUS_LADDER)},
+            {
+                "status": status,
+                "run_id": record.run_id,
+                "workspace_id": record.workspace_id,
+                "ladder": list(TRUST_STATUS_LADDER),
+            },
         )
 
     async def chunk_texts(self, workspace_id: str, chunk_ids: list[str]) -> list[str]:
@@ -248,3 +320,208 @@ class PgGuardrailGateway:
                 }
                 for row in rows
             ]
+
+    async def drift_targets(self) -> list[GuardrailDriftTarget]:
+        """OB2-T9: the workspaces worth a drift pass this tick, with their
+        thresholds — every workspace that recorded a firing in the two windows
+        the comparison spans. A workspace with no guardrail traffic has no rate
+        to compare, so it is not visited at all (the same shape as P7.6's
+        `list_online_targets`, which visits only sampling-enabled workspaces).
+
+        Runs without `app.workspace_id`: this is the one cross-tenant read in
+        the guardrail path, and it is the tick asking *which* tenants to visit.
+        It reads ids and settings only — never a decision, never a detail — and
+        every per-workspace statement after it is RLS-scoped as usual.
+        """
+        async with self._engine.begin() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT w.id,"
+                        f" COALESCE((w.settings->>'{_DRIFT_WINDOW_SETTING}')::int, :window)"
+                        "   AS window_days,"
+                        f" COALESCE((w.settings->>'{_DRIFT_FACTOR_SETTING}')::float, :factor)"
+                        "   AS factor,"
+                        f" COALESCE((w.settings->>'{_DRIFT_MIN_EVENTS_SETTING}')::int, :floor)"
+                        "   AS min_events"
+                        " FROM workspaces w"
+                        " WHERE EXISTS ("
+                        "  SELECT 1 FROM guardrail_events e"
+                        "  WHERE e.workspace_id = w.id"
+                        "   AND e.created_at >= now() - make_interval(days => :span)"
+                        "   AND e.flow_id IS NOT NULL)"
+                        " ORDER BY w.id"
+                    ),
+                    {
+                        "window": DEFAULT_DRIFT_WINDOW_DAYS,
+                        "factor": DEFAULT_DRIFT_FACTOR,
+                        "floor": DEFAULT_DRIFT_MIN_EVENTS,
+                        # The widest window any workspace can configure — a
+                        # narrower per-workspace setting simply sees less.
+                        "span": MAX_DRIFT_WINDOW_DAYS * 2,
+                    },
+                )
+            ).all()
+        return [
+            GuardrailDriftTarget(
+                workspace_id=str(row.id),
+                window_days=int(row.window_days),
+                factor=float(row.factor),
+                min_events=int(row.min_events),
+            )
+            for row in rows
+        ]
+
+    async def detect_drift(self, target: GuardrailDriftTarget) -> list[str]:
+        """One workspace's drift pass. Returns the alerts that *rose* this tick
+        (`"{detector}:{flow_id}:{version}"`), never the ones already alerting.
+
+        The measure is firings per run, per (detector, flow, flow_version): a
+        raw count would trip on a busy Monday, and the whole question is
+        whether the *proportion* of runs a check acts on has moved. "Firing"
+        is the feed's own definition of significant — an action was applied, or
+        the detector errored — so the alert and the feed can never disagree
+        about what happened.
+
+        Both halves come out of one statement over the 0060 index: the current
+        window, and the window of the same length immediately before it. The
+        baseline is trailing rather than a fixed reference score (P7.6 has a
+        promotion-gate baseline to compare against; a detector has no such
+        thing), which also means an alert resolves itself once the new rate has
+        been normal for a full window.
+        """
+        rising: list[str] = []
+        async with self._engine.begin() as conn:
+            await self._begin(conn, target.workspace_id)
+            rows = (
+                await conn.execute(
+                    text(
+                        "WITH fired AS ("
+                        "  SELECT detector, flow_id, flow_version,"
+                        "   count(*) FILTER (WHERE created_at >= now()"
+                        "     - make_interval(days => :window)) AS events,"
+                        "   count(*) FILTER (WHERE created_at < now()"
+                        "     - make_interval(days => :window)) AS base_events"
+                        "  FROM guardrail_events"
+                        "  WHERE workspace_id = CAST(:ws AS uuid)"
+                        "   AND created_at >= now() - make_interval(days => :span)"
+                        f"   AND {_SIGNIFICANT}"
+                        "   AND flow_id IS NOT NULL AND flow_version IS NOT NULL"
+                        "  GROUP BY detector, flow_id, flow_version),"
+                        " ran AS ("
+                        "  SELECT flow_id, flow_version,"
+                        "   count(*) FILTER (WHERE created_at >= now()"
+                        "     - make_interval(days => :window)) AS runs,"
+                        "   count(*) FILTER (WHERE created_at < now()"
+                        "     - make_interval(days => :window)) AS base_runs"
+                        "  FROM runs"
+                        "  WHERE workspace_id = CAST(:ws AS uuid)"
+                        "   AND created_at >= now() - make_interval(days => :span)"
+                        "  GROUP BY flow_id, flow_version)"
+                        " SELECT f.detector, f.flow_id, f.flow_version, f.events, f.base_events,"
+                        "  COALESCE(r.runs, 0) AS runs, COALESCE(r.base_runs, 0) AS base_runs,"
+                        "  a.active AS already_alerting"
+                        " FROM fired f"
+                        " LEFT JOIN ran r"
+                        "  ON r.flow_id = f.flow_id AND r.flow_version = f.flow_version"
+                        " LEFT JOIN guardrail_drift_alerts a"
+                        "  ON a.workspace_id = CAST(:ws AS uuid) AND a.detector = f.detector"
+                        "   AND a.flow_id = f.flow_id AND a.flow_version = f.flow_version"
+                    ),
+                    {
+                        "ws": target.workspace_id,
+                        "window": target.window_days,
+                        "span": target.window_days * 2,
+                    },
+                )
+            ).all()
+            for row in rows:
+                rate, baseline, tripped = _drift_verdict(row, target)
+                if tripped:
+                    if not row.already_alerting:
+                        rising.append(f"{row.detector}:{row.flow_id}:{row.flow_version}")
+                    await self._raise_drift_alert(conn, target, row, rate, baseline)
+                elif row.already_alerting:
+                    await conn.execute(
+                        text(
+                            "UPDATE guardrail_drift_alerts SET active = false,"
+                            " resolved_at = now(), updated_at = now(), rate = :rate,"
+                            " baseline_rate = :baseline"
+                            " WHERE workspace_id = CAST(:ws AS uuid)"
+                            "  AND detector = :detector AND flow_id = :flow_id"
+                            "  AND flow_version = :version"
+                        ),
+                        {
+                            "ws": target.workspace_id,
+                            "rate": rate,
+                            "baseline": baseline,
+                            "detector": str(row.detector),
+                            "flow_id": str(row.flow_id),
+                            "version": int(row.flow_version),
+                        },
+                    )
+        return rising
+
+    @staticmethod
+    async def _raise_drift_alert(
+        conn: AsyncConnection,
+        target: GuardrailDriftTarget,
+        row: Any,
+        rate: float,
+        baseline: float,
+    ) -> None:
+        """Upsert the alert row, and write the audit entry only on the rising
+        edge — an alert that is already active is the same event continuing,
+        and re-announcing it every tick is how an alert becomes noise."""
+        await conn.execute(
+            text(
+                "INSERT INTO guardrail_drift_alerts (workspace_id, detector, flow_id,"
+                " flow_version, active, rate, baseline_rate, events, runs)"
+                " VALUES (CAST(:ws AS uuid),"
+                "  :detector, :flow_id, :version, true, :rate, :baseline, :events, :runs)"
+                " ON CONFLICT ON CONSTRAINT guardrail_drift_alerts_key DO UPDATE SET"
+                "  active = true, rate = EXCLUDED.rate, baseline_rate = EXCLUDED.baseline_rate,"
+                "  events = EXCLUDED.events, runs = EXCLUDED.runs, updated_at = now(),"
+                # A re-trip starts a new episode: the timestamps describe *this*
+                # alert, not the first one this pair ever had.
+                "  first_alerted_at = CASE WHEN guardrail_drift_alerts.active"
+                "   THEN guardrail_drift_alerts.first_alerted_at ELSE now() END,"
+                "  resolved_at = NULL"
+            ),
+            {
+                "ws": target.workspace_id,
+                "detector": str(row.detector),
+                "flow_id": str(row.flow_id),
+                "version": int(row.flow_version),
+                "rate": rate,
+                "baseline": baseline,
+                "events": int(row.events),
+                "runs": int(row.runs),
+            },
+        )
+        if row.already_alerting:
+            return
+        await conn.execute(
+            text(
+                "INSERT INTO audit_log (workspace_id, actor_role, action, target_type,"
+                " target_id, outcome, metadata)"
+                " VALUES (CAST(:ws AS uuid),"
+                " 'system', 'guardrail.drift_alert', 'flow', :target, 'success',"
+                " CAST(:metadata AS jsonb))"
+            ),
+            {
+                "ws": target.workspace_id,
+                "target": str(row.flow_id),
+                "metadata": json.dumps(
+                    {
+                        "detector": str(row.detector),
+                        "flow_version": int(row.flow_version),
+                        "rate": round(rate, 4),
+                        "baseline_rate": round(baseline, 4),
+                        "factor": target.factor,
+                        "events": int(row.events),
+                        "runs": int(row.runs),
+                    }
+                ),
+            },
+        )

@@ -30,6 +30,7 @@ if TYPE_CHECKING:
         CodePackageResolveResult,
         EvalCaseOutcome,
         EvalPlan,
+        GuardrailDriftTarget,
         IngestPlan,
         IngestResult,
         OnlineEvalTarget,
@@ -538,6 +539,16 @@ class GuardrailGateway(Protocol):
         ...
 
     async def record_event(self, record: "GuardrailEventRecord") -> None: ...
+
+    async def drift_targets(self) -> list["GuardrailDriftTarget"]:
+        """OB2-T9: the workspaces this drift tick should visit, with their
+        thresholds. The one cross-tenant read in the guardrail path — it asks
+        *which* tenants to visit and reads nothing about a decision."""
+        ...
+
+    async def detect_drift(self, target: "GuardrailDriftTarget") -> list[str]:
+        """One workspace's drift pass; returns the alerts that rose."""
+        ...
 
     async def chunk_texts(self, workspace_id: str, chunk_ids: list[str]) -> list[str]: ...
 

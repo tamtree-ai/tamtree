@@ -18,6 +18,7 @@ import pytest
 from tamtree_engine import (
     TQ_DEFAULT,
     EngineSettings,
+    GuardrailDriftTarget,
     InMemoryObjectStore,
     PipelineWorkflow,
     RunInput,
@@ -165,6 +166,15 @@ class FakeGateway:
         return [f"text-of-{chunk_id}" for chunk_id in chunk_ids]
 
     async def policy_docs(self, workspace_id: str) -> list[dict[str, Any]]:
+        return []
+
+    # OB2-T9: the drift tick's half of the seam. This double is the inline/async
+    # tiers' gateway, so the pass is never exercised here — it satisfies the
+    # protocol and reports nothing to compare.
+    async def drift_targets(self) -> list[GuardrailDriftTarget]:
+        return []
+
+    async def detect_drift(self, target: GuardrailDriftTarget) -> list[str]:
         return []
 
 

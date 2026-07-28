@@ -33,6 +33,15 @@ from tamtree_sdk.guardrails import detector_tier
 
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.guardrail_gateway import (
+    DEFAULT_DRIFT_FACTOR,
+    DEFAULT_DRIFT_MIN_EVENTS,
+    DEFAULT_DRIFT_WINDOW_DAYS,
+    DRIFT_FACTOR_SETTING,
+    DRIFT_MIN_EVENTS_SETTING,
+    DRIFT_WINDOW_SETTING,
+    MAX_DRIFT_WINDOW_DAYS,
+)
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 logger = logging.getLogger(__name__)
@@ -139,6 +148,37 @@ class GuardrailEventOut(BaseModel):
     confidence: float
     detector_error: bool
     created_at: datetime
+
+
+class GuardrailDriftConfig(BaseModel):
+    """OB2-T9 thresholds, per workspace (the P7.6 online-config shape).
+
+    `window_days` is both the comparison window and the baseline window: the
+    rate over the last N days against the N days before those. `factor` is how
+    much higher the current rate must be, and `min_events` is the floor below
+    which a rate is arithmetic rather than a signal."""
+
+    window_days: int = Field(default=DEFAULT_DRIFT_WINDOW_DAYS, ge=1, le=MAX_DRIFT_WINDOW_DAYS)
+    factor: float = Field(default=DEFAULT_DRIFT_FACTOR, gt=1.0, le=100.0)
+    min_events: int = Field(default=DEFAULT_DRIFT_MIN_EVENTS, ge=1, le=10_000)
+
+
+class GuardrailDriftAlertOut(BaseModel):
+    """One firing rate that has moved, as the Trust page reads it."""
+
+    detector: str
+    flow_id: str
+    flow_version: int
+    flow_name: str | None = None
+    rate: float
+    baseline_rate: float
+    events: int
+    runs: int
+    first_alerted_at: datetime
+
+
+class GuardrailDriftAlerts(BaseModel):
+    items: list[GuardrailDriftAlertOut] = Field(default_factory=list)
 
 
 class GuardrailEventPage(BaseModel):
@@ -386,6 +426,100 @@ async def put_judge_profile(
                 {"key": _JUDGE_SETTING},
             )
     return JudgeProfileOut(profile_name=body.profile_name or None)
+
+
+# Declared before the `/{detector}` route for the same path-precedence reason
+# as `/judge-profile`.
+@guardrails_router.get("/drift-config")
+async def get_drift_config(ctx: WorkspaceDep, deps: DepsDep) -> GuardrailDriftConfig:
+    """The workspace's drift thresholds, defaults filled in for anything unset."""
+    defaults = GuardrailDriftConfig()
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT settings->>:window_key AS window_days,"
+                    " settings->>:factor_key AS factor,"
+                    " settings->>:events_key AS min_events FROM workspaces"
+                    " WHERE id = NULLIF(current_setting('app.workspace_id', true), '')::uuid"
+                ),
+                {
+                    "window_key": DRIFT_WINDOW_SETTING,
+                    "factor_key": DRIFT_FACTOR_SETTING,
+                    "events_key": DRIFT_MIN_EVENTS_SETTING,
+                },
+            )
+        ).first()
+    if row is None:
+        return defaults
+    return GuardrailDriftConfig(
+        window_days=int(row.window_days) if row.window_days is not None else defaults.window_days,
+        factor=float(row.factor) if row.factor is not None else defaults.factor,
+        min_events=int(row.min_events) if row.min_events is not None else defaults.min_events,
+    )
+
+
+@guardrails_router.put("/drift-config")
+async def put_drift_config(
+    body: GuardrailDriftConfig, ctx: WorkspaceDep, deps: DepsDep
+) -> GuardrailDriftConfig:
+    """Persist the drift thresholds. Numeric values go through
+    `to_jsonb(CAST(... AS double precision))` for the reason the online-eval
+    endpoint documents: asyncpg would otherwise store the number as a JSON
+    string, and the tick's `::int`/`::float` casts would fail on read."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        for setting, value in (
+            (DRIFT_WINDOW_SETTING, float(body.window_days)),
+            (DRIFT_FACTOR_SETTING, body.factor),
+            (DRIFT_MIN_EVENTS_SETTING, float(body.min_events)),
+        ):
+            await conn.execute(
+                text(
+                    "UPDATE workspaces SET settings = jsonb_set(settings, :path,"
+                    " to_jsonb(CAST(:value AS double precision)), true), updated_at = now()"
+                    " WHERE id = NULLIF(current_setting('app.workspace_id', true), '')::uuid"
+                ),
+                {"path": [setting], "value": value},
+            )
+    return body
+
+
+@guardrails_router.get("/drift-alerts")
+async def list_drift_alerts(ctx: WorkspaceDep, deps: DepsDep) -> GuardrailDriftAlerts:
+    """The checks whose firing rate is currently elevated, worst first.
+
+    Active alerts only: a resolved row is history, and the page's question is
+    "what should I look at now?". The flow name is joined in because an alert
+    that names a uuid asks the reader to go and look it up."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT a.detector, a.flow_id, a.flow_version, a.rate, a.baseline_rate,"
+                    " a.events, a.runs, a.first_alerted_at, f.name AS flow_name"
+                    " FROM guardrail_drift_alerts a"
+                    " LEFT JOIN flows f ON f.id = a.flow_id"
+                    " WHERE a.active"
+                    " ORDER BY a.rate DESC, a.first_alerted_at DESC LIMIT 50"
+                )
+            )
+        ).all()
+    return GuardrailDriftAlerts(
+        items=[
+            GuardrailDriftAlertOut(
+                detector=str(row.detector),
+                flow_id=str(row.flow_id),
+                flow_version=int(row.flow_version),
+                flow_name=str(row.flow_name) if row.flow_name else None,
+                rate=float(row.rate),
+                baseline_rate=float(row.baseline_rate),
+                events=int(row.events),
+                runs=int(row.runs),
+                first_alerted_at=row.first_alerted_at,
+            )
+            for row in rows
+        ]
+    )
 
 
 @guardrails_router.get("/stats")

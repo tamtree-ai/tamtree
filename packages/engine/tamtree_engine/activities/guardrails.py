@@ -28,7 +28,13 @@ from temporalio.exceptions import ApplicationError
 
 # Temporal resolves activity type hints at runtime (Pydantic converter), so
 # the payload models must be real imports, not type-only.
-from tamtree_engine.models import AsyncGuardrailInput, RunInput
+from tamtree_engine.models import (
+    AsyncGuardrailInput,
+    GuardrailDriftResult,
+    GuardrailDriftTarget,
+    GuardrailDriftTargets,
+    RunInput,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -340,6 +346,27 @@ class GuardrailActivities:
                     ),
                     workspace_id=inp.run.workspace_id,
                 )
+
+    @activity.defn
+    async def list_drift_targets(self) -> GuardrailDriftTargets:
+        """OB2-T9: which workspaces this drift tick should visit, and with what
+        thresholds. A worker booted without the guardrail seam (the CLI local
+        runner, the kernel smoke) has nothing to compare and reports none."""
+        gateway = self._ctx.guardrails
+        if gateway is None:
+            return GuardrailDriftTargets()
+        return GuardrailDriftTargets(targets=await gateway.drift_targets())
+
+    @activity.defn
+    async def detect_guardrail_drift(self, target: GuardrailDriftTarget) -> GuardrailDriftResult:
+        """One workspace's drift pass: compare each (detector, flow, version)'s
+        firing rate per run against the window before it, and raise or resolve
+        the alert. Per workspace rather than one sweep, so a tenant whose pass
+        raises does not cost every other tenant its tick."""
+        gateway = self._ctx.guardrails
+        if gateway is None:
+            return GuardrailDriftResult()
+        return GuardrailDriftResult(alerts=await gateway.detect_drift(target))
 
     async def _load_texts(self, inp: "AsyncGuardrailInput") -> tuple[list[str], list[str]]:
         """The response text(s) to judge plus any captured chunk ids: the

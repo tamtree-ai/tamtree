@@ -15,12 +15,14 @@ from datetime import timedelta
 from tamtree_engine import (
     TQ_DEFAULT,
     BinaryGcInput,
+    GuardrailDriftInput,
     OnlineEvalTickInput,
     PartitionMaintenanceInput,
     TraceRetentionInput,
 )
 from tamtree_engine.workflows import (
     BinaryGcWorkflow,
+    GuardrailDriftWorkflow,
     OnlineEvalWorkflow,
     PartitionMaintenanceWorkflow,
     TraceRetentionWorkflow,
@@ -38,10 +40,12 @@ from temporalio.client import (
 
 __all__ = [
     "BINARY_GC_SCHEDULE_ID",
+    "GUARDRAIL_DRIFT_SCHEDULE_ID",
     "ONLINE_EVAL_SCHEDULE_ID",
     "PARTITION_MAINTENANCE_SCHEDULE_ID",
     "TRACE_RETENTION_SCHEDULE_ID",
     "ensure_binary_gc_schedule",
+    "ensure_guardrail_drift_schedule",
     "ensure_online_eval_schedule",
     "ensure_partition_maintenance_schedule",
     "ensure_trace_retention_schedule",
@@ -65,6 +69,13 @@ _TRACE_RETENTION_INTERVAL_HOURS = 24
 # T9.2 orphan-scratch GC runs daily — the TTL is measured in days (default 30d),
 # so an hourly cadence would just re-list the bucket for nothing.
 _GC_INTERVAL_HOURS = 24
+
+GUARDRAIL_DRIFT_SCHEDULE_ID = "tamtree-guardrail-drift"
+
+# OB2-T9: the comparison spans two multi-day windows, so a rate cannot move
+# meaningfully between two hourly ticks — a daily cadence is as fine-grained as
+# the measure is, and each tick is two aggregate reads per workspace.
+_DRIFT_INTERVAL_HOURS = 24
 
 PARTITION_MAINTENANCE_SCHEDULE_ID = "tamtree-partition-maintenance"
 
@@ -142,6 +153,28 @@ async def ensure_partition_maintenance_schedule(client: Client) -> None:
                     intervals=[
                         ScheduleIntervalSpec(every=timedelta(hours=_PARTITION_INTERVAL_HOURS))
                     ]
+                ),
+                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+            ),
+        )
+
+
+async def ensure_guardrail_drift_schedule(client: Client) -> None:
+    """Create the daily guardrail-drift Schedule if it does not exist yet
+    (OB2-T9). Overlap SKIP: a slow pass is never doubled, and the next tick
+    re-reads the same trailing windows, so nothing is missed by skipping."""
+    with contextlib.suppress(ScheduleAlreadyRunningError):
+        await client.create_schedule(
+            GUARDRAIL_DRIFT_SCHEDULE_ID,
+            Schedule(
+                action=ScheduleActionStartWorkflow(
+                    GuardrailDriftWorkflow.run,
+                    GuardrailDriftInput(),
+                    id="guardrail-drift-tick",
+                    task_queue=TQ_DEFAULT,
+                ),
+                spec=ScheduleSpec(
+                    intervals=[ScheduleIntervalSpec(every=timedelta(hours=_DRIFT_INTERVAL_HOURS))]
                 ),
                 policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
             ),

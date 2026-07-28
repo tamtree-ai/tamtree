@@ -296,18 +296,39 @@ tamtree.dev/plugin-set-hash: {{ .Values.plugins.setHash | default "none" | quote
      external database is the operator's to have ready. The non-recovery itself
      is an application behaviour and is referred, not fixed here — this only
      removes the deterministic race. */}}
+     Waiting for the *port* is not enough, which is the trap here. Helm creates
+     Deployments before post-install hooks, so on every fresh install the api
+     starts before `provision-roles` has given `tamtree_app` a LOGIN — it fails
+     with `InvalidPasswordError`, and **it never recovers**, even once the role
+     is valid. Verified: `psql` authenticates while the api is still 500ing 90
+     seconds later, no restart. So this gates on the runtime credential actually
+     authenticating, not on the socket being open. */}}
 {{- define "tamtree.waitForPostgres" -}}
 {{- if .Values.postgresql.enabled }}
 initContainers:
-  - name: wait-postgres
-    image: busybox:1.36
+  - name: wait-db
+    image: {{ include "tamtree.image" . }}
     command:
-      - sh
+      - python
       - -c
       - |
-        until nc -z {{ include "tamtree.fullname" . }}-postgresql 5432; do
-          echo "waiting for postgres..."; sleep 2;
-        done
+        import asyncio, os, sys, asyncpg
+        url = os.environ["TAMTREE_DATABASE_URL_RUNTIME"].replace("+asyncpg", "")
+        async def main() -> None:
+            for _ in range(150):
+                try:
+                    conn = await asyncpg.connect(url, timeout=5)
+                except Exception as exc:
+                    print(f"waiting for the runtime role: {type(exc).__name__}", flush=True)
+                    await asyncio.sleep(2)
+                else:
+                    await conn.close()
+                    print("runtime role authenticates", flush=True)
+                    return
+            sys.exit("runtime role never became usable")
+        asyncio.run(main())
+    envFrom:
+      {{- include "tamtree.envFrom" . | nindent 6 }}
     securityContext:
       {{- include "tamtree.containerSecurityContext" . | nindent 6 }}
 {{- end }}

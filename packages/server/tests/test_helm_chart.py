@@ -46,7 +46,7 @@ def test_default_render_is_multi_node_s3() -> None:
 
 def test_secd2_security_context_on_every_tamtree_pod() -> None:
     out = _template()
-    # api + webhook + 3 worker pools, each now with a wait-postgres
+    # api + webhook + 3 worker pools, each now with a wait-db
     # initContainer (10) + migrate (container + init) + provision-roles
     # + namespaces job = 14 Tamtree containers, each hardened per SEC-D2.
     assert out.stdout.count("readOnlyRootFilesystem: true") == 14
@@ -722,7 +722,7 @@ def test_app_pods_wait_for_bundled_postgres() -> None:
     working. Only for the bundled Postgres; an external one is the operator's."""
     for doc in _app_deployments():
         inits = {c["name"] for c in doc["spec"]["template"]["spec"].get("initContainers", [])}
-        assert "wait-postgres" in inits, doc["metadata"]["name"]
+        assert "wait-db" in inits, doc["metadata"]["name"]
 
     external = _app_deployments(
         "--set",

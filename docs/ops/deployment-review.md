@@ -50,6 +50,7 @@ reading one file. Re-verify before acting on a row — this document ages the mo
 | 25 | **The production image did not build at all** — two workspace members were never copied | **fixed in P1.2** |
 | 26 | **The JavaScript Code node cannot start on any Linux deployment** — `RLIMIT_NPROC=64` is below what Deno needs; macOS ignores the limit and CI never installs Deno, so the tests skip | **referred** |
 | 27 | **A worker gives no sign that it has started** — no logs, no probes, so k8s reports Ready before it polls | **referred** |
+| 28 | **The API never recovers from a failed DB authentication** — every fresh `helm install` hits it; `/api/health` stays 200 throughout | mitigated in **P5.2**, root cause **referred** |
 
 ---
 
@@ -651,3 +652,42 @@ against a dead port would fail the pod outright rather than merely fail to infor
 
 Deployment-side mitigation available today: set `config.metricsPort`, which gives the worker an
 HTTP server, and a probe becomes possible. That is a workaround, not the fix.
+
+## 28. The API never recovers from a failed database authentication
+
+Found while running `helm-smoke` by hand (CI having been billing-blocked since 2026-07-05). It is
+the reason a fresh `helm install` produces a stack that looks healthy and serves 500s.
+
+**The sequence, which is not a race but the chart's normal ordering.** Helm creates the Deployments
+*before* it runs post-install hooks. So on every fresh install the api starts, connects as
+`tamtree_app`, and fails — `provision-roles` has not yet given that role a LOGIN:
+
+```
+asyncpg.exceptions.InvalidPasswordError: password authentication failed for user "tamtree_app"
+```
+
+`provision-roles` then completes and the credential becomes valid. **The api does not notice.**
+Verified directly: `psql` authenticating as `tamtree_app` from inside the cluster succeeds while the
+api is still returning 500 from `/api/keys` ninety seconds later, with no restart. Restarting the
+pod fixes it every time.
+
+**Why nothing catches it:**
+
+- `/api/health` returns **200** throughout, so the pod is Ready and `kubectl rollout status` is
+  clean. The readiness probe does not touch the database.
+- The failure only shows on a request that needs the database — which the smoke does, and a health
+  check does not.
+
+This is the same shape as §27 and as the metrics-port defect: **healthy and not working**. Three
+independent instances in one session is a pattern worth naming — readiness in this system means "the
+process is up", not "the process can do its job".
+
+**Disposition: mitigated in P5.2, root cause referred.** The chart now gates every app pod behind a
+`wait-db` initContainer that waits for the *runtime credential to authenticate*, not merely for
+Postgres to accept TCP — an earlier version of this fix waited on the port and did not help, because
+the port was never the problem. That makes a clean install deterministic (verified: `helm install`
+→ smoke passes with no restart).
+
+The non-recovery itself belongs to whoever owns the api's connection pool. Two things worth fixing
+there: retrying a failed pool rather than latching it, and making readiness reflect database
+reachability so a pod that cannot serve is not reported as able to.

@@ -1301,6 +1301,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#28-the-api-never-recovers-from-a-failed-database-authentication" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        28. The API never recovers from a failed database authentication
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1766,6 +1777,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#28-the-api-never-recovers-from-a-failed-database-authentication" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        28. The API never recovers from a failed database authentication
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1962,6 +1984,11 @@ reading one file. Re-verify before acting on a row — this document ages the mo
 <td>27</td>
 <td><strong>A worker gives no sign that it has started</strong> — no logs, no probes, so k8s reports Ready before it polls</td>
 <td><strong>referred</strong></td>
+</tr>
+<tr>
+<td>28</td>
+<td><strong>The API never recovers from a failed DB authentication</strong> — every fresh <code>helm install</code> hits it; <code>/api/health</code> stays 200 throughout</td>
+<td>mitigated in <strong>P5.2</strong>, root cause <strong>referred</strong></td>
 </tr>
 </tbody>
 </table>
@@ -2544,6 +2571,36 @@ listens on: P4.3 already declined to point a PodMonitor at one for the same reas
 against a dead port would fail the pod outright rather than merely fail to inform.</p>
 <p>Deployment-side mitigation available today: set <code>config.metricsPort</code>, which gives the worker an
 HTTP server, and a probe becomes possible. That is a workaround, not the fix.</p>
+<h2 id="28-the-api-never-recovers-from-a-failed-database-authentication">28. The API never recovers from a failed database authentication<a class="headerlink" href="#28-the-api-never-recovers-from-a-failed-database-authentication" title="Permanent link">&para;</a></h2>
+<p>Found while running <code>helm-smoke</code> by hand (CI having been billing-blocked since 2026-07-05). It is
+the reason a fresh <code>helm install</code> produces a stack that looks healthy and serves 500s.</p>
+<p><strong>The sequence, which is not a race but the chart's normal ordering.</strong> Helm creates the Deployments
+<em>before</em> it runs post-install hooks. So on every fresh install the api starts, connects as
+<code>tamtree_app</code>, and fails — <code>provision-roles</code> has not yet given that role a LOGIN:</p>
+<div class="highlight"><pre><span></span><code>asyncpg.exceptions.InvalidPasswordError: password authentication failed for user &quot;tamtree_app&quot;
+</code></pre></div>
+<p><code>provision-roles</code> then completes and the credential becomes valid. <strong>The api does not notice.</strong>
+Verified directly: <code>psql</code> authenticating as <code>tamtree_app</code> from inside the cluster succeeds while the
+api is still returning 500 from <code>/api/keys</code> ninety seconds later, with no restart. Restarting the
+pod fixes it every time.</p>
+<p><strong>Why nothing catches it:</strong></p>
+<ul>
+<li><code>/api/health</code> returns <strong>200</strong> throughout, so the pod is Ready and <code>kubectl rollout status</code> is
+  clean. The readiness probe does not touch the database.</li>
+<li>The failure only shows on a request that needs the database — which the smoke does, and a health
+  check does not.</li>
+</ul>
+<p>This is the same shape as §27 and as the metrics-port defect: <strong>healthy and not working</strong>. Three
+independent instances in one session is a pattern worth naming — readiness in this system means "the
+process is up", not "the process can do its job".</p>
+<p><strong>Disposition: mitigated in P5.2, root cause referred.</strong> The chart now gates every app pod behind a
+<code>wait-db</code> initContainer that waits for the <em>runtime credential to authenticate</em>, not merely for
+Postgres to accept TCP — an earlier version of this fix waited on the port and did not help, because
+the port was never the problem. That makes a clean install deterministic (verified: <code>helm install</code>
+→ smoke passes with no restart).</p>
+<p>The non-recovery itself belongs to whoever owns the api's connection pool. Two things worth fixing
+there: retrying a failed pool rather than latching it, and making readiness reflect database
+reachability so a pod that cannot serve is not reported as able to.</p>
 
 
 

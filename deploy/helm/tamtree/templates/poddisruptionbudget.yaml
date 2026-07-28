@@ -1,0 +1,51 @@
+{{/* P5.2 — one PodDisruptionBudget per multi-replica Tamtree Deployment.
+
+     Single-replica Deployments are skipped on purpose. `maxUnavailable: 1` on a
+     one-replica Deployment permits the eviction it was meant to prevent, and
+     the `minAvailable: 1` alternative can never be satisfied — a node drain
+     would block indefinitely. Neither is a budget; both are noise that looks
+     like protection. Run two replicas of whatever you want protected.
+
+     Worker pools under KEDA have no static replica count to read, so their
+     budget follows `keda.minReplicas` — the floor KEDA guarantees. */}}
+{{- if .Values.podDisruptionBudget.enabled }}
+{{- $root := . }}
+{{- range $role := list "api" "webhook" }}
+{{- $cfg := index $root.Values $role }}
+{{- if gt (int $cfg.replicas) 1 }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "tamtree.fullname" $root }}-{{ $role }}
+  labels:
+    {{- include "tamtree.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $role }}
+spec:
+  maxUnavailable: {{ $root.Values.podDisruptionBudget.maxUnavailable }}
+  selector:
+    matchLabels:
+      {{- include "tamtree.selectorLabels" $root | nindent 6 }}
+      app.kubernetes.io/component: {{ $role }}
+---
+{{- end }}
+{{- end }}
+{{- range $name, $pool := .Values.workers }}
+{{- $floor := ternary (int $pool.keda.minReplicas) (int $pool.replicas) $root.Values.keda.enabled }}
+{{- if gt $floor 1 }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "tamtree.fullname" $root }}-worker-{{ $name }}
+  labels:
+    {{- include "tamtree.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: worker-{{ $name }}
+spec:
+  maxUnavailable: {{ $root.Values.podDisruptionBudget.maxUnavailable }}
+  selector:
+    matchLabels:
+      {{- include "tamtree.selectorLabels" $root | nindent 6 }}
+      app.kubernetes.io/component: worker-{{ $name }}
+---
+{{- end }}
+{{- end }}
+{{- end }}

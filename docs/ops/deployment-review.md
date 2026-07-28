@@ -41,13 +41,14 @@ reading one file. Re-verify before acting on a row — this document ages the mo
 | 16 | ~20 settings exist in code and in no deploy artifact | fixed in P2.5 + P5.5 |
 | 17 | `values.schema.json` validates almost nothing added since July | fixed in P5.5 |
 | 18 | No CI gate on plugin-set drift | fixed in P2.5 |
-| 19 | K8s writability and ephemeral-disk sizing are unverified | fixed in P5.2, sized in P1.3 |
+| 19 | K8s writability and ephemeral-disk sizing are unverified — **the chart ran every pod as a uid that does not exist in the image** | **fixed in P5.2** |
 | 20 | The API process now makes arbitrary outbound HTTP | fixed in P5.2 |
 | 21 | The `webhook` component never reports its plugin-set hash | **referred** |
 | 22 | The curated Media node needs `ffmpeg`, which the image does not install | **referred** |
 | 23 | Nothing creates future table partitions — trace rows drop silently after ~2 months | **referred**, visibility owned by P2.3/P3.3/P4.2 |
 | 24 | `journey.sh` is documented as release-blocking CI and is in no workflow | **referred** |
 | 25 | **The production image did not build at all** — two workspace members were never copied | **fixed in P1.2** |
+| 26 | **The JavaScript Code node cannot start on any Linux deployment** — `RLIMIT_NPROC=64` is below what Deno needs; macOS ignores the limit and CI never installs Deno, so the tests skip | **referred** |
 
 ---
 
@@ -336,7 +337,23 @@ Two unverified assumptions in the current chart:
   (`packages/server/tamtree_server/code_package_store.py:47-52`) on an **unsized `emptyDir`** — a
   node disk-pressure risk, and a cold cache on every pod roll.
 
-**Disposition: fixed in P5.2, sized in P1.3.**
+**Disposition: proved in P5.2 — and it was worse than "unverified".** Both assumptions were
+tested by running the production image under the pod's exact posture
+(`--read-only`, tmpfs on `/tmp` and the sandbox dir, dropping to the pod's uid). Findings:
+
+1. **The chart ran every pod as a uid that does not exist in the image.** `_helpers.tpl` set
+   `runAsUser: 1000`; the image's `tamtree` user is **999** (`useradd --system`). Reads still
+   worked, because the venv and static assets are world-readable — which is exactly why the kind
+   smoke stayed green and nobody noticed. Anything resolving a home directory or depending on
+   ownership of an image-created path did not. Deno resolves its cache directory from the passwd
+   entry, found none for uid 1000, and failed with *"Could not resolve global Deno cache
+   directory"* before running a line of user code. **Fixed in P5.2:** the chart now renders 999.
+   Verify with `docker run --rm --entrypoint id tamtree:local`.
+2. **The `/tmp` and sandbox emptyDirs are now sized** (`ephemeral.tmpSizeLimit`,
+   `ephemeral.sandboxSizeLimit`). Unsized, one pod filling the node's ephemeral storage evicts
+   every pod on that node; with a limit the kubelet evicts only the pod that crossed its own.
+
+**But JavaScript Code nodes still do not run on Linux, for a reason outside this chart** — see §26.
 
 ## 20. The API process makes arbitrary outbound HTTP
 
@@ -432,3 +449,41 @@ copies are enough: uv needs the member to *resolve*, not to install.
 - Nothing in the repository would have caught this except building the image. If `build-image` is
   in fact red on `main`, the more interesting question is why that was not noticed — that is a CI
   signal problem, not a Dockerfile problem.
+
+## 26. The JavaScript Code node cannot start on any Linux deployment
+
+Found while proving §19. **`RLIMIT_NPROC = 64`** (`packages/nodes/tamtree_nodes/sandbox.py:49`,
+applied in `_child_setup`) is below what Deno needs to create its worker threads, so every
+JavaScript Code node dies at startup:
+
+```
+Deno could not start: unable to create worker threads.
+This usually happens when running in a container with a low PID limit.
+Platform: linux aarch64   Version: 2.9.3
+```
+
+Reproduce inside the image:
+
+```sh
+docker run --rm --entrypoint /app/.venv/bin/python tamtree:local -c '
+import resource, subprocess
+open("/tmp/m.js","w").write("console.log(1)")
+p = subprocess.run(["deno","run","--quiet","/tmp/m.js"],
+    preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_NPROC,(64,64)),
+    env={"PATH":"/usr/local/bin:/usr/bin:/bin"}, capture_output=True, text=True)
+print(p.returncode, p.stderr)'
+```
+
+This affects **every Linux shape** — Compose and Kubernetes alike, not just the hardened pod.
+Two things hid it:
+
+- **macOS silently refuses `RLIMIT_NPROC`.** `_child_setup` suppresses the refusal by design (so
+  laptop development keeps working), so all 14 JavaScript tests pass on a developer machine and
+  would fail on any Linux host.
+- **CI never runs them.** Deno is installed in no workflow, so `needs_deno` skips the entire file.
+  The one platform that would catch this is the one platform the tests never run on.
+
+**Disposition: referred, not fixed here.** `RLIMIT_NPROC` is a SEC-D1 sandbox control; raising it
+is a security decision for the nodes/extensibility track, not a deployment one. The deployment-side
+recommendation is to install Deno in CI so the tests stop skipping — a gate that skips is not a
+gate. Python Code nodes are unaffected.

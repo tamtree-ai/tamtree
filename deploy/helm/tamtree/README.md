@@ -60,6 +60,43 @@ a first-choice eviction candidate exactly when the node is under pressure. Limit
 load headroom. Per-service behaviour *under load* is still unmeasured — see
 `docs/ops/sizing.md` § "What is not measured".
 
+## Disruption budgets
+
+`podDisruptionBudget.enabled` renders one PDB per **multi-replica** Deployment. Single-replica
+Deployments are skipped deliberately: `maxUnavailable: 1` on one replica permits the eviction it
+was meant to prevent, and `minAvailable: 1` there can never be satisfied, so it blocks node drains
+forever. A budget you cannot drain past is worse than no budget. Run two replicas of anything you
+want protected. Worker pools under KEDA have no static replica count, so their budgets follow
+`keda.minReplicas` — the floor KEDA guarantees.
+
+A PDB covers *voluntary* disruption only: node drains, cluster upgrades, autoscaler scale-down. A
+node failing is not negotiable and no budget changes that.
+
+## Ephemeral disk
+
+Under `readOnlyRootFilesystem` only `/tmp` and `/var/tamtree/sandbox` are writable, and both are
+emptyDirs drawing on the node's ephemeral storage. `/tmp` carries the code-package cache
+(`config.codePackages.cacheDir`) at up to `setMaxMb` (250 MB) **per package set**, plus every
+per-invocation sandbox workdir — so it is a real ceiling, not a theoretical one. `ephemeral.tmpSizeLimit`
+bounds it. Unsized, one pod filling the node's disk evicts every pod on that node; with a limit the
+kubelet evicts only the pod that crossed its own. Raise it if your flows import many distinct
+package sets, and check the node has the ephemeral storage to back it.
+
+## Pod UID
+
+Pods run as **uid/gid 999** — the `tamtree` user the image creates. If you build your own image
+with a different uid, override `podSecurityContext`. (This said 1000 until P5.2, which is a uid the
+image has no passwd entry for. Reads worked, so most things did; anything resolving a home
+directory did not.)
+
+## JavaScript Code nodes do not run on Kubernetes
+
+Known limitation, and not a chart one. The sandbox applies `RLIMIT_NPROC = 64` (SEC-D1), which is
+below what Deno needs to create its worker threads, so a JavaScript Code node fails at startup on
+**any Linux host** — Compose included. Python Code nodes are unaffected. Tracked as §26 of
+[deployment-review.md](../../../docs/ops/deployment-review.md); the fix belongs to the sandbox
+owners, since the limit is a security control.
+
 ## NetworkPolicy and your CNI
 
 `networkPolicy.enabled` renders a default-deny policy plus the narrow allowances the

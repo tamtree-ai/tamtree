@@ -129,7 +129,7 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       securityContext:
-        {{- include "tamtree.podSecurityContext" . | nindent 8 }}
+        {{- include "tamtree.thirdPartyPodSecurityContext" . | nindent 8 }}
       containers:
         - name: temporal-namespaces
           image: {{ .Values.temporal.adminToolsImage }}

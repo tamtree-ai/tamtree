@@ -176,9 +176,94 @@ plugins:
   setHash: ""
 
 # SEC-D2 container posture is applied to every Tamtree pod from _helpers.tpl;
-# these merge on top if an operator needs to override.
+# these merge on top if an operator needs to override. Note the pods run as
+# uid/gid 999 — the image's `tamtree` user. Override both here if you rebuild
+# the image with a different uid.
 podSecurityContext: {}
 securityContext: {}
+
+# -- Ephemeral disk (SEC-D2 readOnlyRootFilesystem) ---------------------------
+# Under a read-only root only these two paths are writable, and both are
+# emptyDirs drawing on the node's ephemeral storage. Unsized, one pod filling
+# the node's disk evicts every pod on it; with a sizeLimit the kubelet evicts
+# only the pod that crossed its own ceiling.
+#
+# /tmp holds the code-package cache (config.codePackages.cacheDir) at up to
+# `setMaxMb` (250 MB) per package set, plus every per-invocation sandbox
+# workdir. The default below allows roughly three resident package sets plus
+# scratch. Raise it if your flows import many distinct package sets; check the
+# node has the ephemeral storage to back it.
+ephemeral:
+  tmpSizeLimit: 1Gi
+  sandboxSizeLimit: 512Mi
+
+# -- Disruption budgets (P5.2) ------------------------------------------------
+# A PDB keeps a voluntary disruption (node drain, cluster upgrade, autoscaler
+# scale-down) from taking every replica of a role at once. It does nothing for
+# involuntary disruption — a node failing is not negotiable.
+#
+# Deployments with a single replica are deliberately SKIPPED even when this is
+# enabled: `maxUnavailable: 1` on one replica permits the eviction anyway, and
+# `minAvailable: 1` on one replica can never be satisfied, so it blocks node
+# drains forever. A budget you cannot drain past is worse than none. Run two
+# replicas of anything you want protected — see values-medium.yaml.
+podDisruptionBudget:
+  enabled: false
+  maxUnavailable: 1
+
+# -- Topology spread (P5.2) ---------------------------------------------------
+# Zone-level spread so losing a zone does not take every replica of a role.
+# `ScheduleAnyway` keeps single-zone and single-node clusters schedulable —
+# `DoNotSchedule` there leaves pods Pending rather than merely unbalanced.
+topologySpread:
+  enabled: false
+  topologyKey: topology.kubernetes.io/zone
+  maxSkew: 1
+  whenUnsatisfiable: ScheduleAnyway
+
+# -- NetworkPolicy (P5.2, default off) ----------------------------------------
+# Default-deny for every Tamtree pod, plus the narrow allowances the
+# architecture actually needs. The policy is short because the architecture is:
+# there is **no east-west HTTP** between Tamtree services — they coordinate
+# through Postgres, Redis and Temporal, never by calling each other — so no rule
+# permits one Tamtree pod to reach another.
+#
+# ⚠️ Kubernetes only enforces NetworkPolicy if your CNI implements it. Calico,
+# Cilium and Antrea do; kind's default kindnet and several managed defaults do
+# not. On a CNI that ignores policy these objects still render and still appear
+# in `kubectl get networkpolicy` — you get the paperwork of a network boundary
+# and none of the enforcement. Confirm before relying on it.
+networkPolicy:
+  enabled: false
+  # Namespace the ingress controller runs in; its pods are the only source
+  # allowed to reach api/webhook. Empty ⇒ allow from any namespace (correct
+  # only if you have no ingress controller and port-forward instead).
+  ingressControllerNamespace: ingress-nginx
+  # Namespace Prometheus runs in, so scrapes are not denied along with
+  # everything else. Empty ⇒ no scrape allowance rendered.
+  monitoringNamespace: monitoring
+  # Worker pools call model providers, so they need egress off-cluster.
+  # Corrected 2026-07-27: **so does the api pod.** Declarative-extension spec
+  # probes (H4) and `load_options` (H5) execute author-supplied HTTP specs in
+  # the API process on user request, behind SafeHttpClient and the private-range
+  # egress block. "Only workers talk out" stopped being true when those shipped.
+  # Set false only if you use neither feature — a probe will then hang until it
+  # times out rather than fail cleanly, which is worth knowing before you flip
+  # it.
+  apiInternetEgress: true
+  # Extra egress destinations for infrastructure that is NOT in this cluster —
+  # managed Postgres, Redis, Temporal Cloud, S3. Default-deny egress blocks
+  # these; without at least one entry a preset with bundled infra off cannot
+  # reach its database. Each entry: {cidr, ports: [{port, protocol}]}.
+  externalInfra: []
+  # CIDRs excluded from the internet-egress rule. The defaults are the private
+  # ranges, mirroring TAMTREE_EGRESS_BLOCK_PRIVATE (config.egressBlockPrivate)
+  # so the network enforces at L3 what the application enforces in code.
+  privateCidrs:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 169.254.0.0/16
 
 # -- Resource defaults: where these numbers come from -------------------------
 # Every request/limit below is anchored to a measured per-service idle RSS taken
@@ -354,7 +439,12 @@ temporal:
   # (dedicated PG), then point config.temporal.address at its frontend service.
   enabled: true
   image: temporalio/auto-setup:1.28.1
-  adminToolsImage: temporalio/admin-tools:1.28.1
+  # NB: admin-tools publishes **compound** tags only — there is no plain
+  # `1.28.1`. The chart carried one until P5.2, so the post-install
+  # temporal-namespaces hook could never pull its image and `helm install` with
+  # bundled Temporal could not complete. Verify a tag before bumping it:
+  #   docker manifest inspect temporalio/admin-tools:<tag>
+  adminToolsImage: temporalio/admin-tools:1.28.1-tctl-1.18.4-cli-1.4.1
   resources:
     requests: { cpu: 100m, memory: 256Mi }
 

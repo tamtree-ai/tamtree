@@ -56,12 +56,41 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- end -}}
 
-{{/* SEC-D2 pod-level security context. */}}
+{{/* SEC-D2 pod-level security context.
+
+     The UID must match the image's `tamtree` user, which is **999** (the uid
+     `useradd --system` assigns in deploy/docker/Dockerfile). This said 1000
+     until P5.2, and 1000 exists in no passwd entry in the image — so every pod
+     ran as a user the container did not know about. Reads still worked (the
+     venv and static assets are world-readable, which is why the kind smoke
+     stayed green), but anything resolving a home directory or depending on
+     ownership of an image-created path did not. The concrete casualty was the
+     JavaScript Code node: Deno resolves its cache directory from the passwd
+     entry, found none, and failed before it ran a line of user code.
+
+     Override via `podSecurityContext` if you rebuild the image with a
+     different uid. */}}
 {{- define "tamtree.podSecurityContext" -}}
 runAsNonRoot: true
-runAsUser: 1000
-runAsGroup: 1000
-fsGroup: 1000
+runAsUser: 999
+runAsGroup: 999
+fsGroup: 999
+seccompProfile:
+  type: RuntimeDefault
+{{- with .Values.podSecurityContext }}
+{{ toYaml . }}
+{{- end }}
+{{- end -}}
+
+{{/* SEC-D2 pod context for a pod running a **third-party** image (the Temporal
+     admin-tools Job). Same hardening, minus the uid: 999 is the uid *our* image
+     creates, and pinning it onto someone else's image means a container whose
+     own user is a different uid runs as a user it has no passwd entry for. That
+     is precisely the bug this chart shipped for its own pods until P5.2 —
+     worth not reintroducing one image over. `runAsNonRoot` still holds the
+     line that matters. */}}
+{{- define "tamtree.thirdPartyPodSecurityContext" -}}
+runAsNonRoot: true
 seccompProfile:
   type: RuntimeDefault
 {{- with .Values.podSecurityContext }}
@@ -85,12 +114,24 @@ capabilities:
 {{- end -}}
 
 {{/* Writable emptyDirs for a readOnlyRootFilesystem app pod: /tmp (general +
-     tempfiles) and the agent filesystem sandbox scratch dir. */}}
+     tempfiles) and the agent filesystem sandbox scratch dir.
+
+     `/tmp` carries the code-package cache (`config.codePackages.cacheDir`,
+     default `/tmp/tamtree-packages`) at up to `setMaxMb` per package set, plus
+     every per-invocation sandbox workdir. An emptyDir with no sizeLimit draws
+     from the node's ephemeral storage without a ceiling, so one pod filling it
+     evicts every pod on that node, not just itself. `ephemeral.tmpSizeLimit`
+     bounds it: the kubelet evicts the offending pod alone once it is crossed.
+
+     Size it at `setMaxMb` x the package sets you expect resident, plus room for
+     sandbox scratch. */}}
 {{- define "tamtree.writableVolumes" -}}
 - name: tmp
-  emptyDir: {}
+  emptyDir:
+    sizeLimit: {{ .Values.ephemeral.tmpSizeLimit }}
 - name: sandbox
-  emptyDir: {}
+  emptyDir:
+    sizeLimit: {{ .Values.ephemeral.sandboxSizeLimit }}
 {{- end -}}
 
 {{- define "tamtree.writableVolumeMounts" -}}
@@ -190,6 +231,25 @@ tamtree.dev/plugin-set-hash: {{ .Values.plugins.setHash | default "none" | quote
 {{- with .Values.podAnnotations }}
 {{ toYaml . }}
 {{- end }}
+{{- end -}}
+
+{{/* Zone-level spread for a role's pods. `ScheduleAnyway` by default, and that
+     default is load-bearing: `DoNotSchedule` on a single-zone or single-node
+     cluster leaves pods Pending forever rather than merely unbalanced, which
+     turns an availability nicety into an outage. Call with
+     (dict "root" $ "component" "api"). */}}
+{{- define "tamtree.topologySpread" -}}
+{{- $root := .root -}}
+{{- if $root.Values.topologySpread.enabled -}}
+topologySpreadConstraints:
+  - maxSkew: {{ $root.Values.topologySpread.maxSkew }}
+    topologyKey: {{ $root.Values.topologySpread.topologyKey }}
+    whenUnsatisfiable: {{ $root.Values.topologySpread.whenUnsatisfiable }}
+    labelSelector:
+      matchLabels:
+        {{- include "tamtree.selectorLabels" $root | nindent 8 }}
+        app.kubernetes.io/component: {{ .component }}
+{{- end -}}
 {{- end -}}
 
 {{/* Shared envFrom for every Tamtree role: non-secret ConfigMap + secret. */}}

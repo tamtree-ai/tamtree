@@ -1217,6 +1217,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#26-the-javascript-code-node-cannot-start-on-any-linux-deployment" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        26. The JavaScript Code node cannot start on any Linux deployment
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1626,6 +1637,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#26-the-javascript-code-node-cannot-start-on-any-linux-deployment" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        26. The JavaScript Code node cannot start on any Linux deployment
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1780,8 +1802,8 @@ reading one file. Re-verify before acting on a row — this document ages the mo
 </tr>
 <tr>
 <td>19</td>
-<td>K8s writability and ephemeral-disk sizing are unverified</td>
-<td>fixed in P5.2, sized in P1.3</td>
+<td>K8s writability and ephemeral-disk sizing are unverified — <strong>the chart ran every pod as a uid that does not exist in the image</strong></td>
+<td><strong>fixed in P5.2</strong></td>
 </tr>
 <tr>
 <td>20</td>
@@ -1812,6 +1834,11 @@ reading one file. Re-verify before acting on a row — this document ages the mo
 <td>25</td>
 <td><strong>The production image did not build at all</strong> — two workspace members were never copied</td>
 <td><strong>fixed in P1.2</strong></td>
+</tr>
+<tr>
+<td>26</td>
+<td><strong>The JavaScript Code node cannot start on any Linux deployment</strong> — <code>RLIMIT_NPROC=64</code> is below what Deno needs; macOS ignores the limit and CI never installs Deno, so the tests skip</td>
+<td><strong>referred</strong></td>
 </tr>
 </tbody>
 </table>
@@ -2069,7 +2096,23 @@ database up).</p>
   (<code>packages/server/tamtree_server/code_package_store.py:47-52</code>) on an <strong>unsized <code>emptyDir</code></strong> — a
   node disk-pressure risk, and a cold cache on every pod roll.</li>
 </ul>
-<p><strong>Disposition: fixed in P5.2, sized in P1.3.</strong></p>
+<p><strong>Disposition: proved in P5.2 — and it was worse than "unverified".</strong> Both assumptions were
+tested by running the production image under the pod's exact posture
+(<code>--read-only</code>, tmpfs on <code>/tmp</code> and the sandbox dir, dropping to the pod's uid). Findings:</p>
+<ol>
+<li><strong>The chart ran every pod as a uid that does not exist in the image.</strong> <code>_helpers.tpl</code> set
+   <code>runAsUser: 1000</code>; the image's <code>tamtree</code> user is <strong>999</strong> (<code>useradd --system</code>). Reads still
+   worked, because the venv and static assets are world-readable — which is exactly why the kind
+   smoke stayed green and nobody noticed. Anything resolving a home directory or depending on
+   ownership of an image-created path did not. Deno resolves its cache directory from the passwd
+   entry, found none for uid 1000, and failed with <em>"Could not resolve global Deno cache
+   directory"</em> before running a line of user code. <strong>Fixed in P5.2:</strong> the chart now renders 999.
+   Verify with <code>docker run --rm --entrypoint id tamtree:local</code>.</li>
+<li><strong>The <code>/tmp</code> and sandbox emptyDirs are now sized</strong> (<code>ephemeral.tmpSizeLimit</code>,
+   <code>ephemeral.sandboxSizeLimit</code>). Unsized, one pod filling the node's ephemeral storage evicts
+   every pod on that node; with a limit the kubelet evicts only the pod that crossed its own.</li>
+</ol>
+<p><strong>But JavaScript Code nodes still do not run on Linux, for a reason outside this chart</strong> — see §26.</p>
 <h2 id="20-the-api-process-makes-arbitrary-outbound-http">20. The API process makes arbitrary outbound HTTP<a class="headerlink" href="#20-the-api-process-makes-arbitrary-outbound-http" title="Permanent link">&para;</a></h2>
 <p>Declarative-extension probes and <code>load_options</code> execute author-supplied HTTP specs <strong>in the API
 process</strong> on user request (<code>packages/server/tamtree_server/declarative_ops.py</code>, behind
@@ -2141,6 +2184,36 @@ copies are enough: uv needs the member to <em>resolve</em>, not to install.</p>
   in fact red on <code>main</code>, the more interesting question is why that was not noticed — that is a CI
   signal problem, not a Dockerfile problem.</li>
 </ul>
+<h2 id="26-the-javascript-code-node-cannot-start-on-any-linux-deployment">26. The JavaScript Code node cannot start on any Linux deployment<a class="headerlink" href="#26-the-javascript-code-node-cannot-start-on-any-linux-deployment" title="Permanent link">&para;</a></h2>
+<p>Found while proving §19. <strong><code>RLIMIT_NPROC = 64</code></strong> (<code>packages/nodes/tamtree_nodes/sandbox.py:49</code>,
+applied in <code>_child_setup</code>) is below what Deno needs to create its worker threads, so every
+JavaScript Code node dies at startup:</p>
+<div class="highlight"><pre><span></span><code>Deno could not start: unable to create worker threads.
+This usually happens when running in a container with a low PID limit.
+Platform: linux aarch64   Version: 2.9.3
+</code></pre></div>
+<p>Reproduce inside the image:</p>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>run<span class="w"> </span>--rm<span class="w"> </span>--entrypoint<span class="w"> </span>/app/.venv/bin/python<span class="w"> </span>tamtree:local<span class="w"> </span>-c<span class="w"> </span><span class="s1">&#39;</span>
+<span class="s1">import resource, subprocess</span>
+<span class="s1">open(&quot;/tmp/m.js&quot;,&quot;w&quot;).write(&quot;console.log(1)&quot;)</span>
+<span class="s1">p = subprocess.run([&quot;deno&quot;,&quot;run&quot;,&quot;--quiet&quot;,&quot;/tmp/m.js&quot;],</span>
+<span class="s1">    preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_NPROC,(64,64)),</span>
+<span class="s1">    env={&quot;PATH&quot;:&quot;/usr/local/bin:/usr/bin:/bin&quot;}, capture_output=True, text=True)</span>
+<span class="s1">print(p.returncode, p.stderr)&#39;</span>
+</code></pre></div>
+<p>This affects <strong>every Linux shape</strong> — Compose and Kubernetes alike, not just the hardened pod.
+Two things hid it:</p>
+<ul>
+<li><strong>macOS silently refuses <code>RLIMIT_NPROC</code>.</strong> <code>_child_setup</code> suppresses the refusal by design (so
+  laptop development keeps working), so all 14 JavaScript tests pass on a developer machine and
+  would fail on any Linux host.</li>
+<li><strong>CI never runs them.</strong> Deno is installed in no workflow, so <code>needs_deno</code> skips the entire file.
+  The one platform that would catch this is the one platform the tests never run on.</li>
+</ul>
+<p><strong>Disposition: referred, not fixed here.</strong> <code>RLIMIT_NPROC</code> is a SEC-D1 sandbox control; raising it
+is a security decision for the nodes/extensibility track, not a deployment one. The deployment-side
+recommendation is to install Deno in CI so the tests stop skipping — a gate that skips is not a
+gate. Python Code nodes are unaffected.</p>
 
 
 

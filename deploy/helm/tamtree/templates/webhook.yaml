@@ -56,6 +56,7 @@ spec:
             {{- include "tamtree.writableVolumeMounts" . | nindent 12 }}
       volumes:
         {{- include "tamtree.writableVolumes" . | nindent 8 }}
+      {{- include "tamtree.topologySpread" (dict "root" . "component" "webhook") | nindent 6 }}
       {{- with .Values.webhook.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

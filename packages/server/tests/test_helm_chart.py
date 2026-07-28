@@ -8,6 +8,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -290,3 +291,224 @@ def test_replica_counts_climb_with_the_band() -> None:
 
     small, medium, large = (api_replicas(p) for p in _PRESETS)
     assert small < medium < large, (small, medium, large)
+
+
+# --- P5.2 disruption, spread, network posture, ephemeral disk ---------------
+
+
+def _docs(*extra: str) -> list[dict[str, Any]]:
+    out = _template(*extra)
+    assert out.returncode == 0, out.stderr
+    return [d for d in yaml.safe_load_all(out.stdout) if d]
+
+
+def _kinds(kind: str, *extra: str) -> list[dict[str, Any]]:
+    return [d for d in _docs(*extra) if d.get("kind") == kind]
+
+
+#: Bundled infra runs upstream images with their own postures; the P5.2 rules
+#: apply to the Tamtree roles only.
+_INFRA = {"postgresql", "redis", "temporal", "minio"}
+
+
+def _app_deployments(*extra: str) -> list[dict[str, Any]]:
+    return [
+        d
+        for d in _kinds("Deployment", *extra)
+        if d["metadata"]["labels"]["app.kubernetes.io/component"] not in _INFRA
+    ]
+
+
+def test_the_pod_uid_matches_the_user_the_image_actually_creates() -> None:
+    """`useradd --system` in deploy/docker/Dockerfile assigns uid **999**. The
+    chart said 1000 until P5.2, and 1000 exists in no passwd entry in the image,
+    so every pod ran as a user the container did not know about. Reads still
+    worked — which is exactly why the kind smoke never caught it.
+
+    Verify against the image with:
+        docker run --rm --entrypoint id tamtree:local
+    """
+    for doc in _app_deployments():
+        spec = doc["spec"]["template"]["spec"]["securityContext"]
+        assert spec["runAsUser"] == 999, doc["metadata"]["name"]
+        assert spec["runAsGroup"] == 999
+        assert spec["fsGroup"] == 999
+
+
+def test_writable_emptydirs_are_bounded() -> None:
+    """An unsized emptyDir draws on node ephemeral storage without a ceiling, so
+    one pod filling it evicts every pod on the node. /tmp carries the
+    code-package cache at up to 250 MB per set, so this is a real ceiling to
+    hit, not a theoretical one."""
+    for doc in _app_deployments():
+        volumes = {v["name"]: v for v in doc["spec"]["template"]["spec"]["volumes"]}
+        assert volumes["tmp"]["emptyDir"]["sizeLimit"] == "1Gi", doc["metadata"]["name"]
+        assert volumes["sandbox"]["emptyDir"]["sizeLimit"] == "512Mi"
+
+
+def test_no_disruption_budgets_or_policies_by_default() -> None:
+    assert _kinds("PodDisruptionBudget") == []
+    assert _kinds("NetworkPolicy") == []
+
+
+def test_pdbs_skip_single_replica_deployments() -> None:
+    """The rule that makes PDBs safe to enable: `maxUnavailable: 1` on a
+    one-replica Deployment permits the eviction it was meant to prevent, and
+    `minAvailable: 1` there can never be satisfied and blocks node drains
+    forever. Neither is protection, so the chart renders neither."""
+    on = ("--set", "podDisruptionBudget.enabled=true", "--set", "keda.enabled=false")
+    # Default values: api/webhook are 2 replicas, every worker pool is 1.
+    names = {d["metadata"]["name"] for d in _kinds("PodDisruptionBudget", *on)}
+    assert names == {"rel-tamtree-api", "rel-tamtree-webhook"}
+
+    # Drop api to one replica and its budget disappears with it.
+    fewer = _kinds("PodDisruptionBudget", *on, "--set", "api.replicas=1")
+    assert {d["metadata"]["name"] for d in fewer} == {"rel-tamtree-webhook"}
+
+
+def test_worker_pdbs_follow_the_keda_floor_not_the_static_replica_count() -> None:
+    """Under KEDA a worker Deployment has no static replica count to read — the
+    guaranteed floor is `keda.minReplicas`, so that is what a budget can be
+    written against."""
+    on = ("--set", "podDisruptionBudget.enabled=true")
+
+    def budgets(min_replicas: int) -> set[str]:
+        return {
+            d["metadata"]["name"]
+            for d in _kinds(
+                "PodDisruptionBudget",
+                *on,
+                "--set",
+                f"workers.default.keda.minReplicas={min_replicas}",
+            )
+        }
+
+    # A floor of 1 is a single guaranteed pod: no budget, for the same reason a
+    # one-replica Deployment gets none.
+    assert "rel-tamtree-worker-default" not in budgets(1)
+    raised = {
+        d["metadata"]["name"]
+        for d in _kinds("PodDisruptionBudget", *on, "--set", "workers.default.keda.minReplicas=3")
+    }
+    assert "rel-tamtree-worker-default" in raised
+
+
+def test_topology_spread_defaults_to_schedule_anyway() -> None:
+    """`DoNotSchedule` on a single-zone or single-node cluster leaves pods
+    Pending rather than merely unbalanced — an availability feature becoming an
+    outage. ScheduleAnyway is the only safe default."""
+    assert all(
+        "topologySpreadConstraints" not in d["spec"]["template"]["spec"] for d in _app_deployments()
+    )
+    for doc in _app_deployments("--set", "topologySpread.enabled=true"):
+        constraints = doc["spec"]["template"]["spec"]["topologySpreadConstraints"]
+        assert len(constraints) == 1
+        assert constraints[0]["whenUnsatisfiable"] == "ScheduleAnyway"
+        assert constraints[0]["topologyKey"] == "topology.kubernetes.io/zone"
+        # Spread this role against itself, not against every Tamtree pod.
+        selector = constraints[0]["labelSelector"]["matchLabels"]
+        assert (
+            selector["app.kubernetes.io/component"]
+            == (doc["metadata"]["labels"]["app.kubernetes.io/component"])
+        )
+
+
+_NP = ("--set", "networkPolicy.enabled=true")
+
+
+def test_network_policy_starts_from_default_deny() -> None:
+    policies = {d["metadata"]["name"]: d for d in _kinds("NetworkPolicy", *_NP)}
+    deny = policies["rel-tamtree-default-deny"]
+    assert sorted(deny["spec"]["policyTypes"]) == ["Egress", "Ingress"]
+    # No ingress/egress keys at all: deny everything, then add exceptions.
+    assert "ingress" not in deny["spec"]
+    assert "egress" not in deny["spec"]
+    # DNS is a precondition for every other rule, not an optional extra.
+    assert "rel-tamtree-allow-dns" in policies
+
+
+def test_no_rule_permits_tamtree_pods_to_reach_each_other() -> None:
+    """The invariant the policy encodes: there is no east-west HTTP. Services
+    coordinate through Postgres, Redis and Temporal, never by calling each
+    other. The absence of a pod-to-pod rule is the design, so assert it — a
+    later 'convenience' rule would silently retire the invariant."""
+    for policy in _kinds("NetworkPolicy", *_NP):
+        for rule in policy["spec"].get("egress", []):
+            for peer in rule.get("to", []):
+                selector = peer.get("podSelector")
+                if not selector:
+                    continue
+                values = selector.get("matchExpressions", [{}])[0].get("values", [])
+                assert "api" not in values and "webhook" not in values, policy["metadata"]["name"]
+
+
+def test_api_internet_egress_is_allowed_by_default_and_can_be_withdrawn() -> None:
+    """Corrected 2026-07-27: H4 spec probes and H5 `load_options` run
+    author-supplied HTTP specs in the API process, so "only workers talk out" is
+    no longer true. Operators using neither feature can withdraw it."""
+
+    def egress_components(*extra: str) -> list[str]:
+        for policy in _kinds("NetworkPolicy", *_NP, *extra):
+            if policy["metadata"]["name"].endswith("allow-internet-egress"):
+                values: list[str] = policy["spec"]["podSelector"]["matchExpressions"][0]["values"]
+                return values
+        raise AssertionError("no internet-egress policy")
+
+    assert "api" in egress_components()
+    assert "api" not in egress_components("--set", "networkPolicy.apiInternetEgress=false")
+    # The webhook role receives; it never calls out.
+    assert "webhook" not in egress_components()
+
+
+def test_internet_egress_excludes_the_private_ranges_the_app_also_blocks() -> None:
+    """config.egressBlockPrivate enforces this in code; the policy enforces the
+    same invariant at L3. Both, so neither is the only thing standing there."""
+    api_env = None
+    for doc in _docs(*_NP):
+        if doc.get("kind") == "ConfigMap" and doc["metadata"]["name"].endswith("-env"):
+            api_env = doc["data"]
+    assert api_env is not None and api_env["TAMTREE_EGRESS_BLOCK_PRIVATE"] == "true"
+
+    for policy in _kinds("NetworkPolicy", *_NP):
+        if not policy["metadata"]["name"].endswith("allow-internet-egress"):
+            continue
+        block = policy["spec"]["egress"][0]["to"][0]["ipBlock"]
+        assert block["cidr"] == "0.0.0.0/0"
+        assert "10.0.0.0/8" in block["except"]
+        assert "192.168.0.0/16" in block["except"]
+
+
+def test_bundled_infra_egress_appears_only_when_infra_is_bundled() -> None:
+    bundled = {d["metadata"]["name"] for d in _kinds("NetworkPolicy", *_NP)}
+    assert "rel-tamtree-allow-bundled-infra" in bundled
+
+    external = {
+        d["metadata"]["name"]
+        for d in _kinds(
+            "NetworkPolicy",
+            *_NP,
+            "--set",
+            "postgresql.enabled=false",
+            "--set",
+            "redis.enabled=false",
+            "--set",
+            "temporal.enabled=false",
+            "--set",
+            "minio.enabled=false",
+            "--set",
+            "externalDatabase.url=postgresql+asyncpg://u:p@h:5432/d",
+        )
+    }
+    assert "rel-tamtree-allow-bundled-infra" not in external
+
+
+def test_the_http_roles_stay_a_fixed_pair_with_no_autoscaler() -> None:
+    """The HTTP roles are a fixed replica pair: KEDA scales worker pools on
+    Temporal backlog and nothing scales api or webhook, so a ScaledObject
+    pointing at either would be a silent behaviour change."""
+    targets = {
+        d["spec"]["scaleTargetRef"]["name"]
+        for d in _kinds("ScaledObject", "--set", "keda.enabled=true")
+    }
+    assert not any(name.endswith(("-api", "-webhook")) for name in targets), targets
+    assert _kinds("HorizontalPodAutoscaler") == []

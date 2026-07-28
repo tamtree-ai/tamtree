@@ -524,4 +524,39 @@ describe('RunDetailPage', () => {
     expect(await screen.findByText('Step 2 · Set Fields')).toBeTruthy();
     expect(await screen.findByText('boom: bad expression')).toBeTruthy();
   });
+
+  // --- OB2-T14: vendor deep links ---------------------------------------------
+
+  it('offers a link to each platform that can address this trace', async () => {
+    stubApi(
+      baseRoutes({
+        [`/api/observability/runs/${RUN_ID}/trace-links`]: [
+          {
+            connector_id: 'c1',
+            name: 'Our Langfuse',
+            preset: 'langfuse',
+            url: 'https://lf.example.com/project/p1/traces/abc123',
+          },
+        ],
+      }),
+    );
+    mount();
+
+    const link = await screen.findByRole('link', { name: 'Open in Our Langfuse' });
+    expect(link.getAttribute('href')).toBe('https://lf.example.com/project/p1/traces/abc123');
+    // A third-party tab, and never a referrer carrying our URL.
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toContain('noopener');
+  });
+
+  it('shows no link when the workspace exports nowhere addressable', async () => {
+    // The stub 404s unknown paths, which is exactly what an install without
+    // workspace export answers — and it must read as "no links", not an error.
+    stubApi(baseRoutes());
+    mount();
+
+    expect(await screen.findByText('Support Assistant')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /Open in/ })).toBeNull();
+    expect(screen.queryByText(/no stub for|not_found/)).toBeNull();
+  });
 });

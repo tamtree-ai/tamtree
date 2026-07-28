@@ -511,6 +511,18 @@ def _emit_span(
         _forced_trace_id.reset(trace_token)
 
 
+def run_trace_id_hex(run_id: str) -> str:
+    """The run's trace id as a vendor writes it: 32 lowercase hex digits.
+
+    OB2-T14 needs this on the wire so a deep link can be built without the
+    browser re-deriving it. It is deliberately a formatting of `_run_trace_ids`
+    rather than a second implementation of the hash — two of those would drift,
+    and a drifted trace id points at a page that does not exist.
+    """
+    trace_id, _ = _run_trace_ids(run_id)
+    return f"{trace_id:032x}"
+
+
 def _error_text(error: dict[str, str] | None) -> str:
     """The `{"code", "message"}` error dict as one line for a span's status
     description. Always safe to call: the caller decides *whether* a span is an

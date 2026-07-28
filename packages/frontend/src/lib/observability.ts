@@ -137,3 +137,20 @@ export const deleteConnector = (id: string) =>
 
 export const testConnector = (id: string) =>
   api<TestTraceResult>(`/api/observability/connectors/${id}/test`, { method: 'POST' });
+
+/**
+ * OB2-T14 — a vendor's own page for one run's trace, for each enabled connector
+ * that can address one. Empty is the normal answer: most presets have no
+ * computable trace URL, and one that does still needs the option naming the
+ * project. Viewer-readable, unlike the connector list: no credential and no
+ * OTLP endpoint, just the address of a page.
+ */
+export interface RunTraceLink {
+  connector_id: string;
+  name: string;
+  preset: string;
+  url: string;
+}
+
+export const listRunTraceLinks = (runId: string) =>
+  api<RunTraceLink[]>(`/api/observability/runs/${runId}/trace-links`);

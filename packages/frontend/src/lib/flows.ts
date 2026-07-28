@@ -127,6 +127,13 @@ export interface StudioRun extends RunOut {
    * verdicts land, including after the run ends.
    */
   trust_status: string;
+  /**
+   * OB2-T14: this run's OpenTelemetry trace id, computed by the server from
+   * the run id. Present so a vendor deep link can be built without the browser
+   * re-deriving the hash — two implementations of an id scheme drift, and a
+   * drifted trace id links to a page that does not exist.
+   */
+  trace_id: string;
 }
 
 export interface StudioRunPage {

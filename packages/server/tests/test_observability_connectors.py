@@ -35,6 +35,9 @@ ROOT_KEY = b"\x07" * 32
 TEST_HOST = "https://198.51.100.7:4318"
 #: The cloud metadata service — the SSRF target this validation exists for.
 METADATA = "https://169.254.169.254"
+#: A self-hosted Langfuse, as an IP literal for the same no-DNS reason. Its
+#: deep links must point back at *it*, not at the vendor's cloud.
+LANGFUSE_HOST = "https://198.51.100.9/api/public/otel"
 
 
 @pytest.fixture(scope="module")
@@ -88,6 +91,25 @@ async def _workspace_id(api: httpx.AsyncClient) -> str:
     resp = await api.get("/api/auth/me", headers=CSRF)
     assert resp.status_code == 200, resp.text
     return str(resp.json()["workspace_id"])
+
+
+async def _seed_run(admin_engine: AsyncEngine, workspace_id: str) -> str:
+    """One run to hang a trace link off. Written directly: what is under test is
+    the link, not how the run got there."""
+    run_id, flow_id = str(uuid.uuid4()), str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO flows (id, workspace_id, name) VALUES (:id, :ws, 'Linked')"),
+            {"id": flow_id, "ws": workspace_id},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status, trigger_type)"
+                " VALUES (:id, :ws, :flow, 1, 'succeeded', 'api')"
+            ),
+            {"id": run_id, "ws": workspace_id, "flow": flow_id},
+        )
+    return run_id
 
 
 async def _create(api: httpx.AsyncClient, **body: Any) -> httpx.Response:
@@ -479,3 +501,96 @@ def test_trace_url_needs_its_option_before_it_links() -> None:
     )
     # A preset with no template never links.
     assert trace_url(PRESETS["datadog"], endpoint=endpoint, options={}, trace_id="abc") == ""
+
+
+# --- OB2-T14: deep links ------------------------------------------------------
+
+
+def test_the_exposed_trace_id_is_the_one_the_span_carries() -> None:
+    """The whole deep link rests on this: the id in the API must be the id the
+    exporter minted, or the link opens a page that does not exist. One
+    implementation, checked against the other."""
+    from tamtree_server.telemetry import _run_trace_ids, run_trace_id_hex
+
+    run_id = "01980000-0000-7000-8000-0000000000ab"
+    assert run_trace_id_hex(run_id) == f"{_run_trace_ids(run_id)[0]:032x}"
+    assert len(run_trace_id_hex(run_id)) == 32
+
+
+async def test_trace_links_are_empty_without_an_addressable_connector(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """A generic OTLP collector has no trace page to link to, so no link is
+    offered — an empty list, not a broken URL."""
+    assert (await _create(api, name="Plain")).status_code == 201
+    run_id = await _seed_run(admin_engine, await _workspace_id(api))
+
+    resp = await api.get(f"/api/observability/runs/{run_id}/trace-links", headers=CSRF)
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == []
+
+
+async def test_a_langfuse_connector_links_to_the_trace(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    created = await _create(
+        api,
+        name="LF",
+        preset="langfuse",
+        endpoint=LANGFUSE_HOST,
+        options={"project_id": "proj-9"},
+    )
+    assert created.status_code == 201, created.text
+    workspace_id = await _workspace_id(api)
+    run_id = await _seed_run(admin_engine, workspace_id)
+
+    resp = await api.get(f"/api/observability/runs/{run_id}/trace-links", headers=CSRF)
+    assert resp.status_code == 200, resp.text
+    links = resp.json()
+    assert len(links) == 1
+    # Its own host, not the vendor's cloud — a self-hosted Langfuse links to
+    # itself — and the trace id the exporter will actually send.
+    from tamtree_server.telemetry import run_trace_id_hex
+
+    assert links[0]["url"] == (
+        f"https://198.51.100.9/project/proj-9/traces/{run_trace_id_hex(run_id)}"
+    )
+
+
+async def test_no_link_until_the_project_is_known(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """Langfuse trace pages are project-scoped and the id is not derivable from
+    the keys. No link beats a 404 at the vendor."""
+    assert (
+        await _create(api, name="LF", preset="langfuse", endpoint=LANGFUSE_HOST)
+    ).status_code == 201
+    run_id = await _seed_run(admin_engine, await _workspace_id(api))
+
+    resp = await api.get(f"/api/observability/runs/{run_id}/trace-links", headers=CSRF)
+    assert resp.json() == []
+
+
+async def test_a_disabled_connector_offers_no_link(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    created = await _create(
+        api,
+        name="LF",
+        preset="langfuse",
+        endpoint=LANGFUSE_HOST,
+        options={"project_id": "proj-9"},
+        enabled=False,
+    )
+    assert created.status_code == 201, created.text
+    run_id = await _seed_run(admin_engine, await _workspace_id(api))
+
+    resp = await api.get(f"/api/observability/runs/{run_id}/trace-links", headers=CSRF)
+    assert resp.json() == []
+
+
+async def test_another_workspaces_run_has_no_links(api: httpx.AsyncClient) -> None:
+    """The trace id is a pure function of the run id, so this route must refuse
+    a run it cannot see rather than compute an answer for it."""
+    resp = await api.get(f"/api/observability/runs/{uuid.uuid4()}/trace-links", headers=CSRF)
+    assert resp.status_code == 404, resp.text

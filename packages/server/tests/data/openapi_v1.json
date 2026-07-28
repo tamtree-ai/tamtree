@@ -9335,6 +9335,10 @@
             "title": "Total Cost Usd",
             "type": "number"
           },
+          "trace_id": {
+            "title": "Trace Id",
+            "type": "string"
+          },
           "trigger_type": {
             "title": "Trigger Type",
             "type": "string"
@@ -9359,7 +9363,8 @@
           "tokens_in",
           "tokens_out",
           "total_cost_usd",
-          "trust_status"
+          "trust_status",
+          "trace_id"
         ],
         "title": "StudioRunOut",
         "type": "object"
@@ -10251,6 +10256,35 @@
           "content_enabled"
         ],
         "title": "TraceExportStatus",
+        "type": "object"
+      },
+      "TraceLinkOut": {
+        "description": "A vendor's own page for one run's trace.\n\nUnlike the connector list, this is **viewer**-readable: it is attached to a\nrun the caller can already open, and it carries neither a credential nor\nthe OTLP endpoint \u2014 only the address of a page in a tool this workspace\nchose. Withholding it would make the feature useless to the people who read\ntraces without making anything safer.",
+        "properties": {
+          "connector_id": {
+            "title": "Connector Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "preset": {
+            "title": "Preset",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connector_id",
+          "name",
+          "preset",
+          "url"
+        ],
+        "title": "TraceLinkOut",
         "type": "object"
       },
       "TriggerAttentionOut": {

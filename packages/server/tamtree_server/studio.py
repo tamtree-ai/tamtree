@@ -77,6 +77,7 @@ from tamtree_server.events import run_sse_frames
 from tamtree_server.publishing import dispatch_promotion, stage_publish
 from tamtree_server.ratelimit import KeyLimits, RateLimited
 from tamtree_server.settings import Settings
+from tamtree_server.telemetry import run_trace_id_hex
 from tamtree_server.triggers import deregister_flow_triggers, register_flow_triggers
 from tamtree_server.trust import TRUST_STATUSES
 from tamtree_server.v1 import (
@@ -372,6 +373,11 @@ class StudioRunOut(RunOut):
     # model, not `RunOut` — the /v1 run contract is frozen, and this is a
     # trust-surface field, not part of what an API client was promised.
     trust_status: str
+    # OB2-T14: the run's OTel trace id, so a vendor deep link can be built
+    # without the browser re-deriving sha256(run_id) — one implementation of
+    # the id scheme, on the server that mints it. Studio-only for the same
+    # reason as `trust_status`: /v1 is frozen.
+    trace_id: str
 
 
 class StudioRunPage(BaseModel):
@@ -464,6 +470,7 @@ def _studio_run_out(row: Any) -> StudioRunOut:
         tokens_out=int(row.tokens_out or 0),
         total_cost_usd=float(row.total_cost_usd or 0),
         trust_status=str(row.trust_status),
+        trace_id=run_trace_id_hex(str(row.id)),
     )
 
 

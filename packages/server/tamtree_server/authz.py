@@ -330,6 +330,11 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("POST", "/api/observability/connectors/{connector_id}/test"): _ADMIN,
     ("PATCH", "/api/observability/connectors/{connector_id}"): _ADMIN,
     ("DELETE", "/api/observability/connectors/{connector_id}"): _ADMIN,
+    # OB2-T14, and the one read here that is *not* admin-only: a deep link is
+    # attached to a run the caller can already open, and carries neither a
+    # credential nor the OTLP endpoint — only the address of a page in a tool
+    # this workspace chose. Whoever may read the trace may follow it.
+    ("GET", "/api/observability/runs/{run_id}/trace-links"): _VIEWER,
     # -- runs (P2.7) ------------------------------------------------------------
     ("GET", "/api/runs"): _VIEWER,
     ("GET", "/api/runs/{run_id}"): _VIEWER,

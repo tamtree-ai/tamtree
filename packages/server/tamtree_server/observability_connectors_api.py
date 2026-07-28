@@ -38,9 +38,14 @@ from tamtree_sdk.http_client import EgressPolicyError, check_egress_host
 
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
-from tamtree_server.observability_presets import PRESETS, PresetSpec, resolve_endpoint
+from tamtree_server.observability_presets import PRESETS, PresetSpec, resolve_endpoint, trace_url
 from tamtree_server.settings import Settings
-from tamtree_server.telemetry import connector_status, endpoint_host, send_test_span
+from tamtree_server.telemetry import (
+    connector_status,
+    endpoint_host,
+    run_trace_id_hex,
+    send_test_span,
+)
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 __all__ = ["observability_connectors_router", "workspace_export_available"]
@@ -507,6 +512,75 @@ async def delete_connector(connector_id: str, ctx: WorkspaceDep, deps: DepsDep) 
             target_id=connector_id,
             metadata={"preset": row.preset, "endpoint_host": endpoint_host(row.endpoint or "")},
         )
+
+
+class TraceLinkOut(BaseModel):
+    """A vendor's own page for one run's trace.
+
+    Unlike the connector list, this is **viewer**-readable: it is attached to a
+    run the caller can already open, and it carries neither a credential nor
+    the OTLP endpoint — only the address of a page in a tool this workspace
+    chose. Withholding it would make the feature useless to the people who read
+    traces without making anything safer.
+    """
+
+    connector_id: str
+    name: str
+    preset: str
+    url: str
+
+
+@observability_connectors_router.get("/runs/{run_id}/trace-links")
+async def run_trace_links(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> list[TraceLinkOut]:
+    """Deep links for one run, for every enabled connector that can make one.
+
+    Empty is the normal answer: most presets have no computable trace URL, and
+    one that does still needs the option naming the vendor's project. A link is
+    only offered when it will actually land on the trace.
+    """
+    if not workspace_export_available():
+        return []
+    trace_id = run_trace_id_hex(run_id)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        # The run must be this workspace's — the trace id is a pure function of
+        # the run id, so answering for an unknown run would confirm nothing but
+        # would still be answering a question that was not the caller's to ask.
+        run = (
+            await conn.execute(
+                text("SELECT 1 FROM runs WHERE workspace_id = :ws AND id = :id"),
+                {"ws": ctx.workspace_id, "id": run_id},
+            )
+        ).first()
+        if run is None:
+            raise ApiError(404, "not_found", "run not found")
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT id, name, preset, endpoint, options FROM observability_connectors"
+                    " WHERE workspace_id = :ws AND enabled ORDER BY created_at"
+                ),
+                {"ws": ctx.workspace_id},
+            )
+        ).fetchall()
+
+    links: list[TraceLinkOut] = []
+    for row in rows:
+        preset = PRESETS.get(row.preset)
+        if preset is None:
+            continue
+        url = trace_url(
+            preset,
+            endpoint=str(row.endpoint or ""),
+            options=dict(row.options or {}),
+            trace_id=trace_id,
+        )
+        if url:
+            links.append(
+                TraceLinkOut(
+                    connector_id=str(row.id), name=str(row.name), preset=str(row.preset), url=url
+                )
+            )
+    return links
 
 
 @observability_connectors_router.get("/connectors/health")

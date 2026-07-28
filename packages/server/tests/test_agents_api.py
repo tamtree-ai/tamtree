@@ -506,3 +506,70 @@ async def test_rls_isolates_across_workspaces(ws_app: FastAPI) -> None:
     finally:
         await alice.aclose()
         await bob.aclose()
+
+
+async def test_description_roundtrips_without_publishing_a_version(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """D-AI11: `description` is identity, not behaviour.
+
+    It lives on `agents` beside `name`, so writing it must NOT copy-forward a
+    new `agent_versions` row -- nothing at run time reads it, and a typo fix
+    that bumped the version would spam a history the user can see.
+    """
+    client, _ = api
+    created = await client.post(
+        "/api/agents",
+        json={"name": "Refunds", "description": "Decides refunds per policy."},
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    agent = created.json()
+    assert agent["description"] == "Decides refunds per policy."
+    assert agent["version"] == 1
+
+    # The listing carries it too -- that is half the reason it exists.
+    listed = await client.get("/api/agents")
+    row = next(item for item in listed.json()["items"] if item["id"] == agent["id"])
+    assert row["description"] == "Decides refunds per policy."
+
+    edited = await client.patch(
+        f"/api/agents/{agent['id']}",
+        json={"description": "Decides refunds, cites the rule."},
+        headers=CSRF,
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["description"] == "Decides refunds, cites the rule."
+    assert edited.json()["version"] == 1, "editing a description must not publish a version"
+
+    # A behaviour field in the same PATCH still does publish one.
+    bumped = await client.patch(
+        f"/api/agents/{agent['id']}",
+        json={"description": "Third wording.", "instructions": "New brief."},
+        headers=CSRF,
+    )
+    assert bumped.status_code == 200, bumped.text
+    assert bumped.json()["version"] == 2
+    assert bumped.json()["description"] == "Third wording."
+
+
+async def test_description_defaults_null_and_can_be_cleared(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """Omitting the key leaves it alone; an explicit null clears it."""
+    client, _ = api
+    agent = (await client.post("/api/agents", json={"name": "Blank"}, headers=CSRF)).json()
+    assert agent["description"] is None
+
+    await client.patch(f"/api/agents/{agent['id']}", json={"description": "Set."}, headers=CSRF)
+    # A PATCH that does not mention description must not wipe it.
+    untouched = await client.patch(
+        f"/api/agents/{agent['id']}", json={"name": "Blank II"}, headers=CSRF
+    )
+    assert untouched.json()["description"] == "Set."
+
+    cleared = await client.patch(
+        f"/api/agents/{agent['id']}", json={"description": None}, headers=CSRF
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["description"] is None

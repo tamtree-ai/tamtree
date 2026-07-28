@@ -23,6 +23,7 @@ class AgentOut:
     Attributes:
         allow_general_subagents (bool):
         created_at (datetime.datetime):
+        description (Union[None, str]):
         id (str):
         instructions (str):
         knowledge_base_ids (list[str]):
@@ -45,6 +46,7 @@ class AgentOut:
 
     allow_general_subagents: bool
     created_at: datetime.datetime
+    description: Union[None, str]
     id: str
     instructions: str
     knowledge_base_ids: list[str]
@@ -69,6 +71,9 @@ class AgentOut:
         allow_general_subagents = self.allow_general_subagents
 
         created_at = self.created_at.isoformat()
+
+        description: Union[None, str]
+        description = self.description
 
         id = self.id
 
@@ -132,6 +137,7 @@ class AgentOut:
             {
                 "allow_general_subagents": allow_general_subagents,
                 "created_at": created_at,
+                "description": description,
                 "id": id,
                 "instructions": instructions,
                 "knowledge_base_ids": knowledge_base_ids,
@@ -168,6 +174,13 @@ class AgentOut:
         allow_general_subagents = d.pop("allow_general_subagents")
 
         created_at = isoparse(d.pop("created_at"))
+
+        def _parse_description(data: object) -> Union[None, str]:
+            if data is None:
+                return data
+            return cast(Union[None, str], data)
+
+        description = _parse_description(d.pop("description"))
 
         id = d.pop("id")
 
@@ -248,6 +261,7 @@ class AgentOut:
         agent_out = cls(
             allow_general_subagents=allow_general_subagents,
             created_at=created_at,
+            description=description,
             id=id,
             instructions=instructions,
             knowledge_base_ids=knowledge_base_ids,

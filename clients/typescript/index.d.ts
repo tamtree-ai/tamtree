@@ -593,6 +593,8 @@ export interface components {
              * @default false
              */
             allow_general_subagents: boolean;
+            /** Description */
+            description?: string | null;
             /**
              * Instructions
              * @default You are the lead agent of this crew.
@@ -637,6 +639,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Description */
+            description: string | null;
             /** Id */
             id: string;
             /** Instructions */
@@ -718,6 +722,8 @@ export interface components {
         AgentUpdate: {
             /** Allow General Subagents */
             allow_general_subagents?: boolean | null;
+            /** Description */
+            description?: string | null;
             /** Instructions */
             instructions?: string | null;
             /** Knowledge Base Ids */
@@ -1963,13 +1969,15 @@ export interface components {
         /**
          * GuardrailBucketOut
          * @description One point on the Trust Centre timeline (TC-D13): a fixed-width slice
-         *     of the window, gap-filled to zero so the line never has holes.
+         *     of the window, gap-filled to zero so the chart never has holes.
          */
         GuardrailBucketOut: {
             /** Blocked */
             blocked: number;
             /** Errored */
             errored: number;
+            /** Redacted */
+            redacted: number;
             /**
              * Start
              * Format: date-time
@@ -2096,10 +2104,37 @@ export interface components {
             by_detector: {
                 [key: string]: number;
             };
+            /** By Detector Errors */
+            by_detector_errors?: {
+                [key: string]: number;
+            };
             /** Days */
             days: number;
             /** Detector Errors */
             detector_errors: number;
+        };
+        /**
+         * GuardrailSummaryOut
+         * @description The Trust page's cached AI summary (D1). All fields are `None` when no
+         *     summary has ever been generated — GET never generates one (that costs a
+         *     model call), so an empty response is a valid, expected state, not an
+         *     error. `fingerprint` is opaque to the client beyond D3's staleness
+         *     comparison; `model_profile` rides alongside it so a reviewer change is a
+         *     plain string comparison rather than a fingerprint decode.
+         */
+        GuardrailSummaryOut: {
+            /** Created At */
+            created_at?: string | null;
+            /** Days */
+            days?: number | null;
+            /** Fingerprint */
+            fingerprint?: {
+                [key: string]: unknown;
+            } | null;
+            /** Model Profile */
+            model_profile?: string | null;
+            /** Summary */
+            summary?: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {

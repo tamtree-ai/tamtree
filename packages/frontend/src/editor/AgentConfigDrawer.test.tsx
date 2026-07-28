@@ -25,6 +25,7 @@ function toolSummary(id: string, name: string, sideEffecting: boolean) {
 const AGENT: Agent = {
   id: 'agent_1',
   name: 'Support Lead',
+  description: null,
   version: 3,
   instructions: 'Be helpful.',
   model_profile_id: null,

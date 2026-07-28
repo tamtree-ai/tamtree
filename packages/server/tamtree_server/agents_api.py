@@ -78,6 +78,9 @@ async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]
 
 class AgentCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
+    # D-AI11: identity, not behaviour -- lives on `agents` beside `name`, so it
+    # does not publish a version (see 0057_agent_description).
+    description: str | None = Field(default=None, max_length=500)
     instructions: str = _DEFAULT_INSTRUCTIONS
     model_profile_id: str | None = None
     persona_id: str | None = None
@@ -92,6 +95,7 @@ class AgentCreate(BaseModel):
 
 class AgentUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=500)
     instructions: str | None = None
     model_profile_id: str | None = None
     persona_id: str | None = None
@@ -131,6 +135,7 @@ class AgentKnowledgeSummary(BaseModel):
 class AgentOut(BaseModel):
     id: str
     name: str
+    description: str | None
     version: int
     instructions: str
     model_profile_id: str | None
@@ -184,6 +189,7 @@ def _agent_out(row: object) -> AgentOut:
     return AgentOut(
         id=str(row.id),  # type: ignore[attr-defined]
         name=str(row.name),  # type: ignore[attr-defined]
+        description=row.description,  # type: ignore[attr-defined]
         version=int(row.version or 0),  # type: ignore[attr-defined]
         instructions=str(row.instructions or ""),  # type: ignore[attr-defined]
         model_profile_id=str(row.model_profile_id) if row.model_profile_id else None,  # type: ignore[attr-defined]
@@ -203,7 +209,7 @@ def _agent_out(row: object) -> AgentOut:
 
 
 _SELECT = (
-    "SELECT a.id, a.name, a.created_at, a.updated_at,"
+    "SELECT a.id, a.name, a.description, a.created_at, a.updated_at,"
     " COALESCE(v.version, 0) AS version,"
     " COALESCE(v.instructions, '') AS instructions,"
     " v.model_profile_id, mp.name AS model_profile_name,"
@@ -422,8 +428,16 @@ async def create_agent(body: AgentCreate, ctx: WorkspaceDep, deps: DepsDep) -> A
         await _validate_attachments(conn, fields)
         try:
             await conn.execute(
-                text("INSERT INTO agents (id, workspace_id, name) VALUES (:id, :ws, :name)"),
-                {"id": agent_id, "ws": ctx.workspace_id, "name": body.name},
+                text(
+                    "INSERT INTO agents (id, workspace_id, name, description)"
+                    " VALUES (:id, :ws, :name, :description)"
+                ),
+                {
+                    "id": agent_id,
+                    "ws": ctx.workspace_id,
+                    "name": body.name,
+                    "description": body.description,
+                },
             )
         except IntegrityError as error:
             raise ApiError(
@@ -458,6 +472,18 @@ async def update_agent(
                 raise ApiError(
                     409, "conflict", f"an agent named {body.name!r} already exists"
                 ) from error
+
+        # Keyed on `model_fields_set`, not `is not None`: an explicit `null`
+        # clears the description, while omitting the key leaves it alone. The
+        # `name` branch above cannot make that distinction and does not need to
+        # (min_length=1 forbids clearing a name). Deliberately outside the
+        # `_VERSION_FIELDS` check -- editing a description must not publish an
+        # immutable version, because nothing at run time reads it (D-AI11).
+        if "description" in body.model_fields_set:
+            await conn.execute(
+                text("UPDATE agents SET description = :d, updated_at = now() WHERE id = :id"),
+                {"d": body.description, "id": agent_id},
+            )
 
         if _VERSION_FIELDS & body.model_fields_set:
             fields = _merge_version(body, base)

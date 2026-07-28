@@ -127,6 +127,9 @@ from .guardrail_rule_upsert_tier_override_type_0 import GuardrailRuleUpsertTierO
 from .guardrail_stats_out import GuardrailStatsOut
 from .guardrail_stats_out_by_action import GuardrailStatsOutByAction
 from .guardrail_stats_out_by_detector import GuardrailStatsOutByDetector
+from .guardrail_stats_out_by_detector_errors import GuardrailStatsOutByDetectorErrors
+from .guardrail_summary_out import GuardrailSummaryOut
+from .guardrail_summary_out_fingerprint_type_0 import GuardrailSummaryOutFingerprintType0
 from .http_auth_spec import HttpAuthSpec
 from .http_auth_spec_kind import HttpAuthSpecKind
 from .http_operation_spec import HttpOperationSpec
@@ -496,6 +499,9 @@ __all__ = (
     "GuardrailStatsOut",
     "GuardrailStatsOutByAction",
     "GuardrailStatsOutByDetector",
+    "GuardrailStatsOutByDetectorErrors",
+    "GuardrailSummaryOut",
+    "GuardrailSummaryOutFingerprintType0",
     "HttpAuthSpec",
     "HttpAuthSpecKind",
     "HttpOperationSpec",

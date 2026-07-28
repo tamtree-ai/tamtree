@@ -10,6 +10,7 @@ import { READTHROUGH_EMPTY_MESSAGE } from './agent-readthrough';
 const AGENT: Agent = {
   id: 'agent_1',
   name: 'Support Lead',
+  description: null,
   version: 3,
   instructions: 'Be helpful.',
   model_profile_id: 'm1',

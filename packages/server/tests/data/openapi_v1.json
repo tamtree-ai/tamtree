@@ -8,6 +8,18 @@
             "title": "Allow General Subagents",
             "type": "boolean"
           },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
           "instructions": {
             "default": "You are the lead agent of this crew.",
             "title": "Instructions",
@@ -131,6 +143,17 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
           },
           "id": {
             "title": "Id",
@@ -265,6 +288,7 @@
         "required": [
           "id",
           "name",
+          "description",
           "version",
           "instructions",
           "model_profile_id",
@@ -407,6 +431,18 @@
               }
             ],
             "title": "Allow General Subagents"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
           },
           "instructions": {
             "anyOf": [

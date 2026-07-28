@@ -9,6 +9,7 @@ import { useAgentEditor } from './useAgentEditor';
 const AGENT: Agent = {
   id: 'a1',
   name: 'Support Lead',
+  description: null,
   version: 2,
   instructions: 'Help customers.',
   model_profile_id: 'mp1',

@@ -12,11 +12,12 @@ T = TypeVar("T", bound="GuardrailBucketOut")
 @_attrs_define
 class GuardrailBucketOut:
     """One point on the Trust Centre timeline (TC-D13): a fixed-width slice
-    of the window, gap-filled to zero so the line never has holes.
+    of the window, gap-filled to zero so the chart never has holes.
 
         Attributes:
             blocked (int):
             errored (int):
+            redacted (int):
             start (datetime.datetime):
             stepped_in (int):
             to_human (int):
@@ -24,6 +25,7 @@ class GuardrailBucketOut:
 
     blocked: int
     errored: int
+    redacted: int
     start: datetime.datetime
     stepped_in: int
     to_human: int
@@ -33,6 +35,8 @@ class GuardrailBucketOut:
         blocked = self.blocked
 
         errored = self.errored
+
+        redacted = self.redacted
 
         start = self.start.isoformat()
 
@@ -46,6 +50,7 @@ class GuardrailBucketOut:
             {
                 "blocked": blocked,
                 "errored": errored,
+                "redacted": redacted,
                 "start": start,
                 "stepped_in": stepped_in,
                 "to_human": to_human,
@@ -61,6 +66,8 @@ class GuardrailBucketOut:
 
         errored = d.pop("errored")
 
+        redacted = d.pop("redacted")
+
         start = isoparse(d.pop("start"))
 
         stepped_in = d.pop("stepped_in")
@@ -70,6 +77,7 @@ class GuardrailBucketOut:
         guardrail_bucket_out = cls(
             blocked=blocked,
             errored=errored,
+            redacted=redacted,
             start=start,
             stepped_in=stepped_in,
             to_human=to_human,

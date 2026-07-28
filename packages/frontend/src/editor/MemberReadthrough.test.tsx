@@ -11,6 +11,7 @@ import type { MemberRecord } from './members-projection';
 const AGENT: Agent = {
   id: 'agent_1',
   name: 'Billing Specialist',
+  description: null,
   version: 2,
   instructions: 'Handle billing.',
   model_profile_id: 'm1',

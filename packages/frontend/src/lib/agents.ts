@@ -42,6 +42,9 @@ export interface AgentKnowledgeSummary {
 export interface Agent {
   id: string;
   name: string;
+  /** One plain-language line: what this agent is for. Unversioned identity,
+   *  like `name` -- editing it does not publish a version (D-AI11). */
+  description: string | null;
   version: number;
   instructions: string;
   model_profile_id: string | null;
@@ -64,6 +67,7 @@ export interface Agent {
 
 export interface AgentCreate {
   name: string;
+  description?: string | null;
   instructions?: string;
   model_profile_id?: string | null;
   persona_id?: string | null;
@@ -78,6 +82,7 @@ export interface AgentCreate {
 
 export interface AgentUpdate {
   name?: string;
+  description?: string | null;
   instructions?: string;
   model_profile_id?: string | null;
   persona_id?: string | null;

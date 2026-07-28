@@ -6,6 +6,7 @@ kind smoke)."""
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -45,10 +46,10 @@ def test_default_render_is_multi_node_s3() -> None:
 
 def test_secd2_security_context_on_every_tamtree_pod() -> None:
     out = _template()
-    # api + webhook + 3 worker pools + migrate (container + wait initContainer)
-    # + provision-roles + namespaces job = 9 Tamtree containers, each hardened
-    # per SEC-D2.
-    assert out.stdout.count("readOnlyRootFilesystem: true") == 9
+    # api + webhook + 3 worker pools, each now with a wait-postgres
+    # initContainer (10) + migrate (container + init) + provision-roles
+    # + namespaces job = 14 Tamtree containers, each hardened per SEC-D2.
+    assert out.stdout.count("readOnlyRootFilesystem: true") == 14
     assert "runAsNonRoot: true" in out.stdout
     assert "- ALL" in out.stdout  # capabilities.drop: [ALL]
 
@@ -672,3 +673,62 @@ def test_a_dp_t_style_tenant_pool_validates_and_renders() -> None:
 
     scaled = {d["spec"]["scaleTargetRef"]["name"]: d for d in _kinds("ScaledObject", *pool)}
     assert scaled["rel-tamtree-worker-wsacme"]["spec"].get("minReplicaCount", 0) == 0
+
+
+def test_no_configmap_value_renders_in_scientific_notation() -> None:
+    """Helm parses YAML numbers as float64, so an integer above ~1e6 renders as
+    `1.048576e+07` unless it is piped through `int64`. pydantic then refuses it
+    and the migrate Job — plus every app pod — dies at boot, so the whole chart
+    fails to install. This shipped for real in the ConfigMap's
+    TAMTREE_MAX_POLL_RESPONSE_BYTES and nothing caught it, because CI was
+    billing-blocked. Guard the class, not the one key."""
+    for doc in _kinds("ConfigMap"):
+        for key, value in (doc.get("data") or {}).items():
+            assert not re.search(r"\de\+\d", str(value)), (
+                f"{doc['metadata']['name']}.{key} = {value} — pipe it through `int64`"
+            )
+
+
+def test_third_party_images_do_not_inherit_the_app_pull_policy() -> None:
+    """`image.pullPolicy` describes the Tamtree image. Applying it to a
+    third-party image breaks every side-loaded workflow: kind and local installs
+    set `Never` for the app image they loaded by hand, and Kubernetes then
+    refuses to pull anything else. That is how the temporal-namespaces Job hit
+    ErrImageNeverPull, leaving the namespaces uncreated and every worker
+    crash-looping on 'Namespace tamtree-runs is not found'."""
+    app_images: set[str] = set()
+    for doc in _kinds("Deployment"):
+        if doc["metadata"]["labels"]["app.kubernetes.io/component"] not in _INFRA:
+            app_images.update(c["image"] for c in doc["spec"]["template"]["spec"]["containers"])
+
+    for doc in _docs("--set", "image.pullPolicy=Never"):
+        if doc.get("kind") not in {"Deployment", "Job"}:
+            continue
+        spec = doc["spec"]["template"]["spec"]
+        for container in spec["containers"] + spec.get("initContainers", []):
+            if container["image"] in app_images:
+                continue
+            assert container.get("imagePullPolicy") != "Never", (
+                f"{doc['metadata']['name']}/{container['name']} runs third-party "
+                f"{container['image']} but inherited the app's pull policy"
+            )
+
+
+def test_app_pods_wait_for_bundled_postgres() -> None:
+    """The app Deployments are created before the migrate hook runs, so without
+    an init wait the api starts while Postgres is still coming up, fails its
+    first connection and does not recover — while `/api/health` keeps returning
+    200, so the pod is Ready and the rollout looks clean. Healthy and not
+    working. Only for the bundled Postgres; an external one is the operator's."""
+    for doc in _app_deployments():
+        inits = {c["name"] for c in doc["spec"]["template"]["spec"].get("initContainers", [])}
+        assert "wait-postgres" in inits, doc["metadata"]["name"]
+
+    external = _app_deployments(
+        "--set",
+        "postgresql.enabled=false",
+        "--set",
+        "externalDatabase.url=postgresql+asyncpg://u:p@h:5432/d",
+    )
+    for doc in external:
+        assert not doc["spec"]["template"]["spec"].get("initContainers"), doc["metadata"]["name"]

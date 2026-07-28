@@ -40,7 +40,12 @@ data:
   TAMTREE_ASSET_URL_TTL_S: {{ .Values.config.assets.urlTtlSeconds | quote }}
   TAMTREE_MIN_POLL_INTERVAL_MINUTES: {{ .Values.config.polling.minIntervalMinutes | quote }}
   TAMTREE_MAX_POLLING_TRIGGERS_PER_WORKSPACE: {{ .Values.config.polling.maxTriggersPerWorkspace | quote }}
-  TAMTREE_MAX_POLL_RESPONSE_BYTES: {{ .Values.config.polling.maxResponseBytes | quote }}
+  # `int64` before `quote`, and it is load-bearing. Helm parses YAML numbers as
+  # float64, so a value this large renders as "1.048576e+07"; pydantic then
+  # refuses it as an int and the migrate Job plus every app pod dies at boot —
+  # i.e. the whole chart fails to install. Any integer above ~1e6 added to this
+  # ConfigMap needs the same treatment.
+  TAMTREE_MAX_POLL_RESPONSE_BYTES: {{ .Values.config.polling.maxResponseBytes | int64 | quote }}
   # Trace export. Nothing leaves the cluster unless an exporter is named (D7).
   # Credentials belong in OTEL_EXPORTER_OTLP_HEADERS via extraEnvFrom, never
   # here — a ConfigMap is not a Secret.

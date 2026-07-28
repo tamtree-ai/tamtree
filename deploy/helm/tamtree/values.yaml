@@ -470,6 +470,13 @@ temporal:
   # bundled Temporal could not complete. Verify a tag before bumping it:
   #   docker manifest inspect temporalio/admin-tools:<tag>
   adminToolsImage: temporalio/admin-tools:1.28.1-tctl-1.18.4-cli-1.4.1
+  # The numeric uid of the admin-tools image's own user (`temporal` = 1000).
+  # Kubernetes cannot enforce `runAsNonRoot` against a *named* user, so without
+  # a number the namespaces Job fails to start with "image has non-numeric user
+  # (temporal), cannot verify user is non-root". Change this if you point
+  # adminToolsImage somewhere else; find it with:
+  #   cid=$(docker create <image>) && docker cp "$cid:/etc/passwd" - | tar -xO
+  adminToolsRunAsUser: 1000
   resources:
     requests: { cpu: 100m, memory: 256Mi }
 

@@ -89,11 +89,28 @@ seccompProfile:
      is precisely the bug this chart shipped for its own pods until P5.2 —
      worth not reintroducing one image over. `runAsNonRoot` still holds the
      line that matters. */}}
+     The uid must still be **numeric and correct for that image**. `runAsNonRoot`
+     alone is not enough: the kubelet refuses to start a container it cannot
+     prove is non-root, and it cannot prove it from a named user, so an image
+     declaring `USER temporal` fails with
+
+       container has runAsNonRoot and image has non-numeric user (temporal),
+       cannot verify user is non-root
+
+     Find it without running the image (its entrypoint may not cooperate):
+
+       cid=$(docker create <image>) && docker cp "$cid:/etc/passwd" - | tar -xO
+
+     Call with (dict "root" $ "uid" <n>). */}}
 {{- define "tamtree.thirdPartyPodSecurityContext" -}}
+{{- $root := .root -}}
 runAsNonRoot: true
+runAsUser: {{ .uid }}
+runAsGroup: {{ .uid }}
+fsGroup: {{ .uid }}
 seccompProfile:
   type: RuntimeDefault
-{{- with .Values.podSecurityContext }}
+{{- with $root.Values.podSecurityContext }}
 {{ toYaml . }}
 {{- end }}
 {{- end -}}
@@ -262,6 +279,37 @@ capabilities:
 tamtree.dev/plugin-set-hash: {{ .Values.plugins.setHash | default "none" | quote }}
 {{- with .Values.podAnnotations }}
 {{ toYaml . }}
+{{- end }}
+{{- end -}}
+
+{{/* Wait for the bundled Postgres before an app process starts.
+
+     The app Deployments are created before the migrate/provision-roles hooks
+     run, so without this the api comes up while Postgres is still starting,
+     fails its first connection, and **does not recover** — `/api/health` keeps
+     returning 200 (so the pod is Ready and `kubectl rollout status` is happy)
+     while every request that touches the database 500s, until something
+     restarts the pod. Healthy and not working, which is the failure mode this
+     chart keeps producing.
+
+     Only rendered for the bundled Postgres, matching the migrate Job: an
+     external database is the operator's to have ready. The non-recovery itself
+     is an application behaviour and is referred, not fixed here — this only
+     removes the deterministic race. */}}
+{{- define "tamtree.waitForPostgres" -}}
+{{- if .Values.postgresql.enabled }}
+initContainers:
+  - name: wait-postgres
+    image: busybox:1.36
+    command:
+      - sh
+      - -c
+      - |
+        until nc -z {{ include "tamtree.fullname" . }}-postgresql 5432; do
+          echo "waiting for postgres..."; sleep 2;
+        done
+    securityContext:
+      {{- include "tamtree.containerSecurityContext" . | nindent 6 }}
 {{- end }}
 {{- end -}}
 

@@ -33,6 +33,7 @@ spec:
       {{- end }}
       securityContext:
         {{- include "tamtree.podSecurityContext" $ | nindent 8 }}
+      {{- include "tamtree.waitForPostgres" $ | nindent 6 }}
       containers:
         - name: worker
           image: {{ include "tamtree.image" $ }}

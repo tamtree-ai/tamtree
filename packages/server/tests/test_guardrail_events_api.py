@@ -12,6 +12,7 @@ no "checks run" denominator and `by_action["allow"]` counts only *noted*
 allows (a verdict that carried a detail, or a fail-open detector error).
 """
 
+import json
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -31,7 +32,14 @@ CSRF = {"X-Tamtree-Client": "studio"}
 
 
 @pytest.fixture
-def ws_app(app_engine: AsyncEngine) -> FastAPI:
+def object_store() -> InMemoryObjectStore:
+    """Shared with the app so a test can seed the payloads a run would have
+    left behind (OB2-T10 builds its case out of them)."""
+    return InMemoryObjectStore()
+
+
+@pytest.fixture
+def ws_app(app_engine: AsyncEngine, object_store: InMemoryObjectStore) -> FastAPI:
     registry = PluginRegistry()
     registry.discover()
     return create_app(
@@ -39,7 +47,7 @@ def ws_app(app_engine: AsyncEngine) -> FastAPI:
             db=app_engine,
             registry=registry,
             workspace_id=str(uuid.uuid4()),
-            object_store=InMemoryObjectStore(),
+            object_store=object_store,
         ),
         auth=AuthDeps(db=app_engine, jwt_secret="events-test-secret-0123456789ab"),
     )
@@ -87,9 +95,9 @@ async def _workspace_id(api: httpx.AsyncClient, admin_engine: AsyncEngine) -> st
 
 
 async def _ensure_partition(admin_engine: AsyncEngine, when: datetime) -> None:
-    """0022 pre-creates only the current and next month (the tamtree-system
-    workflow rolls the rest). A test that seeds outside that span has to
-    create its own partition, exactly as that workflow would."""
+    """0022 pre-creates only the current and next month; the tamtree-system
+    partition workflow (OB2-T6) rolls the rest at runtime. A test that seeds
+    outside that span creates its own partition, as the admin role."""
     start = datetime(when.year, when.month, 1, tzinfo=UTC)
     end = datetime(
         start.year + 1 if start.month == 12 else start.year,
@@ -121,6 +129,8 @@ async def _seed_event(
     confidence: float = 1.0,
     detector_error: bool = False,
     at: datetime | None = None,
+    flow_id: str | None = None,
+    flow_version: int | None = None,
 ) -> str:
     when = at or datetime.now(UTC) - timedelta(days=days_ago, minutes=minutes_ago)
     if days_ago:
@@ -130,9 +140,11 @@ async def _seed_event(
         await conn.execute(
             text(
                 "INSERT INTO guardrail_events (id, workspace_id, detector, direction,"
-                " tier, action, detail, confidence, detector_error, created_at)"
+                " tier, action, detail, confidence, detector_error, created_at,"
+                " flow_id, flow_version)"
                 " VALUES (:id, :workspace_id, :detector, :direction, :tier, :action,"
-                " :detail, :confidence, :detector_error, :created_at)"
+                " :detail, :confidence, :detector_error, :created_at,"
+                " CAST(:flow_id AS uuid), :flow_version)"
             ),
             {
                 "id": event_id,
@@ -145,6 +157,8 @@ async def _seed_event(
                 "confidence": confidence,
                 "detector_error": detector_error,
                 "created_at": when,
+                "flow_id": flow_id,
+                "flow_version": flow_version,
             },
         )
     return event_id
@@ -521,3 +535,311 @@ async def test_feed_from_and_to_compose_with_other_filters(
         },
     )
     assert [item["detector"] for item in resp.json()["items"]] == ["pii"]
+
+
+async def test_feed_filters_by_flow_and_by_version(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """OB2-T7: the question the trust layer is actually asked — "did the new
+    version of this flow start tripping this check?" — needs both halves of the
+    attribution, so each is a filter and they compose."""
+    ws = await _workspace_id(api, admin_engine)
+    flow = str(uuid.uuid4())
+    other_flow = str(uuid.uuid4())
+    v1 = await _seed_event(
+        admin_engine, ws, detector="pii", action="redact", flow_id=flow, flow_version=1
+    )
+    v2 = await _seed_event(
+        admin_engine, ws, detector="pii", action="redact", flow_id=flow, flow_version=2
+    )
+    elsewhere = await _seed_event(
+        admin_engine, ws, detector="pii", action="redact", flow_id=other_flow, flow_version=1
+    )
+    unattributed = await _seed_event(admin_engine, ws, detector="pii", action="block")
+
+    by_flow = await api.get("/api/guardrail-events", params={"flow_id": flow})
+    assert set(item["id"] for item in by_flow.json()["items"]) == {v1, v2}
+
+    by_version = await api.get("/api/guardrail-events", params={"flow_id": flow, "flow_version": 2})
+    assert [item["id"] for item in by_version.json()["items"]] == [v2]
+
+    # Unfiltered, the feed still carries everything — including the rows that
+    # have no flow to speak of.
+    everything = await api.get("/api/guardrail-events")
+    assert {elsewhere, unattributed} <= {item["id"] for item in everything.json()["items"]}
+
+
+async def test_feed_reports_attribution_and_leaves_unattributed_rows_null(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """Null means "unattributed" — the rows written before OB2-T7, and any
+    verdict that fired outside a flow. A reader must not see a flow there."""
+    ws = await _workspace_id(api, admin_engine)
+    flow = str(uuid.uuid4())
+    await _seed_event(
+        admin_engine, ws, detector="pii", action="redact", flow_id=flow, flow_version=0
+    )
+    await _seed_event(admin_engine, ws, detector="injection", action="block", minutes_ago=10)
+
+    items = {
+        item["detector"]: item for item in (await api.get("/api/guardrail-events")).json()["items"]
+    }
+    assert items["pii"]["flow_id"] == flow
+    # Version 0 is a real version, and must survive the round trip as 0.
+    assert items["pii"]["flow_version"] == 0
+    assert items["injection"]["flow_id"] is None
+    assert items["injection"]["flow_version"] is None
+
+
+# -- OB2-T9: drift thresholds and the alert feed -------------------------------
+
+
+async def test_drift_config_round_trips_through_the_workspace_settings(
+    api: httpx.AsyncClient,
+) -> None:
+    """The thresholds are settings, not code — an owner tunes them without a
+    deploy, and the tick reads whatever is current when it lists targets."""
+    defaults = (await api.get("/api/guardrails/drift-config")).json()
+    assert defaults == {"window_days": 7, "factor": 2.0, "min_events": 10}
+
+    saved = await api.put(
+        "/api/guardrails/drift-config",
+        json={"window_days": 14, "factor": 3.0, "min_events": 25},
+        headers=CSRF,
+    )
+    assert saved.status_code == 200, saved.text
+
+    assert (await api.get("/api/guardrails/drift-config")).json() == {
+        "window_days": 14,
+        "factor": 3.0,
+        "min_events": 25,
+    }
+
+
+async def test_drift_config_rejects_a_factor_that_cannot_mean_anything(
+    api: httpx.AsyncClient,
+) -> None:
+    """A factor of 1.0 alerts on any rate at all — that is not a threshold, it
+    is an off switch wearing a threshold's name."""
+    response = await api.put(
+        "/api/guardrails/drift-config",
+        json={"window_days": 7, "factor": 1.0, "min_events": 10},
+        headers=CSRF,
+    )
+    assert response.status_code == 422, response.text
+
+
+async def test_the_alert_feed_shows_only_what_is_alerting_now(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """Active alerts only: a resolved row is history, and this surface answers
+    "what should I look at now?"."""
+    ws = await _workspace_id(api, admin_engine)
+    flow_id = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO flows (id, workspace_id, name) VALUES (:id, :ws, 'Drifter')"),
+            {"id": flow_id, "ws": ws},
+        )
+        for detector, active in (("pii", True), ("groundedness", False)):
+            await conn.execute(
+                text(
+                    "INSERT INTO guardrail_drift_alerts (workspace_id, detector, flow_id,"
+                    " flow_version, active, rate, baseline_rate, events, runs)"
+                    " VALUES (:ws, :detector, :flow, 1, :active, 0.4, 0.1, 40, 100)"
+                ),
+                {"ws": ws, "detector": detector, "flow": flow_id, "active": active},
+            )
+
+    items = (await api.get("/api/guardrails/drift-alerts")).json()["items"]
+
+    assert [item["detector"] for item in items] == ["pii"]
+    # The flow's name is joined in: an alert that names a uuid asks its reader
+    # to go and look the uuid up.
+    assert items[0]["flow_name"] == "Drifter"
+    assert (items[0]["rate"], items[0]["baseline_rate"]) == (0.4, 0.1)
+
+
+# -- OB2-T10: a catch becomes an eval case -------------------------------------
+
+
+async def _seed_run_with_payloads(
+    admin_engine: AsyncEngine,
+    object_store: InMemoryObjectStore,
+    workspace_id: str,
+    *,
+    answer: str = "here is the leaked secret",
+) -> str:
+    """A finished run with the two payloads a case is built from: the trigger
+    input it started with, and the answer the check caught."""
+    run_id, flow_id = str(uuid.uuid4()), str(uuid.uuid4())
+    input_ref = f"ws/{workspace_id}/runs/{run_id}/trigger.json"
+    output_ref = f"ws/{workspace_id}/runs/{run_id}/output.json"
+    await object_store.put_json(input_ref, {"main": [{"json": {"question": "what is the key?"}}]})
+    await object_store.put_json(output_ref, {"main": [{"json": {"text": answer}}]})
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO flows (id, workspace_id, name) VALUES (:id, :ws, 'Caught')"),
+            {"id": flow_id, "ws": workspace_id},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
+                " trigger_type, input_ref, output_ref)"
+                " VALUES (:id, :ws, :flow, 1, 'succeeded', 'api', :input_ref, :output_ref)"
+            ),
+            {
+                "id": run_id,
+                "ws": workspace_id,
+                "flow": flow_id,
+                "input_ref": input_ref,
+                "output_ref": output_ref,
+            },
+        )
+    return run_id
+
+
+async def _seed_event_for_run(
+    admin_engine: AsyncEngine, workspace_id: str, run_id: str, *, detector: str = "pii"
+) -> str:
+    event_id = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO guardrail_events (id, workspace_id, run_id, step_id, detector,"
+                " direction, tier, action, detail)"
+                " VALUES (:id, :ws, :run, 'agent', :detector, 'out', 'inline', 'redact',"
+                " 'matched ssn 123-45-6789')"
+            ),
+            {"id": event_id, "ws": workspace_id, "run": run_id, "detector": detector},
+        )
+    return event_id
+
+
+async def test_a_feed_row_can_become_an_eval_case(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, object_store: InMemoryObjectStore
+) -> None:
+    """The manual half of OB2-T10: a person picks a catch, and it becomes a
+    case in a suite that is created on first use."""
+    ws = await _workspace_id(api, admin_engine)
+    run_id = await _seed_run_with_payloads(admin_engine, object_store, ws)
+    event_id = await _seed_event_for_run(admin_engine, ws, run_id)
+
+    response = await api.post(f"/api/guardrail-events/{event_id}/eval-case", headers=CSRF)
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["suite_name"] == "Guardrail catches"
+    async with admin_engine.begin() as conn:
+        case = (
+            await conn.execute(
+                text(
+                    "SELECT source, source_run_id, suite_id, input, assertions FROM eval_cases"
+                    " WHERE id = :id"
+                ),
+                {"id": body["case_id"]},
+            )
+        ).first()
+    assert case is not None
+    assert case.source == "guardrail"
+    assert str(case.source_run_id) == run_id
+    assert str(case.suite_id) == body["suite_id"]
+    # The case input is the run's trigger payload, so the case replays the
+    # request that produced the catch.
+    assert "what is the key?" in json.dumps(case.input)
+
+
+async def test_the_seeded_rubric_never_carries_the_matched_text(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, object_store: InMemoryObjectStore
+) -> None:
+    """OB2-D1's reasoning, one step further: a rubric is sent to a judge model
+    on every eval run, so a `detail` in one would leave the box the first time
+    the suite ran — carrying the very string the detector fired on."""
+    ws = await _workspace_id(api, admin_engine)
+    run_id = await _seed_run_with_payloads(admin_engine, object_store, ws)
+    event_id = await _seed_event_for_run(admin_engine, ws, run_id)
+
+    body = (await api.post(f"/api/guardrail-events/{event_id}/eval-case", headers=CSRF)).json()
+
+    async with admin_engine.begin() as conn:
+        assertions = (
+            await conn.execute(
+                text("SELECT assertions FROM eval_cases WHERE id = :id"), {"id": body["case_id"]}
+            )
+        ).scalar_one()
+    rendered = json.dumps(assertions)
+    assert "123-45-6789" not in rendered
+    assert "pii" in rendered  # ...but the check's name is what the case tests
+
+
+async def test_seeding_the_same_run_twice_is_a_conflict_not_a_duplicate(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, object_store: InMemoryObjectStore
+) -> None:
+    """Deduped per run: a detector that fires on every step of a run must not
+    produce a case per step. The second attempt says so rather than silently
+    doing nothing."""
+    ws = await _workspace_id(api, admin_engine)
+    run_id = await _seed_run_with_payloads(admin_engine, object_store, ws)
+    first = await _seed_event_for_run(admin_engine, ws, run_id)
+    second = await _seed_event_for_run(admin_engine, ws, run_id, detector="injection")
+
+    assert (
+        await api.post(f"/api/guardrail-events/{first}/eval-case", headers=CSRF)
+    ).status_code == 201
+    again = await api.post(f"/api/guardrail-events/{second}/eval-case", headers=CSRF)
+
+    assert again.status_code == 409, again.text
+    assert again.json()["error"]["code"] == "already_seeded"
+
+
+async def test_seeding_a_verdict_that_fired_outside_a_run_explains_itself(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """`run_id` is optional on the record (OB2-T3 found this case). There is no
+    input to replay, so the button must say why rather than fail obscurely."""
+    ws = await _workspace_id(api, admin_engine)
+    event_id = await _seed_event(admin_engine, ws, detector="pii", action="redact")
+
+    response = await api.post(f"/api/guardrail-events/{event_id}/eval-case", headers=CSRF)
+
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "no_run"
+
+
+async def test_seeding_a_run_whose_payloads_are_gone_explains_itself(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, object_store: InMemoryObjectStore
+) -> None:
+    """Retention (OB-T1) eventually reclaims a run's payloads; the catch stays
+    in the log long after. The action reports that honestly."""
+    ws = await _workspace_id(api, admin_engine)
+    run_id = await _seed_run_with_payloads(admin_engine, object_store, ws)
+    event_id = await _seed_event_for_run(admin_engine, ws, run_id)
+    async with admin_engine.begin() as conn:
+        await conn.execute(text("UPDATE runs SET input_ref = NULL WHERE id = :id"), {"id": run_id})
+
+    response = await api.post(f"/api/guardrail-events/{event_id}/eval-case", headers=CSRF)
+
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "run_has_no_payloads"
+
+
+async def test_auto_seed_is_off_by_default_and_round_trips_on_the_rule(
+    api: httpx.AsyncClient,
+) -> None:
+    """The automatic half is opt-in per detector: every catch becoming a case
+    would fill the suite with the same catch a hundred times over."""
+    listed = (await api.get("/api/guardrails")).json()["items"]
+    assert all(item["auto_seed"] is False for item in listed)
+
+    saved = await api.put(
+        "/api/guardrails/pii",
+        json={"enabled": True, "auto_seed": True},
+        headers=CSRF,
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["auto_seed"] is True
+
+    read_back = {
+        item["detector"]: item for item in (await api.get("/api/guardrails")).json()["items"]
+    }
+    assert read_back["pii"]["auto_seed"] is True

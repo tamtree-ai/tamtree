@@ -31,7 +31,7 @@
  * order the rest of the feed relies on.
  */
 
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -59,6 +59,7 @@ import {
   eventHeadline,
   getJudgeProfile,
   listGuardrailEvents,
+  seedEvalCaseFromEvent,
   type GuardrailEvent,
 } from '../lib/guardrails';
 import { useCursorPager } from '../lib/use-cursor-pager';
@@ -338,6 +339,42 @@ function GroupedFeedRow({ events }: { events: GuardrailEvent[] }) {
   );
 }
 
+/**
+ * OB2-T10: "Add to eval suite" — the manual half of the guardrail→eval loop.
+ * Only on rows that name a run, because a case is built by replaying that
+ * run's input; a catch outside a run has nothing to replay.
+ *
+ * The outcome is stated in place rather than in a toast: 409 means this run is
+ * already a case (which is a *good* answer to "did this get captured?"), and
+ * anything else means the run's payloads are gone to retention. A button that
+ * silently does nothing is the one thing this must not be.
+ */
+function SeedCaseAction({ event }: { event: GuardrailEvent }) {
+  const [state, setState] = useState<'idle' | 'done' | 'already' | 'error'>('idle');
+  const seed = useMutation({
+    mutationFn: () => seedEvalCaseFromEvent(event.id),
+    onSuccess: () => setState('done'),
+    onError: (error: unknown) => {
+      const code = (error as { code?: string } | null)?.code;
+      setState(code === 'already_seeded' ? 'already' : 'error');
+    },
+  });
+
+  if (state === 'done') return <span className="text-ink-3">Added to eval suite</span>;
+  if (state === 'already') return <span className="text-ink-3">Already an eval case</span>;
+  if (state === 'error') return <span className="text-ink-3">This run’s details are gone</span>;
+  return (
+    <button
+      type="button"
+      className="text-brand hover:underline disabled:opacity-60"
+      disabled={seed.isPending}
+      onClick={() => seed.mutate()}
+    >
+      {seed.isPending ? 'Adding…' : 'Add to eval suite'}
+    </button>
+  );
+}
+
 function FeedRow({ event }: { event: GuardrailEvent }) {
   return (
     <div className="flex items-start gap-3 border-b border-hairline p-3.5 last:border-b-0">
@@ -360,9 +397,12 @@ function FeedRow({ event }: { event: GuardrailEvent }) {
         <div className="mt-1 flex flex-wrap items-center gap-2 text-[11.5px] text-ink-3">
           <span>{relativeTime(event.created_at)}</span>
           {event.run_id && (
-            <Link to={`/runs/${event.run_id}`} className="text-brand hover:underline">
-              View run
-            </Link>
+            <>
+              <Link to={`/runs/${event.run_id}`} className="text-brand hover:underline">
+                View run
+              </Link>
+              <SeedCaseAction event={event} />
+            </>
           )}
         </div>
       </div>

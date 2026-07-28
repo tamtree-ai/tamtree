@@ -27,11 +27,12 @@ from tamtree_sdk import PluginRegistry
 from tamtree_sdk.events import (
     ActEvent,
     LlmCallEvent,
+    ObserveEvent,
     RunCompleteEvent,
     ThinkEvent,
     TokenEvent,
 )
-from tamtree_server import runevents
+from tamtree_server import runevents, telemetry
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.events import RedisRunEventStream
@@ -116,9 +117,9 @@ async def _seed_run(admin_engine: AsyncEngine, workspace_id: str) -> str:
 
 
 async def _ensure_partition(admin_engine: AsyncEngine, when: datetime) -> None:
-    """0056 pre-creates the current and next month only (the still-pending
-    §10.4 partition workflow rolls the rest), so a test seeding outside that
-    span creates its own — exactly as that workflow would."""
+    """0056 pre-creates the current and next month only (the §10.4 partition
+    workflow rolls the rest at runtime — OB2-T6, `partitions.py`), so a test
+    seeding outside that span creates its own, as the admin role."""
     start = datetime(when.year, when.month, 1, tzinfo=UTC)
     end = datetime(
         start.year + 1 if start.month == 12 else start.year,
@@ -425,6 +426,216 @@ async def test_a_missing_body_still_exports_the_calls_timings(
 
 
 # -- the read API --------------------------------------------------------------
+
+
+# -- OB2-T5: tool calls on the exported trace ----------------------------------
+
+
+def _act(run_id: str, target: str, *, at: datetime, iteration: int = 1) -> ActEvent:
+    return ActEvent(
+        run_id=run_id, seq=0, ts=at, iteration=iteration, act_type="tool", target=target
+    )
+
+
+def _observe(
+    run_id: str, summary: str, *, at: datetime, iteration: int = 1, member: str | None = None
+) -> ObserveEvent:
+    return ObserveEvent(
+        run_id=run_id, seq=0, ts=at, iteration=iteration, summary=summary, member=member
+    )
+
+
+async def test_a_tool_call_becomes_one_execute_tool_span(
+    app_engine: AsyncEngine, redis_client: Redis, spans: Any
+) -> None:
+    """Tool calls were in the persisted trace but nowhere on the wire, so an
+    exported agent loop showed its model calls and nothing about what the agent
+    actually did — usually the slow part."""
+    run_id, started = str(uuid.uuid4()), datetime.now(UTC)
+    sink = PersistentRunEventSink(RedisRunEventStream(redis_client), app_engine)
+
+    await sink.publish(_act(run_id, "http_get", at=started), workspace_id="ws-1")
+    await sink.publish(
+        _observe(run_id, "200 OK", at=started + timedelta(milliseconds=1500)),
+        workspace_id="ws-1",
+    )
+    await sink.flush()
+
+    span = next(s for s in spans.finished() if s.name.startswith("execute_tool"))
+    assert span.name == "execute_tool http_get"
+    assert span.attributes["gen_ai.operation.name"] == "execute_tool"
+    assert span.attributes["gen_ai.tool.name"] == "http_get"
+    # Timed by the events themselves, not by when the sink flushed them.
+    assert (span.end_time - span.start_time) == 1_500_000_000
+    # A crew segment records no StepRecord, so the run span is the real parent.
+    assert span.parent.span_id == telemetry._run_trace_ids(run_id)[1]
+
+
+async def test_an_act_and_its_observe_pair_across_two_flush_batches(
+    app_engine: AsyncEngine, redis_client: Redis, spans: Any
+) -> None:
+    """The buffer flushes every 32 rows or 2 s, and a tool call takes as long as
+    it takes — so the two halves of a pair routinely land in different batches.
+    Pairing within one flush would report almost every call as unobserved."""
+    run_id, started = str(uuid.uuid4()), datetime.now(UTC)
+    sink = PersistentRunEventSink(RedisRunEventStream(redis_client), app_engine)
+
+    await sink.publish(_act(run_id, "search", at=started), workspace_id="ws-1")
+    await sink.flush()
+    assert [s for s in spans.finished() if s.name.startswith("execute_tool")] == []
+
+    await sink.publish(
+        _observe(run_id, "3 hits", at=started + timedelta(seconds=2)), workspace_id="ws-1"
+    )
+    await sink.flush()
+
+    span = next(s for s in spans.finished() if s.name.startswith("execute_tool"))
+    assert span.name == "execute_tool search"
+    assert "tamtree.tool.observed" not in span.attributes  # it *was* observed
+
+
+async def test_parallel_tool_calls_in_one_iteration_pair_in_order(
+    app_engine: AsyncEngine, redis_client: Redis, spans: Any
+) -> None:
+    """One AI message can request several tools at once. The events carry no
+    call id, so the k-th result belongs to the k-th request — the only
+    correlation the frozen §17.4 vocabulary offers."""
+    run_id, started = str(uuid.uuid4()), datetime.now(UTC)
+    sink = PersistentRunEventSink(RedisRunEventStream(redis_client), app_engine)
+
+    await sink.publish(_act(run_id, "first_tool", at=started), workspace_id="ws-1")
+    await sink.publish(_act(run_id, "second_tool", at=started), workspace_id="ws-1")
+    await sink.publish(
+        _observe(run_id, "a", at=started + timedelta(seconds=1)), workspace_id="ws-1"
+    )
+    await sink.publish(
+        _observe(run_id, "b", at=started + timedelta(seconds=2)), workspace_id="ws-1"
+    )
+    await sink.flush()
+
+    emitted = [s for s in spans.finished() if s.name.startswith("execute_tool")]
+    assert [s.name for s in emitted] == ["execute_tool first_tool", "execute_tool second_tool"]
+    assert len({s.context.span_id for s in emitted}) == 2
+
+
+async def test_a_run_that_died_mid_tool_still_exports_the_call_it_never_finished(
+    app_engine: AsyncEngine, redis_client: Redis, spans: Any
+) -> None:
+    """ "The last thing this run did was call X and never come back" is the whole
+    diagnosis. A dropped span looks instead like a tool that was never called."""
+    run_id, started = str(uuid.uuid4()), datetime.now(UTC)
+    sink = PersistentRunEventSink(RedisRunEventStream(redis_client), app_engine)
+
+    await sink.publish(_act(run_id, "slow_tool", at=started), workspace_id="ws-1")
+    await sink.close_run(run_id)
+
+    span = next(s for s in spans.finished() if s.name.startswith("execute_tool"))
+    assert span.name == "execute_tool slow_tool"
+    assert span.attributes["tamtree.tool.observed"] is False
+    assert span.end_time == span.start_time
+
+
+async def test_closing_a_run_does_not_strand_another_runs_pending_calls(
+    app_engine: AsyncEngine, redis_client: Redis, spans: Any
+) -> None:
+    """One sink serves every run on a worker, so the pending map is per-run —
+    otherwise one run ending would mark a live run's tool calls unobserved."""
+    first, second, started = str(uuid.uuid4()), str(uuid.uuid4()), datetime.now(UTC)
+    sink = PersistentRunEventSink(RedisRunEventStream(redis_client), app_engine)
+
+    await sink.publish(_act(first, "tool_a", at=started), workspace_id="ws-1")
+    await sink.publish(_act(second, "tool_b", at=started), workspace_id="ws-1")
+    await sink.close_run(first)
+
+    emitted = [s for s in spans.finished() if s.name.startswith("execute_tool")]
+    assert [s.name for s in emitted] == ["execute_tool tool_a"]
+
+    await sink.publish(
+        _observe(second, "done", at=started + timedelta(seconds=1)), workspace_id="ws-1"
+    )
+    await sink.flush()
+    assert "execute_tool tool_b" in {
+        s.name for s in spans.finished() if s.name.startswith("execute_tool")
+    }
+
+
+async def test_an_observe_with_no_act_is_dropped_rather_than_guessed_at(
+    app_engine: AsyncEngine, redis_client: Redis, spans: Any
+) -> None:
+    """Orphan observes are normal, not an error: `write_todos` reports as a
+    `think` event yet still produces a tool message. The observe carries no tool
+    name, so there is nothing honest to build a span from."""
+    run_id = str(uuid.uuid4())
+    sink = PersistentRunEventSink(RedisRunEventStream(redis_client), app_engine)
+
+    await sink.publish(_observe(run_id, "updated todos", at=datetime.now(UTC)), workspace_id="ws-1")
+    await sink.flush()
+
+    assert [s for s in spans.finished() if s.name.startswith("execute_tool")] == []
+
+
+async def test_the_tool_result_summary_is_content_and_needs_the_second_opt_in(
+    app_engine: AsyncEngine, redis_client: Redis, spans: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A tool that reads a record returns that record. The tool's *name* is
+    metadata and always exports; what it gave back is content."""
+    monkeypatch.delenv("TAMTREE_OTEL_CONTENT", raising=False)
+    run_id, started = str(uuid.uuid4()), datetime.now(UTC)
+    sink = PersistentRunEventSink(RedisRunEventStream(redis_client), app_engine)
+
+    await sink.publish(_act(run_id, "lookup", at=started), workspace_id="ws-1")
+    await sink.publish(
+        _observe(run_id, "ssn 123-45-6789", at=started + timedelta(seconds=1)),
+        workspace_id="ws-1",
+    )
+    await sink.flush()
+
+    span = next(s for s in spans.finished() if s.name.startswith("execute_tool"))
+    assert "tamtree.tool.result_summary" not in span.attributes
+    assert "123-45-6789" not in repr(dict(span.attributes))
+    assert span.attributes["gen_ai.tool.name"] == "lookup"  # the name still exports
+
+
+async def test_the_tool_result_summary_exports_when_the_operator_asks_twice(
+    app_engine: AsyncEngine, redis_client: Redis, spans: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TAMTREE_OTEL_CONTENT", "1")
+    run_id, started = str(uuid.uuid4()), datetime.now(UTC)
+    sink = PersistentRunEventSink(RedisRunEventStream(redis_client), app_engine)
+
+    await sink.publish(_act(run_id, "lookup", at=started), workspace_id="ws-1")
+    await sink.publish(
+        _observe(run_id, "sunny", at=started + timedelta(seconds=1)), workspace_id="ws-1"
+    )
+    await sink.flush()
+
+    span = next(s for s in spans.finished() if s.name.startswith("execute_tool"))
+    assert span.attributes["tamtree.tool.result_summary"] == "sunny"
+
+
+async def test_a_delegated_members_result_is_attributed_to_the_member(
+    app_engine: AsyncEngine, redis_client: Redis, spans: Any
+) -> None:
+    """CW5 attribution reaches the wire: a crew delegation names the member that
+    did the work, which is what makes a multi-agent trace readable."""
+    run_id, started = str(uuid.uuid4()), datetime.now(UTC)
+    sink = PersistentRunEventSink(RedisRunEventStream(redis_client), app_engine)
+
+    await sink.publish(
+        ActEvent(
+            run_id=run_id, seq=0, ts=started, iteration=1, act_type="delegate", target="researcher"
+        ),
+        workspace_id="ws-1",
+    )
+    await sink.publish(
+        _observe(run_id, "found it", at=started + timedelta(seconds=1), member="researcher"),
+        workspace_id="ws-1",
+    )
+    await sink.flush()
+
+    span = next(s for s in spans.finished() if s.name.startswith("execute_tool"))
+    assert span.attributes["gen_ai.tool.type"] == "delegate"
+    assert span.attributes["tamtree.crew.member"] == "researcher"
 
 
 async def test_events_api_returns_the_trace_after_the_redis_stream_is_gone(

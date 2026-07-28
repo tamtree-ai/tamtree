@@ -1234,6 +1234,11 @@ class CrewSegmentRunner:
                     workspace_id=run.workspace_id,
                     run_id=run.run_id,
                     step_id="crew",
+                    # OB2-T7: a crew segment records no step, but it is still a
+                    # version of a flow — the one dimension a crew's verdicts
+                    # could otherwise never be grouped by.
+                    flow_id=run.flow_id,
+                    flow_version=run.flow_version,
                 )
             )
             await emitter.on_guardrail(

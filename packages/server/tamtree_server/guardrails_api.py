@@ -33,6 +33,16 @@ from tamtree_sdk.guardrails import detector_tier
 
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.guardrail_gateway import (
+    DEFAULT_DRIFT_FACTOR,
+    DEFAULT_DRIFT_MIN_EVENTS,
+    DEFAULT_DRIFT_WINDOW_DAYS,
+    DRIFT_FACTOR_SETTING,
+    DRIFT_MIN_EVENTS_SETTING,
+    DRIFT_WINDOW_SETTING,
+    MAX_DRIFT_WINDOW_DAYS,
+)
+from tamtree_server.guardrail_seeding import SUITE_NAME, seed_guardrail_case
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 logger = logging.getLogger(__name__)
@@ -102,6 +112,10 @@ class GuardrailRuleOut(BaseModel):
     enabled: bool = True
     action: str | None = None
     fail_closed: bool = False
+    # OB2-T10: every catch by this detector seeds an eval case. Off by
+    # default — a check a workspace has not vetted would fill the suite with
+    # the same catch over and over.
+    auto_seed: bool = False
     tier_override: str | None = None
     config: dict[str, Any] = Field(default_factory=dict)
     overridden: bool = False  # a guardrails row exists for this detector
@@ -115,6 +129,7 @@ class GuardrailRuleUpsert(BaseModel):
     enabled: bool = True
     action: str | None = None
     fail_closed: bool = False
+    auto_seed: bool = False
     tier_override: Literal["inline", "async"] | None = None
     config: dict[str, Any] = Field(default_factory=dict)
 
@@ -127,6 +142,10 @@ class GuardrailEventOut(BaseModel):
     id: str
     run_id: str | None = None
     step_id: str | None = None
+    # OB2-T7. Null on rows written before attribution existed, and on any
+    # verdict that fired outside a flow — "unattributed", never "no flow".
+    flow_id: str | None = None
+    flow_version: int | None = None
     detector: str
     direction: str
     tier: str
@@ -135,6 +154,37 @@ class GuardrailEventOut(BaseModel):
     confidence: float
     detector_error: bool
     created_at: datetime
+
+
+class GuardrailDriftConfig(BaseModel):
+    """OB2-T9 thresholds, per workspace (the P7.6 online-config shape).
+
+    `window_days` is both the comparison window and the baseline window: the
+    rate over the last N days against the N days before those. `factor` is how
+    much higher the current rate must be, and `min_events` is the floor below
+    which a rate is arithmetic rather than a signal."""
+
+    window_days: int = Field(default=DEFAULT_DRIFT_WINDOW_DAYS, ge=1, le=MAX_DRIFT_WINDOW_DAYS)
+    factor: float = Field(default=DEFAULT_DRIFT_FACTOR, gt=1.0, le=100.0)
+    min_events: int = Field(default=DEFAULT_DRIFT_MIN_EVENTS, ge=1, le=10_000)
+
+
+class GuardrailDriftAlertOut(BaseModel):
+    """One firing rate that has moved, as the Trust page reads it."""
+
+    detector: str
+    flow_id: str
+    flow_version: int
+    flow_name: str | None = None
+    rate: float
+    baseline_rate: float
+    events: int
+    runs: int
+    first_alerted_at: datetime
+
+
+class GuardrailDriftAlerts(BaseModel):
+    items: list[GuardrailDriftAlertOut] = Field(default_factory=list)
 
 
 class GuardrailEventPage(BaseModel):
@@ -188,13 +238,16 @@ class GuardrailSummaryOut(BaseModel):
     created_at: datetime | None = None
 
 
-_SELECT = "SELECT detector, enabled, action, fail_closed, tier_override, config FROM guardrails"
+_SELECT = (
+    "SELECT detector, enabled, action, fail_closed, tier_override, config, auto_seed"
+    " FROM guardrails"
+)
 
 # Every `guardrail_events` read carries this bound so the month-partitioned
 # table prunes to the window's partitions (§10.4).
 _EVENT_WINDOW = "created_at >= now() - make_interval(days => :days)"
 _EVENT_COLUMNS = (
-    "id, run_id, step_id, detector, direction, tier, action, detail,"
+    "id, run_id, step_id, flow_id, flow_version, detector, direction, tier, action, detail,"
     " confidence, detector_error, created_at"
 )
 # GP-D4: the feed's default is "something happened" — an action was applied,
@@ -303,6 +356,7 @@ async def list_guardrails(request: Request, ctx: WorkspaceDep, deps: DepsDep) ->
                 enabled=bool(row.enabled) if row is not None else True,
                 action=str(row.action) if row is not None and row.action else None,
                 fail_closed=bool(row.fail_closed) if row is not None else False,
+                auto_seed=bool(row.auto_seed) if row is not None else False,
                 tier_override=tier_override,
                 config=_row_config(row) if row is not None else {},
                 overridden=row is not None,
@@ -321,6 +375,7 @@ async def list_guardrails(request: Request, ctx: WorkspaceDep, deps: DepsDep) ->
                 enabled=bool(row.enabled),
                 action=str(row.action) if row.action else None,
                 fail_closed=bool(row.fail_closed),
+                auto_seed=bool(row.auto_seed),
                 tier_override=str(row.tier_override) if row.tier_override else None,
                 config=_row_config(row),
                 overridden=True,
@@ -382,6 +437,100 @@ async def put_judge_profile(
                 {"key": _JUDGE_SETTING},
             )
     return JudgeProfileOut(profile_name=body.profile_name or None)
+
+
+# Declared before the `/{detector}` route for the same path-precedence reason
+# as `/judge-profile`.
+@guardrails_router.get("/drift-config")
+async def get_drift_config(ctx: WorkspaceDep, deps: DepsDep) -> GuardrailDriftConfig:
+    """The workspace's drift thresholds, defaults filled in for anything unset."""
+    defaults = GuardrailDriftConfig()
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT settings->>:window_key AS window_days,"
+                    " settings->>:factor_key AS factor,"
+                    " settings->>:events_key AS min_events FROM workspaces"
+                    " WHERE id = NULLIF(current_setting('app.workspace_id', true), '')::uuid"
+                ),
+                {
+                    "window_key": DRIFT_WINDOW_SETTING,
+                    "factor_key": DRIFT_FACTOR_SETTING,
+                    "events_key": DRIFT_MIN_EVENTS_SETTING,
+                },
+            )
+        ).first()
+    if row is None:
+        return defaults
+    return GuardrailDriftConfig(
+        window_days=int(row.window_days) if row.window_days is not None else defaults.window_days,
+        factor=float(row.factor) if row.factor is not None else defaults.factor,
+        min_events=int(row.min_events) if row.min_events is not None else defaults.min_events,
+    )
+
+
+@guardrails_router.put("/drift-config")
+async def put_drift_config(
+    body: GuardrailDriftConfig, ctx: WorkspaceDep, deps: DepsDep
+) -> GuardrailDriftConfig:
+    """Persist the drift thresholds. Numeric values go through
+    `to_jsonb(CAST(... AS double precision))` for the reason the online-eval
+    endpoint documents: asyncpg would otherwise store the number as a JSON
+    string, and the tick's `::int`/`::float` casts would fail on read."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        for setting, value in (
+            (DRIFT_WINDOW_SETTING, float(body.window_days)),
+            (DRIFT_FACTOR_SETTING, body.factor),
+            (DRIFT_MIN_EVENTS_SETTING, float(body.min_events)),
+        ):
+            await conn.execute(
+                text(
+                    "UPDATE workspaces SET settings = jsonb_set(settings, :path,"
+                    " to_jsonb(CAST(:value AS double precision)), true), updated_at = now()"
+                    " WHERE id = NULLIF(current_setting('app.workspace_id', true), '')::uuid"
+                ),
+                {"path": [setting], "value": value},
+            )
+    return body
+
+
+@guardrails_router.get("/drift-alerts")
+async def list_drift_alerts(ctx: WorkspaceDep, deps: DepsDep) -> GuardrailDriftAlerts:
+    """The checks whose firing rate is currently elevated, worst first.
+
+    Active alerts only: a resolved row is history, and the page's question is
+    "what should I look at now?". The flow name is joined in because an alert
+    that names a uuid asks the reader to go and look it up."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT a.detector, a.flow_id, a.flow_version, a.rate, a.baseline_rate,"
+                    " a.events, a.runs, a.first_alerted_at, f.name AS flow_name"
+                    " FROM guardrail_drift_alerts a"
+                    " LEFT JOIN flows f ON f.id = a.flow_id"
+                    " WHERE a.active"
+                    " ORDER BY a.rate DESC, a.first_alerted_at DESC LIMIT 50"
+                )
+            )
+        ).all()
+    return GuardrailDriftAlerts(
+        items=[
+            GuardrailDriftAlertOut(
+                detector=str(row.detector),
+                flow_id=str(row.flow_id),
+                flow_version=int(row.flow_version),
+                flow_name=str(row.flow_name) if row.flow_name else None,
+                rate=float(row.rate),
+                baseline_rate=float(row.baseline_rate),
+                events=int(row.events),
+                runs=int(row.runs),
+                first_alerted_at=row.first_alerted_at,
+            )
+            for row in rows
+        ]
+    )
 
 
 @guardrails_router.get("/stats")
@@ -504,16 +653,18 @@ async def upsert_guardrail(
                 text(
                     "INSERT INTO guardrails"
                     " (workspace_id, detector, enabled, action, fail_closed, tier_override,"
-                    "  config)"
+                    "  config, auto_seed)"
                     " VALUES (NULLIF(current_setting('app.workspace_id', true), '')::uuid,"
                     "  :detector, :enabled, :action, :fail_closed, :tier_override,"
-                    "  CAST(:config AS jsonb))"
+                    "  CAST(:config AS jsonb), :auto_seed)"
                     " ON CONFLICT (workspace_id, detector) DO UPDATE SET"
                     "  enabled = EXCLUDED.enabled, action = EXCLUDED.action,"
                     "  fail_closed = EXCLUDED.fail_closed,"
                     "  tier_override = EXCLUDED.tier_override,"
-                    "  config = EXCLUDED.config, updated_at = now()"
-                    " RETURNING detector, enabled, action, fail_closed, tier_override, config"
+                    "  config = EXCLUDED.config, auto_seed = EXCLUDED.auto_seed,"
+                    "  updated_at = now()"
+                    " RETURNING detector, enabled, action, fail_closed, tier_override, config,"
+                    "  auto_seed"
                 ),
                 {
                     "detector": detector,
@@ -522,6 +673,7 @@ async def upsert_guardrail(
                     "fail_closed": body.fail_closed,
                     "tier_override": body.tier_override,
                     "config": json.dumps(body.config),
+                    "auto_seed": body.auto_seed,
                 },
             )
         ).first()
@@ -535,6 +687,7 @@ async def upsert_guardrail(
         enabled=bool(row.enabled),
         action=str(row.action) if row.action else None,
         fail_closed=bool(row.fail_closed),
+        auto_seed=bool(row.auto_seed),
         tier_override=tier_override,
         config=_row_config(row),
         overridden=True,
@@ -554,6 +707,103 @@ async def delete_guardrail(detector: str, ctx: WorkspaceDep, deps: DepsDep) -> R
     return Response(status_code=204)
 
 
+class SeededCaseOut(BaseModel):
+    """What the feed's "add to eval suite" action gives back: the case, and
+    the suite it landed in (lazily created on the first catch)."""
+
+    case_id: str
+    suite_id: str
+    suite_name: str
+
+
+@guardrail_events_router.post("/{event_id}/eval-case", status_code=201)
+async def seed_case_from_event(
+    event_id: str, ctx: WorkspaceDep, deps: DepsDep, days: int = Query(90, ge=1, le=365)
+) -> SeededCaseOut:
+    """OB2-T10: turn one catch in the feed into an eval case.
+
+    The manual half of the loop — the automatic half is the per-detector
+    `auto_seed` flag, which the worker's gateway acts on. A person choosing a
+    row *is* the decision, so there is no flag to check here; what there is
+    instead is an honest error when the run cannot furnish a case, because a
+    button that silently does nothing is worse than one that says why.
+
+    `days` bounds the partitioned read (§10.4) — the feed's own default window
+    is narrower, so a row a reader can see is a row this can find.
+    """
+    try:
+        uuid.UUID(event_id)
+    except ValueError as error:
+        raise ApiError(422, "validation_error", "invalid event id") from error
+    async with _tx(deps, ctx.workspace_id) as conn:
+        event = (
+            await conn.execute(
+                text(
+                    "SELECT run_id, step_id, detector, action, detector_error"
+                    " FROM guardrail_events WHERE id = CAST(:id AS uuid)"
+                    f" AND {_EVENT_WINDOW}"
+                ),
+                {"id": event_id, "days": days},
+            )
+        ).first()
+        if event is None:
+            raise ApiError(404, "not_found", f"guardrail event {event_id} not found")
+        if not event.run_id:
+            raise ApiError(
+                422,
+                "no_run",
+                "this check fired outside a run, so there is no input to build a case from",
+            )
+        case_id = await seed_guardrail_case(
+            conn,
+            deps.object_store,
+            workspace_id=ctx.workspace_id,
+            run_id=str(event.run_id),
+            step_id=str(event.step_id) if event.step_id else None,
+            detector=str(event.detector),
+            action=str(event.action),
+        )
+        if case_id is None:
+            # The two reasons a person can act on, told apart: one is "already
+            # done" and the other is "this run kept nothing to build from".
+            already = (
+                await conn.execute(
+                    text(
+                        "SELECT id FROM eval_cases WHERE source = 'guardrail'"
+                        " AND source_run_id = CAST(:run_id AS uuid)"
+                    ),
+                    {"run_id": str(event.run_id)},
+                )
+            ).first()
+            if already is not None:
+                raise ApiError(
+                    409, "already_seeded", "this run is already an eval case in that suite"
+                )
+            raise ApiError(
+                422,
+                "run_has_no_payloads",
+                "that run's payloads are gone (retention), so there is nothing to build a case"
+                " from",
+            )
+        suite = (
+            await conn.execute(
+                text("SELECT id, name FROM eval_suites WHERE name = :name"),
+                {"name": SUITE_NAME},
+            )
+        ).first()
+        assert suite is not None
+        await record_audit(
+            conn,
+            ctx,
+            action="guardrail.seed_eval_case",
+            target_type="eval_case",
+            target_id=case_id,
+            outcome="success",
+            metadata={"detector": str(event.detector), "run_id": str(event.run_id)},
+        )
+    return SeededCaseOut(case_id=case_id, suite_id=str(suite.id), suite_name=str(suite.name))
+
+
 @guardrail_events_router.get("")
 async def list_guardrail_events(
     ctx: WorkspaceDep,
@@ -561,6 +811,8 @@ async def list_guardrail_events(
     days: int = Query(14, ge=1, le=90),
     detector: str | None = None,
     action: str | None = None,
+    flow_id: str | None = None,
+    flow_version: int | None = None,
     significant: bool = True,
     limit: int = Query(50, ge=1, le=200),
     cursor: str | None = None,
@@ -573,7 +825,8 @@ async def list_guardrail_events(
     default) hides decisions that neither acted nor errored. `from`/`to`
     (TC-D8) are additive and ANDed into the existing `days` window — they are
     what makes a Trust Centre timeline bucket clickable to its own slice of
-    the feed.
+    the feed. `flow_id`/`flow_version` (OB2-T7) narrow to one flow, or to one
+    version of it — the comparison "did the new version start tripping this?"
     """
     clauses = [_EVENT_WINDOW]
     params: dict[str, Any] = {"days": days, "limit": limit}
@@ -585,6 +838,14 @@ async def list_guardrail_events(
     if action is not None:
         clauses.append("action = :action")
         params["action"] = action
+    if flow_id is not None:
+        # OB2-T7: cast on the parameter, not the column — an uncast comparison
+        # would keep `guardrail_events_flow_idx` out of the plan.
+        clauses.append("flow_id = CAST(:flow_id AS uuid)")
+        params["flow_id"] = flow_id
+    if flow_version is not None:
+        clauses.append("flow_version = :flow_version")
+        params["flow_version"] = flow_version
     if from_at is not None:
         clauses.append("created_at >= :from_at")
         params["from_at"] = from_at
@@ -614,6 +875,8 @@ async def list_guardrail_events(
             id=str(row.id),
             run_id=str(row.run_id) if row.run_id else None,
             step_id=str(row.step_id) if row.step_id else None,
+            flow_id=str(row.flow_id) if row.flow_id else None,
+            flow_version=int(row.flow_version) if row.flow_version is not None else None,
             detector=str(row.detector),
             direction=str(row.direction),
             tier=str(row.tier),

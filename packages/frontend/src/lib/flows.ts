@@ -119,6 +119,14 @@ export interface StudioRun extends RunOut {
   tokens_in: number;
   tokens_out: number;
   total_cost_usd: number;
+  /**
+   * OB2-T8: the worst thing the guardrails did to this run —
+   * `clean | flagged | redacted | regenerated | escalated | blocked`, worst
+   * wins. Independent of `status`: a blocked run can still have succeeded
+   * (the platform substituted a refusal and the flow finished). Raised as
+   * verdicts land, including after the run ends.
+   */
+  trust_status: string;
 }
 
 export interface StudioRunPage {
@@ -261,6 +269,8 @@ export interface RunListFilters {
   flowId?: string;
   /** Comma list of run statuses; omitted means every status (OB-T7). */
   status?: string;
+  /** Comma list of trust rungs; omitted means every rung (OB2-T8). */
+  trustStatus?: string;
   /** Window bounds in *days ago* — `since: 7` is "the last week". */
   since?: number;
   until?: number;
@@ -272,6 +282,7 @@ export const listRuns = (
   const params = new URLSearchParams();
   if (options.flowId) params.set('flow_id', options.flowId);
   if (options.status) params.set('status', options.status);
+  if (options.trustStatus) params.set('trust_status', options.trustStatus);
   if (options.since != null) params.set('since', String(options.since));
   if (options.until != null) params.set('until', String(options.until));
   if (options.cursor) params.set('cursor', options.cursor);

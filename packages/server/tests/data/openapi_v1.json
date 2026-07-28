@@ -3605,6 +3605,108 @@
         "title": "GuardrailBucketOut",
         "type": "object"
       },
+      "GuardrailDriftAlertOut": {
+        "description": "One firing rate that has moved, as the Trust page reads it.",
+        "properties": {
+          "baseline_rate": {
+            "title": "Baseline Rate",
+            "type": "number"
+          },
+          "detector": {
+            "title": "Detector",
+            "type": "string"
+          },
+          "events": {
+            "title": "Events",
+            "type": "integer"
+          },
+          "first_alerted_at": {
+            "format": "date-time",
+            "title": "First Alerted At",
+            "type": "string"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "flow_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flow Name"
+          },
+          "flow_version": {
+            "title": "Flow Version",
+            "type": "integer"
+          },
+          "rate": {
+            "title": "Rate",
+            "type": "number"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "detector",
+          "flow_id",
+          "flow_version",
+          "rate",
+          "baseline_rate",
+          "events",
+          "runs",
+          "first_alerted_at"
+        ],
+        "title": "GuardrailDriftAlertOut",
+        "type": "object"
+      },
+      "GuardrailDriftAlerts": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GuardrailDriftAlertOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "title": "GuardrailDriftAlerts",
+        "type": "object"
+      },
+      "GuardrailDriftConfig": {
+        "description": "OB2-T9 thresholds, per workspace (the P7.6 online-config shape).\n\n`window_days` is both the comparison window and the baseline window: the\nrate over the last N days against the N days before those. `factor` is how\nmuch higher the current rate must be, and `min_events` is the floor below\nwhich a rate is arithmetic rather than a signal.",
+        "properties": {
+          "factor": {
+            "default": 2.0,
+            "exclusiveMinimum": 1.0,
+            "maximum": 100.0,
+            "title": "Factor",
+            "type": "number"
+          },
+          "min_events": {
+            "default": 10,
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Min Events",
+            "type": "integer"
+          },
+          "window_days": {
+            "default": 7,
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "title": "GuardrailDriftConfig",
+        "type": "object"
+      },
       "GuardrailEventOut": {
         "properties": {
           "action": {
@@ -3642,6 +3744,28 @@
           "direction": {
             "title": "Direction",
             "type": "string"
+          },
+          "flow_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flow Id"
+          },
+          "flow_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flow Version"
           },
           "id": {
             "title": "Id",
@@ -3727,6 +3851,11 @@
             ],
             "title": "Action"
           },
+          "auto_seed": {
+            "default": false,
+            "title": "Auto Seed",
+            "type": "boolean"
+          },
           "config": {
             "additionalProperties": true,
             "title": "Config",
@@ -3810,6 +3939,11 @@
               }
             ],
             "title": "Action"
+          },
+          "auto_seed": {
+            "default": false,
+            "title": "Auto Seed",
+            "type": "boolean"
           },
           "config": {
             "additionalProperties": true,
@@ -8286,6 +8420,30 @@
         "title": "SeedFromRun",
         "type": "object"
       },
+      "SeededCaseOut": {
+        "description": "What the feed's \"add to eval suite\" action gives back: the case, and\nthe suite it landed in (lazily created on the first catch).",
+        "properties": {
+          "case_id": {
+            "title": "Case Id",
+            "type": "string"
+          },
+          "suite_id": {
+            "title": "Suite Id",
+            "type": "string"
+          },
+          "suite_name": {
+            "title": "Suite Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "case_id",
+          "suite_id",
+          "suite_name"
+        ],
+        "title": "SeededCaseOut",
+        "type": "object"
+      },
       "SessionIn": {
         "properties": {
           "visitor_id": {
@@ -8839,6 +8997,10 @@
           "trigger_type": {
             "title": "Trigger Type",
             "type": "string"
+          },
+          "trust_status": {
+            "title": "Trust Status",
+            "type": "string"
           }
         },
         "required": [
@@ -8855,7 +9017,8 @@
           "step_count",
           "tokens_in",
           "tokens_out",
-          "total_cost_usd"
+          "total_cost_usd",
+          "trust_status"
         ],
         "title": "StudioRunOut",
         "type": "object"

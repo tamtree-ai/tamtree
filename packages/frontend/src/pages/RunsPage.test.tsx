@@ -21,6 +21,7 @@ const run = (overrides: Partial<StudioRun>): StudioRun => ({
   tokens_in: 0,
   tokens_out: 0,
   total_cost_usd: 0,
+  trust_status: 'clean',
   ...overrides,
 });
 
@@ -219,5 +220,66 @@ describe('runs explorer filters (OB-T7)', () => {
 
     expect(await screen.findByText('No runs match these filters.')).toBeTruthy();
     expect(screen.queryByText('No runs yet.')).toBeNull();
+  });
+
+  it('shows what the checks did, and nothing at all for a clean run (OB2-T8)', async () => {
+    stubApi({
+      runs: [
+        run({ trust_status: 'blocked', flow_name: 'Support Assistant' }),
+        run({
+          id: '01980000-0000-7000-8000-000000000002',
+          flow_name: 'Invoice sync',
+          trust_status: 'clean',
+        }),
+      ],
+    });
+    mount();
+    await screen.findByText('Support Assistant');
+
+    const table = screen.getByRole('table');
+    expect(within(table).getByText('Blocked')).toBeTruthy();
+    // A clean run's cell carries no badge: the column is for the few runs the
+    // checks acted on, not a label on every row.
+    const cleanRow = within(table).getByText('Invoice sync').closest('tr');
+    expect(cleanRow?.textContent).not.toContain('Blocked');
+    expect(cleanRow?.textContent).not.toContain('Clean');
+  });
+
+  it('a blocked run still reports how it ended (OB2-T8)', async () => {
+    // The two questions are independent — the platform substituted a refusal
+    // and the flow finished. One badge for each, never one badge for both.
+    stubApi({ runs: [run({ status: 'succeeded', trust_status: 'blocked' })] });
+    mount();
+    await screen.findByText('Support Assistant');
+
+    const row = screen.getByText('Support Assistant').closest('tr');
+    expect(row?.textContent).toContain('Succeeded');
+    expect(row?.textContent).toContain('Blocked');
+  });
+
+  it('asks the server for the trust rungs the checks filter names', async () => {
+    const fetchMock = stubApi({ runs: [run({ trust_status: 'escalated' })] });
+    mount();
+    await screen.findByText('Support Assistant');
+
+    fireEvent.change(screen.getByLabelText('Checks'), {
+      target: { value: 'flagged,redacted,regenerated,escalated,blocked' },
+    });
+    await screen.findByText('Support Assistant');
+
+    expect(runsRequest(fetchMock).searchParams.get('trust_status')).toBe(
+      'flagged,redacted,regenerated,escalated,blocked',
+    );
+  });
+
+  it('reads the checks filter out of the URL, so a filtered list is a link', async () => {
+    const fetchMock = stubApi({ runs: [run({ trust_status: 'blocked' })] });
+    mount('/runs?trust=blocked');
+    await screen.findByText('Support Assistant');
+
+    expect(runsRequest(fetchMock).searchParams.get('trust_status')).toBe('blocked');
+    expect((screen.getByLabelText('Checks') as HTMLSelectElement).value).toBe('blocked');
+    // ...and it counts as a filter, so "clear filters" is offered.
+    expect(screen.getAllByText('Clear filters').length).toBeGreaterThan(0);
   });
 });

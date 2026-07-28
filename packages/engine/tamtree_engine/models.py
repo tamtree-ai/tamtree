@@ -32,6 +32,11 @@ __all__ = [
     "FinalizeConversationInput",
     "FinalizeEvalRunInput",
     "FinalizeRunInput",
+    "GuardrailDriftInput",
+    "GuardrailDriftResult",
+    "GuardrailDriftTarget",
+    "GuardrailDriftTargets",
+    "GuardrailDriftTickResult",
     "HumanDecision",
     "HumanKind",
     "HumanMessage",
@@ -941,6 +946,67 @@ class TraceRetentionResult(BaseModel):
     """How many expired trace rows the sweep deleted."""
 
     deleted: int = 0
+
+
+# -- OB2-T6 §10.4 partition maintenance (tamtree-system) -------------------------
+
+
+# -- OB2-T9 guardrail drift (tamtree-system) -------------------------------------
+
+
+class GuardrailDriftInput(BaseModel):
+    """`GuardrailDriftWorkflow` argument (tamtree-system, OB2-T9). Empty by
+    design: every threshold is per workspace and read at target-listing time,
+    so a tick carries no policy of its own — which is what lets an owner change
+    a threshold without touching the Schedule."""
+
+
+class GuardrailDriftTarget(BaseModel):
+    """One workspace worth a drift pass, with its thresholds resolved from the
+    workspace settings (defaults: a 7-day window, a doubling, ten firings).
+
+    The thresholds travel *with* the target so the per-workspace activity is a
+    pure function of its input — a setting changed mid-tick cannot make one
+    workspace's pass disagree with the alert it writes."""
+
+    workspace_id: str
+    window_days: int = 7
+    factor: float = 2.0
+    min_events: int = 10
+
+
+class GuardrailDriftTargets(BaseModel):
+    targets: list[GuardrailDriftTarget] = Field(default_factory=list)
+
+
+class GuardrailDriftResult(BaseModel):
+    """Which (detector, flow, version) alerts *rose* this pass —
+    `"{detector}:{flow_id}:{version}"`. Already-alerting pairs are not
+    re-reported: the alert is edge-triggered, and so is this list."""
+
+    alerts: list[str] = Field(default_factory=list)
+
+
+class GuardrailDriftTickResult(BaseModel):
+    workspaces: int = 0
+    alerts: int = 0
+
+
+class PartitionMaintenanceInput(BaseModel):
+    """`PartitionMaintenanceWorkflow` argument (tamtree-system, OB2-T6): one
+    tick that creates whatever monthly partition the §10.4 tables are missing.
+    `months_ahead` is the lookahead beyond the current month — two months of
+    slack means an outage lasting the rest of a month still comes back to a box
+    whose next partition is already there."""
+
+    months_ahead: int = 2
+
+
+class PartitionMaintenanceResult(BaseModel):
+    """How many partitions this tick created — 0 on a steady-state box, so a
+    non-zero count is the month roll (or a restore) becoming visible."""
+
+    created: int = 0
 
 
 # -- P7.6 online quality (tamtree-system) ----------------------------------------

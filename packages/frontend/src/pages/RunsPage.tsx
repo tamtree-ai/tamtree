@@ -13,6 +13,7 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { RunStatusBadge, startedByLabel } from '../components/RunStatusBadge';
+import { TrustStatusBadge } from '../components/TrustStatusBadge';
 import { Button } from '../components/ui/button';
 import { fieldClass } from '../components/ui/input';
 import { relativeTime } from '../editor/trigger-health';
@@ -45,6 +46,19 @@ const STATUS_CHOICES: Array<{ label: string; value: string }> = [
   { label: 'Cancelled', value: 'cancelled' },
 ];
 
+/**
+ * OB2-T8: what the guardrails did, which is a different question from how the
+ * run ended — a blocked run can have succeeded. "Anything the checks did" is
+ * the one most people want, so it leads and names the rungs it covers.
+ */
+const TRUST_CHOICES: Array<{ label: string; value: string }> = [
+  { label: 'Any checks', value: '' },
+  { label: 'Checks acted', value: 'flagged,redacted,regenerated,escalated,blocked' },
+  { label: 'Blocked', value: 'blocked' },
+  { label: 'Sent to a human', value: 'escalated' },
+  { label: 'Flagged', value: 'flagged' },
+];
+
 export function RunsPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -52,6 +66,7 @@ export function RunsPage() {
   const status = searchParams.get('status') ?? '';
   const sinceParam = searchParams.get('since');
   const since = sinceParam === null ? 30 : sinceParam === '' ? null : Number(sinceParam);
+  const trustStatus = searchParams.get('trust') ?? '';
   const failuresOnly = searchParams.get('failures') === '1';
   // "Only failures" is a shortcut over the same status filter, so the two can
   // never disagree about what the server was asked for.
@@ -68,11 +83,12 @@ export function RunsPage() {
   const flows = useQuery({ queryKey: ['flows'], queryFn: () => listFlows() });
 
   const runs = useInfiniteQuery({
-    queryKey: ['runs', flowId ?? null, effectiveStatus, since],
+    queryKey: ['runs', flowId ?? null, effectiveStatus, trustStatus, since],
     queryFn: ({ pageParam }) =>
       listRuns({
         flowId,
         status: effectiveStatus || undefined,
+        trustStatus: trustStatus || undefined,
         since: since ?? undefined,
         cursor: pageParam ?? undefined,
       }),
@@ -84,7 +100,8 @@ export function RunsPage() {
     },
   });
   const items: StudioRun[] = runs.data?.pages.flatMap((page) => page.items) ?? [];
-  const filtered = Boolean(flowId) || Boolean(effectiveStatus) || since !== 30;
+  const filtered =
+    Boolean(flowId) || Boolean(effectiveStatus) || Boolean(trustStatus) || since !== 30;
 
   // A failing trigger creates no run, so it never shows in the list below — this
   // strip is how the owner learns a workflow stopped triggering. Narrowed to the
@@ -137,6 +154,18 @@ export function RunsPage() {
           onChange={(event) => setParam('status', event.target.value || null)}
         >
           {STATUS_CHOICES.map((choice) => (
+            <option key={choice.value} value={choice.value}>
+              {choice.label}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="Checks"
+          className={`${fieldClass} w-auto`}
+          value={trustStatus}
+          onChange={(event) => setParam('trust', event.target.value || null)}
+        >
+          {TRUST_CHOICES.map((choice) => (
             <option key={choice.value} value={choice.value}>
               {choice.label}
             </option>
@@ -240,6 +269,7 @@ export function RunsPage() {
               <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
                 <th className="px-4.5 py-2.5 font-semibold">Workflow</th>
                 <th className="px-4.5 py-2.5 font-semibold">Status</th>
+                <th className="px-4.5 py-2.5 font-semibold">Checks</th>
                 <th className="px-4.5 py-2.5 font-semibold">Started by</th>
                 <th className="px-4.5 py-2.5 font-semibold">Started</th>
                 <th className="px-4.5 py-2.5 text-right font-semibold">Steps</th>
@@ -262,6 +292,12 @@ export function RunsPage() {
                   </td>
                   <td className="px-4.5 py-3">
                     <RunStatusBadge status={run.status} />
+                  </td>
+                  <td className="px-4.5 py-3">
+                    {/* Empty for a clean run: the column is here to make the
+                        few runs the checks acted on findable, not to label
+                        every row with the absence of an intervention. */}
+                    <TrustStatusBadge status={run.trust_status} />
                   </td>
                   <td className="px-4.5 py-3 text-ink-2">{startedByLabel(run)}</td>
                   <td className="px-4.5 py-3 text-ink-3">{formatTimestamp(run.created_at)}</td>

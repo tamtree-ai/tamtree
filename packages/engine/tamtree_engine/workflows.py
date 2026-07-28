@@ -56,6 +56,8 @@ with workflow.unsafe.imports_passed_through():
         FinalizeConversationInput,
         FinalizeEvalRunInput,
         FinalizeRunInput,
+        GuardrailDriftInput,
+        GuardrailDriftTickResult,
         HumanMessage,
         IngestResult,
         KbIngestComplete,
@@ -69,6 +71,8 @@ with workflow.unsafe.imports_passed_through():
         OnlineRollupInput,
         OnlineSampleRun,
         OnlineSampleRunsInput,
+        PartitionMaintenanceInput,
+        PartitionMaintenanceResult,
         PersistCrewNodeOutputInput,
         PersistErrorOutputInput,
         PersistSubflowNodeOutputInput,
@@ -101,8 +105,10 @@ __all__ = [
     "CodePackageResolveWorkflow",
     "CrewWorkflow",
     "EvalRunWorkflow",
+    "GuardrailDriftWorkflow",
     "KbIngestWorkflow",
     "OnlineEvalWorkflow",
+    "PartitionMaintenanceWorkflow",
     "PipelineWorkflow",
     "PollFireWorkflow",
     "PrivacyEraseWorkflow",
@@ -988,6 +994,66 @@ class TraceRetentionWorkflow:
     async def run(self, inp: TraceRetentionInput) -> TraceRetentionResult:
         return await workflow.execute_activity_method(
             PipelineActivities.purge_expired_traces,
+            inp,
+            start_to_close_timeout=_GC_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+
+
+@workflow.defn
+class GuardrailDriftWorkflow:
+    """OB2-T9 guardrail drift (tamtree-system): the daily tick that asks, per
+    (workspace, detector, flow, flow_version), whether a check's firing rate
+    per run has moved against the window before it.
+
+    Per-workspace fan-out with per-workspace fail isolation, the same shape
+    P7.6's `OnlineEvalWorkflow` uses: a tenant whose pass raises is skipped for
+    this tick and picked up by the next one, because the comparison is over a
+    trailing window and nothing about it is cumulative. Observability, never
+    enforcement — a drift alert tells someone; it stops nothing."""
+
+    @workflow.run
+    async def run(self, inp: GuardrailDriftInput) -> GuardrailDriftTickResult:
+        targets = await workflow.execute_activity_method(
+            GuardrailActivities.list_drift_targets,
+            start_to_close_timeout=_GC_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+        result = GuardrailDriftTickResult(workspaces=len(targets.targets))
+        for target in targets.targets:
+            try:
+                pass_result = await workflow.execute_activity_method(
+                    GuardrailActivities.detect_guardrail_drift,
+                    target,
+                    start_to_close_timeout=_GC_TIMEOUT,
+                    retry_policy=_HOUSEKEEPING_RETRY,
+                )
+            except ActivityError:
+                workflow.logger.warning(
+                    "guardrail drift pass failed; skipping workspace this tick", exc_info=True
+                )
+                continue
+            result.alerts += len(pass_result.alerts)
+        return result
+
+
+@workflow.defn
+class PartitionMaintenanceWorkflow:
+    """OB2-T6 §10.4 partition maintenance (tamtree-system): the daily tick that
+    keeps the month-partitioned tables' partitions ahead of the clock — the
+    owner five migrations deferred to and none of them created.
+
+    Idempotent for a stronger reason than the other housekeeping sweeps: the
+    unit of work is "this month exists", so a retried or doubled tick finds
+    nothing to do. Unlike them it is not really fail-*soft* — a month that
+    never gets created rejects every insert into that table — which is why the
+    cadence is daily against a two-month lookahead rather than a single
+    monthly attempt."""
+
+    @workflow.run
+    async def run(self, inp: PartitionMaintenanceInput) -> PartitionMaintenanceResult:
+        return await workflow.execute_activity_method(
+            PipelineActivities.ensure_partitions,
             inp,
             start_to_close_timeout=_GC_TIMEOUT,
             retry_policy=_HOUSEKEEPING_RETRY,

@@ -18,6 +18,7 @@ import pytest
 from tamtree_engine import (
     TQ_DEFAULT,
     EngineSettings,
+    GuardrailDriftTarget,
     InMemoryObjectStore,
     PipelineWorkflow,
     RunInput,
@@ -165,6 +166,15 @@ class FakeGateway:
         return [f"text-of-{chunk_id}" for chunk_id in chunk_ids]
 
     async def policy_docs(self, workspace_id: str) -> list[dict[str, Any]]:
+        return []
+
+    # OB2-T9: the drift tick's half of the seam. This double is the inline/async
+    # tiers' gateway, so the pass is never exercised here — it satisfies the
+    # protocol and reports nothing to compare.
+    async def drift_targets(self) -> list[GuardrailDriftTarget]:
+        return []
+
+    async def detect_drift(self, target: GuardrailDriftTarget) -> list[str]:
         return []
 
 
@@ -436,3 +446,24 @@ async def test_async_retract_and_regenerate_carries_the_retracted_step_id(
         for e in events.guardrail()
         if e.action != "retract_and_regenerate"
     )
+
+
+async def test_both_tiers_attribute_their_decisions_to_the_flow(client: Client) -> None:
+    """OB2-T7: the inline tier fires inside the step, the async tier from a
+    later activity — but both are handed the same `RunInput`, so every decision
+    is attributable to the flow *version* that produced it. That pair is what
+    makes "did the new version start tripping this?" answerable at all."""
+    inline = StubDetector("pii-x", passes=frozenset({"out"}), redact_from="leak")
+    judge = StubDetector("grounded", passes=frozenset({"out"}), tier="async", needle="cheese")
+    gateway = FakeGateway([GuardrailRule(detector="grounded", action="flag")])
+    ctx, _, _ = _runtime(
+        SeedNode({"text": "what is the moon?"}),
+        ScriptedAiNode([{"text": "leak: the moon is cheese"}]),
+        [inline, judge],
+        gateway,
+    )
+    result = await _execute(client, ctx, _run("run-g-attribution"))
+    assert isinstance(result, RunOutput) and result.status == "succeeded"
+
+    assert {e.tier for e in gateway.events} == {"inline", "async"}, gateway.events
+    assert {(e.flow_id, e.flow_version) for e in gateway.events} == {("flow-g", 1)}

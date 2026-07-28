@@ -93,6 +93,7 @@ function baseRoutes(overrides: Record<string, unknown> = {}) {
       tokens_in: 0,
       tokens_out: 0,
       total_cost_usd: 0,
+      trust_status: 'clean',
     },
     [`/api/runs/${RUN_ID}/steps`]: {
       items: [
@@ -326,6 +327,35 @@ describe('run detail usage and timeline', () => {
 
     // It may have opened one before the run query resolved; it must not stay.
     expect(FakeEventSource.last === null || FakeEventSource.last.closed).toBe(true);
+  });
+
+  it('badges what the checks did to the run, alongside how it ended (OB2-T8)', async () => {
+    // Independent questions: this run succeeded *and* something was blocked
+    // in it. A single badge would have to drop one of the two facts.
+    stubApi(
+      baseRoutes({
+        [`/api/runs/${RUN_ID}`]: {
+          ...(baseRoutes()[`/api/runs/${RUN_ID}`] as Record<string, unknown>),
+          trust_status: 'blocked',
+        },
+      }),
+    );
+    mount();
+
+    expect(await screen.findByText('Blocked')).toBeTruthy();
+    // Scoped to the header: "Succeeded" is also every step's badge below.
+    const header = screen.getByText('Support Assistant').closest('div');
+    expect(header?.textContent).toContain('Succeeded');
+    expect(header?.textContent).toContain('Blocked');
+  });
+
+  it('says nothing about checks on a clean run (OB2-T8)', async () => {
+    stubApi(baseRoutes());
+    mount();
+
+    await screen.findByText('Support Assistant');
+    expect(screen.queryByText('Clean')).toBeNull();
+    expect(screen.queryByText('Blocked')).toBeNull();
   });
 
   it('draws no timeline at all when the run recorded no steps', async () => {

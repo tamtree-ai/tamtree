@@ -43,6 +43,10 @@ export interface GuardrailEvent {
   id: string;
   run_id: string | null;
   step_id: string | null;
+  /** OB2-T7. Null on rows written before attribution existed, and on any
+   * verdict that fired outside a flow — "unattributed", never "no flow". */
+  flow_id: string | null;
+  flow_version: number | null;
   detector: string;
   direction: string;
   tier: string;
@@ -106,6 +110,33 @@ export const upsertGuardrail = (detector: string, body: GuardrailRuleUpsert) =>
 
 export const resetGuardrail = (detector: string) =>
   api<void>(`/api/guardrails/${detector}`, { method: 'DELETE' });
+
+/**
+ * OB2-T9: one check whose firing rate has moved on one flow version. `rate`
+ * and `baseline_rate` are firings per run — the current window against the
+ * window before it — so the two are directly comparable.
+ */
+export interface GuardrailDriftAlert {
+  detector: string;
+  flow_id: string;
+  flow_version: number;
+  flow_name: string | null;
+  rate: number;
+  baseline_rate: number;
+  events: number;
+  runs: number;
+  first_alerted_at: string;
+}
+
+/** OB2-T10: turn one catch into an eval case in the "Guardrail catches" suite. */
+export const seedEvalCaseFromEvent = (eventId: string) =>
+  api<{ case_id: string; suite_id: string; suite_name: string }>(
+    `/api/guardrail-events/${eventId}/eval-case`,
+    { method: 'POST' },
+  );
+
+export const listDriftAlerts = () =>
+  api<{ items: GuardrailDriftAlert[] }>('/api/guardrails/drift-alerts');
 
 export const getJudgeProfile = () => api<JudgeProfile>('/api/guardrails/judge-profile');
 

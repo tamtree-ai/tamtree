@@ -53,6 +53,7 @@ from tamtree_sdk.events import CREW_STEP_ID
 
 if TYPE_CHECKING:
     from tamtree_engine import StepRecord
+    from tamtree_sdk.guardrails import GuardrailEventRecord
 
 logger = logging.getLogger("tamtree.telemetry")
 
@@ -87,7 +88,36 @@ _PKG_BUILD_DURATION = Histogram(
     buckets=(0.5, 1, 2, 5, 10, 20, 30, 45, 60),
 )
 
+# OB2-T2 (WS4): the trust layer's operator-facing signal. `guardrail_events`
+# feeds the Trust page, but a page nobody is watching is not an alerting story —
+# these are what an operator can page on. Label cardinality is bounded: `action`
+# is the closed WS4 applied-action vocabulary (7 values), `tier` is 2, and
+# `detector` is the set of *installed* detector plugins, which an operator
+# chooses.
+_GUARDRAIL_EVENTS = Counter(
+    "tamtree_guardrail_events_total",
+    "Guardrail decisions recorded, by detector, applied action and tier.",
+    ["detector", "action", "tier"],
+)
+# A detector that crashes and is not fail-closed lets the text through with a
+# warning event — the failure mode that is invisible in the product but changes
+# what the platform is actually enforcing. Fail-*closed* errors need no counter
+# of their own: they arrive above as `action="block"`.
+_GUARDRAIL_FAIL_OPEN = Counter(
+    "tamtree_guardrail_fail_open_total",
+    "Guardrail detectors that errored and let the text through (fail-open).",
+    ["detector"],
+)
+
 _TERMINAL_STEP = frozenset({"succeeded", "failed", "skipped"})
+
+# OB2-D2 names blocked outcomes alongside failures as span-status `ERROR`:
+# something the platform refused to let through is what an operator wants a
+# trace view to surface. Nothing else in the applied-action vocabulary
+# qualifies — `redact` and `flag` are the check doing its job while the run
+# carried on, and `regenerate`/`escalate_to_human` are remediations rather than
+# refusals. Painting those red is the mistake OB2-T1 avoided for `cancelled`.
+_BLOCKING_ACTIONS = frozenset({"block"})
 
 # -- OpenTelemetry tracer (lazily configured; None ⇒ tracing is a no-op) --
 
@@ -314,6 +344,27 @@ def _child_span_id(run_id: str, node_id: str, seq: int) -> int:
     return int.from_bytes(digest[:8], "big") or 1
 
 
+def _tool_span_id(run_id: str, step_id: str, seq: int) -> int:
+    """A tool call's span id, keyed on the `act` event's per-run sequence — the
+    one coordinate that is stable across a re-export and unique per call, even
+    when a model asks for the same tool twice in one iteration."""
+    digest = hashlib.sha256(f"{run_id}:{step_id}:tool:{seq}".encode()).digest()
+    return int.from_bytes(digest[:8], "big") or 1
+
+
+def _guardrail_span_id(run_id: str, step_id: str, event_id: str) -> int:
+    """A guardrail verdict's span id — the same scheme with a `guardrail`
+    namespace, so a verdict and a model call in one step can never collide.
+
+    Keyed on the `guardrail_events` row id, because a decision's *shape* is not
+    an identity: one detector firing twice in a step produces two decisions with
+    identical `(detector, direction, tier, action)`, and two spans sharing an id
+    are one span to any backend.
+    """
+    digest = hashlib.sha256(f"{run_id}:{step_id}:guardrail:{event_id}".encode()).digest()
+    return int.from_bytes(digest[:8], "big") or 1
+
+
 class _ForcedIdGenerator:
     """`IdGenerator` that hands back the id the caller just computed.
 
@@ -352,18 +403,28 @@ def _emit_span(
     *,
     span_id: int,
     parent_span_id: int | None,
+    error: str | None = None,
 ) -> None:
     """One span with a chosen id, parented by id rather than by a live context.
 
     `parent_span_id=None` makes this the trace root (the run span). Everything
     else names its parent through a `NonRecordingSpan`, which is how a span can
     hang off a parent this process never saw.
+
+    OB2-D2: `error` **not None** marks the span `StatusCode.ERROR` — the signal
+    every external platform keys its error UX and alerting on, and which v1
+    never set, leaving a failed run indistinguishable from a clean one. Pass
+    `""` for "this failed and no text is available"; the text itself becomes the
+    status *description* only under `otel_content_enabled()`, because error
+    strings routinely quote the input that broke (same D7 logic as prompts).
     """
     if _TRACER is None:
         return
     from opentelemetry.trace import (
         NonRecordingSpan,
         SpanContext,
+        Status,
+        StatusCode,
         TraceFlags,
         set_span_in_context,
     )
@@ -382,10 +443,24 @@ def _emit_span(
     trace_token = _forced_trace_id.set(trace_id)
     try:
         span = _TRACER.start_span(name, context=ctx, start_time=start_ns, attributes=attributes)
+        if error is not None:
+            description = error[:500] if (error and otel_content_enabled()) else None
+            span.set_status(Status(StatusCode.ERROR, description))
         span.end(end_time=end_ns)
     finally:
         _forced_span_id.reset(span_token)
         _forced_trace_id.reset(trace_token)
+
+
+def _error_text(error: dict[str, str] | None) -> str:
+    """The `{"code", "message"}` error dict as one line for a span's status
+    description. Always safe to call: the caller decides *whether* a span is an
+    error, and `_emit_span` decides whether this text may leave the box."""
+    if not error:
+        return ""
+    code = error.get("code", "")
+    message = error.get("message", "")
+    return f"{code}: {message}" if code and message else (code or message)
 
 
 # -- emission seams (called from PostgresRunStore; all fail-soft) --
@@ -425,6 +500,7 @@ def record_step_finished(record: StepRecord) -> None:
                 end_ns,
                 span_id=_step_span_id(record.run_id, record.node_id),
                 parent_span_id=run_span_id,
+                error=_error_text(record.error) if record.status == "failed" else None,
             )
     except Exception:  # pragma: no cover - defensive
         logger.debug("step telemetry failed", exc_info=True)
@@ -495,6 +571,162 @@ def record_llm_call(
         )
     except Exception:  # pragma: no cover - defensive
         logger.debug("llm call telemetry failed", exc_info=True)
+
+
+def record_tool_call(
+    *,
+    run_id: str,
+    workspace_id: str,
+    step_id: str,
+    seq: int,
+    tool_name: str,
+    act_type: str,
+    start_ns: int,
+    end_ns: int,
+    member: str | None = None,
+    observed: bool = True,
+    summary: str | None = None,
+) -> None:
+    """OB2-T5: one tool call as a gen_ai `execute_tool` span.
+
+    Tool calls were in the persisted agent trace but nowhere on the wire, so an
+    exported trace showed the model calls of an agent loop and nothing about
+    what the agent actually *did* — usually the slow part.
+
+    Called from the event sink's flush, which pairs the `act` that started the
+    call with the `observe` that ended it (§19: activity-side, replay-safe).
+    `observed=False` marks an act with no observe — a run that died mid-tool.
+    That span is worth exporting: "the last thing this run did was call X and
+    never come back" is the whole diagnosis, and dropping it hides exactly the
+    failure the operator is chasing.
+
+    The result summary is tool *output* and exports only under
+    `otel_content_enabled()` — a tool that reads a record returns that record.
+    The tool's name is metadata and always exports.
+    """
+    if _TRACER is None:
+        return
+    try:
+        attrs: dict[str, Any] = {
+            "tamtree.run_id": run_id,
+            "tamtree.workspace_id": workspace_id,
+            "gen_ai.operation.name": "execute_tool",
+            "gen_ai.tool.name": tool_name,
+            "gen_ai.tool.type": act_type,
+        }
+        if step_id:
+            attrs["tamtree.step_id"] = step_id
+        if member:
+            attrs["tamtree.crew.member"] = member
+        if not observed:
+            attrs["tamtree.tool.observed"] = False
+        if summary and otel_content_enabled():
+            attrs["tamtree.tool.result_summary"] = summary[:500]
+        _emit_span(
+            run_id,
+            f"execute_tool {tool_name}",
+            attrs,
+            start_ns,
+            end_ns,
+            span_id=_tool_span_id(run_id, step_id, seq),
+            parent_span_id=_llm_parent_span_id(run_id, step_id),
+        )
+    except Exception:  # pragma: no cover - defensive
+        logger.debug("tool call telemetry failed", exc_info=True)
+
+
+def record_guardrail_event(record: GuardrailEventRecord, *, event_id: str | None = None) -> None:
+    """OB2-T2/T3: one guardrail decision, counted and traced.
+
+    Called from `PgGuardrailGateway.record_event` after the INSERT commits, so
+    both planes describe decisions that are actually in the log. `event_id` is
+    that row's id — the span identity (see `_guardrail_span_id`). Fail-soft and
+    Prometheus-free on the gateway side: a metrics problem must never fail a
+    guardrail write, and the trust plane must never depend on telemetry being
+    configured.
+
+    The two planes fail independently, deliberately: a tracer problem must not
+    silently stop the counter an operator alerts on, and vice versa.
+
+    OB2-D1: the record's `detail` may quote the matched text and never leaves
+    this module — only the decision's shape becomes a label or an attribute.
+    """
+    try:
+        _GUARDRAIL_EVENTS.labels(
+            detector=record.detector, action=record.action, tier=record.tier
+        ).inc()
+        if record.detector_error and record.action != "block":
+            _GUARDRAIL_FAIL_OPEN.labels(detector=record.detector).inc()
+    except Exception:  # pragma: no cover - defensive
+        logger.debug("guardrail telemetry failed", exc_info=True)
+    _emit_guardrail_span(record, event_id)
+
+
+def _emit_guardrail_span(record: GuardrailEventRecord, event_id: str | None) -> None:
+    """OB2-T3: one verdict as a `guardrail.{detector}` span in its run's trace.
+
+    **A child span, for both tiers** — OB2-D3 wrote inline verdicts as span
+    *events* on the step span, which turns out to be impossible: `record_step`
+    ends that span before the verdict is recorded, and a span cannot gain an
+    event after it ends. Async-tier verdicts have it worse, arriving from a
+    different activity after the whole run span shipped. The deterministic-id
+    scheme is what makes the late child honest anyway: the backend assembles the
+    trace from ids, so a span exported minutes after its parent still lands in
+    the right place (OB-D4).
+
+    A verdict outside a run is counted but not traced: a trace *is* a run here,
+    and minting a trace id for a decision with no run would scatter orphan
+    single-span traces through the operator's backend.
+    """
+    if _TRACER is None or not record.run_id:
+        return
+    try:
+        step_id = record.step_id or ""
+        # A point in time, not an interval: the record carries the decision, not
+        # how long the detector took (that is the runner's timeout budget, and
+        # nothing persists it today).
+        now_ns = time.time_ns()
+        attrs: dict[str, Any] = {
+            "tamtree.run_id": record.run_id,
+            "tamtree.workspace_id": record.workspace_id,
+            "tamtree.guardrail.detector": record.detector,
+            "tamtree.guardrail.action": record.action,
+            "tamtree.guardrail.tier": record.tier,
+            "tamtree.guardrail.direction": record.direction,
+            "tamtree.guardrail.confidence": record.confidence,
+            "tamtree.guardrail.detector_error": record.detector_error,
+        }
+        if step_id:
+            attrs["tamtree.step_id"] = step_id
+        # OB2-T7: the same attribute names the run span carries (T4), so one
+        # key groups a flow's verdicts and its runs. `flow_version` guards on
+        # `is not None` — 0 is a real version, not a missing one.
+        if record.flow_id:
+            attrs["tamtree.flow_id"] = record.flow_id
+        if record.flow_version is not None:
+            attrs["tamtree.flow_version"] = record.flow_version
+        _emit_span(
+            record.run_id,
+            f"guardrail.{record.detector}",
+            attrs,
+            now_ns,
+            now_ns,
+            # No row id in hand means no stable identity to compute one from;
+            # a random id duplicates a re-export, where a derived one would
+            # collide with a sibling verdict — and a merged span is the worse
+            # failure. The gateway always passes the id.
+            span_id=(
+                _guardrail_span_id(record.run_id, step_id, event_id)
+                if event_id
+                else int.from_bytes(os.urandom(8), "big") or 1
+            ),
+            parent_span_id=_llm_parent_span_id(record.run_id, step_id),
+            # `""`, never the detail: the status marks the block, and the
+            # description would be the matched text (OB2-D1).
+            error="" if record.action in _BLOCKING_ACTIONS else None,
+        )
+    except Exception:  # pragma: no cover - defensive
+        logger.debug("guardrail span emission failed", exc_info=True)
 
 
 def send_test_span(*, workspace_id: str) -> dict[str, Any]:
@@ -571,10 +803,32 @@ def record_run_finished(
     tokens_in: int,
     tokens_out: int,
     cost_usd: float,
+    error: dict[str, str] | None = None,
+    flow_version: int | None = None,
+    conversation_id: str | None = None,
+    end_user_id: str | None = None,
+    trust_status: str | None = None,
 ) -> None:
     """A run reached a terminal status: the authoritative per-run rollup feeds
     the run counter, duration histogram and token/cost counters (once, from the
-    committed run row — retry-safe), plus the run's root trace span."""
+    committed run row — retry-safe), plus the run's root trace span.
+
+    OB2-T1: a `failed` run's root span carries `StatusCode.ERROR`. `cancelled`
+    does not — a run someone stopped on purpose is an outcome, not a fault, and
+    marking it red would train operators to ignore the colour.
+
+    OB2-T4: the three dimensions external platforms segment on. `flow_version`
+    is what "did this regress in v7?" needs; the other two go out under
+    `session.id` and `user.id` rather than `tamtree.*` names, because Langfuse
+    and LangSmith build their session and user views on those exact keys — a
+    bespoke key exports the value and leaves the grouping empty. All three are
+    opaque internal ids, never names or text, so they need no content gate; the
+    caller passes only what the committed run row already holds.
+
+    OB2-T8: `tamtree.trust_status` is the guardrail rollup as it stood when the
+    run ended. Deliberately not a status of its own — a blocked run can still
+    have *succeeded* (the platform substituted a refusal and the flow finished),
+    and conflating the two would hide either the outcome or the intervention."""
     try:
         _RUNS.labels(status=status).inc()
         if duration_seconds is not None and duration_seconds >= 0:
@@ -598,6 +852,17 @@ def record_run_finished(
             }
             if flow_id:
                 attrs["tamtree.flow_id"] = flow_id
+            if flow_version is not None:
+                # Not `if flow_version:` — version 0 is a real version (the
+                # `runs` default for a flow with none published), and dropping
+                # it would read as "unversioned".
+                attrs["tamtree.flow_version"] = flow_version
+            if conversation_id:
+                attrs["session.id"] = conversation_id
+            if end_user_id:
+                attrs["user.id"] = end_user_id
+            if trust_status:
+                attrs["tamtree.trust_status"] = trust_status
             # The run span *is* the trace root now (OB-D4) — no parent, and no
             # synthetic extra root above it as in v1.
             _, run_span_id = _run_trace_ids(run_id)
@@ -609,6 +874,7 @@ def record_run_finished(
                 end_ns,
                 span_id=run_span_id,
                 parent_span_id=None,
+                error=_error_text(error) if status == "failed" else None,
             )
     except Exception:  # pragma: no cover - defensive
         logger.debug("run telemetry failed", exc_info=True)

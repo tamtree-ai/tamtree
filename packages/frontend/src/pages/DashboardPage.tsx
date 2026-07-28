@@ -19,7 +19,9 @@ import {
   SelectValue,
 } from '../components/ui/select';
 import { StatTile } from '../components/ui/stat-tile';
+import { detectorCopy, listDriftAlerts } from '../lib/guardrails';
 import { getInsightsSummary, type InsightsSummary, type QualityRow } from '../lib/insights';
+import { driftSummary } from '../trust/DriftAlerts';
 
 const RANGES = [
   { value: '7', label: 'Last 7 days' },
@@ -131,6 +133,56 @@ export function DashboardPage() {
   );
 }
 
+/**
+ * OB2-T9: the trust half of drift, next to the quality half. Fed by the same
+ * endpoint the Trust page reads, so the two surfaces can never disagree about
+ * what is currently alerting; empty is the normal state and says so, because
+ * unlike the Trust page banner a dashboard tile with a heading is expected to
+ * be there.
+ */
+function GuardrailDriftTile() {
+  const alerts = useQuery({ queryKey: ['guardrail-drift-alerts'], queryFn: listDriftAlerts });
+  const items = alerts.data?.items ?? [];
+  return (
+    <div className="rounded border border-hairline bg-surface shadow-card">
+      <div className="border-b border-hairline px-4.5 py-3">
+        <h2 className="text-[13.5px] font-semibold text-ink">Guardrail drift</h2>
+      </div>
+      {items.length === 0 ? (
+        <div className="flex flex-col items-center justify-center px-4.5 py-8 text-center">
+          <p className="text-[13px] text-ink-2">No checks are firing more than usual.</p>
+          <p className="mt-1 text-[12px] text-ink-3">
+            Each check’s rate is compared with the week before it.
+          </p>
+        </div>
+      ) : (
+        <ul>
+          {items.map((alert) => (
+            <li
+              key={`${alert.detector}-${alert.flow_id}-${alert.flow_version}`}
+              className="flex items-start gap-3 border-b border-hairline px-4.5 py-3 last:border-b-0"
+            >
+              <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-warning-soft text-[13px] text-warning-ink">
+                ⚠
+              </span>
+              <div className="min-w-0">
+                <div className="text-[13px] font-medium text-ink">
+                  {detectorCopy(alert.detector).name}{' '}
+                  <span className="font-normal text-ink-3">
+                    on {alert.flow_name ?? 'a workflow'} v{alert.flow_version}
+                  </span>
+                </div>
+                <div className="mt-0.5 text-[12px] text-ink-2">{driftSummary(alert)}</div>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+
 function DashboardBody({ data }: { data: InsightsSummary }) {
   const { totals, daily, top_flows: topFlows, quality } = data;
   const failureRate = totals.runs > 0 ? (totals.failed / totals.runs) * 100 : 0;
@@ -226,7 +278,7 @@ function DashboardBody({ data }: { data: InsightsSummary }) {
         </ChartCard>
       </div>
 
-      {/* most-active flows + drift alerts */}
+      {/* most-active flows + drift alerts (quality, then guardrails) */}
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <div className="rounded border border-hairline bg-surface shadow-card">
           <div className="border-b border-hairline px-4.5 py-3">
@@ -315,6 +367,8 @@ function DashboardBody({ data }: { data: InsightsSummary }) {
             </ul>
           )}
         </div>
+
+        <GuardrailDriftTile />
       </div>
     </>
   );

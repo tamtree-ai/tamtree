@@ -193,13 +193,20 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         object_store=object_store,
     )
     traces = PgTraceStore(db_engine, object_store)
+    # OB2-T6: the other end of the same lifecycle — retention deletes rows out
+    # of the month partitions, this creates the months to come (§10.4).
+    from tamtree_server.partitions import PgPartitionMaintainer
+
+    partitions = PgPartitionMaintainer(db_engine)
     from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor
     from tamtree_server.tool_runtime_wiring import build_tool_runtime
 
     tool_runtime = build_tool_runtime(
         db_engine=db_engine, registry=registry, crypto=crypto, models=models
     )
-    guardrails = PgGuardrailGateway(db_engine, models=models)
+    # OB2-T10: the object store is the seeding path's reader (the caught
+    # run's input and the response it produced).
+    guardrails = PgGuardrailGateway(db_engine, models=models, object_store=object_store)
     from tamtree_server.evalgateway import PgEvalGateway
 
     evals = PgEvalGateway(db_engine, registry=registry, object_store=object_store, models=models)
@@ -258,6 +265,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         declarative_nodes=PostgresDeclarativeNodeGate(db_engine, registry=registry),
         events=events,
         traces=traces,  # OB-T1: the daily `run_events` retention sweep
+        partitions=partitions,  # OB2-T6: the daily §10.4 partition roll
         # Same root key as the API (§7): the worker decrypts model credentials
         # sealed by /api/models. With an ephemeral dev key both processes must
         # share TAMTREE_ROOT_KEY for stored keys to resolve.

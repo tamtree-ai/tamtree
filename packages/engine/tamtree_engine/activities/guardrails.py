@@ -28,7 +28,13 @@ from temporalio.exceptions import ApplicationError
 
 # Temporal resolves activity type hints at runtime (Pydantic converter), so
 # the payload models must be real imports, not type-only.
-from tamtree_engine.models import AsyncGuardrailInput, RunInput
+from tamtree_engine.models import (
+    AsyncGuardrailInput,
+    GuardrailDriftResult,
+    GuardrailDriftTarget,
+    GuardrailDriftTargets,
+    RunInput,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -117,6 +123,10 @@ class StepGuard:
                 workspace_id=self._run.workspace_id,
                 run_id=self._run.run_id,
                 step_id=self._step_id,
+                # OB2-T7: the inline tier runs inside the step, so the run's
+                # own coordinates are the decision's attribution.
+                flow_id=self._run.flow_id,
+                flow_version=self._run.flow_version,
             )
         )
         await self._publish(
@@ -310,6 +320,11 @@ class GuardrailActivities:
                     workspace_id=inp.run.workspace_id,
                     run_id=inp.run.run_id,
                     step_id=inp.step_id,
+                    # OB2-T7: the async tier runs after the answer shipped, but
+                    # it is handed the same `RunInput` — the attribution is the
+                    # run's, not the moment's.
+                    flow_id=inp.run.flow_id,
+                    flow_version=inp.run.flow_version,
                 )
             )
             if self._ctx.events is not None:
@@ -331,6 +346,27 @@ class GuardrailActivities:
                     ),
                     workspace_id=inp.run.workspace_id,
                 )
+
+    @activity.defn
+    async def list_drift_targets(self) -> GuardrailDriftTargets:
+        """OB2-T9: which workspaces this drift tick should visit, and with what
+        thresholds. A worker booted without the guardrail seam (the CLI local
+        runner, the kernel smoke) has nothing to compare and reports none."""
+        gateway = self._ctx.guardrails
+        if gateway is None:
+            return GuardrailDriftTargets()
+        return GuardrailDriftTargets(targets=await gateway.drift_targets())
+
+    @activity.defn
+    async def detect_guardrail_drift(self, target: GuardrailDriftTarget) -> GuardrailDriftResult:
+        """One workspace's drift pass: compare each (detector, flow, version)'s
+        firing rate per run against the window before it, and raise or resolve
+        the alert. Per workspace rather than one sweep, so a tenant whose pass
+        raises does not cost every other tenant its tick."""
+        gateway = self._ctx.guardrails
+        if gateway is None:
+            return GuardrailDriftResult()
+        return GuardrailDriftResult(alerts=await gateway.detect_drift(target))
 
     async def _load_texts(self, inp: "AsyncGuardrailInput") -> tuple[list[str], list[str]]:
         """The response text(s) to judge plus any captured chunk ids: the

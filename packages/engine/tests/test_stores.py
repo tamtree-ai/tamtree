@@ -13,6 +13,7 @@ from tamtree_engine import (
     FileObjectStore,
     InMemoryObjectStore,
     ObjectStoreTenantError,
+    PartitionMaintenanceInput,
     RuntimeContext,
     WorkspaceObjectStore,
     draft_definition_key,
@@ -310,6 +311,39 @@ async def test_sweep_orphan_binaries_activity() -> None:
     assert result.deleted == 1
     assert await store.get_bytes("ws/w1/binary/old") is None
     assert await store.get_bytes("ws/w1/binary/fresh") == b"f"
+
+
+# -- OB2-T6 §10.4 partition maintenance ----------------------------------------
+
+
+class _Maintainer:
+    """Stand-in for the server's `PgPartitionMaintainer`."""
+
+    def __init__(self) -> None:
+        self.calls: list[int] = []
+
+    async def ensure_partitions(self, *, now: datetime, months_ahead: int) -> int:
+        self.calls.append(months_ahead)
+        return 5
+
+
+async def test_ensure_partitions_activity_passes_the_lookahead_through() -> None:
+    maintainer = _Maintainer()
+    activities = PipelineActivities(
+        RuntimeContext(registry=PluginRegistry(), settings=EngineSettings(), partitions=maintainer)
+    )
+    result = await activities.ensure_partitions(PartitionMaintenanceInput(months_ahead=3))
+    assert result.created == 5
+    assert maintainer.calls == [3]
+
+
+async def test_ensure_partitions_activity_is_a_no_op_without_the_seam() -> None:
+    # The CLI local runner and the kernel smoke boot without a database; the
+    # scheduled tick reports zero rather than failing the schedule.
+    activities = PipelineActivities(
+        RuntimeContext(registry=PluginRegistry(), settings=EngineSettings())
+    )
+    assert (await activities.ensure_partitions(PartitionMaintenanceInput())).created == 0
 
 
 # -- draft-run definition loading (§6.2 flow_version = 0) -----------------------

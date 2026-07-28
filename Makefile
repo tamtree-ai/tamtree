@@ -5,7 +5,7 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: bootstrap infra infra-down dev worker provision-roles gates test lint kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check journey docs docs-build clean
+.PHONY: bootstrap infra infra-down dev worker provision-roles gates test lint kernel-smoke security-smoke clients clients-check schemas schemas-check monitoring-sync monitoring-sync-check plugins-recycle plugins-requirements-check journey docs docs-build clean
 
 # O2 drain-and-recycle (H12). Defaults to the single-container Compose shape
 # (`deploy/docker/docker-compose.yml`, service `tamtree`). Three shapes exist
@@ -140,6 +140,12 @@ plugins-recycle: ## O2/H12: install the declared plugin set into running process
 plugins-requirements-check: ## fail if the committed requirements file disagrees with the declared plugin set (needs a DB)
 	$(PLUGIN_CLI) plugin export-requirements > /tmp/tamtree-declared-plugins.txt
 	diff -u $(PLUGIN_REQUIREMENTS) /tmp/tamtree-declared-plugins.txt
+
+monitoring-sync: ## mirror the canonical alert rules into the chart (Helm cannot read outside its directory)
+	cp deploy/monitoring/alerts/tamtree.rules.yml deploy/helm/tamtree/files/alerts/tamtree.rules.yml
+
+monitoring-sync-check: ## fail if the chart's copy of the alert rules has drifted
+	diff -u deploy/monitoring/alerts/tamtree.rules.yml deploy/helm/tamtree/files/alerts/tamtree.rules.yml
 
 journey: ## P2.8 build → run → inspect (needs infra + `make dev` + `uv run tamtree worker`)
 	pnpm --filter @tamtree/e2e journey

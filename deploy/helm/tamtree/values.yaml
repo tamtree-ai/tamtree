@@ -117,6 +117,23 @@ config:
     # opt-in, because it sends user content off the cluster.
     captureContent: ""
 
+# -- Metrics integration (P4.3, D-DI8) ---------------------------------------
+# The chart integrates with kube-prometheus-stack; it never bundles a monitoring
+# stack of its own. Both toggles are additionally gated on the Prometheus
+# Operator CRDs existing, so leaving them on cannot break an install on a
+# cluster that has no operator.
+metrics:
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    scrapeTimeout: 10s
+    # Some kube-prometheus-stack installs only select monitors carrying a
+    # release label, e.g. {release: kube-prometheus-stack}.
+    labels: {}
+  prometheusRule:
+    enabled: false
+    labels: {}
+
 # -- Database connection (app DB) --------------------------------------------
 # When postgresql.enabled=false, set externalDatabase.url (or provide
 # TAMTREE_DATABASE_URL via existingSecret) to your managed Postgres (+pgvector).

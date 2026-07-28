@@ -141,3 +141,53 @@ def test_operator_pod_annotations_still_merge() -> None:
     assert out.returncode == 0, out.stderr
     assert out.stdout.count("example.com/team: platform") == 5
     assert out.stdout.count("tamtree.dev/plugin-set-hash:") == 5
+
+
+# --- P4.3: kube-prometheus-stack integration --------------------------------
+# The chart integrates with an operator that may not be installed. Both toggles
+# are gated on the CRDs existing, so the interesting cases are the four corners
+# of (toggle on/off) x (CRDs present/absent) — and specifically that "on"
+# without the CRDs is silent rather than a failed install.
+
+_CRD = ("--api-versions", "monitoring.coreos.com/v1")
+_ON = ("--set", "metrics.serviceMonitor.enabled=true", "--set", "metrics.prometheusRule.enabled=true")
+
+
+def test_monitors_are_absent_by_default() -> None:
+    out = _template(*_CRD).stdout
+    assert "kind: ServiceMonitor" not in out
+    assert "kind: PrometheusRule" not in out
+
+
+def test_monitors_render_when_enabled_and_the_crds_exist() -> None:
+    out = _template(*_ON, *_CRD).stdout
+    assert "kind: ServiceMonitor" in out
+    assert "kind: PrometheusRule" in out
+
+
+def test_enabling_monitors_without_the_crds_installs_cleanly() -> None:
+    """The gate that matters: a cluster with no Prometheus Operator must still
+    install. Without the CRD check this raises instead of rendering nothing."""
+    result = _template(*_ON)
+    assert result.returncode == 0, result.stderr
+    assert "kind: ServiceMonitor" not in result.stdout
+    assert "kind: PrometheusRule" not in result.stdout
+
+
+def test_the_worker_podmonitor_follows_the_metrics_port() -> None:
+    """prometheus_client registries are per process: the api's /metrics carries
+    only the api's counters. The workers serve metrics only when metricsPort is
+    non-zero, so a PodMonitor for them is meaningless until it is set."""
+    off = _template(*_ON, *_CRD).stdout
+    assert "kind: PodMonitor" not in off
+
+    on = _template(*_ON, *_CRD, "--set", "config.metricsPort=9100").stdout
+    assert "kind: PodMonitor" in on
+
+
+def test_prometheus_rules_are_embedded_from_the_shared_file() -> None:
+    """The Compose profile and the chart ship the SAME rules; make
+    monitoring-sync-check keeps the chart's mirror honest."""
+    out = _template(*_ON, *_CRD).stdout
+    assert "TamtreeApiDown" in out
+    assert "tamtree-availability" in out

@@ -9,7 +9,12 @@
 #   DOCKER_BUILDKIT=1 docker build -f deploy/docker/Dockerfile -t tamtree:dev .
 
 # ---- Stage 1: studio SPA + embeddable widget (Vite) ------------------------
-FROM node:22-alpine AS frontend
+# Pinned to the BUILD platform, not the target: this stage emits static JS/CSS,
+# which is identical whatever the image will run on. Without the pin a
+# multi-arch build (release.yml builds amd64 + arm64) would run the whole
+# pnpm+Vite pipeline a second time under QEMU for no different output — the
+# single slowest thing in the build. The runtime stage stays target-native.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS frontend
 WORKDIR /src
 RUN corepack enable
 # Manifests first so the pnpm store layer caches across source-only changes.

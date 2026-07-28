@@ -691,3 +691,46 @@ the port was never the problem. That makes a clean install deterministic (verifi
 The non-recovery itself belongs to whoever owns the api's connection pool. Two things worth fixing
 there: retrying a failed pool rather than latching it, and making readiness reflect database
 reachability so a pod that cannot serve is not reported as able to.
+
+## 29. The published image was amd64-only — **fixed**
+
+Found while starting P7, whose managed-Kubernetes stacks default to arm64 nodes (Graviton on EKS,
+Tau on GKE) because they are meaningfully cheaper per GB of RAM, and RAM is what sizes this
+product.
+
+`release.yml` set no `platforms:`, so `docker/build-push-action` built for the runner — amd64, and
+only amd64. Every published tag since the workflow landed is a single-arch image. An operator who
+followed the stack defaults would have had **every pod fail to schedule**, with an error
+(`no match for platform in manifest`) that points at the node rather than at the registry.
+
+What makes this a small fix rather than a project is that the image was already written for arm64
+and had simply never been built that way: the Dockerfile branches on `TARGETARCH` and carries a
+published checksum for Deno's `aarch64-unknown-linux-gnu` build, and §12 above quotes a compressed
+size for *both* arches. The capability existed; the workflow did not use it.
+
+**Verified locally, both directions, because CI cannot run** (see §20):
+
+| Check | arm64 (native on this host) | amd64 (cross-built) |
+|---|---|---|
+| Image builds | ✅ | ✅ |
+| Reported architecture | `aarch64` | `x86_64` |
+| Deno matches its pinned checksum | ✅ `2.9.3 … aarch64-unknown-linux-gnu` | ✅ `2.9.3 … x86_64-unknown-linux-gnu` |
+| Native wheels import (`asyncpg`, `pydantic_core`, `cryptography`) | ✅ | ✅ |
+| Studio assets present in `/app/static` | ✅ | ✅ |
+| Compressed size | 227 MB | 228 MB |
+
+**Disposition: fixed.** `release.yml` now builds `linux/amd64,linux/arm64` behind
+`docker/setup-qemu-action`, and the dry-run path drops `load:` — the local image store cannot hold
+a multi-platform manifest, no later step consumed the loaded image, and dropping it is what lets a
+`workflow_dispatch` dry run prove *both* arches build before a tag depends on it.
+
+One optimisation went in with it: the frontend stage is now pinned to `$BUILDPLATFORM`. It emits
+static JS and CSS, which is identical whatever the image runs on, so without the pin a multi-arch
+build would run the whole pnpm + Vite pipeline a second time under emulation for byte-identical
+output. The cross-build in the table above is the test of that pin — its `/app/static` was produced
+natively on arm64 and copied into an amd64 runtime.
+
+**What is still unproven:** the emulated arm64 build on a GitHub runner. Locally, arm64 is the
+native arch and amd64 is the emulated one; in CI that is reversed, and the slow, failure-prone part
+(`uv sync` compiling under QEMU) is the one that has not run in the direction CI will run it. The
+first tagged release after the billing block clears should be watched, not assumed.

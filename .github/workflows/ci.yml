@@ -385,6 +385,42 @@ jobs:
           kubectl describe pods -l app.kubernetes.io/part-of=tamtree | tail -100
           kubectl logs -l app.kubernetes.io/component=api --tail 100 || true
 
+  tofu-validate:
+    name: OpenTofu fmt + validate + tflint
+    runs-on: ubuntu-latest
+    # No cloud credentials, ever (P6 invariant). `plan` and `apply` are the
+    # operator's, run against their own account — so this job proves the HCL is
+    # well-formed and internally consistent, and cannot prove a stack applies.
+    # A wrong resource argument surfaces at `plan`, which only you can run.
+    strategy:
+      fail-fast: false
+      matrix:
+        dir:
+          - deploy/tofu/modules/cloud-init-compose
+          - deploy/tofu/stacks/hetzner-single-vm
+          - deploy/tofu/stacks/do-single-vm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.12.5
+      - name: fmt
+        run: tofu fmt -check -recursive ${{ matrix.dir }}
+      - name: init (no backend, lockfile-pinned providers)
+        working-directory: ${{ matrix.dir }}
+        run: tofu init -backend=false -input=false
+      - name: validate
+        working-directory: ${{ matrix.dir }}
+        run: tofu validate
+      - uses: terraform-linters/setup-tflint@v4
+        with:
+          tflint_version: v0.64.0
+      - name: tflint
+        working-directory: ${{ matrix.dir }}
+        run: |
+          tflint --init --config "$GITHUB_WORKSPACE/deploy/tofu/.tflint.hcl"
+          tflint --config "$GITHUB_WORKSPACE/deploy/tofu/.tflint.hcl"
+
   trivy-scan:
     name: trivy image scan (SEC-G2)
     needs: build-image

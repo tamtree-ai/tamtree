@@ -6,11 +6,16 @@ root key out of `docker inspect`.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
+from _pytest.monkeypatch import MonkeyPatch
 from tamtree_server.settings import Settings
 
 
-def test_reads_a_secret_from_the_file_named_by_the_file_variable(tmp_path, monkeypatch):
+def test_reads_a_secret_from_the_file_named_by_the_file_variable(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
     secret = tmp_path / "root_key"
     secret.write_text("s3cret-root-key")
     monkeypatch.delenv("TAMTREE_ROOT_KEY", raising=False)
@@ -19,7 +24,9 @@ def test_reads_a_secret_from_the_file_named_by_the_file_variable(tmp_path, monke
     assert Settings().root_key == "s3cret-root-key"
 
 
-def test_strips_only_the_trailing_newline_an_editor_added(tmp_path, monkeypatch):
+def test_strips_only_the_trailing_newline_an_editor_added(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
     secret = tmp_path / "jwt"
     secret.write_text("has spaces inside\n")
     monkeypatch.setenv("TAMTREE_JWT_SECRET_FILE", str(secret))
@@ -28,7 +35,7 @@ def test_strips_only_the_trailing_newline_an_editor_added(tmp_path, monkeypatch)
     assert Settings().jwt_secret == "has spaces inside"
 
 
-def test_file_wins_over_a_directly_set_variable(tmp_path, monkeypatch):
+def test_file_wins_over_a_directly_set_variable(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     secret = tmp_path / "root_key"
     secret.write_text("from-the-file")
     monkeypatch.setenv("TAMTREE_ROOT_KEY", "from-the-environment")
@@ -37,14 +44,18 @@ def test_file_wins_over_a_directly_set_variable(tmp_path, monkeypatch):
     assert Settings().root_key == "from-the-file"
 
 
-def test_an_unreadable_file_fails_the_boot_rather_than_yielding_an_empty_secret(monkeypatch):
+def test_an_unreadable_file_fails_the_boot_rather_than_yielding_an_empty_secret(
+    monkeypatch: MonkeyPatch,
+) -> None:
     monkeypatch.setenv("TAMTREE_ROOT_KEY_FILE", "/nonexistent/root_key")
 
     with pytest.raises(RuntimeError, match="could not be read"):
         Settings()
 
 
-def test_works_for_every_alias_of_a_multi_alias_field(tmp_path, monkeypatch):
+def test_works_for_every_alias_of_a_multi_alias_field(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
     # database_url accepts TAMTREE_DATABASE_URL or DATABASE_URL; the indirection
     # has to follow whichever name the operator uses.
     secret = tmp_path / "db"
@@ -54,7 +65,9 @@ def test_works_for_every_alias_of_a_multi_alias_field(tmp_path, monkeypatch):
     assert Settings().database_url == "postgresql+asyncpg://u:p@h:5432/d"
 
 
-def test_the_runtime_db_urls_that_carry_passwords_are_covered(tmp_path, monkeypatch):
+def test_the_runtime_db_urls_that_carry_passwords_are_covered(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
     # SEC-C1: these three each embed a role password, which is why the overlay
     # moves them to secrets: files.
     for var, attr in (
@@ -72,7 +85,7 @@ def test_the_runtime_db_urls_that_carry_passwords_are_covered(tmp_path, monkeypa
     assert settings.threads_database_url.startswith("postgresql+asyncpg://threads_database_url:")
 
 
-def test_absent_file_variable_leaves_normal_env_loading_alone(monkeypatch):
+def test_absent_file_variable_leaves_normal_env_loading_alone(monkeypatch: MonkeyPatch) -> None:
     monkeypatch.delenv("TAMTREE_ROOT_KEY_FILE", raising=False)
     monkeypatch.setenv("TAMTREE_ROOT_KEY", "plain-env-value")
 

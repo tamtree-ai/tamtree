@@ -117,9 +117,9 @@ async def _seed_run(admin_engine: AsyncEngine, workspace_id: str) -> str:
 
 
 async def _ensure_partition(admin_engine: AsyncEngine, when: datetime) -> None:
-    """0056 pre-creates the current and next month only (the still-pending
-    §10.4 partition workflow rolls the rest), so a test seeding outside that
-    span creates its own — exactly as that workflow would."""
+    """0056 pre-creates the current and next month only (the §10.4 partition
+    workflow rolls the rest at runtime — OB2-T6, `partitions.py`), so a test
+    seeding outside that span creates its own, as the admin role."""
     start = datetime(when.year, when.month, 1, tzinfo=UTC)
     end = datetime(
         start.year + 1 if start.month == 12 else start.year,

@@ -312,6 +312,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 from tamtree_server.system_schedules import (
                     ensure_binary_gc_schedule,
                     ensure_online_eval_schedule,
+                    ensure_partition_maintenance_schedule,
                     ensure_trace_retention_schedule,
                 )
 
@@ -329,6 +330,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     await ensure_trace_retention_schedule(temporal_system)
                 except Exception as exc:  # best-effort like the connect above
                     logger.warning("trace-retention schedule bootstrap failed: %s", exc)
+                try:
+                    await ensure_partition_maintenance_schedule(temporal_system)
+                except Exception as exc:  # best-effort like the connect above
+                    logger.warning("partition-maintenance schedule bootstrap failed: %s", exc)
 
             app.state.v1 = V1Deps(
                 db=engine,

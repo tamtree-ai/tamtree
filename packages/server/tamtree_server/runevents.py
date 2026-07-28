@@ -400,8 +400,11 @@ class PgTraceStore:
 
     Deletes are row-level, not partition drops: only the table's owner may
     detach or drop a partition, and the worker role is deliberately a
-    non-owner (§10.1). Whole-partition reclamation belongs to the pending
-    §10.4 partition workflow, which will own that DDL.
+    non-owner (§10.1). The §10.4 partition workflow (OB2-T6, `partitions.py`)
+    owns the DDL in the other direction — creating months ahead — by borrowing
+    exactly that one verb from the owner through a SECURITY DEFINER function;
+    whole-partition reclamation would need the same treatment for DROP and
+    still has no owner.
     """
 
     def __init__(self, engine: AsyncEngine, object_store: ObjectStore | None = None) -> None:

@@ -943,6 +943,26 @@ class TraceRetentionResult(BaseModel):
     deleted: int = 0
 
 
+# -- OB2-T6 §10.4 partition maintenance (tamtree-system) -------------------------
+
+
+class PartitionMaintenanceInput(BaseModel):
+    """`PartitionMaintenanceWorkflow` argument (tamtree-system, OB2-T6): one
+    tick that creates whatever monthly partition the §10.4 tables are missing.
+    `months_ahead` is the lookahead beyond the current month — two months of
+    slack means an outage lasting the rest of a month still comes back to a box
+    whose next partition is already there."""
+
+    months_ahead: int = 2
+
+
+class PartitionMaintenanceResult(BaseModel):
+    """How many partitions this tick created — 0 on a steady-state box, so a
+    non-zero count is the month roll (or a restore) becoming visible."""
+
+    created: int = 0
+
+
 # -- P7.6 online quality (tamtree-system) ----------------------------------------
 
 

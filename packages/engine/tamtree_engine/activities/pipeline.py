@@ -56,6 +56,8 @@ from tamtree_engine.models import (
     FinalizeRunInput,
     NodeRole,
     NodeStepInput,
+    PartitionMaintenanceInput,
+    PartitionMaintenanceResult,
     PersistCrewNodeOutputInput,
     PersistErrorOutputInput,
     PersistSubflowNodeOutputInput,
@@ -282,6 +284,20 @@ class PipelineActivities:
             max_deletes_per_workspace=inp.max_deletes_per_workspace,
         )
         return TraceRetentionResult(deleted=deleted)
+
+    @activity.defn
+    async def ensure_partitions(self, inp: PartitionMaintenanceInput) -> PartitionMaintenanceResult:
+        """OB2-T6 (§10.4): create the monthly partitions the append-heavy
+        tables are missing, so no insert ever meets "no partition of relation
+        ... found for row". A worker booted without the seam — the CLI local
+        runner, the kernel smoke — has no database to maintain and reports
+        zero, exactly like the retention sweep above."""
+        if self._ctx.partitions is None:
+            return PartitionMaintenanceResult(created=0)
+        created = await self._ctx.partitions.ensure_partitions(
+            now=datetime.now(UTC), months_ahead=inp.months_ahead
+        )
+        return PartitionMaintenanceResult(created=created)
 
     def _flows(self) -> FlowProvider:
         if self._ctx.flows is None:

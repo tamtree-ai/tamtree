@@ -5,7 +5,7 @@ the tamtree-system namespace (overlap policy SKIP — a slow tick is never
 doubled; the workflow's lookback covers the gap). The API lifespan calls
 `ensure_online_eval_schedule` best-effort right after connecting the system
 client: creating a Schedule is the one-time registration the §10.4
-partition workflow will eventually share, and the API process is the single
+partition workflow now shares (OB2-T6), and the API process is the single
 place that already owns system-namespace bootstrap (KB ingest dispatch,
 promotion dispatch)."""
 
@@ -16,11 +16,13 @@ from tamtree_engine import (
     TQ_DEFAULT,
     BinaryGcInput,
     OnlineEvalTickInput,
+    PartitionMaintenanceInput,
     TraceRetentionInput,
 )
 from tamtree_engine.workflows import (
     BinaryGcWorkflow,
     OnlineEvalWorkflow,
+    PartitionMaintenanceWorkflow,
     TraceRetentionWorkflow,
 )
 from temporalio.client import (
@@ -37,9 +39,11 @@ from temporalio.client import (
 __all__ = [
     "BINARY_GC_SCHEDULE_ID",
     "ONLINE_EVAL_SCHEDULE_ID",
+    "PARTITION_MAINTENANCE_SCHEDULE_ID",
     "TRACE_RETENTION_SCHEDULE_ID",
     "ensure_binary_gc_schedule",
     "ensure_online_eval_schedule",
+    "ensure_partition_maintenance_schedule",
     "ensure_trace_retention_schedule",
 ]
 
@@ -61,6 +65,17 @@ _TRACE_RETENTION_INTERVAL_HOURS = 24
 # T9.2 orphan-scratch GC runs daily — the TTL is measured in days (default 30d),
 # so an hourly cadence would just re-list the bucket for nothing.
 _GC_INTERVAL_HOURS = 24
+
+PARTITION_MAINTENANCE_SCHEDULE_ID = "tamtree-partition-maintenance"
+
+# OB2-T6: the partitions are monthly, but the tick is **daily** (deviation from
+# the plan's "monthly", recorded there). A month that never gets created makes
+# every insert into that table fail, so the cadence is chosen for how many
+# chances the roll gets, not for how often the work is needed: a daily tick
+# against a two-month lookahead gives ~60 attempts before anything can break,
+# and each no-op tick is five `to_regclass` lookups. A monthly calendar tick
+# would put a hard failure behind a single firing.
+_PARTITION_INTERVAL_HOURS = 24
 
 
 async def ensure_online_eval_schedule(client: Client) -> None:
@@ -101,6 +116,31 @@ async def ensure_trace_retention_schedule(client: Client) -> None:
                 spec=ScheduleSpec(
                     intervals=[
                         ScheduleIntervalSpec(every=timedelta(hours=_TRACE_RETENTION_INTERVAL_HOURS))
+                    ]
+                ),
+                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+            ),
+        )
+
+
+async def ensure_partition_maintenance_schedule(client: Client) -> None:
+    """Create the daily §10.4 partition-maintenance Schedule if it does not
+    exist yet (OB2-T6). Overlap SKIP for symmetry with the other housekeeping
+    ticks — the work is idempotent, so a doubled tick would be harmless, but
+    there is nothing for a second one to do."""
+    with contextlib.suppress(ScheduleAlreadyRunningError):
+        await client.create_schedule(
+            PARTITION_MAINTENANCE_SCHEDULE_ID,
+            Schedule(
+                action=ScheduleActionStartWorkflow(
+                    PartitionMaintenanceWorkflow.run,
+                    PartitionMaintenanceInput(),
+                    id="partition-maintenance-tick",
+                    task_queue=TQ_DEFAULT,
+                ),
+                spec=ScheduleSpec(
+                    intervals=[
+                        ScheduleIntervalSpec(every=timedelta(hours=_PARTITION_INTERVAL_HOURS))
                     ]
                 ),
                 policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),

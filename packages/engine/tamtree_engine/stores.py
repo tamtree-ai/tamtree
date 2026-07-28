@@ -61,6 +61,7 @@ __all__ = [
     "ObjectStore",
     "ObjectStoreTenantError",
     "OutputDeliverer",
+    "PartitionMaintainer",
     "PluginGate",
     "RunStore",
     "SegmentRunner",
@@ -744,6 +745,20 @@ class TraceStore(Protocol):
         response. Read per segment, not at boot, so a toggle takes effect on
         the next run without restarting a worker."""
         ...
+
+
+@runtime_checkable
+class PartitionMaintainer(Protocol):
+    """OB2-T6 (§10.4) partition maintenance seam: keep the monthly partitions
+    of the append-heavy tables ahead of the clock, swept by the daily
+    `PartitionMaintenanceWorkflow` tick.
+
+    The mirror image of `TraceStore`'s constraint — the worker may not own the
+    DDL either way, so the implementation borrows the privilege from the table
+    owner rather than holding it. Returns the number of partitions this call
+    created, so a steady-state tick reports 0."""
+
+    async def ensure_partitions(self, *, now: "datetime", months_ahead: int) -> int: ...
 
 
 class InMemoryFlowProvider:

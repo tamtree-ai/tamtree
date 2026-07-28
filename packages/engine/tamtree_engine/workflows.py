@@ -69,6 +69,8 @@ with workflow.unsafe.imports_passed_through():
         OnlineRollupInput,
         OnlineSampleRun,
         OnlineSampleRunsInput,
+        PartitionMaintenanceInput,
+        PartitionMaintenanceResult,
         PersistCrewNodeOutputInput,
         PersistErrorOutputInput,
         PersistSubflowNodeOutputInput,
@@ -103,6 +105,7 @@ __all__ = [
     "EvalRunWorkflow",
     "KbIngestWorkflow",
     "OnlineEvalWorkflow",
+    "PartitionMaintenanceWorkflow",
     "PipelineWorkflow",
     "PollFireWorkflow",
     "PrivacyEraseWorkflow",
@@ -988,6 +991,29 @@ class TraceRetentionWorkflow:
     async def run(self, inp: TraceRetentionInput) -> TraceRetentionResult:
         return await workflow.execute_activity_method(
             PipelineActivities.purge_expired_traces,
+            inp,
+            start_to_close_timeout=_GC_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+
+
+@workflow.defn
+class PartitionMaintenanceWorkflow:
+    """OB2-T6 §10.4 partition maintenance (tamtree-system): the daily tick that
+    keeps the month-partitioned tables' partitions ahead of the clock — the
+    owner five migrations deferred to and none of them created.
+
+    Idempotent for a stronger reason than the other housekeeping sweeps: the
+    unit of work is "this month exists", so a retried or doubled tick finds
+    nothing to do. Unlike them it is not really fail-*soft* — a month that
+    never gets created rejects every insert into that table — which is why the
+    cadence is daily against a two-month lookahead rather than a single
+    monthly attempt."""
+
+    @workflow.run
+    async def run(self, inp: PartitionMaintenanceInput) -> PartitionMaintenanceResult:
+        return await workflow.execute_activity_method(
+            PipelineActivities.ensure_partitions,
             inp,
             start_to_close_timeout=_GC_TIMEOUT,
             retry_policy=_HOUSEKEEPING_RETRY,

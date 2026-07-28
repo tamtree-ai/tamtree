@@ -100,10 +100,23 @@ services:
       # supervises the api and the workers as separate processes. The api's
       # /metrics therefore carries only what the api itself recorded — run,
       # step and token counters are incremented in the worker and are invisible
-      # until the worker serves its own endpoint, which it does only when this
-      # is non-zero. Without it the overview dashboard's headline panels are
-      # permanently empty, which looks exactly like a quiet system.
-      TAMTREE_METRICS_PORT: ${TAMTREE_METRICS_PORT:-9100}
+      # on it.
+      #
+      # ⚠️ **Leave this at 0 in this shape.** P4.2 defaulted it to 9100 to expose
+      # the worker registry. That does not work here and is actively
+      # destructive: `tamtree all` runs four processes in ONE network namespace,
+      # so the api binds the port first and every worker then dies with
+      # `OSError: [Errno 98] Address already in use` and crash-loops forever.
+      # The container still reports healthy, because the healthcheck probes the
+      # api — so the stack looks fine while executing nothing at all.
+      #
+      # That is also the answer to what P4.2 recorded as unresolved: run, step
+      # and token counters were missing from *both* endpoints because the
+      # workers were never alive long enough to increment them.
+      #
+      # Per-worker metrics need one role per container — use the `scale`
+      # overlay, where each role has its own namespace and 9100 is free.
+      TAMTREE_METRICS_PORT: ${TAMTREE_METRICS_PORT:-0}
     secrets: *app-secrets
     # Measured: 1107 MiB idle, 1697 MiB p95 under load at 200 concurrent users
     # (docs/ops/sizing.md). 2.5 GiB is that p95 with the stated 1.5x headroom.

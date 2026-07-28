@@ -33,16 +33,23 @@ scrape_configs:
           service: api
     metrics_path: /metrics
 
-  # The worker's own registry. This is NOT redundant with the api target:
+  # ⚠️ The worker's own registry is NOT scraped in this shape, and cannot be.
+  #
   # prometheus_client registries are per process, so run/step/token/cost
-  # counters incremented in the worker never appear on the api's /metrics.
-  # Requires TAMTREE_METRICS_PORT (set in the prod overlay's monitoring wiring).
-  - job_name: tamtree-worker
-    static_configs:
-      - targets: ["tamtree:9100"]
-        labels:
-          service: worker
-    metrics_path: /metrics
+  # counters incremented in the worker never appear on the api's /metrics. The
+  # commented target below is how you would reach them. P4.2 shipped it live,
+  # and it was worse than missing: `tamtree all` runs all four roles in ONE
+  # network namespace, so setting TAMTREE_METRICS_PORT makes the api bind the
+  # port first and every worker crash-loop on EADDRINUSE. The stack then reports
+  # healthy while executing nothing at all.
+  #
+  #   - job_name: tamtree-worker
+  #     static_configs:
+  #       - targets: ["tamtree:9100"]
+  #
+  # For worker metrics, run the `scale` overlay — one role per container, each
+  # with its own network namespace — set TAMTREE_METRICS_PORT there, and add one
+  # target per worker service.
 
   # ---- Prometheus itself --------------------------------------------------
   - job_name: prometheus

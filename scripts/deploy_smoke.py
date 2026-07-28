@@ -74,6 +74,21 @@ def main() -> int:
         reg.raise_for_status()
         print(f"registered {email}")
 
+        # The session cookie is issued `Secure` whenever TAMTREE_ENV=prod, which
+        # is the shipped Compose default — so an HTTP client will not send it
+        # back over plain http://, and every authenticated call below 401s.
+        # Browsers do not have this problem against the quickstart, because they
+        # treat localhost as a secure context and store Secure cookies there
+        # anyway; a non-browser client applies the rule literally.
+        #
+        # Carrying the cookie in an explicit header reproduces the browser's
+        # behaviour rather than working around the server's: it keeps this smoke
+        # pointed at the shipped default (prod) instead of quietly re-testing a
+        # dev configuration nobody ships.
+        session = reg.cookies.get("tamtree_session") or client.cookies.get("tamtree_session")
+        if session:
+            studio["Cookie"] = f"tamtree_session={session}"
+
         # 2. Mint a /v1 API key (studio-session authenticated, one-time plaintext).
         key_resp = client.post(
             "/api/keys",

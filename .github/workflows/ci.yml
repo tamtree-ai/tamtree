@@ -219,6 +219,11 @@ jobs:
           # and off Let's Encrypt's rate limits.
           DOMAIN: localhost
           TAMTREE_PUBLIC_URL: https://localhost
+          # The prod overlay's backup sidecar (P3.1) declares this with `:?`,
+          # deliberately refusing an on-box default. Compose interpolates every
+          # service regardless of profile, so `up` fails without it even though
+          # this job never enables the backup profile.
+          RESTIC_REPOSITORY: /var/backups/repo
         run: docker compose up -d --wait --wait-timeout 420
       - name: Studio and API answer over TLS
         run: |
@@ -266,6 +271,11 @@ jobs:
           COMPOSE_FILE: docker-compose.yml:docker-compose.prod.yml
           DOMAIN: localhost
           TAMTREE_PUBLIC_URL: https://localhost
+          # The prod overlay's backup sidecar (P3.1) declares this with `:?`,
+          # deliberately refusing an on-box default. Compose interpolates every
+          # service regardless of profile, so `up` fails without it even though
+          # this job never enables the backup profile.
+          RESTIC_REPOSITORY: /var/backups/repo
         run: docker compose logs --tail 200
       - name: Tear down
         if: always()
@@ -274,6 +284,11 @@ jobs:
           COMPOSE_FILE: docker-compose.yml:docker-compose.prod.yml
           DOMAIN: localhost
           TAMTREE_PUBLIC_URL: https://localhost
+          # The prod overlay's backup sidecar (P3.1) declares this with `:?`,
+          # deliberately refusing an on-box default. Compose interpolates every
+          # service regardless of profile, so `up` fails without it even though
+          # this job never enables the backup profile.
+          RESTIC_REPOSITORY: /var/backups/repo
         run: docker compose down -v
 
   restore-smoke:

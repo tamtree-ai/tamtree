@@ -22,6 +22,7 @@ const run = (overrides: Partial<StudioRun>): StudioRun => ({
   tokens_out: 0,
   total_cost_usd: 0,
   trust_status: 'clean',
+  trace_id: '0'.repeat(32),
   ...overrides,
 });
 

@@ -317,6 +317,24 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/observability/config"): _VIEWER,
     ("PUT", "/api/observability/config"): _ADMIN,
     ("POST", "/api/observability/test-trace"): _ADMIN,
+    # -- workspace trace connectors (OB2-T11) -----------------------------------
+    # Admin on *every* verb including the reads, unlike the config above: a
+    # connector names a third party this workspace's traces are sent to, and the
+    # listing carries the endpoint host and the id of the credential behind it.
+    # That is egress configuration (OB2-D6), not a fact about the workspace, so
+    # viewers do not see it at all.
+    ("GET", "/api/observability/presets"): _ADMIN,
+    ("GET", "/api/observability/connectors"): _ADMIN,
+    ("GET", "/api/observability/connectors/health"): _ADMIN,
+    ("POST", "/api/observability/connectors"): _ADMIN,
+    ("POST", "/api/observability/connectors/{connector_id}/test"): _ADMIN,
+    ("PATCH", "/api/observability/connectors/{connector_id}"): _ADMIN,
+    ("DELETE", "/api/observability/connectors/{connector_id}"): _ADMIN,
+    # OB2-T14, and the one read here that is *not* admin-only: a deep link is
+    # attached to a run the caller can already open, and carries neither a
+    # credential nor the OTLP endpoint — only the address of a page in a tool
+    # this workspace chose. Whoever may read the trace may follow it.
+    ("GET", "/api/observability/runs/{run_id}/trace-links"): _VIEWER,
     # -- runs (P2.7) ------------------------------------------------------------
     ("GET", "/api/runs"): _VIEWER,
     ("GET", "/api/runs/{run_id}"): _VIEWER,

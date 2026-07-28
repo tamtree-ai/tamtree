@@ -1367,6 +1367,289 @@
         "title": "Connection",
         "type": "object"
       },
+      "ConnectorBody": {
+        "properties": {
+          "credential_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "endpoint": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "export_content": {
+            "default": false,
+            "title": "Export Content",
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "options": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Options",
+            "type": "object"
+          },
+          "preset": {
+            "title": "Preset",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "preset"
+        ],
+        "title": "ConnectorBody",
+        "type": "object"
+      },
+      "ConnectorHealthOut": {
+        "description": "What *this* process's queue for one connector last did.\n\nProcess-local, exactly like the operator's `export_status` \u2014 the useful\nquestion is \"is this destination reachable from here\", and aggregating\nacross replicas would answer a different one badly.",
+        "properties": {
+          "endpoint_host": {
+            "title": "Endpoint Host",
+            "type": "string"
+          },
+          "export_content": {
+            "title": "Export Content",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_export_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Export At"
+          },
+          "last_ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ok"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "preset": {
+            "title": "Preset",
+            "type": "string"
+          },
+          "spans_exported": {
+            "title": "Spans Exported",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "preset",
+          "endpoint_host",
+          "export_content",
+          "last_export_at",
+          "last_ok",
+          "last_error",
+          "spans_exported"
+        ],
+        "title": "ConnectorHealthOut",
+        "type": "object"
+      },
+      "ConnectorOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "credential_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "endpoint_host": {
+            "title": "Endpoint Host",
+            "type": "string"
+          },
+          "export_content": {
+            "title": "Export Content",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "options": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Options",
+            "type": "object"
+          },
+          "preset": {
+            "title": "Preset",
+            "type": "string"
+          },
+          "preset_display_name": {
+            "title": "Preset Display Name",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "preset",
+          "preset_display_name",
+          "endpoint_host",
+          "credential_id",
+          "options",
+          "enabled",
+          "export_content",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ConnectorOut",
+        "type": "object"
+      },
+      "ConnectorPatch": {
+        "description": "Every field optional: the UI's enable/disable toggle should not have to\nresend an endpoint it never showed in full.",
+        "properties": {
+          "credential_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "endpoint": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint"
+          },
+          "export_content": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Export Content"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          }
+        },
+        "title": "ConnectorPatch",
+        "type": "object"
+      },
       "ConversationCreate": {
         "properties": {
           "flow_id": {
@@ -7505,6 +7788,64 @@
         "title": "PolicyVersionPage",
         "type": "object"
       },
+      "PresetOut": {
+        "description": "The add-connector form, described by the server so the UI ships no\nvendor knowledge of its own (OB2-D5 all the way to the browser).",
+        "properties": {
+          "credential_type": {
+            "title": "Credential Type",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "docs_url": {
+            "title": "Docs Url",
+            "type": "string"
+          },
+          "endpoint_default": {
+            "title": "Endpoint Default",
+            "type": "string"
+          },
+          "endpoint_editable": {
+            "title": "Endpoint Editable",
+            "type": "boolean"
+          },
+          "has_trace_url": {
+            "title": "Has Trace Url",
+            "type": "boolean"
+          },
+          "options": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "preset": {
+            "title": "Preset",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preset",
+          "display_name",
+          "description",
+          "endpoint_default",
+          "endpoint_editable",
+          "credential_type",
+          "docs_url",
+          "options",
+          "has_trace_url"
+        ],
+        "title": "PresetOut",
+        "type": "object"
+      },
       "PrivacyEraseRequest": {
         "properties": {
           "kb_document_ids": {
@@ -8994,6 +9335,10 @@
             "title": "Total Cost Usd",
             "type": "number"
           },
+          "trace_id": {
+            "title": "Trace Id",
+            "type": "string"
+          },
           "trigger_type": {
             "title": "Trigger Type",
             "type": "string"
@@ -9018,7 +9363,8 @@
           "tokens_in",
           "tokens_out",
           "total_cost_usd",
-          "trust_status"
+          "trust_status",
+          "trace_id"
         ],
         "title": "StudioRunOut",
         "type": "object"
@@ -9390,6 +9736,53 @@
           "latency_ms"
         ],
         "title": "TestConnectionResult",
+        "type": "object"
+      },
+      "TestConnectorResult": {
+        "description": "`not_loaded` is not a failure: config reaches each process within a\nrefresh interval, so a connector saved seconds ago has simply not arrived\nhere yet.",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sent"
+        ],
+        "title": "TestConnectorResult",
         "type": "object"
       },
       "TestTraceResult": {
@@ -9863,6 +10256,35 @@
           "content_enabled"
         ],
         "title": "TraceExportStatus",
+        "type": "object"
+      },
+      "TraceLinkOut": {
+        "description": "A vendor's own page for one run's trace.\n\nUnlike the connector list, this is **viewer**-readable: it is attached to a\nrun the caller can already open, and it carries neither a credential nor\nthe OTLP endpoint \u2014 only the address of a page in a tool this workspace\nchose. Withholding it would make the feature useless to the people who read\ntraces without making anything safer.",
+        "properties": {
+          "connector_id": {
+            "title": "Connector Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "preset": {
+            "title": "Preset",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connector_id",
+          "name",
+          "preset",
+          "url"
+        ],
+        "title": "TraceLinkOut",
         "type": "object"
       },
       "TriggerAttentionOut": {

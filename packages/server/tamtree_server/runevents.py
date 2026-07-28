@@ -39,7 +39,7 @@ from tamtree_engine import ObjectStore
 from tamtree_sdk.events import RunEvent, TokenEvent
 
 from tamtree_server.events import TERMINAL_EVENTS, RedisRunEventStream
-from tamtree_server.telemetry import otel_content_enabled, record_llm_call, record_tool_call
+from tamtree_server.telemetry import content_wanted, record_llm_call, record_tool_call
 
 __all__ = [
     "CAPTURE_SETTING",
@@ -252,9 +252,10 @@ class PersistentRunEventSink:
 
         The prompt and completion are *not* on the event — OB-T2 puts the body
         in the object store and leaves a `payload_ref` — so exporting the words
-        means reading them back. That read happens only under
-        `TAMTREE_OTEL_CONTENT`, the operator's separate yes to sending content
-        off the box: with it off, the body is never even fetched. When it *is*
+        means reading them back. That read happens only when some destination
+        may actually receive the text — the operator's `TAMTREE_OTEL_CONTENT`,
+        or a workspace connector with `export_content` (OB2-T12): with neither,
+        the body is never even fetched. When it *is*
         on, the read runs inside the flush lock and so adds an object-store
         round trip per captured call to the publish path — the accepted price of
         a debugging posture nobody runs by default.
@@ -264,7 +265,9 @@ class PersistentRunEventSink:
                 continue
             try:
                 payload = json.loads(row["payload"])
-                messages, completion = await self._export_content(payload)
+                messages, completion = await self._export_content(
+                    payload, workspace_id=str(row["workspace_id"])
+                )
                 record_llm_call(
                     run_id=row["run_id"],
                     workspace_id=row["workspace_id"],
@@ -367,16 +370,21 @@ class PersistentRunEventSink:
                 logger.debug("dangling tool span emission failed", exc_info=True)
 
     async def _export_content(
-        self, payload: dict[str, Any]
+        self, payload: dict[str, Any], *, workspace_id: str
     ) -> tuple[list[dict[str, Any]] | None, Any | None]:
         """The captured body, but only when it may leave the box.
+
+        `content_wanted` is the OB2-T12 widening of `otel_content_enabled`: the
+        body is fetched when the operator's exporter may see it **or** when one
+        of this workspace's own connectors asked for it. Who actually receives
+        it is still decided per consumer, at export.
 
         Fail-soft in both directions: capture writes are best-effort, so the
         object may not exist, and a span carrying only tokens and timings is
         still worth exporting.
         """
         ref = payload.get("payload_ref")
-        if not ref or self._object_store is None or not otel_content_enabled():
+        if not ref or self._object_store is None or not content_wanted(workspace_id):
             return None, None
         try:
             raw = await self._object_store.get_bytes(str(ref))

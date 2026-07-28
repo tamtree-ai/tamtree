@@ -194,6 +194,48 @@ Notes:
   `tamtree.telemetry_exporters`) and are selected the same way:
   `OTEL_TRACES_EXPORTER=<plugin-name>`.
 
+### 8.1 Letting each workspace choose its own platform (operators)
+
+Everything above is one destination for the whole installation. If your workspaces belong to
+different teams — or different customers — each can instead send **its own** traces to **its
+own** platform, without you holding every team's credentials.
+
+This is off until you turn it on, because it changes who may send data off the box:
+
+```sh
+TAMTREE_WORKSPACE_EXPORT=1     # on the API and the worker
+```
+
+The flag exports nothing by itself. It makes **Settings → Observability → Workspace connectors**
+available to workspace **admins**, who then add a destination of their own. Three separate yeses
+stand between a span and a vendor: yours (this flag), the workspace admin's (a saved, enabled
+connector), and — on a hosted plan — the `workspace_observability_export` entitlement.
+
+An admin picks a **preset** (Langfuse, LangSmith, Datadog, Honeycomb, Grafana Tempo, or plain
+OTLP), an endpoint, and a credential from the workspace's own credential store. The credential is
+envelope-encrypted like every other one, decrypted only inside the processes that export, and
+never shown back: the UI and the audit log record the endpoint **host** only.
+
+Guard rails worth knowing about:
+
+- **Endpoints are validated as egress.** https is required outside dev, and an endpoint that
+  resolves to a private, loopback, link-local, or cloud-metadata address is refused — at save
+  time *and* again when the exporter is built, because DNS can change in between.
+- **One workspace cannot affect another.** Every connector gets its own queue and its own
+  thread, so a collector that is down, slow, or hostile delays its own backlog and nothing
+  else — and never touches the run that produced the span.
+- **Your own exporter is unaffected.** The operator pipeline in §8 keeps receiving exactly what
+  it received before, including prompt text only under `TAMTREE_OTEL_CONTENT`.
+- **Prompt text is still a separate yes,** now per connector: an admin must turn on *Include
+  prompt text* for that destination, and it can only carry text the workspace was already
+  capturing (§7). With it off, spans, timings, tokens and verdicts export — words do not.
+- **Changes take up to a minute** to reach every API and worker process.
+- **Every change is audited** (`observability.connector.created` / `.updated` / `.deleted`), and
+  only admins may read the connector list at all.
+
+Unset `TAMTREE_WORKSPACE_EXPORT` and the surface disappears and workspace export stops
+immediately. Saved connectors are kept, and resume if you turn it back on.
+
 ## 9. Questions you'll probably ask
 
 **Why can't I see prompts on an old run after turning capture on?** Capture applies from the
@@ -210,10 +252,16 @@ observability is designed to degrade silently rather than break your workflows.
 
 **Who can turn prompt capture on?** Workspace admins only, and the change is audit-logged.
 
-**Can different workspaces export to different platforms?** Not in this release — export is
-per-installation (it's an operator/egress concern). Workspaces independently control prompt
-capture and retention.
+**Can different workspaces export to different platforms?** Yes, once your operator turns it on
+(§8.1). Until then export is per-installation, which stays the default because egress is an
+operator's call to make. Workspaces always independently control prompt capture and retention.
 
-**We use [platform X] — is there a connector?** If it accepts OpenTelemetry (almost all do),
-it's already supported via the generic recipe in §8. There are deliberately no per-vendor
-connectors to install or maintain.
+**We use [platform X] — is there a connector?** If it accepts OpenTelemetry (almost all do), it
+works. There is deliberately no per-vendor *code* to install or maintain: the presets in §8.1 are
+data — an endpoint shape and an auth-header recipe — interpreted by the one OpenTelemetry
+exporter, so a platform that is not in the list still works through the plain OTLP option.
+
+**Who can point a workspace at a vendor?** Workspace admins, and only where the operator has
+enabled workspace connectors. Viewers and editors cannot see the connector list at all, every
+change is audit-logged, and no credential or full endpoint URL is ever shown back — not even to
+the admin who entered it.

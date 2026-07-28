@@ -28,6 +28,7 @@ import type { NodeManifest } from '../editor/types';
 import { useRunStream } from '../hooks/useRunStream';
 import { api } from '../lib/api';
 import { listEvalSuites, seedCaseFromRun } from '../lib/evals';
+import { listRunTraceLinks } from '../lib/observability';
 import {
   getNodeOutput,
   getRun,
@@ -487,6 +488,16 @@ export function RunDetailPage() {
     refetchInterval: terminal ? false : POLL_MS * 3,
   });
 
+  // OB2-T14: empty unless this workspace exports to a platform whose trace page
+  // can be addressed. `retry: false` because the common non-answer is a 404
+  // (the operator never enabled workspace export) and retrying it is noise.
+  const traceLinksQuery = useQuery({
+    queryKey: ['run-trace-links', id],
+    queryFn: () => listRunTraceLinks(id),
+    retry: false,
+    staleTime: 60_000,
+  });
+
   const manifestsQuery = useQuery({
     queryKey: ['node-types'],
     queryFn: () => api<{ items: NodeManifest[] }>('/api/node-types'),
@@ -511,6 +522,7 @@ export function RunDetailPage() {
   const steps = stepsQuery.data?.items ?? [];
   const usage = runUsage(run, steps);
   const traceEvents = traceQuery.data?.items ?? [];
+  const traceLinks = Array.isArray(traceLinksQuery.data) ? traceLinksQuery.data : [];
   const stepLabel = (step: StepOut) =>
     manifests.get(step.node_type)?.display_name ?? step.node_type;
   const selected = (picked && steps.find((step) => step.node_id === picked)) || autoPickStep(steps);
@@ -542,12 +554,28 @@ export function RunDetailPage() {
             <span className="font-mono text-[12.5px]">run_{run.id.slice(0, 8)}</span>
           </p>
         </div>
-        <Link
-          to={`/flows/${run.flow_id}/edit`}
-          className="rounded border border-hairline bg-surface px-3 py-1.5 text-[13px] font-semibold text-ink-2 hover:bg-surface-2"
-        >
-          Open workflow
-        </Link>
+        <div className="flex items-center gap-2">
+          {/* OB2-T14: only the platforms this workspace actually exports to,
+              and only where the vendor's trace page can be addressed — the
+              server answers with an empty list otherwise, and nothing renders. */}
+          {traceLinks.map((link) => (
+            <a
+              key={link.connector_id}
+              href={link.url}
+              target="_blank"
+              rel="noreferrer noopener"
+              className="rounded border border-hairline bg-surface px-3 py-1.5 text-[13px] font-semibold text-ink-2 hover:bg-surface-2"
+            >
+              Open in {link.name}
+            </a>
+          ))}
+          <Link
+            to={`/flows/${run.flow_id}/edit`}
+            className="rounded border border-hairline bg-surface px-3 py-1.5 text-[13px] font-semibold text-ink-2 hover:bg-surface-2"
+          >
+            Open workflow
+          </Link>
+        </div>
       </div>
 
       <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

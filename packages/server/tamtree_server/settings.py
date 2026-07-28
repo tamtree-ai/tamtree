@@ -118,6 +118,16 @@ class Settings(BaseSettings):
         default="tamtree",
         validation_alias=AliasChoices("TAMTREE_OTEL_SERVICE_NAME", "OTEL_SERVICE_NAME"),
     )
+    # OB2-D6: whether *workspaces* may name their own trace destination
+    # (`observability_connectors`, OB2-T11). Off by default, which preserves D7
+    # exactly — on a self-hosted install nothing leaves the box unless the
+    # operator says so. Turning it on exports nothing by itself: it makes the
+    # connector surface available to workspace admins, who must then create and
+    # enable one, and the `workspace_observability_export` entitlement can still
+    # withhold it on a hosted plan.
+    workspace_export_enabled: bool = Field(
+        default=False, validation_alias="TAMTREE_WORKSPACE_EXPORT"
+    )
     # Prometheus `/metrics` is always served by the API (pull-based, local — no
     # egress). The worker has no HTTP server of its own, so it starts a metrics
     # server only when a port is set (0 ⇒ off).

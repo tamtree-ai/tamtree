@@ -53,6 +53,7 @@ nav:
       - Building a plugin (both tiers): building-a-plugin.md
   - Operations:
       - Running on one server: ops/single-server.md
+      - Running on Kubernetes: ops/kubernetes.md
       - Sizing: ops/sizing.md
       - Backup and restore: ops/backup-restore.md
       - Monitoring: ops/monitoring.md

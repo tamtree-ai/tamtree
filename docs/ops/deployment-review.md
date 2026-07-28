@@ -30,11 +30,11 @@ reading one file. Re-verify before acting on a row — this document ages the mo
 | 5 | No monitoring deployment — no Prometheus, dashboards, alerts or exporters | fixed in P4 |
 | 6 | Helm resource requests are unvalidated guesses; Compose has no limits | measured in P1, applied in P2/P5 |
 | 7 | Chart lacks production posture — no PDB, no topology spread, no NetworkPolicy | fixed in P5 |
-| 8 | Bundled k8s infra is hand-rolled, with a default MinIO password | password **fixed in P5.4**; sub-chart migration awaiting the ⛔ D-DI15 decision — evidence in §8 |
+| 8 | Bundled k8s infra is hand-rolled, with a default MinIO password | password **fixed in P5.4**; sub-chart migration **declined** (D-DI15 retracted, see §8) |
 | 9 | No infrastructure-as-code | fixed in P6/P7 |
 | 10 | No cost documentation anywhere | fixed in P8 |
 | 11 | No SaaS reference architecture | fixed in P9 |
-| 12 | Spec contradiction: "six slim per-service images" vs one multi-role image | resolved by decision, spec amendment pending |
+| 12 | Spec contradiction: "six slim per-service images" vs one multi-role image | **closed — D-DI9 measured and confirmed** (§12); spec amendment pending |
 | 13 | Spec contradiction: `scale` profile "requires S3" vs shipped `file://` | resolved by decision, spec amendment pending |
 | 14 | No upgrade or rollback runbook for any shape | fixed in P2 (Compose) + P5 (Helm) |
 | 15 | Qdrant is advertised in deploy artifacts but unreachable from the production image | documented + fixed in P2.5 |
@@ -75,17 +75,25 @@ a surprise.
 | `temporalio/admin-tools:latest` | `deploy/docker/docker-compose.yml:112` |
 | `ollama/ollama:latest` | `deploy/docker/docker-compose.yml:185` (`local-ai` profile) |
 | `qdrant/qdrant:latest` | `deploy/docker/docker-compose.yml:195` (`qdrant` profile) |
-| `minio/minio:latest` | `deploy/helm/tamtree/values.yaml:273` |
-| `minio/mc:latest` | `deploy/helm/tamtree/templates/infra-minio.yaml:113` |
+| `minio/minio:latest` | `deploy/helm/tamtree/values.yaml` — **the chart, not Compose** |
+| `minio/mc:latest` | `deploy/helm/tamtree/templates/infra-minio.yaml` — **the chart, not Compose** |
 | `jaegertracing/all-in-one:latest` | `deploy/observability/docker-compose.jaeger.yml:11` |
 
 Tamtree's own image is already pinned and published properly — `release.yml` pushes a versioned
 GHCR image and chart on `v*.*.*` tags with a version-agreement check. The gap is entirely in the
 dependencies.
 
-**Disposition: fixed in P2.** Everything gets an exact tag; upgrades become an explicit tag bump.
-Jaeger is pinned **and** labelled dev-only — it is a local trace-trial asset (all-in-one, traces
-in memory, lost on restart), not a production shape.
+**Disposition: fixed in P2 (Compose) and P5.4 (the chart).** Everything gets an exact tag; upgrades
+become an explicit tag bump. Jaeger is pinned **and** labelled dev-only — it is a local trace-trial
+asset (all-in-one, traces in memory, lost on restart), not a production shape.
+
+**Worth recording, because the same mistake is easy to repeat:** P2 fixed the five Compose rows and
+this document was marked "fixed in P2", but the two chart rows were still `:latest` — the fix
+matched the shapes P2 was working in, not the list. P5.4 closed them and added a render test that
+fails on any `:latest` or untagged image anywhere in the chart, so the gap cannot reopen quietly.
+P5.2 separately found the chart pinning `temporalio/admin-tools:1.28.1`, **a tag that does not
+exist** (admin-tools publishes compound tags only), which is the other half of the same lesson:
+pinning is worth nothing unless the pin is checked against the registry.
 
 ## 3. Compose secrets are readable from `docker inspect`
 
@@ -170,9 +178,22 @@ images on `docker.io/bitnamilegacy` where they are unmaintained. So "use the Bit
 must never mean "use its default image". Pin explicit maintained upstream images, and treat
 Bitnami Secure Images as the paid hardened option.
 
-**Disposition: password fixed in P5.4** (empty by default, generated into the release Secret, read
-by reference rather than rendered inline). **The sub-chart migration itself is at the ⛔ D-DI15
-checkpoint**; the evidence gathered for it is below.
+**Disposition: password fixed in P5.4.** Empty by default, generated into the release Secret, read
+by reference rather than rendered inline.
+
+**The sub-chart migration is declined — D-DI15 is retracted (owner decision, 2026-07-28).** The
+hand-rolled templates stay. The evidence that drove it is below; the short version is that D-DI15's
+central rule ("adopt the charts, override the images to maintained upstream") cannot be carried out,
+so the decision was between three costs nobody wanted and the status quo.
+
+**What we give up by declining:** the sub-charts' HA features — Postgres replication, Redis
+Sentinel. That is a smaller loss than it looks, because the `medium` and `large` presets already
+push operators to managed Postgres and Redis, where HA is the provider's job. The bundled infra
+exists for demos and the kind smoke, and a demo does not need Sentinel.
+
+**What we keep:** ~200 lines of templates we own and can read, pinned to maintained upstream images
+(`pgvector/pgvector`, `redis:7-alpine`, `minio/minio:RELEASE.x`), no third-party catalog policy in
+our supply chain, and a chart that lints and templates offline with no `helm dependency build`.
 
 ### P5.4 findings — what the Bitnami charts actually look like today (2026-07-28)
 
@@ -278,7 +299,13 @@ the stock image with an empty plugin set. The spec is amended to match. Note the
 a fixed target: it carries a build-time third-party-plugin stage whose contents are
 operator-variable.
 
-### P5.3 measurement — the trigger is nowhere near firing
+### P5.3 measurement — the trigger is nowhere near firing, and D-DI9 is closed
+
+**Owner decision, 2026-07-28: keep the single multi-role image.** The measurement below is the
+basis; D-DI9's deferral trigger is now closed rather than pending. What remains is the spec
+amendment — §4 and §9 (WS8) still say "six slim per-service images" and must be reworded to match
+what ships and what was measured.
+
 
 Measured 2026-07-28 on the stock image with an empty plugin set. Both thresholds are missed by a
 wide margin, so **the single multi-role image stands** and per-service images stay deferred.

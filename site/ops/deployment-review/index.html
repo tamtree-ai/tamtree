@@ -788,6 +788,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../kubernetes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Running on Kubernetes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../sizing/" class="md-nav__link">
         
   
@@ -1093,10 +1121,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#p53-measurement-the-trigger-is-nowhere-near-firing" class="md-nav__link">
+  <a href="#p53-measurement-the-trigger-is-nowhere-near-firing-and-d-di9-is-closed" class="md-nav__link">
     <span class="md-ellipsis">
       
-        P5.3 measurement — the trigger is nowhere near firing
+        P5.3 measurement — the trigger is nowhere near firing, and D-DI9 is closed
       
     </span>
   </a>
@@ -1558,10 +1586,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#p53-measurement-the-trigger-is-nowhere-near-firing" class="md-nav__link">
+  <a href="#p53-measurement-the-trigger-is-nowhere-near-firing-and-d-di9-is-closed" class="md-nav__link">
     <span class="md-ellipsis">
       
-        P5.3 measurement — the trigger is nowhere near firing
+        P5.3 measurement — the trigger is nowhere near firing, and D-DI9 is closed
       
     </span>
   </a>
@@ -1838,7 +1866,7 @@ reading one file. Re-verify before acting on a row — this document ages the mo
 <tr>
 <td>8</td>
 <td>Bundled k8s infra is hand-rolled, with a default MinIO password</td>
-<td>password <strong>fixed in P5.4</strong>; sub-chart migration awaiting the ⛔ D-DI15 decision — evidence in §8</td>
+<td>password <strong>fixed in P5.4</strong>; sub-chart migration <strong>declined</strong> (D-DI15 retracted, see §8)</td>
 </tr>
 <tr>
 <td>9</td>
@@ -1858,7 +1886,7 @@ reading one file. Re-verify before acting on a row — this document ages the mo
 <tr>
 <td>12</td>
 <td>Spec contradiction: "six slim per-service images" vs one multi-role image</td>
-<td>resolved by decision, spec amendment pending</td>
+<td><strong>closed — D-DI9 measured and confirmed</strong> (§12); spec amendment pending</td>
 </tr>
 <tr>
 <td>13</td>
@@ -1975,11 +2003,11 @@ a surprise.</p>
 </tr>
 <tr>
 <td><code>minio/minio:latest</code></td>
-<td><code>deploy/helm/tamtree/values.yaml:273</code></td>
+<td><code>deploy/helm/tamtree/values.yaml</code> — <strong>the chart, not Compose</strong></td>
 </tr>
 <tr>
 <td><code>minio/mc:latest</code></td>
-<td><code>deploy/helm/tamtree/templates/infra-minio.yaml:113</code></td>
+<td><code>deploy/helm/tamtree/templates/infra-minio.yaml</code> — <strong>the chart, not Compose</strong></td>
 </tr>
 <tr>
 <td><code>jaegertracing/all-in-one:latest</code></td>
@@ -1990,9 +2018,16 @@ a surprise.</p>
 <p>Tamtree's own image is already pinned and published properly — <code>release.yml</code> pushes a versioned
 GHCR image and chart on <code>v*.*.*</code> tags with a version-agreement check. The gap is entirely in the
 dependencies.</p>
-<p><strong>Disposition: fixed in P2.</strong> Everything gets an exact tag; upgrades become an explicit tag bump.
-Jaeger is pinned <strong>and</strong> labelled dev-only — it is a local trace-trial asset (all-in-one, traces
-in memory, lost on restart), not a production shape.</p>
+<p><strong>Disposition: fixed in P2 (Compose) and P5.4 (the chart).</strong> Everything gets an exact tag; upgrades
+become an explicit tag bump. Jaeger is pinned <strong>and</strong> labelled dev-only — it is a local trace-trial
+asset (all-in-one, traces in memory, lost on restart), not a production shape.</p>
+<p><strong>Worth recording, because the same mistake is easy to repeat:</strong> P2 fixed the five Compose rows and
+this document was marked "fixed in P2", but the two chart rows were still <code>:latest</code> — the fix
+matched the shapes P2 was working in, not the list. P5.4 closed them and added a render test that
+fails on any <code>:latest</code> or untagged image anywhere in the chart, so the gap cannot reopen quietly.
+P5.2 separately found the chart pinning <code>temporalio/admin-tools:1.28.1</code>, <strong>a tag that does not
+exist</strong> (admin-tools publishes compound tags only), which is the other half of the same lesson:
+pinning is worth nothing unless the pin is checked against the registry.</p>
 <h2 id="3-compose-secrets-are-readable-from-docker-inspect">3. Compose secrets are readable from <code>docker inspect</code><a class="headerlink" href="#3-compose-secrets-are-readable-from-docker-inspect" title="Permanent link">&para;</a></h2>
 <p><code>TAMTREE_ROOT_KEY</code> (credential encryption), <code>TAMTREE_JWT_SECRET</code> (sessions) and three runtime
 database URLs with embedded passwords all ride the shared <code>x-app-env</code> anchor
@@ -2057,9 +2092,19 @@ image catalog in August 2025 in favour of paid Bitnami Secure Images, freezing t
 images on <code>docker.io/bitnamilegacy</code> where they are unmaintained. So "use the Bitnami sub-chart"
 must never mean "use its default image". Pin explicit maintained upstream images, and treat
 Bitnami Secure Images as the paid hardened option.</p>
-<p><strong>Disposition: password fixed in P5.4</strong> (empty by default, generated into the release Secret, read
-by reference rather than rendered inline). <strong>The sub-chart migration itself is at the ⛔ D-DI15
-checkpoint</strong>; the evidence gathered for it is below.</p>
+<p><strong>Disposition: password fixed in P5.4.</strong> Empty by default, generated into the release Secret, read
+by reference rather than rendered inline.</p>
+<p><strong>The sub-chart migration is declined — D-DI15 is retracted (owner decision, 2026-07-28).</strong> The
+hand-rolled templates stay. The evidence that drove it is below; the short version is that D-DI15's
+central rule ("adopt the charts, override the images to maintained upstream") cannot be carried out,
+so the decision was between three costs nobody wanted and the status quo.</p>
+<p><strong>What we give up by declining:</strong> the sub-charts' HA features — Postgres replication, Redis
+Sentinel. That is a smaller loss than it looks, because the <code>medium</code> and <code>large</code> presets already
+push operators to managed Postgres and Redis, where HA is the provider's job. The bundled infra
+exists for demos and the kind smoke, and a demo does not need Sentinel.</p>
+<p><strong>What we keep:</strong> ~200 lines of templates we own and can read, pinned to maintained upstream images
+(<code>pgvector/pgvector</code>, <code>redis:7-alpine</code>, <code>minio/minio:RELEASE.x</code>), no third-party catalog policy in
+our supply chain, and a chart that lints and templates offline with no <code>helm dependency build</code>.</p>
 <h3 id="p54-findings-what-the-bitnami-charts-actually-look-like-today-2026-07-28">P5.4 findings — what the Bitnami charts actually look like today (2026-07-28)<a class="headerlink" href="#p54-findings-what-the-bitnami-charts-actually-look-like-today-2026-07-28" title="Permanent link">&para;</a></h3>
 <p>D-DI15's rule was: adopt the Bitnami sub-charts, but override every image to a <strong>maintained
 upstream</strong> one (<code>docker.io/library/redis:7.x</code>, <code>minio/minio:RELEASE.x</code>), never <code>bitnamilegacy</code>.
@@ -2178,7 +2223,11 @@ only if the image exceeds 1.5 GB compressed or cold start exceeds 20 s, measured
 the stock image with an empty plugin set. The spec is amended to match. Note the image is no longer
 a fixed target: it carries a build-time third-party-plugin stage whose contents are
 operator-variable.</p>
-<h3 id="p53-measurement-the-trigger-is-nowhere-near-firing">P5.3 measurement — the trigger is nowhere near firing<a class="headerlink" href="#p53-measurement-the-trigger-is-nowhere-near-firing" title="Permanent link">&para;</a></h3>
+<h3 id="p53-measurement-the-trigger-is-nowhere-near-firing-and-d-di9-is-closed">P5.3 measurement — the trigger is nowhere near firing, and D-DI9 is closed<a class="headerlink" href="#p53-measurement-the-trigger-is-nowhere-near-firing-and-d-di9-is-closed" title="Permanent link">&para;</a></h3>
+<p><strong>Owner decision, 2026-07-28: keep the single multi-role image.</strong> The measurement below is the
+basis; D-DI9's deferral trigger is now closed rather than pending. What remains is the spec
+amendment — §4 and §9 (WS8) still say "six slim per-service images" and must be reworded to match
+what ships and what was measured.</p>
 <p>Measured 2026-07-28 on the stock image with an empty plugin set. Both thresholds are missed by a
 wide margin, so <strong>the single multi-role image stands</strong> and per-service images stay deferred.</p>
 <table>

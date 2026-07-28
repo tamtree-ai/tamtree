@@ -8,6 +8,9 @@ is a single `image.tag` change.
 helm install tamtree deploy/helm/tamtree -f deploy/helm/tamtree/values-medium.yaml
 ```
 
+Full operator guide — upgrades, rollback, plugin rollouts, network posture:
+[docs/ops/kubernetes.md](../../../docs/ops/kubernetes.md).
+
 ## Sizing presets
 
 Three preset files map the measured bands in [`docs/ops/sizing.md`](../../../docs/ops/sizing.md)

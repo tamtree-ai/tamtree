@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -15,6 +15,16 @@ function stubChatApi() {
     'fetch',
     vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      // One model profile, so the Composer renders composable rather than its
+      // "add a model" empty state.
+      if (url.endsWith('/api/models')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ items: [{ id: 'p1', name: 'Sonnet', is_default: true }] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
       if (url.endsWith('/api/conversations') && init?.method === 'POST') {
         return Promise.resolve(
           new Response(JSON.stringify({ id: 'conv-1', flow_id: 'flow-1' }), {
@@ -159,6 +169,116 @@ describe('EditorSidePanel', () => {
     // including the CodeMirror/contentEditable surfaces `disabled` would miss.
     expect(container.querySelector('[inert]')).not.toBeNull();
     expect(screen.getByRole('combobox', { name: 'Agent' }).closest('[inert]')).not.toBeNull();
+  });
+
+  it('holds crew member edits while a Build turn is in flight (P5.1)', () => {
+    stubChatApi();
+    renderPanel({
+      showCrewChat: true,
+      showComposer: true,
+      selected: null,
+      selectedId: 'member:agent_1:0',
+      selectedMember: {
+        id: 'member:agent_1:0',
+        type: 'member',
+        position: { x: 0, y: 0 },
+        data: {
+          member: {
+            id: 'member:agent_1:0',
+            agentNodeId: 'agent_1',
+            index: 0,
+            position: { x: 0, y: 0 },
+            name: 'Researcher',
+            description: 'finds sources',
+            toolCount: 0,
+            skillCount: 0,
+            member: { name: 'Researcher', description: 'finds sources' },
+          },
+        },
+      },
+      composerBusy: true,
+    });
+
+    // The member inspector edits the lead's `params.members`, so it freezes on
+    // the same terms as the node inspector.
+    expect(screen.getByText(/your changes are paused/i)).toBeInTheDocument();
+    expect(screen.getByLabelText('Member name').closest('[inert]')).not.toBeNull();
+  });
+
+  it('crew shows a Build | Test tab strip, Build first (P5.1)', () => {
+    stubChatApi();
+    renderPanel({ showCrewChat: true, showComposer: true, selected: null, selectedId: null });
+
+    expect(screen.getByRole('tab', { name: 'Build' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Test' })).toHaveAttribute('aria-selected', 'false');
+    // Composing is the default, but the crew chat is mounted behind it.
+    expect(screen.getByText('Composer').closest('div.hidden')).toBeNull();
+    expect(screen.getByText('Test your crew').closest('div.hidden')).not.toBeNull();
+  });
+
+  it('a tab switch hides a panel, never unmounts it (P5.3)', async () => {
+    stubChatApi();
+    renderPanel({ showCrewChat: true, showComposer: true, selected: null, selectedId: null });
+
+    // A half-typed message on each side stands in for everything a remount
+    // would cost: the transcript, the draft, an in-flight turn's EventSource.
+    const composerInput = await screen.findByPlaceholderText('Describe a change…');
+    fireEvent.change(composerInput, { target: { value: 'add a researcher' } });
+    const crewInput = screen.getByPlaceholderText('Send a message…');
+    fireEvent.change(crewInput, { target: { value: 'hello crew' } });
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Test' }));
+    expect(screen.getByRole('tab', { name: 'Test' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('Test your crew').closest('div.hidden')).toBeNull();
+    expect(screen.getByText('Composer').closest('div.hidden')).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Build' }));
+    // The same DOM nodes, still holding their values — neither panel was torn
+    // down and rebuilt.
+    expect(screen.getByPlaceholderText('Describe a change…')).toBe(composerInput);
+    expect(composerInput).toHaveValue('add a researcher');
+    expect(screen.getByPlaceholderText('Send a message…')).toBe(crewInput);
+    expect(crewInput).toHaveValue('hello crew');
+  });
+
+  it('the header "Test chat" control reaches the Test tab, not a hidden input', () => {
+    stubChatApi();
+    const { rerender } = renderPanel({
+      showCrewChat: true,
+      showComposer: true,
+      chatFocusSignal: 0,
+    });
+    expect(screen.getByRole('tab', { name: 'Build' })).toHaveAttribute('aria-selected', 'true');
+
+    // The page bumps the counter to focus the crew chat input; focusing one
+    // inside a hidden tab would look like a dead button, so the strip follows.
+    rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <EditorSidePanel
+            showCrewChat
+            showComposer
+            flowId="flow-1"
+            chatFocusSignal={1}
+            selected={null}
+            selectedId={null}
+            upstreamNames={[]}
+            upstreamSteps={[]}
+            pinnedData={{}}
+            onParamChange={vi.fn()}
+            onCredentialChange={vi.fn()}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole('tab', { name: 'Test' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('pipeline has no tab strip — the Composer owns the cell alone', () => {
+    stubChatApi();
+    renderPanel({ showCrewChat: false, showComposer: true, selected: null, selectedId: null });
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+    expect(screen.queryByText('Test your crew')).not.toBeInTheDocument();
   });
 
   it('crew selection offers no "run from here" affordance', () => {
@@ -385,7 +505,7 @@ describe('FlowCanvas undo/redo', () => {
   });
 });
 
-describe('the Composer on the pipeline canvas (§20.3)', () => {
+describe('the Composer on the canvas (§20.3)', () => {
   const TURN_ID = 'turn-1';
 
   class ComposerEventSource {
@@ -431,7 +551,14 @@ describe('the Composer on the pipeline canvas (§20.3)', () => {
             ),
           );
         }
-        return Promise.resolve(new Response('{}', { status: 200 }));
+        // Empty listings for everything else — a crew canvas also pulls the
+        // tool/skill/persona catalogs for its member lint.
+        return Promise.resolve(
+          new Response(JSON.stringify({ items: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
       }),
     );
     vi.stubGlobal('EventSource', ComposerEventSource as unknown as typeof EventSource);
@@ -485,10 +612,12 @@ describe('the Composer on the pipeline canvas (§20.3)', () => {
     );
   }
 
-  async function startTurn() {
+  async function startTurn(prompt = 'add a Set step') {
     const input = await screen.findByPlaceholderText('Describe a change…');
-    fireEvent.change(input, { target: { value: 'add a Set step' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    fireEvent.change(input, { target: { value: prompt } });
+    // Scoped to the Composer's own panel: on a crew canvas the Test tab's chat
+    // is mounted alongside it and has a Send button of its own.
+    fireEvent.click(within(input.closest('aside')!).getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(ComposerEventSource.instances.length).toBeGreaterThan(0));
     return ComposerEventSource.instances[0];
   }
@@ -659,6 +788,171 @@ describe('the Composer on the pipeline canvas (§20.3)', () => {
     await waitFor(() =>
       expect(screen.getByText('Composer').closest('div.hidden')).not.toBeNull(),
     );
+  });
+
+  /* P5.1: the same panel, reached through the crew editor's Build tab. The
+     crew's own edit surfaces — members — must freeze like the pipeline's. */
+  const CREW_MANIFESTS = new Map<string, NodeManifest>([
+    [AGENT_MANIFEST.name, AGENT_MANIFEST],
+    [
+      'tamtree.llm',
+      {
+        name: 'tamtree.llm',
+        display_name: 'Model',
+        description: 'A model the lead can call.',
+        category: 'AI',
+        kind: 'ai_sub',
+        inputs: [],
+        outputs: [{ name: 'ai_model', type: 'ai_model', required: false }],
+        params: [],
+      },
+    ],
+  ]);
+
+  function crewLeadOnly(): FlowDefinition {
+    return {
+      api_version: 'tamtree.dev/v1',
+      flow_type: 'crew',
+      nodes: [
+        {
+          id: 'agent_1',
+          type: 'tamtree.agent',
+          type_version: 1,
+          params: { agent_id: 'ag_1', members: [] },
+          position: [0, 0],
+          settings: DEFAULT_NODE_SETTINGS,
+          credentials: {},
+        },
+      ],
+      connections: [],
+      nodes_in_order: ['agent_1'],
+    } as unknown as FlowDefinition;
+  }
+
+  /** What a Build turn hands back: the lead, plus the model it wired under it. */
+  function composedCrew(): FlowDefinition {
+    const base = crewLeadOnly();
+    return {
+      ...base,
+      nodes: [
+        ...base.nodes,
+        {
+          id: 'llm_1',
+          type: 'tamtree.llm',
+          type_version: 1,
+          params: {},
+          position: [0, 160],
+          settings: DEFAULT_NODE_SETTINGS,
+          credentials: {},
+        },
+      ],
+      connections: [
+        { from_node: 'llm_1', from_port: 'ai_model', to_node: 'agent_1', to_port: 'ai_model' },
+      ],
+      nodes_in_order: ['agent_1', 'llm_1'],
+    } as unknown as FlowDefinition;
+  }
+
+  function mountCrewCanvas(drafts: FlowDefinition[]) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <FlowCanvas
+            flowId="flow-1"
+            definition={crewLeadOnly()}
+            manifests={CREW_MANIFESTS}
+            onDefinitionChange={(definition) => drafts.push(definition)}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('a Build turn on a crew applies in one step, and one ⌘Z restores it', async () => {
+    stubResizeObserver();
+    stubComposerApi();
+    const drafts: FlowDefinition[] = [];
+    const { container } = mountCrewCanvas(drafts);
+
+    // Build is the default tab, so the input is reachable without a click.
+    expect(screen.getByRole('tab', { name: 'Build' })).toHaveAttribute('aria-selected', 'true');
+    const undoButton = screen.getByRole('button', { name: 'Undo' });
+    expect(undoButton).toBeDisabled();
+
+    const stream = await startTurn('give the crew a model');
+    stream.emit('composer_done', {
+      event: 'composer_done',
+      status: 'applied',
+      definition: composedCrew(),
+      open_items: [],
+      revision: 2,
+    });
+    stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+
+    await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
+    await waitFor(() => expect(undoButton).toBeEnabled());
+
+    const wrapper = container.querySelector('div.relative.min-w-0') as HTMLElement;
+    fireEvent.keyDown(wrapper, { key: 'z', metaKey: true });
+    await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(1));
+    expect(undoButton).toBeDisabled();
+  });
+
+  it('freezes the crew-only edit surfaces too — "Add member" mid-turn', async () => {
+    stubResizeObserver();
+    stubComposerApi();
+    const drafts: FlowDefinition[] = [];
+    mountCrewCanvas(drafts);
+
+    const stream = await startTurn('give the crew a model');
+    fireEvent.click(screen.getByRole('button', { name: /Add member/i }));
+
+    // A member is an edit to the lead's `params.members` — it would be
+    // overwritten by the turn's apply, and its commit would cost the
+    // single-⌘Z guarantee.
+    expect(
+      drafts.every((definition) => (definition.nodes[0].params.members as unknown[]).length === 0),
+    ).toBe(true);
+
+    stream.emit('composer_done', {
+      event: 'composer_done',
+      status: 'applied',
+      definition: composedCrew(),
+      open_items: [],
+      revision: 1,
+    });
+    stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+    await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
+
+    // Thawed: the same click now lands.
+    fireEvent.click(screen.getByRole('button', { name: /Add member/i }));
+    await waitFor(() =>
+      expect(drafts.at(-1)!.nodes[0].params.members as unknown[]).toHaveLength(1),
+    );
+  });
+
+  it('a tab switch mid-turn keeps the stream — the result still applies', async () => {
+    stubResizeObserver();
+    stubComposerApi();
+    const drafts: FlowDefinition[] = [];
+    mountCrewCanvas(drafts);
+
+    const stream = await startTurn('give the crew a model');
+    fireEvent.click(screen.getByRole('tab', { name: 'Test' }));
+    expect(screen.getByText('Composer').closest('div.hidden')).not.toBeNull();
+
+    // The turn is still live behind the hidden tab: its result lands on the
+    // canvas whether or not the user is watching the Build panel.
+    stream.emit('composer_done', {
+      event: 'composer_done',
+      status: 'applied',
+      definition: composedCrew(),
+      open_items: [],
+      revision: 1,
+    });
+    stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+    await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
   });
 });
 

@@ -125,8 +125,9 @@ export function isEditableTarget(target: EventTarget | null): boolean {
 export interface EditorSidePanelProps {
   /** Crew editor: chat panel is the default third column (deselected). */
   showCrewChat: boolean;
-  /** §20.3 pipeline editor: the Composer is the default third column, taking
-   *  the cell the "select a step" placeholder used to fill. Off by default so
+  /** §20.3: the Composer takes the third column — the cell the pipeline's
+   *  "select a step" placeholder used to fill, and on a crew the **Build** half
+   *  of a Build | Test tab strip over the crew chat. Off by default so
    *  non-canvas callers keep the old placeholder. */
   showComposer?: boolean;
   flowType?: FlowDefinition['flow_type'];
@@ -176,13 +177,44 @@ export interface EditorSidePanelProps {
   runPending?: boolean;
 }
 
+/** The Build | Test strip's buttons — the `CodeRunSection` tab idiom. */
+function PanelTabButton({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      onClick={onClick}
+      className={cn(
+        'rounded-[6px] px-2.5 py-[3px] text-[12px] font-semibold',
+        active ? 'bg-brand-soft text-brand-ink' : 'text-ink-3 hover:bg-surface-2',
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
 /**
  * The editor's third column. Pipelines always show the node inspector
  * (`ParamPanel`). Crews show the inspector while a node is selected and the
- * crew chat otherwise — the chat stays mounted (hidden via CSS) so selecting a
- * node never resets its conversation/SSE state (see CrewChatPanel). Exactly one
- * child occupies the grid cell at a time. Extracted so the gating is unit
+ * chat panels otherwise — those stay mounted (hidden via CSS) so selecting a
+ * node never resets their conversation/SSE state (see CrewChatPanel). Exactly
+ * one child occupies the grid cell at a time. Extracted so the gating is unit
  * testable without mounting React Flow.
+ *
+ * On a crew the cell is split by a **Build | Test** tab strip — Build composes
+ * the crew, Test exercises it. Both panels stay mounted for the same reason
+ * selection does not unmount them: a tab switch mid-turn must not drop an
+ * in-flight SSE stream on either side.
  */
 export function EditorSidePanel({
   showCrewChat,
@@ -214,32 +246,72 @@ export function EditorSidePanel({
   onRunFrom,
   runPending,
 }: EditorSidePanelProps) {
+  const tabbed = showCrewChat && showComposer;
+  const [panelTab, setPanelTab] = useState<'build' | 'test'>('build');
+
+  // The header's "Test chat" control names the Test panel, so it has to reach
+  // it: focusing an input inside a CSS-hidden tab would otherwise do nothing
+  // visible and look like a dead button.
+  const lastFocusSignal = useRef(chatFocusSignal);
+  useEffect(() => {
+    if (chatFocusSignal === lastFocusSignal.current) return;
+    lastFocusSignal.current = chatFocusSignal;
+    setPanelTab('test');
+  }, [chatFocusSignal]);
+
+  const composer = showComposer && (
+    <ComposerChatPanel
+      flowId={flowId}
+      flowType={flowType}
+      getDraft={getDraft ?? (() => null)}
+      selectedId={selectedId}
+      onApplyEdit={onComposerApply ?? (() => {})}
+      onTurnActive={onComposerTurnActive}
+      onSelectNode={onComposerSelectNode}
+    />
+  );
+  const crewChat = showCrewChat && <CrewChatPanel flowId={flowId} focusSignal={chatFocusSignal} />;
+
   // A selected member owns the panel cell: its inspector edits the lead's
-  // `params.members`, pre-empting the node inspector. The crew chat stays
-  // mounted (CSS-hidden) either way, so selecting a member never resets its
+  // `params.members`, pre-empting the node inspector. The chat panels stay
+  // mounted (CSS-hidden) either way, so selecting a member never resets their
   // conversation/SSE state.
   return (
     <>
-      {showCrewChat && (
+      {tabbed && (
         <div className={cn('min-h-0', (selected || selectedMember) && 'hidden')}>
-          <CrewChatPanel flowId={flowId} focusSignal={chatFocusSignal} />
+          <div className="grid h-full grid-rows-[auto_minmax(0,1fr)]">
+            <div
+              role="tablist"
+              aria-label="Crew editor"
+              className="flex items-center gap-1 border-b border-l border-hairline bg-surface px-2.5 py-1.5"
+            >
+              <PanelTabButton active={panelTab === 'build'} onClick={() => setPanelTab('build')}>
+                Build
+              </PanelTabButton>
+              <PanelTabButton active={panelTab === 'test'} onClick={() => setPanelTab('test')}>
+                Test
+              </PanelTabButton>
+            </div>
+            {/* Both panels keep their row; only `display` moves, so neither
+                unmounts on a tab switch. */}
+            <div className={cn('row-start-2 min-h-0', panelTab !== 'build' && 'hidden')}>
+              {composer}
+            </div>
+            <div className={cn('row-start-2 min-h-0', panelTab !== 'test' && 'hidden')}>
+              {crewChat}
+            </div>
+          </div>
         </div>
+      )}
+      {!tabbed && showCrewChat && (
+        <div className={cn('min-h-0', (selected || selectedMember) && 'hidden')}>{crewChat}</div>
       )}
       {/* §20.3: mounted-hidden while a node is selected, exactly like the crew
           chat above — an in-flight turn's EventSource and transcript must
           survive the user clicking around the canvas mid-turn. */}
-      {showComposer && (
-        <div className={cn('min-h-0', selected && 'hidden')}>
-          <ComposerChatPanel
-            flowId={flowId}
-            flowType={flowType}
-            getDraft={getDraft ?? (() => null)}
-            selectedId={selectedId}
-            onApplyEdit={onComposerApply ?? (() => {})}
-            onTurnActive={onComposerTurnActive}
-            onSelectNode={onComposerSelectNode}
-          />
-        </div>
+      {!tabbed && showComposer && (
+        <div className={cn('min-h-0', selected && 'hidden')}>{composer}</div>
       )}
       {selectedMember && (
         <MemberInspector
@@ -250,6 +322,7 @@ export function EditorSidePanel({
           onCommitPatch={onMemberCommitPatch}
           onRemove={onMemberRemove ?? (() => {})}
           focusFacet={memberFocus}
+          readOnly={composerBusy}
         />
       )}
       {/* With the Composer holding the cell, a pipeline no longer needs the
@@ -840,7 +913,12 @@ function FlowCanvasInner({
      into one entry after the batched render. */
   const editSelectedMember = useCallback(
     (patch: Partial<MemberRecord>, commit: boolean) => {
-      if (!selectedMember) return;
+      // Soft freeze (§20.3). A member edit is an edit to the lead's
+      // `params.members`, so a Build turn on a crew canvas would overwrite it —
+      // and its commit would sit between the pre-turn canvas and the turn's,
+      // costing the single-⌘Z guarantee. The three member callbacks below all
+      // funnel through here.
+      if (composerBusy || !selectedMember) return;
       const { agentNodeId, id: memberId } = selectedMember.data.member;
       setNodes((current) =>
         current.map((node) =>
@@ -857,7 +935,7 @@ function FlowCanvasInner({
       );
       if (commit) pendingCommit.current = true;
     },
-    [selectedMember, setNodes],
+    [selectedMember, setNodes, composerBusy],
   );
 
   const onMemberInput = useCallback(
@@ -876,7 +954,7 @@ function FlowCanvasInner({
     [editSelectedMember],
   );
   const onMemberRemove = useCallback(() => {
-    if (!selectedMember) return;
+    if (composerBusy || !selectedMember) return;
     const { agentNodeId, id: memberId } = selectedMember.data.member;
     setNodes((current) =>
       current.map((node) =>
@@ -887,10 +965,11 @@ function FlowCanvasInner({
     );
     pendingCommit.current = true;
     setSelectedId(null); // the member node is gone
-  }, [selectedMember, setNodes]);
+  }, [selectedMember, setNodes, composerBusy]);
 
   /* Palette "Add member": append a blank member to the crew lead. */
   const onAddMember = useCallback(() => {
+    if (composerBusy) return; // soft freeze (§20.3), as for the palette's steps
     setNodes((current) => {
       const lead = current.find((node) => CREW_LEAD_TYPES.has(node.data.instance.type));
       if (!lead) return current;
@@ -910,7 +989,7 @@ function FlowCanvasInner({
       );
     });
     pendingCommit.current = true;
-  }, [setNodes]);
+  }, [setNodes, composerBusy]);
 
   /* Steps whose edges feed the selected node — the "Insert data" source and the
      expression hints. `upstreamNames` stays derived from it for the code hint. */
@@ -1165,7 +1244,7 @@ function FlowCanvasInner({
       )}
       <EditorSidePanel
         showCrewChat={showCrewChat}
-        showComposer={!showCrewChat}
+        showComposer
         flowType={definition.flow_type}
         getDraft={() => latestDraft.current}
         onComposerApply={onComposerApply}

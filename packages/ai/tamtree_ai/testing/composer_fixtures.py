@@ -10,8 +10,9 @@ sequences and feeds each accepted result to the real
 
 The catalog covers what the composer's rules turn on: a data-port chain
 (trigger → http → code → slack), a credential requirement, a
-`load_options_method` dropdown, a required param, and an `ai_*` cluster pair
-(agent + tool) so port-compatibility has both matrix halves.
+`load_options_method` dropdown, a required param, and an `ai_*` cluster
+(agent + tool + model — two distinct `ai_*` port types) so port compatibility
+has both matrix halves *and* a way to be mis-wired.
 """
 
 from typing import Any
@@ -130,10 +131,17 @@ _MANIFESTS: list[dict[str, Any]] = [
         "inputs": [
             {"name": "main", "type": "main"},
             {"name": "ai_tool", "type": "ai_tool"},
+            # A second `ai_*` input, so "like-to-like" has something to get
+            # wrong: with only one there is no way to mis-wire a sub-node.
+            {"name": "ai_model", "type": "ai_model", "max_connections": 1},
         ],
         "outputs": [{"name": "main", "type": "main"}],
         "params": [
-            {"name": "instructions", "label": "Instructions", "type": "string", "required": True}
+            {"name": "instructions", "label": "Instructions", "type": "string", "required": True},
+            # How a crew reaches the rest of the workspace: `agent_id` points at
+            # a registry agent, `members` holds the delegates inline.
+            {"name": "agent_id", "label": "Agent", "type": "agent_reference"},
+            {"name": "members", "label": "Members", "type": "collection", "default": []},
         ],
     },
     {
@@ -145,6 +153,16 @@ _MANIFESTS: list[dict[str, Any]] = [
         "inputs": [],
         "outputs": [{"name": "ai_tool", "type": "ai_tool", "max_connections": 1}],
         "params": [],
+    },
+    {
+        "name": "tamtree-nodes.openai_model",
+        "display_name": "OpenAI Model",
+        "description": "The model the lead agent thinks with.",
+        "category": "AI",
+        "kind": "ai_sub",
+        "inputs": [],
+        "outputs": [{"name": "ai_model", "type": "ai_model", "max_connections": 1}],
+        "params": [{"name": "model", "label": "Model", "type": "string", "default": "gpt-4o"}],
     },
 ]
 
@@ -390,6 +408,7 @@ OP_SEQUENCES: list[tuple[str, str, list[tuple[str, dict[str, Any]]]]] = [
                 {"node_type": "tamtree.agent", "params": {"instructions": "Answer questions."}},
             ),
             ("add_node", {"node_type": "tamtree-nodes.calculator_tool"}),
+            ("add_node", {"node_type": "tamtree-nodes.openai_model"}),
             (
                 "connect",
                 {
@@ -397,6 +416,43 @@ OP_SEQUENCES: list[tuple[str, str, list[tuple[str, dict[str, Any]]]]] = [
                     "from_port": "ai_tool",
                     "to_node": "agent_1",
                     "to_port": "ai_tool",
+                },
+            ),
+            (
+                "connect",
+                {
+                    "from_node": "openai_model_1",
+                    "from_port": "ai_model",
+                    "to_node": "agent_1",
+                    "to_port": "ai_model",
+                },
+            ),
+        ],
+    ),
+    (
+        # P5.2: the two ways a crew reaches the workspace — a registry agent by
+        # id, and delegates inline on the lead. Both are ordinary params, so
+        # the engine has to accept them as readily as it accepts a URL.
+        "crew referencing a workspace agent",
+        "crew",
+        [
+            (
+                "add_node",
+                {
+                    "node_type": "tamtree.agent",
+                    "params": {
+                        "instructions": "Answer support questions.",
+                        "agent_id": "ag_support",
+                    },
+                },
+            ),
+            (
+                "update_node",
+                {
+                    "node_id": "agent_1",
+                    "params": {
+                        "members": [{"name": "Researcher", "description": "Looks things up."}]
+                    },
                 },
             ),
         ],

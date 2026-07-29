@@ -23,6 +23,7 @@ CODE = "tamtree.code"
 SLACK = "tamtree-nodes.slack"
 AGENT = "tamtree.agent"
 TOOL = "tamtree-nodes.calculator_tool"
+MODEL = "tamtree-nodes.openai_model"
 SCHEDULE = "tamtree-nodes.schedule"
 
 
@@ -416,6 +417,75 @@ def test_a_second_crew_lead_and_a_dead_step_are_open_items() -> None:
     assert any("agent_2: a crew has one lead" in item for item in items)
     assert any("http_1 will never run" in item for item in items)
     assert any("schedule_1: crews start from conversations" in item for item in items)
+
+
+# -- crew structure (P5.2) ---------------------------------------------------
+
+
+def test_a_crew_cluster_hangs_model_and_tool_off_the_one_lead() -> None:
+    """The shape a Build turn is supposed to produce: one `ai_root`, with each
+    sub-node on the port of its own type."""
+    subject = draft("crew")
+    subject.add_node(AGENT, {"instructions": "Answer questions."})
+    subject.add_node(MODEL)
+    subject.add_node(TOOL)
+
+    assert subject.connect("openai_model_1", "agent_1", "ai_model", "ai_model").ok
+    assert subject.connect("calculator_tool_1", "agent_1", "ai_tool", "ai_tool").ok
+
+    definition = FlowDefinition.model_validate(subject.definition.model_dump())
+    manifests = catalog()
+    roots = [node.id for node in definition.nodes if manifests[node.type].kind == "ai_root"]
+    assert roots == ["agent_1"]
+    assert subject.advisory_issues() == []
+
+
+def test_an_ai_model_output_into_an_ai_tool_port_is_blocking() -> None:
+    """`ai_*` ports connect like-to-like only — the rule the crew prompt
+    states, held here against the message the model reads back."""
+    subject = draft("crew")
+    subject.add_node(AGENT, {"instructions": "Answer questions."})
+    subject.add_node(MODEL)
+
+    result = subject.connect("openai_model_1", "agent_1", "ai_model", "ai_tool")
+
+    assert not result.ok
+    assert result.issues == [
+        "port type mismatch: openai_model_1.ai_model (ai_model) "
+        "cannot connect to agent_1.ai_tool (ai_tool)"
+    ]
+    assert subject.definition.connections == []
+
+
+def test_the_lead_references_a_workspace_agent_through_agent_id() -> None:
+    """A standalone agent is reused by id on the lead, not by a second node —
+    the ids come from the workspace listing the prompt carries."""
+    subject = draft("crew")
+
+    assert subject.add_node(AGENT, {"instructions": "Answer tickets.", "agent_id": "ag_1"}).ok
+
+    lead = subject.node("agent_1")
+    assert lead is not None
+    assert lead.params["agent_id"] == "ag_1"
+    assert subject.advisory_issues() == []
+
+
+def test_members_land_on_the_lead_rather_than_as_a_second_agent() -> None:
+    subject = draft("crew")
+    subject.add_node(AGENT, {"instructions": "Answer tickets."})
+
+    result = subject.update_node(
+        "agent_1", params={"members": [{"name": "Researcher", "description": "Looks things up."}]}
+    )
+
+    assert result.ok
+    lead = subject.node("agent_1")
+    assert lead is not None
+    assert lead.params["members"] == [{"name": "Researcher", "description": "Looks things up."}]
+    # Still one lead — the second-lead open item is what a second node would
+    # have cost.
+    assert len(subject.definition.nodes) == 1
+    assert subject.advisory_issues() == []
 
 
 def test_state_line_reports_shape_and_open_items() -> None:

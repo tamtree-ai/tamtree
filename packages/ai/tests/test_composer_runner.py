@@ -43,6 +43,9 @@ TURN = "turn-1"
 HTTP = "tamtree-nodes.http"
 CODE = "tamtree.code"
 SLACK = "tamtree-nodes.slack"
+AGENT = "tamtree.agent"
+TOOL = "tamtree-nodes.calculator_tool"
+MODEL = "tamtree-nodes.openai_model"
 
 
 def _noop_heartbeat() -> None:
@@ -584,6 +587,144 @@ async def test_fix_this_code_round_trips_on_the_selected_step() -> None:
     assert any("test run passed" in event.summary for event in events.of("observe"))
 
 
+# -- crew turns (P5.2) -------------------------------------------------------
+
+
+async def test_a_crew_turn_builds_one_lead_with_its_ai_cluster() -> None:
+    """The shape a Build turn produces on an empty crew canvas: one `ai_root`,
+    each sub-node on the port of its own type, and a definition the engine's
+    validator accepts (`test_composer_parity.py` replays the same ops)."""
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    _call("add_node", {"node_type": AGENT, "params": {"instructions": "Help."}})
+                ],
+            ),
+            AIMessage(content="", tool_calls=[_call("add_node", {"node_type": MODEL}, 2)]),
+            AIMessage(content="", tool_calls=[_call("add_node", {"node_type": TOOL}, 3)]),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    _call(
+                        "connect_nodes",
+                        {
+                            "from_node": "openai_model_1",
+                            "to_node": "agent_1",
+                            "from_port": "ai_model",
+                            "to_port": "ai_model",
+                        },
+                    )
+                ],
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    _call(
+                        "connect_nodes",
+                        {
+                            "from_node": "calculator_tool_1",
+                            "to_node": "agent_1",
+                            "from_port": "ai_tool",
+                            "to_port": "ai_tool",
+                        },
+                        2,
+                    )
+                ],
+            ),
+            AIMessage(content="Built the crew."),
+        ]
+    )
+    runner, events, _ = _runner(model, {"flow_type": "crew", "content": "build me a crew"})
+
+    result = await _run(runner)
+
+    done = events.of("composer_done")[0]
+    assert done.status == "applied"
+    definition = FlowDefinition.model_validate(done.definition)
+    manifests = catalog()
+    leads = [node.id for node in definition.nodes if manifests[node.type].kind == "ai_root"]
+    assert leads == ["agent_1"]
+    assert {(edge.from_port, edge.to_port) for edge in definition.connections} == {
+        ("ai_model", "ai_model"),
+        ("ai_tool", "ai_tool"),
+    }
+    assert result["open_items"] == []
+
+
+async def test_a_crew_turn_reuses_a_listed_agent_and_invents_no_id() -> None:
+    """ "Use my Support agent" resolves through the workspace listing the input
+    document carries: the prompt is where the real ids come from, and the rule
+    that they are the only ones travels with them."""
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    _call(
+                        "add_node",
+                        {
+                            "node_type": AGENT,
+                            "params": {"instructions": "Answer tickets.", "agent_id": "ag_7"},
+                        },
+                    )
+                ],
+            ),
+            AIMessage(content="Wired up your Support agent."),
+        ]
+    )
+    runner, events, _ = _runner(
+        model,
+        {
+            "flow_type": "crew",
+            "content": "use my Support agent",
+            "agents": [{"id": "ag_7", "name": "Support", "instructions": "Answer tickets."}],
+        },
+    )
+
+    await _run(runner)
+
+    definition = FlowDefinition.model_validate(events.of("composer_done")[0].definition)
+    assert definition.nodes[0].params["agent_id"] == "ag_7"
+    system = str(model.calls[0][0].content)
+    assert "ag_7 — Support" in system
+    assert "rather than inventing an id" in system
+
+
+async def test_a_crew_turn_adds_a_delegate_as_a_member_not_a_second_lead() -> None:
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    _call("add_node", {"node_type": AGENT, "params": {"instructions": "Help."}})
+                ],
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    _call(
+                        "update_node",
+                        {
+                            "node_id": "agent_1",
+                            "params": {"members": [{"name": "Researcher", "description": "Looks"}]},
+                        },
+                    )
+                ],
+            ),
+            AIMessage(content="Added a researcher."),
+        ]
+    )
+    runner, events, _ = _runner(model, {"flow_type": "crew", "content": "add a researcher agent"})
+
+    await _run(runner)
+
+    definition = FlowDefinition.model_validate(events.of("composer_done")[0].definition)
+    assert [node.type for node in definition.nodes] == [AGENT]
+    assert definition.nodes[0].params["members"] == [{"name": "Researcher", "description": "Looks"}]
+
+
 async def test_the_turn_starts_from_the_definition_in_the_input_document() -> None:
     existing = FlowDefinition.model_validate(
         {
@@ -779,7 +920,12 @@ def test_the_code_guide_describes_the_sandbox_the_worker_actually_runs() -> None
 def test_a_crew_prompt_adds_the_crew_rules() -> None:
     crew = ComposerDraft(empty_flow("crew"), catalog())
 
-    assert "exactly one lead Agent" in _prompt(draft=crew)
+    prompt = _prompt(draft=crew)
+    assert "exactly one lead Agent" in prompt
+    # P5.2: the two structural rules a crew turn gets wrong without them —
+    # delegates as extra Agent nodes, and made-up agent ids.
+    assert "live in the lead Agent's `members` param" in prompt
+    assert "set the lead's `agent_id` to an" in prompt
     assert "exactly one lead Agent" not in _prompt()
 
 

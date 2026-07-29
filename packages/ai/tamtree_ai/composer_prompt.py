@@ -113,7 +113,14 @@ _CREW_RULES = """\
 This is a crew, not a pipeline. A crew has exactly one lead Agent, and it starts
 from a conversation — never from a trigger. Other capabilities attach to the
 lead through `ai_*` ports (tools, memory, knowledge); those ports only connect
-to a port of the same type. A plain action step in a crew never runs."""
+to a port of the same type. A plain action step in a crew never runs.
+- Delegate agents are not nodes. They live in the lead Agent's `members` param,
+  one entry each — add a member by updating that param, never by adding a
+  second Agent node.
+- To reuse an agent the workspace already has, set the lead's `agent_id` to an
+  id from the "agents in this workspace" list below. Those are the only ids
+  that exist; if the agent the user names is not listed, build the crew inline
+  and say so rather than inventing an id."""
 
 
 def _first_sentence(text: str) -> str:

@@ -106,6 +106,12 @@ exclude = ["packages/frontend/", "packages/widget/"]
 module = ["testcontainers.*"]
 ignore_missing_imports = true
 
+# pyflakes ships no stubs. It is the Composer's static gate on generated
+# code-node bodies (`tamtree_ai.composer`); the surface used is two names.
+[[tool.mypy.overrides]]
+module = ["pyflakes.*"]
+ignore_missing_imports = true
+
 # §20.2 Open/Closed rule set — CI-enforced via `uv run lint-imports`.
 # Rule 6 (cross-domain table writes / schema-inventory) is enforced at the
 # Postgres GRANT layer + a CI schema check, not here.

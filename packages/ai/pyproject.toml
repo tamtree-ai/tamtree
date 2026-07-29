@@ -15,6 +15,10 @@ dependencies = [
     "psycopg[binary]>=3.3.4",
     "mcp>=1.28.1",
     "httpx>=0.28.1",
+    # Composer's static gate on generated code-node bodies: pure Python,
+    # importable, zero config. Chosen over ruff, which would mean shipping a
+    # binary in the worker image for one lint call.
+    "pyflakes>=3.2",
     "tamtree-nodes",
 ]
 

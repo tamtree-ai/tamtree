@@ -197,12 +197,17 @@ async def post_composer_message(
     """Start one composer turn. Returns 202 immediately — the panel follows on
     `GET …/composer/turns/{turn_id}/stream`.
 
-    Everything that can be rejected cheaply is rejected before the object-store
-    write and the workflow start, so a refused turn leaves nothing behind."""
+    Everything that can be rejected cheaply — including a missing Temporal
+    client — is rejected before the object-store write and the claim, so a
+    refused turn leaves nothing behind. Only a Temporal *outage* (`RPCError`,
+    below) can strand an input document, and that is a real incident rather
+    than a routine rejection."""
     if deps.object_store is None:
         raise ApiError(500, "internal", "object store is unavailable")
     if deps.events is None:
         raise ApiError(500, "internal", "event stream is unavailable")
+    if deps.temporal_system is None:
+        raise ApiError(503, "unavailable", "the composer is unavailable — is a worker running?")
 
     turn_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
@@ -233,9 +238,6 @@ async def post_composer_message(
     # Claim *before* the workflow starts: the stream must never be readable in
     # the window between the first event and the claim landing.
     await deps.events.claim(turn_id, ctx.workspace_id)
-
-    if deps.temporal_system is None:
-        raise ApiError(503, "unavailable", "the composer is unavailable — is a worker running?")
 
     from tamtree_engine.models import ComposerTurnInput
     from tamtree_engine.runtime import TQ_CREW

@@ -471,6 +471,55 @@ async def test_budget_exceeded_is_402(
     assert runner.documents == []
 
 
+async def test_no_worker_is_503_and_leaves_nothing_behind(
+    temporal_env: WorkflowEnvironment,
+    registry: PluginRegistry,
+    engine_role_engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    admin_engine: AsyncEngine,
+    events: RedisRunEventStream,
+    object_store: InMemoryObjectStore,
+) -> None:
+    """No system Temporal client — a deployment with no worker — is a friendly
+    503, refused *before* the turn document is parked and the stream claimed.
+    Otherwise every rejected turn would strand a whole flow definition plus a
+    transcript in the object store, unreferenced, behind the 24 h claim TTL."""
+    app = create_app(
+        V1Deps(
+            db=engine_role_engine,
+            registry=registry,
+            workspace_id=str(uuid.uuid4()),
+            temporal=temporal_env.client,
+            temporal_system=None,  # the worker that serves tq-crew is not up
+            events=events,
+            object_store=object_store,
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="composer-test-secret-0123456789abcdef"),
+    )
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        register = await client.post(
+            "/api/auth/register",
+            json={
+                "name": "Composer Tester",
+                "email": f"composer-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert register.status_code == 201, register.text
+        workspace_id = await _workspace_id(client)
+        await _seed_profile(admin_engine, workspace_id)
+        flow_id = await _create_flow(client)
+
+        response = await _message(client, flow_id)
+        assert response.status_code == 503, response.text
+        assert response.json()["error"]["code"] == "unavailable"
+
+    parked = [key async for key, _ts in object_store.iter_keys(f"ws/{workspace_id}/composer/")]
+    assert parked == []
+
+
 # -- 5. cross-workspace isolation ----------------------------------------------
 
 

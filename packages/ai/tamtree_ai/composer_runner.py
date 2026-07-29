@@ -33,7 +33,14 @@ from tamtree_sdk.events import (
     RunFailedEvent,
 )
 
-from tamtree_ai.composer import ComposerDraft, OpResult
+from tamtree_ai.composer import (
+    CODE_NODE_TYPE,
+    CODE_PARAM,
+    LANGUAGE_PARAM,
+    ComposerDraft,
+    OpResult,
+    scan_code_safety,
+)
 from tamtree_ai.composer_prompt import (
     build_composer_messages,
     build_composer_prompt,
@@ -204,6 +211,7 @@ def composer_tools(
     draft: ComposerDraft,
     manifests: Mapping[str, NodeManifest],
     emitter: ComposerEventEmitter | None = None,
+    warnings: list[str] | None = None,
 ) -> list[BaseTool]:
     """The editing tool set, bound to one turn's working copy.
 
@@ -211,6 +219,9 @@ def composer_tools(
     success — the draft decides, the tool narrates. `get_node_details` is the
     only read tool, and it exists so the catalog in the prompt can stay one
     line per type.
+
+    `warnings` collects the code-safety notices raised along the way; the
+    caller folds them into `composer_done.open_items` at the end of the turn.
     """
 
     async def _emit(op: str, result: OpResult, summary: str, detail: dict[str, Any]) -> str:
@@ -219,6 +230,49 @@ def composer_tools(
                 op=op, summary=summary, detail=detail, node_id=result.node_id
             )
         return _render(result)
+
+    async def _warn_about_code(result: OpResult, supplied: Mapping[str, Any] | None) -> str:
+        """Scan a body this op just wrote, and tell both audiences about it.
+
+        Two audiences, deliberately: the user gets a `guardrail` event (the
+        badge the chat already renders) plus an open item, and the model gets
+        the same text appended to its tool result so it can mention the risk in
+        its reply rather than being the only party unaware of it.
+
+        Warn, never block — the op has already landed. The user asked for this
+        step; making the risk visible is the job, overruling them is not.
+        """
+        if not result.ok or not supplied or CODE_PARAM not in supplied:
+            return ""
+        node = draft.node(result.node_id) if result.node_id else None
+        if node is None or node.type != CODE_NODE_TYPE:
+            return ""
+        code = node.params.get(CODE_PARAM)
+        if not isinstance(code, str):
+            return ""
+
+        if str(node.params.get(LANGUAGE_PARAM) or "python") != "python":
+            # JS runs on Deno but neither `ast` nor pyflakes can read it, so it
+            # lands unchecked — which the user is told rather than left to
+            # assume the same gates ran.
+            note = f"{node.id} is JavaScript — not checked by the Composer, review it yourself"
+            if warnings is not None and note not in warnings:
+                warnings.append(note)
+            return f" note: {note}"
+
+        notes: list[str] = []
+        for finding in scan_code_safety(code):
+            note = f"{node.id} {finding.message} (`{finding.symbol}`) — review before running"
+            notes.append(note)
+            # The model often rewrites one body several times in a turn; the
+            # user should read each risk once.
+            if warnings is not None and note not in warnings:
+                warnings.append(note)
+            if emitter is not None:
+                await emitter.on_guardrail(
+                    rule=f"code_safety.{finding.category}", action="warn", detail=note
+                )
+        return (" note: " + " ".join(notes)) if notes else ""
 
     async def add_node(
         node_type: str,
@@ -233,12 +287,13 @@ def composer_tools(
         result = draft.add_node(node_type, params, after_node_id)
         manifest = manifests.get(node_type)
         label = manifest.display_name if manifest else node_type
-        return await _emit(
+        rendered = await _emit(
             "add_node",
             result,
             f'Added "{label}" as {result.node_id}',
             {"node_type": node_type, "params": params or {}, "after_node_id": after_node_id},
         )
+        return rendered + await _warn_about_code(result, params)
 
     async def connect_nodes(
         from_node: str,
@@ -276,7 +331,7 @@ def composer_tools(
         result = draft.update_node(node_id, params, remove_params, settings)
         touched = sorted({*(params or {}), *(remove_params or [])})
         changed = ", ".join(touched) if touched else "settings"
-        return await _emit(
+        rendered = await _emit(
             "update_node",
             result,
             f"Updated {node_id} ({changed})",
@@ -286,6 +341,7 @@ def composer_tools(
                 "settings": settings or {},
             },
         )
+        return rendered + await _warn_about_code(result, params)
 
     async def remove_node(node_id: str) -> str:
         """Delete a step, along with its connections and any pinned data."""
@@ -402,9 +458,15 @@ class ComposerRunner:
         )
 
         notes: list[str] = []
+        # Owned here rather than returned from `_loop`, so warnings raised
+        # before a turn broke down still reach the user with the edits that
+        # earned them.
+        warnings: list[str] = []
         status: Literal["applied", "no_changes", "failed"] = "no_changes"
         try:
-            notes = await self._loop(document, draft, manifests, emitter, profile, heartbeat)
+            notes = await self._loop(
+                document, draft, manifests, emitter, profile, heartbeat, warnings
+            )
             status = "applied" if draft.changed else "no_changes"
         except Exception as error:  # the panel must never hang on a failed turn
             _log.warning("composer turn %s failed", turn_id, exc_info=True)
@@ -417,7 +479,9 @@ class ComposerRunner:
                 )
                 return _result(status, emitter, notes)
 
-        open_items = [*draft.advisory_issues(), *notes]
+        # Safety warnings lead: "this step deletes files" outranks "pick a
+        # channel on slack_1" in anything the user reads only the top of.
+        open_items = [*warnings, *draft.advisory_issues(), *notes]
         await emitter.on_composer_done(
             status=status,
             definition=draft.definition.model_dump(mode="json") if status == "applied" else None,
@@ -434,9 +498,13 @@ class ComposerRunner:
         emitter: ComposerEventEmitter,
         profile: dict[str, Any],
         heartbeat: Callable[[], None],
+        warnings: list[str],
     ) -> list[str]:
         """The agent loop. Returns any notes for `open_items` (currently only
-        the step-limit note); every applied edit has already streamed."""
+        the step-limit note); every applied edit has already streamed.
+
+        `warnings` is appended to in place by the tool set — see
+        `composer_tools` — so it survives a turn that breaks down mid-way."""
         # Deferred like the crew harness's heavy stack: a worker that never
         # gets a composer message never imports langgraph/deepagents.
         from deepagents.middleware.patch_tool_calls import PatchToolCallsMiddleware
@@ -457,7 +525,7 @@ class ComposerRunner:
         )
         graph = create_agent(
             model=self._model_factory(profile),
-            tools=composer_tools(draft, manifests, emitter),
+            tools=composer_tools(draft, manifests, emitter, warnings),
             system_prompt=prompt,
             middleware=[PatchToolCallsMiddleware()],  # dangling tool-call repair (§5.1)
         )

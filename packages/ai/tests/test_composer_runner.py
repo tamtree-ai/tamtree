@@ -211,6 +211,101 @@ async def test_open_items_carry_what_the_user_still_has_to_do() -> None:
     assert done.open_items == result["open_items"]
 
 
+RISKY_CODE = "import shutil\nshutil.rmtree('/tmp/x')\nitems = []"
+
+
+async def test_risky_code_warns_the_user_and_the_model_but_still_lands() -> None:
+    """Warn, never block: the step is applied, the user gets a `guardrail`
+    badge plus an open item, and the tool result tells the model so it can say
+    what the code does instead of being the only party unaware."""
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    _call(
+                        "add_node",
+                        {
+                            "node_type": CODE,
+                            "params": {"code": RISKY_CODE},
+                        },
+                    )
+                ],
+            ),
+            AIMessage(content="Added a step that clears the directory."),
+        ]
+    )
+    runner, events, _ = _runner(model)
+
+    result = await _run(runner)
+
+    guardrails = events.of("guardrail")
+    assert [event.rule for event in guardrails] == ["code_safety.destructive_fs"]
+    assert guardrails[0].action == "warn"
+
+    done = events.of("composer_done")[0]
+    assert done.status == "applied"  # the edit landed
+    assert any("shutil.rmtree" in item for item in done.open_items)
+    assert done.open_items[0] == result["open_items"][0]  # safety leads the list
+    assert "shutil.rmtree" in str(model.calls[-1])  # fed back to the model too
+
+
+async def test_a_javascript_body_lands_flagged_as_unchecked() -> None:
+    """JS runs on Deno but neither `ast` nor pyflakes reads it, so the user is
+    told it was not checked rather than left to assume it was."""
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    _call(
+                        "add_node",
+                        {
+                            "node_type": CODE,
+                            "params": {
+                                "language": "javascript",
+                                "code": "items = items.map(x => x)",
+                            },
+                        },
+                    )
+                ],
+            ),
+            AIMessage(content="Added the JavaScript step."),
+        ]
+    )
+    runner, events, _ = _runner(model)
+
+    await _run(runner)
+
+    done = events.of("composer_done")[0]
+    assert done.status == "applied"
+    assert any("JavaScript — not checked" in item for item in done.open_items)
+    assert events.of("guardrail") == []  # nothing was scanned, so nothing is claimed
+
+
+async def test_ordinary_code_raises_nothing() -> None:
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    _call(
+                        "add_node",
+                        {"node_type": CODE, "params": {"code": "items = [i for i in items]"}},
+                    )
+                ],
+            ),
+            AIMessage(content="Added the transform."),
+        ]
+    )
+    runner, events, _ = _runner(model)
+
+    await _run(runner)
+
+    assert events.of("guardrail") == []
+    assert events.of("composer_done")[0].open_items == []
+
+
 async def test_the_turn_starts_from_the_definition_in_the_input_document() -> None:
     existing = FlowDefinition.model_validate(
         {

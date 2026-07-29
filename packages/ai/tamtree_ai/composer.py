@@ -57,8 +57,10 @@ _DATA_PORT_TYPES = frozenset({"main", "error"})
 #: The code node whose `code` param the static gate lints (§2 phase 1). Its own
 #: package is a plugin, so the *type name* is the contract, not an import.
 CODE_NODE_TYPE = "tamtree.code"
-_LANGUAGE_PARAM = "language"
-_CODE_PARAM = "code"
+#: Public alongside the type name for the same reason: the runner reads both to
+#: decide whether an op just wrote a body worth scanning.
+LANGUAGE_PARAM = "language"
+CODE_PARAM = "code"
 #: Names the sandbox binds before running a code node's body
 #: (`tamtree_nodes.code`: `scope = {"items": ..., "inputs": ...}`). Without
 #: them every generated body would trip an undefined-name diagnostic.
@@ -793,10 +795,10 @@ class ComposerDraft:
         Python only. JavaScript *is* supported by the runtime (Deno, with the
         full SEC-D1 control set), but `ast`/pyflakes cannot read it — so a JS
         body lands unlinted and the prompt tells the model to say so."""
-        if node_type != CODE_NODE_TYPE or _CODE_PARAM not in supplied:
+        if node_type != CODE_NODE_TYPE or CODE_PARAM not in supplied:
             return _CodeGate([], [])
-        language = str(merged.get(_LANGUAGE_PARAM) or "python")
-        code = supplied.get(_CODE_PARAM)
+        language = str(merged.get(LANGUAGE_PARAM) or "python")
+        code = supplied.get(CODE_PARAM)
         if language != "python" or not isinstance(code, str):
             return _CodeGate([], [])
         blocking, advisory = check_code(code)

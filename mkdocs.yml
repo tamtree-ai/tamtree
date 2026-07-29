@@ -68,6 +68,7 @@ nav:
       - Monitoring: ops/monitoring.md
       - Sizing: ops/sizing.md
       - What it costs: ops/costs.md
+      - SaaS reference architecture: ops/saas-reference.md
       - Deployment review: ops/deployment-review.md
   - API reference: api-reference.md
   - Contributing: contributing.md

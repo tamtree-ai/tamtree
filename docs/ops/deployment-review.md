@@ -294,8 +294,25 @@ authenticate to Temporal Cloud at all, so both stacks refuse the mode.
 `ee/` is a licensing boundary with nothing behind it. There is no tenancy topology, no per-tenant
 cost model, and no answer for hosted Code-node execution.
 
-**Disposition: fixed in P9**, as a reference architecture and a validate-only stack — not a
-supported product.
+**Disposition: fixed in P9 — [saas-reference.md](saas-reference.md)** plus a validate-only stack,
+as a reference architecture and not a supported product.
+
+The load-bearing constraint it adopts is that **the hosted posture must not fork the chart**:
+everything it needs is a toggle the chart already has, or it is an upstream chart issue. A forked
+chart would mean the hosted deployment stops being a test of the OSS one.
+
+Two things the design had to state plainly rather than assume:
+
+- **Pooled tenancy is four parts software fairness to one part enforcement.** RLS with a non-owner
+  `NOBYPASSRLS` role is a real boundary; the run quotas, rate limits and queue caps are fairness.
+  Every pooled tenant still shares a process, its memory and its connection slots.
+- **A dedicated worker pool is not a security boundary.** It isolates execution, not what code may
+  run — the same image with the same grants. DP-T commits to publishing exactly that, and no tier
+  table here may imply otherwise. DP-T itself is **planned and unstarted**, so the dedicated tier
+  is described in the future tense throughout.
+
+Also recorded: **Postgres contention is reachable by no worker-level control**, which is what makes
+schema-per-tenant the second scaling seam rather than a distant one.
 
 ## 12. Spec contradiction: image strategy
 

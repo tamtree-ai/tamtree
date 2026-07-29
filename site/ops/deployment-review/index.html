@@ -11,7 +11,7 @@
       
       
       
-        <link rel="prev" href="../costs/">
+        <link rel="prev" href="../saas-reference/">
       
       
         <link rel="next" href="../../api-reference/">
@@ -964,6 +964,34 @@
     
   
     What it costs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../saas-reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SaaS reference architecture
   
 
     
@@ -2397,8 +2425,23 @@ authenticate to Temporal Cloud at all, so both stacks refuse the mode.</p>
 <h2 id="11-no-saas-reference-architecture">11. No SaaS reference architecture<a class="headerlink" href="#11-no-saas-reference-architecture" title="Permanent link">&para;</a></h2>
 <p><code>ee/</code> is a licensing boundary with nothing behind it. There is no tenancy topology, no per-tenant
 cost model, and no answer for hosted Code-node execution.</p>
-<p><strong>Disposition: fixed in P9</strong>, as a reference architecture and a validate-only stack — not a
-supported product.</p>
+<p><strong>Disposition: fixed in P9 — <a href="../saas-reference/">saas-reference.md</a></strong> plus a validate-only stack,
+as a reference architecture and not a supported product.</p>
+<p>The load-bearing constraint it adopts is that <strong>the hosted posture must not fork the chart</strong>:
+everything it needs is a toggle the chart already has, or it is an upstream chart issue. A forked
+chart would mean the hosted deployment stops being a test of the OSS one.</p>
+<p>Two things the design had to state plainly rather than assume:</p>
+<ul>
+<li><strong>Pooled tenancy is four parts software fairness to one part enforcement.</strong> RLS with a non-owner
+  <code>NOBYPASSRLS</code> role is a real boundary; the run quotas, rate limits and queue caps are fairness.
+  Every pooled tenant still shares a process, its memory and its connection slots.</li>
+<li><strong>A dedicated worker pool is not a security boundary.</strong> It isolates execution, not what code may
+  run — the same image with the same grants. DP-T commits to publishing exactly that, and no tier
+  table here may imply otherwise. DP-T itself is <strong>planned and unstarted</strong>, so the dedicated tier
+  is described in the future tense throughout.</li>
+</ul>
+<p>Also recorded: <strong>Postgres contention is reachable by no worker-level control</strong>, which is what makes
+schema-per-tenant the second scaling seam rather than a distant one.</p>
 <h2 id="12-spec-contradiction-image-strategy">12. Spec contradiction: image strategy<a class="headerlink" href="#12-spec-contradiction-image-strategy" title="Permanent link">&para;</a></h2>
 <p>The architecture spec says, at §4:</p>
 <blockquote>

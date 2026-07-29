@@ -914,6 +914,12 @@ export interface ParamPanelProps {
   /** Partial execution (P3.4): run the flow from this step only. */
   onRunFrom?: () => void;
   runFromDisabled?: boolean;
+  /** §20.3 soft freeze: a composer turn is editing this flow, so the user's own
+   *  edits are held until it lands. `inert` (React 19) takes the whole body out
+   *  of pointer *and* keyboard reach in one call — putting `disabled` on each
+   *  control would miss the CodeMirror expression surfaces, which are not form
+   *  fields, and the pill inputs, which are contentEditable. */
+  readOnly?: boolean;
 }
 
 export function ParamPanel({
@@ -931,6 +937,7 @@ export function ParamPanel({
   onCredentialChange,
   onRunFrom,
   runFromDisabled,
+  readOnly,
 }: ParamPanelProps) {
   // Stable identity so PillInput's relabel effect fires only on an actual
   // upstream change, not on every keystroke-driven re-render. Declared before
@@ -1014,7 +1021,19 @@ export function ParamPanel({
         )}
       </header>
 
-      <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
+      {readOnly && (
+        <p className="border-b border-hairline bg-surface-2 px-4 py-2 text-[12px] text-ink-3">
+          The Composer is editing this flow — your changes are paused.
+        </p>
+      )}
+
+      <div
+        inert={readOnly || undefined}
+        className={cn(
+          'flex flex-1 flex-col gap-4 overflow-y-auto p-4',
+          readOnly && 'opacity-60',
+        )}
+      >
         {slots.map((requirement) => (
           <CredentialSlotRow
             key={`${instance.id}:credential:${requirement.type}`}

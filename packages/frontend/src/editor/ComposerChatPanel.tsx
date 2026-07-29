@@ -55,8 +55,10 @@ export interface ComposerChatPanelProps {
   selectedId: string | null;
   /** Apply the composed definition and commit exactly one history entry. */
   onApplyEdit: (definition: FlowDefinition) => void;
-  /** Drives the canvas soft freeze while a turn is in flight. */
-  onTurnActive?: (active: boolean) => void;
+  /** Drives the canvas soft freeze while a turn is in flight. The turn's own
+   *  abort rides along so the canvas overlay can offer ⏹ Stop too — the user
+   *  is watching the graph, not the panel footer, while a turn runs. */
+  onTurnActive?: (active: boolean, stop?: () => void) => void;
 }
 
 const PIPELINE_EXAMPLES = [
@@ -151,6 +153,16 @@ export function ComposerChatPanel({
     onTurnActiveRef.current?.(false);
   }, []);
 
+  /** Abandon the turn: close the stream and drop any result that had landed but
+   *  not yet been applied. The canvas is untouched by construction — nothing is
+   *  applied before `composer_done` — so there is nothing to roll back. */
+  const stop = useCallback(() => {
+    setProgress((current) =>
+      current ? { ...current, chatStatus: 'idle', composerResult: undefined } : current,
+    );
+    endTurn();
+  }, [endTurn]);
+
   useRunStream(turnId, {
     streamUrl,
     onEvent: (data) => {
@@ -225,7 +237,7 @@ export function ComposerChatPanel({
           usage: current?.usage ?? null,
         }));
         setTurnId(accepted.turn_id);
-        onTurnActiveRef.current?.(true);
+        onTurnActiveRef.current?.(true, stop);
       } catch (cause: unknown) {
         setError(composerErrorMessage(cause));
         setProgress((current) => (current ? { ...current, chatStatus: 'idle' } : current));
@@ -233,17 +245,8 @@ export function ComposerChatPanel({
         setPending(false);
       }
     },
-    [flowId, activeProfileId, progress?.messages],
+    [flowId, activeProfileId, progress?.messages, stop],
   );
-
-  /** Abandon the turn: close the stream and drop any result that had already
-   *  landed but not yet applied. The canvas is untouched by construction. */
-  const stop = useCallback(() => {
-    setProgress((current) =>
-      current ? { ...current, chatStatus: 'idle', composerResult: undefined } : current,
-    );
-    endTurn();
-  }, [endTurn]);
 
   const busy = turnId !== null;
   const messages = progress?.messages ?? [];

@@ -429,22 +429,6 @@ function FlowCanvasInner({
      the user would watch their own ⌘Z evaporate. Guarded in the callback rather
      than at the key handler so the toolbar buttons are covered by the same
      line. */
-  /* §20.3 §4: an open item names a step; clicking it lands the user on that
-     step's params, which is where the credential or missing value is filled
-     in. React Flow owns `selected` for real nodes, so both it and `selectedId`
-     are set — `onSelectionChange` then reconciles them as usual. */
-  const selectNodeById = useCallback(
-    (nodeId: string) => {
-      setNodes((current) =>
-        current.some((node) => node.id === nodeId)
-          ? current.map((node) => ({ ...node, selected: node.id === nodeId }))
-          : current,
-      );
-      setSelectedId((current) => (nodes.some((node) => node.id === nodeId) ? nodeId : current));
-    },
-    [nodes, setNodes],
-  );
-
   const undo = useCallback(() => {
     if (composerBusy || !canUndo(history)) return;
     applyDraft(history.past[history.past.length - 1]!);
@@ -456,6 +440,22 @@ function FlowCanvasInner({
     applyDraft(history.future[0]!);
     dispatchHistory({ type: 'redo' });
   }, [history, applyDraft, composerBusy]);
+
+  /* §20.3 §4: an open item names a step; clicking it lands the user on that
+     step's params, which is where the credential or the missing value actually
+     gets filled in. React Flow owns `selected` for real nodes, so the flag and
+     `selectedId` are set together — `onSelectionChange` reconciles them as
+     usual. One membership test decides both, so a node that is no longer on
+     the canvas (the user deleted it after the turn) selects nothing rather
+     than half-selecting. */
+  const selectNodeById = useCallback(
+    (nodeId: string) => {
+      if (!nodes.some((node) => node.id === nodeId)) return;
+      setNodes((current) => current.map((node) => ({ ...node, selected: node.id === nodeId })));
+      setSelectedId(nodeId);
+    },
+    [nodes, setNodes],
+  );
 
   /* Undo/redo keys are bound at the document while the canvas is mounted, not on
      the wrapper div: a wrapper listener only fires once focus already sits on a

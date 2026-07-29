@@ -556,6 +556,21 @@ def test_network_use_is_flagged_from_the_import_alone() -> None:
     assert "internet access" in findings[0].message
 
 
+def test_network_detection_knows_which_submodule_actually_reaches_out() -> None:
+    """`urllib.parse` is pure string work and one of the most common imports
+    generated code has; `http` alone is usually `HTTPStatus`. Warning on those
+    would tell the user to enable internet access for code that never touches
+    it — which is how a warning system teaches people to ignore it."""
+    assert scan_code_safety("from urllib.parse import quote\nitems = [quote('a')]") == []
+    assert scan_code_safety("from http import HTTPStatus\nitems = items") == []
+
+    # The submodules that do reach out are caught however they are spelled.
+    assert "network" in categories("import urllib.request")
+    assert "network" in categories("from urllib import request")
+    assert "network" in categories("from urllib.request import urlopen")
+    assert "network" in categories("from http.client import HTTPSConnection")
+
+
 def test_a_relative_write_is_not_flagged_but_an_absolute_one_is() -> None:
     """Writes land in the step's own scratch directory, which is where the
     sandbox confines them anyway — only escaping that is worth a warning."""

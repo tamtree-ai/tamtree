@@ -458,6 +458,11 @@ async def test_a_failing_body_is_fed_back_once_then_becomes_an_open_item() -> No
     assert done.status == "applied"  # the code still lands
     assert any("failed a test run" in item for item in done.open_items)
     assert done.open_items == result["open_items"]
+    # The spent budget is this turn's pacing, not the user's business: telling
+    # them "not test-run" beside the failure they can already see would
+    # contradict it. The model hears about it, they do not.
+    assert not any("budget" in item for item in done.open_items)
+    assert not any("was not test-run" in item for item in done.open_items)
 
 
 async def test_a_deployment_that_cannot_run_code_says_so_instead_of_blaming_the_model() -> None:

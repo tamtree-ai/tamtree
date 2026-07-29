@@ -298,8 +298,11 @@ export function OpenItemsList({
     <div className="max-w-[85%] self-start rounded-[12px] border border-hairline bg-surface-2 px-3 py-2.5">
       <p className="mb-1.5 text-[12px] font-medium text-ink-2">Open items</p>
       <ul className="flex flex-col gap-1">
-        {items.map((item) => (
-          <li key={item.text} className="flex items-baseline gap-1.5 text-[12.5px] text-ink-2">
+        {items.map((item, index) => (
+          <li
+            key={`${index}-${item.text}`}
+            className="flex items-baseline gap-1.5 text-[12.5px] text-ink-2"
+          >
             <span aria-hidden className="shrink-0 text-ink-3">
               ◦
             </span>

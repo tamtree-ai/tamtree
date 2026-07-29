@@ -228,9 +228,21 @@ _ENV_ACCESS_NAMES = {
 #: Modules whose mere import means the step intends to talk to the network. The
 #: sandbox refuses egress unless the node's `network` param allows it, so this
 #: is a "your code will fail closed / you are about to widen egress" notice.
-_NETWORK_MODULES = frozenset(
-    {"socket", "urllib", "http", "requests", "httpx", "aiohttp", "ftplib", "smtplib", "telnetlib"}
+_NETWORK_ROOTS = frozenset(
+    {"socket", "requests", "httpx", "aiohttp", "ftplib", "smtplib", "telnetlib"}
 )
+#: Packages where only some submodules reach out. `urllib.parse` is pure string
+#: work and among the most common imports generated code has, and `http` alone
+#: is usually `HTTPStatus` — warning on those would tell the user to enable
+#: internet access for code that never touches it, which is exactly how a
+#: warning system teaches people to ignore it.
+_NETWORK_SUBMODULES = ("urllib.request", "urllib.error", "http.client", "http.server")
+
+
+def _is_network_module(module: str) -> bool:
+    return module.split(".")[0] in _NETWORK_ROOTS or module.startswith(_NETWORK_SUBMODULES)
+
+
 _WRITE_MODES = ("w", "a", "x", "+")
 
 
@@ -286,19 +298,24 @@ class _SafetyVisitor(ast.NodeVisitor):
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         module = node.module or ""
         for alias in node.names:
-            self._aliases[alias.asname or alias.name] = f"{module}.{alias.name}".lstrip(".")
+            qualified = f"{module}.{alias.name}".lstrip(".")
+            self._aliases[alias.asname or alias.name] = qualified
+            # `from urllib import request` names the submodule here, not in
+            # `module` — so each imported name gets the same test.
+            self._flag_network_module(qualified, node.lineno)
         self._flag_network_module(module, node.lineno)
         self.generic_visit(node)
 
     def _flag_network_module(self, module: str, line: int) -> None:
+        if not _is_network_module(module):
+            return
         root = module.split(".")[0]
-        if root in _NETWORK_MODULES:
-            self._add(
-                "network",
-                root,
-                line,
-                f"reaches the network (`{root}`) — the step needs internet access turned on",
-            )
+        self._add(
+            "network",
+            root,
+            line,
+            f"reaches the network (`{root}`) — the step needs internet access turned on",
+        )
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
         dotted = _dotted(node)
@@ -339,14 +356,7 @@ class _SafetyVisitor(ast.NodeVisitor):
             self._add("shell_exec", resolved, node.lineno, "starts another process")
         if (reason := _DYNAMIC_EXEC_CALLS.get(resolved)) is not None:
             self._add("dynamic_exec", resolved, node.lineno, reason)
-        if resolved.split(".")[0] in _NETWORK_MODULES:
-            root = resolved.split(".")[0]
-            self._add(
-                "network",
-                root,
-                node.lineno,
-                f"reaches the network (`{root}`) — the step needs internet access turned on",
-            )
+        self._flag_network_module(resolved, node.lineno)
         if resolved == "open":
             self._flag_open(node)
 

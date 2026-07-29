@@ -436,6 +436,12 @@ def composer_tools(
 
         if dry_runner is None:
             return []
+        if dry_runner.attempts_left(node_id) <= 0:
+            # The budget is this turn's pacing, not something the user asked
+            # about: they already have the failure item from the last attempt,
+            # and adding "not test-run" beside it would contradict it. The
+            # model still hears, so it stops rewriting to chase a green run.
+            return [f"{node_id} was not re-tested: its test budget for this turn is spent"]
         blocked = sorted(categories & _NEVER_DRY_RUN)
         if blocked:
             return await _skipped("it " + " and ".join(item.replace("_", " ") for item in blocked))

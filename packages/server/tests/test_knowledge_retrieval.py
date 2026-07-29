@@ -1,0 +1,502 @@
+"""P1.2 (D-K10): the extracted `KnowledgeRetrievalService` and the search
+endpoint it backs.
+
+The service is the single seam every retrieval path goes through, so what is
+tested here is config resolution — per-call args over KB defaults, filter
+merging, the k clamp, the score floor — plus the `used` echo the playground
+renders. The tool runtime's own behaviour stays pinned by
+`test_knowledge_search.py`, which passes unmodified across the extraction and is
+the regression proof that this refactor changed no retrieval semantics.
+"""
+
+import uuid
+from collections.abc import AsyncIterator
+from typing import Any, ClassVar
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine.stores import InMemoryObjectStore
+from tamtree_sdk import PluginRegistry
+from tamtree_server.app import create_app
+from tamtree_server.auth import AuthDeps
+from tamtree_server.crypto import EnvelopeCrypto
+from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor
+from tamtree_server.knowledge_retrieval import (
+    KnowledgeBaseNotFoundError,
+    KnowledgeRetrievalService,
+)
+from tamtree_server.pgvector_adapter import configure as configure_pgvector
+from tamtree_server.v1 import V1Deps
+
+CSRF = {"X-Tamtree-Client": "studio"}
+ROOT_KEY = b"\x07" * 32
+
+# Two documents with disjoint vocabulary, so keyword and dense modes have
+# unambiguous and *different* best hits — enough for filters, thresholds and
+# mode overrides to be told apart from each other.
+_FRUIT = b"apple banana cherry date elderberry fig grape honeydew kiwi lemon"
+_LEDGER = b"quarterly revenue exceeded every forecast in the annual ledger report"
+
+
+class FakeModels:
+    """Resolves to the `fake` provider, whose embeddings are deterministic and
+    8-dimensional — no network, and stable rankings across runs."""
+
+    _PROFILE: ClassVar[dict[str, Any]] = {
+        "id": "11111111-1111-1111-1111-111111111111",
+        "name": "fake",
+        "provider": "fake",
+        "model": "fakemodel",
+        "params": {},
+        "api_key": None,
+        "is_default": True,
+    }
+
+    async def resolve_profile(
+        self, workspace_id: str, name: str | None = None
+    ) -> dict[str, Any] | None:
+        return self._PROFILE
+
+    async def resolve_route(
+        self,
+        workspace_id: str,
+        *,
+        tier: str | None = None,
+        profile_name: str | None = None,
+    ) -> list[dict[str, Any]]:
+        return [self._PROFILE]
+
+    async def test_connection(self, workspace_id: str, profile_id: str) -> dict[str, Any]:
+        return {"ok": True, "message": "connected", "latency_ms": 0}
+
+    async def resolve_pricing(self, provider: str, model: str) -> dict[str, Any] | None:
+        return None
+
+
+@pytest.fixture
+def registry(engine_role_engine: AsyncEngine) -> PluginRegistry:
+    configure_pgvector(engine=engine_role_engine)
+    reg = PluginRegistry()
+    reg.discover()
+    return reg
+
+
+async def _seed_workspace(admin: AsyncEngine) -> str:
+    ws = str(uuid.uuid4())
+    async with admin.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :s, :s)"),
+            {"id": ws, "s": f"ws-{ws[:8]}"},
+        )
+    return ws
+
+
+async def _seed_kb(admin: AsyncEngine, ws: str, **columns: Any) -> str:
+    kb = str(uuid.uuid4())
+    extra_names = "".join(f", {name}" for name in columns)
+    extra_binds = "".join(f", :{name}" for name in columns)
+    async with admin.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile,"
+                f" chunk_target_tokens, chunk_overlap_pct{extra_names})"
+                f" VALUES (:id, :ws, :name, 'fake', 20, 0{extra_binds})"
+            ),
+            {"id": kb, "ws": ws, "name": f"KB {kb[:8]}", **columns},
+        )
+    return kb
+
+
+async def _ingest(
+    admin: AsyncEngine,
+    engine_role: AsyncEngine,
+    registry: PluginRegistry,
+    ws: str,
+    kb: str,
+    body: bytes,
+    *,
+    uri: str,
+) -> str:
+    doc, ref = str(uuid.uuid4()), str(uuid.uuid4())
+    async with admin.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, uri,"
+                " source_config) VALUES (:id, :ws, :kb, 'upload', :uri, CAST(:cfg AS jsonb))"
+            ),
+            {"id": doc, "ws": ws, "kb": kb, "uri": uri, "cfg": f'{{"content_ref": "{ref}"}}'},
+        )
+    store = InMemoryObjectStore()
+    await store.put_bytes(ref, body)
+    plan = await PostgresKbStore(engine_role).prepare_ingest(ws, doc)
+    await ServerIngestor(
+        engine=engine_role, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+    return doc
+
+
+def _service(engine_role: AsyncEngine, registry: PluginRegistry) -> KnowledgeRetrievalService:
+    return KnowledgeRetrievalService(engine=engine_role, registry=registry, models=FakeModels())
+
+
+# -- the service ---------------------------------------------------------------
+
+
+async def test_unknown_kb_raises_a_typed_error(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """A distinct exception type, because the HTTP endpoint owes a 404 and the
+    tool runtime owes a readable tool failure — neither is a crash."""
+    ws = await _seed_workspace(admin_engine)
+    with pytest.raises(KnowledgeBaseNotFoundError):
+        await _service(engine_role_engine, registry).search(ws, str(uuid.uuid4()), "anything")
+
+
+async def test_a_kb_in_another_workspace_is_not_found(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """BC3: the kb_id alone is not authority. Workspace B holding A's kb_id gets
+    the same answer as if the KB did not exist."""
+    ws_a = await _seed_workspace(admin_engine)
+    ws_b = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws_a)
+    await _ingest(admin_engine, engine_role_engine, registry, ws_a, kb, _FRUIT, uri="fruit.txt")
+
+    service = _service(engine_role_engine, registry)
+    assert (await service.search(ws_a, kb, "banana")).chunks
+    with pytest.raises(KnowledgeBaseNotFoundError):
+        await service.search(ws_b, kb, "banana")
+
+
+async def test_used_echoes_the_effective_config(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(
+        admin_engine,
+        ws,
+        retriever_mode="hybrid",
+        retriever_top_k=4,
+        retriever_hybrid_alpha=0.7,
+        distance_metric="l2",
+    )
+    await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _FRUIT, uri="fruit.txt")
+    service = _service(engine_role_engine, registry)
+
+    defaults = (await service.search(ws, kb, "banana")).used
+    assert (defaults.mode, defaults.k) == ("hybrid", 4)
+    assert defaults.alpha == pytest.approx(0.7)
+    assert defaults.distance_metric == "l2"
+    assert defaults.embed_profile == "fake"
+    assert defaults.vector_store == "pgvector"
+
+    # Per-call args win over the KB's defaults, and `used` reports what ran —
+    # not what the KB is configured with.
+    overridden = (await service.search(ws, kb, "banana", mode="keyword", k=2, alpha=0.1)).used
+    assert (overridden.mode, overridden.k) == ("keyword", 2)
+    assert overridden.alpha == pytest.approx(0.1)
+
+
+async def test_k_is_clamped_to_the_supported_range(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws)
+    await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _FRUIT, uri="fruit.txt")
+    service = _service(engine_role_engine, registry)
+
+    assert (await service.search(ws, kb, "banana", k=500)).used.k == 50
+    assert (await service.search(ws, kb, "banana", k=0)).used.k == 1
+
+
+async def test_threshold_post_filters_and_shrinks_chunk_ids(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """The score floor must reach `chunk_ids` too: groundedness judges against
+    what the caller was actually shown, so a filtered-out chunk appearing there
+    would have the guardrail crediting evidence nobody saw."""
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws)
+    await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _FRUIT, uri="fruit.txt")
+    service = _service(engine_role_engine, registry)
+
+    unfiltered = await service.search(ws, kb, "banana", k=10)
+    assert unfiltered.chunks
+    assert unfiltered.chunk_ids == [chunk.id for chunk in unfiltered.chunks]
+
+    # A floor above every achievable score empties the result entirely.
+    floored = await service.search(ws, kb, "banana", k=10, threshold=99.0)
+    assert floored.chunks == []
+    assert floored.chunk_ids == []
+
+
+async def test_per_call_filters_merge_over_kb_defaults(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """A KB-level filter is a scoping rule, not a suggestion: a caller may
+    narrow it with new keys but cannot shed the keys it already sets."""
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws)
+    doc = await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _FRUIT, uri="fruit.txt")
+    # Chunk metadata is written `{}` until P3.3, so tag the rows directly — the
+    # behaviour under test is filter *merging*, not where metadata comes from.
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                'UPDATE kb_chunks SET metadata = CAST(\'{"lang": "en"}\' AS jsonb)'
+                " WHERE document_id = :doc"
+            ),
+            {"doc": doc},
+        )
+        await conn.execute(
+            text("UPDATE knowledge_bases SET retriever_filters = CAST(:f AS jsonb) WHERE id = :id"),
+            {"f": '{"lang": "en"}', "id": kb},
+        )
+    service = _service(engine_role_engine, registry)
+
+    assert (await service.search(ws, kb, "banana", k=10)).chunks
+    # A per-call key the chunks do not carry narrows to nothing...
+    assert (await service.search(ws, kb, "banana", k=10, filters={"tier": 9})).chunks == []
+    # ...while overriding the KB's own key to a non-matching value also empties
+    # it, which is what "call keys win" means for a key already present.
+    assert (await service.search(ws, kb, "banana", k=10, filters={"lang": "fr"})).chunks == []
+
+
+async def test_explain_ranks_are_absent_unless_requested(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws)
+    await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _FRUIT, uri="fruit.txt")
+    service = _service(engine_role_engine, registry)
+
+    plain = await service.search(ws, kb, "banana", k=5)
+    assert plain.chunks
+    assert all(c.dense_rank is None and c.keyword_rank is None for c in plain.chunks)
+
+    explained = await service.search(ws, kb, "banana", k=5, explain=True)
+    assert explained.chunks
+    assert any(c.dense_rank is not None or c.keyword_rank is not None for c in explained.chunks)
+
+
+async def test_document_title_falls_back_to_the_uri(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Documents get real titles in P3.3; until then the uri is the best name
+    available, and it must be joined per hit rather than left blank."""
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws)
+    await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _FRUIT, uri="handbook.txt")
+    result = await _service(engine_role_engine, registry).search(ws, kb, "banana", k=5)
+    assert result.chunks
+    assert all(chunk.document_title == "handbook.txt" for chunk in result.chunks)
+
+
+async def test_keyword_mode_needs_no_embedding_profile(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """A keyword-only search must not pay for — or depend on — an embedding
+    call. Proved with a resolver that raises if it is ever consulted."""
+
+    class ExplodingModels(FakeModels):
+        async def resolve_profile(
+            self, workspace_id: str, name: str | None = None
+        ) -> dict[str, Any] | None:
+            raise AssertionError("keyword mode must not resolve an embedding profile")
+
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws)
+    await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _LEDGER, uri="ledger.txt")
+
+    service = KnowledgeRetrievalService(
+        engine=engine_role_engine, registry=registry, models=ExplodingModels()
+    )
+    result = await service.search(ws, kb, "revenue", mode="keyword", k=5)
+    assert result.chunks
+
+
+# -- the endpoint --------------------------------------------------------------
+
+
+@pytest.fixture
+def app(app_engine: AsyncEngine, engine_role_engine: AsyncEngine) -> FastAPI:
+    configure_pgvector(engine=engine_role_engine)
+    reg = PluginRegistry()
+    reg.discover()
+    return create_app(
+        V1Deps(
+            db=app_engine,
+            registry=reg,
+            workspace_id=str(uuid.uuid4()),
+            crypto=EnvelopeCrypto(ROOT_KEY),
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="search-test-secret-0123456789ab"),
+    )
+
+
+@pytest.fixture
+async def api(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        register = await client.post(
+            "/api/auth/register",
+            json={
+                "name": "Search Tester",
+                "email": f"search-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert register.status_code == 201, register.text
+        yield client
+
+
+async def _api_kb(api: httpx.AsyncClient, admin_engine: AsyncEngine) -> tuple[str, str]:
+    """A KB created through the API, plus the workspace it landed in — needed
+    because ingestion is seeded out of band with the superuser engine."""
+    created = await api.post(
+        "/api/knowledge-bases",
+        json={"name": f"Searchable {uuid.uuid4().hex[:6]}", "embed_profile": "fake"},
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    kb_id = created.json()["id"]
+    async with admin_engine.begin() as conn:
+        workspace_id = str(
+            (
+                await conn.execute(
+                    text("SELECT workspace_id FROM knowledge_bases WHERE id = :id"), {"id": kb_id}
+                )
+            ).scalar_one()
+        )
+        # The endpoint resolves the embedding profile from the database, so the
+        # workspace needs a real `fake` profile rather than the FakeModels stub.
+        await conn.execute(
+            text(
+                "INSERT INTO model_profiles (workspace_id, name, provider, model, is_default)"
+                " VALUES (:ws, 'fake', 'fake', 'fakemodel', true)"
+            ),
+            {"ws": workspace_id},
+        )
+    return kb_id, workspace_id
+
+
+async def test_search_endpoint_returns_ranked_chunks_and_used(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    engine_role_engine: AsyncEngine,
+    registry: PluginRegistry,
+) -> None:
+    kb_id, ws = await _api_kb(api, admin_engine)
+    await _ingest(admin_engine, engine_role_engine, registry, ws, kb_id, _FRUIT, uri="fruit.txt")
+
+    resp = await api.post(
+        f"/api/knowledge-bases/{kb_id}/search",
+        json={"query": "banana", "k": 3, "explain": True},
+        headers=CSRF,
+    )
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    assert payload["chunks"], "the seeded chunk should be retrievable"
+    first = payload["chunks"][0]
+    assert first["document_title"] == "fruit.txt"
+    assert set(first) >= {"id", "document_id", "ord", "text", "score", "metadata"}
+    assert first["dense_rank"] is not None or first["keyword_rank"] is not None
+    assert payload["used"] == {
+        "mode": "hybrid",
+        "k": 3,
+        "alpha": None,
+        "distance_metric": "cosine",
+        "embed_profile": "fake",
+        "vector_store": "pgvector",
+    }
+
+
+async def test_search_explain_ranks_absent_by_default(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    engine_role_engine: AsyncEngine,
+    registry: PluginRegistry,
+) -> None:
+    kb_id, ws = await _api_kb(api, admin_engine)
+    await _ingest(admin_engine, engine_role_engine, registry, ws, kb_id, _FRUIT, uri="fruit.txt")
+    resp = await api.post(
+        f"/api/knowledge-bases/{kb_id}/search", json={"query": "banana"}, headers=CSRF
+    )
+    assert resp.status_code == 200, resp.text
+    chunks = resp.json()["chunks"]
+    assert chunks
+    assert all(c["dense_rank"] is None and c["keyword_rank"] is None for c in chunks)
+
+
+async def test_search_on_a_kb_in_another_workspace_is_404(
+    app: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    """The cross-workspace check is the endpoint's load-bearing one: a 404 (not
+    a 403) so the response does not confirm the id exists somewhere."""
+    transport = httpx.ASGITransport(app=app)
+
+    async def _client() -> httpx.AsyncClient:
+        client = httpx.AsyncClient(transport=transport, base_url="http://test")
+        resp = await client.post(
+            "/api/auth/register",
+            json={
+                "name": "Tenant",
+                "email": f"tenant-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert resp.status_code == 201, resp.text
+        return client
+
+    owner = await _client()
+    intruder = await _client()
+    try:
+        kb_id = (
+            await owner.post(
+                "/api/knowledge-bases",
+                json={"name": "Private", "embed_profile": "fake"},
+                headers=CSRF,
+            )
+        ).json()["id"]
+        resp = await intruder.post(
+            f"/api/knowledge-bases/{kb_id}/search", json={"query": "anything"}, headers=CSRF
+        )
+        assert resp.status_code == 404, resp.text
+    finally:
+        await owner.aclose()
+        await intruder.aclose()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"query": ""},
+        {"query": "x", "k": 0},
+        {"query": "x", "k": 51},
+        {"query": "x", "alpha": 1.5},
+        {"query": "x", "mode": "fuzzy"},
+        {"query": "x", "filters": {"lang": [1, 2]}},
+    ],
+)
+async def test_search_validation_is_a_clean_422(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, body: dict[str, Any]
+) -> None:
+    kb_id, _ws = await _api_kb(api, admin_engine)
+    resp = await api.post(f"/api/knowledge-bases/{kb_id}/search", json=body, headers=CSRF)
+    assert resp.status_code == 422, resp.text
+
+
+async def test_search_requires_authentication(app: FastAPI) -> None:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as anon:
+        resp = await anon.post(
+            f"/api/knowledge-bases/{uuid.uuid4()}/search",
+            json={"query": "anything"},
+            headers=CSRF,
+        )
+        assert resp.status_code in (401, 403), resp.text

@@ -260,6 +260,13 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("DELETE", "/api/knowledge-bases/{kb_id}/documents/{document_id}"): _EDITOR,
     ("POST", "/api/knowledge-bases/{kb_id}/documents/{document_id}/reingest"): _EDITOR,
     ("POST", "/api/knowledge-bases/{kb_id}/reindex"): _EDITOR,
+    # P1.2 playground: POST because a query with filters does not belong in a
+    # URL, but it *reads* — it writes nothing and spends only an embedding of
+    # the query. Viewer, matching `GET /{kb_id}/documents`: anyone who may read
+    # what the KB contains may ask it a question. Making it editor would put
+    # "check what the agent will actually find" out of reach of exactly the
+    # people who need to check it.
+    ("POST", "/api/knowledge-bases/{kb_id}/search"): _VIEWER,
     # -- asset library (P14) — workspace binary content, an editor surface -----
     ("GET", "/api/assets"): _VIEWER,
     ("POST", "/api/assets"): _EDITOR,

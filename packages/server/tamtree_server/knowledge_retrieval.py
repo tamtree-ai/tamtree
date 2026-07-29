@@ -1,0 +1,347 @@
+"""P1.2 (D-K10) `KnowledgeRetrievalService` — the one place retrieval happens.
+
+Extracted from `KnowledgeSearchRuntime.execute`, which until now was the only
+route to a KB's chunks. That made retrieval reachable *only* by an agent calling
+a tool, so the search endpoint, the RAG flow node (P2), agent auto-wiring and
+neighbour expansion (P3) each faced the same choice: duplicate the config
+resolution, or thread an unrelated ToolRuntime through. Both answers end with
+several subtly different definitions of "search this KB", which is precisely the
+bug a retrieval system cannot afford.
+
+So the config resolution, the mode dispatch and the post-filter live here, and
+`KnowledgeSearchRuntime` becomes a thin adapter from tool arguments to this
+call. Later phases widen `search()` rather than forking it: `neighbor_radius`
+(P3.2), `rerank` (P5.2) and `graph_expand` (P10.2) all arrive as parameters.
+
+**The chunk_ids capture is BC1-grade.** The groundedness guardrail consumes the
+per-step chunk_ids the tool result carries, so `RetrievalResult.chunk_ids` is
+part of a live contract rather than a convenience: it is the ids of the ranked
+hits, in rank order, after the score floor is applied — exactly the set the
+model was shown. `test_knowledge_search.py` pins it and must stay green
+unmodified.
+"""
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine.stores import ModelResolver
+from tamtree_sdk import PluginRegistry
+from tamtree_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, ScoredChunk, VectorStoreAdapter
+
+from tamtree_server.vectorstores import resolve_adapter
+
+__all__ = [
+    "MAX_K",
+    "MIN_K",
+    "KnowledgeBaseNotFoundError",
+    "KnowledgeRetrievalService",
+    "RetrievalResult",
+    "RetrievedChunk",
+    "UsedConfig",
+]
+
+MIN_K = 1
+MAX_K = 50
+
+
+class KnowledgeBaseNotFoundError(LookupError):
+    """No KB with that id in this workspace.
+
+    A distinct type because the two callers must answer it differently: the HTTP
+    endpoint owes a 404, while the tool runtime owes a tool-level failure that
+    the agent can read and recover from. Neither is a crash.
+    """
+
+
+@dataclass(frozen=True)
+class RetrievedChunk:
+    """One ranked hit, flattened for transport.
+
+    `dense_rank` / `keyword_rank` are populated only when the call asked to
+    explain itself; `None` there means either "not explained" or "absent from
+    that candidate list", which the caller disambiguates by whether it asked.
+    """
+
+    id: str
+    document_id: str
+    document_title: str
+    ord: int
+    text: str
+    score: float
+    metadata: dict[str, Any] = field(default_factory=dict)
+    dense_rank: int | None = None
+    keyword_rank: int | None = None
+
+
+@dataclass(frozen=True)
+class UsedConfig:
+    """What the search actually ran with, after per-call args were merged over
+    the KB's defaults. The playground shows this because "why did I get these
+    results" is usually answered by a setting the user forgot they had set on
+    the KB rather than by the ranking itself."""
+
+    mode: str
+    k: int
+    alpha: float | None
+    distance_metric: str
+    embed_profile: str
+    vector_store: str
+
+
+@dataclass(frozen=True)
+class RetrievalResult:
+    chunks: list[RetrievedChunk]
+    chunk_ids: list[str]
+    used: UsedConfig
+
+
+@dataclass(frozen=True)
+class _KbConfig:
+    """The KB row's retrieval defaults, coerced once."""
+
+    embed_profile: str
+    mode: str
+    top_k: object
+    min_score: object
+    filters: dict[str, Any]
+    alpha: float | None
+    distance_metric: str
+    vector_store: str
+
+
+class KnowledgeRetrievalService:
+    """Search a knowledge base. The single seam every retrieval path goes
+    through — agent tool, HTTP endpoint, flow node, agent wiring."""
+
+    def __init__(
+        self, *, engine: AsyncEngine, registry: PluginRegistry, models: ModelResolver
+    ) -> None:
+        self._engine = engine
+        self._registry = registry
+        self._models = models
+
+    async def search(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        query: str,
+        *,
+        k: int | None = None,
+        mode: str | None = None,
+        alpha: float | None = None,
+        filters: dict[str, Any] | None = None,
+        threshold: float | None = None,
+        explain: bool = False,
+        # neighbor_radius / rerank / graph_expand arrive in P3 / P5 / P10.
+    ) -> RetrievalResult:
+        """Retrieve `k` chunks for `query`, per-call args overriding KB defaults.
+
+        Raises `KnowledgeBaseNotFoundError` for a KB outside this workspace, and
+        lets adapter failures propagate — each caller decides how to surface
+        them.
+        """
+        config = await self._load_config(workspace_id, kb_id)
+
+        effective_mode = mode or config.mode
+        effective_k = _as_k(k, config.top_k)
+        # Per-call filters merge *over* the KB defaults (call keys win) rather
+        # than replacing them — a KB-level filter is a scoping rule, not a
+        # suggestion, so a caller narrows it without being able to shed it.
+        effective_filters = {**config.filters, **_as_filters(filters)}
+        effective_threshold = _as_threshold(threshold, config.min_score)
+        effective_alpha = alpha if alpha is not None else config.alpha
+
+        adapter = resolve_adapter(self._registry, config.vector_store)
+        scored = await self._dispatch(
+            adapter,
+            workspace_id,
+            kb_id,
+            query,
+            k=effective_k,
+            mode=effective_mode,
+            embed_profile=config.embed_profile,
+            filters=effective_filters or None,
+            alpha=effective_alpha,
+            metric=config.distance_metric,
+            explain=explain,
+        )
+        if effective_threshold is not None:
+            scored = [s for s in scored if s.score >= effective_threshold]
+
+        titles = await self._document_titles(
+            workspace_id, kb_id, {s.chunk.document_id for s in scored}
+        )
+        chunks = [_to_retrieved(s, titles) for s in scored]
+        return RetrievalResult(
+            chunks=chunks,
+            # Rank order, post-threshold: the ids of exactly what the caller was
+            # shown. The groundedness guardrail judges against this set, so a
+            # chunk filtered out above must not appear here.
+            chunk_ids=[chunk.id for chunk in chunks],
+            used=UsedConfig(
+                mode=effective_mode,
+                k=effective_k,
+                alpha=effective_alpha,
+                distance_metric=config.distance_metric,
+                embed_profile=config.embed_profile,
+                vector_store=config.vector_store,
+            ),
+        )
+
+    async def _load_config(self, workspace_id: str, kb_id: str) -> _KbConfig:
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT embed_profile, retriever_mode, retriever_top_k,"
+                        " retriever_min_score, retriever_filters, retriever_hybrid_alpha,"
+                        " distance_metric, vector_store"
+                        " FROM knowledge_bases WHERE id = :kb AND workspace_id = :ws"
+                    ),
+                    {"kb": kb_id, "ws": workspace_id},
+                )
+            ).first()
+        if row is None:
+            raise KnowledgeBaseNotFoundError(f"knowledge base {kb_id!r} not found")
+        return _KbConfig(
+            embed_profile=str(row.embed_profile or ""),
+            mode=str(row.retriever_mode),
+            top_k=row.retriever_top_k,
+            min_score=row.retriever_min_score,
+            filters=_as_filters(row.retriever_filters),
+            alpha=(
+                float(row.retriever_hybrid_alpha)
+                if row.retriever_hybrid_alpha is not None
+                else None
+            ),
+            distance_metric=str(row.distance_metric or DEFAULT_DISTANCE_METRIC),
+            vector_store=str(row.vector_store),
+        )
+
+    async def _dispatch(
+        self,
+        adapter: VectorStoreAdapter,
+        workspace_id: str,
+        kb_id: str,
+        query: str,
+        *,
+        k: int,
+        mode: str,
+        embed_profile: str,
+        filters: dict[str, Any] | None,
+        alpha: float | None,
+        metric: str,
+        explain: bool,
+    ) -> list[ScoredChunk]:
+        if mode == "keyword":
+            # No embedding call at all: keyword-only search must not cost a
+            # round trip to an embedding provider, nor fail when one is absent.
+            return await adapter.keyword_search(workspace_id, kb_id, query, k, filters)
+        embedding = await self._embed_query(workspace_id, embed_profile, query)
+        if mode == "dense":
+            return await adapter.dense_search(
+                workspace_id, kb_id, embedding, k, filters, metric=metric
+            )
+        return await adapter.hybrid_search(
+            workspace_id,
+            kb_id,
+            query,
+            embedding,
+            k,
+            filters,
+            alpha=alpha,
+            explain=explain,
+            metric=metric,
+        )
+
+    async def _embed_query(self, workspace_id: str, embed_profile: str, query: str) -> list[float]:
+        from tamtree_ai.embeddings import embed_texts
+
+        profile = await self._models.resolve_profile(workspace_id, embed_profile or None)
+        if profile is None:
+            raise RuntimeError(f"embedding profile {embed_profile!r} not found")
+        batch = await embed_texts(profile, [query])
+        return batch.vectors[0]
+
+    async def _document_titles(
+        self, workspace_id: str, kb_id: str, document_ids: set[str]
+    ) -> dict[str, str]:
+        """Display names for the documents behind the hits.
+
+        Until P3.3 gives documents real titles, the best available name is the
+        uri (a filename for uploads, a URL for fetched pages). Scoped by kb_id
+        as well as workspace so a forged document id cannot name a row in
+        another KB (BC3).
+        """
+        if not document_ids:
+            return {}
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT id, uri FROM kb_documents"
+                        " WHERE kb_id = :kb AND workspace_id = :ws AND id = ANY(:ids)"
+                    ),
+                    {"kb": kb_id, "ws": workspace_id, "ids": list(document_ids)},
+                )
+            ).all()
+        return {str(row.id): str(row.uri or "") for row in rows}
+
+
+def _to_retrieved(scored: ScoredChunk, titles: dict[str, str]) -> RetrievedChunk:
+    debug = scored.debug or {}
+    return RetrievedChunk(
+        id=scored.chunk.id,
+        document_id=scored.chunk.document_id,
+        document_title=titles.get(scored.chunk.document_id, ""),
+        ord=scored.chunk.ord,
+        text=scored.chunk.text,
+        score=scored.score,
+        metadata=dict(scored.chunk.metadata),
+        dense_rank=_as_rank(debug.get("dense_rank")),
+        keyword_rank=_as_rank(debug.get("keyword_rank")),
+    )
+
+
+def _as_rank(value: object) -> int | None:
+    return int(value) if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _as_k(call_value: object, kb_default: object) -> int:
+    """The effective result count: the per-call `k` if numeric, else the KB's
+    `retriever_top_k`, clamped to [1, 50]. A non-numeric `k` (a bad tool arg)
+    falls back to the default rather than raising."""
+    for candidate in (call_value, kb_default):
+        if isinstance(candidate, (int, float, str)):
+            try:
+                return min(max(int(candidate), MIN_K), MAX_K)
+            except (TypeError, ValueError):
+                continue
+    return MIN_K
+
+
+def _as_filters(value: object) -> dict[str, Any]:
+    """A metadata-filter map, defensively coerced. A non-dict (or a jsonb column
+    that arrived as a str) yields an empty filter rather than a crash — the
+    search never fails over a malformed filter."""
+    if isinstance(value, dict):
+        return {str(key): item for key, item in value.items()}
+    return {}
+
+
+def _as_threshold(call_value: object, kb_value: object) -> float | None:
+    """The effective score floor: the per-call `threshold` if given, else the
+    KB's `retriever_min_score`, else None (no floor). A non-numeric value is
+    ignored rather than failing the search."""
+    for candidate in (call_value, kb_value):
+        if isinstance(candidate, (int, float)) and not isinstance(candidate, bool):
+            return float(candidate)
+    return None

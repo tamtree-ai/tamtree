@@ -1,13 +1,17 @@
 """P6.2 managed `knowledge.search` tool (§17.6 ToolRuntime path).
 
 A native tool agents call as `knowledge.search(kb_id, query, k, mode, threshold,
-filters)`: it reads the KB's embedding profile + retriever config (mode, default
-top-k, score floor, metadata filters), embeds the query (dense/hybrid), and
-searches through the workspace's `VectorStoreAdapter`. Retrieved chunk ids
-travel back in the result so the step record can capture them for the P7.1
-groundedness guardrail.
+filters)`. Since P1.2 this module owns only the *tool* concerns — argument
+coercion, and turning outcomes into a `ToolResult` an agent can read — while the
+retrieval itself lives in `KnowledgeRetrievalService` (D-K10), shared with the
+search endpoint, the RAG flow node and agent wiring.
 
-Retriever config (P6.7) is a KB default that each call may override:
+Retrieved chunk ids travel back in the result so the step record can capture
+them for the groundedness guardrail, which is a live consumer: the ids are the
+ranked hits after the score floor, in rank order.
+
+Retriever config (P6.7) is a KB default that each call may override, resolved by
+the service:
 
 - `k` — clamped to 1..50; falls back to the KB's `retriever_top_k`.
 - `mode` — `hybrid | dense | keyword`; falls back to the KB's `retriever_mode`.
@@ -20,20 +24,19 @@ Retriever config (P6.7) is a KB default that each call may override:
 import time
 from typing import Any
 
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import ModelResolver
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
-from tamtree_sdk.vectorstore import ScoredChunk, VectorStoreAdapter
 
-from tamtree_server.vectorstores import UnknownVectorStoreError, resolve_adapter
+from tamtree_server.knowledge_retrieval import (
+    KnowledgeBaseNotFoundError,
+    KnowledgeRetrievalService,
+)
 
 __all__ = ["KnowledgeSearchRuntime"]
 
 ENTRYPOINT = "knowledge.search"
-_MIN_K = 1
-_MAX_K = 50
 
 
 class KnowledgeSearchRuntime:
@@ -44,14 +47,7 @@ class KnowledgeSearchRuntime:
     def __init__(
         self, *, engine: AsyncEngine, registry: PluginRegistry, models: ModelResolver
     ) -> None:
-        self._engine = engine
-        self._registry = registry
-        self._models = models
-
-    def _adapter(self, vector_store: str) -> VectorStoreAdapter:
-        """Resolve the KB's configured vector store (§17.5). An unregistered
-        store is surfaced by the caller as a tool-level failure, not a crash."""
-        return resolve_adapter(self._registry, vector_store)
+        self._retrieval = KnowledgeRetrievalService(engine=engine, registry=registry, models=models)
 
     async def execute(
         self,
@@ -68,129 +64,58 @@ class KnowledgeSearchRuntime:
         query = str(input.get("query") or "")
         if not kb_id or not query:
             return self._fail("kb_id and query are required", start)
-        requested_mode = str(input.get("mode") or "")
-
-        async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
-            row = (
-                await conn.execute(
-                    text(
-                        "SELECT embed_profile, retriever_mode, retriever_top_k,"
-                        " retriever_min_score, retriever_filters, vector_store"
-                        " FROM knowledge_bases WHERE id = :kb AND workspace_id = :ws"
-                    ),
-                    {"kb": kb_id, "ws": workspace_id},
-                )
-            ).first()
-        if row is None:
-            return self._fail(f"knowledge base {kb_id!r} not found", start)
-        mode = requested_mode or str(row.retriever_mode)
-        # Per-call k falls back to the KB default, then clamps to [1, 50].
-        k = _as_k(input.get("k"), row.retriever_top_k)
-        # Per-call filters merge over the KB defaults (call keys win).
-        filters = {**_as_filters(row.retriever_filters), **_as_filters(input.get("filters"))}
-        threshold = _as_threshold(input.get("threshold"), row.retriever_min_score)
 
         try:
-            adapter = self._adapter(str(row.vector_store))
-        except UnknownVectorStoreError as error:
-            return self._fail(str(error), start)
-        try:
-            scored = await self._search(
-                adapter,
+            result = await self._retrieval.search(
                 workspace_id,
                 kb_id,
                 query,
-                k,
-                mode,
-                str(row.embed_profile or ""),
-                filters or None,
+                k=_maybe_number(input.get("k")),
+                mode=str(input.get("mode") or "") or None,
+                filters=input.get("filters") if isinstance(input.get("filters"), dict) else None,
+                threshold=_maybe_float(input.get("threshold")),
             )
+        except KnowledgeBaseNotFoundError as error:
+            return self._fail(str(error), start)
         except Exception as error:  # surface as a tool error, not a crash
             return self._fail(str(error), start)
 
-        if threshold is not None:
-            scored = [s for s in scored if s.score >= threshold]
-
         chunks = [
             {
-                "id": s.chunk.id,
-                "text": s.chunk.text,
-                "score": s.score,
-                "document_id": s.chunk.document_id,
-                "ord": s.chunk.ord,
+                "id": chunk.id,
+                "text": chunk.text,
+                "score": chunk.score,
+                "document_id": chunk.document_id,
+                "ord": chunk.ord,
             }
-            for s in scored
+            for chunk in result.chunks
         ]
         output: dict[str, Any] = {
             "chunks": chunks,
-            "chunk_ids": [c["id"] for c in chunks],  # per-step capture (P7.1 groundedness)
+            "chunk_ids": list(result.chunk_ids),  # per-step capture (groundedness)
         }
         return ToolResult(ok=True, output=output, error=None, duration_ms=_elapsed_ms(start))
-
-    async def _search(
-        self,
-        adapter: VectorStoreAdapter,
-        workspace_id: str,
-        kb_id: str,
-        query: str,
-        k: int,
-        mode: str,
-        embed_profile: str,
-        filters: dict[str, Any] | None,
-    ) -> list[ScoredChunk]:
-        if mode == "keyword":
-            return await adapter.keyword_search(workspace_id, kb_id, query, k, filters)
-        embedding = await self._embed_query(workspace_id, embed_profile, query)
-        if mode == "dense":
-            return await adapter.dense_search(workspace_id, kb_id, embedding, k, filters)
-        return await adapter.hybrid_search(workspace_id, kb_id, query, embedding, k, filters)
-
-    async def _embed_query(self, workspace_id: str, embed_profile: str, query: str) -> list[float]:
-        from tamtree_ai.embeddings import embed_texts
-
-        profile = await self._models.resolve_profile(workspace_id, embed_profile or None)
-        if profile is None:
-            raise RuntimeError(f"embedding profile {embed_profile!r} not found")
-        batch = await embed_texts(profile, [query])
-        return batch.vectors[0]
 
     def _fail(self, message: str, start: float) -> ToolResult:
         return ToolResult(ok=False, output=None, error=message, duration_ms=_elapsed_ms(start))
 
 
-def _as_k(call_value: object, kb_default: object) -> int:
-    """The effective result count: the per-call `k` if numeric, else the KB's
-    `retriever_top_k`, clamped to [1, 50]. A non-numeric `k` (a bad tool arg)
-    falls back to the default rather than raising."""
-    for candidate in (call_value, kb_default):
-        if isinstance(candidate, (int, float, str)):
-            try:
-                return min(max(int(candidate), _MIN_K), _MAX_K)
-            except (TypeError, ValueError):
-                continue
-    return _MIN_K
+def _maybe_number(value: object) -> int | None:
+    """A tool argument that should be an int. Anything unparseable becomes None
+    so the service falls back to the KB default — a bad `k` from a model is not
+    worth failing an otherwise valid search over."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
-def _as_filters(value: object) -> dict[str, Any]:
-    """A metadata-filter map, defensively coerced. A non-dict (or a jsonb column
-    that arrived as a str) yields an empty filter rather than a crash — the tool
-    never fails a search over a malformed filter."""
-    if isinstance(value, dict):
-        return {str(key): item for key, item in value.items()}
-    return {}
-
-
-def _as_threshold(call_value: object, kb_value: object) -> float | None:
-    """The effective score floor: the per-call `threshold` if given, else the
-    KB's `retriever_min_score`, else None (no floor). A non-numeric value is
-    ignored rather than failing the search."""
-    for candidate in (call_value, kb_value):
-        if isinstance(candidate, (int, float)) and not isinstance(candidate, bool):
-            return float(candidate)
-    return None
+def _maybe_float(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
 
 
 def _elapsed_ms(start: float) -> int:

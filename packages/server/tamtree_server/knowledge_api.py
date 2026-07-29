@@ -24,6 +24,12 @@ from tamtree_sdk.ids import uuid7
 from tamtree_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, DISTANCE_METRICS
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.knowledge_retrieval import (
+    MAX_K,
+    MIN_K,
+    KnowledgeBaseNotFoundError,
+    KnowledgeRetrievalService,
+)
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 from tamtree_server.vectorstores import UnknownVectorStoreError, resolve_adapter
 
@@ -368,6 +374,123 @@ async def delete_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
         await _best_effort_purge(deps, ctx.workspace_id, kb_id, str(existing.vector_store))
         await conn.execute(text("DELETE FROM knowledge_bases WHERE id = :id"), {"id": kb_id})
     return Response(status_code=204)
+
+
+# -- search (P1.2) -------------------------------------------------------------
+
+
+class KbSearchRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=2000)
+    k: int | None = Field(default=None, ge=MIN_K, le=MAX_K)
+    mode: str | None = Field(default=None, pattern="^(hybrid|dense|keyword)$")
+    alpha: float | None = Field(default=None, ge=0, le=1)
+    filters: dict[str, _FilterScalar] | None = None
+    threshold: float | None = None
+    explain: bool = False
+
+
+class SearchChunkOut(BaseModel):
+    id: str
+    document_id: str
+    document_title: str
+    ord: int
+    text: str
+    score: float
+    metadata: dict[str, object]
+    dense_rank: int | None
+    keyword_rank: int | None
+
+
+class UsedConfigOut(BaseModel):
+    mode: str
+    k: int
+    alpha: float | None
+    distance_metric: str
+    embed_profile: str
+    vector_store: str
+
+
+class KbSearchResponse(BaseModel):
+    chunks: list[SearchChunkOut]
+    used: UsedConfigOut
+
+
+@knowledge_router.post("/{kb_id}/search")
+async def search_kb(
+    kb_id: str, body: KbSearchRequest, ctx: WorkspaceDep, deps: DepsDep
+) -> KbSearchResponse:
+    """Run a retrieval against a KB and return the ranked chunks (P1.2, D-K10).
+
+    **SEC.** Authz is identical to the sibling KB routes — `require_workspace`
+    on the router, and the service scopes every query by `workspace_id`, so a KB
+    in another workspace is a 404 rather than a leak (BC3).
+
+    Deliberately **not** wrapped in `<untrusted source="knowledge">` (SEC-F2).
+    That wrapping exists to stop retrieved text being read as instructions by a
+    model; this response goes to a human in the playground and is rendered as
+    data, never fed to a model. Any path that does feed a model — the agent
+    tool, the flow node — keeps the wrapping.
+    """
+    service = _retrieval_service(deps)
+    try:
+        result = await service.search(
+            ctx.workspace_id,
+            kb_id,
+            body.query,
+            k=body.k,
+            mode=body.mode,
+            alpha=body.alpha,
+            filters=dict(body.filters) if body.filters else None,
+            threshold=body.threshold,
+            explain=body.explain,
+        )
+    except KnowledgeBaseNotFoundError as error:
+        raise ApiError(404, "not_found", f"knowledge base {kb_id} not found") from error
+    except UnknownVectorStoreError as error:
+        raise ApiError(422, "validation_error", str(error)) from error
+    return KbSearchResponse(
+        chunks=[
+            SearchChunkOut(
+                id=chunk.id,
+                document_id=chunk.document_id,
+                document_title=chunk.document_title,
+                ord=chunk.ord,
+                text=chunk.text,
+                score=chunk.score,
+                metadata=chunk.metadata,
+                dense_rank=chunk.dense_rank,
+                keyword_rank=chunk.keyword_rank,
+            )
+            for chunk in result.chunks
+        ],
+        used=UsedConfigOut(
+            mode=result.used.mode,
+            k=result.used.k,
+            alpha=result.used.alpha,
+            distance_metric=result.used.distance_metric,
+            embed_profile=result.used.embed_profile,
+            vector_store=result.used.vector_store,
+        ),
+    )
+
+
+def _retrieval_service(deps: V1Deps) -> KnowledgeRetrievalService:
+    """Build the shared retrieval service from request deps.
+
+    The model resolver is constructed per request rather than held on `V1Deps`,
+    matching how `memories_api` and `studio` reach one: it is a thin wrapper
+    over the same engine, and adding a field to `V1Deps` would make every test
+    that composes one care about embeddings.
+    """
+    from tamtree_server.modelresolver import PostgresModelResolver
+
+    if deps.crypto is None:
+        raise ApiError(500, "internal", "credential crypto unavailable")
+    return KnowledgeRetrievalService(
+        engine=deps.db,
+        registry=deps.registry,
+        models=PostgresModelResolver(deps.db, deps.crypto),
+    )
 
 
 # -- documents + ingestion -----------------------------------------------------

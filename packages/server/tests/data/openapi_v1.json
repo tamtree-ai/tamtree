@@ -5413,6 +5413,119 @@
         "title": "KbPage",
         "type": "object"
       },
+      "KbSearchRequest": {
+        "properties": {
+          "alpha": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alpha"
+          },
+          "explain": {
+            "default": false,
+            "title": "Explain",
+            "type": "boolean"
+          },
+          "filters": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filters"
+          },
+          "k": {
+            "anyOf": [
+              {
+                "maximum": 50.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "K"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "pattern": "^(hybrid|dense|keyword)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "query": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Query",
+            "type": "string"
+          },
+          "threshold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "KbSearchRequest",
+        "type": "object"
+      },
+      "KbSearchResponse": {
+        "properties": {
+          "chunks": {
+            "items": {
+              "$ref": "#/components/schemas/SearchChunkOut"
+            },
+            "title": "Chunks",
+            "type": "array"
+          },
+          "used": {
+            "$ref": "#/components/schemas/UsedConfigOut"
+          }
+        },
+        "required": [
+          "chunks",
+          "used"
+        ],
+        "title": "KbSearchResponse",
+        "type": "object"
+      },
       "KbUpdate": {
         "properties": {
           "chunk_overlap_pct": {
@@ -8747,6 +8860,74 @@
         "title": "ScanFindingOut",
         "type": "object"
       },
+      "SearchChunkOut": {
+        "properties": {
+          "dense_rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dense Rank"
+          },
+          "document_id": {
+            "title": "Document Id",
+            "type": "string"
+          },
+          "document_title": {
+            "title": "Document Title",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "keyword_rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keyword Rank"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "title": "Metadata",
+            "type": "object"
+          },
+          "ord": {
+            "title": "Ord",
+            "type": "integer"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "document_id",
+          "document_title",
+          "ord",
+          "text",
+          "score",
+          "metadata",
+          "dense_rank",
+          "keyword_rank"
+        ],
+        "title": "SearchChunkOut",
+        "type": "object"
+      },
       "SecuritySummary": {
         "description": "What the importer confirms before installing (\u00a717.9 security pass).",
         "properties": {
@@ -10593,6 +10774,51 @@
           "budget"
         ],
         "title": "UsageSummaryOut",
+        "type": "object"
+      },
+      "UsedConfigOut": {
+        "properties": {
+          "alpha": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alpha"
+          },
+          "distance_metric": {
+            "title": "Distance Metric",
+            "type": "string"
+          },
+          "embed_profile": {
+            "title": "Embed Profile",
+            "type": "string"
+          },
+          "k": {
+            "title": "K",
+            "type": "integer"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "vector_store": {
+            "title": "Vector Store",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "k",
+          "alpha",
+          "distance_metric",
+          "embed_profile",
+          "vector_store"
+        ],
+        "title": "UsedConfigOut",
         "type": "object"
       },
       "ValidationError": {

@@ -104,8 +104,59 @@ export interface DocumentCreate {
   mime_type?: string;
 }
 
+/** A tuned one-off retrieval from the playground (P1.2). */
+export interface KnowledgeSearchRequest {
+  query: string;
+  k?: number;
+  mode?: string;
+  alpha?: number | null;
+  filters?: Record<string, string | number | boolean>;
+  threshold?: number | null;
+  explain?: boolean;
+}
+
+export interface SearchChunk {
+  id: string;
+  document_id: string;
+  document_title: string;
+  ord: number;
+  text: string;
+  score: number;
+  metadata: Record<string, unknown>;
+  /**
+   * Position in each pre-fusion candidate list, present only when `explain`
+   * was requested. `null` means the chunk was not in that list at all — which
+   * the UI must show differently from ranking last.
+   */
+  dense_rank: number | null;
+  keyword_rank: number | null;
+}
+
+/** What the search actually ran with, after per-call args merged over the KB's
+ * own settings. Echoed back because the surprising result is usually a KB
+ * default the user forgot, not the ranking. */
+export interface SearchUsedConfig {
+  mode: string;
+  k: number;
+  alpha: number | null;
+  distance_metric: string;
+  embed_profile: string;
+  vector_store: string;
+}
+
+export interface KnowledgeSearchResult {
+  chunks: SearchChunk[];
+  used: SearchUsedConfig;
+}
+
 export const listKnowledgeBases = () =>
   api<{ items: KnowledgeBase[] }>('/api/knowledge-bases');
+
+export const searchKnowledgeBase = (kbId: string, body: KnowledgeSearchRequest) =>
+  api<KnowledgeSearchResult>(`/api/knowledge-bases/${kbId}/search`, {
+    method: 'POST',
+    body,
+  });
 
 export const listVectorStores = () =>
   api<{ items: VectorStoreOption[] }>('/api/vector-stores');

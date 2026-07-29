@@ -518,6 +518,67 @@ async def test_a_worker_without_a_code_runtime_composes_and_says_so() -> None:
     assert any("no code runtime is wired" in item for item in done.open_items)
 
 
+async def test_fix_this_code_round_trips_on_the_selected_step() -> None:
+    """Phase 4's headline: a vague imperative against a selected code node ends
+    with that node's `code` patched. The model is handed the current body and
+    the upstream step's pinned sample, edits it, and the fix is test-run before
+    it lands — every piece phase 4 adds, in one turn."""
+    existing = FlowDefinition.model_validate(
+        {
+            "flow_type": "pipeline",
+            "nodes": [
+                {"id": "http_1", "type": HTTP, "params": {"url": "https://a"}, "position": [0, 0]},
+                {
+                    "id": "code_1",
+                    "type": CODE,
+                    "params": {"code": "items = [i['json']['emial'] for i in items]"},
+                    "position": [200, 0],
+                },
+            ],
+            "connections": [
+                {"from_node": "http_1", "from_port": "main", "to_node": "code_1", "to_port": "main"}
+            ],
+            "nodes_in_order": ["http_1", "code_1"],
+            "pinned_data": {"http_1": [{"json": {"email": "a@b.test"}}]},
+        }
+    )
+    fixed = "items = [{'json': {'email': i['json']['email']}} for i in items]"
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[_call("update_node", {"node_id": "code_1", "params": {"code": fixed}})],
+            ),
+            AIMessage(content="Fixed the typo — it was reading 'emial'."),
+        ]
+    )
+    runtime = ScriptedToolRuntime()
+    runner, events, _ = _runner(
+        model,
+        {
+            "definition": existing.model_dump(mode="json"),
+            "selected_node_id": "code_1",
+            "content": "fix this code",
+        },
+        tool_runtime=runtime,
+    )
+
+    await _run(runner)
+
+    # The model saw the current body and the shape of what feeds it.
+    prompt = str(model.calls[0][0].content)
+    assert "emial" in prompt
+    assert "a@b.test" in prompt
+
+    done = events.of("composer_done")[0]
+    definition = FlowDefinition.model_validate(done.definition)
+    code_node = next(node for node in definition.nodes if node.id == "code_1")
+    assert code_node.params["code"] == fixed
+    # And the fix was executed against the real pinned item before it landed.
+    assert runtime.bodies == [fixed]
+    assert any("test run passed" in event.summary for event in events.of("observe"))
+
+
 async def test_the_turn_starts_from_the_definition_in_the_input_document() -> None:
     existing = FlowDefinition.model_validate(
         {

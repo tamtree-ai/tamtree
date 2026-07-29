@@ -24,6 +24,10 @@ export const RUN_STREAM_EVENTS = [
   'human_message',
   'guardrail',
   'usage',
+  // §20.3 composer turns. Additive: every other consumer simply never sees
+  // these names, because only the composer stream emits them.
+  'flow_edit',
+  'composer_done',
 ] as const;
 
 export type RunStreamEventName = (typeof RUN_STREAM_EVENTS)[number];
@@ -43,10 +47,17 @@ export interface UseRunStreamOptions {
   after?: string | null;
   /** When false, any open connection is closed. Default true. */
   enabled?: boolean;
+  /**
+   * Follow this URL instead of `runStreamUrl(runId)`. §20.3 composer turns are
+   * not runs (D-CO5) and so live under `/api/flows/…/composer/turns/…/stream`,
+   * but the frames are the same §17.4 shape — only the address differs. The
+   * `runId` argument then names the *turn*, which is what keys the effect.
+   */
+  streamUrl?: string;
 }
 
 export function useRunStream(runId: string | null, options: UseRunStreamOptions): void {
-  const { onEvent, onTerminal, onError, after, enabled = true } = options;
+  const { onEvent, onTerminal, onError, after, enabled = true, streamUrl } = options;
   const onEventRef = useRef(onEvent);
   const onTerminalRef = useRef(onTerminal);
   const onErrorRef = useRef(onError);
@@ -57,7 +68,7 @@ export function useRunStream(runId: string | null, options: UseRunStreamOptions)
   useEffect(() => {
     if (!runId || !enabled) return;
 
-    const source = new EventSource(runStreamUrl(runId, after ?? undefined));
+    const source = new EventSource(streamUrl ?? runStreamUrl(runId, after ?? undefined));
     source.onerror = () => {
       onErrorRef.current?.();
     };
@@ -100,5 +111,5 @@ export function useRunStream(runId: string | null, options: UseRunStreamOptions)
     return () => {
       source.close();
     };
-  }, [runId, after, enabled]);
+  }, [runId, after, enabled, streamUrl]);
 }

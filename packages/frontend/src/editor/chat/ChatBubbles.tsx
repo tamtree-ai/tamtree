@@ -25,7 +25,7 @@ export function UserBubble({ content }: { content: string }) {
 
 export function AssistantBubble({ content, streaming }: { content: string; streaming?: boolean }) {
   return (
-    <div className="max-w-[78%] self-start rounded-[14px] rounded-bl-[4px] border border-hairline bg-surface px-3.5 py-2.5 text-[13.5px] leading-[1.55] text-ink">
+    <div className="max-w-[78%] self-start whitespace-pre-line rounded-[14px] rounded-bl-[4px] border border-hairline bg-surface px-3.5 py-2.5 text-[13.5px] leading-[1.55] text-ink">
       {content}
       {streaming && <span className="ml-0.5 inline-block animate-pulse text-ink-3">▍</span>}
     </div>
@@ -131,6 +131,33 @@ export function GuardrailBadge({
       {rule} — {action}
       {detail ? ` (${detail})` : ''}
     </TraceBubble>
+  );
+}
+
+/** §20.3: the op glyph on a composer edit chip. Unknown ops still render —
+ *  the wire enum can grow ahead of the panel. */
+const FLOW_EDIT_GLYPH: Record<string, string> = {
+  add_node: '＋',
+  update_node: '✎',
+  remove_node: '−',
+  add_connection: '→',
+  remove_connection: '⇷',
+  set_flow_settings: '⚙',
+};
+
+export function FlowEditChip({ op, summary }: { op: string; summary: string }) {
+  // Deliberately quieter than a trace bubble: these stream in a burst of five
+  // or ten per turn, and the assistant's summary is what the user reads.
+  return (
+    <div className="flex max-w-[85%] items-baseline gap-2 self-start rounded-[9px] border border-hairline-2 bg-surface-2 px-[11px] py-1.5 text-[12px] text-ink-2">
+      <span aria-hidden className="shrink-0 text-[11px] text-ink-3">
+        {FLOW_EDIT_GLYPH[op] ?? '•'}
+      </span>
+      <span className="min-w-0">{summary}</span>
+      <span aria-hidden className="shrink-0 text-good-ink">
+        ✓
+      </span>
+    </div>
   );
 }
 
@@ -289,6 +316,8 @@ export function ChatMessageList({ items }: { items: ChatItem[] }) {
             return <RunBanner key={item.id} status={item.status} message={item.message} />;
           case 'retracted':
             return <RetractedBubble key={item.id} />;
+          case 'flow_edit':
+            return <FlowEditChip key={item.id} op={item.op} summary={item.summary} />;
           default:
             return null;
         }
@@ -305,11 +334,33 @@ export interface ChatInputBarProps {
   /** Incremented by the "Test chat" header control to focus this input
    *  (Task 1.1) — a crew has no test run, so its run affordance opens the chat. */
   focusSignal?: number;
+  /** §20.3: load text into the draft without sending it — the composer's empty
+   *  state offers example prompts the user is meant to edit before sending.
+   *  Re-applied whenever `nonce` changes, so clicking the same example twice
+   *  after typing over it still works. */
+  prefill?: { text: string; nonce: number };
 }
 
-export function ChatInputBar({ enabled, placeholder, onSend, pending, focusSignal }: ChatInputBarProps) {
+export function ChatInputBar({
+  enabled,
+  placeholder,
+  onSend,
+  pending,
+  focusSignal,
+  prefill,
+}: ChatInputBarProps) {
   const [draft, setDraft] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
+  const prefillNonce = prefill?.nonce ?? 0;
+  const prefillText = prefill?.text ?? '';
+
+  useEffect(() => {
+    if (!prefillNonce) return;
+    setDraft(prefillText);
+    inputRef.current?.focus();
+    // `prefillText` is deliberately not a dependency: the nonce is the signal,
+    // so re-rendering with the same example does not overwrite the user's edit.
+  }, [prefillNonce]);
 
   // Focus on each new signal (0 is the initial no-op). Skipped while disabled —
   // a mid-run input is not focusable, matching the `disabled` attribute below.

@@ -1160,6 +1160,95 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-hosted-code-node-posture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The hosted Code-node posture
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The hosted Code-node posture">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#read-this-before-the-tier-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Read this before the tier table
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tier-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tier table
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-this-needs-before-it-can-exist" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What this needs before it can exist
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#unit-economics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Unit economics
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Unit economics">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#pooled-tenants" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pooled tenants
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#dedicated-tenants" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dedicated tenants
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-this-does-not-cover" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1449,6 +1538,95 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-hosted-code-node-posture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The hosted Code-node posture
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The hosted Code-node posture">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#read-this-before-the-tier-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Read this before the tier table
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tier-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tier table
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-this-needs-before-it-can-exist" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What this needs before it can exist
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#unit-economics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Unit economics
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Unit economics">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#pooled-tenants" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pooled tenants
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#dedicated-tenants" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dedicated tenants
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-this-does-not-cover" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1621,7 +1799,9 @@ whatever is convenient.</p>
 </table>
 <p>KEDA bounds follow the same logic: pooled pools scale to a non-zero floor so
 there is always capacity to accept work, dedicated pools scale <strong>to zero</strong> so an
-idle paying tenant costs nothing but its node reservation.</p>
+idle paying tenant consumes no pod resources. Note <em>pod</em> resources — on this
+stack that is not the same as consuming no money; see
+<a href="#unit-economics">the scale-to-zero warning</a>.</p>
 <h3 id="2-egress-networkpolicy-for-tenant-executing-workloads">2. Egress NetworkPolicy for tenant-executing workloads<a class="headerlink" href="#2-egress-networkpolicy-for-tenant-executing-workloads" title="Permanent link">&para;</a></h3>
 <p>The chart ships a default-deny NetworkPolicy (P5.2). The hosted posture tightens
 what is allowed out of it, with one correction that is easy to get wrong:</p>
@@ -1691,7 +1871,7 @@ already refuses, today:</p>
 <tr>
 <td>Code-node execution</td>
 <td><code>packages/nodes/tamtree_nodes/code.py</code></td>
-<td>SEC-D3: the subprocess sandbox is a within-workspace boundary, not a between-tenant one. Multi-tenant Code nodes need the per-tool pod runtime.</td>
+<td>SEC-D3: the subprocess sandbox is a within-workspace boundary, not a between-tenant one. Multi-tenant Code nodes need the per-tool pod runtime. <strong>Intended to be relaxed for the dedicated tier — see <a href="#the-hosted-code-node-posture">the posture below</a>; the gate is process-wide today, so this is the shipped behaviour for every tier.</strong></td>
 </tr>
 <tr>
 <td>The in-editor Run Code endpoint</td>
@@ -1799,6 +1979,216 @@ unforked.</p>
 in-flight Temporal workflows that cannot be moved mid-run. <strong>Nothing in this
 repository implements it</strong>, and the honest thing to say about cell sharding is
 that the layout is easy and the migration is the whole problem.</p>
+<h2 id="the-hosted-code-node-posture">The hosted Code-node posture<a class="headerlink" href="#the-hosted-code-node-posture" title="Permanent link">&para;</a></h2>
+<p><strong>Decision, 2026-07-29 (D-DI13): Code nodes are a dedicated-tier capability on
+hosted.</strong> Pooled tenants do not get them. Tenants on their own worker pool do.</p>
+<h3 id="read-this-before-the-tier-table">Read this before the tier table<a class="headerlink" href="#read-this-before-the-tier-table" title="Permanent link">&para;</a></h3>
+<p>The reasoning that would make this decision comfortable is <strong>wrong</strong>, and it is
+worth naming so nobody reconstructs it later:</p>
+<blockquote>
+<p>~~"The subprocess sandbox is a within-workspace trust boundary, which is
+acceptable on a dedicated pool because the pool is single-tenant."~~</p>
+</blockquote>
+<p>That reads as though a dedicated pool makes the sandbox stronger. It does not. A
+dedicated pool runs <strong>the same image, with the same grants, through the same
+code paths</strong> as the shared pool. Nothing about the runtime's resistance to a
+malicious tenant changes when the pod stops being shared.</p>
+<p><strong>The rationale that actually holds is blast radius, and only that.</strong> On a
+dedicated pool, "within-workspace" and "within-pod" describe the same set of
+tenants — a set of one. So the consequence of a sandbox escape is bounded to a
+single tenant, who bought the tier and accepted the posture. That is a real
+property and it is a much narrower claim than isolation.</p>
+<p>What would make multi-tenant Code nodes safe is unchanged and unbuilt:
+<strong><code>K8sPodToolRuntime</code> + gVisor</strong> (SEC-D3), post-v1. This decision does not
+substitute for it and does not shorten the path to it.</p>
+<h3 id="tier-table">Tier table<a class="headerlink" href="#tier-table" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Capability</th>
+<th style="text-align: center;">Free</th>
+<th style="text-align: center;">Pro</th>
+<th style="text-align: center;">Dedicated</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Declarative nodes</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">✓</td>
+</tr>
+<tr>
+<td>Connectors (H4/H5 author-supplied HTTP specs)</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">✓</td>
+</tr>
+<tr>
+<td>Curated Media / ffmpeg</td>
+<td style="text-align: center;">✗</td>
+<td style="text-align: center;">✗</td>
+<td style="text-align: center;">✗</td>
+</tr>
+<tr>
+<td>Plugin-set API</td>
+<td style="text-align: center;">✗</td>
+<td style="text-align: center;">✗</td>
+<td style="text-align: center;">✗</td>
+</tr>
+<tr>
+<td>Own worker pool</td>
+<td style="text-align: center;">✗</td>
+<td style="text-align: center;">✗</td>
+<td style="text-align: center;">✓</td>
+</tr>
+<tr>
+<td><strong>Code nodes</strong></td>
+<td style="text-align: center;">✗</td>
+<td style="text-align: center;">✗</td>
+<td style="text-align: center;"><strong>✓ ¹</strong></td>
+</tr>
+<tr>
+<td><strong>In-editor Run Code</strong></td>
+<td style="text-align: center;">✗</td>
+<td style="text-align: center;">✗</td>
+<td style="text-align: center;"><strong>✓ ¹</strong></td>
+</tr>
+</tbody>
+</table>
+<p>¹ <strong>Not a security boundary.</strong> Same image, same grants, same sandbox as the
+shared pool. What the dedicated tier bounds is the blast radius of a failure —
+to one tenant, who accepted it. Do not sell this as isolation, and do not let a
+pricing page imply the runtime provides something it does not.</p>
+<p>The plugin-set row stays ✗ at every tier, including dedicated: the plugin set is
+an operator mechanism and the artefact it belongs to is signed and rolled back
+as a unit (SEC-G1). Buying a pool does not buy a private kernel.</p>
+<h3 id="what-this-needs-before-it-can-exist">What this needs before it can exist<a class="headerlink" href="#what-this-needs-before-it-can-exist" title="Permanent link">&para;</a></h3>
+<p>Neither piece is built, and both are outside this subproject:</p>
+<ol>
+<li><strong>DP-T</strong> (<code>changes/2026-07-26-tenant-scoped-pools/</code>) — dedicated pools have
+   no mechanism until it ships. It is <strong>planned and unstarted</strong>.</li>
+<li><strong>A per-workspace entitlement</strong>, resolved through the
+   <code>check_compute_entitlements</code> seam that multitenancy-hardening shipped, so the
+   <code>hosted</code> profile's refusal can be relaxed for one workspace rather than
+   globally. Today the gate is process-wide: <code>is_hosted_profile()</code> is a settings
+   read, not a per-tenant question.</li>
+</ol>
+<p>Until both land, <strong>the shipped behaviour is option (a)</strong> — Code nodes refused on
+hosted for everyone. That is not a fallback position, it is simply what is true;
+this section records the intended destination.</p>
+<h2 id="unit-economics">Unit economics<a class="headerlink" href="#unit-economics" title="Permanent link">&para;</a></h2>
+<p>Method as P8: date-stamped list prices, formulas rather than verdicts. Compute
+rates verified <strong>2026-07-28</strong>; the fixed floor is P8's verified EKS bill
+(<a href="../costs/">costs.md</a>), which excludes storage, load balancer and egress.</p>
+<h3 id="pooled-tenants">Pooled tenants<a class="headerlink" href="#pooled-tenants" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>cost_per_pooled_tenant = fixed_cluster_cost / tenant_count
+                       + storage_growth_per_tenant
+                       + marginal_compute        # ≈ 0 until the cluster saturates
+</code></pre></div>
+<p>Pooling means the marginal tenant is nearly free until capacity binds — that is
+the entire economic argument for it, and it shows up as a curve that falls fast:</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;">Tenants per cluster</th>
+<th style="text-align: right;">Fixed cost each</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">10</td>
+<td style="text-align: right;"><strong>$28.84</strong></td>
+</tr>
+<tr>
+<td style="text-align: right;">50</td>
+<td style="text-align: right;"><strong>$5.77</strong></td>
+</tr>
+<tr>
+<td style="text-align: right;">200</td>
+<td style="text-align: right;"><strong>$1.44</strong></td>
+</tr>
+<tr>
+<td style="text-align: right;">1,000</td>
+<td style="text-align: right;"><strong>$0.29</strong></td>
+</tr>
+</tbody>
+</table>
+<p>Storage is not what moves this. At 13.7 MB per 1,000 runs, a tenant doing 1,000
+runs a month accumulates <strong>0.16 GB/year</strong>; at 10,000 runs a month, 1.61 GB/year.
+Even a thousand busy tenants is low-hundreds of GB.</p>
+<p><strong>What binds first is not on this table.</strong> P1 measured saturation at ~150
+concurrent users on one Docker host, and the org band is explicitly
+extrapolated — so the tenant count at which a cluster stops absorbing more is
+<em>unmeasured</em>. Treat these rows as the cost of a cluster divided by tenants, not
+as a capacity claim.</p>
+<h3 id="dedicated-tenants">Dedicated tenants<a class="headerlink" href="#dedicated-tenants" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>cost_per_dedicated_tenant = nodes × 59.86           # m7g.large, verified 2026-07-28
+                          + fixed_cluster_cost / tenant_count
+                          + storage_growth_per_tenant
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Pool size</th>
+<th style="text-align: right;">Compute alone</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1 × <code>m7g.large</code></td>
+<td style="text-align: right;"><strong>$59.86</strong></td>
+</tr>
+<tr>
+<td>2 × <code>m7g.large</code></td>
+<td style="text-align: right;"><strong>$119.72</strong></td>
+</tr>
+<tr>
+<td>3 × <code>m7g.large</code></td>
+<td style="text-align: right;"><strong>$179.58</strong></td>
+</tr>
+</tbody>
+</table>
+<p><strong>Break-even — what the dedicated tier must price above to not lose money:</strong></p>
+<table>
+<thead>
+<tr>
+<th>Cluster has</th>
+<th style="text-align: right;">Node cost</th>
+<th style="text-align: right;">+ fixed share</th>
+<th style="text-align: right;"><strong>Floor</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>50 pooled tenants</td>
+<td style="text-align: right;">$59.86</td>
+<td style="text-align: right;">$5.77</td>
+<td style="text-align: right;"><strong>$65.63</strong></td>
+</tr>
+<tr>
+<td>200 pooled tenants</td>
+<td style="text-align: right;">$59.86</td>
+<td style="text-align: right;">$1.44</td>
+<td style="text-align: right;"><strong>$61.30</strong></td>
+</tr>
+</tbody>
+</table>
+<p>So a dedicated tenant costs roughly <strong>40× a pooled one</strong> at 200 tenants, before
+anyone's margin. That is the number that makes Code nodes a paid feature rather
+than a checkbox — and it is a floor, not a price.</p>
+<div class="admonition warning">
+<p class="admonition-title">"Tenant pools scale to zero" does not mean the bill does</p>
+<p>DP-T's design has dedicated pools scaling to zero pods when idle, and KEDA
+delivers that. But <strong>nothing in <code>aws-eks</code> scales <em>nodes</em></strong> — there is no
+Karpenter and no cluster autoscaler, by design, because <code>node_max_size</code> is a
+bound rather than a policy.</p>
+<p>So on the stack as built, an idle dedicated pool releases its pod resources
+and <strong>keeps paying $59.86/month for the node</strong>. Scale-to-zero saves capacity
+for other workloads; it does not save money until something removes the
+node. Any dedicated-tier pricing that assumes otherwise is wrong by the full
+node cost.</p>
+</div>
 <h2 id="what-this-does-not-cover">What this does not cover<a class="headerlink" href="#what-this-does-not-cover" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Billing, entitlements, SSO, the admin console</strong> — <code>ee/</code>, by design. The

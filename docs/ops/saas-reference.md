@@ -67,7 +67,9 @@ whatever is convenient.
 
 KEDA bounds follow the same logic: pooled pools scale to a non-zero floor so
 there is always capacity to accept work, dedicated pools scale **to zero** so an
-idle paying tenant costs nothing but its node reservation.
+idle paying tenant consumes no pod resources. Note *pod* resources — on this
+stack that is not the same as consuming no money; see
+[the scale-to-zero warning](#unit-economics).
 
 ### 2. Egress NetworkPolicy for tenant-executing workloads
 
@@ -138,7 +140,7 @@ already refuses, today:
 
 | Refused | Where | Why |
 |---|---|---|
-| Code-node execution | `packages/nodes/tamtree_nodes/code.py` | SEC-D3: the subprocess sandbox is a within-workspace boundary, not a between-tenant one. Multi-tenant Code nodes need the per-tool pod runtime. |
+| Code-node execution | `packages/nodes/tamtree_nodes/code.py` | SEC-D3: the subprocess sandbox is a within-workspace boundary, not a between-tenant one. Multi-tenant Code nodes need the per-tool pod runtime. **Intended to be relaxed for the dedicated tier — see [the posture below](#the-hosted-code-node-posture); the gate is process-wide today, so this is the shipped behaviour for every tier.** |
 | The in-editor Run Code endpoint | `packages/server/tamtree_server/studio.py` | Same boundary, reached interactively. |
 | Curated Media / ffmpeg | `packages/nodes/tamtree_nodes/curated.py` | Shells out to a binary the image does not install, and would run tenant-supplied input through it. |
 | The whole `/api/admin/plugin-set` surface | admin API | See below. |
@@ -197,6 +199,142 @@ A tenant move is a data migration — database rows, object-store prefixes, and
 in-flight Temporal workflows that cannot be moved mid-run. **Nothing in this
 repository implements it**, and the honest thing to say about cell sharding is
 that the layout is easy and the migration is the whole problem.
+
+## The hosted Code-node posture
+
+**Decision, 2026-07-29 (D-DI13): Code nodes are a dedicated-tier capability on
+hosted.** Pooled tenants do not get them. Tenants on their own worker pool do.
+
+### Read this before the tier table
+
+The reasoning that would make this decision comfortable is **wrong**, and it is
+worth naming so nobody reconstructs it later:
+
+> ~~"The subprocess sandbox is a within-workspace trust boundary, which is
+> acceptable on a dedicated pool because the pool is single-tenant."~~
+
+That reads as though a dedicated pool makes the sandbox stronger. It does not. A
+dedicated pool runs **the same image, with the same grants, through the same
+code paths** as the shared pool. Nothing about the runtime's resistance to a
+malicious tenant changes when the pod stops being shared.
+
+**The rationale that actually holds is blast radius, and only that.** On a
+dedicated pool, "within-workspace" and "within-pod" describe the same set of
+tenants — a set of one. So the consequence of a sandbox escape is bounded to a
+single tenant, who bought the tier and accepted the posture. That is a real
+property and it is a much narrower claim than isolation.
+
+What would make multi-tenant Code nodes safe is unchanged and unbuilt:
+**`K8sPodToolRuntime` + gVisor** (SEC-D3), post-v1. This decision does not
+substitute for it and does not shorten the path to it.
+
+### Tier table
+
+| Capability | Free | Pro | Dedicated |
+|---|:---:|:---:|:---:|
+| Declarative nodes | ✓ | ✓ | ✓ |
+| Connectors (H4/H5 author-supplied HTTP specs) | ✓ | ✓ | ✓ |
+| Curated Media / ffmpeg | ✗ | ✗ | ✗ |
+| Plugin-set API | ✗ | ✗ | ✗ |
+| Own worker pool | ✗ | ✗ | ✓ |
+| **Code nodes** | ✗ | ✗ | **✓ ¹** |
+| **In-editor Run Code** | ✗ | ✗ | **✓ ¹** |
+
+¹ **Not a security boundary.** Same image, same grants, same sandbox as the
+shared pool. What the dedicated tier bounds is the blast radius of a failure —
+to one tenant, who accepted it. Do not sell this as isolation, and do not let a
+pricing page imply the runtime provides something it does not.
+
+The plugin-set row stays ✗ at every tier, including dedicated: the plugin set is
+an operator mechanism and the artefact it belongs to is signed and rolled back
+as a unit (SEC-G1). Buying a pool does not buy a private kernel.
+
+### What this needs before it can exist
+
+Neither piece is built, and both are outside this subproject:
+
+1. **DP-T** (`changes/2026-07-26-tenant-scoped-pools/`) — dedicated pools have
+   no mechanism until it ships. It is **planned and unstarted**.
+2. **A per-workspace entitlement**, resolved through the
+   `check_compute_entitlements` seam that multitenancy-hardening shipped, so the
+   `hosted` profile's refusal can be relaxed for one workspace rather than
+   globally. Today the gate is process-wide: `is_hosted_profile()` is a settings
+   read, not a per-tenant question.
+
+Until both land, **the shipped behaviour is option (a)** — Code nodes refused on
+hosted for everyone. That is not a fallback position, it is simply what is true;
+this section records the intended destination.
+
+## Unit economics
+
+Method as P8: date-stamped list prices, formulas rather than verdicts. Compute
+rates verified **2026-07-28**; the fixed floor is P8's verified EKS bill
+([costs.md](costs.md)), which excludes storage, load balancer and egress.
+
+### Pooled tenants
+
+```
+cost_per_pooled_tenant = fixed_cluster_cost / tenant_count
+                       + storage_growth_per_tenant
+                       + marginal_compute        # ≈ 0 until the cluster saturates
+```
+
+Pooling means the marginal tenant is nearly free until capacity binds — that is
+the entire economic argument for it, and it shows up as a curve that falls fast:
+
+| Tenants per cluster | Fixed cost each |
+|---:|---:|
+| 10 | **$28.84** |
+| 50 | **$5.77** |
+| 200 | **$1.44** |
+| 1,000 | **$0.29** |
+
+Storage is not what moves this. At 13.7 MB per 1,000 runs, a tenant doing 1,000
+runs a month accumulates **0.16 GB/year**; at 10,000 runs a month, 1.61 GB/year.
+Even a thousand busy tenants is low-hundreds of GB.
+
+**What binds first is not on this table.** P1 measured saturation at ~150
+concurrent users on one Docker host, and the org band is explicitly
+extrapolated — so the tenant count at which a cluster stops absorbing more is
+*unmeasured*. Treat these rows as the cost of a cluster divided by tenants, not
+as a capacity claim.
+
+### Dedicated tenants
+
+```
+cost_per_dedicated_tenant = nodes × 59.86           # m7g.large, verified 2026-07-28
+                          + fixed_cluster_cost / tenant_count
+                          + storage_growth_per_tenant
+```
+
+| Pool size | Compute alone |
+|---|---:|
+| 1 × `m7g.large` | **$59.86** |
+| 2 × `m7g.large` | **$119.72** |
+| 3 × `m7g.large` | **$179.58** |
+
+**Break-even — what the dedicated tier must price above to not lose money:**
+
+| Cluster has | Node cost | + fixed share | **Floor** |
+|---|---:|---:|---:|
+| 50 pooled tenants | $59.86 | $5.77 | **$65.63** |
+| 200 pooled tenants | $59.86 | $1.44 | **$61.30** |
+
+So a dedicated tenant costs roughly **40× a pooled one** at 200 tenants, before
+anyone's margin. That is the number that makes Code nodes a paid feature rather
+than a checkbox — and it is a floor, not a price.
+
+!!! warning ""Tenant pools scale to zero" does not mean the bill does"
+    DP-T's design has dedicated pools scaling to zero pods when idle, and KEDA
+    delivers that. But **nothing in `aws-eks` scales *nodes*** — there is no
+    Karpenter and no cluster autoscaler, by design, because `node_max_size` is a
+    bound rather than a policy.
+
+    So on the stack as built, an idle dedicated pool releases its pod resources
+    and **keeps paying $59.86/month for the node**. Scale-to-zero saves capacity
+    for other workloads; it does not save money until something removes the
+    node. Any dedicated-tier pricing that assumes otherwise is wrong by the full
+    node cost.
 
 ## What this does not cover
 

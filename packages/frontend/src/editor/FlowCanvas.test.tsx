@@ -572,6 +572,42 @@ describe('the Composer on the pipeline canvas (§20.3)', () => {
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
   });
 
+  it('freezes undo too — a ⌘Z mid-turn would be overwritten by the apply', async () => {
+    stubResizeObserver();
+    stubComposerApi();
+    const drafts: FlowDefinition[] = [];
+    const { container } = mountCanvas(drafts);
+
+    // Give the user something to undo: one palette add is one history entry.
+    fireEvent.click(screen.getByRole('button', { name: 'Set fields' }));
+    await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
+    const undoButton = screen.getByRole('button', { name: 'Undo' });
+    await waitFor(() => expect(undoButton).toBeEnabled());
+
+    const stream = await startTurn();
+    await screen.findByText('Composer is editing');
+    expect(undoButton).toBeDisabled();
+
+    const wrapper = container.querySelector('div.relative.min-w-0') as HTMLElement;
+    fireEvent.keyDown(wrapper, { key: 'z', metaKey: true });
+    await waitFor(() => expect(screen.getByText('Composer is editing')).toBeInTheDocument());
+    expect(drafts.at(-1)!.nodes).toHaveLength(2);
+
+    stream.emit('composer_done', {
+      event: 'composer_done',
+      status: 'no_changes',
+      definition: null,
+      open_items: [],
+      revision: 0,
+    });
+    stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+    await waitFor(() => expect(screen.queryByText('Composer is editing')).toBeNull());
+
+    // Thawed: the same ⌘Z now lands.
+    fireEvent.keyDown(wrapper, { key: 'z', metaKey: true });
+    await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(1));
+  });
+
   it('the canvas overlay Stop ends the turn and applies nothing', async () => {
     stubResizeObserver();
     stubComposerApi();

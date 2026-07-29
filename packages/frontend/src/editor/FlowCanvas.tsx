@@ -419,17 +419,23 @@ function FlowCanvasInner({
     [applyDraft],
   );
 
+  /* Soft freeze (§20.3) covers undo/redo too, and for a sharper reason than the
+     other edits: the agent is composing against the snapshot it was sent, so an
+     undo landed mid-turn is overwritten seconds later by `onComposerApply` —
+     the user would watch their own ⌘Z evaporate. Guarded in the callback rather
+     than at the key handler so the toolbar buttons are covered by the same
+     line. */
   const undo = useCallback(() => {
-    if (!canUndo(history)) return;
+    if (composerBusy || !canUndo(history)) return;
     applyDraft(history.past[history.past.length - 1]!);
     dispatchHistory({ type: 'undo' });
-  }, [history, applyDraft]);
+  }, [history, applyDraft, composerBusy]);
 
   const redo = useCallback(() => {
-    if (!canRedo(history)) return;
+    if (composerBusy || !canRedo(history)) return;
     applyDraft(history.future[0]!);
     dispatchHistory({ type: 'redo' });
-  }, [history, applyDraft]);
+  }, [history, applyDraft, composerBusy]);
 
   /* Undo/redo keys are bound at the document while the canvas is mounted, not on
      the wrapper div: a wrapper listener only fires once focus already sits on a
@@ -464,17 +470,27 @@ function FlowCanvasInner({
     );
   }, [pinnedData, setNodes]);
 
-  const pinNode = useCallback((nodeId: string, items: PinnedItem[]) => {
-    setPinnedData((current) => ({ ...current, [nodeId]: items }));
-    pendingCommit.current = true; // pin is its own discrete undo entry
-  }, []);
+  /* `pinned_data` is part of the definition (`graphToFlow` folds it in), so
+     pin/unpin is an edit like any other and the soft freeze (§20.3) holds it. */
+  const pinNode = useCallback(
+    (nodeId: string, items: PinnedItem[]) => {
+      if (composerBusy) return;
+      setPinnedData((current) => ({ ...current, [nodeId]: items }));
+      pendingCommit.current = true; // pin is its own discrete undo entry
+    },
+    [composerBusy],
+  );
 
-  const unpinNode = useCallback((nodeId: string) => {
-    setPinnedData((current) =>
-      Object.fromEntries(Object.entries(current).filter(([id]) => id !== nodeId)),
-    );
-    pendingCommit.current = true; // unpin is its own discrete undo entry
-  }, []);
+  const unpinNode = useCallback(
+    (nodeId: string) => {
+      if (composerBusy) return;
+      setPinnedData((current) =>
+        Object.fromEntries(Object.entries(current).filter(([id]) => id !== nodeId)),
+      );
+      pendingCommit.current = true; // unpin is its own discrete undo entry
+    },
+    [composerBusy],
+  );
 
   /* Live run progress → node status rings. */
   useEffect(() => {
@@ -1014,7 +1030,7 @@ function FlowCanvasInner({
             type="button"
             aria-label="Undo"
             title="Undo (⌘Z)"
-            disabled={!canUndo(history)}
+            disabled={composerBusy || !canUndo(history)}
             onClick={undo}
             className="rounded px-2 py-1 text-[13px] font-medium text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
           >
@@ -1024,7 +1040,7 @@ function FlowCanvasInner({
             type="button"
             aria-label="Redo"
             title="Redo (⇧⌘Z)"
-            disabled={!canRedo(history)}
+            disabled={composerBusy || !canRedo(history)}
             onClick={redo}
             className="rounded px-2 py-1 text-[13px] font-medium text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
           >
@@ -1058,6 +1074,12 @@ function FlowCanvasInner({
           onEdgesDelete={onDeleteCommit}
           onSelectionChange={onSelectionChange}
           isValidConnection={isValidConnection}
+          /* Soft freeze (§20.3): a drag mid-turn is silently thrown away —
+             the composed definition carries the worker's own layout and is
+             applied as-is — and its drag-stop commit would sit between the
+             pre-turn canvas and the turn's commit, costing the single-⌘Z
+             guarantee. */
+          nodesDraggable={!composerBusy}
           onDragOver={onDragOver}
           onDrop={onDrop}
           /* Soft freeze (§20.3): `null` unbinds the delete keys outright, so a

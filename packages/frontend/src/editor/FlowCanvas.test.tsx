@@ -118,10 +118,47 @@ describe('EditorSidePanel', () => {
     expect(chat).not.toBeNull();
   });
 
-  it('pipeline always shows the inspector (empty state when nothing selected)', () => {
+  it('pipeline without the composer shows the inspector empty state', () => {
     renderPanel({ showCrewChat: false, selected: null, selectedId: null });
     expect(screen.getByText(/select a step to configure/i)).toBeInTheDocument();
     expect(screen.queryByText('Test your crew')).not.toBeInTheDocument();
+  });
+
+  it('pipeline with the composer replaces that placeholder (§20.3)', () => {
+    stubChatApi();
+    renderPanel({ showCrewChat: false, showComposer: true, selected: null, selectedId: null });
+    expect(screen.getByText('Composer')).toBeInTheDocument();
+    expect(screen.queryByText(/select a step to configure/i)).not.toBeInTheDocument();
+  });
+
+  it('pipeline keeps the composer mounted-hidden while a node is selected', () => {
+    stubChatApi();
+    renderPanel({
+      showCrewChat: false,
+      showComposer: true,
+      selected: agentNode(),
+      selectedId: 'agent_1',
+    });
+    // The inspector takes the cell, but the composer stays in the tree so an
+    // in-flight turn's EventSource and transcript survive the selection.
+    expect(screen.getByRole('combobox', { name: 'Agent' })).toBeInTheDocument();
+    expect(screen.getByText('Composer').closest('div.hidden')).not.toBeNull();
+  });
+
+  it('holds param edits while a composer turn is in flight', () => {
+    stubChatApi();
+    const { container } = renderPanel({
+      showCrewChat: false,
+      showComposer: true,
+      selected: agentNode(),
+      selectedId: 'agent_1',
+      composerBusy: true,
+    });
+    expect(screen.getByText(/your changes are paused/i)).toBeInTheDocument();
+    // `inert` on the body is what actually blocks pointer *and* keyboard reach,
+    // including the CodeMirror/contentEditable surfaces `disabled` would miss.
+    expect(container.querySelector('[inert]')).not.toBeNull();
+    expect(screen.getByRole('combobox', { name: 'Agent' }).closest('[inert]')).not.toBeNull();
   });
 
   it('crew selection offers no "run from here" affordance', () => {
@@ -345,6 +382,221 @@ describe('FlowCanvas undo/redo', () => {
     // Still two nodes — canvas undo did not fire.
     expect(drafts.at(-1)!.nodes).toHaveLength(2);
     expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled();
+  });
+});
+
+describe('the Composer on the pipeline canvas (§20.3)', () => {
+  const TURN_ID = 'turn-1';
+
+  class ComposerEventSource {
+    static instances: ComposerEventSource[] = [];
+    url: string;
+    listeners = new Map<string, (event: MessageEvent<string>) => void>();
+
+    constructor(url: string) {
+      this.url = url;
+      ComposerEventSource.instances.push(this);
+    }
+
+    addEventListener(type: string, handler: (event: MessageEvent<string>) => void) {
+      this.listeners.set(type, handler);
+    }
+
+    close() {}
+
+    emit(type: string, data: unknown) {
+      this.listeners.get(type)?.({ data: JSON.stringify(data) } as MessageEvent<string>);
+    }
+  }
+
+  function stubComposerApi() {
+    ComposerEventSource.instances = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/composer/message') && init?.method === 'POST') {
+          return Promise.resolve(
+            new Response(JSON.stringify({ turn_id: TURN_ID }), {
+              status: 202,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+        if (url.endsWith('/api/models')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({ items: [{ id: 'p1', name: 'Sonnet', is_default: true }] }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+        return Promise.resolve(new Response('{}', { status: 200 }));
+      }),
+    );
+    vi.stubGlobal('EventSource', ComposerEventSource as unknown as typeof EventSource);
+  }
+
+  /** What the worker hands back: the trigger plus a Set step it composed. */
+  function composedDefinition(): FlowDefinition {
+    return {
+      api_version: 'tamtree.dev/v1',
+      flow_type: 'pipeline',
+      nodes: [
+        {
+          id: 'trigger_1',
+          type: 'tamtree.manual_trigger',
+          type_version: 1,
+          params: {},
+          position: [0, 0],
+          settings: DEFAULT_NODE_SETTINGS,
+          credentials: {},
+        },
+        {
+          id: 'set_1',
+          type: 'tamtree.set',
+          type_version: 1,
+          params: {},
+          position: [260, 0],
+          settings: DEFAULT_NODE_SETTINGS,
+          credentials: {},
+        },
+      ],
+      connections: [
+        { from_node: 'trigger_1', from_port: 'main', to_node: 'set_1', to_port: 'main' },
+      ],
+      nodes_in_order: ['trigger_1', 'set_1'],
+    } as unknown as FlowDefinition;
+  }
+
+  function mountCanvas(drafts: FlowDefinition[]) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <FlowCanvas
+            flowId="flow-1"
+            definition={triggerOnlyDefinition()}
+            manifests={CANVAS_MANIFESTS}
+            onDefinitionChange={(definition) => drafts.push(definition)}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  async function startTurn() {
+    const input = await screen.findByPlaceholderText('Describe a change…');
+    fireEvent.change(input, { target: { value: 'add a Set step' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(ComposerEventSource.instances.length).toBeGreaterThan(0));
+    return ComposerEventSource.instances[0];
+  }
+
+  it('applies a turn as ONE undo step — ⌘Z restores the pre-turn canvas', async () => {
+    stubResizeObserver();
+    stubComposerApi();
+    const drafts: FlowDefinition[] = [];
+    const { container } = mountCanvas(drafts);
+
+    const undoButton = screen.getByRole('button', { name: 'Undo' });
+    expect(undoButton).toBeDisabled();
+
+    const stream = await startTurn();
+    // Two edits stream in as chips; neither touches the canvas.
+    stream.emit('flow_edit', {
+      event: 'flow_edit',
+      op: 'add_node',
+      node_id: 'set_1',
+      summary: 'Added "Set fields" as set_1',
+      detail: {},
+      revision: 1,
+    });
+    stream.emit('flow_edit', {
+      event: 'flow_edit',
+      op: 'add_connection',
+      node_id: null,
+      summary: 'Connected trigger_1 → set_1',
+      detail: {},
+      revision: 2,
+    });
+    expect(drafts.every((definition) => definition.nodes.length === 1)).toBe(true);
+
+    stream.emit('composer_done', {
+      event: 'composer_done',
+      status: 'applied',
+      definition: composedDefinition(),
+      open_items: [],
+      revision: 2,
+    });
+    stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+
+    await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
+    await waitFor(() => expect(undoButton).toBeEnabled());
+
+    // One ⌘Z — not two, even though the agent made two edits.
+    const wrapper = container.querySelector('div.relative.min-w-0') as HTMLElement;
+    fireEvent.keyDown(wrapper, { key: 'z', metaKey: true });
+    await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(1));
+    expect(undoButton).toBeDisabled();
+  });
+
+  it('freezes canvas editing while a turn is in flight, and thaws after it', async () => {
+    stubResizeObserver();
+    stubComposerApi();
+    const drafts: FlowDefinition[] = [];
+    mountCanvas(drafts);
+
+    const stream = await startTurn();
+    await screen.findByText('Composer is editing');
+
+    // The palette is inert: clicking a node type adds nothing to the draft.
+    const before = drafts.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Set fields' }));
+    await waitFor(() => expect(screen.getByText('Composer is editing')).toBeInTheDocument());
+    expect(drafts.length).toBe(before);
+    expect(drafts.at(-1)!.nodes).toHaveLength(1);
+
+    stream.emit('composer_done', {
+      event: 'composer_done',
+      status: 'no_changes',
+      definition: null,
+      open_items: [],
+      revision: 0,
+    });
+    stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+    await waitFor(() => expect(screen.queryByText('Composer is editing')).toBeNull());
+
+    // Thawed: the same palette click now lands.
+    fireEvent.click(screen.getByRole('button', { name: 'Set fields' }));
+    await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
+  });
+
+  it('the canvas overlay Stop ends the turn and applies nothing', async () => {
+    stubResizeObserver();
+    stubComposerApi();
+    const drafts: FlowDefinition[] = [];
+    mountCanvas(drafts);
+
+    const stream = await startTurn();
+    await screen.findByText('Composer is editing');
+
+    // The overlay's Stop — the one the user reaches for while watching the graph.
+    const stops = screen.getAllByRole('button', { name: /Stop/ });
+    fireEvent.click(stops[0]);
+
+    await waitFor(() => expect(screen.queryByText('Composer is editing')).toBeNull());
+    stream.emit('composer_done', {
+      event: 'composer_done',
+      status: 'applied',
+      definition: composedDefinition(),
+      open_items: [],
+      revision: 2,
+    });
+    // Nothing applied, and the canvas is editable again.
+    expect(drafts.at(-1)!.nodes).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Set fields' }));
+    await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
   });
 });
 

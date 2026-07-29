@@ -153,3 +153,63 @@ describe('applyRunEvent', () => {
     });
   });
 });
+
+describe('applyRunEvent — composer turns (§20.3)', () => {
+  const edit = (revision: number, summary: string, op = 'add_node') => ({
+    event: 'flow_edit',
+    op,
+    node_id: `node_${revision}`,
+    summary,
+    detail: {},
+    revision,
+  });
+
+  it('folds flow_edit into chip items, in arrival order', () => {
+    const progress = play([
+      edit(1, 'Added "Slack" as slack_1'),
+      edit(2, 'Connected slack_1 → set_1', 'add_connection'),
+    ]);
+    expect(progress.messages).toMatchObject([
+      { type: 'flow_edit', op: 'add_node', summary: 'Added "Slack" as slack_1', revision: 1 },
+      { type: 'flow_edit', op: 'add_connection', revision: 2 },
+    ]);
+  });
+
+  it('records composer_done without adding a message of its own', () => {
+    const definition = { flow_type: 'pipeline', nodes: [], connections: [] };
+    const progress = play([
+      edit(1, 'Added "Slack" as slack_1'),
+      {
+        event: 'composer_done',
+        status: 'applied',
+        definition,
+        open_items: ['pick a channel on slack_1'],
+        revision: 1,
+      },
+    ]);
+    expect(progress.composerResult).toEqual({
+      status: 'applied',
+      definition,
+      openItems: ['pick a channel on slack_1'],
+      revision: 1,
+    });
+    // Only the chip: the reducer is pure, so applying the definition and
+    // writing the closing summary are both the panel's job.
+    expect(progress.messages).toHaveLength(1);
+  });
+
+  it('records a failed turn with no definition to apply', () => {
+    const progress = play([
+      { event: 'composer_done', status: 'failed', definition: null, open_items: [], revision: 0 },
+      { event: 'run_failed', error_code: 'composer_failed', message: 'Could not finish.' },
+    ]);
+    expect(progress.composerResult).toMatchObject({ status: 'failed', definition: null });
+    expect(progress.status).toBe('failed');
+  });
+
+  it('still ignores unknown events', () => {
+    const progress = play([{ event: 'not_a_thing', whatever: 1 }]);
+    expect(progress.messages).toHaveLength(0);
+    expect(progress.composerResult).toBeUndefined();
+  });
+});

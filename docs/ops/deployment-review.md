@@ -51,6 +51,10 @@ reading one file. Re-verify before acting on a row — this document ages the mo
 | 26 | **The JavaScript Code node cannot start on any Linux deployment** — `RLIMIT_NPROC=64` is below what Deno needs; macOS ignores the limit and CI never installs Deno, so the tests skip | **referred** |
 | 27 | **A worker gives no sign that it has started** — no logs, no probes, so k8s reports Ready before it polls | **referred** |
 | 28 | **The API never recovers from a failed DB authentication** — every fresh `helm install` hits it; `/api/health` stays 200 throughout | mitigated in **P5.2**, root cause **referred** |
+| 29 | **The published image was amd64-only** — the multi-arch defaults of P7 would have made every pod unschedulable | **fixed in P7** |
+| 30 | **The chart made keyless S3 access impossible** — it emitted a placeholder `AWS_ACCESS_KEY_ID` that shadowed IRSA | **fixed in P7.1** |
+| 31 | GKE cannot use Workload Identity for the object store — the app speaks S3 and GCS's S3 API needs HMAC keys | **design constraint, documented in P7.2** |
+| 32 | The chart had no `priorityClassName`, so a multi-tenant cluster could not rank the control path above tenant workers | **fixed in P9.3** |
 
 ---
 
@@ -846,3 +850,76 @@ real credential, which is exactly what lets these two postures coexist: EKS rend
 reaches its role, GKE renders the HMAC key it genuinely needs. `scripts/check_tofu_chart_values.py`
 asserts **both** directions, because each is the other's inverse — the EKS render must contain no
 `AWS_*` keys and the GKE render must contain them. Fault-injected both ways.
+
+
+## 32. The chart could not rank the control path above tenant workers — **fixed**
+
+Found while building the SaaS reference stack, which needs exactly this to be expressible.
+
+The chart supported `nodeSelector`, `tolerations` and `affinity` per role, and no
+`priorityClassName`. On a single-tenant cluster that is a reasonable omission — everything in the
+release matters equally. On a multi-tenant one it is not: when the cluster is full, the kubelet
+evicts whatever is convenient, and if that is the `api` pod then **every tenant is down rather than
+one**.
+
+**Disposition: fixed in the chart, not worked around in the stack.** `priorityClassName` is now a
+values key on `api`, `webhook` and each worker pool, rendered next to the scheduling controls that
+were already there. Two tests: it must stay **absent by default** — naming a PriorityClass that
+does not exist makes a pod unschedulable, so an empty default is the only safe one — and a worker
+pool that was not given a class must not inherit another pool's.
+
+Adding it upstream rather than patching it downstream is what keeps the SaaS reference honest. That
+design's central rule is that the hosted posture must not fork the chart; a fork would mean the
+hosted deployment stops being a test of the OSS one. This was the single thing the hosted posture
+needed that the chart could not express, so it became a chart feature.
+
+---
+
+## Close-out
+
+This review opened with 21 gaps found by reading `deploy/` against the architecture. It closes with
+**32 numbered items**: 11 more were found by *building* the things the first 21 asked for, which is
+the honest argument for executing a review rather than filing it.
+
+| | Count | |
+|---|---:|---|
+| Fixed | **22** | rows 1–5, 7–11, 14–20, 25, 29, 30, 32 (and 6, measured then applied) |
+| Decided, **spec amendment still outstanding** | **2** | rows 12 and 13 — see below |
+| Documented as a design constraint | **1** | row 31 |
+| **Referred to another track** | **7** | rows 21–24, 26–28 |
+
+**Rows 12 and 13 are not finished.** Both were resolved by decision — one multi-role image
+(D-DI9, measured in §12) and the `scale` profile's `file://` object store — but the architecture
+still contains the sentences they contradict: "six slim per-service images" in §4 and §9, and
+"requires S3" in §18.1. Until those are amended, the spec and the shipped artefacts disagree, and
+the next person to read the spec will believe the spec. The amendments are drafted in the
+subproject's `10-spec-amendments.md` and apply at merge.
+
+**The seven referred items are the outstanding liability of this subproject**, and none of them is
+a deployment defect — each belongs to a track that owns the code:
+
+| # | Item | Owner |
+|---|---|---|
+| 21 | `webhook` reports no plugin-set hash | extensibility |
+| 22 | Curated Media needs `ffmpeg` | nodes |
+| 23 | Nothing creates future partitions | schema lifecycle |
+| 24 | `journey.sh` documented as a CI gate that does not exist | docs / CI |
+| 26 | The JS Code node cannot start on any Linux host (`RLIMIT_NPROC`) | nodes / sandbox |
+| 27 | A worker gives no sign it has started | platform |
+| 28 | The API never recovers from a failed DB authentication | platform |
+
+**Three of those share one shape**, and it is worth naming as a platform concern rather than three
+bugs: the metrics port that silently killed workers, the worker with no readiness signal (§27), and
+the API latching a dead pool while `/api/health` returns 200 (§28). In each case *readiness in this
+system means "the process started", not "the process can do its job"*. A deployment cannot fix that
+from the outside — it can only stop reporting healthy things that are not.
+
+**What no amount of review could establish.** Two limits ran through every phase and both are
+still true at the end:
+
+- **CI has been billing-blocked since 2026-07-05.** Every gate in this subproject was run locally
+  in its place. The kind smoke, and the emulated arm64 build in the direction CI runs it, remain
+  unexercised.
+- **No stack in this repository has been applied.** There is no AWS account and no GCP project, so
+  `plan` has never run against a live API for `aws-eks`, `gcp-gke` or `saas-reference`. Validation
+  proves internal consistency; it cannot prove an instance class exists in your region.

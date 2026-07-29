@@ -1457,6 +1457,28 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#32-the-chart-could-not-rank-the-control-path-above-tenant-workers-fixed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        32. The chart could not rank the control path above tenant workers — fixed
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#close-out" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Close-out
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1966,6 +1988,28 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#32-the-chart-could-not-rank-the-control-path-above-tenant-workers-fixed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        32. The chart could not rank the control path above tenant workers — fixed
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#close-out" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Close-out
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2167,6 +2211,26 @@ reading one file. Re-verify before acting on a row — this document ages the mo
 <td>28</td>
 <td><strong>The API never recovers from a failed DB authentication</strong> — every fresh <code>helm install</code> hits it; <code>/api/health</code> stays 200 throughout</td>
 <td>mitigated in <strong>P5.2</strong>, root cause <strong>referred</strong></td>
+</tr>
+<tr>
+<td>29</td>
+<td><strong>The published image was amd64-only</strong> — the multi-arch defaults of P7 would have made every pod unschedulable</td>
+<td><strong>fixed in P7</strong></td>
+</tr>
+<tr>
+<td>30</td>
+<td><strong>The chart made keyless S3 access impossible</strong> — it emitted a placeholder <code>AWS_ACCESS_KEY_ID</code> that shadowed IRSA</td>
+<td><strong>fixed in P7.1</strong></td>
+</tr>
+<tr>
+<td>31</td>
+<td>GKE cannot use Workload Identity for the object store — the app speaks S3 and GCS's S3 API needs HMAC keys</td>
+<td><strong>design constraint, documented in P7.2</strong></td>
+</tr>
+<tr>
+<td>32</td>
+<td>The chart had no <code>priorityClassName</code>, so a multi-tenant cluster could not rank the control path above tenant workers</td>
+<td><strong>fixed in P9.3</strong></td>
 </tr>
 </tbody>
 </table>
@@ -2959,6 +3023,127 @@ real credential, which is exactly what lets these two postures coexist: EKS rend
 reaches its role, GKE renders the HMAC key it genuinely needs. <code>scripts/check_tofu_chart_values.py</code>
 asserts <strong>both</strong> directions, because each is the other's inverse — the EKS render must contain no
 <code>AWS_*</code> keys and the GKE render must contain them. Fault-injected both ways.</p>
+<h2 id="32-the-chart-could-not-rank-the-control-path-above-tenant-workers-fixed">32. The chart could not rank the control path above tenant workers — <strong>fixed</strong><a class="headerlink" href="#32-the-chart-could-not-rank-the-control-path-above-tenant-workers-fixed" title="Permanent link">&para;</a></h2>
+<p>Found while building the SaaS reference stack, which needs exactly this to be expressible.</p>
+<p>The chart supported <code>nodeSelector</code>, <code>tolerations</code> and <code>affinity</code> per role, and no
+<code>priorityClassName</code>. On a single-tenant cluster that is a reasonable omission — everything in the
+release matters equally. On a multi-tenant one it is not: when the cluster is full, the kubelet
+evicts whatever is convenient, and if that is the <code>api</code> pod then <strong>every tenant is down rather than
+one</strong>.</p>
+<p><strong>Disposition: fixed in the chart, not worked around in the stack.</strong> <code>priorityClassName</code> is now a
+values key on <code>api</code>, <code>webhook</code> and each worker pool, rendered next to the scheduling controls that
+were already there. Two tests: it must stay <strong>absent by default</strong> — naming a PriorityClass that
+does not exist makes a pod unschedulable, so an empty default is the only safe one — and a worker
+pool that was not given a class must not inherit another pool's.</p>
+<p>Adding it upstream rather than patching it downstream is what keeps the SaaS reference honest. That
+design's central rule is that the hosted posture must not fork the chart; a fork would mean the
+hosted deployment stops being a test of the OSS one. This was the single thing the hosted posture
+needed that the chart could not express, so it became a chart feature.</p>
+<hr />
+<h2 id="close-out">Close-out<a class="headerlink" href="#close-out" title="Permanent link">&para;</a></h2>
+<p>This review opened with 21 gaps found by reading <code>deploy/</code> against the architecture. It closes with
+<strong>32 numbered items</strong>: 11 more were found by <em>building</em> the things the first 21 asked for, which is
+the honest argument for executing a review rather than filing it.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th style="text-align: right;">Count</th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Fixed</td>
+<td style="text-align: right;"><strong>22</strong></td>
+<td>rows 1–5, 7–11, 14–20, 25, 29, 30, 32 (and 6, measured then applied)</td>
+</tr>
+<tr>
+<td>Decided, <strong>spec amendment still outstanding</strong></td>
+<td style="text-align: right;"><strong>2</strong></td>
+<td>rows 12 and 13 — see below</td>
+</tr>
+<tr>
+<td>Documented as a design constraint</td>
+<td style="text-align: right;"><strong>1</strong></td>
+<td>row 31</td>
+</tr>
+<tr>
+<td><strong>Referred to another track</strong></td>
+<td style="text-align: right;"><strong>7</strong></td>
+<td>rows 21–24, 26–28</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Rows 12 and 13 are not finished.</strong> Both were resolved by decision — one multi-role image
+(D-DI9, measured in §12) and the <code>scale</code> profile's <code>file://</code> object store — but the architecture
+still contains the sentences they contradict: "six slim per-service images" in §4 and §9, and
+"requires S3" in §18.1. Until those are amended, the spec and the shipped artefacts disagree, and
+the next person to read the spec will believe the spec. The amendments are drafted in the
+subproject's <code>10-spec-amendments.md</code> and apply at merge.</p>
+<p><strong>The seven referred items are the outstanding liability of this subproject</strong>, and none of them is
+a deployment defect — each belongs to a track that owns the code:</p>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Item</th>
+<th>Owner</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>21</td>
+<td><code>webhook</code> reports no plugin-set hash</td>
+<td>extensibility</td>
+</tr>
+<tr>
+<td>22</td>
+<td>Curated Media needs <code>ffmpeg</code></td>
+<td>nodes</td>
+</tr>
+<tr>
+<td>23</td>
+<td>Nothing creates future partitions</td>
+<td>schema lifecycle</td>
+</tr>
+<tr>
+<td>24</td>
+<td><code>journey.sh</code> documented as a CI gate that does not exist</td>
+<td>docs / CI</td>
+</tr>
+<tr>
+<td>26</td>
+<td>The JS Code node cannot start on any Linux host (<code>RLIMIT_NPROC</code>)</td>
+<td>nodes / sandbox</td>
+</tr>
+<tr>
+<td>27</td>
+<td>A worker gives no sign it has started</td>
+<td>platform</td>
+</tr>
+<tr>
+<td>28</td>
+<td>The API never recovers from a failed DB authentication</td>
+<td>platform</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Three of those share one shape</strong>, and it is worth naming as a platform concern rather than three
+bugs: the metrics port that silently killed workers, the worker with no readiness signal (§27), and
+the API latching a dead pool while <code>/api/health</code> returns 200 (§28). In each case <em>readiness in this
+system means "the process started", not "the process can do its job"</em>. A deployment cannot fix that
+from the outside — it can only stop reporting healthy things that are not.</p>
+<p><strong>What no amount of review could establish.</strong> Two limits ran through every phase and both are
+still true at the end:</p>
+<ul>
+<li><strong>CI has been billing-blocked since 2026-07-05.</strong> Every gate in this subproject was run locally
+  in its place. The kind smoke, and the emulated arm64 build in the direction CI runs it, remain
+  unexercised.</li>
+<li><strong>No stack in this repository has been applied.</strong> There is no AWS account and no GCP project, so
+  <code>plan</code> has never run against a live API for <code>aws-eks</code>, <code>gcp-gke</code> or <code>saas-reference</code>. Validation
+  proves internal consistency; it cannot prove an instance class exists in your region.</li>
+</ul>
 
 
 

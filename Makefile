@@ -5,7 +5,17 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: bootstrap infra infra-down dev worker provision-roles gates test lint kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check journey docs docs-build clean
+.PHONY: help bootstrap infra infra-down dev worker provision-roles gates test lint kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check journey docs docs-build clean
+
+# A bare `make` lists the targets rather than running the first one — nobody
+# wants `make` to mean `make bootstrap` by accident. Every target's `## text`
+# comment is its one-line description here.
+.DEFAULT_GOAL := help
+
+help: ## show this list of targets
+	@echo "Usage: make <target>"
+	@echo
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-28s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 # O2 drain-and-recycle (H12). Defaults to the single-container Compose shape
 # (`deploy/docker/docker-compose.yml`, service `tamtree`); override both for the
@@ -46,7 +56,7 @@ infra: ## start Postgres+pgvector, Redis, Temporal (+UI), MailPit
 	$(COMPOSE) up -d --wait postgres redis temporal temporal-ui mailpit
 	$(COMPOSE) up temporal-namespaces
 
-infra-down:
+infra-down: ## stop the dev infra containers (keeps volumes)
 	$(COMPOSE) down
 
 dev: provision-roles ## run the API (hot reload) and the Vite dev server (proxies /api)
@@ -71,7 +81,7 @@ worker: provision-roles ## restart the Temporal worker (kills any stale worker f
 	fi
 	uv run tamtree worker
 
-gates: lint test
+gates: lint test ## every gate CI runs (lint + test)
 
 kernel-smoke: ## §20.1 release gate: boot API + worker with zero plugins
 	UV_PROJECT_ENVIRONMENT=.venv-kernel uv sync --package tamtree-server
@@ -123,7 +133,7 @@ docs: ## serve docs/ with hot reload on http://127.0.0.1:8001
 docs-build: ## P10.6 release gate: build the docs into site/ the way CI does
 	uv run --with mkdocs-material mkdocs build --strict
 
-lint:
+lint: ## ruff + mypy + import-linter + pnpm lint/typecheck
 	uv run ruff check .
 	uv run ruff format --check .
 	uv run mypy
@@ -131,9 +141,9 @@ lint:
 	pnpm lint
 	pnpm typecheck
 
-test:
+test: ## pytest + the JS test suites
 	uv run pytest
 	pnpm test
 
-clean:
+clean: ## stop the dev infra and delete its volumes (destroys local data)
 	$(COMPOSE) down -v

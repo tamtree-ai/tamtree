@@ -61,6 +61,7 @@ nav:
   # alive, then size and price it.
   - Operations:
       - Running on one server: ops/single-server.md
+      - Hosting it for almost nothing: ops/free-hosting.md
       - Running on Kubernetes: ops/kubernetes.md
       - Provisioning on a cloud provider: ops/cloud-providers.md
       - Infrastructure as code: ops/terraform.md

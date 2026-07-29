@@ -136,7 +136,50 @@ describe('KnowledgeDetailPage', () => {
       retriever_mode: 'hybrid',
       retriever_top_k: 9,
       retriever_min_score: 0.3,
+      // Untouched by this edit, and sent as what the KB already is: `null`
+      // means unweighted, which is *not* the same claim as parking the slider
+      // at 0.5, so an unrelated save must not quietly make that choice (BC1).
+      retriever_hybrid_alpha: null,
+      distance_metric: 'cosine',
     });
+  });
+
+  it('sends a balance the user actually moved', async () => {
+    const fetchMock = stubApi([kb({})], []);
+    mount();
+    const slider = await screen.findByLabelText('Keywords to Meaning');
+    // Radix drives the value from the keyboard as well as the pointer;
+    // ArrowRight is the one interaction jsdom can carry out faithfully, having
+    // no layout for a drag to happen in.
+    fireEvent.keyDown(slider, { key: 'ArrowRight' });
+    fireEvent.click(screen.getByText('Save settings'));
+
+    const patch = await vi.waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([u, init]) =>
+          String(u).includes('/knowledge-bases/') && (init as RequestInit)?.method === 'PATCH',
+      );
+      if (!call) throw new Error('no PATCH yet');
+      return call;
+    });
+    const body = JSON.parse(String((patch[1] as RequestInit).body));
+    expect(body.retriever_hybrid_alpha).toBeGreaterThan(0.5);
+  });
+
+  it('offers the distance metric in plain language', async () => {
+    stubApi([kb({})], []);
+    mount();
+    expect(await screen.findByLabelText('How closeness is measured')).toBeInTheDocument();
+    // Plain-language UX: the label says what it does for the user, and the
+    // metric's own jargon rides along in parentheses rather than leading.
+    expect(screen.getByText('Meaning match (cosine) — recommended')).toBeInTheDocument();
+  });
+
+  it('renders the playground alongside the documents list', async () => {
+    stubApi([kb({})], []);
+    mount();
+    expect(await screen.findByText('Test a question')).toBeInTheDocument();
+    expect(screen.getByText('See exactly what agents would find.')).toBeInTheDocument();
   });
 
   it('shows a not-found message for a missing knowledge base', async () => {

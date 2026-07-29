@@ -10,13 +10,23 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
+import { SearchPlayground } from '../components/SearchPlayground';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../components/ui/select';
+import { Slider } from '../components/ui/slider';
+import {
   createDocument,
   deleteDocument,
   deleteKnowledgeBase,
+  distanceMetricLabel,
   documentStatusLabel,
   listDocuments,
   listKnowledgeBases,
@@ -24,6 +34,7 @@ import {
   reingestDocument,
   updateKnowledgeBase,
   vectorStoreLabel,
+  DISTANCE_METRICS,
   RETRIEVER_MODES,
   RETRIEVER_MODE_LABEL,
   type KnowledgeBase,
@@ -211,7 +222,9 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
         </div>
 
         <div>
-          <h2 className="text-[13px] font-semibold text-ink">Documents</h2>
+          <SearchPlayground kb={kb} />
+
+          <h2 className="mt-5 text-[13px] font-semibold text-ink">Documents</h2>
           {documents.isLoading && <p className="mt-2 text-sm text-ink-3">Loading documents…</p>}
           {docs.length === 0 && !documents.isLoading && (
             <p className="mt-2 text-sm text-ink-3">No documents yet.</p>
@@ -281,6 +294,13 @@ function RetrievalSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => 
   const [minScore, setMinScore] = useState(
     kb.retriever_min_score === null ? '' : String(kb.retriever_min_score),
   );
+  // `null` is "unweighted" and is a real state, distinct from a user parking the
+  // slider at the midpoint — so the balance is only sent once it is touched,
+  // and an untouched KB keeps retrieving exactly as it did (BC1).
+  const [alpha, setAlpha] = useState<number | null>(kb.retriever_hybrid_alpha);
+  const [metric, setMetric] = useState(kb.distance_metric);
+
+  const metricChanged = metric !== kb.distance_metric;
 
   const save = useMutation({
     mutationFn: () =>
@@ -288,6 +308,8 @@ function RetrievalSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => 
         retriever_mode: mode,
         retriever_top_k: Number(topK),
         retriever_min_score: minScore.trim() === '' ? null : Number(minScore),
+        retriever_hybrid_alpha: alpha,
+        distance_metric: metric,
       }),
     onSuccess: onSaved,
   });
@@ -305,18 +327,18 @@ function RetrievalSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => 
       <div className="mt-3 grid gap-3 sm:grid-cols-3">
         <div className="flex flex-col gap-1.5">
           <Label htmlFor={`ret-mode-${kb.id}`}>Search mode</Label>
-          <select
-            id={`ret-mode-${kb.id}`}
-            className="rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
-            value={mode}
-            onChange={(event) => setMode(event.target.value as RetrieverMode)}
-          >
-            {RETRIEVER_MODES.map((value) => (
-              <option key={value} value={value}>
-                {RETRIEVER_MODE_LABEL[value]}
-              </option>
-            ))}
-          </select>
+          <Select value={mode} onValueChange={(value) => setMode(value as RetrieverMode)}>
+            <SelectTrigger id={`ret-mode-${kb.id}`} aria-label="Search mode">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {RETRIEVER_MODES.map((value) => (
+                <SelectItem key={value} value={value}>
+                  {RETRIEVER_MODE_LABEL[value]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor={`ret-k-${kb.id}`}>Results per search</Label>
@@ -347,6 +369,50 @@ function RetrievalSettings({ kb, onSaved }: { kb: KnowledgeBase; onSaved: () => 
           </p>
         </div>
       </div>
+      {mode === 'hybrid' && (
+        <div className="mt-3 flex flex-col gap-1">
+          <Label htmlFor={`ret-alpha-${kb.id}`}>Keywords ↔ Meaning</Label>
+          <Slider
+            id={`ret-alpha-${kb.id}`}
+            aria-label="Keywords to Meaning"
+            min={0}
+            max={1}
+            step={0.05}
+            value={[alpha ?? 0.5]}
+            onValueChange={([next]) => setAlpha(next)}
+          />
+          <div className="flex justify-between text-[11px] text-ink-3">
+            <span>Keywords</span>
+            <span>
+              {alpha === null ? 'Balanced (default)' : `${Math.round(alpha * 100)}% meaning`}
+            </span>
+            <span>Meaning</span>
+          </div>
+        </div>
+      )}
+
+      <div className="mt-3 flex flex-col gap-1.5">
+        <Label htmlFor={`ret-metric-${kb.id}`}>How closeness is measured</Label>
+        <Select value={metric} onValueChange={setMetric}>
+          <SelectTrigger id={`ret-metric-${kb.id}`} aria-label="How closeness is measured">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {DISTANCE_METRICS.map((value) => (
+              <SelectItem key={value} value={value}>
+                {distanceMetricLabel(value)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {metricChanged && kb.chunk_count > 0 && (
+          <p className="text-[11px] text-ink-3">
+            Some storage fixes this when the knowledge base is created. If saving is refused,
+            re-index to change it.
+          </p>
+        )}
+      </div>
+
       {filterKeys.length > 0 && (
         <p className="mt-2 text-xs text-ink-3">
           Default filter: {filterKeys.map((key) => `${key}=${kb.retriever_filters[key]}`).join(', ')}

@@ -43,9 +43,11 @@ from tamtree_sdk import (
 
 __all__ = [
     "CODE_NODE_TYPE",
+    "CodeSafetyFinding",
     "ComposerDraft",
     "OpResult",
     "check_code",
+    "scan_code_safety",
 ]
 
 # Port types that sequence execution; the compatibility matrix below mirrors
@@ -156,6 +158,239 @@ def _advisory_pyflakes_types() -> tuple[type, ...]:
 
 
 _ADVISORY_PYFLAKES = _advisory_pyflakes_types()
+
+
+# -- destructive-code guardrail ---------------------------------------------
+
+
+class CodeSafetyFinding(BaseModel):
+    """One risky pattern found in a generated code body.
+
+    **Warn, never block.** The user asked for this step; the Composer's job is
+    to make the risk visible, not to overrule them. Each finding becomes a
+    §17.4 `guardrail` event (so the chat renders it with the badge every other
+    guardrail already uses) and an open item on `composer_done`.
+    """
+
+    category: str
+    #: The construct as written, e.g. `shutil.rmtree` — quoted back to the user.
+    symbol: str
+    line: int
+    #: Plain-language, node-prefixed by the caller: "deletes files (…)".
+    message: str
+
+
+#: Dotted callables that delete, replace or truncate whatever they are pointed
+#: at. `open(..., "w")` is handled separately — the mode makes the difference.
+_DESTRUCTIVE_FS_CALLS = {
+    "shutil.rmtree": "deletes a directory tree",
+    "shutil.move": "moves files",
+    "os.remove": "deletes a file",
+    "os.unlink": "deletes a file",
+    "os.rmdir": "deletes a directory",
+    "os.removedirs": "deletes directories",
+    "os.truncate": "truncates a file",
+    "os.rename": "renames a file",
+    "os.replace": "replaces a file",
+}
+#: Methods that delete, whatever they are called on. `pathlib.Path` is the
+#: motivating case (`Path(p).unlink()`), and the receiver is rarely a name this
+#: scan can resolve — so match on the method, and accept that a `.unlink()` on
+#: something else is a false positive. A warning that is occasionally redundant
+#: is much cheaper here than a deletion nobody was told about.
+_DESTRUCTIVE_FS_METHODS = {
+    "unlink": "deletes a file",
+    "rmdir": "deletes a directory",
+    "rmtree": "deletes a directory tree",
+    "write_text": "overwrites a file",
+    "write_bytes": "overwrites a file",
+}
+_SHELL_EXEC_PREFIXES = ("subprocess.",)
+_SHELL_EXEC_CALLS = {
+    "os.system": "runs a shell command",
+    "os.popen": "runs a shell command",
+}
+#: `os.exec*` / `os.spawn*` — a family, matched by prefix.
+_SHELL_EXEC_OS_PREFIXES = ("os.exec", "os.spawn", "os.fork", "os.posix_spawn")
+_DYNAMIC_EXEC_CALLS = {
+    "eval": "evaluates code built at run time",
+    "exec": "executes code built at run time",
+    "compile": "compiles code built at run time",
+    "__import__": "imports a module chosen at run time",
+}
+_ENV_ACCESS_NAMES = {
+    "os.environ": "reads environment variables",
+    "os.getenv": "reads environment variables",
+    "os.environb": "reads environment variables",
+}
+#: Modules whose mere import means the step intends to talk to the network. The
+#: sandbox refuses egress unless the node's `network` param allows it, so this
+#: is a "your code will fail closed / you are about to widen egress" notice.
+_NETWORK_MODULES = frozenset(
+    {"socket", "urllib", "http", "requests", "httpx", "aiohttp", "ftplib", "smtplib", "telnetlib"}
+)
+_WRITE_MODES = ("w", "a", "x", "+")
+
+
+def _dotted(node: ast.AST) -> str | None:
+    """`ast.Attribute`/`ast.Name` chain → `a.b.c`, or None if it is not one."""
+    parts: list[str] = []
+    current = node
+    while isinstance(current, ast.Attribute):
+        parts.append(current.attr)
+        current = current.value
+    if not isinstance(current, ast.Name):
+        return None
+    parts.append(current.id)
+    return ".".join(reversed(parts))
+
+
+class _SafetyVisitor(ast.NodeVisitor):
+    """AST walk collecting risky constructs.
+
+    Import aliases are resolved (`from shutil import rmtree as nuke` →
+    `shutil.rmtree`) because a generated body that imports a name directly is
+    the common shape, and a scan that only understood `module.attr` would miss
+    exactly the code most worth flagging.
+    """
+
+    def __init__(self) -> None:
+        self.findings: list[CodeSafetyFinding] = []
+        #: local name → the dotted path it actually refers to.
+        self._aliases: dict[str, str] = {}
+
+    def _add(self, category: str, symbol: str, line: int, message: str) -> None:
+        # One finding per (category, symbol): a loop calling `os.remove` ten
+        # times is one thing to tell the user about, not ten.
+        if any(f.category == category and f.symbol == symbol for f in self.findings):
+            return
+        self.findings.append(
+            CodeSafetyFinding(category=category, symbol=symbol, line=line, message=message)
+        )
+
+    def _resolve(self, dotted: str) -> str:
+        head, _, rest = dotted.partition(".")
+        target = self._aliases.get(head)
+        if target is None:
+            return dotted
+        return f"{target}.{rest}" if rest else target
+
+    def visit_Import(self, node: ast.Import) -> None:
+        for alias in node.names:
+            self._aliases[alias.asname or alias.name.split(".")[0]] = alias.name
+            self._flag_network_module(alias.name, node.lineno)
+        self.generic_visit(node)
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        module = node.module or ""
+        for alias in node.names:
+            self._aliases[alias.asname or alias.name] = f"{module}.{alias.name}".lstrip(".")
+        self._flag_network_module(module, node.lineno)
+        self.generic_visit(node)
+
+    def _flag_network_module(self, module: str, line: int) -> None:
+        root = module.split(".")[0]
+        if root in _NETWORK_MODULES:
+            self._add(
+                "network",
+                root,
+                line,
+                f"reaches the network (`{root}`) — the step needs internet access turned on",
+            )
+
+    def visit_Attribute(self, node: ast.Attribute) -> None:
+        dotted = _dotted(node)
+        if dotted is not None:
+            resolved = self._resolve(dotted)
+            if (reason := _ENV_ACCESS_NAMES.get(resolved)) is not None:
+                self._add("env_access", resolved, node.lineno, reason)
+        self.generic_visit(node)
+
+    def visit_Name(self, node: ast.Name) -> None:
+        resolved = self._resolve(node.id)
+        if (reason := _ENV_ACCESS_NAMES.get(resolved)) is not None:
+            self._add("env_access", resolved, node.lineno, reason)
+        self.generic_visit(node)
+
+    def visit_Call(self, node: ast.Call) -> None:
+        dotted = _dotted(node.func)
+        resolved = self._resolve(dotted) if dotted is not None else None
+        if resolved is not None:
+            self._visit_dotted_call(node, resolved)
+        # The method rule is the fallback for a receiver this scan cannot name
+        # (`Path(p).unlink()`, `p.unlink()`). Skipped when the dotted form was
+        # already recognised, so `shutil.rmtree` is one finding, not two.
+        if isinstance(node.func, ast.Attribute) and resolved not in _DESTRUCTIVE_FS_CALLS:
+            method = node.func.attr
+            if (reason := _DESTRUCTIVE_FS_METHODS.get(method)) is not None:
+                self._add("destructive_fs", f".{method}()", node.lineno, reason)
+        self.generic_visit(node)
+
+    def _visit_dotted_call(self, node: ast.Call, resolved: str) -> None:
+        if (reason := _DESTRUCTIVE_FS_CALLS.get(resolved)) is not None:
+            self._add("destructive_fs", resolved, node.lineno, reason)
+        if (reason := _SHELL_EXEC_CALLS.get(resolved)) is not None:
+            self._add("shell_exec", resolved, node.lineno, reason)
+        elif resolved.startswith(_SHELL_EXEC_PREFIXES) or resolved.startswith(
+            _SHELL_EXEC_OS_PREFIXES
+        ):
+            self._add("shell_exec", resolved, node.lineno, "starts another process")
+        if (reason := _DYNAMIC_EXEC_CALLS.get(resolved)) is not None:
+            self._add("dynamic_exec", resolved, node.lineno, reason)
+        if resolved.split(".")[0] in _NETWORK_MODULES:
+            root = resolved.split(".")[0]
+            self._add(
+                "network",
+                root,
+                node.lineno,
+                f"reaches the network (`{root}`) — the step needs internet access turned on",
+            )
+        if resolved == "open":
+            self._flag_open(node)
+
+    def _flag_open(self, node: ast.Call) -> None:
+        """`open(path, "w")` on a path that is not relative to the step's own
+        scratch directory. A relative path is where the sandbox confines writes
+        anyway, so flagging it would warn about the normal case."""
+        mode = None
+        if len(node.args) > 1 and isinstance(node.args[1], ast.Constant):
+            mode = node.args[1].value
+        for keyword in node.keywords:
+            if keyword.arg == "mode" and isinstance(keyword.value, ast.Constant):
+                mode = keyword.value.value
+        if not isinstance(mode, str) or not any(flag in mode for flag in _WRITE_MODES):
+            return
+        target = node.args[0] if node.args else None
+        # Only a literal path can be judged; anything computed is left alone
+        # rather than guessed at (warn-not-block means precision matters more
+        # than recall — a noisy scan gets ignored).
+        if not isinstance(target, ast.Constant) or not isinstance(target.value, str):
+            return
+        path = target.value
+        if not (path.startswith("/") or path.startswith("~") or path.startswith("..")):
+            return
+        self._add(
+            "destructive_fs",
+            f'open("{path}", "{mode}")',
+            node.lineno,
+            "writes outside the step's own directory",
+        )
+
+
+def scan_code_safety(code: str) -> list[CodeSafetyFinding]:
+    """Flag risky constructs in one Python code body — warn, never block.
+
+    Un-parseable code yields nothing: `check_code` has already blocked the op
+    with the syntax error, so there is no body to warn about yet. JavaScript is
+    not scanned in wave 1; a JS body lands with an open item saying so.
+    """
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []
+    visitor = _SafetyVisitor()
+    visitor.visit(tree)
+    return sorted(visitor.findings, key=lambda finding: (finding.line, finding.category))
 
 
 # -- helpers ----------------------------------------------------------------

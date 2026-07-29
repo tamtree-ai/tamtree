@@ -9,7 +9,7 @@ later streams as `flow_edit`/`composer_done` is built on that.
 from typing import Any
 
 import pytest
-from tamtree_ai.composer import ComposerDraft, check_code
+from tamtree_ai.composer import ComposerDraft, check_code, scan_code_safety
 from tamtree_ai.testing.composer_fixtures import (
     OP_SEQUENCES,
     apply_sequence,
@@ -503,6 +503,83 @@ def test_javascript_bodies_skip_the_python_gate() -> None:
     result = subject.add_node(CODE, {"language": "javascript", "code": "items = items.map(x => x)"})
 
     assert result.ok
+
+
+# -- the destructive-code guardrail ------------------------------------------
+
+
+def categories(code: str) -> set[str]:
+    return {finding.category for finding in scan_code_safety(code)}
+
+
+def test_a_plain_items_transform_is_clean() -> None:
+    """The common case must be silent — a scan that cries wolf gets ignored,
+    and every finding here costs the user an open item to read."""
+    code = "items = [{'json': {'n': len(item['json'])}} for item in items]"
+
+    assert scan_code_safety(code) == []
+
+
+def test_deleting_files_is_flagged_with_the_call_that_does_it() -> None:
+    findings = scan_code_safety("import shutil\nshutil.rmtree('/data')\nitems = items")
+
+    destructive = [f for f in findings if f.category == "destructive_fs"]
+    assert [f.symbol for f in destructive] == ["shutil.rmtree"]
+    assert destructive[0].line == 2
+    assert "deletes" in destructive[0].message
+
+
+def test_an_imported_alias_resolves_to_the_dotted_call() -> None:
+    """`from shutil import rmtree as nuke` is exactly the shape a scan that
+    only understood `module.attr` would miss."""
+    assert "destructive_fs" in categories("from shutil import rmtree as nuke\nnuke('/data')")
+
+
+def test_shell_execution_is_flagged_across_the_family() -> None:
+    assert "shell_exec" in categories("import subprocess\nsubprocess.run(['ls'])")
+    assert "shell_exec" in categories("import os\nos.system('ls')")
+    assert "shell_exec" in categories("import os\nos.execv('/bin/ls', [])")
+
+
+def test_dynamic_execution_and_env_reads_are_flagged() -> None:
+    assert "dynamic_exec" in categories("items = eval('1 + 1')")
+    assert "env_access" in categories("import os\nkey = os.environ['OPENAI_KEY']\nitems = items")
+    assert "env_access" in categories("import os\nkey = os.getenv('X')\nitems = items")
+
+
+def test_network_use_is_flagged_from_the_import_alone() -> None:
+    """The sandbox refuses egress unless the node's `network` param allows it,
+    so this warns about a step that would otherwise fail closed."""
+    findings = scan_code_safety("import requests\nitems = requests.get('https://x.test').json()")
+
+    assert [f.category for f in findings if f.category == "network"] == ["network"]
+    assert "internet access" in findings[0].message
+
+
+def test_a_relative_write_is_not_flagged_but_an_absolute_one_is() -> None:
+    """Writes land in the step's own scratch directory, which is where the
+    sandbox confines them anyway — only escaping that is worth a warning."""
+    assert scan_code_safety("open('out.csv', 'w').write('x')") == []
+    assert "destructive_fs" in categories("open('/etc/hosts', 'w').write('x')")
+    assert scan_code_safety("open('/etc/hosts').read()") == []
+
+
+def test_a_computed_path_is_left_alone() -> None:
+    """Warn-not-block means precision beats recall: guessing at a path built at
+    run time would warn on ordinary code and train the user to skim past."""
+    assert scan_code_safety("import os\npath = os.path.join('a', 'b')\nopen(path, 'w')") == []
+
+
+def test_a_repeated_call_is_one_finding() -> None:
+    code = "import os\nfor p in ('a', 'b'):\n    os.remove(p)\nos.remove('c')"
+
+    assert len([f for f in scan_code_safety(code) if f.symbol == "os.remove"]) == 1
+
+
+def test_unparseable_code_yields_nothing() -> None:
+    """`check_code` has already blocked the op with the syntax error; there is
+    no body to warn about yet."""
+    assert scan_code_safety("items = [\nfor") == []
 
 
 def test_a_non_code_node_never_runs_the_gate() -> None:

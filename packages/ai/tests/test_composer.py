@@ -497,8 +497,8 @@ def test_updating_code_reruns_the_gate() -> None:
 
 
 def test_javascript_bodies_skip_the_python_gate() -> None:
-    """SEC-D1's refusal is a prompt rule (phase 4); the Python linter must not
-    also fire on JS and produce a nonsense diagnostic."""
+    """JS is a supported language on the runtime (Deno); the Python linter must
+    not fire on it and produce a nonsense diagnostic."""
     subject = draft()
     result = subject.add_node(CODE, {"language": "javascript", "code": "items = items.map(x => x)"})
 

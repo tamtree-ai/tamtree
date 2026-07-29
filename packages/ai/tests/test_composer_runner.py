@@ -12,6 +12,7 @@ from typing import Any, cast
 from langchain_core.messages import AIMessage
 from tamtree_ai.composer import ComposerDraft
 from tamtree_ai.composer_prompt import (
+    CODE_NODE_GUIDE,
     MAX_TRANSCRIPT_CHARS,
     MAX_TRANSCRIPT_TURNS,
     build_composer_messages,
@@ -362,9 +363,44 @@ def test_the_prompt_states_the_rules_that_keep_the_composer_safe() -> None:
 
     assert "Never fill in credentials" in prompt
     assert "{{ $json.field }}" in prompt
-    assert "Python only" in prompt  # SEC-D1: no JavaScript bodies
-    assert "container sandbox" in prompt
+    assert "Write Python unless the user asks for JavaScript" in prompt
     assert "You do not run, save or publish anything" in prompt
+
+
+# -- the code-node guide (§20.3 phase 4 §1) ----------------------------------
+
+
+def test_the_code_guide_rides_along_when_the_flow_has_a_code_step() -> None:
+    draft = ComposerDraft(empty_flow(), catalog())
+    draft.add_node(CODE, {"code": "items = items"})
+
+    assert CODE_NODE_GUIDE in _prompt(draft=draft)
+
+
+def test_the_code_guide_stays_out_of_a_turn_that_is_not_about_code() -> None:
+    """Token discipline: ~450 tokens of sandbox detail is waste on "add a Slack
+    step", where the catalog line already says the type exists."""
+    assert CODE_NODE_GUIDE not in _prompt(user_message="add a Slack step at the end")
+
+
+def test_asking_for_code_pulls_the_guide_in_before_the_node_exists() -> None:
+    """The prompt is built once, before the model adds anything — so the user's
+    own words are the only signal that this turn is about to write a body."""
+    assert CODE_NODE_GUIDE in _prompt(user_message="write a python script to dedupe these")
+    assert CODE_NODE_GUIDE in _prompt(user_message="parse the CSV and compute a total")
+
+
+def test_the_code_guide_describes_the_sandbox_the_worker_actually_runs() -> None:
+    """Each claim is a line in `tamtree_nodes.code`; a guide that drifts from
+    the runtime produces code that fails with nothing the user can act on."""
+    assert "`items` and `inputs` already" in CODE_NODE_GUIDE
+    assert "packages" in CODE_NODE_GUIDE  # CN6: an undeclared import fails
+    assert '"off" (the default)' in CODE_NODE_GUIDE  # D-CN8 network levels
+    assert "network_hosts" in CODE_NODE_GUIDE
+    assert "scratch directory" in CODE_NODE_GUIDE
+    # JS is supported (Deno) — the plan's SEC-D1 refusal would now be a lie.
+    assert "JavaScript is genuinely supported" in CODE_NODE_GUIDE
+    assert "deletes files, runs shell commands" in CODE_NODE_GUIDE
 
 
 def test_a_crew_prompt_adds_the_crew_rules() -> None:

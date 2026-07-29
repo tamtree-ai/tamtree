@@ -21,9 +21,10 @@ from typing import Any
 
 from tamtree_sdk import NodeInstance, NodeManifest, ParamField
 
-from tamtree_ai.composer import ComposerDraft
+from tamtree_ai.composer import CODE_NODE_TYPE, ComposerDraft
 
 __all__ = [
+    "CODE_NODE_GUIDE",
     "MAX_TRANSCRIPT_CHARS",
     "MAX_TRANSCRIPT_TURNS",
     "build_composer_messages",
@@ -65,16 +66,48 @@ Hard rules:
 - Values may reference earlier steps with expressions like `{{ $json.field }}`.
   Write them as plain strings — they are stored verbatim and evaluated at run
   time. Do not try to compute them yourself.
-- Code steps are **Python only**. Their body runs in a container sandbox where
-  `items` (the incoming items) and `inputs` (the step's Input Data) are already
-  bound, and setting `items` is what the next step receives. If the user asks
-  for JavaScript, say that this sandbox runs Python and offer the Python
-  equivalent.
+- Code steps run in a sandbox where `items` (the incoming items) and `inputs`
+  (the step's Input Data) are already bound, and setting `items` is what the
+  next step receives. Write Python unless the user asks for JavaScript.
 - You do not run, save or publish anything. Your edits land on the user's canvas
   as a draft they review and save.
 
 When you are done, reply in one or two sentences: what you changed, and what the
 user still has to do (credentials, dropdowns, values you could not know)."""
+
+#: Injected only when the turn is plausibly about code (§20.3 phase 4 §1): the
+#: flow already has a code step, one is selected, or the user's message asks for
+#: one. It is ~450 tokens, which is worth paying when the model is about to write
+#: a body and pure waste on "add a Slack step".
+#:
+#: Every claim here is checked against `tamtree_nodes.code` — the runtime is the
+#: contract, and a guide that describes a sandbox the worker does not have
+#: produces code that fails at run time with no diagnostic the user can act on.
+CODE_NODE_GUIDE = """\
+Writing a code step (tamtree.code):
+- The body runs in a sandboxed subprocess with `items` and `inputs` already
+  bound. `items` is a list of `{"json": {...}}` dicts from the previous step;
+  whatever `items` holds when the body ends is what the next step receives.
+  Assign to `items` — there is nothing to return.
+- `print` goes to the step's log, not into the data.
+- `language` is "python" (the default) or "javascript". Write Python unless the
+  user asks for JavaScript. JavaScript is genuinely supported, but it needs the
+  Deno runtime installed on the worker, and this Composer does not lint or
+  test-run JS the way it does Python — say so when you write it.
+- The standard library is always importable. Anything else must be declared in
+  the `packages` param (PyPI names for Python, npm for JavaScript) or the import
+  fails at run time. Prefer the standard library when it does the job.
+- The sandbox blocks outbound network access unless the step's `network` param
+  allows it: "off" (the default), "allowlist" together with `network_hosts`, or
+  "full". Only widen it when the user asked for outbound calls, and prefer
+  listing the hosts over full access.
+- File writes are confined to the step's own scratch directory and do not
+  survive the run. Use relative paths; never write to an absolute path.
+- Params you may set: `code`, `language`, `packages`, `timeout_s` (default 30),
+  `network` / `network_hosts`, `input_data`.
+- Do not write code that deletes files, runs shell commands, or reads
+  environment variables unless the user explicitly asked for it. If they did,
+  write it and say plainly what it does — the user is warned either way."""
 
 _CREW_RULES = """\
 This is a crew, not a pipeline. A crew has exactly one lead Agent, and it starts
@@ -222,6 +255,30 @@ def _workspace_section(
     return "\n".join(lines)
 
 
+#: Words that mean "this turn is about code" when the flow has no code step yet.
+#: Deliberately broad — a missed guide costs a body written against a sandbox
+#: the model guessed at, while a spurious one costs ~450 tokens.
+_CODE_INTENT_WORDS = (
+    "code",
+    "script",
+    "python",
+    "javascript",
+    "js ",
+    "regex",
+    "parse",
+    "transform",
+    "compute",
+    "calculate",
+)
+
+
+def _wants_code(user_message: str | None) -> bool:
+    if not user_message:
+        return False
+    lowered = user_message.lower()
+    return any(word in lowered for word in _CODE_INTENT_WORDS)
+
+
 def build_composer_prompt(
     *,
     draft: ComposerDraft,
@@ -230,6 +287,7 @@ def build_composer_prompt(
     agents: Sequence[Mapping[str, Any]] = (),
     model_profiles: Sequence[Mapping[str, Any]] = (),
     flows: Sequence[Mapping[str, Any]] = (),
+    user_message: str | None = None,
 ) -> str:
     """The system prompt for one composer turn."""
     sections = [_RULES]
@@ -240,6 +298,9 @@ def build_composer_prompt(
     selected = draft.node(selected_node_id) if selected_node_id else None
     if selected is not None:
         in_flow.add(selected.type)
+
+    if CODE_NODE_TYPE in in_flow or _wants_code(user_message):
+        sections.append(CODE_NODE_GUIDE)
 
     catalog = [
         catalog_line(manifest)

@@ -788,8 +788,11 @@ class ComposerDraft:
     def _code_gate(
         self, node_type: str, supplied: Mapping[str, Any], merged: Mapping[str, Any]
     ) -> _CodeGate:
-        """Lint a code node's body whenever this op sets one. Only Python is
-        linted — JavaScript is refused at the prompt level (SEC-D1)."""
+        """Lint a code node's body whenever this op sets one.
+
+        Python only. JavaScript *is* supported by the runtime (Deno, with the
+        full SEC-D1 control set), but `ast`/pyflakes cannot read it — so a JS
+        body lands unlinted and the prompt tells the model to say so."""
         if node_type != CODE_NODE_TYPE or _CODE_PARAM not in supplied:
             return _CodeGate([], [])
         language = str(merged.get(_LANGUAGE_PARAM) or "python")

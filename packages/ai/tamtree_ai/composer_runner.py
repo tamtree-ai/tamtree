@@ -451,6 +451,9 @@ class ComposerRunner:
             agents=document.get("agents") or [],
             model_profiles=document.get("model_profiles") or [],
             flows=document.get("flows") or [],
+            # Decides whether the code-node guide is worth its tokens this turn
+            # (the flow's own contents are the other half of that test).
+            user_message=str(document.get("content") or ""),
         )
         graph = create_agent(
             model=self._model_factory(profile),

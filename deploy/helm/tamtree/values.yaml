@@ -322,6 +322,11 @@ api:
   nodeSelector: {}
   tolerations: []
   affinity: {}
+  # Scheduling priority under contention. Empty uses the cluster default.
+  # A multi-tenant deployment wants the control path (api/webhook) above
+  # tenant workers, or a full cluster evicts arbitrarily — see
+  # docs/ops/saas-reference.md.
+  priorityClassName: ""
 
 # -- Roles: webhook ----------------------------------------------------------
 webhook:
@@ -340,6 +345,11 @@ webhook:
   nodeSelector: {}
   tolerations: []
   affinity: {}
+  # Scheduling priority under contention. Empty uses the cluster default.
+  # A multi-tenant deployment wants the control path (api/webhook) above
+  # tenant workers, or a full cluster evicts arbitrarily — see
+  # docs/ops/saas-reference.md.
+  priorityClassName: ""
 
 # -- Roles: worker pools -----------------------------------------------------
 # Each pool is one Deployment of `tamtree worker --queues <queues> [--namespace

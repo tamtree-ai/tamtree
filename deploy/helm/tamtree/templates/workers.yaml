@@ -51,6 +51,9 @@ spec:
       volumes:
         {{- include "tamtree.writableVolumes" $ | nindent 8 }}
       {{- include "tamtree.topologySpread" (dict "root" $ "component" (printf "worker-%s" $name)) | nindent 6 }}
+      {{- with $pool.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       {{- with $pool.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

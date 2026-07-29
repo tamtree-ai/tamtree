@@ -43,7 +43,8 @@ module "eks" {
     }
   }
 
-  eks_managed_node_groups = {
+  # `default` plus whatever the caller adds — see var.extra_node_groups.
+  eks_managed_node_groups = merge({
     default = {
       ami_type       = var.node_ami_type
       instance_types = var.node_instance_types
@@ -58,7 +59,7 @@ module "eks" {
         "tamtree.io/pool" = "default"
       }
     }
-  }
+  }, var.extra_node_groups)
 }
 
 # IRSA for the EBS CSI driver: the controller assumes this role through the

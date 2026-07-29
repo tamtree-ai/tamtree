@@ -3,6 +3,19 @@ output "cluster_name" {
   value       = module.eks.cluster_name
 }
 
+# Exposed so a stack that *extends* this one (saas-reference) can configure its
+# own Kubernetes provider against the cluster this one builds, rather than
+# duplicating the cluster.
+output "cluster_endpoint" {
+  description = "Kubernetes API endpoint."
+  value       = module.eks.cluster_endpoint
+}
+
+output "cluster_certificate_authority_data" {
+  description = "Base64 CA bundle for the API server."
+  value       = module.eks.cluster_certificate_authority_data
+}
+
 output "kubeconfig_command" {
   description = "Point kubectl at the cluster."
   value       = "aws eks update-kubeconfig --name ${module.eks.cluster_name} --region ${var.region}"

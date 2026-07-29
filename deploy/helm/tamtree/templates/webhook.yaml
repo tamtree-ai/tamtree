@@ -59,6 +59,9 @@ spec:
       volumes:
         {{- include "tamtree.writableVolumes" . | nindent 8 }}
       {{- include "tamtree.topologySpread" (dict "root" . "component" "webhook") | nindent 6 }}
+      {{- with .Values.webhook.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       {{- with .Values.webhook.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

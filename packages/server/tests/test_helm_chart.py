@@ -803,3 +803,42 @@ def test_service_account_annotations_reach_the_manifest() -> None:
     assert (
         sas[0]["metadata"]["annotations"]["eks.amazonaws.com/role-arn"] == "arn:aws:iam::1:role/x"
     )
+
+
+# --- P9.3 scheduling priority (multi-tenant contention) ---------------------
+
+
+def test_no_priority_class_is_rendered_by_default() -> None:
+    """Most clusters have no PriorityClasses, and naming one that does not exist
+    makes the pod unschedulable. Empty must stay empty."""
+    for deployment in _app_deployments():
+        assert "priorityClassName" not in deployment["spec"]["template"]["spec"]
+
+
+def test_priority_class_reaches_every_role_that_takes_one() -> None:
+    """The multi-tenant posture needs the control path to outrank tenant
+    workers, or a full cluster evicts whatever is convenient — and if that is
+    the api, every tenant is down rather than one
+    (docs/ops/saas-reference.md).
+    """
+    by_component = {
+        d["metadata"]["labels"]["app.kubernetes.io/component"]: d
+        for d in _app_deployments(
+            "--set",
+            "api.priorityClassName=tamtree-system",
+            "--set",
+            "webhook.priorityClassName=tamtree-system",
+            "--set",
+            "workers.default.priorityClassName=tamtree-pooled",
+        )
+    }
+    assert by_component["api"]["spec"]["template"]["spec"]["priorityClassName"] == "tamtree-system"
+    assert (
+        by_component["webhook"]["spec"]["template"]["spec"]["priorityClassName"] == "tamtree-system"
+    )
+    assert (
+        by_component["worker-default"]["spec"]["template"]["spec"]["priorityClassName"]
+        == "tamtree-pooled"
+    )
+    # A pool that was not given one must not inherit another pool's.
+    assert "priorityClassName" not in by_component["worker-crew"]["spec"]["template"]["spec"]

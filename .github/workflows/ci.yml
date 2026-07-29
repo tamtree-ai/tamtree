@@ -403,6 +403,9 @@ jobs:
           - deploy/tofu/stacks/do-single-vm
           - deploy/tofu/stacks/aws-eks
           - deploy/tofu/stacks/gcp-gke
+          # Reference architecture — validate-only. There is no apply step in any
+          # workflow, and the stack declares no backend, so this is structural.
+          - deploy/tofu/stacks/saas-reference
     steps:
       - uses: actions/checkout@v4
       - uses: opentofu/setup-opentofu@v1

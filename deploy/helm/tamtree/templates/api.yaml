@@ -59,6 +59,9 @@ spec:
       volumes:
         {{- include "tamtree.writableVolumes" . | nindent 8 }}
       {{- include "tamtree.topologySpread" (dict "root" . "component" "api") | nindent 6 }}
+      {{- with .Values.api.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       {{- with .Values.api.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

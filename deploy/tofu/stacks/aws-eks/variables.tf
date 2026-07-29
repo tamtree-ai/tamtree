@@ -117,6 +117,19 @@ variable "node_desired_size" {
   default     = 2
 }
 
+variable "extra_node_groups" {
+  description = <<-EOT
+    Additional managed node groups, merged with the `default` one.
+
+    The extension point the saas-reference stack builds tiered pools on:
+    tainted node groups per tenant tier, so a dedicated tenant's workers land on
+    nodes nobody else shares. Shaped exactly like the upstream module's
+    `eks_managed_node_groups` entries.
+  EOT
+  type        = any
+  default     = {}
+}
+
 variable "node_disk_size" {
   description = "GB of EBS per node. The image is ~230 MB compressed but layers, logs and the emptyDir scratch volumes share this disk."
   type        = number

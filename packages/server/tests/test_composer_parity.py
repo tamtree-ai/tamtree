@@ -14,11 +14,23 @@ topology, because those are mid-build states the user finishes in the editor
 issue is a parity break and fails here.
 """
 
-from typing import Any
+from typing import Any, cast
 
 import pytest
+from langchain_core.messages import AIMessage
 from tamtree_ai.composer import ComposerDraft
-from tamtree_ai.testing.composer_fixtures import OP_SEQUENCES, apply_sequence, catalog, empty_flow
+from tamtree_ai.composer_runner import COMPOSER_INPUT_KEY, ComposerRunner
+from tamtree_ai.testing.composer_fixtures import (
+    OP_SEQUENCES,
+    FixedProfiles,
+    MemoryObjectStore,
+    RecordingEvents,
+    StaticRegistry,
+    apply_sequence,
+    catalog,
+    empty_flow,
+)
+from tamtree_ai.testing.fakes import FakeModel
 from tamtree_engine.graph import (
     _CREW_DEAD_STEP,
     _CREW_NO_LEAD,
@@ -28,6 +40,7 @@ from tamtree_engine.graph import (
     ValidationIssue,
     validate_flow,
 )
+from tamtree_sdk import FlowDefinition
 
 _CREW_ADVISORIES = frozenset({_CREW_NO_LEAD, _CREW_SECOND_LEAD, _CREW_TRIGGER, _CREW_DEAD_STEP})
 
@@ -106,3 +119,74 @@ def test_the_composer_refuses_what_the_validator_refuses() -> None:
 
     assert not any(result.ok for result in rejected)
     validate_flow(draft.definition, catalog())
+
+
+async def test_a_whole_scripted_turn_ends_at_an_engine_valid_definition() -> None:
+    """The phase-1 accept criterion end to end: a FakeModel turn — including a
+    rejected op it recovers from — produces a `composer_done.definition` the
+    real validator accepts."""
+    store = MemoryObjectStore()
+    store.docs[COMPOSER_INPUT_KEY.format(workspace_id="ws-1", turn_id="turn-1")] = {
+        "flow_type": "pipeline",
+        "content": "fetch the orders and post the count to Slack",
+        "messages": [],
+    }
+    events = RecordingEvents()
+    runner = ComposerRunner(
+        registry=cast(Any, StaticRegistry()),
+        models=cast(Any, FixedProfiles()),
+        object_store=cast(Any, store),
+        events=events,
+        model_factory=lambda profile: FakeModel(
+            responses=[
+                _tool_call("add_node", {"node_type": "tamtree-nodes.schedule"}),
+                _tool_call(
+                    "add_node",
+                    {
+                        "node_type": "tamtree-nodes.http",
+                        "params": {"url": "https://example.test/orders"},
+                        "after_node_id": "schedule_1",
+                    },
+                ),
+                _tool_call(
+                    "add_node",
+                    {
+                        "node_type": "tamtree.code",
+                        "params": {"code": "items = [{'n': len(items)}]"},
+                        "after_node_id": "http_1",
+                    },
+                ),
+                # Rejected: a port the manifest does not declare.
+                _tool_call(
+                    "connect_nodes",
+                    {"from_node": "http_1", "to_node": "code_1", "from_port": "body"},
+                ),
+                _tool_call(
+                    "add_node",
+                    {
+                        "node_type": "tamtree-nodes.slack",
+                        "params": {"text": "{{ $json.n }} orders"},
+                        "after_node_id": "code_1",
+                    },
+                ),
+                AIMessage(content="Built it — connect your Slack account to finish."),
+            ]
+        ),
+    )
+
+    await runner.run_turn({"workspace_id": "ws-1", "turn_id": "turn-1"}, heartbeat=lambda: None)
+
+    done = events.of("composer_done")[0]
+    assert done.status == "applied"
+    definition = FlowDefinition.model_validate(done.definition)
+    assert [node.id for node in definition.nodes] == [
+        "schedule_1",
+        "http_1",
+        "code_1",
+        "slack_1",
+    ]
+    assert not _parity_breaks(definition)
+
+
+def _tool_call(name: str, args: dict[str, Any]) -> AIMessage:
+    return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": f"call-{name}"}])

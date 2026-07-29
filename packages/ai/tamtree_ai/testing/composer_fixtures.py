@@ -20,7 +20,17 @@ from tamtree_sdk import FlowDefinition, NodeManifest
 
 from tamtree_ai.composer import ComposerDraft, OpResult
 
-__all__ = ["OP_SEQUENCES", "apply_sequence", "catalog", "empty_flow"]
+__all__ = [
+    "FAKE_PROFILE",
+    "OP_SEQUENCES",
+    "FixedProfiles",
+    "MemoryObjectStore",
+    "RecordingEvents",
+    "StaticRegistry",
+    "apply_sequence",
+    "catalog",
+    "empty_flow",
+]
 
 _MANIFESTS: list[dict[str, Any]] = [
     {
@@ -136,6 +146,100 @@ def empty_flow(flow_type: str = "pipeline") -> FlowDefinition:
     return FlowDefinition.model_validate(
         {"flow_type": flow_type, "nodes": [], "connections": [], "nodes_in_order": []}
     )
+
+
+# -- turn doubles ------------------------------------------------------------
+# Shared for the same reason as the catalog: `packages/server`'s parity test
+# replays a whole scripted turn and hands its `composer_done` definition to the
+# real validator, so both suites must drive the runner identically. All four
+# are deliberately langchain-free.
+
+
+class MemoryObjectStore:
+    """`ObjectStore` double — the composer only ever reads its input doc."""
+
+    def __init__(self) -> None:
+        self.docs: dict[str, Any] = {}
+
+    async def put_json(self, key: str, value: Any) -> None:
+        self.docs[key] = value
+
+    async def get_json(self, key: str) -> Any | None:
+        return self.docs.get(key)
+
+    async def put_bytes(self, key: str, data: bytes) -> None:  # pragma: no cover - unused
+        raise NotImplementedError
+
+    async def get_bytes(self, key: str) -> bytes | None:  # pragma: no cover - unused
+        raise NotImplementedError
+
+
+class FixedProfiles:
+    """`ProfileSource` double. `None` stands for a workspace with no model
+    profile at all — the D-CO6 empty state."""
+
+    def __init__(self, profile: dict[str, Any] | None = None) -> None:
+        self.profile = profile if profile is not None else dict(FAKE_PROFILE)
+        self.asked: list[str | None] = []
+
+    async def resolve_profile(
+        self, workspace_id: str, name: str | None = None
+    ) -> dict[str, Any] | None:
+        self.asked.append(name)
+        return dict(self.profile) if self.profile else None
+
+    async def resolve_route(
+        self, workspace_id: str, *, tier: str | None = None, profile_name: str | None = None
+    ) -> list[dict[str, Any]]:  # pragma: no cover - a turn resolves a profile, not a route
+        return [dict(self.profile)] if self.profile else []
+
+    async def resolve_pricing(self, provider: str, model: str) -> dict[str, Any] | None:
+        return None  # unpriced: turn cost stays 0
+
+
+class StaticRegistry:
+    """The one registry method a turn uses: `nodes()` → impls with manifests."""
+
+    def __init__(self, manifests: dict[str, NodeManifest] | None = None) -> None:
+        self._nodes = {
+            name: _NodeImpl(manifest) for name, manifest in (manifests or catalog()).items()
+        }
+
+    def nodes(self) -> dict[str, Any]:
+        return dict(self._nodes)
+
+
+class _NodeImpl:
+    def __init__(self, manifest: NodeManifest) -> None:
+        self.manifest = manifest
+
+
+class RecordingEvents:
+    """`EventSink` double, with `of()` for asserting the turn's choreography."""
+
+    def __init__(self) -> None:
+        self.lifecycle: list[Any] = []
+        self.tokens: list[Any] = []
+
+    async def publish(self, event: Any, *, workspace_id: str = "ws-1") -> str:
+        self.lifecycle.append(event)
+        return f"1-{len(self.lifecycle)}"
+
+    async def publish_token(self, event: Any) -> None:
+        self.tokens.append(event)
+
+    def of(self, name: str) -> list[Any]:
+        return [event for event in self.lifecycle if event.event == name]
+
+
+#: The profile `FixedProfiles` hands back — the FakeModel ignores it, but the
+#: runner resolves one before it builds anything (§7: worker-side, never API).
+FAKE_PROFILE: dict[str, Any] = {
+    "name": "default",
+    "provider": "fake",
+    "model": "fake-1",
+    "params": {},
+}
 
 
 #: `(name, flow_type, [(method, kwargs), ...])`. Every op here is one the draft

@@ -24,85 +24,22 @@ from tamtree_ai.composer_runner import (
     MAX_MODEL_CALLS,
     ComposerRunner,
 )
-from tamtree_ai.testing.composer_fixtures import catalog, empty_flow
+from tamtree_ai.testing.composer_fixtures import (
+    FixedProfiles,
+    MemoryObjectStore,
+    RecordingEvents,
+    StaticRegistry,
+    catalog,
+    empty_flow,
+)
 from tamtree_ai.testing.fakes import FakeModel
-from tamtree_sdk import FlowDefinition, NodeManifest, PluginRegistry
-from tamtree_sdk.events import RunEvent, TokenEvent
+from tamtree_sdk import FlowDefinition, PluginRegistry
 
 WORKSPACE = "ws-1"
 TURN = "turn-1"
 HTTP = "tamtree-nodes.http"
 CODE = "tamtree.code"
 SLACK = "tamtree-nodes.slack"
-PROFILE = {"name": "default", "provider": "fake", "model": "fake-1", "params": {}}
-
-
-class MemoryObjectStore:
-    def __init__(self) -> None:
-        self.docs: dict[str, Any] = {}
-
-    async def put_json(self, key: str, value: Any) -> None:
-        self.docs[key] = value
-
-    async def get_json(self, key: str) -> Any | None:
-        return self.docs.get(key)
-
-    async def put_bytes(self, key: str, data: bytes) -> None:  # pragma: no cover - unused
-        raise NotImplementedError
-
-    async def get_bytes(self, key: str) -> bytes | None:  # pragma: no cover - unused
-        raise NotImplementedError
-
-
-class FixedProfiles:
-    def __init__(self, profile: dict[str, Any] | None = None) -> None:
-        self.profile = profile
-        self.asked: list[str | None] = []
-
-    async def resolve_profile(
-        self, workspace_id: str, name: str | None = None
-    ) -> dict[str, Any] | None:
-        self.asked.append(name)
-        return dict(self.profile) if self.profile else None
-
-    async def resolve_route(
-        self, workspace_id: str, *, tier: str | None = None, profile_name: str | None = None
-    ) -> list[dict[str, Any]]:  # pragma: no cover - the composer resolves a profile, not a route
-        return [dict(self.profile)] if self.profile else []
-
-    async def resolve_pricing(self, provider: str, model: str) -> dict[str, Any] | None:
-        return None  # unpriced: turn cost stays 0
-
-
-class StaticRegistry:
-    """The one method the runner uses: `nodes()` → impls carrying manifests."""
-
-    def __init__(self, manifests: dict[str, NodeManifest]) -> None:
-        self._nodes = {name: _Impl(manifest) for name, manifest in manifests.items()}
-
-    def nodes(self) -> dict[str, Any]:
-        return dict(self._nodes)
-
-
-class _Impl:
-    def __init__(self, manifest: NodeManifest) -> None:
-        self.manifest = manifest
-
-
-class RecordingEvents:
-    def __init__(self) -> None:
-        self.lifecycle: list[RunEvent] = []
-        self.tokens: list[TokenEvent] = []
-
-    async def publish(self, event: RunEvent, *, workspace_id: str = WORKSPACE) -> str:
-        self.lifecycle.append(event)
-        return f"1-{len(self.lifecycle)}"
-
-    async def publish_token(self, event: TokenEvent) -> None:
-        self.tokens.append(event)
-
-    def of(self, name: str) -> list[Any]:
-        return [event for event in self.lifecycle if event.event == name]
 
 
 def _noop_heartbeat() -> None:
@@ -125,8 +62,8 @@ def _runner(
     }
     events = RecordingEvents()
     runner = ComposerRunner(
-        registry=cast(PluginRegistry, StaticRegistry(catalog())),
-        models=cast(Any, FixedProfiles(PROFILE)),
+        registry=cast(PluginRegistry, StaticRegistry()),
+        models=cast(Any, FixedProfiles()),
         object_store=cast(Any, store),
         events=events,
         model_factory=lambda profile: model,
@@ -365,7 +302,7 @@ async def test_flow_edit_detail_is_clipped() -> None:
 
 
 async def test_the_named_model_profile_is_the_one_resolved() -> None:
-    profiles = FixedProfiles(PROFILE)
+    profiles = FixedProfiles()
     store = MemoryObjectStore()
     store.docs[COMPOSER_INPUT_KEY.format(workspace_id=WORKSPACE, turn_id=TURN)] = {
         "flow_type": "pipeline",
@@ -373,7 +310,7 @@ async def test_the_named_model_profile_is_the_one_resolved() -> None:
         "model_profile_name": "cheap",
     }
     runner = ComposerRunner(
-        registry=cast(PluginRegistry, StaticRegistry(catalog())),
+        registry=cast(PluginRegistry, StaticRegistry()),
         models=cast(Any, profiles),
         object_store=cast(Any, store),
         events=RecordingEvents(),

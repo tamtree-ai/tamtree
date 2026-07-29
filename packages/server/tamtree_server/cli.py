@@ -255,6 +255,13 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         tool_runtime=tool_runtime,
         guardrails=guardrails,
     )
+    # §20.3: the composer keeps no state, so it needs no thread pool — just the
+    # catalog it composes against, the profile source (credentials decrypt
+    # worker-side only, I1), the object store its turn document is parked in,
+    # and the event sink its edits stream on.
+    composer = importlib.import_module("tamtree_ai.worker").build_composer_runner(
+        registry=registry, models=models, object_store=object_store, events=events
+    )
     return RuntimeContext(
         registry=registry,
         settings=EngineSettings(
@@ -282,6 +289,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         # share TAMTREE_ROOT_KEY for stored keys to resolve.
         models=models,
         crew=crew,
+        composer=composer,
         knowledge=PostgresKbStore(db_engine),
         ingestor=ServerIngestor(
             engine=db_engine,

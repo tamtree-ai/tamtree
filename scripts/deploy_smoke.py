@@ -49,6 +49,14 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base-url", default="http://localhost:8000")
     parser.add_argument("--timeout", type=float, default=120.0, help="run poll budget (s)")
+    parser.add_argument(
+        "--insecure",
+        action="store_true",
+        help=(
+            "skip TLS verification — for smoking the production overlay with "
+            "DOMAIN=localhost, where Caddy issues from its own internal CA"
+        ),
+    )
     args = parser.parse_args()
     base = args.base_url.rstrip("/")
 
@@ -56,7 +64,7 @@ def main() -> int:
     email = f"smoke-{suffix}@tamtree.test"
     # SEC-A4: mutating /api requests must carry the studio-client header.
     studio = {"X-Tamtree-Client": "studio"}
-    with httpx.Client(base_url=base, timeout=30.0) as client:
+    with httpx.Client(base_url=base, timeout=30.0, verify=not args.insecure) as client:
         # 1. Register a fresh workspace (sets the studio session cookie).
         reg = client.post(
             "/api/auth/register",
@@ -65,6 +73,21 @@ def main() -> int:
         )
         reg.raise_for_status()
         print(f"registered {email}")
+
+        # The session cookie is issued `Secure` whenever TAMTREE_ENV=prod, which
+        # is the shipped Compose default — so an HTTP client will not send it
+        # back over plain http://, and every authenticated call below 401s.
+        # Browsers do not have this problem against the quickstart, because they
+        # treat localhost as a secure context and store Secure cookies there
+        # anyway; a non-browser client applies the rule literally.
+        #
+        # Carrying the cookie in an explicit header reproduces the browser's
+        # behaviour rather than working around the server's: it keeps this smoke
+        # pointed at the shipped default (prod) instead of quietly re-testing a
+        # dev configuration nobody ships.
+        session = reg.cookies.get("tamtree_session") or client.cookies.get("tamtree_session")
+        if session:
+            studio["Cookie"] = f"tamtree_session={session}"
 
         # 2. Mint a /v1 API key (studio-session authenticated, one-time plaintext).
         key_resp = client.post(

@@ -1,0 +1,61 @@
+{{- /*
+P4.3: integrate with kube-prometheus-stack rather than bundling a stack (D-DI8).
+A chart that ships its own Prometheus fights the one the cluster already has.
+
+Doubly gated on purpose: the toggle AND the CRD. Without the CRD check, `helm
+install` fails outright on a cluster that has no Prometheus Operator — turning
+an optional integration into a hard dependency.
+*/ -}}
+{{- if and .Values.metrics.serviceMonitor.enabled (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1") }}
+{{- range $svc := list "api" "webhook" }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "tamtree.fullname" $ }}-{{ $svc }}
+  labels:
+    {{- include "tamtree.labels" $ | nindent 4 }}
+    {{- with $.Values.metrics.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "tamtree.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: {{ $svc }}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ $.Values.metrics.serviceMonitor.interval }}
+      scrapeTimeout: {{ $.Values.metrics.serviceMonitor.scrapeTimeout }}
+{{- end }}
+{{- if gt (int .Values.config.metricsPort) 0 }}
+---
+{{- /*
+The workers, and this one is not optional if you want run/step/token counters.
+prometheus_client registries are PER PROCESS: the api's /metrics carries only
+what the api recorded, so scraping the api alone leaves worker-side counters
+invisible. The worker has no HTTP server of its own — config.metricsPort is what
+makes it serve them at all, which is why this block is conditional on it.
+*/ -}}
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ include "tamtree.fullname" . }}-workers
+  labels:
+    {{- include "tamtree.labels" . | nindent 4 }}
+    {{- with .Values.metrics.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values: [worker-default, worker-ai, worker-system]
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: {{ .Values.metrics.serviceMonitor.interval }}
+{{- end }}
+{{- end }}

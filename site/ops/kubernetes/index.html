@@ -1,0 +1,1898 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Agent-first workflow orchestrator — self-host docs">
+      
+      
+      
+      
+        <link rel="prev" href="../single-server/">
+      
+      
+        <link rel="next" href="../cloud-providers/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+    
+    
+      
+        <title>Running on Kubernetes - Tamtree</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="green" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#running-on-kubernetes" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Tamtree" class="md-header__button md-logo" aria-label="Tamtree" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Tamtree
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Running on Kubernetes
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="green" data-md-color-accent="indigo"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="green" data-md-color-accent="indigo"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/tamtree/tamtree" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Tamtree" class="md-nav__button md-logo" aria-label="Tamtree" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Tamtree
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/tamtree/tamtree" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quickstart (Compose)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../self-hosting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Self-host production guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../plugin-developer-guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How to build a plugin
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../authoring-nodes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Authoring nodes & tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../triggers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Triggers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../polling-triggers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Polling triggers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../observability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Watching your workflows run
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../plugins/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP (client & server)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../widgets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embeddable widget
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cloud-extensibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cloud extensibility (what runs where)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../building-a-package/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building a package (end to end)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../building-a-plugin/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building a plugin (both tiers)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operations
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Operations
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../single-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Running on one server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Running on Kubernetes
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Running on Kubernetes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#choosing-a-preset" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Choosing a preset
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-you-must-supply-for-medium-and-large" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What you must supply for medium and large
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#bundled-infrastructure-and-why-it-is-hand-rolled" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bundled infrastructure, and why it is hand-rolled
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Bundled infrastructure, and why it is hand-rolled">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#bundled-minio-credentials" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bundled MinIO credentials
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#upgrades" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upgrades
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Upgrades">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#plugin-rollouts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Plugin rollouts
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#production-posture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Production posture
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Production posture">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#networkpolicy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        NetworkPolicy
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ephemeral-disk" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Ephemeral disk
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#setting-something-the-chart-does-not-have-a-value-for" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Setting something the chart does not have a value for
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Setting something the chart does not have a value for">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#values-validation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Values validation
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#autoscaling" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Autoscaling
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#monitoring" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Monitoring
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#known-limitations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Known limitations
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cloud-providers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Provisioning on a cloud provider
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../terraform/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Infrastructure as code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backup-restore/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backup and restore
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../monitoring/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Monitoring
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sizing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sizing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../costs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What it costs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../saas-reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SaaS reference architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deployment-review/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment review
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api-reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#choosing-a-preset" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Choosing a preset
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-you-must-supply-for-medium-and-large" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What you must supply for medium and large
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#bundled-infrastructure-and-why-it-is-hand-rolled" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bundled infrastructure, and why it is hand-rolled
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Bundled infrastructure, and why it is hand-rolled">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#bundled-minio-credentials" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bundled MinIO credentials
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#upgrades" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upgrades
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Upgrades">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#plugin-rollouts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Plugin rollouts
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#production-posture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Production posture
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Production posture">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#networkpolicy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        NetworkPolicy
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ephemeral-disk" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Ephemeral disk
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#setting-something-the-chart-does-not-have-a-value-for" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Setting something the chart does not have a value for
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Setting something the chart does not have a value for">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#values-validation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Values validation
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#autoscaling" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Autoscaling
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#monitoring" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Monitoring
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#known-limitations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Known limitations
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="running-on-kubernetes">Running on Kubernetes<a class="headerlink" href="#running-on-kubernetes" title="Permanent link">&para;</a></h1>
+<p>The Helm chart deploys the application tier as <strong>one Deployment per role</strong> — <code>api</code>, <code>webhook</code>, and
+one per worker pool — all from a <strong>single image</strong>, with the role selected by the container command.</p>
+<div class="highlight"><pre><span></span><code>helm<span class="w"> </span>install<span class="w"> </span>tamtree<span class="w"> </span>deploy/helm/tamtree<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-f<span class="w"> </span>deploy/helm/tamtree/values-medium.yaml<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--set<span class="w"> </span>secrets.existingSecret<span class="o">=</span>tamtree-prod-secrets
+</code></pre></div>
+<p>If you are running one server rather than a cluster, read
+<a href="../single-server/">Running on one server</a> instead. Compose is the better shape below the team
+band, not the lesser one.</p>
+<p><strong>If you do not have a cluster yet</strong>, <a href="../terraform/">Infrastructure as code</a> builds one — the
+<code>aws-eks</code> and <code>gcp-gke</code> stacks provision the cluster, the managed database, cache and object store,
+and install this chart on top with the values already wired together. This page is what you need
+when the cluster is yours and only the chart is ours.</p>
+<p><strong>And before you commit to this shape</strong>, read <a href="../costs/">What it costs</a>: the verified EKS floor is
+<strong>≈$285/month</strong> against <strong>≈€13</strong> for a single server carrying the same team band, and the control
+plane plus one NAT gateway cost more than the compute running the application. Kubernetes earns
+that when you need more workers than one machine holds, or when one host being a single point of
+failure is unacceptable — not before.</p>
+<h2 id="choosing-a-preset">Choosing a preset<a class="headerlink" href="#choosing-a-preset" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Preset</th>
+<th>Band</th>
+<th>Concurrent runs</th>
+<th>Bundled infra</th>
+<th>Posture</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>values-small.yaml</code></td>
+<td>hobby</td>
+<td>~10</td>
+<td><strong>on</strong></td>
+<td>1 replica/role, no PDB</td>
+</tr>
+<tr>
+<td><code>values-medium.yaml</code></td>
+<td>team</td>
+<td>~50</td>
+<td><strong>off</strong></td>
+<td>2 replicas, PDB + zone spread</td>
+</tr>
+<tr>
+<td><code>values-large.yaml</code></td>
+<td>org</td>
+<td>~250</td>
+<td><strong>off</strong></td>
+<td>3–4 replicas, + NetworkPolicy</td>
+</tr>
+</tbody>
+</table>
+<p>Pass exactly one with <code>-f</code>; each is a complete overlay for the roles it names.</p>
+<p><strong><code>small</code> needs the team band's hardware</strong> (~4 vCPU / 8 GB), not the hobby band's. The 2 vCPU /
+4 GB row in <a href="../sizing/">Sizing</a> was measured against Docker Compose, which carries no kubelet, no
+CNI and no control plane competing for the same box.</p>
+<p><strong><code>large</code>'s numbers are extrapolated, not measured.</strong> The largest workload ever measured saturated
+at ~150 concurrent users on a single host. Treat it as a starting configuration to load-test
+against, not a capacity plan.</p>
+<p><code>medium</code> is the default recommendation for a team install. It is the first preset that is honestly
+production-shaped: external Postgres, Redis, Temporal and object storage, two replicas of each HTTP
+role behind PodDisruptionBudgets, and zone-level topology spread.</p>
+<h2 id="what-you-must-supply-for-medium-and-large">What you must supply for <code>medium</code> and <code>large</code><a class="headerlink" href="#what-you-must-supply-for-medium-and-large" title="Permanent link">&para;</a></h2>
+<p>Both turn bundled infra <strong>off</strong>, so the install needs real backing services:</p>
+<div class="highlight"><pre><span></span><code>--set<span class="w"> </span>externalDatabase.url<span class="o">=</span>...<span class="w">          </span><span class="c1"># owner/admin, for migrations</span>
+--set<span class="w"> </span>externalDatabase.runtimeUrl<span class="o">=</span>...<span class="w">   </span><span class="c1"># tamtree_app   (api, webhook)</span>
+--set<span class="w"> </span>externalDatabase.engineUrl<span class="o">=</span>...<span class="w">    </span><span class="c1"># tamtree_engine (workers)</span>
+--set<span class="w"> </span>externalDatabase.threadsUrl<span class="o">=</span>...<span class="w">   </span><span class="c1"># tamtree_threads (ai-worker thread store)</span>
+--set<span class="w"> </span>externalRedis.url<span class="o">=</span>...
+--set<span class="w"> </span>config.temporal.address<span class="o">=</span>temporal-frontend.temporal.svc:7233
+--set<span class="w"> </span>config.objectStore.bucket<span class="o">=</span>...
+--set<span class="w"> </span>secrets.existingSecret<span class="o">=</span>tamtree-prod-secrets
+</code></pre></div>
+<p>The three runtime URLs are <strong>not</strong> optional convenience. SEC-C1 requires the application to connect
+as non-owner <code>NOBYPASSRLS</code> roles so Row-Level Security enforces tenant isolation; the production
+boot <strong>refuses</strong> a superuser runtime role. The chart's <code>provision-roles</code> Job mints those logins
+after migrations run, or you can pre-create them <code>WITH LOGIN</code>.</p>
+<h2 id="bundled-infrastructure-and-why-it-is-hand-rolled">Bundled infrastructure, and why it is hand-rolled<a class="headerlink" href="#bundled-infrastructure-and-why-it-is-hand-rolled" title="Permanent link">&para;</a></h2>
+<p>Postgres, Redis, Temporal and MinIO ship as first-class templates in this chart rather than as
+upstream sub-chart dependencies. That is a deliberate decision (D-DI15, reviewed and <strong>retracted</strong>
+2026-07-28), not an unfinished migration.</p>
+<p>The plan had been to depend on the Bitnami sub-charts while overriding every image to a maintained
+upstream one. That turned out not to be possible:</p>
+<ul>
+<li>The Bitnami charts now default to <strong>unpinned <code>bitnami/*:latest</code></strong> (the free catalog collapsed to a
+  moving tag in August 2025; versioned images moved to <code>bitnamilegacy</code>, frozen and unpatched).
+  Adopting them as-is reintroduces exactly the unpinned-image problem the rest of this work closed.</li>
+<li>The override escape hatch does not work, because the charts are contracts against the <strong>Bitnami
+  filesystem layout</strong>, not against the upstream software. The redis chart launches
+  <code>/opt/bitnami/scripts/start-scripts/start-master.sh</code>, mounts three <code>/opt/bitnami/redis/*</code> paths,
+  loads modules from a fourth and hardcodes uid 1001. Point the image at <code>library/redis</code> and none of
+  those paths exist.</li>
+</ul>
+<p>So the chart keeps ~200 lines it owns, pinned to maintained upstream images, and lints and templates
+<strong>offline</strong> — no <code>helm dependency build</code>, no <code>Chart.lock</code>, no third-party catalog policy in the
+supply chain. What is given up is the sub-charts' HA features (Postgres replication, Redis
+Sentinel), which matters less than it sounds: <code>medium</code> and <code>large</code> push you to managed Postgres and
+Redis, where HA is the provider's problem, and the bundled infra exists for demos and the kind
+smoke.</p>
+<p>The full evidence, with reproduction commands, is in
+<a href="../deployment-review/">Deployment review §8</a>.</p>
+<div class="admonition warning">
+<p class="admonition-title">Bundled infra is demo posture</p>
+<p>Single replica, one PVC each, and a Temporal <code>auto-setup</code> container. It is there so a first
+install works with nothing external — not because it is durable. Take backups
+(<a href="../backup-restore/">Backup and restore</a>) and move to managed services before you depend on it.</p>
+</div>
+<h3 id="bundled-minio-credentials">Bundled MinIO credentials<a class="headerlink" href="#bundled-minio-credentials" title="Permanent link">&para;</a></h3>
+<p>There is no default password any more. Leave <code>minio.auth.rootPassword</code> empty and the chart
+generates one into the release Secret, stable across upgrades. It doubles as the S3 secret key the
+application uses:</p>
+<div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>get<span class="w"> </span>secret<span class="w"> </span>&lt;release&gt;-tamtree-secret<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-o<span class="w"> </span><span class="nv">jsonpath</span><span class="o">=</span><span class="s1">&#39;{.data.AWS_SECRET_ACCESS_KEY}&#39;</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>base64<span class="w"> </span>-d
+</code></pre></div>
+<h2 id="upgrades">Upgrades<a class="headerlink" href="#upgrades" title="Permanent link">&para;</a></h2>
+<p>The role image is one artifact, so an upgrade is one tag change:</p>
+<div class="highlight"><pre><span></span><code>helm<span class="w"> </span>upgrade<span class="w"> </span>tamtree<span class="w"> </span>deploy/helm/tamtree<span class="w"> </span>-f<span class="w"> </span>values-medium.yaml<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--set<span class="w"> </span>image.tag<span class="o">=</span><span class="m">0</span>.2.0<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--atomic<span class="w"> </span>--timeout<span class="w"> </span>10m
+</code></pre></div>
+<p><code>--atomic</code> rolls the release back automatically if it does not go Ready inside the timeout. Use it.
+A half-applied upgrade is the worst state to debug from.</p>
+<p><strong>Ordering is handled by the chart, not by you.</strong> Migrations run as a <code>pre-install</code>/<code>pre-upgrade</code>
+hook Job, never at application boot, and <code>provision-roles</code> runs after <code>migrate</code> and before any
+application process — in every shape, every runbook and every restore path. That ordering is a hard
+invariant: the production boot refuses a superuser runtime role, so an app pod that starts before
+<code>provision-roles</code> has run will not start at all.</p>
+<p><strong>Rollback is the previous image tag</strong> (D-DI14):</p>
+<div class="highlight"><pre><span></span><code>helm<span class="w"> </span>rollback<span class="w"> </span>tamtree<span class="w">            </span><span class="c1"># previous release</span>
+<span class="c1"># or explicitly</span>
+helm<span class="w"> </span>upgrade<span class="w"> </span>tamtree<span class="w"> </span>deploy/helm/tamtree<span class="w"> </span>-f<span class="w"> </span>values-medium.yaml<span class="w"> </span>--set<span class="w"> </span>image.tag<span class="o">=</span><span class="m">0</span>.1.0<span class="w"> </span>--atomic
+</code></pre></div>
+<div class="admonition danger">
+<p class="admonition-title">Rolling back the image does not roll back the database</p>
+<p>Migrations are forward-only. <code>helm rollback</code> returns the <em>pods</em> to the previous tag against a
+database that is still on the newer schema. That is safe only when the newer schema is
+backward-compatible with the older code — which is the design intent, but verify it for the
+specific version pair before relying on it in an incident. If it is not, restore from backup
+(<a href="../backup-restore/">Backup and restore</a>) rather than rolling the image back.</p>
+</div>
+<h3 id="plugin-rollouts">Plugin rollouts<a class="headerlink" href="#plugin-rollouts" title="Permanent link">&para;</a></h3>
+<p>Third-party plugins are <strong>boot-only</strong> (SEC-G1): a plugin must be baked into the image <em>and</em> named in
+the allowlist. There is no runtime install path and no writable production plugin directory, so a
+plugin change is an image change:</p>
+<div class="highlight"><pre><span></span><code>tamtree<span class="w"> </span>plugin<span class="w"> </span>export-requirements<span class="w"> </span>--out<span class="w"> </span>deploy/docker/third-party-plugins.txt
+<span class="c1"># your CI builds and pushes an image from that file</span>
+helm<span class="w"> </span>upgrade<span class="w"> </span>tamtree<span class="w"> </span>deploy/helm/tamtree<span class="w"> </span>-f<span class="w"> </span>values-medium.yaml<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--set<span class="w"> </span>image.tag<span class="o">=</span>&lt;new&gt;<span class="w"> </span>--set<span class="w"> </span>plugins.setHash<span class="o">=</span>&lt;hash&gt;
+</code></pre></div>
+<p><code>plugins.setHash</code> is rendered as the <code>tamtree.dev/plugin-set-hash</code> pod annotation on every Tamtree
+Deployment, so step three changes the pod template and Kubernetes drains and replaces each
+Deployment with its own rolling update. Temporal makes that invisible to in-flight runs. Nothing in
+the chart watches or reconciles — Tamtree deliberately ships no plugin controller.</p>
+<p>Verify convergence with <code>tamtree plugin rollout --wait</code>.</p>
+<div class="admonition note">
+<p class="admonition-title">The <code>webhook</code> role is blind to this check</p>
+<p><code>webhook</code> writes no <code>plugin_set_boot_reports</code> row, so <code>rollout --wait</code> can report converged
+while a stale webhook pod still runs old plugin code. The worker half of this gap was closed by
+migration <code>0057</code>; the webhook half is open and
+<a href="../deployment-review/">referred</a>. Restart the webhook Deployment explicitly if a plugin change
+affects it.</p>
+</div>
+<h2 id="production-posture">Production posture<a class="headerlink" href="#production-posture" title="Permanent link">&para;</a></h2>
+<p>All three toggles default <strong>off</strong> and are turned on by the presets:</p>
+<ul>
+<li><strong><code>podDisruptionBudget.enabled</code></strong> — one PDB per <em>multi-replica</em> Deployment. Single-replica
+  Deployments are skipped deliberately: <code>maxUnavailable: 1</code> on one replica permits the eviction it
+  was meant to prevent, and <code>minAvailable: 1</code> there can never be satisfied and blocks node drains
+  forever. Run two replicas of anything you want protected. Worker pools under KEDA have no static
+  replica count, so their budgets follow <code>keda.minReplicas</code>.</li>
+<li><strong><code>topologySpread.enabled</code></strong> — zone-level spread, <code>ScheduleAnyway</code>. Do not change that to
+  <code>DoNotSchedule</code> on a single-zone or single-node cluster: pods will sit Pending rather than merely
+  unbalanced.</li>
+<li><strong><code>networkPolicy.enabled</code></strong> — default-deny plus narrow allowances. See below.</li>
+</ul>
+<h3 id="networkpolicy">NetworkPolicy<a class="headerlink" href="#networkpolicy" title="Permanent link">&para;</a></h3>
+<p>The policy set is short because the architecture is: there is <strong>no east-west HTTP</strong> between Tamtree
+services. They coordinate through Postgres, Redis and Temporal, never by calling each other, so no
+rule permits one Tamtree pod to reach another.</p>
+<p>Two things to configure before enabling it:</p>
+<div class="highlight"><pre><span></span><code>--set<span class="w"> </span>networkPolicy.ingressControllerNamespace<span class="o">=</span>ingress-nginx
+--set<span class="w"> </span>networkPolicy.monitoringNamespace<span class="o">=</span>monitoring
+<span class="c1"># and, with bundled infra off, the addresses of your managed services:</span>
+--set<span class="w"> </span>networkPolicy.externalInfra<span class="o">[</span><span class="m">0</span><span class="o">]</span>.cidr<span class="o">=</span><span class="m">10</span>.20.0.0/16
+</code></pre></div>
+<p>With bundled infra off and <code>externalInfra</code> empty, default-deny egress blocks the application from
+reaching its own database.</p>
+<p>The <code>api</code> pod is granted internet egress by default. That is not an oversight: declarative-extension
+spec probes and <code>load_options</code> execute author-supplied HTTP specs <strong>in the API process</strong> on user
+request, behind <code>SafeHttpClient</code> and the private-range egress block. Set
+<code>networkPolicy.apiInternetEgress=false</code> if you use neither feature — a probe will then hang until it
+times out rather than fail cleanly.</p>
+<div class="admonition warning">
+<p class="admonition-title">Your CNI decides whether any of this is enforced</p>
+<p>Kubernetes NetworkPolicy is enforced only if the CNI implements it. Calico, Cilium and Antrea
+do; kind's default kindnet and several managed defaults do not. On a CNI that ignores policy the
+objects still render and still appear in <code>kubectl get networkpolicy</code> — you get the paperwork of
+a network boundary and none of the enforcement. Confirm before relying on it.</p>
+</div>
+<h3 id="ephemeral-disk">Ephemeral disk<a class="headerlink" href="#ephemeral-disk" title="Permanent link">&para;</a></h3>
+<p>Under <code>readOnlyRootFilesystem</code> only <code>/tmp</code> and <code>/var/tamtree/sandbox</code> are writable, and both are
+emptyDirs on the node's ephemeral storage. <code>/tmp</code> carries the code-package cache at up to
+<code>config.codePackages.setMaxMb</code> (250 MB) <strong>per package set</strong>, so it is a real ceiling. Both are
+sized (<code>ephemeral.tmpSizeLimit</code>, <code>ephemeral.sandboxSizeLimit</code>): unsized, one pod filling the node's
+disk evicts every pod on it; with a limit the kubelet evicts only the pod that crossed its own.</p>
+<h2 id="setting-something-the-chart-does-not-have-a-value-for">Setting something the chart does not have a value for<a class="headerlink" href="#setting-something-the-chart-does-not-have-a-value-for" title="Permanent link">&para;</a></h2>
+<p><code>config:</code> enumerates the settings this chart knows about, and that list can never be complete —
+settings land in the application faster than deploy artifacts learn about them. Rather than pretend
+otherwise, two passthroughs reach every Tamtree role:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">extraEnv</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">OTEL_EXPORTER_OTLP_TRACES_ENDPOINT</span>
+<span class="w">    </span><span class="nt">value</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">http://otel-collector.observability.svc:4318</span>
+
+<span class="nt">extraEnvFrom</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">secretRef</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">tamtree-otel-headers</span>
+</code></pre></div>
+<p>Precedence, highest first: <code>extraEnv</code> → <code>extraEnvFrom</code> → the chart's Secret → the chart's ConfigMap.
+An escape hatch that lost to the thing it is escaping would not be one.</p>
+<div class="admonition warning">
+<p class="admonition-title">Credentials go in <code>extraEnvFrom</code>, never <code>extraEnv</code></p>
+<p><code>extraEnv</code> values are literals: they end up in your <code>values.yaml</code>, in your git history, in the
+release, and in <code>helm get values</code>. <code>OTEL_EXPORTER_OTLP_HEADERS</code> is the obvious trap — it carries
+an auth token. Put it in a Secret and reference it with <code>extraEnvFrom</code>.</p>
+</div>
+<h3 id="values-validation">Values validation<a class="headerlink" href="#values-validation" title="Permanent link">&para;</a></h3>
+<p><code>values.schema.json</code> is checked on every <code>helm install</code>, <code>upgrade</code>, <code>template</code> and <code>lint</code>, and the
+<strong>root object is closed</strong>: an unrecognised top-level key fails the install rather than being
+ignored. That is a deliberate trade. Charts usually leave the root open so unknown keys forward to
+sub-charts — this one has no sub-charts (see above), so an unrecognised top-level key is always a
+typo, and a typo'd setting that silently never applies is the worst kind of configuration bug.</p>
+<p>One level down, <code>config</code>, the worker pools and the bundled-infra blocks stay open, so adding a
+setting stays a one-file change.</p>
+<h2 id="autoscaling">Autoscaling<a class="headerlink" href="#autoscaling" title="Permanent link">&para;</a></h2>
+<p>KEDA scales each worker pool on its queues' Temporal backlog, one <code>ScaledObject</code> per pool. It must
+be installed cluster-wide — the chart does not bundle it. With <code>keda.enabled=false</code> the pools run at
+their static <code>replicas</code> and no <code>ScaledObject</code> is rendered.</p>
+<p>Only the <code>tamtree-system</code> batch pool may scale to zero. The latency-sensitive pools keep a warm
+replica: a run that waits for a pod to schedule has already blown any interactive latency budget.</p>
+<p>Nothing scales <code>api</code> or <code>webhook</code> — they are a fixed replica pair per preset.</p>
+<h2 id="monitoring">Monitoring<a class="headerlink" href="#monitoring" title="Permanent link">&para;</a></h2>
+<p><code>metrics.serviceMonitor.enabled</code> and <code>metrics.prometheusRule.enabled</code> integrate with
+kube-prometheus-stack. Both are additionally gated on the Prometheus Operator CRDs existing, so
+leaving them on cannot break an install on a cluster with no operator. Full guide:
+<a href="../monitoring/">Monitoring</a>.</p>
+<p>The workers serve <code>/metrics</code> only when <code>config.metricsPort</code> is non-zero — a worker has no HTTP
+server of its own — so the worker <code>PodMonitor</code> renders only when you set it. <code>prometheus_client</code>
+registries are per process, so the api's <code>/metrics</code> carries only the api's counters.</p>
+<h2 id="known-limitations">Known limitations<a class="headerlink" href="#known-limitations" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>JavaScript Code nodes do not run.</strong> The sandbox applies <code>RLIMIT_NPROC = 64</code> (SEC-D1), below what
+  Deno needs to create its worker threads, so a JS Code node fails at startup on <strong>any Linux host</strong> —
+  Compose included, not just Kubernetes. Python Code nodes are unaffected.
+  (<a href="../deployment-review/">Deployment review §26</a>.)</li>
+<li><strong>A worker gives no readiness signal.</strong> It logs nothing at startup and the chart renders no
+  probes for it, so Kubernetes marks a worker pod Ready before it has registered as a Temporal
+  poller. During a rolling update a <code>minReplicas: 1</code> pool can briefly have no poller on its queues.
+  Setting <code>config.metricsPort</code> gives the worker an HTTP server and makes a probe possible — a
+  workaround, not a fix. (<a href="../deployment-review/">Deployment review §27</a>.)</li>
+<li><strong><code>tamtree compile</code> does not work inside the production image.</strong> Correct by design — import-linter
+  keeps services off the authoring SDK — but the verb is still offered where it always fails.</li>
+<li><strong>Qdrant is unreachable from the production image.</strong> The adapter is a dev-only plugin; to use it,
+  declare it in your plugin set and rebuild.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.sections", "navigation.top", "content.code.copy"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      
+    
+  </body>
+</html>

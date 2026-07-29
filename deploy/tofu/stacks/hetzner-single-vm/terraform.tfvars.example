@@ -1,0 +1,50 @@
+# Copy to terraform.tfvars and fill in. `.gitignore` keeps *.tfvars out of the
+# repo; this example file is the exception and must never gain a real value.
+#
+# The API token is NOT here on purpose — export it instead, so it stays out of
+# files and backups:
+#
+#   export HCLOUD_TOKEN=...
+
+domain      = "tamtree.example.com"
+acme_email  = "ops@example.com"
+tamtree_ref = "v0.1.0"
+
+# Your SSH public key(s). Without one you have no way in except Hetzner's
+# console.
+ssh_authorized_keys = [
+  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... you@example.com",
+]
+
+# Narrow this to your own address if you have a static one. It applies to both
+# the Hetzner firewall and ufw.
+# ssh_allowed_cidr = "203.0.113.4/32"
+
+# nbg1/fsn1/hel1 (EU), ash/hil (US).
+location = "nbg1"
+
+# cpx31 = 4 vCPU / 8 GB — the `team` band in docs/ops/sizing.md.
+# cpx21 = 3 vCPU / 4 GB — `hobby`, and tight: the app idles at ~1.1 GiB.
+server_type = "cpx31"
+
+# Separate volume for /var/lib/docker. 0 keeps everything on the root disk.
+data_volume_size_gb = 40
+
+# Run a published image rather than building on the box (a 4 GB server will
+# struggle to build).
+# tamtree_image = "ghcr.io/checkolo/tamtree:v0.1.0"
+
+# -- Backups ------------------------------------------------------------------
+# Point restic OFF this machine. A Hetzner Storage Box over SFTP is the natural
+# pairing; S3, B2 and the rest work too.
+#
+# enable_backup     = true
+# restic_repository = "sftp:u123456@u123456.your-storagebox.de:/tamtree"
+#
+# For an S3-style target, credentials go here (they are marked sensitive and
+# land in state — read deploy/tofu/README.md before you decide that is fine):
+# restic_repository = "s3:s3.eu-central-1.amazonaws.com/my-bucket/tamtree"
+# restic_env = {
+#   AWS_ACCESS_KEY_ID     = "..."
+#   AWS_SECRET_ACCESS_KEY = "..."
+# }

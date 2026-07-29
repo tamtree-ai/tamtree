@@ -33,6 +33,7 @@ spec:
       {{- end }}
       securityContext:
         {{- include "tamtree.podSecurityContext" $ | nindent 8 }}
+      {{- include "tamtree.waitForPostgres" $ | nindent 6 }}
       containers:
         - name: worker
           image: {{ include "tamtree.image" $ }}
@@ -42,12 +43,17 @@ spec:
             {{- include "tamtree.containerSecurityContext" $ | nindent 12 }}
           envFrom:
             {{- include "tamtree.envFrom" $ | nindent 12 }}
+          {{- include "tamtree.extraEnv" $ | nindent 10 }}
           resources:
             {{- toYaml $pool.resources | nindent 12 }}
           volumeMounts:
             {{- include "tamtree.writableVolumeMounts" $ | nindent 12 }}
       volumes:
         {{- include "tamtree.writableVolumes" $ | nindent 8 }}
+      {{- include "tamtree.topologySpread" (dict "root" $ "component" (printf "worker-%s" $name)) | nindent 6 }}
+      {{- with $pool.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       {{- with $pool.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

@@ -9,7 +9,12 @@
 #   DOCKER_BUILDKIT=1 docker build -f deploy/docker/Dockerfile -t tamtree:dev .
 
 # ---- Stage 1: studio SPA + embeddable widget (Vite) ------------------------
-FROM node:22-alpine AS frontend
+# Pinned to the BUILD platform, not the target: this stage emits static JS/CSS,
+# which is identical whatever the image will run on. Without the pin a
+# multi-arch build (release.yml builds amd64 + arm64) would run the whole
+# pnpm+Vite pipeline a second time under QEMU for no different output — the
+# single slowest thing in the build. The runtime stage stays target-native.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS frontend
 WORKDIR /src
 RUN corepack enable
 # Manifests first so the pnpm store layer caches across source-only changes.
@@ -27,7 +32,7 @@ RUN pnpm --filter @tamtree/frontend build
 # The WS6 embed bundle (P8.5): served at GET /widget.js by the api role.
 RUN pnpm --filter @tamtree/widget build
 
-# ---- Stage 2: Python venv (uv workspace, all 9 members) --------------------
+# ---- Stage 2: Python venv (uv workspace, every member) ---------------------
 FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim AS python-builder
 WORKDIR /app
 # --no-editable: workspace members are built into site-packages so the venv
@@ -45,6 +50,15 @@ COPY packages/evals/pyproject.toml packages/evals/
 COPY packages/nodes/pyproject.toml packages/nodes/
 COPY packages/runner/pyproject.toml packages/runner/
 COPY packages/plugin-sdk/pyproject.toml packages/plugin-sdk/
+# `uv sync --frozen` resolves the whole workspace, so **every** member in the
+# root `[tool.uv.workspace] members` list must be present on disk — including
+# the ones this image never installs. Missing one fails the build outright
+# ("Distribution not found at: file:///app/packages/<name>"), which is how
+# authoring/testkit going uncopied broke the image build. Manifest-only is
+# enough for members whose code the image does not ship.
+COPY packages/authoring/pyproject.toml packages/authoring/
+COPY packages/testkit/pyproject.toml packages/testkit/
+COPY plugins/tamtree-vectorstore-qdrant/pyproject.toml plugins/tamtree-vectorstore-qdrant/
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable --no-install-workspace
 COPY packages/engine packages/engine
@@ -129,6 +143,13 @@ ENV PATH="/app/.venv/bin:$PATH" \
     TAMTREE_STATIC_DIR=/app/static \
     TAMTREE_WIDGET_BUNDLE=/app/widget/tamtree-widget.iife.js \
     TAMTREE_EXAMPLES_DIR=/app/examples
+# The Compose object store (`file:///data/objects`, A5) is a named volume, and
+# Docker seeds a volume's ownership from the image directory at that path — or
+# creates it **root-owned** when the path is absent from the image. The app runs
+# as non-root (SEC-D2), so without this every run that writes an object dies on
+# `PermissionError: [Errno 13] ... '/data/objects/ws'`. Creating it here, owned
+# by the runtime user, is what makes the shipped file:// store writable.
+RUN mkdir -p /data/objects && chown -R tamtree:tamtree /data
 USER tamtree
 EXPOSE 8000
 # Meaningful for the api role only (the worker serves no HTTP); compose/Helm

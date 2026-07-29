@@ -42,10 +42,19 @@ spec:
           image: {{ .Values.minio.image }}
           args: ["server", "/data", "--console-address", ":9001"]
           env:
+            # Read from the Secret rather than rendered inline, so the root
+            # credential is not sitting in plaintext in the Deployment manifest
+            # (and therefore in `kubectl get deploy -o yaml` and the release).
             - name: MINIO_ROOT_USER
-              value: {{ .Values.minio.auth.rootUser | quote }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "tamtree.secretName" . }}
+                  key: AWS_ACCESS_KEY_ID
             - name: MINIO_ROOT_PASSWORD
-              value: {{ .Values.minio.auth.rootPassword | quote }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "tamtree.secretName" . }}
+                  key: AWS_SECRET_ACCESS_KEY
           ports:
             - name: s3
               containerPort: 9000
@@ -110,13 +119,26 @@ spec:
       restartPolicy: Never
       containers:
         - name: mc
-          image: minio/mc:latest
+          image: {{ .Values.minio.clientImage }}
+          env:
+            # From the Secret, not the command line: an argv is visible in
+            # `kubectl describe job` and in the process table of the node.
+            - name: MC_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "tamtree.secretName" . }}
+                  key: AWS_ACCESS_KEY_ID
+            - name: MC_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "tamtree.secretName" . }}
+                  key: AWS_SECRET_ACCESS_KEY
           command:
             - sh
             - -c
             - |
               until mc alias set tt http://{{ include "tamtree.fullname" . }}-minio:9000 \
-                {{ .Values.minio.auth.rootUser | quote }} {{ .Values.minio.auth.rootPassword | quote }} >/dev/null 2>&1; do
+                "$MC_USER" "$MC_PASSWORD" >/dev/null 2>&1; do
                 echo "waiting for minio..."; sleep 2;
               done
               mc mb --ignore-existing tt/{{ .Values.config.objectStore.bucket }}

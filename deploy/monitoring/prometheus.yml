@@ -1,0 +1,81 @@
+# Prometheus configuration for the single-server shape (P4.1).
+#
+# D7 — nothing leaves this machine. There is no remote_write block, and there
+# will not be one by default: if you want metrics shipped to a vendor, add it
+# yourself, deliberately.
+#
+# Retention is set on the command line (--storage.tsdb.retention.time), not
+# here; see the compose service.
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    # Distinguishes this deployment if you ever federate or ship these
+    # elsewhere. Harmless when you do not.
+    deployment: "${DEPLOYMENT_NAME:-tamtree}"
+
+rule_files:
+  - /etc/prometheus/alerts/*.yml
+
+scrape_configs:
+  # ---- Tamtree ------------------------------------------------------------
+  # The all-in-one shape: one container serves the api's /metrics, which covers
+  # runs, steps, tokens, cost, the code-package cache and trace export.
+  #
+  # On the `scale` overlay this becomes one target per service — replace the
+  # single target below with the split list, and set TAMTREE_METRICS_PORT so
+  # the workers serve metrics at all (they have no HTTP server otherwise).
+  - job_name: tamtree
+    static_configs:
+      - targets: ["tamtree:8000"]
+        labels:
+          service: api
+    metrics_path: /metrics
+
+  # ⚠️ The worker's own registry is NOT scraped in this shape, and cannot be.
+  #
+  # prometheus_client registries are per process, so run/step/token/cost
+  # counters incremented in the worker never appear on the api's /metrics. The
+  # commented target below is how you would reach them. P4.2 shipped it live,
+  # and it was worse than missing: `tamtree all` runs all four roles in ONE
+  # network namespace, so setting TAMTREE_METRICS_PORT makes the api bind the
+  # port first and every worker crash-loop on EADDRINUSE. The stack then reports
+  # healthy while executing nothing at all.
+  #
+  #   - job_name: tamtree-worker
+  #     static_configs:
+  #       - targets: ["tamtree:9100"]
+  #
+  # For worker metrics, run the `scale` overlay — one role per container, each
+  # with its own network namespace — set TAMTREE_METRICS_PORT there, and add one
+  # target per worker service.
+
+  # ---- Prometheus itself --------------------------------------------------
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # ---- Infrastructure -----------------------------------------------------
+  - job_name: postgres
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+
+  - job_name: redis
+    static_configs:
+      - targets: ["redis-exporter:9121"]
+
+  # Temporal's own server metrics. auto-setup exposes them on 8000 only when
+  # PROMETHEUS_ENDPOINT is set (see the compose service); without it this target
+  # stays down, which is why it is a separate job rather than a silent gap.
+  - job_name: temporal
+    static_configs:
+      - targets: ["temporal:8000"]
+
+  # ---- Optional: container CPU/memory -------------------------------------
+  # cAdvisor is deliberately NOT in the default profile: it is heavy on a small
+  # VM, and `docker stats` answers the same question interactively. Uncomment
+  # the target after adding the service if you want it in dashboards.
+  # - job_name: cadvisor
+  #   static_configs:
+  #     - targets: ["cadvisor:8080"]

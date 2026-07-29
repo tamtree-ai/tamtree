@@ -70,7 +70,69 @@ config:
     endpointUrl: "" # derived from minio.* when minio.enabled and left empty
     region: us-east-1
   # Optional external Qdrant vector store; empty ⇒ built-in pgvector.
+  # NB: the production image cannot reach Qdrant — the adapter is a dev-only
+  # plugin. To use it, declare it in your plugin set and rebuild the image.
   qdrantUrl: ""
+
+  # -- Settings that exist in code and used to reach no deploy artifact -------
+  # Every default here is the one the application already applies, so surfacing
+  # them changes nothing until you change a value.
+
+  # SEC-G1 plugin allowlist. Loading is boot-only and doubly gated: a plugin
+  # must be installed in the image AND named here. **Empty means allow-all**, so
+  # set it on any shared install. Comma-separated.
+  pluginsAllowed: ""
+  # self_host | hosted. `hosted` refuses subprocess Code-node execution, the
+  # in-editor Run Code endpoint, curated Media, and the plugin-set surface.
+  deploymentProfile: self_host
+  logLevel: info
+  # 0 = off. The worker has no HTTP server of its own, so this is the only way
+  # it serves /metrics — set it before pointing a ServiceMonitor at the workers.
+  metricsPort: 0
+  # Set false once your users exist, so self-registration cannot mint new
+  # workspaces on a shared install.
+  allowWorkspaceCreate: true
+  binaryGcTtlDays: 30
+  codePackages:
+    # Under readOnlyRootFilesystem only /tmp is writable, and /tmp is an unsized
+    # emptyDir — size the node's ephemeral disk at setMaxMb x concurrent sets.
+    cacheDir: /tmp/tamtree-packages
+    setMaxMb: 250
+  assets:
+    presign: false
+    urlTtlSeconds: 300
+  polling:
+    # One Temporal Schedule exists per polling trigger, so the per-workspace cap
+    # is also a capacity dimension for the namespace.
+    minIntervalMinutes: 1
+    maxTriggersPerWorkspace: 50
+    maxResponseBytes: 10485760
+  # Trace export (docs/observability.md). Nothing leaves the cluster unless an
+  # exporter is named — that is the D7 default, not an oversight.
+  otel:
+    tracesExporter: "" # "otlp" to export, "console" to debug locally
+    endpoint: "" # base URL; /v1/traces is appended for you
+    serviceName: tamtree
+    # Attaches prompt and completion TEXT to exported spans: a second, separate
+    # opt-in, because it sends user content off the cluster.
+    captureContent: ""
+
+# -- Metrics integration (P4.3, D-DI8) ---------------------------------------
+# The chart integrates with kube-prometheus-stack; it never bundles a monitoring
+# stack of its own. Both toggles are additionally gated on the Prometheus
+# Operator CRDs existing, so leaving them on cannot break an install on a
+# cluster that has no operator.
+metrics:
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    scrapeTimeout: 10s
+    # Some kube-prometheus-stack installs only select monitors carrying a
+    # release label, e.g. {release: kube-prometheus-stack}.
+    labels: {}
+  prometheusRule:
+    enabled: false
+    labels: {}
 
 # -- Database connection (app DB) --------------------------------------------
 # When postgresql.enabled=false, set externalDatabase.url (or provide
@@ -96,6 +158,31 @@ serviceAccount:
 
 podAnnotations: {}
 
+# -- Escape hatch: arbitrary env on every Tamtree role (P5.5) -----------------
+# `config:` above enumerates the settings this chart knows about, and that list
+# can never be complete — settings land in the application faster than deploy
+# artifacts learn about them. Rather than pretend otherwise, these two pass
+# anything through.
+#
+# Precedence, highest first: `extraEnv` → `extraEnvFrom` → the chart's Secret →
+# the chart's ConfigMap. An escape hatch that lost to the thing it is escaping
+# would not be one.
+#
+# Literal values. Anything non-secret:
+#   extraEnv:
+#     - name: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+#       value: http://otel-collector.observability.svc:4318
+extraEnv: []
+#
+# References to a ConfigMap or Secret you manage. **Anything carrying a
+# credential belongs here, never in `extraEnv`** — values.yaml ends up in your
+# release, your git history and `helm get values`.
+# `OTEL_EXPORTER_OTLP_HEADERS` is the obvious one: it carries an auth token.
+#   extraEnvFrom:
+#     - secretRef:
+#         name: tamtree-otel-headers
+extraEnvFrom: []
+
 # -- Third-party plugins (O2, D-H8) ------------------------------------------
 # `setHash` is the sha256 of the declared plugin set (see `tamtree plugin
 # export-requirements` and `GET /api/admin/plugin-set`). It is rendered as the
@@ -114,16 +201,119 @@ plugins:
   setHash: ""
 
 # SEC-D2 container posture is applied to every Tamtree pod from _helpers.tpl;
-# these merge on top if an operator needs to override.
+# these merge on top if an operator needs to override. Note the pods run as
+# uid/gid 999 — the image's `tamtree` user. Override both here if you rebuild
+# the image with a different uid.
 podSecurityContext: {}
 securityContext: {}
+
+# -- Ephemeral disk (SEC-D2 readOnlyRootFilesystem) ---------------------------
+# Under a read-only root only these two paths are writable, and both are
+# emptyDirs drawing on the node's ephemeral storage. Unsized, one pod filling
+# the node's disk evicts every pod on it; with a sizeLimit the kubelet evicts
+# only the pod that crossed its own ceiling.
+#
+# /tmp holds the code-package cache (config.codePackages.cacheDir) at up to
+# `setMaxMb` (250 MB) per package set, plus every per-invocation sandbox
+# workdir. The default below allows roughly three resident package sets plus
+# scratch. Raise it if your flows import many distinct package sets; check the
+# node has the ephemeral storage to back it.
+ephemeral:
+  tmpSizeLimit: 1Gi
+  sandboxSizeLimit: 512Mi
+
+# -- Disruption budgets (P5.2) ------------------------------------------------
+# A PDB keeps a voluntary disruption (node drain, cluster upgrade, autoscaler
+# scale-down) from taking every replica of a role at once. It does nothing for
+# involuntary disruption — a node failing is not negotiable.
+#
+# Deployments with a single replica are deliberately SKIPPED even when this is
+# enabled: `maxUnavailable: 1` on one replica permits the eviction anyway, and
+# `minAvailable: 1` on one replica can never be satisfied, so it blocks node
+# drains forever. A budget you cannot drain past is worse than none. Run two
+# replicas of anything you want protected — see values-medium.yaml.
+podDisruptionBudget:
+  enabled: false
+  maxUnavailable: 1
+
+# -- Topology spread (P5.2) ---------------------------------------------------
+# Zone-level spread so losing a zone does not take every replica of a role.
+# `ScheduleAnyway` keeps single-zone and single-node clusters schedulable —
+# `DoNotSchedule` there leaves pods Pending rather than merely unbalanced.
+topologySpread:
+  enabled: false
+  topologyKey: topology.kubernetes.io/zone
+  maxSkew: 1
+  whenUnsatisfiable: ScheduleAnyway
+
+# -- NetworkPolicy (P5.2, default off) ----------------------------------------
+# Default-deny for every Tamtree pod, plus the narrow allowances the
+# architecture actually needs. The policy is short because the architecture is:
+# there is **no east-west HTTP** between Tamtree services — they coordinate
+# through Postgres, Redis and Temporal, never by calling each other — so no rule
+# permits one Tamtree pod to reach another.
+#
+# ⚠️ Kubernetes only enforces NetworkPolicy if your CNI implements it. Calico,
+# Cilium and Antrea do; kind's default kindnet and several managed defaults do
+# not. On a CNI that ignores policy these objects still render and still appear
+# in `kubectl get networkpolicy` — you get the paperwork of a network boundary
+# and none of the enforcement. Confirm before relying on it.
+networkPolicy:
+  enabled: false
+  # Namespace the ingress controller runs in; its pods are the only source
+  # allowed to reach api/webhook. Empty ⇒ allow from any namespace (correct
+  # only if you have no ingress controller and port-forward instead).
+  ingressControllerNamespace: ingress-nginx
+  # Namespace Prometheus runs in, so scrapes are not denied along with
+  # everything else. Empty ⇒ no scrape allowance rendered.
+  monitoringNamespace: monitoring
+  # Worker pools call model providers, so they need egress off-cluster.
+  # Corrected 2026-07-27: **so does the api pod.** Declarative-extension spec
+  # probes (H4) and `load_options` (H5) execute author-supplied HTTP specs in
+  # the API process on user request, behind SafeHttpClient and the private-range
+  # egress block. "Only workers talk out" stopped being true when those shipped.
+  # Set false only if you use neither feature — a probe will then hang until it
+  # times out rather than fail cleanly, which is worth knowing before you flip
+  # it.
+  apiInternetEgress: true
+  # Extra egress destinations for infrastructure that is NOT in this cluster —
+  # managed Postgres, Redis, Temporal Cloud, S3. Default-deny egress blocks
+  # these; without at least one entry a preset with bundled infra off cannot
+  # reach its database. Each entry: {cidr, ports: [{port, protocol}]}.
+  externalInfra: []
+  # CIDRs excluded from the internet-egress rule. The defaults are the private
+  # ranges, mirroring TAMTREE_EGRESS_BLOCK_PRIVATE (config.egressBlockPrivate)
+  # so the network enforces at L3 what the application enforces in code.
+  privateCidrs:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 169.254.0.0/16
+
+# -- Resource defaults: where these numbers come from -------------------------
+# Every request/limit below is anchored to a measured per-service idle RSS taken
+# from the six-container `scale` overlay (docs/ops/sizing.md), not to a guess:
+#
+#   api 264 MiB · webhook 263 MiB · worker (runs) 262 MiB · worker (system) 269 MiB
+#
+# The rule applied: **memory request >= measured idle, with margin.** A pod that
+# idles above its own request is a first-choice eviction candidate the moment the
+# node comes under pressure, which is the worst possible time to lose it. Limits
+# carry the load headroom (the all-in-one container grew ~590 MiB across an 8x
+# concurrency increase, so a role's ceiling wants roughly 2-3x its idle).
+#
+# Per-service behaviour *under load* is still unmeasured — only idle is. Presets
+# for the three sizing bands live in values-small/medium/large.yaml.
 
 # -- Roles: api --------------------------------------------------------------
 api:
   replicas: 2
   port: 8000
   resources:
-    requests: { cpu: 100m, memory: 256Mi }
+    # Idle 264 MiB measured. The old 256Mi request sat *below* idle; the 1Gi
+    # limit is confirmed generous, not tight — P1 read a 1107 MiB figure off the
+    # all-in-one container, but that container ran four roles, not one.
+    requests: { cpu: 100m, memory: 384Mi }
     limits: { memory: 1Gi }
   service:
     type: ClusterIP
@@ -132,20 +322,34 @@ api:
   nodeSelector: {}
   tolerations: []
   affinity: {}
+  # Scheduling priority under contention. Empty uses the cluster default.
+  # A multi-tenant deployment wants the control path (api/webhook) above
+  # tenant workers, or a full cluster evicts arbitrarily — see
+  # docs/ops/saas-reference.md.
+  priorityClassName: ""
 
 # -- Roles: webhook ----------------------------------------------------------
 webhook:
   replicas: 2
   port: 8001
   resources:
-    requests: { cpu: 50m, memory: 128Mi }
-    limits: { memory: 512Mi }
+    # Idle 263 MiB measured — the webhook role is a full application process,
+    # not a thin proxy, so the old 128Mi request was off by 2x in the direction
+    # that gets a pod evicted. The 512Mi limit left ~250 MiB of headroom over
+    # idle; 768Mi keeps the same shape as api.
+    requests: { cpu: 50m, memory: 320Mi }
+    limits: { memory: 768Mi }
   service:
     type: ClusterIP
     port: 8001
   nodeSelector: {}
   tolerations: []
   affinity: {}
+  # Scheduling priority under contention. Empty uses the cluster default.
+  # A multi-tenant deployment wants the control path (api/webhook) above
+  # tenant workers, or a full cluster evicts arbitrarily — see
+  # docs/ops/saas-reference.md.
+  priorityClassName: ""
 
 # -- Roles: worker pools -----------------------------------------------------
 # Each pool is one Deployment of `tamtree worker --queues <queues> [--namespace
@@ -159,6 +363,7 @@ workers:
     namespace: "" # empty ⇒ runs namespace
     replicas: 1
     resources:
+      # Idle 262 MiB measured; 512Mi request already clears it with margin.
       requests: { cpu: 200m, memory: 512Mi }
       limits: { memory: 2Gi }
     keda:
@@ -175,6 +380,9 @@ workers:
     namespace: ""
     replicas: 1
     resources:
+      # A bare worker idles at 262 MiB; this pool additionally holds model
+      # clients and crew state, which is why its request is 4x that and its
+      # ceiling is the highest of any role. Unmeasured under crew load.
       requests: { cpu: 250m, memory: 1Gi }
       limits: { memory: 4Gi }
     keda:
@@ -192,6 +400,8 @@ workers:
     namespace: "tamtree-system"
     replicas: 1
     resources:
+      # Idle 269 MiB measured — the highest of the four roles, because the
+      # system worker polls every runs queue as well as its own namespace.
       requests: { cpu: 100m, memory: 512Mi }
       limits: { memory: 2Gi }
     keda:
@@ -231,6 +441,9 @@ ingress:
   webhookPath: /webhook
 
 # -- Bundled infra (demo / kind smoke only — turn OFF for production) ---------
+# Measured idle for reference: Postgres 139 MiB, Temporal 124 MiB, Redis 9 MiB.
+# All three requests below already clear those, so they are left alone — Postgres
+# in particular wants the extra room for shared_buffers and page cache.
 postgresql:
   enabled: true
   image: pgvector/pgvector:pg16
@@ -261,7 +474,19 @@ temporal:
   # (dedicated PG), then point config.temporal.address at its frontend service.
   enabled: true
   image: temporalio/auto-setup:1.28.1
-  adminToolsImage: temporalio/admin-tools:1.28.1
+  # NB: admin-tools publishes **compound** tags only — there is no plain
+  # `1.28.1`. The chart carried one until P5.2, so the post-install
+  # temporal-namespaces hook could never pull its image and `helm install` with
+  # bundled Temporal could not complete. Verify a tag before bumping it:
+  #   docker manifest inspect temporalio/admin-tools:<tag>
+  adminToolsImage: temporalio/admin-tools:1.28.1-tctl-1.18.4-cli-1.4.1
+  # The numeric uid of the admin-tools image's own user (`temporal` = 1000).
+  # Kubernetes cannot enforce `runAsNonRoot` against a *named* user, so without
+  # a number the namespaces Job fails to start with "image has non-numeric user
+  # (temporal), cannot verify user is non-root". Change this if you point
+  # adminToolsImage somewhere else; find it with:
+  #   cid=$(docker create <image>) && docker cp "$cid:/etc/passwd" - | tar -xO
+  adminToolsRunAsUser: 1000
   resources:
     requests: { cpu: 100m, memory: 256Mi }
 
@@ -270,10 +495,27 @@ minio:
   # default). PRODUCTION: set enabled=false and point config.objectStore at real
   # S3/GCS/R2 (+ credentials via existingSecret).
   enabled: true
-  image: minio/minio:latest
+  # Pinned (P5.4). Both were `:latest` — the chart kept the two images
+  # `docs/ops/deployment-review.md` §2 lists, because P2's pinning pass covered
+  # Compose and never came back for the chart.
+  image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+  clientImage: minio/mc:RELEASE.2025-08-13T08-35-41Z
   auth:
     rootUser: tamtree
-    rootPassword: tamtree-minio-dev
+    # **Empty by default (P5.4).** This was `tamtree-minio-dev`, which meant
+    # every install that did not think about it shipped a known credential on
+    # the store holding run assets and step payloads.
+    #
+    # Empty ⇒ the chart generates one and keeps it in the release Secret, stable
+    # across upgrades (it reads the existing Secret back rather than minting a
+    # new password each time). Retrieve it with:
+    #
+    #   kubectl get secret <release>-tamtree-secret \
+    #     -o jsonpath='{.data.AWS_SECRET_ACCESS_KEY}' | base64 -d
+    #
+    # Set it explicitly if you would rather manage it yourself. It doubles as
+    # the S3 secret key the application uses against the bundled store.
+    rootPassword: ""
   storage: 20Gi
   resources:
     requests: { cpu: 100m, memory: 256Mi }

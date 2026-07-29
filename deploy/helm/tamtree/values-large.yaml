@@ -1,0 +1,100 @@
+# Preset: LARGE — the "org" band on Kubernetes.
+#
+#   Workload:  up to ~250 concurrent runs.
+#   Assumes:   a multi-zone node pool, 8+ vCPU / 16 GB+ per node, managed
+#              Postgres/Redis/object storage, and Temporal on its own chart or
+#              Temporal Cloud.
+#
+# ⚠️ **This band is extrapolated, not measured.** docs/ops/sizing.md says so for
+# the hardware row and it is equally true here. The largest level ever measured
+# was 200 concurrent users against a single Docker host, which saturated at ~150
+# — 250 concurrent runs is past the edge of the evidence. The replica counts and
+# KEDA ceilings below are derived by scaling the measured per-service idle and
+# the measured saturation point, not by observing this shape. Treat them as a
+# starting configuration to load-test against your own workload, and revisit
+# after you have your own numbers. Nothing here should be taken to a capacity
+# planning meeting as fact.
+#
+# ⚠️ Model spend, not compute, is almost certainly the largest line on your bill
+# at this band. None of the sizing measurements include it (they ran FakeModel).
+#
+# You must supply, before this preset will boot: the same external endpoints as
+# values-medium.yaml (database, Redis, Temporal, object store + credentials).
+
+api:
+  replicas: 3
+  resources:
+    requests: { cpu: 500m, memory: 512Mi }
+    limits: { memory: 1536Mi }
+
+webhook:
+  replicas: 3
+  resources:
+    requests: { cpu: 250m, memory: 384Mi }
+    limits: { memory: 1Gi }
+
+workers:
+  default:
+    queues: "tq-default,tq-io"
+    namespace: ""
+    replicas: 4
+    resources:
+      requests: { cpu: 500m, memory: 768Mi }
+      limits: { memory: 2Gi }
+    keda:
+      minReplicas: 4
+      maxReplicas: 30
+      # Tighter than the smaller bands: at this volume a backlog of 5 per
+      # replica is already a visible queue wait, so scale earlier.
+      targetQueueSize: 3
+      scaleQueues: ["tq-default", "tq-io"]
+  crew:
+    queues: "tq-crew,tq-heavy"
+    namespace: ""
+    replicas: 2
+    resources:
+      requests: { cpu: 500m, memory: 1Gi }
+      limits: { memory: 6Gi }
+    keda:
+      minReplicas: 2
+      maxReplicas: 20
+      targetQueueSize: 2
+      scaleQueues: ["tq-crew", "tq-heavy"]
+  system:
+    queues: "tq-default,tq-crew,tq-heavy,tq-io"
+    namespace: "tamtree-system"
+    replicas: 2
+    resources:
+      requests: { cpu: 250m, memory: 768Mi }
+      limits: { memory: 3Gi }
+    keda:
+      # Still batch, but no longer scaled to zero: at this size the cold-start
+      # cost on every ingest and eval fan-out outweighs the idle saving.
+      minReplicas: 1
+      maxReplicas: 10
+      targetQueueSize: 5
+      scaleQueues: ["tq-default", "tq-crew", "tq-heavy", "tq-io"]
+
+podDisruptionBudget:
+  enabled: true
+
+topologySpread:
+  enabled: true
+
+networkPolicy:
+  # On by default at this band: with 250 concurrent runs executing user-authored
+  # code, "no east-west HTTP" is worth enforcing rather than documenting. Verify
+  # your CNI enforces policy before relying on it.
+  enabled: true
+
+postgresql:
+  enabled: false
+
+redis:
+  enabled: false
+
+temporal:
+  enabled: false
+
+minio:
+  enabled: false

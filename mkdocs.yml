@@ -26,7 +26,13 @@ theme:
 
 markdown_extensions:
   - admonition
-  - pymdownx.superfences
+  - pymdownx.superfences:
+      custom_fences:
+        # Renders ```mermaid blocks as diagrams rather than as code. Material
+        # ships the JS; this is the wiring it expects.
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
   - pymdownx.highlight
   - toc:
       permalink: true
@@ -51,6 +57,19 @@ nav:
       - Cloud extensibility (what runs where): cloud-extensibility.md
       - Building a package (end to end): building-a-package.md
       - Building a plugin (both tiers): building-a-plugin.md
+  # Ordered as an operator meets them: pick a shape, provision it, keep it
+  # alive, then size and price it.
+  - Operations:
+      - Running on one server: ops/single-server.md
+      - Running on Kubernetes: ops/kubernetes.md
+      - Provisioning on a cloud provider: ops/cloud-providers.md
+      - Infrastructure as code: ops/terraform.md
+      - Backup and restore: ops/backup-restore.md
+      - Monitoring: ops/monitoring.md
+      - Sizing: ops/sizing.md
+      - What it costs: ops/costs.md
+      - SaaS reference architecture: ops/saas-reference.md
+      - Deployment review: ops/deployment-review.md
   - API reference: api-reference.md
   - Contributing: contributing.md
   - Architecture: architecture.md

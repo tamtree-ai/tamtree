@@ -146,11 +146,13 @@ class LazyComposerRunner:
         models: "ProfileSource",
         object_store: "ObjectStore",
         events: Any | None = None,
+        tool_runtime: "ToolRuntime | None" = None,
     ) -> None:
         self._registry = registry
         self._models = models
         self._object_store = object_store
         self._events = events
+        self._tool_runtime = tool_runtime
         self._runner: ComposerRunner | None = None
         self._lock = asyncio.Lock()
 
@@ -164,6 +166,7 @@ class LazyComposerRunner:
                     models=self._models,
                     object_store=self._object_store,
                     events=self._events,
+                    tool_runtime=self._tool_runtime,
                 )
         return self._runner
 
@@ -179,11 +182,21 @@ def build_composer_runner(
     models: "ProfileSource",
     object_store: "ObjectStore",
     events: Any | None = None,
+    tool_runtime: "ToolRuntime | None" = None,
 ) -> LazyComposerRunner:
     """The composer half of worker boot (phase 2 wires it into
-    `RuntimeContext`). No `database_url`: a composer turn keeps no state."""
+    `RuntimeContext`). No `database_url`: a composer turn keeps no state.
+
+    `tool_runtime` is the same seam the crew runner gets, and is what lets a
+    turn test-run the code it writes (§2.4). Optional: a worker without one
+    still composes, and says the code was not test-run rather than implying it
+    was."""
     return LazyComposerRunner(
-        registry=registry, models=models, object_store=object_store, events=events
+        registry=registry,
+        models=models,
+        object_store=object_store,
+        events=events,
+        tool_runtime=tool_runtime,
     )
 
 

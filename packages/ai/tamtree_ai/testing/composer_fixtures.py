@@ -17,6 +17,7 @@ The catalog covers what the composer's rules turn on: a data-port chain
 from typing import Any
 
 from tamtree_sdk import FlowDefinition, NodeManifest
+from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
 
 from tamtree_ai.composer import ComposerDraft, OpResult
 
@@ -26,6 +27,7 @@ __all__ = [
     "FixedProfiles",
     "MemoryObjectStore",
     "RecordingEvents",
+    "ScriptedToolRuntime",
     "StaticRegistry",
     "apply_sequence",
     "catalog",
@@ -82,6 +84,22 @@ _MANIFESTS: list[dict[str, Any]] = [
                 ],
             },
             {"name": "code", "label": "Code", "type": "code", "required": True},
+            # The params phase 4 reasons about: `packages` suppresses a dry-run
+            # (the test run has no package set), and `network` is what the
+            # dry-run forces off no matter what the step asks for.
+            {"name": "packages", "label": "Packages", "type": "collection", "default": []},
+            {"name": "timeout_s", "label": "Timeout (seconds)", "type": "number", "default": 30},
+            {
+                "name": "network",
+                "label": "Internet access",
+                "type": "options",
+                "default": "off",
+                "options": [
+                    {"value": "off", "label": "No internet access"},
+                    {"value": "allowlist", "label": "Only these websites"},
+                    {"value": "full", "label": "Full internet access"},
+                ],
+            },
         ],
     },
     {
@@ -230,6 +248,45 @@ class RecordingEvents:
 
     def of(self, name: str) -> list[Any]:
         return [event for event in self.lifecycle if event.event == name]
+
+
+class ScriptedToolRuntime:
+    """`ToolRuntime` double for composer dry-runs (§20.3 §2.4).
+
+    `errors` is the queue of outcomes for real bodies, consumed in order: a
+    string is that test run's error text, `None` is a pass, and anything past
+    the end passes. The environment probe is scripted separately through
+    `probe_error`, because "this deployment cannot run code at all" and "the
+    model's code is broken" are exactly the two cases the runner has to tell
+    apart — a double that conflated them could not test that it does.
+    """
+
+    def __init__(self, errors: list[str | None] | None = None, probe_error: str | None = None):
+        self.errors = list(errors or [])
+        self.probe_error = probe_error
+        self.calls: list[dict[str, Any]] = []
+
+    @property
+    def bodies(self) -> list[str]:
+        """The code of every non-probe run, in order."""
+        return [call["input"]["code"] for call in self.calls if not call["probe"]]
+
+    async def execute(
+        self,
+        tool: ToolSpec,
+        input: dict[str, Any],
+        *,
+        workspace_id: str,
+        idempotency_key: str | None,
+        limits: ToolLimits,
+        binary_store: BinaryPutter | None = None,
+    ) -> ToolResult:
+        probe = tool.id.endswith(":probe")
+        self.calls.append({"tool": tool, "input": input, "limits": limits, "probe": probe})
+        error = self.probe_error if probe else (self.errors.pop(0) if self.errors else None)
+        if error is None:
+            return ToolResult(ok=True, output={"items": input["items"]}, error=None, duration_ms=1)
+        return ToolResult(ok=False, output=None, error=error, duration_ms=1)
 
 
 #: The profile `FixedProfiles` hands back — the FakeModel ignores it, but the

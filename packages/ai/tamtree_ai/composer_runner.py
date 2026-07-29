@@ -29,9 +29,11 @@ from tamtree_sdk.events import (
     FLOW_EDIT_DETAIL_MAX,
     ComposerDoneEvent,
     FlowEditEvent,
+    ObserveEvent,
     RunCompleteEvent,
     RunFailedEvent,
 )
+from tamtree_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
 
 from tamtree_ai.composer import (
     CODE_NODE_TYPE,
@@ -159,6 +161,20 @@ class ComposerEventEmitter(CrewEventEmitter):
             )
         )
 
+    async def on_observe(self, summary: str) -> None:
+        """A note from the turn's own machinery — currently the dry-run's
+        verdict (§2.4). Deliberately the same `observe` event a crew tool result
+        rides, so the panel renders it with no new vocabulary to learn."""
+        await self._publish(
+            ObserveEvent(
+                run_id=self._run_id,
+                seq=0,
+                ts=_now(),
+                iteration=self._iteration,
+                summary=summary,
+            )
+        )
+
     async def on_run_complete(self, *, duration_ms: int) -> None:
         await self._publish(
             RunCompleteEvent(
@@ -207,11 +223,133 @@ def _render(result: OpResult) -> str:
     return f"{head}{notes}\n{result.state_line}"
 
 
+#: Categories whose code is never executed, however curious we are about
+#: whether it works. The sandbox confines writes to a scratch directory and
+#: refuses egress, but "confined" is not "harmless": a body that shells out or
+#: deletes files would do exactly that, on the worker, during a *test* the user
+#: never asked to run. Such a step lands with its warning and an open item.
+_NEVER_DRY_RUN = frozenset({"destructive_fs", "shell_exec"})
+
+#: Attempts per code node per turn. Two is one correction: the model writes a
+#: body, sees the traceback, rewrites it once. A third would spend the user's
+#: tokens re-litigating a body that is probably fine but untestable here.
+MAX_DRY_RUNS_PER_NODE = 2
+
+#: Wave 1 caps a dry-run well under the node's own default (30s). A test run
+#: blocks the turn, and code that needs longer than this to prove it parses and
+#: touches its input is not something a 10s test would have validated anyway.
+DRY_RUN_TIMEOUT_S = 10
+
+#: What the body sees when no upstream step has pinned data — enough for
+#: import-time and top-level errors to surface, which is most of what a
+#: generated body gets wrong.
+_SYNTHETIC_ITEMS: list[dict[str, Any]] = [{"json": {}}]
+
+
+def _dry_run_items(draft: ComposerDraft, node_id: str) -> list[Any]:
+    """What the body is tested against: the first pinned item of an upstream
+    step if the user has pinned one, else a synthetic empty item.
+
+    Pinned data is the only real data the Composer ever sees, and it is what
+    makes a test run meaningful — a body that indexes `item['json']['email']`
+    is only proved by data that has that key.
+    """
+    upstream, _ = draft.neighbors(node_id)
+    for upstream_id in upstream:
+        items = draft.definition.pinned_data.get(upstream_id) or []
+        if items:
+            # JSON dicts, not `Item` models: the payload is serialized on its
+            # way to the sandbox, and `by_alias` is what makes the body see
+            # `item["json"]` — exactly what the real node sends.
+            return [items[0].model_dump(mode="json", by_alias=True)]
+    return list(_SYNTHETIC_ITEMS)
+
+
+class _DryRunner:
+    """Runs bodies the turn produced through the real code sandbox.
+
+    Environment detection is a **probe, not a string match**: rule 4 forbids
+    `packages/ai` from importing `tamtree_nodes`, so a deployment that refuses
+    code outright (hosted, SEC-D3/TI-4) and a worker missing the Deno binary
+    both arrive as an ordinary failed `ToolResult` — indistinguishable from a
+    bug in the model's code by anything except message text we are not allowed
+    to know. So the first dry-run of a turn runs a body that cannot fail. If
+    `items = items` does not run here, nothing will, and every later failure is
+    the environment's rather than the model's.
+
+    That distinction is the whole point: reporting "your code is broken" to a
+    user whose deployment simply cannot execute code would be a lie, and
+    feeding it back to the model would burn the correction budget on a bug that
+    does not exist.
+    """
+
+    def __init__(self, runtime: ToolRuntime | None, workspace_id: str) -> None:
+        self._runtime = runtime
+        self._workspace_id = workspace_id
+        self._attempts: dict[str, int] = {}
+        self._usable: bool | None = None
+        self._unusable_reason = ""
+
+    def attempts_left(self, node_id: str) -> int:
+        return MAX_DRY_RUNS_PER_NODE - self._attempts.get(node_id, 0)
+
+    async def _usable_here(self) -> bool:
+        if self._usable is not None:
+            return self._usable
+        result = await self._execute("probe", "items = items", _SYNTHETIC_ITEMS)
+        self._usable = result.ok
+        if not result.ok:
+            self._unusable_reason = (result.error or "code cannot run on this worker").strip()
+        return self._usable
+
+    async def _execute(self, node_id: str, code: str, items: list[Any]) -> ToolResult:
+        assert self._runtime is not None
+        return await self._runtime.execute(
+            ToolSpec(id=f"composer-dry-run:{node_id}", kind="code"),
+            {
+                "language": "python",
+                "code": code,
+                "items": items,
+                "inputs": {},
+                "workspace_id": self._workspace_id,
+                "package_set_hash": None,
+                "materialize_binaries": False,
+                "materialize_fsize_bytes": None,
+            },
+            workspace_id=self._workspace_id,
+            # A test run must never dedupe against a real step's result, and
+            # re-running the same body after an edit must actually re-run.
+            idempotency_key=None,
+            limits=ToolLimits(
+                timeout_s=DRY_RUN_TIMEOUT_S,
+                # Forced off whatever the node's own `network` param says: a
+                # test the user did not ask for must not make outbound calls.
+                network="off",
+            ),
+        )
+
+    async def run(self, node_id: str, code: str, items: list[Any]) -> tuple[bool, str]:
+        """`(tested, message)` — `tested=False` means nothing was executed and
+        `message` says why, which is a different thing from a failure."""
+        if self._runtime is None:
+            return False, "no code runtime is wired on this worker"
+        if self.attempts_left(node_id) <= 0:
+            return False, "already test-run twice this turn"
+        if not await self._usable_here():
+            return False, self._unusable_reason
+        self._attempts[node_id] = self._attempts.get(node_id, 0) + 1
+        result = await self._execute(node_id, code, items)
+        if result.ok:
+            return True, ""
+        return True, (result.error or "the test run failed with no message").strip()
+
+
 def composer_tools(
     draft: ComposerDraft,
     manifests: Mapping[str, NodeManifest],
     emitter: ComposerEventEmitter | None = None,
     warnings: list[str] | None = None,
+    dry_runner: _DryRunner | None = None,
 ) -> list[BaseTool]:
     """The editing tool set, bound to one turn's working copy.
 
@@ -260,8 +398,9 @@ def composer_tools(
                 warnings.append(note)
             return f" note: {note}"
 
+        findings = scan_code_safety(code)
         notes: list[str] = []
-        for finding in scan_code_safety(code):
+        for finding in findings:
             note = f"{node.id} {finding.message} (`{finding.symbol}`) — review before running"
             notes.append(note)
             # The model often rewrites one body several times in a turn; the
@@ -272,7 +411,61 @@ def composer_tools(
                 await emitter.on_guardrail(
                     rule=f"code_safety.{finding.category}", action="warn", detail=note
                 )
+
+        notes.extend(await _test_run(node.id, code, {f.category for f in findings}))
         return (" note: " + " ".join(notes)) if notes else ""
+
+    async def _test_run(node_id: str, code: str, categories: set[str]) -> list[str]:
+        """Execute the body once in the real sandbox and report what happened.
+
+        The result is an `observe` event — the stream vocabulary the panel
+        already renders — plus, on a failure that survives the retry budget, an
+        open item. Never an exception: a step whose test run could not be
+        performed still lands, because the alternative is refusing to edit a
+        flow over a sandbox the user may not even be able to run.
+        """
+
+        async def _skipped(reason: str) -> list[str]:
+            """Not run, and the user is told why. "Untested" is a different
+            claim from "tested and fine", and only one of them is true."""
+            note = f"{node_id} was not test-run: {reason}"
+            await _observe(f"{node_id}: not test-run — {reason}")
+            if warnings is not None and note not in warnings:
+                warnings.append(note)
+            return [note]
+
+        if dry_runner is None:
+            return []
+        blocked = sorted(categories & _NEVER_DRY_RUN)
+        if blocked:
+            return await _skipped("it " + " and ".join(item.replace("_", " ") for item in blocked))
+        node = draft.node(node_id)
+        if node is not None and (node.params.get("packages") or []):
+            # The real step gets its declared packages installed and put on the
+            # path; this test run has none, so an import of one would fail for a
+            # reason that is not the model's fault.
+            return await _skipped("it declares packages")
+
+        last_attempt = dry_runner.attempts_left(node_id) <= 1
+        tested, message = await dry_runner.run(node_id, code, _dry_run_items(draft, node_id))
+        if not tested:
+            return await _skipped(message)
+        if not message:
+            await _observe(f"{node_id}: test run passed ✓")
+            return []
+        await _observe(f"{node_id}: test run failed — {message}")
+        # Mid-budget the traceback goes to the model only: it gets one chance to
+        # fix the body before the user is told about a failure that may not
+        # survive the next edit.
+        if last_attempt and warnings is not None:
+            item = f"{node_id} failed a test run: {message}"
+            if item not in warnings:
+                warnings.append(item)
+        return [f"{node_id} failed a test run: {message} — fix the code and update the step"]
+
+    async def _observe(text: str) -> None:
+        if emitter is not None:
+            await emitter.on_observe(text)
 
     async def add_node(
         node_type: str,
@@ -422,11 +615,17 @@ class ComposerRunner:
         object_store: ObjectStore,
         events: EventSink | None = None,
         model_factory: Callable[[dict[str, Any]], BaseChatModel] | None = None,
+        tool_runtime: ToolRuntime | None = None,
     ) -> None:
         self._registry = registry
         self._models = models
         self._store = object_store
         self._events = events
+        # §2.4: the same runtime the crew harness executes tools through, used
+        # here to test-run generated code. Optional — a worker without one
+        # composes exactly as before, and says so rather than claiming the code
+        # was checked.
+        self._tool_runtime = tool_runtime
         self._model_factory = model_factory or (
             lambda profile: get_chat_model(ModelProfile.model_validate(profile))
         )
@@ -465,7 +664,7 @@ class ComposerRunner:
         status: Literal["applied", "no_changes", "failed"] = "no_changes"
         try:
             notes = await self._loop(
-                document, draft, manifests, emitter, profile, heartbeat, warnings
+                document, draft, manifests, emitter, profile, heartbeat, warnings, workspace_id
             )
             status = "applied" if draft.changed else "no_changes"
         except Exception as error:  # the panel must never hang on a failed turn
@@ -499,6 +698,7 @@ class ComposerRunner:
         profile: dict[str, Any],
         heartbeat: Callable[[], None],
         warnings: list[str],
+        workspace_id: str,
     ) -> list[str]:
         """The agent loop. Returns any notes for `open_items` (currently only
         the step-limit note); every applied edit has already streamed.
@@ -525,7 +725,13 @@ class ComposerRunner:
         )
         graph = create_agent(
             model=self._model_factory(profile),
-            tools=composer_tools(draft, manifests, emitter, warnings),
+            tools=composer_tools(
+                draft,
+                manifests,
+                emitter,
+                warnings,
+                _DryRunner(self._tool_runtime, workspace_id),
+            ),
             system_prompt=prompt,
             middleware=[PatchToolCallsMiddleware()],  # dangling tool-call repair (§5.1)
         )

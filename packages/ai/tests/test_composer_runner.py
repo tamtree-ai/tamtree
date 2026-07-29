@@ -22,6 +22,7 @@ from tamtree_ai.composer_prompt import (
 )
 from tamtree_ai.composer_runner import (
     COMPOSER_INPUT_KEY,
+    DRY_RUN_TIMEOUT_S,
     MAX_MODEL_CALLS,
     ComposerRunner,
 )
@@ -29,6 +30,7 @@ from tamtree_ai.testing.composer_fixtures import (
     FixedProfiles,
     MemoryObjectStore,
     RecordingEvents,
+    ScriptedToolRuntime,
     StaticRegistry,
     catalog,
     empty_flow,
@@ -52,7 +54,9 @@ def _call(name: str, args: dict[str, Any], index: int = 1) -> dict[str, Any]:
 
 
 def _runner(
-    model: FakeModel, document: dict[str, Any] | None = None
+    model: FakeModel,
+    document: dict[str, Any] | None = None,
+    tool_runtime: Any = None,
 ) -> tuple[ComposerRunner, RecordingEvents, MemoryObjectStore]:
     store = MemoryObjectStore()
     store.docs[COMPOSER_INPUT_KEY.format(workspace_id=WORKSPACE, turn_id=TURN)] = {
@@ -68,6 +72,7 @@ def _runner(
         object_store=cast(Any, store),
         events=events,
         model_factory=lambda profile: model,
+        tool_runtime=tool_runtime,
     )
     return runner, events, store
 
@@ -298,12 +303,219 @@ async def test_ordinary_code_raises_nothing() -> None:
             AIMessage(content="Added the transform."),
         ]
     )
-    runner, events, _ = _runner(model)
+    runner, events, _ = _runner(model, tool_runtime=ScriptedToolRuntime())
 
     await _run(runner)
 
     assert events.of("guardrail") == []
     assert events.of("composer_done")[0].open_items == []
+
+
+# -- the sandbox dry-run (§2.4) ----------------------------------------------
+
+
+def _writes_code(code: str, params: dict[str, Any] | None = None) -> FakeModel:
+    """A turn that writes one code body and stops."""
+    return FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    _call(
+                        "add_node",
+                        {"node_type": CODE, "params": {"code": code, **(params or {})}},
+                    )
+                ],
+            ),
+            AIMessage(content="Added the step."),
+        ]
+    )
+
+
+async def test_a_body_that_runs_is_reported_as_tested() -> None:
+    runtime = ScriptedToolRuntime()
+    runner, events, _ = _runner(_writes_code("items = items"), tool_runtime=runtime)
+
+    await _run(runner)
+
+    assert any("test run passed" in event.summary for event in events.of("observe"))
+    assert events.of("composer_done")[0].open_items == []
+    assert runtime.bodies == ["items = items"]
+
+
+async def test_the_test_run_uses_upstream_pinned_data_when_there_is_some() -> None:
+    """Pinned data is the only real data the Composer sees, and it is what makes
+    a test meaningful — a body indexing `['email']` is only proved by data with
+    that key."""
+    document = {
+        "definition": {
+            "api_version": "tamtree.dev/v1",
+            "flow_type": "pipeline",
+            "nodes": [
+                {
+                    "id": "http_1",
+                    "type": HTTP,
+                    "type_version": 1,
+                    "params": {"url": "https://a"},
+                    "position": [0, 0],
+                }
+            ],
+            "connections": [],
+            "nodes_in_order": ["http_1"],
+            "pinned_data": {"http_1": [{"json": {"email": "a@b.test"}}]},
+        }
+    }
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    _call(
+                        "add_node",
+                        {
+                            "node_type": CODE,
+                            "params": {"code": "items = items"},
+                            "after_node_id": "http_1",
+                        },
+                    )
+                ],
+            ),
+            AIMessage(content="Added the transform."),
+        ]
+    )
+    runtime = ScriptedToolRuntime()
+    runner, _, _ = _runner(model, document, tool_runtime=runtime)
+
+    await _run(runner)
+
+    body_call = next(call for call in runtime.calls if not call["probe"])
+    # Serialized exactly as the real node serializes its input items.
+    assert body_call["input"]["items"] == [{"json": {"email": "a@b.test"}, "binary": None}]
+
+
+async def test_without_pinned_data_the_body_still_meets_a_synthetic_item() -> None:
+    """Enough for import-time and top-level errors to surface, which is most of
+    what a generated body gets wrong."""
+    runtime = ScriptedToolRuntime()
+    runner, _, _ = _runner(_writes_code("items = items"), tool_runtime=runtime)
+
+    await _run(runner)
+
+    body_call = next(call for call in runtime.calls if not call["probe"])
+    assert body_call["input"]["items"] == [{"json": {}}]
+
+
+async def test_the_test_run_is_capped_and_never_reaches_the_network() -> None:
+    """A test the user did not ask for must not make outbound calls, whatever
+    the step's own `network` param says."""
+    runtime = ScriptedToolRuntime()
+    runner, _, _ = _runner(_writes_code("items = items", {"network": "full"}), tool_runtime=runtime)
+
+    await _run(runner)
+
+    limits = runtime.calls[-1]["limits"]
+    assert limits.network == "off"
+    assert limits.allow_network is False
+    assert limits.timeout_s == DRY_RUN_TIMEOUT_S
+
+
+async def test_a_failing_body_is_fed_back_once_then_becomes_an_open_item() -> None:
+    """Two attempts is one correction: write, see the traceback, rewrite. After
+    that the failure is the user's to see — the code still lands."""
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    _call("add_node", {"node_type": CODE, "params": {"code": "items = 1"}})
+                ],
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    _call("update_node", {"node_id": "code_1", "params": {"code": "items = 2"}}, 2)
+                ],
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    _call("update_node", {"node_id": "code_1", "params": {"code": "items = 3"}}, 3)
+                ],
+            ),
+            AIMessage(content="Done what I could."),
+        ]
+    )
+    runtime = ScriptedToolRuntime(errors=["TypeError: not a list", "TypeError: still not a list"])
+    runner, events, _ = _runner(model, tool_runtime=runtime)
+
+    result = await _run(runner)
+
+    # Two attempts on this node, then the budget is spent — the third body is
+    # applied without being run.
+    assert runtime.bodies == ["items = 1", "items = 2"]
+    assert "TypeError: not a list" in str(model.calls[1])  # fed back for correction
+    done = events.of("composer_done")[0]
+    assert done.status == "applied"  # the code still lands
+    assert any("failed a test run" in item for item in done.open_items)
+    assert done.open_items == result["open_items"]
+
+
+async def test_a_deployment_that_cannot_run_code_says_so_instead_of_blaming_the_model() -> None:
+    """Hosted refuses code outright (SEC-D3/TI-4) and a worker can be missing
+    Deno; both arrive as an ordinary failed result. The probe is what tells
+    those apart from a bug in the model's code — without it the correction
+    budget would be spent on a bug that does not exist."""
+    runtime = ScriptedToolRuntime(probe_error="Code steps are turned off on this deployment.")
+    runner, events, _ = _runner(_writes_code("items = items"), tool_runtime=runtime)
+
+    await _run(runner)
+
+    assert runtime.bodies == []  # nothing of the model's was ever executed
+    done = events.of("composer_done")[0]
+    assert done.status == "applied"
+    assert any("was not test-run" in item for item in done.open_items)
+    assert any("turned off on this deployment" in item for item in done.open_items)
+
+
+async def test_destructive_code_is_never_test_run() -> None:
+    """The sandbox confines writes and refuses egress, but confined is not
+    harmless: running this would delete files on the worker during a test the
+    user never asked for."""
+    runtime = ScriptedToolRuntime()
+    runner, events, _ = _runner(_writes_code(RISKY_CODE), tool_runtime=runtime)
+
+    await _run(runner)
+
+    assert runtime.bodies == []
+    done = events.of("composer_done")[0]
+    assert any("not test-run" in item and "destructive fs" in item for item in done.open_items)
+    assert any("shutil.rmtree" in item for item in done.open_items)  # and the warning stands
+
+
+async def test_a_step_declaring_packages_is_not_test_run() -> None:
+    """The real step gets its declared packages on the path and this test run
+    does not, so an import of one would fail for a reason that is not the
+    model's fault."""
+    runtime = ScriptedToolRuntime()
+    runner, events, _ = _runner(
+        _writes_code("import httpx\nitems = items", {"packages": [{"name": "httpx"}]}),
+        tool_runtime=runtime,
+    )
+
+    await _run(runner)
+
+    assert runtime.bodies == []
+    assert any("declares packages" in item for item in events.of("composer_done")[0].open_items)
+
+
+async def test_a_worker_without_a_code_runtime_composes_and_says_so() -> None:
+    runner, events, _ = _runner(_writes_code("items = items"))
+
+    await _run(runner)
+
+    done = events.of("composer_done")[0]
+    assert done.status == "applied"
+    assert any("no code runtime is wired" in item for item in done.open_items)
 
 
 async def test_the_turn_starts_from_the_definition_in_the_input_document() -> None:

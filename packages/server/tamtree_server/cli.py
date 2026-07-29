@@ -260,7 +260,13 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     # worker-side only, I1), the object store its turn document is parked in,
     # and the event sink its edits stream on.
     composer = importlib.import_module("tamtree_ai.worker").build_composer_runner(
-        registry=registry, models=models, object_store=object_store, events=events
+        registry=registry,
+        models=models,
+        object_store=object_store,
+        events=events,
+        # §20.3 §2.4: the same runtime crew tools execute through, so a body the
+        # Composer writes is test-run in the sandbox its real step will use.
+        tool_runtime=tool_runtime,
     )
     return RuntimeContext(
         registry=registry,

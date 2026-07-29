@@ -21,6 +21,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_sdk.ids import uuid7
+from tamtree_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, DISTANCE_METRICS
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
@@ -30,6 +31,10 @@ __all__ = ["knowledge_router"]
 
 _log = logging.getLogger(__name__)
 
+# Built from the SDK's own list so the API surface cannot drift from the
+# contract adapters implement — and so adding a metric is one edit, not three.
+_METRIC_PATTERN = f"^({'|'.join(DISTANCE_METRICS)})$"
+
 
 def _validate_store(deps: V1Deps, name: str) -> None:
     """Reject a KB whose vector store no adapter provides (§17.5) with a 422
@@ -38,6 +43,35 @@ def _validate_store(deps: V1Deps, name: str) -> None:
         resolve_adapter(deps.registry, name)
     except UnknownVectorStoreError as error:
         raise ApiError(422, "validation_error", str(error)) from error
+
+
+def _guard_metric_change(deps: V1Deps, vector_store: str, chunk_count: int) -> None:
+    """Refuse a distance-metric change a populated KB's store cannot honour (D-K2).
+
+    Some stores bind the distance function when the collection is created and
+    cannot change it in place; letting the KB row drift would leave the setting
+    claiming one thing while the store computes another. The decision is driven
+    off `AdapterCapabilities.fixed_metric`, **never off a store name** (BC5), so
+    it already holds for adapters that do not exist yet.
+
+    An empty KB is always free to change: there is no collection worth keeping,
+    and the next ingest creates one under the new metric. Likewise a store that
+    resolves to nothing here is not blocked — the write is validated elsewhere,
+    and a missing adapter is not evidence that the metric is fixed.
+    """
+    if chunk_count == 0:
+        return
+    try:
+        adapter = resolve_adapter(deps.registry, vector_store)
+    except UnknownVectorStoreError:
+        return
+    if getattr(adapter.capabilities, "fixed_metric", False):
+        raise ApiError(
+            409,
+            "conflict",
+            "This knowledge base's storage fixes the distance metric when it is"
+            " created. Re-index to change the distance metric.",
+        )
 
 
 async def _best_effort_purge(
@@ -92,6 +126,10 @@ class KbCreate(BaseModel):
     retriever_top_k: int = Field(default=5, ge=1, le=50)
     retriever_min_score: float | None = Field(default=None, ge=0)
     retriever_filters: dict[str, _FilterScalar] = Field(default_factory=dict)
+    # D-K1: the lexical↔neural balance. NULL (the default) means "unweighted",
+    # which retrieves identically to the pre-P1.1 fusion — see migration 0066.
+    retriever_hybrid_alpha: float | None = Field(default=None, ge=0, le=1)
+    distance_metric: str = Field(default=DEFAULT_DISTANCE_METRIC, pattern=_METRIC_PATTERN)
     vector_store: str = "pgvector"
 
 
@@ -105,6 +143,8 @@ class KbUpdate(BaseModel):
     retriever_top_k: int | None = Field(default=None, ge=1, le=50)
     retriever_min_score: float | None = Field(default=None, ge=0)
     retriever_filters: dict[str, _FilterScalar] | None = None
+    retriever_hybrid_alpha: float | None = Field(default=None, ge=0, le=1)
+    distance_metric: str | None = Field(default=None, pattern=_METRIC_PATTERN)
     vector_store: str | None = None
 
 
@@ -120,6 +160,8 @@ class KbOut(BaseModel):
     retriever_top_k: int
     retriever_min_score: float | None
     retriever_filters: dict[str, object]
+    retriever_hybrid_alpha: float | None
+    distance_metric: str
     vector_store: str
     document_count: int
     chunk_count: int
@@ -134,7 +176,8 @@ class KbPage(BaseModel):
 _SELECT = (
     "SELECT k.id, k.name, k.description, k.embed_profile, k.embed_dim,"
     " k.chunk_target_tokens, k.chunk_overlap_pct, k.retriever_mode,"
-    " k.retriever_top_k, k.retriever_min_score, k.retriever_filters, k.vector_store,"
+    " k.retriever_top_k, k.retriever_min_score, k.retriever_filters,"
+    " k.retriever_hybrid_alpha, k.distance_metric, k.vector_store,"
     " k.created_at, k.updated_at,"
     " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id) AS document_count,"
     " (SELECT count(*) FROM kb_chunks c WHERE c.kb_id = k.id) AS chunk_count"
@@ -165,6 +208,10 @@ def _kb_out(row: object) -> KbOut:
             float(r.retriever_min_score) if r.retriever_min_score is not None else None  # type: ignore[attr-defined]
         ),
         retriever_filters=_as_dict(r.retriever_filters),  # type: ignore[attr-defined]
+        retriever_hybrid_alpha=(
+            float(r.retriever_hybrid_alpha) if r.retriever_hybrid_alpha is not None else None  # type: ignore[attr-defined]
+        ),
+        distance_metric=str(r.distance_metric),  # type: ignore[attr-defined]
         vector_store=str(r.vector_store),  # type: ignore[attr-defined]
         document_count=int(r.document_count),  # type: ignore[attr-defined]
         chunk_count=int(r.chunk_count),  # type: ignore[attr-defined]
@@ -198,11 +245,13 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     "INSERT INTO knowledge_bases"
                     " (id, workspace_id, name, description, embed_profile,"
                     " chunk_target_tokens, chunk_overlap_pct, retriever_mode,"
-                    " retriever_top_k, retriever_min_score, retriever_filters, vector_store)"
+                    " retriever_top_k, retriever_min_score, retriever_filters,"
+                    " retriever_hybrid_alpha, distance_metric, vector_store)"
                     " VALUES (:id, :workspace_id, :name, :description, :embed_profile,"
                     " :chunk_target_tokens, :chunk_overlap_pct, :retriever_mode,"
                     " :retriever_top_k, :retriever_min_score,"
-                    " CAST(:retriever_filters AS jsonb), :vector_store)"
+                    " CAST(:retriever_filters AS jsonb),"
+                    " :retriever_hybrid_alpha, :distance_metric, :vector_store)"
                 ),
                 {
                     "id": kb_id,
@@ -216,6 +265,8 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     "retriever_top_k": body.retriever_top_k,
                     "retriever_min_score": body.retriever_min_score,
                     "retriever_filters": json.dumps(body.retriever_filters),
+                    "retriever_hybrid_alpha": body.retriever_hybrid_alpha,
+                    "distance_metric": body.distance_metric,
                     "vector_store": body.vector_store,
                 },
             )
@@ -235,22 +286,32 @@ async def get_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
 @knowledge_router.patch("/{kb_id}")
 async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
     fields = body.model_dump(exclude_none=True)
-    # retriever_min_score is the one genuinely-nullable field: an explicit `null`
-    # clears the floor. `exclude_none` drops it, so restore it when the client
-    # actually sent it (distinguished from "field omitted" via model_fields_set).
-    if "retriever_min_score" in body.model_fields_set and body.retriever_min_score is None:
-        fields["retriever_min_score"] = None
+    # Two genuinely-nullable fields, where an explicit `null` is a real setting
+    # rather than an omission: it clears the score floor, and it returns the
+    # hybrid weight to "unweighted" (D-K1 — distinct from parking the slider at
+    # 0.5, which is a choice the user made). `exclude_none` drops both, so
+    # restore them when the client actually sent them, distinguished from
+    # "field omitted" via model_fields_set.
+    for nullable in ("retriever_min_score", "retriever_hybrid_alpha"):
+        if nullable in body.model_fields_set and getattr(body, nullable) is None:
+            fields[nullable] = None
     if "vector_store" in fields:
         _validate_store(deps, fields["vector_store"])
     async with _tx(deps, ctx.workspace_id) as conn:
         existing = (
             await conn.execute(
-                text("SELECT embed_profile, vector_store FROM knowledge_bases WHERE id = :id"),
+                text(
+                    "SELECT embed_profile, vector_store, distance_metric,"
+                    " (SELECT count(*) FROM kb_chunks c WHERE c.kb_id = k.id) AS chunk_count"
+                    " FROM knowledge_bases k WHERE id = :id"
+                ),
                 {"id": kb_id},
             )
         ).first()
         if existing is None:
             raise ApiError(404, "not_found", f"knowledge base {kb_id} not found")
+        if "distance_metric" in fields and fields["distance_metric"] != existing.distance_metric:
+            _guard_metric_change(deps, str(existing.vector_store), int(existing.chunk_count))
         if fields:
             # Changing the embedding profile invalidates existing vectors — clear
             # embed_dim so the next ingest (or a reindex) re-establishes it (P6.1b).

@@ -15,7 +15,12 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.groups import GROUP_VECTOR_STORES
-from tamtree_sdk.vectorstore import Chunk, ScoredChunk, VectorStoreAdapterBase
+from tamtree_sdk.vectorstore import (
+    AdapterCapabilities,
+    Chunk,
+    ScoredChunk,
+    VectorStoreAdapterBase,
+)
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.v1 import V1Deps
@@ -53,6 +58,8 @@ class _FakeStore(VectorStoreAdapterBase):
         embedding: list[float],
         k: int,
         filters: dict[str, Any] | None = None,
+        *,
+        metric: str = "cosine",
     ) -> list[ScoredChunk]:
         return []
 
@@ -109,6 +116,47 @@ async def api(ws_app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
     client = await _register(ws_app)
     yield client
     await client.aclose()
+
+
+class _FixedMetricStore(_FakeStore):
+    """A store that binds its distance metric at collection creation (D-K2).
+
+    Deliberately anonymous: the metric-change refusal is keyed off this
+    capability flag and never off a store's name (BC5), so the test that proves
+    it must not name one either — otherwise it would pass for a reason that does
+    not generalize to the adapters that do not exist yet.
+    """
+
+    capabilities = AdapterCapabilities(native_hybrid=False, native_keyword=False, fixed_metric=True)
+
+
+async def _seed_one_chunk(admin: AsyncEngine, kb_id: str) -> None:
+    """Give a KB one document and one chunk, so it counts as populated.
+
+    Written with the superuser engine (bypassing RLS) because the point is to
+    reach the state a completed ingest leaves behind, not to exercise ingestion.
+    """
+    async with admin.begin() as conn:
+        workspace_id = (
+            await conn.execute(
+                text("SELECT workspace_id FROM knowledge_bases WHERE id = :id"), {"id": kb_id}
+            )
+        ).scalar_one()
+        document_id = str(uuid.uuid4())
+        await conn.execute(
+            text(
+                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, status)"
+                " VALUES (:id, :ws, :kb, 'upload', 'ready')"
+            ),
+            {"id": document_id, "ws": workspace_id, "kb": kb_id},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO kb_chunks (id, workspace_id, kb_id, document_id, ord, text)"
+                " VALUES (:id, :ws, :kb, :doc, 0, 'seeded chunk')"
+            ),
+            {"id": str(uuid.uuid4()), "ws": workspace_id, "kb": kb_id, "doc": document_id},
+        )
 
 
 async def test_kb_crud_roundtrip(api: httpx.AsyncClient) -> None:
@@ -227,6 +275,155 @@ async def test_retriever_config_defaults_roundtrip_and_validation(api: httpx.Asy
         headers=CSRF,
     )
     assert bad_filter.status_code == 422, bad_filter.text
+
+
+# -- P1.1 / D-K1, D-K2: retrieval tuning on the KB row -------------------------
+
+
+async def test_tuning_defaults_are_the_pre_p1_behaviour(api: httpx.AsyncClient) -> None:
+    """BC1 as the API states it: a KB created without naming either field comes
+    back unweighted and on cosine — the exact configuration every KB that
+    predates this migration already has."""
+    kb = (
+        await api.post(
+            "/api/knowledge-bases", json={"name": "Untuned", "embed_profile": "fake"}, headers=CSRF
+        )
+    ).json()
+    assert kb["retriever_hybrid_alpha"] is None
+    assert kb["distance_metric"] == "cosine"
+
+
+async def test_alpha_and_metric_roundtrip(api: httpx.AsyncClient) -> None:
+    created = await api.post(
+        "/api/knowledge-bases",
+        json={
+            "name": "Tuned hybrid",
+            "embed_profile": "fake",
+            "retriever_hybrid_alpha": 0.8,
+            "distance_metric": "l2",
+        },
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    kb = created.json()
+    assert kb["retriever_hybrid_alpha"] == pytest.approx(0.8)
+    assert kb["distance_metric"] == "l2"
+
+    patched = await api.patch(
+        f"/api/knowledge-bases/{kb['id']}",
+        json={"retriever_hybrid_alpha": 0.2, "distance_metric": "dot"},
+        headers=CSRF,
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["retriever_hybrid_alpha"] == pytest.approx(0.2)
+    assert patched.json()["distance_metric"] == "dot"
+
+    # An explicit null returns the KB to unweighted fusion — a real setting, not
+    # an omission, and distinct from parking the slider at 0.5.
+    cleared = await api.patch(
+        f"/api/knowledge-bases/{kb['id']}",
+        json={"retriever_hybrid_alpha": None},
+        headers=CSRF,
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["retriever_hybrid_alpha"] is None
+    assert cleared.json()["distance_metric"] == "dot"  # untouched
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"retriever_hybrid_alpha": 1.5},
+        {"retriever_hybrid_alpha": -0.1},
+        {"distance_metric": "manhattan"},
+        # BC5: the metric vocabulary is the platform's, never a store's name.
+        {"distance_metric": "qdrant"},
+    ],
+)
+async def test_out_of_range_tuning_is_a_clean_422(
+    api: httpx.AsyncClient, body: dict[str, Any]
+) -> None:
+    resp = await api.post(
+        "/api/knowledge-bases",
+        json={"name": f"Bad {uuid.uuid4().hex[:6]}", "embed_profile": "fake", **body},
+        headers=CSRF,
+    )
+    assert resp.status_code == 422, resp.text
+
+
+async def test_metric_change_is_refused_on_a_populated_fixed_metric_store(
+    ws_app: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    """D-K2: a store that binds its metric at collection creation cannot honour
+    a change in place, so core refuses rather than letting the KB row claim one
+    metric while the store computes another.
+
+    Driven off `capabilities.fixed_metric` and never off a store name (BC5) —
+    which is why the fixture is an anonymous fake rather than a real vendor.
+    """
+    fixed = _FixedMetricStore()
+    ws_app.state.v1.registry.register(GROUP_VECTOR_STORES, "fixed", fixed, plugin="test-fake")
+    client = await _register(ws_app)
+    try:
+        kb = (
+            await client.post(
+                "/api/knowledge-bases",
+                json={"name": "Fixed metric", "embed_profile": "fake", "vector_store": "fixed"},
+                headers=CSRF,
+            )
+        ).json()
+
+        # An *empty* KB is always free to change: there is no collection worth
+        # preserving, and the next ingest creates one under the new metric.
+        empty_ok = await client.patch(
+            f"/api/knowledge-bases/{kb['id']}", json={"distance_metric": "dot"}, headers=CSRF
+        )
+        assert empty_ok.status_code == 200, empty_ok.text
+        assert empty_ok.json()["distance_metric"] == "dot"
+
+        await _seed_one_chunk(admin_engine, kb["id"])
+
+        refused = await client.patch(
+            f"/api/knowledge-bases/{kb['id']}", json={"distance_metric": "l2"}, headers=CSRF
+        )
+        assert refused.status_code == 409, refused.text
+        assert "Re-index" in refused.json()["error"]["message"]
+
+        # Re-sending the metric it already has is not a change, so it is allowed
+        # — a client PATCHing a whole settings form must not be blocked by a
+        # field it never touched.
+        unchanged = await client.patch(
+            f"/api/knowledge-bases/{kb['id']}",
+            json={"distance_metric": "dot", "retriever_top_k": 9},
+            headers=CSRF,
+        )
+        assert unchanged.status_code == 200, unchanged.text
+        assert unchanged.json()["retriever_top_k"] == 9
+    finally:
+        await client.aclose()
+
+
+async def test_metric_change_is_allowed_on_a_populated_flexible_store(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """The mirror of the refusal: pgvector picks its operator per query, so a
+    populated KB changes metric freely and no reindex is implied."""
+    kb = (
+        await api.post(
+            "/api/knowledge-bases",
+            json={"name": "Flexible metric", "embed_profile": "fake"},
+            headers=CSRF,
+        )
+    ).json()
+    await _seed_one_chunk(admin_engine, kb["id"])
+
+    patched = await api.patch(
+        f"/api/knowledge-bases/{kb['id']}", json={"distance_metric": "l2"}, headers=CSRF
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["distance_metric"] == "l2"
+    # Same vectors, different measure — nothing to re-embed.
+    assert patched.json()["embed_dim"] == kb["embed_dim"]
 
 
 async def test_changing_embed_profile_clears_dim(

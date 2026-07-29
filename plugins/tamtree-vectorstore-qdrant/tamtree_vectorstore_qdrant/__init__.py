@@ -118,7 +118,11 @@ class QdrantAdapter(VectorStoreAdapterBase):
     """Qdrant adapter — one collection per (workspace, kb)."""
 
     name = "qdrant"
-    capabilities = AdapterCapabilities(native_hybrid=False, native_keyword=False)
+    # `fixed_metric=True`: `ensure_collection` binds `Distance.COSINE` when the
+    # collection is created and Qdrant cannot change it in place, so core refuses
+    # a metric change on a populated KB rather than letting the setting drift
+    # away from what the store is actually computing (D-K2).
+    capabilities = AdapterCapabilities(native_hybrid=False, native_keyword=False, fixed_metric=True)
     # §17.8: what the inventory and the connection form render. `native_keyword`
     # is False and the badge says so — a filter-grade keyword path is not BM25,
     # and a user choosing a store deserves to know that before they index.
@@ -259,7 +263,14 @@ class QdrantAdapter(VectorStoreAdapterBase):
         embedding: list[float],
         k: int,
         filters: dict[str, Any] | None = None,
+        *,
+        metric: str = "cosine",
     ) -> list[ScoredChunk]:
+        """`metric` is accepted and ignored — see `fixed_metric` on the
+        capabilities above. Qdrant binds the distance function when the
+        collection is created, so honouring a per-search metric would mean
+        silently answering a dot-product query with cosine neighbours. Declaring
+        the limitation lets core refuse the change up front instead."""
         from qdrant_client import models as qm
 
         coll = self._collection(workspace_id, kb_id)

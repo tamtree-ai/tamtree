@@ -102,4 +102,17 @@ from typing import Final
 # *consuming* side: `fetch` now rejects a yielded document with no `content_ref`,
 # which was previously a `get_bytes(None)` further down the pipeline. `^1.x` pins
 # load unchanged.
-CONTRACTS_VERSION: Final = "1.12.0"
+# 1.13.0 (knowledge-rag P1.1): additive — retrieval tuning reaches the adapter
+# contract. `rrf_fuse` gains `weights`, `hybrid_search` gains `alpha` / `explain`
+# / `metric`, `dense_search` gains `metric`, `ScoredChunk` gains `debug` and
+# `AdapterCapabilities` gains `fixed_metric`. Every one is keyword-only with a
+# default that reproduces today's behaviour exactly — which is what makes alpha=NULL
+# ranking-identical to the unweighted fusion it replaces (D-K1, BC1), since a
+# uniform weight only scales the fused scores and so preserves their order.
+# The one thing an adapter author must know: core *passes* the new keyword
+# arguments, so a `dense_search` / `hybrid_search` that neither names them nor
+# accepts `**kwargs` needs its signature widened. It may then ignore them
+# entirely and stay conformant — `fixed_metric` exists precisely so a store that
+# cannot honour `metric` can say so instead of pretending. Every in-tree adapter
+# was updated with this bump. `^1.x` pins load unchanged.
+CONTRACTS_VERSION: Final = "1.13.0"

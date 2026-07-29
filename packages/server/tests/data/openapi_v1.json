@@ -5198,6 +5198,12 @@
             "title": "Description",
             "type": "string"
           },
+          "distance_metric": {
+            "default": "cosine",
+            "pattern": "^(cosine|dot|l2)$",
+            "title": "Distance Metric",
+            "type": "string"
+          },
           "embed_profile": {
             "default": "",
             "title": "Embed Profile",
@@ -5225,6 +5231,19 @@
             },
             "title": "Retriever Filters",
             "type": "object"
+          },
+          "retriever_hybrid_alpha": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retriever Hybrid Alpha"
           },
           "retriever_min_score": {
             "anyOf": [
@@ -5286,6 +5305,10 @@
             "title": "Description",
             "type": "string"
           },
+          "distance_metric": {
+            "title": "Distance Metric",
+            "type": "string"
+          },
           "document_count": {
             "title": "Document Count",
             "type": "integer"
@@ -5310,6 +5333,17 @@
             "additionalProperties": true,
             "title": "Retriever Filters",
             "type": "object"
+          },
+          "retriever_hybrid_alpha": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retriever Hybrid Alpha"
           },
           "retriever_min_score": {
             "anyOf": [
@@ -5352,6 +5386,8 @@
           "retriever_top_k",
           "retriever_min_score",
           "retriever_filters",
+          "retriever_hybrid_alpha",
+          "distance_metric",
           "vector_store",
           "document_count",
           "chunk_count",
@@ -5416,6 +5452,18 @@
             ],
             "title": "Description"
           },
+          "distance_metric": {
+            "anyOf": [
+              {
+                "pattern": "^(cosine|dot|l2)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance Metric"
+          },
           "embed_profile": {
             "anyOf": [
               {
@@ -5463,6 +5511,19 @@
               }
             ],
             "title": "Retriever Filters"
+          },
+          "retriever_hybrid_alpha": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retriever Hybrid Alpha"
           },
           "retriever_min_score": {
             "anyOf": [

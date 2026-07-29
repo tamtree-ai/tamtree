@@ -151,6 +151,8 @@ from tamtree_sdk.tools import (
     ToolSpec,
 )
 from tamtree_sdk.vectorstore import (
+    DEFAULT_DISTANCE_METRIC,
+    DISTANCE_METRICS,
     RRF_K,
     AdapterCapabilities,
     Chunk,
@@ -164,6 +166,8 @@ __version__ = "0.1.0.dev0"
 
 __all__ = [
     "CONTRACTS_VERSION",
+    "DEFAULT_DISTANCE_METRIC",
+    "DISTANCE_METRICS",
     "ENTRY_POINT_GROUPS",
     "GROUP_CREDENTIAL_PROVIDERS",
     "GROUP_CREDENTIAL_TYPES",

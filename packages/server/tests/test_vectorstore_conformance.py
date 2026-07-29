@@ -243,6 +243,94 @@ async def test_hybrid_respects_k(harness: VectorStoreHarness) -> None:
     assert len(fused) <= 2
 
 
+# -- P1.1 / D-K1: weighted hybrid, once per registered adapter -----------------
+#
+# These live in the shared suite rather than in the pgvector-specific file on
+# purpose: every store inherits them the moment it joins the `harness` params,
+# whether it fuses natively in its own query language or falls back to the base
+# class's Python RRF. A `connectors/` sub-project adding an adapter gets the
+# alpha contract checked for free, which is the point of writing them here.
+
+
+async def test_alpha_none_is_ranking_identical_to_no_alpha(harness: VectorStoreHarness) -> None:
+    """BC1 at the adapter boundary: an existing KB has a NULL alpha, and passing
+    that through must not perturb a single position of the ranking."""
+    adapter, ws, kb, _doc, _chunks = await _seed_corpus(harness)
+    query, embedding = "cat revenue", [1.0, 0.0, 0.0, 0.0]
+
+    legacy = await adapter.hybrid_search(ws, kb, query, embedding, 3)
+    explicit_none = await adapter.hybrid_search(ws, kb, query, embedding, 3, alpha=None)
+    assert [s.chunk.id for s in explicit_none] == [s.chunk.id for s in legacy]
+
+
+async def test_alpha_extremes_match_single_mode_orderings(harness: VectorStoreHarness) -> None:
+    """alpha=1 collapses hybrid onto the dense ordering, alpha=0 onto keyword.
+
+    Asserted as a prefix rather than an equality, because at an extreme the
+    zero-weighted list still contributes *candidates* — scored 0, but present —
+    that the corresponding single-mode search never returns at all. What has to
+    agree is the weighted part of the ranking: everything a user actually reads
+    at the top of the list.
+
+    The query vector deliberately has a distinct component per corpus chunk.
+    The suite's usual one-hot probe is equidistant from the two chunks it does
+    not name, and `dense_search` breaks that tie by whatever order the store
+    hands back, so a comparison against it would be asserting on chance rather
+    than on the weighting.
+    """
+    adapter, ws, kb, _doc, _chunks = await _seed_corpus(harness)
+    query, embedding = "cat revenue", [1.0, 0.5, 0.25, 0.0]
+
+    dense = await adapter.dense_search(ws, kb, embedding, 3)
+    dense_weighted = await adapter.hybrid_search(ws, kb, query, embedding, 3, alpha=1.0)
+    assert [s.chunk.id for s in dense_weighted][: len(dense)] == [s.chunk.id for s in dense]
+
+    keyword = await adapter.keyword_search(ws, kb, query, 3)
+    keyword_weighted = await adapter.hybrid_search(ws, kb, query, embedding, 3, alpha=0.0)
+    assert [s.chunk.id for s in keyword_weighted][: len(keyword)] == [s.chunk.id for s in keyword]
+
+
+async def test_explain_populates_ranks_and_is_off_by_default(
+    harness: VectorStoreHarness,
+) -> None:
+    adapter, ws, kb, _doc, _chunks = await _seed_corpus(harness)
+    query, embedding = "cat revenue", [1.0, 0.0, 0.0, 0.0]
+
+    plain = await adapter.hybrid_search(ws, kb, query, embedding, 3)
+    assert all(s.debug is None for s in plain)
+
+    explained = await adapter.hybrid_search(ws, kb, query, embedding, 3, explain=True)
+    assert explained
+    for scored in explained:
+        assert scored.debug is not None
+        dense_rank = scored.debug["dense_rank"]
+        keyword_rank = scored.debug["keyword_rank"]
+        # A chunk in the fused result matched at least one list, and any rank it
+        # does carry is a real 1-based position — never 0, never a sentinel.
+        assert dense_rank is not None or keyword_rank is not None
+        assert all(rank is None or rank >= 1 for rank in (dense_rank, keyword_rank))
+
+
+async def test_tuning_params_do_not_break_tenant_isolation(harness: VectorStoreHarness) -> None:
+    """The tuning params are not a way around §7.1 — re-run the leakage check
+    with each of them set."""
+    adapter, ws_a, kb_a, _doc, _chunks = await _seed_corpus(harness)
+    ws_b, _kb_b, _doc_b = await harness.make_tenant()
+    # Tenant A still retrieves through the tuned path, so an empty result for
+    # tenant B below is isolation rather than the params breaking the search.
+    assert await adapter.hybrid_search(
+        ws_a, kb_a, "cat", [1.0, 0.0, 0.0, 0.0], 5, alpha=0.5, explain=True
+    )
+    for alpha in (0.0, 0.5, 1.0):
+        assert (
+            await adapter.hybrid_search(
+                ws_b, kb_a, "cat", [1.0, 0.0, 0.0, 0.0], 5, alpha=alpha, explain=True
+            )
+            == []
+        )
+    assert await adapter.dense_search(ws_b, kb_a, [1.0, 0.0, 0.0, 0.0], 5, metric="l2") == []
+
+
 async def _seed_labeled_corpus(
     harness: VectorStoreHarness,
 ) -> tuple[VectorStoreAdapter, str, str]:

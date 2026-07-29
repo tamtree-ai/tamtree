@@ -4,14 +4,26 @@ Every method takes `workspace_id` and `kb_id`; an adapter that ignores them
 fails the contract-test tenant-leakage suite. `VectorStoreAdapterBase`
 provides the hybrid fallback: dense + keyword fused with RRF (k=60) when
 `capabilities.native_hybrid` is False.
+
+Retrieval tuning (D-K1/D-K2) rides on three additive params, all defaulted so a
+pre-existing adapter and a pre-existing KB behave exactly as before (BC1/BC4):
+`hybrid_search(alpha=...)` weights the lexical/neural balance, `explain=True`
+asks for per-list ranks in `ScoredChunk.debug`, and `dense_search(metric=...)`
+names the distance metric the KB chose.
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from typing import Any, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
 
 RRF_K = 60
+
+#: The distance metrics a KB may choose (D-K2). An adapter honours what it can
+#: and documents the rest; `cosine` is the default every store supports.
+DISTANCE_METRICS: tuple[str, ...] = ("cosine", "dot", "l2")
+DEFAULT_DISTANCE_METRIC = "cosine"
 
 
 class Chunk(BaseModel):
@@ -26,11 +38,21 @@ class Chunk(BaseModel):
 class ScoredChunk(BaseModel):
     chunk: Chunk
     score: float
+    #: Set only when a search was asked to `explain` itself: for a hybrid
+    #: search, `{"dense_rank": int | None, "keyword_rank": int | None}` — the
+    #: chunk's position in each candidate list before fusion, `None` where that
+    #: list did not match it at all. Diagnostic; never part of the ranking.
+    debug: dict[str, Any] | None = None
 
 
 class AdapterCapabilities(BaseModel):
     native_hybrid: bool = False
     native_keyword: bool = False
+    #: True when the store binds its distance metric at collection-creation
+    #: time and cannot change it in place. Core reads this — never a store
+    #: name — to decide whether changing a populated KB's metric needs a
+    #: reindex first (D-K2).
+    fixed_metric: bool = False
 
 
 @runtime_checkable
@@ -57,6 +79,8 @@ class VectorStoreAdapter(Protocol):
         embedding: list[float],
         k: int,
         filters: dict[str, Any] | None = None,
+        *,
+        metric: str = DEFAULT_DISTANCE_METRIC,
     ) -> list[ScoredChunk]: ...
 
     async def keyword_search(
@@ -76,21 +100,41 @@ class VectorStoreAdapter(Protocol):
         embedding: list[float],
         k: int,
         filters: dict[str, Any] | None = None,
+        *,
+        alpha: float | None = None,
+        explain: bool = False,
+        metric: str = DEFAULT_DISTANCE_METRIC,
     ) -> list[ScoredChunk]: ...
 
 
 def rrf_fuse(
-    rankings: list[list[ScoredChunk]], *, k: int = RRF_K, top_k: int | None = None
+    rankings: list[list[ScoredChunk]],
+    *,
+    k: int = RRF_K,
+    top_k: int | None = None,
+    weights: Sequence[float] | None = None,
 ) -> list[ScoredChunk]:
-    """Reciprocal-rank fusion: score(c) = Σ over rankings 1/(k + rank_c), rank starting at 1.
+    """Reciprocal-rank fusion: score(c) = Σ over rankings w_i/(k + rank_c), rank starting at 1.
+
+    `weights` gives one weight per ranked list, defaulting to 1.0 each — the
+    unweighted fusion this function has always computed. Weighting is how D-K1
+    expresses the lexical↔neural balance without touching the underlying
+    scores, which live on incomparable scales.
+
+    Note that a *uniform* weight is ranking-identical to no weight at all: it
+    scales every fused score by the same factor and so preserves order exactly.
+    That is what makes alpha=0.5 a safe default for pre-existing KBs (BC1).
 
     Ties break deterministically on chunk id.
     """
+    if weights is not None and len(weights) != len(rankings):
+        raise ValueError(f"weights has {len(weights)} entries for {len(rankings)} rankings")
     scores: dict[str, float] = {}
     chunks: dict[str, Chunk] = {}
-    for ranking in rankings:
+    for index, ranking in enumerate(rankings):
+        weight = 1.0 if weights is None else float(weights[index])
         for rank, scored in enumerate(ranking, start=1):
-            scores[scored.chunk.id] = scores.get(scored.chunk.id, 0.0) + 1.0 / (k + rank)
+            scores[scored.chunk.id] = scores.get(scored.chunk.id, 0.0) + weight / (k + rank)
             chunks.setdefault(scored.chunk.id, scored.chunk)
     fused = [ScoredChunk(chunk=chunks[cid], score=score) for cid, score in scores.items()]
     fused.sort(key=lambda s: (-s.score, s.chunk.id))
@@ -126,7 +170,17 @@ class VectorStoreAdapterBase(ABC):
         embedding: list[float],
         k: int,
         filters: dict[str, Any] | None = None,
-    ) -> list[ScoredChunk]: ...
+        *,
+        metric: str = DEFAULT_DISTANCE_METRIC,
+    ) -> list[ScoredChunk]:
+        """Nearest neighbours by `metric` (D-K2).
+
+        An adapter honours the metrics it can and ignores the rest — a store
+        that binds its metric at collection creation declares
+        `capabilities.fixed_metric` and treats this argument as advisory, which
+        keeps it conformant. Scores are always "higher is better" whatever the
+        metric, so callers can threshold uniformly.
+        """
 
     @abstractmethod
     async def keyword_search(
@@ -146,11 +200,46 @@ class VectorStoreAdapterBase(ABC):
         embedding: list[float],
         k: int,
         filters: dict[str, Any] | None = None,
+        *,
+        alpha: float | None = None,
+        explain: bool = False,
+        metric: str = DEFAULT_DISTANCE_METRIC,
     ) -> list[ScoredChunk]:
+        """Weighted RRF over the two candidate lists (D-K1).
+
+        `alpha` is the neural weight in [0, 1]: the dense list is weighted
+        `alpha` and the keyword list `1 - alpha`. `None` means "unweighted",
+        which fuses exactly as this method always has.
+        """
         if self.capabilities.native_hybrid:
             raise NotImplementedError(
                 "adapter declares native_hybrid=True; it must override hybrid_search()"
             )
-        dense = await self.dense_search(workspace_id, kb_id, embedding, k, filters)
+        dense = await self.dense_search(workspace_id, kb_id, embedding, k, filters, metric=metric)
         keyword = await self.keyword_search(workspace_id, kb_id, query, k, filters)
-        return rrf_fuse([dense, keyword], top_k=k)
+        # Ranking order is unchanged from before alpha existed ([dense, keyword]),
+        # so the weights are given in that same order: alpha for dense,
+        # 1-alpha for keyword.
+        weights = None if alpha is None else [alpha, 1.0 - alpha]
+        fused = rrf_fuse([dense, keyword], top_k=k, weights=weights)
+        if explain:
+            _attach_ranks(fused, keyword=keyword, dense=dense)
+        return fused
+
+
+def _attach_ranks(
+    fused: list[ScoredChunk], *, keyword: list[ScoredChunk], dense: list[ScoredChunk]
+) -> None:
+    """Populate `ScoredChunk.debug` with each chunk's pre-fusion rank per list.
+
+    Ranks are 1-based, and a chunk absent from a list gets `None` there rather
+    than a sentinel rank — "no keyword match at all" and "matched last" are
+    different facts and the playground renders them differently.
+    """
+    dense_ranks = {scored.chunk.id: rank for rank, scored in enumerate(dense, start=1)}
+    keyword_ranks = {scored.chunk.id: rank for rank, scored in enumerate(keyword, start=1)}
+    for scored in fused:
+        scored.debug = {
+            "dense_rank": dense_ranks.get(scored.chunk.id),
+            "keyword_rank": keyword_ranks.get(scored.chunk.id),
+        }

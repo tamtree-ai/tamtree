@@ -18,6 +18,8 @@ const kb = (overrides: Partial<KnowledgeBase>): KnowledgeBase => ({
   retriever_top_k: 5,
   retriever_min_score: null,
   retriever_filters: {},
+  retriever_hybrid_alpha: null,
+  distance_metric: 'cosine',
   vector_store: 'pgvector',
   document_count: 1,
   chunk_count: 4,

@@ -286,13 +286,21 @@ class __CLASS__(VectorStoreAdapterBase):
 
     Extending `VectorStoreAdapterBase` gives you the python-RRF hybrid fallback
     for free — implement `hybrid_search` yourself only if the store does hybrid
-    natively, and then say so in `capabilities`.
+    natively, and then say so in `capabilities`. The fallback also applies the
+    per-call `alpha` weighting for you, so a store that does not do native
+    hybrid gets the lexical/neural tuning without writing any of it.
 
     This family declares no `name`: the **entry-point name** is the id it
     resolves under, so do not add one.
     """
 
-    capabilities = AdapterCapabilities(native_hybrid=False, native_keyword=False)
+    # Set `fixed_metric=True` if the store binds its distance function when a
+    # collection is created and cannot change it in place. Core reads that flag
+    # to refuse a metric change on a populated KB, rather than letting the
+    # setting drift away from what the store is actually computing.
+    capabilities = AdapterCapabilities(
+        native_hybrid=False, native_keyword=False, fixed_metric=False
+    )
 
     manifest: ClassVar[ExtensionManifest] = ExtensionManifest(
         name="__NAME__",
@@ -337,9 +345,14 @@ class __CLASS__(VectorStoreAdapterBase):
         embedding: list[float],
         k: int,
         filters: dict[str, Any] | None = None,
+        *,
+        metric: str = "cosine",
     ) -> list[ScoredChunk]:
         # Replace with a real vector search. Tenant scoping is not optional:
         # the (workspace_id, kb_id) key is what keeps one tenant out of another.
+        # `metric` is "cosine" | "dot" | "l2"; honour what the store supports and
+        # ignore the rest (declaring `fixed_metric` above if it cannot vary).
+        # Whatever the metric, return scores where higher means nearer.
         rows = self._chunks.get((workspace_id, kb_id), [])
         return [ScoredChunk(chunk=chunk, score=1.0) for chunk in rows[:k]]
 

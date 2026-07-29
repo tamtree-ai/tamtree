@@ -16,6 +16,24 @@ export const RETRIEVER_MODE_LABEL: Record<RetrieverMode, string> = {
   keyword: 'Keywords only',
 };
 
+/**
+ * How a KB measures "close" between a question and a chunk (D-K2). Cosine is
+ * the default and the only metric the built-in store indexes, so it is the
+ * recommendation rather than merely the first entry.
+ */
+export const DISTANCE_METRICS = ['cosine', 'dot', 'l2'] as const;
+export type DistanceMetric = (typeof DISTANCE_METRICS)[number];
+
+export const DISTANCE_METRIC_LABEL: Record<DistanceMetric, string> = {
+  cosine: 'Meaning match (cosine) — recommended',
+  dot: 'Dot product',
+  l2: 'Euclidean distance',
+};
+
+export function distanceMetricLabel(metric: string): string {
+  return DISTANCE_METRIC_LABEL[metric as DistanceMetric] ?? metric;
+}
+
 export interface KnowledgeBase {
   id: string;
   name: string;
@@ -28,6 +46,9 @@ export interface KnowledgeBase {
   retriever_top_k: number;
   retriever_min_score: number | null;
   retriever_filters: Record<string, string | number | boolean>;
+  /** Neural weight in [0,1]; `null` means unweighted (see D-K1). */
+  retriever_hybrid_alpha: number | null;
+  distance_metric: string;
   vector_store: string;
   document_count: number;
   chunk_count: number;
@@ -40,6 +61,8 @@ export interface KnowledgeBaseCreate {
   description?: string;
   embed_profile?: string;
   retriever_mode?: string;
+  retriever_hybrid_alpha?: number | null;
+  distance_metric?: string;
   vector_store?: string;
 }
 
@@ -49,6 +72,9 @@ export interface KnowledgeBaseUpdate {
   retriever_top_k?: number;
   retriever_min_score?: number | null;
   retriever_filters?: Record<string, string | number | boolean>;
+  /** Send `null` to return the KB to unweighted fusion. */
+  retriever_hybrid_alpha?: number | null;
+  distance_metric?: string;
 }
 
 export interface VectorStoreOption {

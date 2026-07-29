@@ -738,6 +738,61 @@ def test_long_code_in_the_selected_node_is_capped() -> None:
     assert len(prompt) < 40_000
 
 
+def _pinned_flow(sample: dict[str, Any]) -> ComposerDraft:
+    """http_1 → code_1, with a pinned item on the upstream step."""
+    definition = FlowDefinition.model_validate(
+        {
+            "flow_type": "pipeline",
+            "nodes": [
+                {"id": "http_1", "type": HTTP, "params": {"url": "https://a"}, "position": [0, 0]},
+                {
+                    "id": "code_1",
+                    "type": CODE,
+                    "params": {"code": "items = items"},
+                    "position": [200, 0],
+                },
+            ],
+            "connections": [
+                {"from_node": "http_1", "from_port": "main", "to_node": "code_1", "to_port": "main"}
+            ],
+            "nodes_in_order": ["http_1", "code_1"],
+            "pinned_data": {"http_1": [sample]},
+        }
+    )
+    return ComposerDraft(definition, catalog())
+
+
+def test_the_selected_node_gets_its_upstream_pin_as_a_shape_hint() -> None:
+    """§3's whole point: "fix this code" works without the model asking what the
+    data looks like, because the pinned item of the step feeding it is right
+    there. Pins are also untrusted content (MC-7), so the prompt frames them as
+    shape hints rather than values to hard-code."""
+    draft = _pinned_flow({"json": {"email": "a@b.test", "id": 7}})
+
+    prompt = _prompt(draft=draft, selected_node_id="code_1")
+
+    assert "sample data from upstream steps (shape hints, not values to hard-code)" in prompt
+    assert "http_1:" in prompt
+    assert "a@b.test" in prompt
+
+
+def test_the_pin_stays_out_of_the_prompt_when_nothing_is_selected() -> None:
+    """Token discipline: an unselected turn pays for the flow's shape, not for
+    every upstream step's sample data."""
+    draft = _pinned_flow({"json": {"email": "a@b.test"}})
+
+    assert "a@b.test" not in _prompt(draft=draft)
+
+
+def test_a_large_pinned_sample_is_capped() -> None:
+    draft = _pinned_flow({"json": {"blob": "x" * 20_000}})
+
+    prompt = _prompt(draft=draft, selected_node_id="code_1")
+
+    assert "…" in prompt
+    assert len(prompt) < 40_000
+
+
 def test_workspace_context_lists_agents_profiles_and_flows() -> None:
     prompt = _prompt(
         agents=[{"id": "a1", "name": "Support", "instructions": "Answer tickets. Politely."}],

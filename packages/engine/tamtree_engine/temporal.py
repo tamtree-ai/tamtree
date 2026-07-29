@@ -25,6 +25,7 @@ with workflow.unsafe.imports_passed_through():
 
     from tamtree_engine.activities import (
         CodePackageActivities,
+        ComposerActivities,
         CrewActivities,
         EvalActivities,
         GuardrailActivities,
@@ -37,6 +38,7 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_engine.workflows import (
         BinaryGcWorkflow,
         CodePackageResolveWorkflow,
+        ComposerWorkflow,
         CrewWorkflow,
         EvalRunWorkflow,
         GuardrailDriftWorkflow,
@@ -177,6 +179,7 @@ class TestConnectionWorkflow:
 WORKFLOWS: list[type] = [
     BinaryGcWorkflow,
     CodePackageResolveWorkflow,
+    ComposerWorkflow,
     CrewWorkflow,
     EvalRunWorkflow,
     GuardrailDriftWorkflow,
@@ -220,6 +223,7 @@ def create_worker(
     system = SystemActivities(ctx)
     pipeline = PipelineActivities(ctx)
     crew = CrewActivities(ctx)
+    composer = ComposerActivities(ctx)
     kb_ingest = KbIngestActivities(ctx)
     guardrails = GuardrailActivities(ctx)
     evals = EvalActivities(
@@ -257,6 +261,8 @@ def create_worker(
             crew.erase_threads,
             crew.prepare_pipeline_call,
             crew.collect_pipeline_call,
+            composer.run_composer_turn,
+            composer.fail_composer_turn,
             kb_ingest.prepare_ingest,
             kb_ingest.run_ingest,
             kb_ingest.complete_ingest,

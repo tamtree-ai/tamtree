@@ -29,6 +29,7 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_sdk.items import BinaryRef
 
     from tamtree_engine.activities.codepackages import CodePackageActivities
+    from tamtree_engine.activities.composer import ComposerActivities
     from tamtree_engine.activities.crew import CrewActivities
     from tamtree_engine.activities.evals import EvalActivities
     from tamtree_engine.activities.guardrails import GuardrailActivities
@@ -45,6 +46,9 @@ with workflow.unsafe.imports_passed_through():
         CodePackageResolveInput,
         CodePackageResolveResult,
         CollectPipelineCallInput,
+        ComposerTurnFail,
+        ComposerTurnInput,
+        ComposerTurnResult,
         CrewRunInput,
         CrewSegmentInput,
         ErrorRunInput,
@@ -143,6 +147,12 @@ _MEMORY_RETRY = RetryPolicy(maximum_attempts=2)
 # already streamed, so a judge outage never fails a finished step or run.
 _ASYNC_GUARDRAIL_TIMEOUT = timedelta(seconds=300)
 _ASYNC_GUARDRAIL_RETRY = RetryPolicy(maximum_attempts=3)
+# §20.3 one composer turn: a bounded agent loop (MAX_MODEL_CALLS) over tool
+# calls that only touch an in-memory draft, so 10 minutes is generous. Single
+# attempt — see `ComposerWorkflow`.
+_COMPOSER_TIMEOUT = timedelta(minutes=10)
+_COMPOSER_HEARTBEAT = timedelta(seconds=90)
+_COMPOSER_RETRY = RetryPolicy(maximum_attempts=1)
 
 
 async def _run_async_guardrails(inp: AsyncGuardrailInput) -> None:
@@ -939,6 +949,52 @@ class KbIngestWorkflow:
             start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
             retry_policy=_HOUSEKEEPING_RETRY,
         )
+        return result
+
+
+@workflow.defn
+class ComposerWorkflow:
+    """§20.3 one workflow-composer turn (tamtree-system namespace).
+
+    A single activity, wrapped so that *every* failure path still terminates
+    the panel's SSE stream. The runner reports its own failures on the stream
+    (`composer_done(status="failed")` + `run_failed`) and only raises for the
+    crashes it cannot narrate — a missing input document, an unresolvable model
+    profile, a worker lost mid-turn. `fail_composer_turn` is the backstop for
+    exactly those: without it the panel would tail an open connection forever.
+
+    Single attempt: a composer turn has no checkpoint, so a retry re-spends
+    tokens redoing edits the user has already watched stream in. Fail loud.
+
+    Composing shares no run row with the run engine — it is an editing session,
+    not a run (D-CO5), so there is no status to transition and nothing to
+    finalize beyond the stream itself."""
+
+    @workflow.run
+    async def run(self, inp: ComposerTurnInput) -> ComposerTurnResult:
+        try:
+            result: ComposerTurnResult = await workflow.execute_activity_method(
+                ComposerActivities.run_composer_turn,
+                inp,
+                start_to_close_timeout=_COMPOSER_TIMEOUT,
+                heartbeat_timeout=_COMPOSER_HEARTBEAT,
+                retry_policy=_COMPOSER_RETRY,
+            )
+        except ActivityError as error:
+            await workflow.execute_activity_method(
+                ComposerActivities.fail_composer_turn,
+                ComposerTurnFail(
+                    turn_id=inp.turn_id,
+                    workspace_id=inp.workspace_id,
+                    # Sanitized: the raw cause can carry a provider error body,
+                    # and this string is rendered in the panel.
+                    message="The composer could not finish this turn.",
+                ),
+                start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                retry_policy=_HOUSEKEEPING_RETRY,
+            )
+            workflow.logger.warning("composer turn failed: %s", _error_message(error))
+            raise
         return result
 
 

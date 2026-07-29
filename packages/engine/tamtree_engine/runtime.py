@@ -15,6 +15,7 @@ from tamtree_sdk.assets import AssetStore
 from tamtree_engine.assets import AssetTxFactory
 from tamtree_engine.stores import (
     CodePackageGateway,
+    ComposerRunner,
     DeclarativeNodeGate,
     EvalGateway,
     EventPublisher,
@@ -79,6 +80,7 @@ class RuntimeContext:
     partitions: PartitionMaintainer | None = None  # OB2-T6 §10.4 monthly partition roll
     models: ModelResolver | None = None  # model-profile source for AI nodes (P4.2)
     crew: SegmentRunner | None = None  # deepagents harness seam (P4.3, §6.4)
+    composer: ComposerRunner | None = None  # §20.3 workflow-composer agent seam
     plugins: PluginGate | None = None  # §17.8 per-workspace plugin enablement (P5.7)
     # §17.8/H6 the workspace's declarative nodes. None ⇒ registry-only dispatch,
     # which is what the kernel smoke test and the CLI local runner boot with.

@@ -59,6 +59,9 @@ export interface ComposerChatPanelProps {
    *  abort rides along so the canvas overlay can offer ⏹ Stop too — the user
    *  is watching the graph, not the panel footer, while a turn runs. */
   onTurnActive?: (active: boolean, stop?: () => void) => void;
+  /** Select a step on the canvas — an open item that names one is a link to
+   *  the place the user finishes the job (§4). */
+  onSelectNode?: (nodeId: string) => void;
 }
 
 const PIPELINE_EXAMPLES = [
@@ -75,23 +78,31 @@ const CREW_EXAMPLES = [
  *  over the wire: `composer_done` carries a status and open items, not prose,
  *  and inventing prose worker-side would cost a second model call. */
 function summaryMessage(result: ComposerResult): string {
-  const lines: string[] = [];
   if (result.status === 'applied') {
-    lines.push(
-      result.revision === 1
-        ? 'Made 1 change to your flow.'
-        : `Made ${result.revision} changes to your flow.`,
-    );
-  } else if (result.status === 'no_changes') {
-    lines.push('I did not change anything.');
-  } else {
-    lines.push('I could not finish this turn.');
+    return result.revision === 1
+      ? 'Made 1 change to your flow.'
+      : `Made ${result.revision} changes to your flow.`;
   }
-  if (result.openItems.length > 0) {
-    lines.push('', 'Open items:');
-    for (const item of result.openItems) lines.push(`• ${item}`);
-  }
-  return lines.join('\n');
+  if (result.status === 'no_changes') return 'I did not change anything.';
+  return 'I could not finish this turn.';
+}
+
+/** Attach each open item to the step it is about, so it can be clicked.
+ *
+ *  Every item the worker writes leads with the node id — "slack_1 needs a
+ *  slack_api credential", "code_1 was not test-run: …". Matching that first
+ *  token against the definition's own ids (rather than pattern-matching the
+ *  prose) is what keeps a sentence that merely starts with a word from
+ *  pretending to be a link to a step that does not exist. */
+function locateOpenItems(
+  openItems: string[],
+  definition: FlowDefinition | null,
+): { text: string; nodeId: string | null }[] {
+  const ids = new Set((definition?.nodes ?? []).map((node) => node.id));
+  return openItems.map((text) => {
+    const head = text.split(/[\s:]/, 1)[0] ?? '';
+    return { text, nodeId: ids.has(head) ? head : null };
+  });
 }
 
 /** The prior turns sent back as context, newest-last and capped. Only real
@@ -114,6 +125,7 @@ export function ComposerChatPanel({
   selectedId,
   onApplyEdit,
   onTurnActive,
+  onSelectNode,
 }: ComposerChatPanelProps) {
   const [progress, setProgress] = useState<RunProgress | null>(null);
   const [turnId, setTurnId] = useState<string | null>(null);
@@ -188,13 +200,20 @@ export function ComposerChatPanel({
     if (result.status === 'applied' && result.definition) {
       onApplyEditRef.current(result.definition);
     }
-    const summary: ChatItem = {
-      id: `composer-summary-${key}`,
-      type: 'assistant',
-      content: summaryMessage(result),
-    };
+    const closing: ChatItem[] = [
+      { id: `composer-summary-${key}`, type: 'assistant', content: summaryMessage(result) },
+    ];
+    if (result.openItems.length > 0) {
+      closing.push({
+        id: `composer-open-items-${key}`,
+        type: 'open_items',
+        // Resolved against the definition this turn produced, falling back to
+        // the canvas draft when the turn changed nothing.
+        items: locateOpenItems(result.openItems, result.definition ?? getDraftRef.current()),
+      });
+    }
     setProgress((current) =>
-      current ? { ...current, messages: [...current.messages, summary] } : current,
+      current ? { ...current, messages: [...current.messages, ...closing] } : current,
     );
   }, [result, resultRunId]);
 
@@ -304,7 +323,7 @@ export function ComposerChatPanel({
             </div>
           </div>
         ) : (
-          <ChatMessageList items={messages} />
+          <ChatMessageList items={messages} onSelectNode={onSelectNode} />
         )}
         {error && <p className="mt-2 text-[12.5px] text-critical-ink">{error}</p>}
       </div>

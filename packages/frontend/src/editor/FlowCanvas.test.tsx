@@ -634,6 +634,32 @@ describe('the Composer on the pipeline canvas (§20.3)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Set fields' }));
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
   });
+
+  it('an open item naming a step selects it, landing the user on its params', async () => {
+    stubResizeObserver();
+    stubComposerApi();
+    const drafts: FlowDefinition[] = [];
+    mountCanvas(drafts);
+
+    const stream = await startTurn();
+    stream.emit('composer_done', {
+      event: 'composer_done',
+      status: 'applied',
+      definition: composedDefinition(),
+      open_items: ['set_1 needs a value for fields'],
+      revision: 1,
+    });
+    stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+    await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
+
+    fireEvent.click(await screen.findByRole('button', { name: /set_1 needs a value/ }));
+
+    // Selecting swaps the third column from the Composer to that step's params
+    // — the Composer stays mounted-hidden so an in-flight turn survives.
+    await waitFor(() =>
+      expect(screen.getByText('Composer').closest('div.hidden')).not.toBeNull(),
+    );
+  });
 });
 
 describe('crew members on the canvas (Task 2.2)', () => {

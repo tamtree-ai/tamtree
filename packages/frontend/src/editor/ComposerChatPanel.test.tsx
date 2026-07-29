@@ -93,6 +93,7 @@ afterEach(() => {
 interface MountOptions {
   onApplyEdit?: (definition: FlowDefinition) => void;
   onTurnActive?: (active: boolean, stop?: () => void) => void;
+  onSelectNode?: (nodeId: string) => void;
   selectedId?: string | null;
 }
 
@@ -108,6 +109,7 @@ function mount(options: MountOptions = {}) {
           selectedId={options.selectedId ?? null}
           onApplyEdit={options.onApplyEdit ?? (() => {})}
           onTurnActive={options.onTurnActive}
+          onSelectNode={options.onSelectNode}
         />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -338,6 +340,84 @@ describe('ComposerChatPanel', () => {
     // chips are UI and never travel back.
     expect(body.messages.map((turn) => turn.role)).toEqual(['user', 'assistant']);
     expect(body.messages[0].content).toBe('add a slack step');
+  });
+
+  it('turns an open item that names a step into a link to that step', async () => {
+    stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    const onSelectNode = vi.fn();
+
+    mount({ onSelectNode });
+    const stream = await send();
+
+    const withNode = {
+      ...composed(),
+      nodes: [{ id: 'slack_1', type: 'tamtree-nodes.slack', params: {}, position: [0, 0] }],
+    } as unknown as FlowDefinition;
+    stream.emit('composer_done', {
+      event: 'composer_done',
+      status: 'applied',
+      definition: withNode,
+      open_items: [
+        'slack_1 needs a slack_api credential',
+        'this crew has no lead agent yet',
+      ],
+      revision: 1,
+    });
+    stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+
+    const item = await screen.findByRole('button', {
+      name: 'slack_1 needs a slack_api credential',
+    });
+    fireEvent.click(item);
+    expect(onSelectNode).toHaveBeenCalledWith('slack_1');
+
+    // An item that names no step leads nowhere, so it is not a button —
+    // nothing should look clickable that cannot be clicked.
+    expect(screen.getByText('this crew has no lead agent yet').tagName).not.toBe('BUTTON');
+  });
+
+  it('a dry-run failure names the step it happened on', async () => {
+    stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    const onSelectNode = vi.fn();
+
+    mount({ onSelectNode });
+    const stream = await send();
+
+    const withNode = {
+      ...composed(),
+      nodes: [{ id: 'code_1', type: 'tamtree.code', params: {}, position: [0, 0] }],
+    } as unknown as FlowDefinition;
+    stream.emit('composer_done', {
+      event: 'composer_done',
+      status: 'applied',
+      definition: withNode,
+      open_items: ['code_1 failed a test run: TypeError: not a list'],
+      revision: 1,
+    });
+    stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+
+    fireEvent.click(await screen.findByRole('button', { name: /code_1 failed a test run/ }));
+    expect(onSelectNode).toHaveBeenCalledWith('code_1');
+  });
+
+  it('renders a guardrail warning with the badge every other panel uses', async () => {
+    stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+
+    mount();
+    const stream = await send();
+
+    stream.emit('guardrail', {
+      event: 'guardrail',
+      rule: 'code_safety.destructive_fs',
+      action: 'warn',
+      detail: 'code_1 deletes a directory tree (`shutil.rmtree`) — review before running',
+      iteration: 1,
+    });
+
+    expect(await screen.findByText(/shutil.rmtree/)).toBeInTheDocument();
   });
 
   it('loads an example prompt into the input without sending it', async () => {

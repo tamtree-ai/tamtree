@@ -139,6 +139,8 @@ export interface EditorSidePanelProps {
   onComposerTurnActive?: (active: boolean, stop?: () => void) => void;
   /** Soft freeze: hold the user's param edits while a turn is in flight. */
   composerBusy?: boolean;
+  /** Select a step from an open item the composer raised about it (§4). */
+  onComposerSelectNode?: (nodeId: string) => void;
   /** Persisted flow id — crew chat threads are keyed on this. */
   flowId: string;
   /** Bumped by the header's "Test chat" control to focus the chat input. */
@@ -190,6 +192,7 @@ export function EditorSidePanel({
   onComposerApply,
   onComposerTurnActive,
   composerBusy,
+  onComposerSelectNode,
   flowId,
   chatFocusSignal,
   selected,
@@ -234,6 +237,7 @@ export function EditorSidePanel({
             selectedId={selectedId}
             onApplyEdit={onComposerApply ?? (() => {})}
             onTurnActive={onComposerTurnActive}
+            onSelectNode={onComposerSelectNode}
           />
         </div>
       )}
@@ -425,6 +429,22 @@ function FlowCanvasInner({
      the user would watch their own ⌘Z evaporate. Guarded in the callback rather
      than at the key handler so the toolbar buttons are covered by the same
      line. */
+  /* §20.3 §4: an open item names a step; clicking it lands the user on that
+     step's params, which is where the credential or missing value is filled
+     in. React Flow owns `selected` for real nodes, so both it and `selectedId`
+     are set — `onSelectionChange` then reconciles them as usual. */
+  const selectNodeById = useCallback(
+    (nodeId: string) => {
+      setNodes((current) =>
+        current.some((node) => node.id === nodeId)
+          ? current.map((node) => ({ ...node, selected: node.id === nodeId }))
+          : current,
+      );
+      setSelectedId((current) => (nodes.some((node) => node.id === nodeId) ? nodeId : current));
+    },
+    [nodes, setNodes],
+  );
+
   const undo = useCallback(() => {
     if (composerBusy || !canUndo(history)) return;
     applyDraft(history.past[history.past.length - 1]!);
@@ -1151,6 +1171,7 @@ function FlowCanvasInner({
         onComposerApply={onComposerApply}
         onComposerTurnActive={onComposerTurnActive}
         composerBusy={composerBusy}
+        onComposerSelectNode={selectNodeById}
         flowId={flowId}
         chatFocusSignal={chatFocusSignal}
         selected={selected}

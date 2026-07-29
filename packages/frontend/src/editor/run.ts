@@ -45,7 +45,12 @@ export type ChatItem =
   | { id: string; type: 'retracted' }
   // §20.3: one edit the composer applied to its working copy — advisory chip
   // UI. The authoritative result of the turn is `composerResult.definition`.
-  | { id: string; type: 'flow_edit'; op: string; summary: string; revision: number };
+  | { id: string; type: 'flow_edit'; op: string; summary: string; revision: number }
+  // §20.3 phase 4 §4: what the user still has to finish. `nodeId` is resolved
+  // by the panel against the applied definition — an item naming a real step
+  // becomes a chip that selects it, landing the user on the param panel where
+  // the job actually gets done.
+  | { id: string; type: 'open_items'; items: { text: string; nodeId: string | null }[] };
 
 export interface UsageState {
   tokensIn: number;

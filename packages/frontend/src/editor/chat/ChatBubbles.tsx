@@ -282,7 +282,54 @@ export function ApprovalCard({
   );
 }
 
-export function ChatMessageList({ items }: { items: ChatItem[] }) {
+/** §20.3: the turn's leftovers, as a checklist. An item that names a step is a
+ *  button — clicking it selects that step, which is where the credential or
+ *  the missing value is actually filled in. Items that name nothing (a crew
+ *  topology note, a deployment that cannot test-run code) stay plain text, so
+ *  nothing looks clickable that does not lead anywhere. */
+export function OpenItemsList({
+  items,
+  onSelectNode,
+}: {
+  items: { text: string; nodeId: string | null }[];
+  onSelectNode?: (nodeId: string) => void;
+}) {
+  return (
+    <div className="max-w-[85%] self-start rounded-[12px] border border-hairline bg-surface-2 px-3 py-2.5">
+      <p className="mb-1.5 text-[12px] font-medium text-ink-2">Open items</p>
+      <ul className="flex flex-col gap-1">
+        {items.map((item) => (
+          <li key={item.text} className="flex items-baseline gap-1.5 text-[12.5px] text-ink-2">
+            <span aria-hidden className="shrink-0 text-ink-3">
+              ◦
+            </span>
+            {item.nodeId && onSelectNode ? (
+              <button
+                type="button"
+                className="text-left underline decoration-hairline-2 underline-offset-2 hover:text-ink"
+                onClick={() => onSelectNode(item.nodeId!)}
+              >
+                {item.text}
+              </button>
+            ) : (
+              <span>{item.text}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export function ChatMessageList({
+  items,
+  onSelectNode,
+}: {
+  items: ChatItem[];
+  /** §20.3: makes open-item chips actionable. Absent for every other panel,
+   *  which renders the same items as plain text. */
+  onSelectNode?: (nodeId: string) => void;
+}) {
   return (
     <div className="flex flex-col gap-2.5">
       {items.map((item) => {
@@ -318,6 +365,10 @@ export function ChatMessageList({ items }: { items: ChatItem[] }) {
             return <RetractedBubble key={item.id} />;
           case 'flow_edit':
             return <FlowEditChip key={item.id} op={item.op} summary={item.summary} />;
+          case 'open_items':
+            return (
+              <OpenItemsList key={item.id} items={item.items} onSelectNode={onSelectNode} />
+            );
           default:
             return null;
         }

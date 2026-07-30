@@ -106,3 +106,44 @@ export const updateAgent = (id: string, body: AgentUpdate) =>
   api<Agent>(`/api/agents/${id}`, { method: 'PATCH', body });
 
 export const deleteAgent = (id: string) => api<void>(`/api/agents/${id}`, { method: 'DELETE' });
+
+/**
+ * The rail's data (task 5.4/5.7): what the agent cost and who used it, by
+ * per-run attribution against the exact `flow_versions` row each run executed.
+ * `avg_cost_per_run_usd`, `total_cost_usd` and `spend_today_usd` are `Decimal`
+ * on the server, so they arrive as JSON strings — never coerce and re-round
+ * them as floats before display.
+ */
+export interface AgentUsedByFlow {
+  flow_id: string;
+  name: string;
+  runs: number;
+  last_run_at: string | null;
+}
+
+export interface AgentModelUsage {
+  provider: string;
+  model: string;
+  calls: number;
+}
+
+export interface AgentInsights {
+  window_days: number;
+  used_by: AgentUsedByFlow[];
+  runs: number;
+  /** `null` when no completed run in the window — never a fabricated 0 (IA10). */
+  avg_run_ms: number | null;
+  avg_cost_per_run_usd: string | null;
+  /** Per `usage_ledger` row, i.e. per execution segment — not per model call.
+   *  See `05a-phase5-visual-relayout.md` §5.4 before labelling this "per turn". */
+  avg_tokens_in_per_turn: number | null;
+  avg_tokens_out_per_turn: number | null;
+  total_tokens_in: number;
+  total_tokens_out: number;
+  total_cost_usd: string;
+  spend_today_usd: string;
+  models: AgentModelUsage[];
+}
+
+export const getAgentInsights = (id: string, days = 7) =>
+  api<AgentInsights>(`/api/agents/${id}/insights?days=${days}`);

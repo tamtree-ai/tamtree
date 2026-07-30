@@ -11,6 +11,7 @@
 import { X } from 'lucide-react';
 
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
+import { Row } from '../ui/row-list';
 import type { AttachmentBadgeTone, AttachmentItem } from './attachment-items';
 import { cn } from '../../lib/utils';
 
@@ -43,26 +44,28 @@ export function AttachmentRow({
   item,
   icon,
   onRemove,
+  /** `page` sits flush inside a borderless `RowList` box (C4); `compact` keeps
+   *  the original flush-left spacing inside the drawer's padded card. */
+  density = 'compact',
 }: {
   item: AttachmentItem;
-  /** Leading glyph for the kind — an emoji or a lucide icon. */
+  /** Leading glyph for the kind — an emoji or a lucide icon (usually an
+   *  `IconChip`, task 5.2/D-AI13). */
   icon?: React.ReactNode;
   /** Omit to render the row read-only (no remove control). */
   onRemove?: (id: string) => void;
+  density?: 'page' | 'compact';
 }) {
   return (
-    <div className="flex items-center gap-3 border-b border-hairline py-2.5 last:border-0">
-      {icon && (
-        <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[8px] bg-neutral-soft text-[15px]">
-          {icon}
-        </span>
-      )}
-      <div className="min-w-0 flex-1">
+    <Row
+      className={density === 'compact' ? 'px-0 py-2.5' : undefined}
+      icon={icon}
+      title={
         <Popover>
           <PopoverTrigger asChild>
             <button
               type="button"
-              className="max-w-full truncate text-left text-[13px] font-medium text-ink hover:underline"
+              className="max-w-full truncate text-left font-medium text-ink hover:underline"
             >
               {item.name}
             </button>
@@ -82,24 +85,26 @@ export function AttachmentRow({
             )}
           </PopoverContent>
         </Popover>
-        <p className="truncate text-[12px] text-ink-3">
-          {[item.detail, item.source].filter(Boolean).join(' · ')}
-        </p>
-      </div>
-      {item.badge && (
-        <AttachmentBadgeChip tone={item.badge.tone}>{item.badge.label}</AttachmentBadgeChip>
-      )}
-      {onRemove && (
-        <button
-          type="button"
-          aria-label={`Remove ${item.name}`}
-          title="Remove — applies when you save"
-          onClick={() => onRemove(item.id)}
-          className="shrink-0 rounded p-1 text-ink-3 hover:bg-neutral-soft hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
-      )}
-    </div>
+      }
+      meta={[item.detail, item.source].filter(Boolean).join(' · ')}
+      badge={
+        item.badge && (
+          <AttachmentBadgeChip tone={item.badge.tone}>{item.badge.label}</AttachmentBadgeChip>
+        )
+      }
+      actions={
+        onRemove && (
+          <button
+            type="button"
+            aria-label={`Remove ${item.name}`}
+            title="Remove — applies when you save"
+            onClick={() => onRemove(item.id)}
+            className="shrink-0 rounded p-1 text-ink-3 hover:bg-neutral-soft hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )
+      }
+    />
   );
 }

@@ -133,6 +133,24 @@ describe('AgentConfigDrawer', () => {
     ));
   });
 
+  it('opens the Advanced-settings disclosure before scrolling to a facet inside it', async () => {
+    // Task 5.6 moved `model`/`memory` under a collapsed `<details>`; a closed
+    // `<details>` hides its content from layout, so scrolling to the anchor
+    // is a no-op unless the drawer opens it first (`revealAgentAnchor`).
+    stubApi();
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    const { container } = mount(
+      <AgentConfigDrawer agentId="agent_1" facet="model" onClose={vi.fn()} />,
+    );
+
+    await screen.findByRole('textbox', { name: 'Instructions' });
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    const anchor = container.ownerDocument.getElementById('agent-model');
+    expect(scrollIntoView.mock.instances[0]).toBe(anchor);
+    expect(anchor?.closest('details')).toHaveAttribute('open');
+  });
+
   it('saves the edited form as a PATCH', async () => {
     const fetchMock = stubApi();
     mount(<AgentConfigDrawer agentId="agent_1" facet="tools" onClose={vi.fn()} />);

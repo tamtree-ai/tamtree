@@ -20,7 +20,7 @@ import { useEffect, useRef } from 'react';
 import { Link } from 'react-router';
 
 import { AgentConfigSections } from '../components/attachments/AgentConfigSections';
-import type { AgentFacet } from '../components/attachments/agent-anchors';
+import { revealAgentAnchor, type AgentFacet } from '../components/attachments/agent-anchors';
 import { useAgentEditor } from '../components/attachments/useAgentEditor';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
 import { SlidePanel } from '../components/ui/slide-panel';
@@ -45,10 +45,12 @@ export function AgentConfigDrawer({ agentId, facet, onClose }: AgentConfigDrawer
      rather than reopening. */
   const anchor = facetAnchorId(facet);
   useEffect(() => {
-    if (!anchor || !form) return;
+    if (!anchor || !form || !body.current) return;
     // The section lives inside the panel's own scroll container, so scrolling
-    // it into view moves the drawer, not the page behind it.
-    body.current?.querySelector(`#${anchor}`)?.scrollIntoView({ block: 'start' });
+    // it into view moves the drawer, not the page behind it. `model` and
+    // `memory` now sit inside the Advanced-settings disclosure, so the anchor
+    // must be revealed (its ancestor `<details>` opened) before it can scroll.
+    revealAgentAnchor(body.current, anchor)?.scrollIntoView({ block: 'start' });
   }, [anchor, form]);
 
   const agent = agentQuery.data;

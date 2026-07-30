@@ -56,7 +56,9 @@ async function setInstructions(page: Page, markdown: string) {
 }
 
 async function save(page: Page) {
-  await page.getByRole('button', { name: /^Save & publish/ }).click();
+  // Task 5.6 (D-AI10) dropped the version chrome from the save bar -- it's a
+  // plain "Save" now, not "Save & publish vN".
+  await page.getByRole('button', { name: 'Save' }).click();
   await expect(saveBar(page)).toBeHidden();
 }
 

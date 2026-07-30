@@ -74,7 +74,7 @@ async function openAgent(page: Page, scheme: string) {
     await page.getByRole('cell', { name: /./ }).first().click();
   }
   await page.waitForURL('**/agents/*');
-  await expect(page.getByRole('heading', { name: 'Tools', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /^Tools\b/ })).toBeVisible();
 }
 
 async function shootSequence(page: Page, scheme: 'light' | 'dark') {
@@ -82,15 +82,15 @@ async function shootSequence(page: Page, scheme: 'light' | 'dark') {
   else await signIn(page);
   await openAgent(page, scheme);
 
-  // 1 — the page: attached rows with their badges, the job description, and the
-  //     one "Model & behaviour" card on the right.
+  // 1 — the page (task 5.6 re-layout): the hero, attached rows with their
+  //     badges, and the insights rail on the right (task 5.7).
   await page.screenshot({ path: `${SHOTS}/${SCALE}-1-agent-page-${scheme}.png`, fullPage: true });
 
   // 2 — the picker in browse mode: one row per source, nothing loaded until a
   //     group is expanded. This is the shot that shows what 40 servers look like.
   const tools = page
     .locator('div.scroll-mt-20', {
-      has: page.getByRole('heading', { name: 'Tools', exact: true }),
+      has: page.getByRole('heading', { name: /^Tools\b/ }),
     })
     .first();
   await tools.getByRole('button', { name: /Add tool/ }).click();

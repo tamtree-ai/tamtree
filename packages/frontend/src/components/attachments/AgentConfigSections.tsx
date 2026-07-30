@@ -1,18 +1,24 @@
 /**
- * The agent's configuration sections — job description, the three capability
- * sections, and the behaviour/rules cards. Rendered by both `AgentDetailPage`
- * and the canvas config drawer, so the two surfaces cannot drift; `variant`
- * changes only the layout (the page's two columns vs the drawer's single narrow
- * one), never which sections exist — every `anchorId` must resolve in both,
+ * The agent's configuration sections — instructions, the three capability
+ * sections, voice & rules, and advanced settings. Rendered by both
+ * `AgentDetailPage` and the canvas config drawer, so the two surfaces cannot
+ * drift; `variant` changes only the density (the page's roomier `Section`
+ * heading-outside-card look vs the drawer's compact in-card one), never which
+ * sections exist or their order — every `anchorId` must resolve in both,
  * because the drawer scrolls to them.
  *
- * Task 1.5 turned the capability sections from checkbox lists of the entire
- * workspace catalog into attached rows plus a picker (AD1/AD2), and merged the
- * four scattered settings cards into one "Model & behaviour". The model, persona
- * and memory anchors moved onto blocks *inside* that card — the drawer's facet
- * scroll finds them by id either way.
+ * Task 5.6 re-laid this onto the shared primitives (`Section` density="page",
+ * `RowList`, `Disclosure`): the page's own two-column grid (config | rail) now
+ * lives in `AgentDetailPage`, not here — this component always renders one
+ * stacked column, in both variants. Model profile, model tier, memory mode and
+ * "allow sub-agents" moved into an "Advanced settings" `Disclosure`, collapsed
+ * by default (progressive disclosure); persona joined the rules section as
+ * "Voice & rules". The `model`/`memory` anchors now sit inside a collapsible
+ * `<details>`, so anything that scrolls to them must open it first — see
+ * `revealAgentAnchor` in `agent-anchors.ts`.
  */
 
+import { BookOpen, Database, Settings2, Wrench } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
@@ -36,6 +42,8 @@ import type { useAttachmentCatalogs } from './useAttachmentCatalogs';
 import type { AgentEditor } from './useAgentEditor';
 import type { Agent } from '../../lib/agents';
 import { InstructionsEditor } from '../editor/InstructionsEditor';
+import { Disclosure } from '../ui/disclosure';
+import { IconChip } from '../ui/icon-chip';
 import { Section } from '../ui/section';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
@@ -62,7 +70,7 @@ export interface AgentConfigSectionsProps {
   /** The loaded agent — its D-AI4 summaries name the attached rows. */
   agent?: Agent;
   catalogs: ReturnType<typeof useAttachmentCatalogs>;
-  /** `page` = two columns; `drawer` = one narrow column over the canvas. */
+  /** `page` = roomy `Section` density; `drawer` = compact, over the canvas. */
   variant?: 'page' | 'drawer';
 }
 
@@ -78,6 +86,11 @@ export function AgentConfigSections({
 }: AgentConfigSectionsProps) {
   const { models, personas, policies, skills, knowledgeBases: kbs } = catalogs;
   const [open, setOpen] = useState<OpenPicker>(null);
+  const density = variant === 'drawer' ? 'compact' : 'page';
+  // `Section` density="page" renders a borderless box (rows supply their own
+  // padding); density="compact" already carries `p-5` on the box itself. Plain
+  // form content (not a RowList) has to add that padding back for `page`.
+  const formPad = density === 'page' ? 'p-5' : '';
   const allPolicies = policies.data?.items ?? [];
   const mandatoryPolicies = allPolicies.filter((p) => p.enforcement === 'mandatory');
   const advisoryPolicies = allPolicies.filter((p) => p.enforcement !== 'mandatory');
@@ -122,10 +135,24 @@ export function AgentConfigSections({
     detail: kb.description || `${kb.document_count} documents`,
   }));
 
-  const capabilities = (
+  // D-AI13: tone comes from the item's own status, never a decorative colour —
+  // the mock's eight arbitrary row-icon hues are exactly what this replaces.
+  const toolIcon = (item: AttachmentItem) => (
+    <IconChip icon={Wrench} tone={item.badge?.tone ?? 'neutral'} size={30} />
+  );
+  const skillIcon = (item: AttachmentItem) => (
+    <IconChip icon={BookOpen} tone={item.badge?.tone ?? 'neutral'} size={30} />
+  );
+  const knowledgeIcon = () => <IconChip icon={Database} tone="neutral" size={30} />;
+
+  const sections = (
     <div className="flex flex-col gap-5">
-      <Section title="Job description" description="plain words work best" density="compact">
-        <div className="flex flex-col gap-4">
+      <Section
+        title="Instructions"
+        description="The system prompt your agent reads before every reply. Write it like you'd brief a new hire."
+        density={density}
+      >
+        <div className={`flex flex-col gap-4 ${formPad}`}>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="name">Name</Label>
             <Input id="name" value={form.name} onChange={(e) => set('name', e.target.value)} />
@@ -140,24 +167,29 @@ export function AgentConfigSections({
 
       <AttachmentSection
         title="Tools"
-        hint="what it's allowed to do"
+        hint="What this agent is allowed to do. Add or remove any time."
         anchorId={AGENT_SECTION_ANCHORS.tools}
+        density={density}
         items={toolRows}
         empty="No tools yet — this agent can only read and write text."
         addLabel="Add tool"
         onAdd={() => setOpen('tool_ids')}
         onRemove={toggle('tool_ids')}
+        icon={toolIcon}
       />
 
       <AttachmentSection
         title="Skills"
         hint="written know-how it follows"
         anchorId={AGENT_SECTION_ANCHORS.skills}
+        density={density}
         items={skillRows}
         empty="No skills yet — it works from its instructions alone."
         addLabel="Add skill"
         onAdd={() => setOpen('skill_version_ids')}
         onRemove={toggle('skill_version_ids')}
+        icon={skillIcon}
+        available={skills.data?.items.length}
         footnote={
           <span>
             Skills are pinned to the version you attach.{' '}
@@ -171,20 +203,75 @@ export function AgentConfigSections({
 
       <AttachmentSection
         title="Knowledge"
-        hint="what it can look things up in"
+        hint="Sources this agent can search before answering."
         anchorId={AGENT_SECTION_ANCHORS.knowledge}
+        density={density}
         items={knowledgeRows}
         empty="No knowledge bases yet — it answers from instructions and skills only."
         addLabel="Add knowledge"
         onAdd={() => setOpen('knowledge_base_ids')}
         onRemove={toggle('knowledge_base_ids')}
+        icon={knowledgeIcon}
+        available={kbs.data?.items.length}
       />
-    </div>
-  );
 
-  const behaviour = (
-    <div className="flex flex-col gap-5">
-      <Section title="Model & behaviour" density="compact">
+      <Section
+        title="Voice & rules"
+        description="How it sounds, and the rules it must always follow."
+        anchorId={AGENT_SECTION_ANCHORS.guardrails}
+        density={density}
+      >
+        <div className={`flex flex-col gap-4 ${formPad}`}>
+          <div id={AGENT_SECTION_ANCHORS.persona} className="flex scroll-mt-20 flex-col gap-1.5">
+            <Label htmlFor="persona">How it sounds</Label>
+            <Select value={form.persona_id} onValueChange={(v) => set('persona_id', v)}>
+              <SelectTrigger id="persona" aria-label="Persona">
+                <SelectValue placeholder="None" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NONE}>Its own voice</SelectItem>
+                {(personas.data?.items ?? []).map((persona) => (
+                  <SelectItem key={persona.id} value={persona.id}>
+                    {persona.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          {mandatoryPolicies.length > 0 && (
+            <div className="rounded-[8px] border border-hairline-2 bg-neutral-soft/40 p-3">
+              <p className="mb-1.5 text-[12px] font-semibold tracking-wide text-ink-3 uppercase">
+                Always applied
+              </p>
+              <ul className="flex flex-col gap-1">
+                {mandatoryPolicies.map((policy) => (
+                  <li key={policy.id} className="flex items-center gap-2 text-[13px] text-ink-2">
+                    <span className="rounded-full bg-critical-soft px-2 py-0.5 text-[11px] font-semibold text-critical-ink">
+                      Mandatory
+                    </span>
+                    <span>{policy.name}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <AttachmentPicker
+            choices={advisoryPolicies.map((policy) => ({ value: policy.id, label: policy.name }))}
+            selected={form.policy_ids.filter((pid) =>
+              advisoryPolicies.some((policy) => policy.id === pid),
+            )}
+            onToggle={toggle('policy_ids')}
+            empty="No optional policies to attach."
+          />
+        </div>
+      </Section>
+
+      <Disclosure
+        icon={Settings2}
+        title="Advanced settings"
+        description="You usually don't need to touch these."
+      >
         <div className="flex flex-col gap-4">
           <div id={AGENT_SECTION_ANCHORS.model} className="flex scroll-mt-20 flex-col gap-1.5">
             <Label htmlFor="model-profile">Which model it thinks with</Label>
@@ -228,23 +315,6 @@ export function AgentConfigSections({
             </p>
           </div>
 
-          <div id={AGENT_SECTION_ANCHORS.persona} className="flex scroll-mt-20 flex-col gap-1.5">
-            <Label htmlFor="persona">How it sounds</Label>
-            <Select value={form.persona_id} onValueChange={(v) => set('persona_id', v)}>
-              <SelectTrigger id="persona" aria-label="Persona">
-                <SelectValue placeholder="None" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={NONE}>Its own voice</SelectItem>
-                {(personas.data?.items ?? []).map((persona) => (
-                  <SelectItem key={persona.id} value={persona.id}>
-                    {persona.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
           <div id={AGENT_SECTION_ANCHORS.memory} className="flex scroll-mt-20 flex-col gap-1.5">
             <Label htmlFor="memory-mode">How much this agent remembers</Label>
             <Select
@@ -279,40 +349,7 @@ export function AgentConfigSections({
             />
           </label>
         </div>
-      </Section>
-
-      <Section
-        title="Rules that apply here"
-        description="mandatory rules can’t be switched off"
-        anchorId={AGENT_SECTION_ANCHORS.guardrails}
-        density="compact"
-      >
-        {mandatoryPolicies.length > 0 && (
-          <div className="mb-3 rounded-[8px] border border-hairline-2 bg-neutral-soft/40 p-3">
-            <p className="mb-1.5 text-[12px] font-semibold tracking-wide text-ink-3 uppercase">
-              Always applied
-            </p>
-            <ul className="flex flex-col gap-1">
-              {mandatoryPolicies.map((policy) => (
-                <li key={policy.id} className="flex items-center gap-2 text-[13px] text-ink-2">
-                  <span className="rounded-full bg-critical-soft px-2 py-0.5 text-[11px] font-semibold text-critical-ink">
-                    Mandatory
-                  </span>
-                  <span>{policy.name}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-        <AttachmentPicker
-          choices={advisoryPolicies.map((policy) => ({ value: policy.id, label: policy.name }))}
-          selected={form.policy_ids.filter((pid) =>
-            advisoryPolicies.some((policy) => policy.id === pid),
-          )}
-          onToggle={toggle('policy_ids')}
-          empty="No optional policies to attach."
-        />
-      </Section>
+      </Disclosure>
     </div>
   );
 
@@ -362,29 +399,9 @@ export function AgentConfigSections({
     </>
   );
 
-  if (variant === 'drawer') {
-    return (
-      <div className="flex flex-col gap-5">
-        {capabilities}
-        {behaviour}
-        {pickers}
-      </div>
-    );
-  }
   return (
     <>
-      {/* `minmax(0, …)`, not a bare `1.2fr`: a bare fr track takes its *minimum*
-          from the item's min-content width, and an attachment row's one-line
-          description is `nowrap`, so a single long tool description sizes the
-          left track to thousands of pixels and pushes "Model & behaviour" off
-          the screen. Zeroing the minimum is what lets `truncate` truncate. */}
-      <div
-        className="grid gap-5"
-        style={{ gridTemplateColumns: 'minmax(0, 1.2fr) minmax(0, 0.8fr)' }}
-      >
-        {capabilities}
-        {behaviour}
-      </div>
+      {sections}
       {pickers}
     </>
   );

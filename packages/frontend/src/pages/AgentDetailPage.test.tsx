@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { Agent } from '../lib/agents';
+import type { Agent, AgentInsights } from '../lib/agents';
 import { AgentDetailPage } from './AgentDetailPage';
 
 const AGENT: Agent = {
@@ -44,6 +44,36 @@ const AGENT: Agent = {
   updated_at: '2026-07-08T10:00:00',
 };
 
+const EMPTY_INSIGHTS: AgentInsights = {
+  window_days: 7,
+  used_by: [],
+  runs: 0,
+  avg_run_ms: null,
+  avg_cost_per_run_usd: null,
+  avg_tokens_in_per_turn: null,
+  avg_tokens_out_per_turn: null,
+  total_tokens_in: 0,
+  total_tokens_out: 0,
+  total_cost_usd: '0',
+  spend_today_usd: '0',
+  models: [],
+};
+
+const ACTIVE_INSIGHTS: AgentInsights = {
+  window_days: 7,
+  used_by: [{ flow_id: 'f1', name: 'Support triage', runs: 12, last_run_at: '2026-07-29T00:00:00' }],
+  runs: 12,
+  avg_run_ms: 912.4,
+  avg_cost_per_run_usd: '0.0412',
+  avg_tokens_in_per_turn: 2412,
+  avg_tokens_out_per_turn: 604,
+  total_tokens_in: 2904312,
+  total_tokens_out: 731004,
+  total_cost_usd: '51.340000',
+  spend_today_usd: '5.200000',
+  models: [{ provider: 'anthropic', model: 'claude-sonnet-4-5', calls: 12 }],
+};
+
 function body(payload: unknown, status = 200) {
   return new Response(JSON.stringify(payload), {
     status,
@@ -64,10 +94,11 @@ const skill = (id: string, name: string, version: number) => ({
   updated_at: '',
 });
 
-function stubApi() {
+function stubApi(insights: AgentInsights = EMPTY_INSIGHTS) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (init?.method === 'PATCH') return Promise.resolve(body(AGENT));
+    if (url.startsWith('/api/agents/a1/insights')) return Promise.resolve(body(insights));
     if (url === '/api/agents/a1') return Promise.resolve(body(AGENT));
     if (url === '/api/models')
       return Promise.resolve(
@@ -135,12 +166,13 @@ async function editInstructions(value: string) {
 }
 
 const instructionsField = () => screen.getByRole('textbox', { name: 'Instructions' });
+const backLink = () => screen.getByRole('link', { name: 'Agents' });
 
 describe('AgentDetailPage', () => {
   it('loads the agent into the edit form', async () => {
     stubApi();
     mount();
-    expect(await screen.findByText('Support Lead')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Support Lead' })).toBeTruthy();
     expect(screen.getByText('v2')).toBeTruthy();
     expect(instructionsField()).toHaveTextContent('Help customers.');
   });
@@ -161,20 +193,19 @@ describe('AgentDetailPage', () => {
     ).toBeTruthy();
   });
 
-  it('sizes the two columns with a zero minimum, so a long row cannot push one off', async () => {
+  it('sizes the config/rail grid with a zero minimum, so a long row cannot push the rail off', async () => {
     // jsdom does not lay out grids, so this guards the declaration rather than
-    // the pixels: a bare `1.2fr` takes its minimum from the item's min-content,
-    // and an attachment row's `nowrap` description made the left track
-    // thousands of pixels wide, shoving "Model & behaviour" past the viewport.
-    // Verified in the browser at 1440px; keep the `minmax(0, …)`.
+    // the pixels: a bare `fr` track takes its minimum from the item's
+    // min-content, and an attachment row's `nowrap` description made a track
+    // thousands of pixels wide once already (handover §4).
     stubApi();
     const { container } = mount();
-    await screen.findByText('Support Lead');
+    await screen.findByRole('heading', { name: 'Support Lead' });
     const grid = container.querySelector<HTMLElement>('div.grid');
-    expect(grid?.style.gridTemplateColumns).toBe('minmax(0, 1.2fr) minmax(0, 0.8fr)');
+    expect(grid?.style.gridTemplateColumns).toBe('minmax(0, 1fr) 320px');
   });
 
-  it('shows the save bar only once something changed, naming the version it publishes', async () => {
+  it('shows the save bar only once something changed, with no version chrome (D-AI10)', async () => {
     stubApi();
     mount();
     await screen.findByRole('textbox', { name: 'Instructions' });
@@ -182,7 +213,7 @@ describe('AgentDetailPage', () => {
 
     await editInstructions('Be brief.');
     expect(screen.getByRole('region', { name: 'Unsaved changes' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Save & publish v3' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
   });
 
   it('discards edits back to the loaded agent', async () => {
@@ -199,7 +230,7 @@ describe('AgentDetailPage', () => {
     const fetchMock = stubApi();
     mount();
     await editInstructions('Be brief.');
-    fireEvent.click(screen.getByRole('button', { name: 'Save & publish v3' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     const sent = await patchBody(fetchMock);
     expect(sent.instructions).toBe('Be brief.');
@@ -226,7 +257,7 @@ describe('AgentDetailPage', () => {
 
     // The row is named from the pick itself — no reload needed (Task 1.5).
     expect(await screen.findByText('Escalation etiquette')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Save & publish v3' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
   });
 
   it('removes an attachment locally, taking effect on save (IA3)', async () => {
@@ -235,7 +266,7 @@ describe('AgentDetailPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Remove Issue refunds' }));
     expect(screen.queryByText('Issue refunds')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Save & publish v3' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect((await patchBody(fetchMock)).tool_ids).toEqual([]);
   });
 
@@ -245,12 +276,12 @@ describe('AgentDetailPage', () => {
     mount();
     await editInstructions('Be brief.');
 
-    fireEvent.click(screen.getByRole('button', { name: '← Agents' }));
+    fireEvent.click(backLink());
     expect(confirm).toHaveBeenCalled();
     expect(screen.queryByText('Agents list')).toBeNull(); // stayed put
 
     confirm.mockReturnValue(true);
-    fireEvent.click(screen.getByRole('button', { name: '← Agents' }));
+    fireEvent.click(backLink());
     await waitFor(() => expect(screen.getByText('Agents list')).toBeTruthy());
     confirm.mockRestore();
   });
@@ -259,9 +290,49 @@ describe('AgentDetailPage', () => {
     stubApi();
     const confirm = vi.spyOn(window, 'confirm');
     mount();
-    fireEvent.click(await screen.findByRole('button', { name: '← Agents' }));
+    await screen.findByRole('heading', { name: 'Support Lead' });
+    fireEvent.click(backLink());
     await waitFor(() => expect(screen.getByText('Agents list')).toBeTruthy());
     expect(confirm).not.toHaveBeenCalled();
     confirm.mockRestore();
+  });
+
+  describe('description (D-AI11)', () => {
+    it('edits the hero description inline, never a modal', async () => {
+      const fetchMock = stubApi();
+      mount();
+      await screen.findByRole('heading', { name: 'Support Lead' });
+
+      fireEvent.click(screen.getByRole('button', { name: /Add a description/ }));
+      const field = screen.getByRole('textbox', { name: 'Description' });
+      fireEvent.change(field, { target: { value: 'Handles refund requests.' } });
+      fireEvent.blur(field);
+
+      expect(screen.getByRole('button', { name: 'Handles refund requests.' })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      expect((await patchBody(fetchMock)).description).toBe('Handles refund requests.');
+    });
+  });
+
+  describe('insights rail (task 5.7)', () => {
+    it('shows an empty state rather than zeroes when there are no runs in the window (IA10)', async () => {
+      stubApi(EMPTY_INSIGHTS);
+      mount();
+      // Both the Activity and Tokens-per-turn widgets are empty (IA10).
+      expect(await screen.findAllByText('No runs in the last 7 days')).toHaveLength(2);
+      expect(screen.getByText('Not used by any workflow yet')).toBeTruthy();
+    });
+
+    it('renders measured activity, tokens, model and used-by from the one insights call', async () => {
+      stubApi(ACTIVE_INSIGHTS);
+      mount();
+      expect(await screen.findByText('Used by 1 workflow')).toBeTruthy();
+      expect(screen.getByText('0.9s')).toBeTruthy(); // avg run time
+      expect(screen.getByText('$0.04')).toBeTruthy(); // avg / run
+      expect(screen.getByText('2.4k')).toBeTruthy(); // avg tokens in
+      expect(screen.getByText('$5.20')).toBeTruthy(); // spend today
+      expect(screen.getByText('Support triage')).toBeTruthy();
+      expect(screen.getByText('claude-sonnet-4-5')).toBeTruthy();
+    });
   });
 });

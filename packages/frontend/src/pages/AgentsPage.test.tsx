@@ -160,7 +160,10 @@ function mount() {
   );
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
 
 describe('AgentsPage', () => {
   it('lists agents as cards with model and version', async () => {
@@ -356,5 +359,47 @@ describe('AgentsPage', () => {
     await screen.findByText('Support Lead');
     expect(await screen.findByText('4')).toBeTruthy();
     expect(screen.getByText('$1.50')).toBeTruthy();
+  });
+
+  it('renders the same agent set under the same filter in both Cards and Table view', async () => {
+    stubApi({
+      items: [
+        agent({ name: 'Support Lead', description: 'Handles tickets' }),
+        agent({ id: '2', name: 'Billing Bot', description: 'Chases invoices' }),
+      ],
+    });
+    mount();
+    await screen.findByText('Support Lead');
+
+    fireEvent.change(screen.getByLabelText('Search agents'), { target: { value: 'invoices' } });
+    expect(screen.getByText('Billing Bot')).toBeTruthy();
+    expect(screen.queryByText('Support Lead')).toBeNull();
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
+    expect(await screen.findByRole('columnheader', { name: 'Description' })).toBeTruthy();
+    expect(screen.getByText('Billing Bot')).toBeTruthy();
+    expect(screen.queryByText('Support Lead')).toBeNull();
+  });
+
+  it('persists the Cards/Table choice across a remount', async () => {
+    stubApi({ items: [agent({})] });
+    const first = mount();
+    await screen.findByText('Support Lead');
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
+    expect(await screen.findByRole('columnheader', { name: 'Description' })).toBeTruthy();
+
+    first.unmount();
+    mount();
+    expect(await screen.findByRole('columnheader', { name: 'Description' })).toBeTruthy();
+  });
+
+  it('falls back to Cards when localStorage holds garbage, without crashing', async () => {
+    localStorage.setItem('tamtree.agents.view', 'not-a-real-view');
+    stubApi({ items: [agent({})] });
+    mount();
+
+    expect(await screen.findByText('Support Lead')).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'Cards' })).toHaveAttribute('aria-checked', 'true');
   });
 });

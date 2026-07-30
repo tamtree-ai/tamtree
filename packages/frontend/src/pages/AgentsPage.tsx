@@ -11,14 +11,16 @@
  * pinned to a 30-day window independent of the page's 7-day figures. Neither
  * is O(agents) — both are the one batched `/api/agents/rollup` call (task 6.5).
  *
- * **Deviation, flagged rather than silently taken:** the phase file's toolbar
- * sketch includes a `ViewToggle` (Cards | Table), but the Table renderer is
- * task 6.8's job — a toggle with only one working option is a dead-end
- * affordance, so it's deferred here and lands with 6.8's second renderer.
+ * Task 6.8: table view shares the exact same `visibleAgents` array the card
+ * view renders — one `useMemo`, two renderers, so the two views can never
+ * disagree about which agents match the current filters. The Cards/Table
+ * choice persists to `localStorage` (`tamtree.agents.view`), guarded the same
+ * way `lib/theme.ts` guards its own read — a corrupt or absent value falls
+ * back to Cards rather than throwing.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bot, MoreVertical } from 'lucide-react';
+import { Bot, LayoutGrid, MoreVertical, Table2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
@@ -38,11 +40,39 @@ import { Sparkline } from '../components/ui/sparkline';
 import { StatStrip } from '../components/ui/stat-strip';
 import { StatTile } from '../components/ui/stat-tile';
 import { TabCount, Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
+import { ViewToggle } from '../components/ui/view-toggle';
 import { agentAttentionTone, agentCapabilityChips, agentInitial } from '../lib/agent-card';
 import { getAgentsRollup, type AgentRollupEntry } from '../lib/agent-rollup';
 import { type Agent, createAgent, deleteAgent, listAgents } from '../lib/agents';
+import { formatTimestamp } from '../lib/format';
 import { usePageHeader } from '../layouts/AppShell';
 import { cn } from '../lib/utils';
+
+type ViewMode = 'cards' | 'table';
+
+const VIEW_KEY = 'tamtree.agents.view';
+
+function storedView(): ViewMode {
+  try {
+    const value = localStorage.getItem(VIEW_KEY);
+    return value === 'cards' || value === 'table' ? value : 'cards';
+  } catch {
+    return 'cards';
+  }
+}
+
+function persistView(view: ViewMode) {
+  try {
+    localStorage.setItem(VIEW_KEY, view);
+  } catch {
+    // storage unavailable: the choice still applies for this page view
+  }
+}
+
+const VIEW_OPTIONS: { value: ViewMode; label: string; icon: typeof LayoutGrid }[] = [
+  { value: 'cards', label: 'Cards', icon: LayoutGrid },
+  { value: 'table', label: 'Table', icon: Table2 },
+];
 
 const EMPTY_FORM = { name: '', instructions: '' };
 
@@ -246,6 +276,71 @@ function AgentCard({
   );
 }
 
+/** Task 6.8: the same table this page shipped before 6.7, plus a Description
+ *  column, reading the identical `visibleAgents` array the card view does —
+ *  the two views can never disagree about which agents match the filters. */
+function AgentsTable({
+  agents,
+  onRemove,
+  removingId,
+}: {
+  agents: Agent[];
+  onRemove: (id: string) => void;
+  removingId: string | undefined;
+}) {
+  const navigate = useNavigate();
+  return (
+    <div className="mt-4 overflow-hidden rounded border border-hairline bg-surface shadow-card">
+      <table className="w-full text-left text-[13.5px]">
+        <thead>
+          <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
+            <th className="px-4.5 py-2.5 font-semibold">Name</th>
+            <th className="px-4.5 py-2.5 font-semibold">Description</th>
+            <th className="px-4.5 py-2.5 font-semibold">Model</th>
+            <th className="px-4.5 py-2.5 font-semibold">Version</th>
+            <th className="px-4.5 py-2.5 font-semibold">Updated</th>
+            <th className="px-4.5 py-2.5" />
+          </tr>
+        </thead>
+        <tbody>
+          {agents.map((agent) => (
+            <tr
+              key={agent.id}
+              className="cursor-pointer border-b border-hairline last:border-b-0 hover:bg-surface-2"
+              onClick={() => navigate(`/agents/${agent.id}`)}
+            >
+              <td className="px-4.5 py-3 font-medium text-ink">{agent.name}</td>
+              <td className="max-w-xs truncate px-4.5 py-3 text-ink-3">
+                {agent.description || <span className="italic">No description yet</span>}
+              </td>
+              <td className="px-4.5 py-3 text-ink-2">
+                {agent.model_profile_name ?? 'Workspace default'}
+              </td>
+              <td className="px-4.5 py-3 text-ink-2">v{agent.version}</td>
+              <td className="px-4.5 py-3 text-ink-2">{formatTimestamp(agent.updated_at)}</td>
+              <td className="px-4.5 py-3 text-right">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={removingId === agent.id}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    if (window.confirm(`Delete “${agent.name}”? This can’t be undone.`)) {
+                      onRemove(agent.id);
+                    }
+                  }}
+                >
+                  Remove
+                </Button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function AgentsPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -260,6 +355,7 @@ export function AgentsPage() {
   const [capability, setCapability] = useState<CapabilityFilter>('all');
   const [tab, setTab] = useState<TabKey>('all');
   const [sort, setSort] = useState<SortKey>('name');
+  const [view, setView] = useState<ViewMode>(storedView);
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['agents'] });
 
@@ -512,6 +608,15 @@ export function AgentsPage() {
             }}
             trailing={
               <>
+                <ViewToggle
+                  value={view}
+                  onChange={(value) => {
+                    setView(value);
+                    persistView(value);
+                  }}
+                  options={VIEW_OPTIONS}
+                  aria-label="Agents view"
+                />
                 <FilterChip
                   label={`Sort: ${SORT_OPTIONS.find((o) => o.value === sort)?.label}`}
                   options={SORT_OPTIONS}
@@ -551,7 +656,7 @@ export function AgentsPage() {
               title="No agents match your filters."
               detail="Try a different search, tab, or filter."
             />
-          ) : (
+          ) : view === 'cards' ? (
             <CardGrid className="mt-4">
               {visibleAgents.map((agent) => (
                 <AgentCard
@@ -563,6 +668,12 @@ export function AgentsPage() {
                 />
               ))}
             </CardGrid>
+          ) : (
+            <AgentsTable
+              agents={visibleAgents}
+              onRemove={(id) => remove.mutate(id)}
+              removingId={remove.isPending ? remove.variables : undefined}
+            />
           )}
         </>
       )}

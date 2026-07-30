@@ -9,6 +9,7 @@
  * of an agent that already has them, via the D-AI4 summaries.
  */
 
+import type { StatusTone } from '../ui/meta-bar';
 import type { PickerAdapter, PickerGroup, PickerResult } from './PickerDialog';
 import { toolBadge, toolSource } from './attachment-items';
 import { listMcpServers, listTools, type Tool } from '../../lib/tools';
@@ -16,10 +17,17 @@ import { listMcpServers, listTools, type Tool } from '../../lib/tools';
 /** One page of picker results; 50 keeps the dialog scannable (D-AI3). */
 export const TOOL_PICKER_LIMIT = 50;
 
-const SERVER_BADGE: Record<string, { label: string; tone: 'warning' | 'critical' }> = {
+/** Every `mcp_server_status` value gets a dot — "connected" is a status too,
+ *  not just the absence of one. */
+const SERVER_STATUS: Record<string, { label: string; tone: StatusTone }> = {
+  healthy: { label: 'Connected', tone: 'good' },
   error: { label: 'Not connecting', tone: 'critical' },
   pending_review: { label: 'Review changes', tone: 'warning' },
 };
+
+/** Connected servers first, so a long list doesn't bury the ones that work
+ *  under the broken ones; alphabetical within a tier for stability. */
+const STATUS_RANK: Record<string, number> = { healthy: 0, pending_review: 1, error: 2 };
 
 /**
  * The group holding tools with no MCP server behind them — built-ins, workflows,
@@ -61,11 +69,15 @@ export function toolPickerAdapter(): PickerAdapter {
           listMcpServers(),
           listTools('approved', { mcpServerId: BUILT_IN_GROUP_ID, limit: 1 }),
         ]);
-        const groups: PickerGroup[] = servers.items.map((server) => ({
+        const sorted = [...servers.items].sort((a, b) => {
+          const rank = (STATUS_RANK[a.status] ?? 3) - (STATUS_RANK[b.status] ?? 3);
+          return rank !== 0 ? rank : a.name.localeCompare(b.name);
+        });
+        const groups: PickerGroup[] = sorted.map((server) => ({
           id: server.id,
           label: server.name,
           detail: countLabel(server.tool_count),
-          badge: SERVER_BADGE[server.status],
+          status: SERVER_STATUS[server.status],
         }));
         if (builtIn.total > 0) {
           groups.push({

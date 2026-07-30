@@ -248,6 +248,67 @@ async def test_summary_fingerprint_changes_when_a_policy_is_added(
     assert any(row["name"] == "New rule" for row in second_fingerprint["policies"])
 
 
+async def test_summary_fingerprint_guardrails_matches_list_guardrails(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fingerprint's `guardrails` must describe the same population
+    `GET /api/guardrails` does — every registered detector, defaults filled
+    in for the ones with no override row — not just the detectors that
+    happen to have a customization row. Getting this wrong makes D3 mark a
+    just-written summary 'material'-stale immediately, since a fresh
+    workspace with zero overrides would fingerprint zero guardrail rows
+    against `list_guardrails`'s full registry."""
+    ws = await _workspace_id(api, admin_engine)
+    await _set_judge(api, admin_engine, ws)
+    _stub(monkeypatch, "All clear.")
+
+    generated = await api.post("/api/guardrails/summary", headers=CSRF)
+    assert generated.status_code == 200, generated.text
+    fingerprint = generated.json()["fingerprint"]
+
+    listed = await api.get("/api/guardrails")
+    assert listed.status_code == 200, listed.text
+    listed_items = listed.json()["items"]
+
+    assert len(fingerprint["guardrails"]) == len(listed_items)
+    assert {row["detector"] for row in fingerprint["guardrails"]} == {
+        row["detector"] for row in listed_items
+    }
+
+
+async def test_summary_fingerprint_policy_timestamp_matches_list_policies(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fingerprint's `policies[].updated_at` must be the exact string
+    `GET /api/policies` sends the frontend, not just an equivalent instant —
+    D3's freshness check is a plain string compare (`guardrails.ts`'s
+    `policySnapshotsEqual`), not a datetime parse. Pydantic serializes a UTC
+    `datetime` with a trailing `Z`; a bare `.isoformat()` on the same value
+    produces `+00:00` instead — a mismatch on every policy, on every
+    generate, that would mark a just-written summary 'material'-stale
+    immediately even with zero real changes."""
+    ws = await _workspace_id(api, admin_engine)
+    await _set_judge(api, admin_engine, ws)
+    _stub(monkeypatch, "All clear.")
+
+    created = await api.post(
+        "/api/policies", json={"name": "New rule", "content_md": "Be nice."}, headers=CSRF
+    )
+    assert created.status_code == 201, created.text
+
+    generated = await api.post("/api/guardrails/summary", headers=CSRF)
+    assert generated.status_code == 200, generated.text
+    fingerprint_policies = generated.json()["fingerprint"]["policies"]
+
+    listed = await api.get("/api/policies")
+    assert listed.status_code == 200, listed.text
+    listed_by_id = {row["id"]: row for row in listed.json()["items"]}
+
+    assert fingerprint_policies, "expected at least the policy just created"
+    for row in fingerprint_policies:
+        assert row["updated_at"] == listed_by_id[row["id"]]["updated_at"]
+
+
 async def test_summary_data_mentions_a_written_rule_by_name(
     api: httpx.AsyncClient, admin_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:

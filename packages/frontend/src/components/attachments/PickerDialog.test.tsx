@@ -174,6 +174,19 @@ describe('PickerDialog browse mode', () => {
     renderPicker(adapter);
     expect(await screen.findByText('Help Center')).toBeTruthy();
   });
+
+  it('shows each source’s connection status, not just the broken ones', async () => {
+    const { adapter } = makeAdapter({
+      groups: () =>
+        Promise.resolve([
+          { id: 'm1', label: 'GitHub', status: { tone: 'good', label: 'Connected' } },
+          { id: 'm2', label: 'Stripe', status: { tone: 'critical', label: 'Not connecting' } },
+        ]),
+    });
+    renderPicker(adapter);
+    expect(await screen.findByText('Connected')).toBeTruthy();
+    expect(screen.getByText('Not connecting')).toBeTruthy();
+  });
 });
 
 describe('PickerDialog staging', () => {
@@ -201,6 +214,31 @@ describe('PickerDialog staging', () => {
       expect.objectContaining({ id: 't2', name: 'Issue refunds' }),
     ]);
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('stages every visible option with "Select all", then unstages with "Clear all"', async () => {
+    const { adapter } = makeAdapter({ browse: many });
+    renderPicker(adapter);
+    await screen.findByLabelText(/Look up orders/);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select all 2' }));
+    expect((screen.getByLabelText(/Look up orders/) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText(/Issue refunds/) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole('button', { name: 'Add 2 tools' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }));
+    expect((screen.getByLabelText(/Look up orders/) as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByLabelText(/Issue refunds/) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it('leaves an already-attached item out of "Select all" — it is already staged as far as the count is concerned', async () => {
+    const { adapter } = makeAdapter({ browse: many });
+    renderPicker(adapter, { attached: ['t1'] });
+    await screen.findByLabelText(/Look up orders/);
+
+    // Only one of the two rows is actually selectable, so there is nothing to
+    // bulk-toggle and the control does not render.
+    expect(screen.queryByRole('button', { name: /Select all/ })).toBeNull();
   });
 
   it('uses the singular noun for a single pick and cannot commit nothing', async () => {

@@ -53,3 +53,4 @@ nav:
   - API reference: api-reference.md
   - Contributing: contributing.md
   - Architecture: architecture.md
+  - The two loops (vs. LangGraph): two-loops.md

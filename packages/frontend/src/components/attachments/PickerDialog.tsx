@@ -24,6 +24,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Button } from '../ui/button';
 import { Modal } from '../ui/modal';
+import { StatusDot, type StatusTone } from '../ui/meta-bar';
 import { AttachmentBadgeChip } from './AttachmentRow';
 import type { AttachmentBadge } from './attachment-items';
 import { cn } from '../../lib/utils';
@@ -53,8 +54,11 @@ export interface PickerGroup {
   id: string;
   label: string;
   detail?: string;
-  /** Status dot — a server that is erroring should say so before you expand it. */
-  badge?: AttachmentBadge;
+  /** Connection status, shown as a dot + label — a server that is erroring, or
+   *  one that is healthy, should say so before you expand it. Groups sort by
+   *  this (connected first) so a long server list doesn't bury the ones that
+   *  actually work at the bottom. */
+  status?: { tone: StatusTone; label: string };
 }
 
 /** A TanStack Query descriptor: what to fetch and the key to cache it under. */
@@ -174,6 +178,17 @@ export function PickerDialog({
         : [...current, option],
     );
 
+  /** "Select all" / "Clear all" over one visible page of options. */
+  const toggleAll = (options: PickerOption[], select: boolean) =>
+    setStaged((current) => {
+      if (select) {
+        const have = new Set(current.map((staged) => staged.id));
+        return [...current, ...options.filter((option) => !have.has(option.id))];
+      }
+      const drop = new Set(options.map((option) => option.id));
+      return current.filter((staged) => !drop.has(staged.id));
+    });
+
   /** ↑/↓ walk the rows; Space/Enter is the checkbox's own job. */
   const onListKeyDown = (event: React.KeyboardEvent) => {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
@@ -252,6 +267,7 @@ export function PickerDialog({
             attached={attachedSet}
             staged={staged}
             onToggle={toggle}
+            onToggleAll={toggleAll}
             empty={`No ${plural} match “${settledQuery}”.`}
           />
         )}
@@ -282,10 +298,12 @@ export function PickerDialog({
                   {group.detail && (
                     <span className="shrink-0 text-[12px] text-ink-3">{group.detail}</span>
                   )}
-                  {group.badge && (
-                    <AttachmentBadgeChip tone={group.badge.tone}>
-                      {group.badge.label}
-                    </AttachmentBadgeChip>
+                  {group.status && (
+                    <StatusDot
+                      tone={group.status.tone}
+                      label={group.status.label}
+                      className="shrink-0 text-[12px] font-normal"
+                    />
                   )}
                 </button>
                 {expanded === group.id && adapter.groupContents && (
@@ -295,6 +313,7 @@ export function PickerDialog({
                       attached={attachedSet}
                       staged={staged}
                       onToggle={toggle}
+                      onToggleAll={toggleAll}
                       plural={plural}
                     />
                   </div>
@@ -310,6 +329,7 @@ export function PickerDialog({
             attached={attachedSet}
             staged={staged}
             onToggle={toggle}
+            onToggleAll={toggleAll}
             empty={`No ${plural} yet.`}
           />
         )}
@@ -331,12 +351,14 @@ function PickerGroupContents({
   attached,
   staged,
   onToggle,
+  onToggleAll,
   plural,
 }: {
   query: PickerQuery<PickerResult>;
   attached: Set<string>;
   staged: PickerOption[];
   onToggle: (option: PickerOption) => void;
+  onToggleAll: (options: PickerOption[], select: boolean) => void;
   plural: string;
 }) {
   const contents = useQuery({ queryKey: query.queryKey, queryFn: query.queryFn });
@@ -350,6 +372,7 @@ function PickerGroupContents({
         attached={attached}
         staged={staged}
         onToggle={onToggle}
+        onToggleAll={onToggleAll}
         empty={`No ${plural} here.`}
       />
       {contents.data && contents.data.total > contents.data.options.length && (
@@ -367,19 +390,40 @@ function OptionList({
   attached,
   staged,
   onToggle,
+  onToggleAll,
   empty,
 }: {
   options: PickerOption[];
   attached: Set<string>;
   staged: PickerOption[];
   onToggle: (option: PickerOption) => void;
+  onToggleAll?: (options: PickerOption[], select: boolean) => void;
   empty: string;
 }) {
   if (options.length === 0) {
     return <p className="py-6 text-center text-[13px] text-ink-3">{empty}</p>;
   }
+  // Already-attached and disabled rows can't be bulk-picked — "all" means all
+  // of what's actually selectable on this page.
+  const selectable = options.filter(
+    (option) => !attached.has(option.id) && !option.disabledReason,
+  );
+  const allStaged =
+    selectable.length > 0 &&
+    selectable.every((option) => staged.some((pick) => pick.id === option.id));
   return (
     <div className="flex flex-col">
+      {onToggleAll && selectable.length > 1 && (
+        <div className="flex items-center justify-end border-b border-hairline py-1.5">
+          <button
+            type="button"
+            className="text-[12px] font-semibold text-brand hover:underline"
+            onClick={() => onToggleAll(selectable, !allStaged)}
+          >
+            {allStaged ? 'Clear all' : `Select all ${selectable.length}`}
+          </button>
+        </div>
+      )}
       {options.map((option) => {
         const isAttached = attached.has(option.id);
         const reason = isAttached ? 'Already attached' : option.disabledReason;

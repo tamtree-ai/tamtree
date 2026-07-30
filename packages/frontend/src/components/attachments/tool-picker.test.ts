@@ -86,15 +86,34 @@ describe('toolPickerAdapter browse groups', () => {
     const groups = await toolPickerAdapter().groups!().queryFn();
     expect(mockListTools).toHaveBeenCalledTimes(1);
     expect(groups).toEqual([
-      { id: 'm1', label: 'Stripe', detail: '8 tools', badge: undefined },
+      {
+        id: 'm1',
+        label: 'Stripe',
+        detail: '8 tools',
+        status: { label: 'Connected', tone: 'good' },
+      },
       {
         id: 'm2',
         label: 'GitHub',
         detail: '1 tool',
-        badge: { label: 'Not connecting', tone: 'critical' },
+        status: { label: 'Not connecting', tone: 'critical' },
       },
       { id: BUILT_IN_GROUP_ID, label: 'Built-in', detail: '4 tools' },
     ]);
+  });
+
+  it('sorts connected servers before ones that need attention', async () => {
+    mockListMcpServers.mockResolvedValue({
+      items: [
+        server({ id: 'm2', name: 'GitHub', status: 'error' }),
+        server({ id: 'm3', name: 'Notion', status: 'pending_review' }),
+        server({ id: 'm1', name: 'Stripe', status: 'healthy' }),
+      ],
+    });
+    mockListTools.mockResolvedValue({ items: [], total: 0 });
+
+    const groups = await toolPickerAdapter().groups!().queryFn();
+    expect(groups.map((group) => group.id)).toEqual(['m1', 'm3', 'm2']);
   });
 
   it('omits the Built-in group when every tool comes from a server', async () => {

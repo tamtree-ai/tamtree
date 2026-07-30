@@ -19,7 +19,7 @@ import binascii
 import json
 import logging
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
@@ -672,38 +672,58 @@ def _change_summary(action: str, metadata: dict[str, Any]) -> str:
     return action.replace(".", " ").replace("_", " ")
 
 
-def _config_snapshot(overrides: list[Any], policy_rows: list[Any]) -> dict[str, Any]:
+def _config_snapshot(
+    detector_names: Iterable[str], overrides: dict[str, Any], policy_rows: list[Any]
+) -> dict[str, Any]:
     """D1/D3's fingerprint ingredient covering rule/check config: a plain,
-    directly-comparable snapshot of the workspace's `guardrails` override
-    rows and `policies` rows — not a hash. D3's frontend recomputes the same
-    shape from data it already has loaded (`listGuardrails`/`listPolicies`)
-    and compares field-by-field; a hash would force it to reimplement this
-    exact hash function in TypeScript, and `jsonb` gives no guarantee that a
-    dict's key order survives the round trip, which a hash (or a naive
-    `JSON.stringify` comparison) is silently sensitive to and a field
-    comparison is not."""
+    directly-comparable snapshot of the workspace's *effective* guardrail
+    config — every registered detector merged with its override row (or
+    defaults, same merge `list_guardrails` does) — and its `policies` rows.
+    Not a hash. D3's frontend recomputes the same shape from data it already
+    has loaded (`listGuardrails`/`listPolicies`) and compares field-by-field;
+    a hash would force it to reimplement this exact hash function in
+    TypeScript, and `jsonb` gives no guarantee that a dict's key order
+    survives the round trip, which a hash (or a naive `JSON.stringify`
+    comparison) is silently sensitive to and a field comparison is not.
+
+    Must mirror `list_guardrails`'s merge exactly (including orphan override
+    rows for a detector whose plugin was removed) — that endpoint is what
+    `listGuardrails()` on the frontend reads, and comparing this snapshot
+    against a differently-shaped list would make every summary look
+    'material'-stale the instant it's written, even with zero real changes.
+    """
+
+    def _snapshot_row(detector: str, row: Any | None) -> dict[str, Any]:
+        return {
+            "detector": detector,
+            "enabled": bool(row.enabled) if row is not None else True,
+            "action": str(row.action) if row is not None and row.action else None,
+            "fail_closed": bool(row.fail_closed) if row is not None else False,
+            "tier_override": str(row.tier_override) if row is not None and row.tier_override else None,
+            "config": _row_config(row) if row is not None else {},
+        }
+
+    names = set(detector_names)
+    guardrail_rows = [_snapshot_row(name, overrides.get(name)) for name in names]
+    guardrail_rows += [
+        _snapshot_row(name, row) for name, row in overrides.items() if name not in names
+    ]
+
     return {
-        "guardrails": sorted(
-            (
-                {
-                    "detector": str(row.detector),
-                    "enabled": bool(row.enabled),
-                    "action": row.action,
-                    "fail_closed": bool(row.fail_closed),
-                    "tier_override": row.tier_override,
-                    "config": _as_json(row.config),
-                }
-                for row in overrides
-            ),
-            key=lambda row: row["detector"],
-        ),
+        "guardrails": sorted(guardrail_rows, key=lambda row: row["detector"]),
         "policies": sorted(
             (
                 {
                     "id": str(row.id),
                     "name": str(row.name),
                     "enforcement": str(row.enforcement),
-                    "updated_at": row.updated_at.isoformat(),
+                    # Pydantic serializes a UTC `datetime` field with a
+                    # trailing `Z`, not `+00:00` — matching that exactly
+                    # here (rather than a bare `.isoformat()`) is what lets
+                    # this string-compare cleanly against the `updated_at`
+                    # the `/api/policies` response actually sends the
+                    # frontend, instead of false-mismatching on every row.
+                    "updated_at": row.updated_at.isoformat().replace("+00:00", "Z"),
                 }
                 for row in policy_rows
             ),
@@ -855,7 +875,7 @@ async def _build_summary_data(
         "by_detector": dict(sorted(by_detector.items())),
         "newest_event_id": str(newest_event.id) if newest_event is not None else None,
         "newest_audit_id": str(newest_audit.id) if newest_audit is not None else None,
-        **_config_snapshot(list(overrides.values()), list(policy_rows)),
+        **_config_snapshot(detectors, overrides, list(policy_rows)),
     }
     return data, fingerprint
 
@@ -885,6 +905,11 @@ async def generate_guardrail_summary(
     ctx: WorkspaceDep,
     deps: DepsDep,
     days: int = Query(14, ge=1, le=90),
+    force: bool = Query(
+        False,
+        description="Skip the cooldown gate — the caller has already been"
+        " warned this costs a model call and confirmed anyway.",
+    ),
 ) -> GuardrailSummaryOut:
     """Writes a fresh AI summary (D1/D4) — the one route on this page that
     costs a model call. Reuses the workspace's judge profile exactly as the
@@ -913,7 +938,7 @@ async def generate_guardrail_summary(
                 {"key": _JUDGE_SETTING},
             )
         ).first()
-    if cooldown_row is not None:
+    if cooldown_row is not None and not force:
         elapsed = (datetime.now(UTC) - cooldown_row.created_at).total_seconds()
         if elapsed < _SUMMARY_COOLDOWN_S:
             raise ApiError(

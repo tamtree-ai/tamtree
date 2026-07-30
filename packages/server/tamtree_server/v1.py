@@ -1178,15 +1178,34 @@ async def replay_run(
             422, "validation_error", f"step {body.from_step!r} is not in this run's flow"
         )
 
-    _, boundary = partial_run_nodes(definition, manifests, body.from_step)
+    included, boundary = partial_run_nodes(definition, manifests, body.from_step)
+    # Boundary pins keep the cut-set wired; also pin every other completed
+    # ancestor so `$node('…')` in downstream prompts still resolves (WS1
+    # partial runs only execute from_step+downstream, so farther upstream
+    # must arrive as pins, not re-runs).
+    pin_ids = set(boundary)
+    for node in definition.nodes:
+        if node.id in included:
+            continue
+        pin_ids.add(node.id)
     pinned: dict[str, list[Item]] = {}
     missing: list[str] = []
-    for node_id in sorted(boundary):
+    for node_id in sorted(pin_ids):
         doc = await deps.object_store.get_json(step_output_key(deps.workspace_id, run_id, node_id))
-        if not isinstance(doc, dict) or "main" not in doc:
+        if not isinstance(doc, dict):
+            if node_id in boundary:
+                missing.append(node_id)
+            continue
+        # If/Switch record branch ports (`true`/`false`), not always `main`.
+        raw_items = doc.get("main")
+        if not raw_items:
+            raw_items = doc.get("true") or doc.get("false") or []
+        if not raw_items and node_id in boundary:
             missing.append(node_id)
             continue
-        pinned[node_id] = [Item.model_validate(raw) for raw in doc.get("main", [])]
+        if not raw_items:
+            continue
+        pinned[node_id] = [Item.model_validate(raw) for raw in raw_items]
     if missing:
         raise ApiError(
             422,

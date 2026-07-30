@@ -432,9 +432,14 @@ class PipelineActivities:
         reads find the doc exactly as if the node had run."""
         items = definition.pinned_data[node.id]
         ref = self._output_key(run, node.id)
-        await self._store().put_json(
-            ref, {"main": [item.model_dump(mode="json", by_alias=True) for item in items]}
-        )
+        serialized = [item.model_dump(mode="json", by_alias=True) for item in items]
+        # If / Switch emit on named branch ports, not `main`. Happy-path pins
+        # (replay / run-from) must land on `true` so edges like if→next resolve.
+        if node.type == "tamtree.if":
+            doc: dict[str, list[dict[str, object]]] = {"true": serialized, "main": serialized}
+        else:
+            doc = {"main": serialized}
+        await self._store().put_json(ref, doc)
         await self._record_step(
             StepRecord(
                 run_id=run.run_id,
@@ -455,7 +460,9 @@ class PipelineActivities:
             status="succeeded",
             output_ref=ref,
             items_count=len(items),
-            emitted_ports=["main"] if items else [],
+            emitted_ports=(["true", "main"] if node.type == "tamtree.if" else ["main"])
+            if items
+            else [],
         )
 
     @activity.defn
@@ -493,10 +500,14 @@ class PipelineActivities:
         def _is_pinned(node: NodeInstance) -> bool:
             return node.id != start_node_id and bool(definition.pinned_data.get(node.id))
 
+        # Precomplete every pinned node (not only the partial-run boundary).
+        # Downstream expressions use `$node('…')` against recorded outputs; a
+        # replay that only materializes the cut-set leaves farther ancestors
+        # unknown and breaks prompts like `$node('proposal')`.
         precompleted = [
             await self._precomplete_pinned(run, definition, node)
             for node in plan.nodes_in_order
-            if node.id in included and _is_pinned(node)
+            if _is_pinned(node)
         ]
         nodes = [
             await self._plan_node(run, node, manifests[node.type])

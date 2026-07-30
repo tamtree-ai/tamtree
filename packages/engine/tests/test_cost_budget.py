@@ -154,7 +154,7 @@ class CollectingPublisher:
         self.events: list[Any] = []
         self._seq = 0
 
-    async def publish(self, event: RunEvent) -> str:
+    async def publish(self, event: RunEvent, *, workspace_id: str = "ws") -> str:
         self._seq += 1
         self.events.append(event.model_copy(update={"seq": self._seq}))
         return f"0-{self._seq}"

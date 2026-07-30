@@ -805,7 +805,7 @@ snake_case; plural table names; PK `id uuid` (UUIDv7); `created_at/updated_at ti
 | Migration owner (package) | Tables | Write grants (roles) |
 |---|---|---|
 | engine | `flows`, `flow_versions`, `triggers`, `webhooks`, `runs`, `run_steps` | `tamtree_engine`; `runs`/`run_steps` also `tamtree_ai` (agent/crew activities persist steps — single logical writer path via the SDK `StepWriter`); **admission** also `tamtree_app` (see below) |
-| ai | `agents` + `agent_*` joins, `model_profiles`, `model_pricing`, `conversations`, `end_users`, `agent_memories`, `personas`, `policies`, `skills`, `skill_versions`, `tools`, `idempotency_keys` | `tamtree_ai`; `conversations` **admission** also `tamtree_app` |
+| ai | `agents` + `agent_*` joins, `model_profiles`, `model_pricing`, `conversations`, `end_users`, `agent_memories`, `personas`, `policies`, `skills`, `skill_versions`, `tools`, `idempotency_keys` | `tamtree_ai`; `conversations` **admission** also `tamtree_app`; `idempotency_keys` also `tamtree_engine` (the harness runs *in* the worker — migration 0057) |
 | knowledge (batch) | `knowledge_bases`, `kb_documents`, `kb_chunks`, `kb_ingestions` | `tamtree_batch` |
 | evals (batch) | `eval_suites`, `eval_cases`, `eval_runs`, `promotion_gates`, `feedback`, `online_eval_samples`, `quality_rollups`, `change_proposals` | `tamtree_batch`; `feedback` also `tamtree_app` (API writes user feedback) |
 | guardrails | `guardrail_events` | append-only: `INSERT` for `tamtree_ai` (inline tier) + `tamtree_batch` (async tier); no `UPDATE`/`DELETE` for anyone |
@@ -815,7 +815,9 @@ snake_case; plural table names; PK `id uuid` (UUIDv7); `created_at/updated_at ti
 
 **Admission is an API write (normative, migration 0053).** The API is the *admission* writer for engine- and ai-owned rows, and the split is by verb, not by table: the request path creates the row, the worker moves it through its lifecycle. `tamtree_app` therefore holds `INSERT` on `runs` (every entry surface — `/v1/flows/{id}/run`, the studio test run, the webhook receiver, the MCP server, a chat message), `conversations` (studio test chat, widget), `flow_versions` (publish stages the immutable candidate), and `triggers`/`trigger_state`/`webhooks` (registration follows publish); `DELETE` on `flows`/`triggers`/`webhooks`; and a **column-scoped** `UPDATE` on `flows` (`name`, `folder_id`, `is_active`, `active_version_id`, `updated_at`, plus `draft_definition`/`flow_type`/`task_queue` from 0037 and `managed_by` from 0050), `conversations` (`current_workflow_id`, `last_active_at`, `updated_at`, `end_user_id`), and `triggers` (`temporal_schedule_id`). What stays out of reach is the point: the app role cannot write a run's `status`, a `run_steps` row, a `flow_versions` `definition`, or any row's `workspace_id`. The API process connects on exactly one engine (`runtime_database_url()`), so there is no second role to fall back on — an ungranted request-path write is a 500, not a downgrade.
 
-*Validation:* a grants test connects as each role and asserts a write to a non-owned table fails at the DB layer; the app role's full admission matrix (positive *and* denied) is exercised as `tamtree_app` in `test_app_role_admission_grants.py`, because the rest of the suite connects as the schema owner, where a missing grant is invisible. Adding a table without an ownership row fails a CI schema-inventory check (§19.4).
+**There is no ai process (normative, migration 0057).** `tamtree_ai` names a *package's* tables in the map above, not a role anything connects as: the AI harness runs inside the worker, so its writes land as `tamtree_engine` (`provision-roles` mints logins for `tamtree_app`, `tamtree_engine` and `tamtree_threads` only). Where an ai-owned table is on a worker path it needs the engine grant too — `idempotency_keys`, which every side-effecting tool call reads before it executes. The ai role's grants stay in place for the day the harness is extracted; until then they are the specification, not the enforcement point.
+
+*Validation:* a grants test connects as each role and asserts a write to a non-owned table fails at the DB layer; the app role's full admission matrix (positive *and* denied) is exercised as `tamtree_app` in `test_app_role_admission_grants.py`, and the worker's runtime writes as `tamtree_engine` in `test_worker_role_runtime_grants.py`, because the rest of the suite connects as the schema owner, where a missing grant is invisible. Adding a table without an ownership row fails a CI schema-inventory check (§19.4).
 
 ### 10.2 Core tables (column-level, normative)
 
@@ -1338,6 +1340,7 @@ Both tiers share the same manifest, the same inventory endpoint, the same config
 | Guardrail · eval judge · memory store · skill source | ❌ code-only (v1) | ✅ `tamtree.guardrails` / `.eval_judges` / `.memory_stores` / `.skill_sources` | out of scope for v1; the matrix records the honest answer rather than leaving it ambiguous |
 | Tool | ❌ code-only | ✅ `tamtree.tools` | tools execute; the Cloud answer is MCP (rung 4′) or `ToolRuntime` (R3), not a spec |
 | Credential provider | ❌ code-only | ✅ `tamtree.credential_providers` | a storage backend is behaviour — Vault / External Secrets clients, not config |
+| Telemetry exporter | ❌ code-only | ✅ `tamtree.telemetry_exporters` | the declarative form of "send spans somewhere" is not an extension at all — it is `OTEL_TRACES_EXPORTER=otlp` plus the standard `OTEL_*` variables, which core ships in-tree and every OTLP platform accepts (OB-D3). The group exists only for what OTLP cannot express: a proprietary wire format, an in-process collector |
 | Chat model provider | ✅ **only** — `ModelProfile` over LiteLLM | ⛔ `tamtree.model_providers` stays **RESERVED** (D9) | LiteLLM fully serves chat; no in-process case exists, so the group stays reserved |
 
 Three rules this matrix carries:
@@ -1503,6 +1506,12 @@ tamtree.rerankers              Reranker implementations — same split, plus a p
                                position (over-fetch -> rerank -> cut to k) that the platform
                                has to invoke rather than configure
 tamtree.credential_providers   CredentialProvider implementations
+tamtree.telemetry_exporters    TelemetryExporter implementations — span exporters selected by
+                               OTEL_TRACES_EXPORTER. Core's `console` and `otlp` are in-tree,
+                               NOT entry points: generic OTLP already reaches Langfuse,
+                               Grafana Tempo, Jaeger, Datadog and Phoenix, so vendor setups
+                               are documentation and this group stays the exotic-case seam
+                               (OB-D3)
 tamtree.credential_types       CredentialTypeSpec values — DATA, not an implementation:
                                no Protocol, no _FAMILY_PROTOCOLS entry; read through
                                registry.credential_types(). A duplicate type name is

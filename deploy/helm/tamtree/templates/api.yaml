@@ -26,6 +26,7 @@ spec:
       {{- end }}
       securityContext:
         {{- include "tamtree.podSecurityContext" . | nindent 8 }}
+      {{- include "tamtree.waitForPostgres" . | nindent 6 }}
       containers:
         - name: api
           image: {{ include "tamtree.image" . }}
@@ -35,6 +36,7 @@ spec:
             {{- include "tamtree.containerSecurityContext" . | nindent 12 }}
           envFrom:
             {{- include "tamtree.envFrom" . | nindent 12 }}
+          {{- include "tamtree.extraEnv" . | nindent 10 }}
           ports:
             - name: http
               containerPort: {{ .Values.api.port }}
@@ -56,6 +58,10 @@ spec:
             {{- include "tamtree.writableVolumeMounts" . | nindent 12 }}
       volumes:
         {{- include "tamtree.writableVolumes" . | nindent 8 }}
+      {{- include "tamtree.topologySpread" (dict "root" . "component" "api") | nindent 6 }}
+      {{- with .Values.api.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       {{- with .Values.api.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

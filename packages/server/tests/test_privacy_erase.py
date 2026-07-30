@@ -156,6 +156,20 @@ async def _seed_subject(
             ),
             {"ws": workspace_id, "key": end_user_id},
         )
+        # OB-T1: the persisted §17.4 trace. `run_events` FKs `workspaces`, not
+        # `runs`, so — like `assets` above — the run delete does NOT cascade it
+        # and the erase must delete it explicitly.
+        await conn.execute(
+            text(
+                "INSERT INTO run_events (workspace_id, run_id, seq, event, payload)"
+                " VALUES (:ws, :run, 1, 'think', CAST(:payload AS jsonb))"
+            ),
+            {
+                "ws": workspace_id,
+                "run": ids["run"],
+                "payload": '{"event": "think", "summary": "the subject asked about X"}',
+            },
+        )
         await conn.execute(
             text(
                 "INSERT INTO feedback (workspace_id, run_id, end_user_id, rating, comment)"
@@ -235,6 +249,9 @@ async def _footprint(
         "run_steps": await _count(
             admin_engine, "SELECT count(*) FROM run_steps WHERE run_id = :id", {"id": ids["run"]}
         ),
+        "run_events": await _count(
+            admin_engine, "SELECT count(*) FROM run_events WHERE run_id = :id", {"id": ids["run"]}
+        ),
         "memories": await _count(
             admin_engine,
             "SELECT count(*) FROM agent_memories WHERE scope = 'user' AND scope_key = :eu",
@@ -284,6 +301,7 @@ async def test_erase_purges_the_subject_and_spares_bystanders(
     assert result["conversations_deleted"] == 1
     assert result["memories_deleted"] == 1
     assert result["feedback_deleted"] == 1
+    assert result["trace_events_deleted"] == 1
     assert result["kb_documents_deleted"] == 1
     assert result["assets_deleted"] == 1
     assert result["threads_dispatched"] == 1

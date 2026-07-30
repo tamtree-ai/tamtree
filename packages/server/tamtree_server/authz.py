@@ -229,6 +229,16 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # viewer, like every other read-only surface.
     ("GET", "/api/guardrails/stats"): _VIEWER,
     ("GET", "/api/guardrail-events"): _VIEWER,
+    # OB2-T10: seeding a case from a catch creates workspace content (an eval
+    # case), which is editor work — the same footing as the policy-preview
+    # judge call and `POST /api/guardrails/summary`.
+    ("POST", "/api/guardrail-events/{event_id}/eval-case"): _EDITOR,
+    # OB2-T9: seeing which checks are firing more than they used to is the
+    # same transparency; changing when that alert fires is safety config, so
+    # it sits with the judge profile above.
+    ("GET", "/api/guardrails/drift-alerts"): _VIEWER,
+    ("GET", "/api/guardrails/drift-config"): _VIEWER,
+    ("PUT", "/api/guardrails/drift-config"): _ADMIN,
     # D1: reading the cached summary is transparency (viewer); writing one
     # costs a model call and an audit row but changes no safety config, same
     # footing as the policy-preview judge call below (editor).
@@ -303,9 +313,38 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/routing-rules"): _VIEWER,
     ("DELETE", "/api/routing-rules/{tier}"): _ADMIN,
     ("PUT", "/api/routing-rules/{tier}"): _ADMIN,
+    # -- observability (OB-T4) --------------------------------------------------
+    # Status and config are read-only facts about the workspace; changing them
+    # is admin work — turning prompt capture on changes who can read what.
+    ("GET", "/api/observability/status"): _VIEWER,
+    ("GET", "/api/observability/config"): _VIEWER,
+    ("PUT", "/api/observability/config"): _ADMIN,
+    ("POST", "/api/observability/test-trace"): _ADMIN,
+    # -- workspace trace connectors (OB2-T11) -----------------------------------
+    # Admin on *every* verb including the reads, unlike the config above: a
+    # connector names a third party this workspace's traces are sent to, and the
+    # listing carries the endpoint host and the id of the credential behind it.
+    # That is egress configuration (OB2-D6), not a fact about the workspace, so
+    # viewers do not see it at all.
+    ("GET", "/api/observability/presets"): _ADMIN,
+    ("GET", "/api/observability/connectors"): _ADMIN,
+    ("GET", "/api/observability/connectors/health"): _ADMIN,
+    ("POST", "/api/observability/connectors"): _ADMIN,
+    ("POST", "/api/observability/connectors/{connector_id}/test"): _ADMIN,
+    ("PATCH", "/api/observability/connectors/{connector_id}"): _ADMIN,
+    ("DELETE", "/api/observability/connectors/{connector_id}"): _ADMIN,
+    # OB2-T14, and the one read here that is *not* admin-only: a deep link is
+    # attached to a run the caller can already open, and carries neither a
+    # credential nor the OTLP endpoint — only the address of a page in a tool
+    # this workspace chose. Whoever may read the trace may follow it.
+    ("GET", "/api/observability/runs/{run_id}/trace-links"): _VIEWER,
     # -- runs (P2.7) ------------------------------------------------------------
     ("GET", "/api/runs"): _VIEWER,
     ("GET", "/api/runs/{run_id}"): _VIEWER,
+    # OB-T1: the persisted trace reads like the step list it belongs to.
+    ("GET", "/api/runs/{run_id}/events"): _VIEWER,
+    # OB-T2/OB-D2: prompt visibility equals step-output visibility.
+    ("GET", "/api/runs/{run_id}/events/{seq}/payload"): _VIEWER,
     ("GET", "/api/runs/{run_id}/nodes/{node_id}/output"): _VIEWER,
     ("GET", "/api/runs/{run_id}/steps"): _VIEWER,
     ("GET", "/api/runs/{run_id}/stream"): _VIEWER,

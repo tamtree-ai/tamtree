@@ -22,8 +22,8 @@ and is never filtered or sorted on.
 
 from alembic import op
 
-revision = "0057"
-down_revision = "0056"
+revision = "0066"
+down_revision = "0065"
 branch_labels = None
 depends_on = None
 

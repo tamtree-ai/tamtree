@@ -26,6 +26,7 @@ from tamtree_sdk.extensions import (
     KnowledgeSource,
     MemoryStore,
     SkillSource,
+    TelemetryExporter,
 )
 from tamtree_sdk.groups import (
     ENTRY_POINT_GROUPS,
@@ -40,6 +41,7 @@ from tamtree_sdk.groups import (
     GROUP_PLUGINS,
     GROUP_RERANKERS,
     GROUP_SKILL_SOURCES,
+    GROUP_TELEMETRY_EXPORTERS,
     GROUP_TOOLS,
     GROUP_VECTOR_STORES,
     RESERVED_ENTRY_POINT_GROUPS,
@@ -76,6 +78,7 @@ _FAMILY_PROTOCOLS: dict[str, type] = {
     GROUP_EMBEDDING_PROVIDERS: EmbeddingProvider,
     GROUP_RERANKERS: Reranker,
     GROUP_CREDENTIAL_PROVIDERS: CredentialProvider,
+    GROUP_TELEMETRY_EXPORTERS: TelemetryExporter,
 }
 
 _GROUPS_REQUIRING_SECRETS = frozenset({GROUP_CREDENTIAL_PROVIDERS})
@@ -478,6 +481,12 @@ class PluginRegistry:
 
     def judges(self) -> dict[str, EvalJudge]:
         return cast(dict[str, EvalJudge], dict(self._families[GROUP_EVAL_JUDGES]))
+
+    def telemetry_exporters(self) -> dict[str, TelemetryExporter]:
+        """OB-D3 span exporters, by `OTEL_TRACES_EXPORTER` name. Empty on
+        every instance that has not installed one — the normal case, since
+        core's `console` and `otlp` are in-tree rather than entry points."""
+        return cast(dict[str, TelemetryExporter], dict(self._families[GROUP_TELEMETRY_EXPORTERS]))
 
     def memory_stores(self) -> dict[str, MemoryStore]:
         return cast(dict[str, MemoryStore], dict(self._families[GROUP_MEMORY_STORES]))

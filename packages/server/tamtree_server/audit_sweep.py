@@ -68,6 +68,12 @@ HANDLER_OWNED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/flows/{flow_id}/publish"),
         ("POST", "/api/flows/{flow_id}/versions/{version}/rollback"),
         ("POST", "/api/keys"),
+        # OB2-T11: the connector handlers record the endpoint host and the
+        # flags in the same transaction as the change. A generic
+        # `create/update/delete` row beside it would say less and count twice.
+        ("POST", "/api/observability/connectors"),
+        ("PATCH", "/api/observability/connectors/{connector_id}"),
+        ("DELETE", "/api/observability/connectors/{connector_id}"),
         ("POST", "/api/policies"),
         ("POST", "/api/templates/import"),
         ("POST", "/api/workspaces/invites"),

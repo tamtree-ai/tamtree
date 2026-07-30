@@ -13,15 +13,18 @@ from __future__ import annotations
 import json
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar, Token
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Literal, Protocol, runtime_checkable
 
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from tamtree_sdk.events import (
+    CREW_STEP_ID,
     ActEvent,
     AwaitingHumanEvent,
     GuardrailEvent,
+    LlmCallEvent,
     ObserveEvent,
     RunEvent,
     ThinkEvent,
@@ -31,14 +34,20 @@ from tamtree_sdk.events import (
 from tamtree_sdk.pricing import step_cost_usd
 
 __all__ = [
+    "CAPTURE_MAX_BYTES",
+    "CapturedLlmCall",
     "CrewEventEmitter",
     "EventSink",
+    "capture_llm_call",
+    "capture_payload",
     "map_stream_chunk",
+    "reset_capture_sink",
     "reset_token_sink",
+    "set_capture_sink",
     "set_token_sink",
 ]
 
-_CREW_STEP_ID = "crew"
+_CREW_STEP_ID = CREW_STEP_ID  # re-exported spelling; the SDK owns the value
 _WRITE_TODOS = "write_todos"
 _DELEGATE_TOOL = "task"
 _OBSERVE_MAX = 500
@@ -62,17 +71,98 @@ async def emit_token_delta(delta: str) -> None:
         await sink(delta)
 
 
-_CREW_STEP_ID = "crew"
-_WRITE_TODOS = "write_todos"
-_DELEGATE_TOOL = "task"
-_OBSERVE_MAX = 500
+# -- OB-T2 prompt/response capture (opt-in, off by default) ---------------------
+
+# One captured body. 256 KB is generous for a transcript and small enough that
+# a chatty run cannot fill the object store; over it, the body is truncated
+# with a marker rather than dropped, because a partial prompt still answers
+# "what did we send it?".
+CAPTURE_MAX_BYTES = 256 * 1024
+
+
+@dataclass(frozen=True)
+class CapturedLlmCall:
+    """One completed model call, as the capture sink receives it."""
+
+    messages: list[dict[str, Any]]
+    completion: dict[str, Any]
+    model: str
+    provider: str
+    tokens_in: int
+    tokens_out: int
+    duration_ms: int
+
+
+CaptureSink = Callable[[CapturedLlmCall], Awaitable[None]]
+# Set for a segment's duration only when the workspace opted in (OB-D2). Unset
+# — the default — makes `capture_llm_call` a cheap ContextVar read and nothing
+# else, so capture-off behaviour is identical to before the feature existed.
+_capture_sink: ContextVar[CaptureSink | None] = ContextVar("crew_capture_sink", default=None)
+
+
+def set_capture_sink(sink: CaptureSink | None) -> Token[CaptureSink | None]:
+    return _capture_sink.set(sink)
+
+
+def reset_capture_sink(token: Token[CaptureSink | None]) -> None:
+    _capture_sink.reset(token)
+
+
+def capture_enabled() -> bool:
+    """Whether a model call should assemble a capture payload at all — the
+    providers check this before doing any serialization work."""
+    return _capture_sink.get() is not None
+
+
+async def capture_llm_call(call: CapturedLlmCall) -> None:
+    """Called from model implementations after one completed call."""
+    sink = _capture_sink.get()
+    if sink is not None:
+        await sink(call)
+
+
+def capture_payload(call: CapturedLlmCall) -> tuple[str, bool]:
+    """The stored body as JSON, plus whether it had to be truncated. Truncation
+    replaces the message bodies rather than cutting the JSON mid-string, so the
+    stored document always parses."""
+    document: dict[str, Any] = {
+        "messages": call.messages,
+        "completion": call.completion,
+        "model": call.model,
+        "provider": call.provider,
+        "usage": {"tokens_in": call.tokens_in, "tokens_out": call.tokens_out},
+    }
+    encoded = json.dumps(document, default=str)
+    if len(encoded.encode()) <= CAPTURE_MAX_BYTES:
+        return encoded, False
+    document["truncated"] = True
+    document["messages"] = [
+        {"role": message.get("role", ""), "content": _truncate_content(message.get("content"))}
+        for message in call.messages
+    ]
+    document["completion"] = {
+        "role": call.completion.get("role", "assistant"),
+        "content": _truncate_content(call.completion.get("content")),
+    }
+    return json.dumps(document, default=str), True
+
+
+def _truncate_content(content: Any) -> str:
+    text = content if isinstance(content, str) else json.dumps(content, default=str)
+    limit = CAPTURE_MAX_BYTES // 16  # every message keeps a readable head
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1] + "…"
 
 
 @runtime_checkable
 class EventSink(Protocol):
-    """Minimal publish seam — wired to `EventPublisher` at worker boot."""
+    """Minimal publish seam — wired to `EventPublisher` at worker boot, whose
+    signature it must mirror: `workspace_id` is required because the persisting
+    sink (OB-T1) writes an RLS-scoped `run_events` row and a `RunEvent` carries
+    only its `run_id`."""
 
-    async def publish(self, event: RunEvent) -> str: ...
+    async def publish(self, event: RunEvent, *, workspace_id: str) -> str: ...
 
     async def publish_token(self, event: TokenEvent) -> None: ...
 
@@ -108,10 +198,12 @@ class CrewEventEmitter:
         self,
         *,
         run_id: str,
+        workspace_id: str,
         sink: EventSink | None,
         rates: dict[str, Decimal] | None = None,
     ) -> None:
         self._run_id = run_id
+        self._workspace_id = workspace_id
         self._sink = sink
         self._rates = rates
         self._iteration = 0
@@ -145,7 +237,7 @@ class CrewEventEmitter:
     async def _publish(self, event: RunEvent) -> None:
         if self._sink is None:
             return
-        await self._sink.publish(event)
+        await self._sink.publish(event, workspace_id=self._workspace_id)
 
     async def _publish_token(self, event: TokenEvent) -> None:
         if self._sink is None:
@@ -252,6 +344,43 @@ class CrewEventEmitter:
                 kind=kind,  # type: ignore[arg-type]
                 prompt=prompt,
                 payload=payload,
+            )
+        )
+
+    async def on_llm_call(
+        self,
+        call: CapturedLlmCall,
+        *,
+        payload_ref: str | None,
+        step_id: str = _CREW_STEP_ID,
+        member: str | None = None,
+    ) -> None:
+        """OB-T2: one captured model call. Priced at the lead's rate like every
+        other crew token (P4.9). Only reached when capture is on, so the event
+        type never appears in a default-configured workspace."""
+        cost = Decimal(0)
+        if self._rates is not None and (call.tokens_in or call.tokens_out):
+            cost = step_cost_usd(
+                call.tokens_in,
+                call.tokens_out,
+                input_per_1k=self._rates["input_per_1k"],
+                output_per_1k=self._rates["output_per_1k"],
+            )
+        await self._publish(
+            LlmCallEvent(
+                run_id=self._run_id,
+                seq=0,
+                ts=_now(),
+                step_id=step_id,
+                iteration=self._iteration,
+                member=member,
+                model=call.model,
+                provider=call.provider,
+                tokens_in=call.tokens_in,
+                tokens_out=call.tokens_out,
+                cost_usd=float(cost),
+                duration_ms=call.duration_ms,
+                payload_ref=payload_ref,
             )
         )
 

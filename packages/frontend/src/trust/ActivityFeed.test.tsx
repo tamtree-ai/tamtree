@@ -9,6 +9,8 @@ import { ActivityFeed, groupFeedEvents } from './ActivityFeed';
 const event = (overrides: Partial<GuardrailEvent> & { id: string }): GuardrailEvent => ({
   run_id: null,
   step_id: null,
+  flow_id: null,
+  flow_version: null,
   detector: 'pii',
   direction: 'out',
   tier: 'inline',
@@ -299,5 +301,78 @@ describe('ActivityFeed', () => {
       expect(screen.getByText('Redacted')).toBeTruthy();
       expect(screen.getByText('Blocked')).toBeTruthy();
     });
+  });
+});
+
+describe('add to eval suite (OB2-T10)', () => {
+  /** The feed stub, plus a POST handler for the seeding action. */
+  function stubWithSeeding(response: { status: number; body: unknown }) {
+    const events = [event({ id: 'e1', run_id: 'run-1', action: 'redact' })];
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'POST') {
+        return Promise.resolve(
+          new Response(JSON.stringify(response.body), {
+            status: response.status,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      if (url.startsWith('/api/guardrails/judge-profile')) return json({ profile_name: 'j' });
+      if (url.startsWith('/api/guardrail-events')) return json({ items: events, next_cursor: null });
+      return json({ items: [] });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  it('turns a catch into an eval case and says so in place', async () => {
+    const fetchMock = stubWithSeeding({
+      status: 201,
+      body: { case_id: 'case-1', suite_id: 'suite-1', suite_name: 'Guardrail catches' },
+    });
+    mount();
+
+    fireEvent.click(await screen.findByText('Add to eval suite'));
+
+    expect(await screen.findByText('Added to eval suite')).toBeTruthy();
+    const posted = fetchMock.mock.calls.find(([, init]) => (init as RequestInit)?.method === 'POST');
+    expect(String(posted?.[0])).toBe('/api/guardrail-events/e1/eval-case');
+  });
+
+  it('reads a conflict as an answer, not a failure', async () => {
+    // "This run is already a case" is a *good* answer to "did we capture
+    // this?" — it must not read as an error.
+    stubWithSeeding({
+      status: 409,
+      body: { error: { code: 'already_seeded', message: 'already an eval case' } },
+    });
+    mount();
+
+    fireEvent.click(await screen.findByText('Add to eval suite'));
+
+    expect(await screen.findByText('Already an eval case')).toBeTruthy();
+  });
+
+  it('says why when the run’s payloads are gone', async () => {
+    // Retention reclaims payloads long before the log ages out; a button that
+    // silently does nothing is the one thing this must not be.
+    stubWithSeeding({
+      status: 422,
+      body: { error: { code: 'run_has_no_payloads', message: 'nothing to build from' } },
+    });
+    mount();
+
+    fireEvent.click(await screen.findByText('Add to eval suite'));
+
+    expect(await screen.findByText('This run’s details are gone')).toBeTruthy();
+  });
+
+  it('offers nothing to seed for a catch that fired outside a run', async () => {
+    stubApi({ events: [event({ id: 'e-norun', run_id: null })] });
+    mount();
+
+    await screen.findByText('Personal data hidden');
+    expect(screen.queryByText('Add to eval suite')).toBeNull();
   });
 });

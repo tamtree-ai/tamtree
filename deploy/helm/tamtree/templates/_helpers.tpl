@@ -56,15 +56,61 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- end -}}
 
-{{/* SEC-D2 pod-level security context. */}}
+{{/* SEC-D2 pod-level security context.
+
+     The UID must match the image's `tamtree` user, which is **999** (the uid
+     `useradd --system` assigns in deploy/docker/Dockerfile). This said 1000
+     until P5.2, and 1000 exists in no passwd entry in the image — so every pod
+     ran as a user the container did not know about. Reads still worked (the
+     venv and static assets are world-readable, which is why the kind smoke
+     stayed green), but anything resolving a home directory or depending on
+     ownership of an image-created path did not. The concrete casualty was the
+     JavaScript Code node: Deno resolves its cache directory from the passwd
+     entry, found none, and failed before it ran a line of user code.
+
+     Override via `podSecurityContext` if you rebuild the image with a
+     different uid. */}}
 {{- define "tamtree.podSecurityContext" -}}
 runAsNonRoot: true
-runAsUser: 1000
-runAsGroup: 1000
-fsGroup: 1000
+runAsUser: 999
+runAsGroup: 999
+fsGroup: 999
 seccompProfile:
   type: RuntimeDefault
 {{- with .Values.podSecurityContext }}
+{{ toYaml . }}
+{{- end }}
+{{- end -}}
+
+{{/* SEC-D2 pod context for a pod running a **third-party** image (the Temporal
+     admin-tools Job). Same hardening, minus the uid: 999 is the uid *our* image
+     creates, and pinning it onto someone else's image means a container whose
+     own user is a different uid runs as a user it has no passwd entry for. That
+     is precisely the bug this chart shipped for its own pods until P5.2 —
+     worth not reintroducing one image over. `runAsNonRoot` still holds the
+     line that matters. */}}
+     The uid must still be **numeric and correct for that image**. `runAsNonRoot`
+     alone is not enough: the kubelet refuses to start a container it cannot
+     prove is non-root, and it cannot prove it from a named user, so an image
+     declaring `USER temporal` fails with
+
+       container has runAsNonRoot and image has non-numeric user (temporal),
+       cannot verify user is non-root
+
+     Find it without running the image (its entrypoint may not cooperate):
+
+       cid=$(docker create <image>) && docker cp "$cid:/etc/passwd" - | tar -xO
+
+     Call with (dict "root" $ "uid" <n>). */}}
+{{- define "tamtree.thirdPartyPodSecurityContext" -}}
+{{- $root := .root -}}
+runAsNonRoot: true
+runAsUser: {{ .uid }}
+runAsGroup: {{ .uid }}
+fsGroup: {{ .uid }}
+seccompProfile:
+  type: RuntimeDefault
+{{- with $root.Values.podSecurityContext }}
 {{ toYaml . }}
 {{- end }}
 {{- end -}}
@@ -85,12 +131,24 @@ capabilities:
 {{- end -}}
 
 {{/* Writable emptyDirs for a readOnlyRootFilesystem app pod: /tmp (general +
-     tempfiles) and the agent filesystem sandbox scratch dir. */}}
+     tempfiles) and the agent filesystem sandbox scratch dir.
+
+     `/tmp` carries the code-package cache (`config.codePackages.cacheDir`,
+     default `/tmp/tamtree-packages`) at up to `setMaxMb` per package set, plus
+     every per-invocation sandbox workdir. An emptyDir with no sizeLimit draws
+     from the node's ephemeral storage without a ceiling, so one pod filling it
+     evicts every pod on that node, not just itself. `ephemeral.tmpSizeLimit`
+     bounds it: the kubelet evicts the offending pod alone once it is crossed.
+
+     Size it at `setMaxMb` x the package sets you expect resident, plus room for
+     sandbox scratch. */}}
 {{- define "tamtree.writableVolumes" -}}
 - name: tmp
-  emptyDir: {}
+  emptyDir:
+    sizeLimit: {{ .Values.ephemeral.tmpSizeLimit }}
 - name: sandbox
-  emptyDir: {}
+  emptyDir:
+    sizeLimit: {{ .Values.ephemeral.sandboxSizeLimit }}
 {{- end -}}
 
 {{- define "tamtree.writableVolumeMounts" -}}
@@ -174,6 +232,38 @@ capabilities:
 {{- end -}}
 {{- end -}}
 
+{{/* Bundled-MinIO root password (P5.4).
+
+     `tamtree-minio-dev` used to be the default, which meant every install that
+     did not think about it shipped the same known credential on its object
+     store — and the object store holds run assets and step payloads. The value
+     is now empty by default and a password is **generated** instead.
+
+     `lookup` is what makes that safe across upgrades: `randAlphaNum` alone
+     would mint a new password on every `helm upgrade`, and MinIO's data volume
+     still holds the old one, so the bundled store would lock itself out on the
+     second release. Reading back the Secret keeps a generated password stable
+     for the life of the release.
+
+     `lookup` returns empty during `helm template` and `--dry-run` (there is no
+     cluster to read), so a rendered manifest shows a throwaway value. That is
+     expected: the generated password only becomes real at install time. */}}
+{{- define "tamtree.minioRootPassword" -}}
+{{- if .Values.minio.auth.rootPassword -}}
+{{- .Values.minio.auth.rootPassword -}}
+{{- else if .Values.secrets.awsSecretAccessKey -}}
+{{- .Values.secrets.awsSecretAccessKey -}}
+{{- else -}}
+{{- $name := printf "%s-secret" (include "tamtree.fullname" .) -}}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace $name -}}
+{{- if and $existing (index ($existing.data | default dict) "AWS_SECRET_ACCESS_KEY") -}}
+{{- index $existing.data "AWS_SECRET_ACCESS_KEY" | b64dec -}}
+{{- else -}}
+{{- randAlphaNum 24 -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{/* Pod annotations for every Tamtree Deployment (H11/H12, O2).
 
      `tamtree.dev/plugin-set-hash` is what makes a plugin rollout a *rolling
@@ -192,10 +282,107 @@ tamtree.dev/plugin-set-hash: {{ .Values.plugins.setHash | default "none" | quote
 {{- end }}
 {{- end -}}
 
-{{/* Shared envFrom for every Tamtree role: non-secret ConfigMap + secret. */}}
+{{/* Wait for the bundled Postgres before an app process starts.
+
+     The app Deployments are created before the migrate/provision-roles hooks
+     run, so without this the api comes up while Postgres is still starting,
+     fails its first connection, and **does not recover** — `/api/health` keeps
+     returning 200 (so the pod is Ready and `kubectl rollout status` is happy)
+     while every request that touches the database 500s, until something
+     restarts the pod. Healthy and not working, which is the failure mode this
+     chart keeps producing.
+
+     Only rendered for the bundled Postgres, matching the migrate Job: an
+     external database is the operator's to have ready. The non-recovery itself
+     is an application behaviour and is referred, not fixed here — this only
+     removes the deterministic race. */}}
+     Waiting for the *port* is not enough, which is the trap here. Helm creates
+     Deployments before post-install hooks, so on every fresh install the api
+     starts before `provision-roles` has given `tamtree_app` a LOGIN — it fails
+     with `InvalidPasswordError`, and **it never recovers**, even once the role
+     is valid. Verified: `psql` authenticates while the api is still 500ing 90
+     seconds later, no restart. So this gates on the runtime credential actually
+     authenticating, not on the socket being open. */}}
+{{- define "tamtree.waitForPostgres" -}}
+{{- if .Values.postgresql.enabled }}
+initContainers:
+  - name: wait-db
+    image: {{ include "tamtree.image" . }}
+    command:
+      - python
+      - -c
+      - |
+        import asyncio, os, sys, asyncpg
+        url = os.environ["TAMTREE_DATABASE_URL_RUNTIME"].replace("+asyncpg", "")
+        async def main() -> None:
+            for _ in range(150):
+                try:
+                    conn = await asyncpg.connect(url, timeout=5)
+                except Exception as exc:
+                    print(f"waiting for the runtime role: {type(exc).__name__}", flush=True)
+                    await asyncio.sleep(2)
+                else:
+                    await conn.close()
+                    print("runtime role authenticates", flush=True)
+                    return
+            sys.exit("runtime role never became usable")
+        asyncio.run(main())
+    envFrom:
+      {{- include "tamtree.envFrom" . | nindent 6 }}
+    securityContext:
+      {{- include "tamtree.containerSecurityContext" . | nindent 6 }}
+{{- end }}
+{{- end -}}
+
+{{/* Zone-level spread for a role's pods. `ScheduleAnyway` by default, and that
+     default is load-bearing: `DoNotSchedule` on a single-zone or single-node
+     cluster leaves pods Pending forever rather than merely unbalanced, which
+     turns an availability nicety into an outage. Call with
+     (dict "root" $ "component" "api"). */}}
+{{- define "tamtree.topologySpread" -}}
+{{- $root := .root -}}
+{{- if $root.Values.topologySpread.enabled -}}
+topologySpreadConstraints:
+  - maxSkew: {{ $root.Values.topologySpread.maxSkew }}
+    topologyKey: {{ $root.Values.topologySpread.topologyKey }}
+    whenUnsatisfiable: {{ $root.Values.topologySpread.whenUnsatisfiable }}
+    labelSelector:
+      matchLabels:
+        {{- include "tamtree.selectorLabels" $root | nindent 8 }}
+        app.kubernetes.io/component: {{ .component }}
+{{- end -}}
+{{- end -}}
+
+{{/* Shared envFrom for every Tamtree role: non-secret ConfigMap + secret, then
+     any operator-supplied ConfigMap/Secret refs (`extraEnvFrom`).
+
+     Order matters: `extraEnvFrom` comes last, so a key an operator supplies wins
+     over the chart's own. That is the point of an escape hatch — if it lost, it
+     would not be one. */}}
 {{- define "tamtree.envFrom" -}}
 - configMapRef:
     name: {{ include "tamtree.fullname" . }}-env
 - secretRef:
     name: {{ include "tamtree.secretName" . }}
+{{- with .Values.extraEnvFrom }}
+{{ toYaml . | trim }}
+{{- end }}
+{{- end -}}
+
+{{/* Operator-supplied literal env vars, applied to every Tamtree role.
+
+     The chart's ConfigMap enumerates the settings it knows about, and that list
+     can never be complete: settings land in the application faster than deploy
+     artifacts learn about them. The observability merge made this concrete —
+     `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and friends are read straight from the
+     process environment and were unreachable through the chart at any price
+     short of editing templates.
+
+     Container `env` beats `envFrom`, so anything set here overrides both the
+     ConfigMap and the Secret. */}}
+{{- define "tamtree.extraEnv" -}}
+{{- with .Values.extraEnv }}
+env:
+{{- toYaml . | nindent 2 }}
+{{- end }}
 {{- end -}}

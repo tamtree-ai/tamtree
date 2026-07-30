@@ -39,14 +39,17 @@ with workflow.unsafe.imports_passed_through():
         CodePackageResolveWorkflow,
         CrewWorkflow,
         EvalRunWorkflow,
+        GuardrailDriftWorkflow,
         KbIngestWorkflow,
         OnlineEvalWorkflow,
+        PartitionMaintenanceWorkflow,
         PipelineWorkflow,
         PollFireWorkflow,
         PrivacyEraseWorkflow,
         PromotionWorkflow,
         ScheduleFireWorkflow,
         SkillScanWorkflow,
+        TraceRetentionWorkflow,
     )
 
 # tamtree packages are deterministic from workflow code (the kernel does no
@@ -176,9 +179,11 @@ WORKFLOWS: list[type] = [
     CodePackageResolveWorkflow,
     CrewWorkflow,
     EvalRunWorkflow,
+    GuardrailDriftWorkflow,
     HelloWorkflow,
     KbIngestWorkflow,
     OnlineEvalWorkflow,
+    PartitionMaintenanceWorkflow,
     PipelineWorkflow,
     PollFireWorkflow,
     PrivacyEraseWorkflow,
@@ -186,6 +191,7 @@ WORKFLOWS: list[type] = [
     ScheduleFireWorkflow,
     SkillScanWorkflow,
     TestConnectionWorkflow,
+    TraceRetentionWorkflow,
 ]
 
 

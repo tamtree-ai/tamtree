@@ -1701,6 +1701,289 @@
         "title": "Connection",
         "type": "object"
       },
+      "ConnectorBody": {
+        "properties": {
+          "credential_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "endpoint": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "export_content": {
+            "default": false,
+            "title": "Export Content",
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "options": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Options",
+            "type": "object"
+          },
+          "preset": {
+            "title": "Preset",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "preset"
+        ],
+        "title": "ConnectorBody",
+        "type": "object"
+      },
+      "ConnectorHealthOut": {
+        "description": "What *this* process's queue for one connector last did.\n\nProcess-local, exactly like the operator's `export_status` \u2014 the useful\nquestion is \"is this destination reachable from here\", and aggregating\nacross replicas would answer a different one badly.",
+        "properties": {
+          "endpoint_host": {
+            "title": "Endpoint Host",
+            "type": "string"
+          },
+          "export_content": {
+            "title": "Export Content",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_export_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Export At"
+          },
+          "last_ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ok"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "preset": {
+            "title": "Preset",
+            "type": "string"
+          },
+          "spans_exported": {
+            "title": "Spans Exported",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "preset",
+          "endpoint_host",
+          "export_content",
+          "last_export_at",
+          "last_ok",
+          "last_error",
+          "spans_exported"
+        ],
+        "title": "ConnectorHealthOut",
+        "type": "object"
+      },
+      "ConnectorOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "credential_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "endpoint_host": {
+            "title": "Endpoint Host",
+            "type": "string"
+          },
+          "export_content": {
+            "title": "Export Content",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "options": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Options",
+            "type": "object"
+          },
+          "preset": {
+            "title": "Preset",
+            "type": "string"
+          },
+          "preset_display_name": {
+            "title": "Preset Display Name",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "preset",
+          "preset_display_name",
+          "endpoint_host",
+          "credential_id",
+          "options",
+          "enabled",
+          "export_content",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ConnectorOut",
+        "type": "object"
+      },
+      "ConnectorPatch": {
+        "description": "Every field optional: the UI's enable/disable toggle should not have to\nresend an endpoint it never showed in full.",
+        "properties": {
+          "credential_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "endpoint": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint"
+          },
+          "export_content": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Export Content"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          }
+        },
+        "title": "ConnectorPatch",
+        "type": "object"
+      },
       "ConversationCreate": {
         "properties": {
           "flow_id": {
@@ -3939,6 +4222,108 @@
         "title": "GuardrailBucketOut",
         "type": "object"
       },
+      "GuardrailDriftAlertOut": {
+        "description": "One firing rate that has moved, as the Trust page reads it.",
+        "properties": {
+          "baseline_rate": {
+            "title": "Baseline Rate",
+            "type": "number"
+          },
+          "detector": {
+            "title": "Detector",
+            "type": "string"
+          },
+          "events": {
+            "title": "Events",
+            "type": "integer"
+          },
+          "first_alerted_at": {
+            "format": "date-time",
+            "title": "First Alerted At",
+            "type": "string"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "flow_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flow Name"
+          },
+          "flow_version": {
+            "title": "Flow Version",
+            "type": "integer"
+          },
+          "rate": {
+            "title": "Rate",
+            "type": "number"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "detector",
+          "flow_id",
+          "flow_version",
+          "rate",
+          "baseline_rate",
+          "events",
+          "runs",
+          "first_alerted_at"
+        ],
+        "title": "GuardrailDriftAlertOut",
+        "type": "object"
+      },
+      "GuardrailDriftAlerts": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GuardrailDriftAlertOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "title": "GuardrailDriftAlerts",
+        "type": "object"
+      },
+      "GuardrailDriftConfig": {
+        "description": "OB2-T9 thresholds, per workspace (the P7.6 online-config shape).\n\n`window_days` is both the comparison window and the baseline window: the\nrate over the last N days against the N days before those. `factor` is how\nmuch higher the current rate must be, and `min_events` is the floor below\nwhich a rate is arithmetic rather than a signal.",
+        "properties": {
+          "factor": {
+            "default": 2.0,
+            "exclusiveMinimum": 1.0,
+            "maximum": 100.0,
+            "title": "Factor",
+            "type": "number"
+          },
+          "min_events": {
+            "default": 10,
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Min Events",
+            "type": "integer"
+          },
+          "window_days": {
+            "default": 7,
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "title": "GuardrailDriftConfig",
+        "type": "object"
+      },
       "GuardrailEventOut": {
         "properties": {
           "action": {
@@ -3976,6 +4361,28 @@
           "direction": {
             "title": "Direction",
             "type": "string"
+          },
+          "flow_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flow Id"
+          },
+          "flow_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flow Version"
           },
           "id": {
             "title": "Id",
@@ -4061,6 +4468,11 @@
             ],
             "title": "Action"
           },
+          "auto_seed": {
+            "default": false,
+            "title": "Auto Seed",
+            "type": "boolean"
+          },
           "config": {
             "additionalProperties": true,
             "title": "Config",
@@ -4144,6 +4556,11 @@
               }
             ],
             "title": "Action"
+          },
+          "auto_seed": {
+            "default": false,
+            "title": "Auto Seed",
+            "type": "boolean"
           },
           "config": {
             "additionalProperties": true,
@@ -6755,6 +7172,51 @@
         "title": "NodeTypesOut",
         "type": "object"
       },
+      "ObservabilityConfig": {
+        "description": "The two workspace-level decisions (OB-D5).",
+        "properties": {
+          "capture_prompts": {
+            "default": false,
+            "title": "Capture Prompts",
+            "type": "boolean"
+          },
+          "retention_days": {
+            "default": 30,
+            "maximum": 365.0,
+            "minimum": 1.0,
+            "title": "Retention Days",
+            "type": "integer"
+          }
+        },
+        "title": "ObservabilityConfig",
+        "type": "object"
+      },
+      "ObservabilityStatus": {
+        "properties": {
+          "capture": {
+            "additionalProperties": true,
+            "title": "Capture",
+            "type": "object"
+          },
+          "metrics": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "title": "Metrics",
+            "type": "object"
+          },
+          "traces": {
+            "$ref": "#/components/schemas/TraceExportStatus"
+          }
+        },
+        "required": [
+          "traces",
+          "metrics",
+          "capture"
+        ],
+        "title": "ObservabilityStatus",
+        "type": "object"
+      },
       "OnlineEvalConfig": {
         "properties": {
           "drift_delta": {
@@ -7660,6 +8122,64 @@
         "title": "PolicyVersionPage",
         "type": "object"
       },
+      "PresetOut": {
+        "description": "The add-connector form, described by the server so the UI ships no\nvendor knowledge of its own (OB2-D5 all the way to the browser).",
+        "properties": {
+          "credential_type": {
+            "title": "Credential Type",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "docs_url": {
+            "title": "Docs Url",
+            "type": "string"
+          },
+          "endpoint_default": {
+            "title": "Endpoint Default",
+            "type": "string"
+          },
+          "endpoint_editable": {
+            "title": "Endpoint Editable",
+            "type": "boolean"
+          },
+          "has_trace_url": {
+            "title": "Has Trace Url",
+            "type": "boolean"
+          },
+          "options": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "preset": {
+            "title": "Preset",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preset",
+          "display_name",
+          "description",
+          "endpoint_default",
+          "endpoint_editable",
+          "credential_type",
+          "docs_url",
+          "options",
+          "has_trace_url"
+        ],
+        "title": "PresetOut",
+        "type": "object"
+      },
       "PrivacyEraseRequest": {
         "properties": {
           "kb_document_ids": {
@@ -7710,6 +8230,10 @@
           "threads_dispatched": {
             "title": "Threads Dispatched",
             "type": "integer"
+          },
+          "trace_events_deleted": {
+            "title": "Trace Events Deleted",
+            "type": "integer"
           }
         },
         "required": [
@@ -7718,6 +8242,7 @@
           "conversations_deleted",
           "memories_deleted",
           "feedback_deleted",
+          "trace_events_deleted",
           "kb_documents_deleted",
           "assets_deleted",
           "threads_dispatched",
@@ -8237,6 +8762,145 @@
         "title": "RunDetail",
         "type": "object"
       },
+      "RunEventOut": {
+        "description": "One persisted \u00a717.4 trace event (OB-T1). `payload` is the whole stored\nevent exactly as it went out on the live stream, so the trace panel renders\na replayed run and a live one through the same code.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "event": {
+            "title": "Event",
+            "type": "string"
+          },
+          "iteration": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Iteration"
+          },
+          "member": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Member"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "step_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step Id"
+          }
+        },
+        "required": [
+          "seq",
+          "event",
+          "member",
+          "iteration",
+          "step_id",
+          "created_at",
+          "payload"
+        ],
+        "title": "RunEventOut",
+        "type": "object"
+      },
+      "RunEventPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RunEventOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_after_seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next After Seq"
+          }
+        },
+        "required": [
+          "items",
+          "next_after_seq"
+        ],
+        "title": "RunEventPage",
+        "type": "object"
+      },
+      "RunEventPayloadOut": {
+        "description": "OB-T2: the captured prompt and response behind one `llm_call` event \u2014\nthe ground truth when you are debugging why an agent said something\nstrange. `truncated` marks a body that exceeded the capture size cap.",
+        "properties": {
+          "completion": {
+            "additionalProperties": true,
+            "title": "Completion",
+            "type": "object"
+          },
+          "messages": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "seq",
+          "model",
+          "provider",
+          "truncated",
+          "messages",
+          "completion"
+        ],
+        "title": "RunEventPayloadOut",
+        "type": "object"
+      },
       "RunOut": {
         "properties": {
           "completed_at": {
@@ -8429,6 +9093,30 @@
           }
         },
         "title": "SeedFromRun",
+        "type": "object"
+      },
+      "SeededCaseOut": {
+        "description": "What the feed's \"add to eval suite\" action gives back: the case, and\nthe suite it landed in (lazily created on the first catch).",
+        "properties": {
+          "case_id": {
+            "title": "Case Id",
+            "type": "string"
+          },
+          "suite_id": {
+            "title": "Suite Id",
+            "type": "string"
+          },
+          "suite_name": {
+            "title": "Suite Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "case_id",
+          "suite_id",
+          "suite_name"
+        ],
+        "title": "SeededCaseOut",
         "type": "object"
       },
       "SessionIn": {
@@ -8902,7 +9590,7 @@
         "type": "object"
       },
       "StudioRunOut": {
-        "description": "A run as the executions list sees it: `RunOut` plus the flow's name,\nhow the run started, and how many steps have been recorded so far.",
+        "description": "A run as the executions list sees it: `RunOut` plus the flow's name,\nhow the run started, and how many steps have been recorded so far.\n\nThe usage rollup (OB-T5) is the run row's own, written by\n`record_run_status` in the terminal transition \u2014 server truth beats summing\nsteps on the client, which would drift the moment steps are paginated. It\nreads zero until the run ends, which is why the header falls back to the\nstep sum while a run is still going.",
         "properties": {
           "completed_at": {
             "anyOf": [
@@ -8969,8 +9657,28 @@
             "title": "Step Count",
             "type": "integer"
           },
+          "tokens_in": {
+            "title": "Tokens In",
+            "type": "integer"
+          },
+          "tokens_out": {
+            "title": "Tokens Out",
+            "type": "integer"
+          },
+          "total_cost_usd": {
+            "title": "Total Cost Usd",
+            "type": "number"
+          },
+          "trace_id": {
+            "title": "Trace Id",
+            "type": "string"
+          },
           "trigger_type": {
             "title": "Trigger Type",
+            "type": "string"
+          },
+          "trust_status": {
+            "title": "Trust Status",
             "type": "string"
           }
         },
@@ -8985,7 +9693,12 @@
           "completed_at",
           "flow_name",
           "trigger_type",
-          "step_count"
+          "step_count",
+          "tokens_in",
+          "tokens_out",
+          "total_cost_usd",
+          "trust_status",
+          "trace_id"
         ],
         "title": "StudioRunOut",
         "type": "object"
@@ -9018,11 +9731,149 @@
         "title": "StudioRunPage",
         "type": "object"
       },
+      "StudioStepOut": {
+        "description": "A step as the run-detail timeline needs it (OB-T5).\n\nExtends the `/v1` `StepOut` rather than widening it: the public contract is\nfrozen, and everything added here is studio chrome.\n\nTwo of these fields are derived, because `run_steps` does not store what the\nUI wants:\n\n* **`started_at`/`finished_at`** \u2014 the table keeps `duration_ms` and no\n  timestamps of its own (`record_step` writes the row once, after the step\n  is over, so `updated_at` *is* the finish). The start is that finish minus\n  the duration, and is `None` when the duration is \u2014 a bar whose width was\n  never measured must not be drawn.\n* **`model`/`provider`** \u2014 `run_steps.model` exists but `record_step` never\n  writes it; `usage_ledger` is the row that actually carries both, keyed by\n  the same `(run_id, node_id)`.",
+        "properties": {
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id"
+          },
+          "node_type": {
+            "title": "Node Type",
+            "type": "string"
+          },
+          "output_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Ref"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "step_index": {
+            "title": "Step Index",
+            "type": "integer"
+          },
+          "tokens_in": {
+            "title": "Tokens In",
+            "type": "integer"
+          },
+          "tokens_out": {
+            "title": "Tokens Out",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "step_index",
+          "node_id",
+          "node_type",
+          "status",
+          "output_ref",
+          "duration_ms",
+          "error",
+          "tokens_in",
+          "tokens_out",
+          "cost_usd",
+          "model",
+          "provider",
+          "started_at",
+          "finished_at"
+        ],
+        "title": "StudioStepOut",
+        "type": "object"
+      },
       "StudioStepPage": {
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/StepOut"
+              "$ref": "#/components/schemas/StudioStepOut"
             },
             "title": "Items",
             "type": "array"
@@ -9219,6 +10070,100 @@
           "latency_ms"
         ],
         "title": "TestConnectionResult",
+        "type": "object"
+      },
+      "TestConnectorResult": {
+        "description": "`not_loaded` is not a failure: config reaches each process within a\nrefresh interval, so a connector saved seconds ago has simply not arrived\nhere yet.",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sent"
+        ],
+        "title": "TestConnectorResult",
+        "type": "object"
+      },
+      "TestTraceResult": {
+        "description": "`sent` is whether a span was pushed at all; `ok` whether the exporter\naccepted it. Nothing configured is `sent=false, reason=\"not_configured\"`\nwith HTTP 200 \u2014 that is the intended default, not an error (D7).",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sent"
+        ],
+        "title": "TestTraceResult",
         "type": "object"
       },
       "ToolOut": {
@@ -9585,6 +10530,100 @@
           "tokens_out"
         ],
         "title": "Totals",
+        "type": "object"
+      },
+      "TraceExportStatus": {
+        "description": "What this process's export pipeline is doing. Process-local on purpose \u2014\nthe operator's real question is \"is *this* process reaching the collector?\".",
+        "properties": {
+          "content_enabled": {
+            "title": "Content Enabled",
+            "type": "boolean"
+          },
+          "endpoint_host": {
+            "title": "Endpoint Host",
+            "type": "string"
+          },
+          "exporter": {
+            "title": "Exporter",
+            "type": "string"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_export_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Export At"
+          },
+          "last_ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ok"
+          },
+          "spans_exported": {
+            "title": "Spans Exported",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "exporter",
+          "endpoint_host",
+          "last_export_at",
+          "last_ok",
+          "last_error",
+          "spans_exported",
+          "content_enabled"
+        ],
+        "title": "TraceExportStatus",
+        "type": "object"
+      },
+      "TraceLinkOut": {
+        "description": "A vendor's own page for one run's trace.\n\nUnlike the connector list, this is **viewer**-readable: it is attached to a\nrun the caller can already open, and it carries neither a credential nor\nthe OTLP endpoint \u2014 only the address of a page in a tool this workspace\nchose. Withholding it would make the feature useless to the people who read\ntraces without making anything safer.",
+        "properties": {
+          "connector_id": {
+            "title": "Connector Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "preset": {
+            "title": "Preset",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connector_id",
+          "name",
+          "preset",
+          "url"
+        ],
+        "title": "TraceLinkOut",
         "type": "object"
       },
       "TriggerAttentionOut": {

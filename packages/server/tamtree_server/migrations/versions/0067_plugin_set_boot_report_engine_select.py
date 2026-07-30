@@ -15,8 +15,8 @@ report facts" is unaffected by this fix.
 
 from alembic import op
 
-revision = "0058"
-down_revision = "0057"
+revision = "0067"
+down_revision = "0066"
 branch_labels = None
 depends_on = None
 

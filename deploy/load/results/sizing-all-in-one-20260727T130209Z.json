@@ -1,0 +1,433 @@
+{
+  "shape": "all-in-one",
+  "measured_at": "2026-07-27T12:52:55+00:00",
+  "reference_machine": {
+    "platform": "macOS-26.2-arm64-arm-64bit",
+    "python": "3.12.13",
+    "arch": "arm64",
+    "cpu": "Apple M5",
+    "host_cpus": 10,
+    "host_memory_bytes": 34359738368,
+    "docker_version": "29.6.1",
+    "docker_vm_cpus": 10,
+    "docker_vm_memory_bytes": 8321515520,
+    "docker_storage_driver": "overlayfs",
+    "compose_version": "Docker Compose version 5.3.0"
+  },
+  "host": "http://localhost:8000",
+  "cold_start_s": 15.4,
+  "cold_start_note": "stock image, empty plugin set; the build-time third-party-plugin stage makes this operator-variable",
+  "idle_memory": {
+    "tamtree-dev-mailpit-1": {
+      "samples": 5,
+      "p50_mib": 34.2,
+      "p95_mib": 34.2,
+      "max_mib": 34.2
+    },
+    "tamtree-dev-postgres-1": {
+      "samples": 5,
+      "p50_mib": 176.0,
+      "p95_mib": 176.0,
+      "max_mib": 176.1
+    },
+    "tamtree-dev-redis-1": {
+      "samples": 5,
+      "p50_mib": 19.4,
+      "p95_mib": 19.4,
+      "max_mib": 19.4
+    },
+    "tamtree-dev-temporal-1": {
+      "samples": 5,
+      "p50_mib": 344.3,
+      "p95_mib": 344.3,
+      "max_mib": 344.6
+    },
+    "tamtree-dev-temporal-ui-1": {
+      "samples": 5,
+      "p50_mib": 46.3,
+      "p95_mib": 46.3,
+      "max_mib": 46.3
+    },
+    "tamtree-postgres-1": {
+      "samples": 5,
+      "p50_mib": 144.3,
+      "p95_mib": 144.3,
+      "max_mib": 144.3
+    },
+    "tamtree-redis-1": {
+      "samples": 5,
+      "p50_mib": 9.2,
+      "p95_mib": 9.2,
+      "max_mib": 9.4
+    },
+    "tamtree-tamtree-1": {
+      "samples": 5,
+      "p50_mib": 1106.9,
+      "p95_mib": 1106.9,
+      "max_mib": 1106.9
+    },
+    "tamtree-temporal-1": {
+      "samples": 5,
+      "p50_mib": 102.9,
+      "p95_mib": 107.0,
+      "max_mib": 107.5
+    }
+  },
+  "before": {
+    "app_db_bytes": 12270615,
+    "temporal_db_bytes": 9208335,
+    "runs": 0,
+    "run_steps": 0,
+    "run_events": 0,
+    "run_events_bytes": 114688,
+    "object_store_bytes": 4096
+  },
+  "load_steps": [
+    {
+      "users": 25,
+      "p95_ms": 33,
+      "p50_ms": 13,
+      "rps": 59.67,
+      "requests": 5365,
+      "failures": 0,
+      "memory": {
+        "tamtree-dev-mailpit-1": {
+          "samples": 19,
+          "p50_mib": 34.2,
+          "p95_mib": 34.2,
+          "max_mib": 34.2
+        },
+        "tamtree-dev-postgres-1": {
+          "samples": 19,
+          "p50_mib": 176.3,
+          "p95_mib": 176.4,
+          "max_mib": 176.4
+        },
+        "tamtree-dev-redis-1": {
+          "samples": 19,
+          "p50_mib": 19.4,
+          "p95_mib": 19.4,
+          "max_mib": 19.4
+        },
+        "tamtree-dev-temporal-1": {
+          "samples": 19,
+          "p50_mib": 344.3,
+          "p95_mib": 344.3,
+          "max_mib": 344.3
+        },
+        "tamtree-dev-temporal-ui-1": {
+          "samples": 19,
+          "p50_mib": 46.3,
+          "p95_mib": 46.3,
+          "max_mib": 46.3
+        },
+        "tamtree-postgres-1": {
+          "samples": 19,
+          "p50_mib": 377.5,
+          "p95_mib": 412.5,
+          "max_mib": 416.8
+        },
+        "tamtree-redis-1": {
+          "samples": 19,
+          "p50_mib": 15.5,
+          "p95_mib": 20.6,
+          "max_mib": 21.4
+        },
+        "tamtree-tamtree-1": {
+          "samples": 19,
+          "p50_mib": 1370.1,
+          "p95_mib": 1411.1,
+          "max_mib": 1417.2
+        },
+        "tamtree-temporal-1": {
+          "samples": 19,
+          "p50_mib": 295.7,
+          "p95_mib": 343.5,
+          "max_mib": 349.4
+        }
+      }
+    },
+    {
+      "users": 50,
+      "p95_ms": 190,
+      "p50_ms": 17,
+      "rps": 109.11,
+      "requests": 9811,
+      "failures": 0,
+      "memory": {
+        "tamtree-dev-mailpit-1": {
+          "samples": 19,
+          "p50_mib": 34.2,
+          "p95_mib": 34.2,
+          "max_mib": 34.2
+        },
+        "tamtree-dev-postgres-1": {
+          "samples": 19,
+          "p50_mib": 176.4,
+          "p95_mib": 178.1,
+          "max_mib": 178.1
+        },
+        "tamtree-dev-redis-1": {
+          "samples": 19,
+          "p50_mib": 19.4,
+          "p95_mib": 19.4,
+          "max_mib": 19.4
+        },
+        "tamtree-dev-temporal-1": {
+          "samples": 19,
+          "p50_mib": 344.3,
+          "p95_mib": 344.3,
+          "max_mib": 344.3
+        },
+        "tamtree-dev-temporal-ui-1": {
+          "samples": 19,
+          "p50_mib": 46.3,
+          "p95_mib": 46.3,
+          "max_mib": 46.3
+        },
+        "tamtree-postgres-1": {
+          "samples": 19,
+          "p50_mib": 413.4,
+          "p95_mib": 431.6,
+          "max_mib": 439.0
+        },
+        "tamtree-redis-1": {
+          "samples": 19,
+          "p50_mib": 26.1,
+          "p95_mib": 29.2,
+          "max_mib": 29.6
+        },
+        "tamtree-tamtree-1": {
+          "samples": 19,
+          "p50_mib": 1456.1,
+          "p95_mib": 1479.7,
+          "max_mib": 1480.7
+        },
+        "tamtree-temporal-1": {
+          "samples": 19,
+          "p50_mib": 430.0,
+          "p95_mib": 495.8,
+          "max_mib": 507.8
+        }
+      }
+    },
+    {
+      "users": 100,
+      "p95_ms": 400,
+      "p50_ms": 170,
+      "rps": 159.21,
+      "requests": 14313,
+      "failures": 0,
+      "memory": {
+        "tamtree-dev-mailpit-1": {
+          "samples": 19,
+          "p50_mib": 34.2,
+          "p95_mib": 34.2,
+          "max_mib": 34.2
+        },
+        "tamtree-dev-postgres-1": {
+          "samples": 19,
+          "p50_mib": 178.1,
+          "p95_mib": 178.2,
+          "max_mib": 178.2
+        },
+        "tamtree-dev-redis-1": {
+          "samples": 19,
+          "p50_mib": 19.4,
+          "p95_mib": 19.4,
+          "max_mib": 19.4
+        },
+        "tamtree-dev-temporal-1": {
+          "samples": 19,
+          "p50_mib": 344.3,
+          "p95_mib": 344.3,
+          "max_mib": 344.3
+        },
+        "tamtree-dev-temporal-ui-1": {
+          "samples": 19,
+          "p50_mib": 46.3,
+          "p95_mib": 46.3,
+          "max_mib": 46.3
+        },
+        "tamtree-postgres-1": {
+          "samples": 19,
+          "p50_mib": 470.2,
+          "p95_mib": 497.6,
+          "max_mib": 498.5
+        },
+        "tamtree-redis-1": {
+          "samples": 19,
+          "p50_mib": 32.0,
+          "p95_mib": 34.2,
+          "max_mib": 34.5
+        },
+        "tamtree-tamtree-1": {
+          "samples": 19,
+          "p50_mib": 1516.5,
+          "p95_mib": 1556.5,
+          "max_mib": 1559.6
+        },
+        "tamtree-temporal-1": {
+          "samples": 19,
+          "p50_mib": 627.1,
+          "p95_mib": 717.4,
+          "max_mib": 725.0
+        }
+      }
+    },
+    {
+      "users": 150,
+      "p95_ms": 600,
+      "p50_ms": 280,
+      "rps": 195.08,
+      "requests": 17539,
+      "failures": 0,
+      "memory": {
+        "tamtree-dev-mailpit-1": {
+          "samples": 19,
+          "p50_mib": 34.2,
+          "p95_mib": 34.2,
+          "max_mib": 34.2
+        },
+        "tamtree-dev-postgres-1": {
+          "samples": 19,
+          "p50_mib": 178.2,
+          "p95_mib": 185.9,
+          "max_mib": 186.0
+        },
+        "tamtree-dev-redis-1": {
+          "samples": 19,
+          "p50_mib": 19.4,
+          "p95_mib": 19.6,
+          "max_mib": 19.6
+        },
+        "tamtree-dev-temporal-1": {
+          "samples": 19,
+          "p50_mib": 344.4,
+          "p95_mib": 344.5,
+          "max_mib": 344.5
+        },
+        "tamtree-dev-temporal-ui-1": {
+          "samples": 19,
+          "p50_mib": 46.3,
+          "p95_mib": 46.3,
+          "max_mib": 46.3
+        },
+        "tamtree-postgres-1": {
+          "samples": 19,
+          "p50_mib": 675.9,
+          "p95_mib": 756.6,
+          "max_mib": 766.3
+        },
+        "tamtree-redis-1": {
+          "samples": 19,
+          "p50_mib": 37.6,
+          "p95_mib": 40.5,
+          "max_mib": 40.9
+        },
+        "tamtree-tamtree-1": {
+          "samples": 19,
+          "p50_mib": 1589.2,
+          "p95_mib": 1624.1,
+          "max_mib": 1628.2
+        },
+        "tamtree-temporal-1": {
+          "samples": 19,
+          "p50_mib": 865.3,
+          "p95_mib": 972.5,
+          "max_mib": 985.1
+        }
+      }
+    },
+    {
+      "users": 200,
+      "p95_ms": 1000,
+      "p50_ms": 500,
+      "rps": 193.19,
+      "requests": 17352,
+      "failures": 0,
+      "memory": {
+        "tamtree-dev-mailpit-1": {
+          "samples": 19,
+          "p50_mib": 34.2,
+          "p95_mib": 34.2,
+          "max_mib": 34.2
+        },
+        "tamtree-dev-postgres-1": {
+          "samples": 19,
+          "p50_mib": 186.1,
+          "p95_mib": 186.2,
+          "max_mib": 186.2
+        },
+        "tamtree-dev-redis-1": {
+          "samples": 19,
+          "p50_mib": 19.4,
+          "p95_mib": 19.4,
+          "max_mib": 19.4
+        },
+        "tamtree-dev-temporal-1": {
+          "samples": 19,
+          "p50_mib": 344.5,
+          "p95_mib": 344.7,
+          "max_mib": 344.7
+        },
+        "tamtree-dev-temporal-ui-1": {
+          "samples": 19,
+          "p50_mib": 46.3,
+          "p95_mib": 46.3,
+          "max_mib": 46.3
+        },
+        "tamtree-postgres-1": {
+          "samples": 19,
+          "p50_mib": 792.7,
+          "p95_mib": 910.3,
+          "max_mib": 912.2
+        },
+        "tamtree-redis-1": {
+          "samples": 19,
+          "p50_mib": 44.8,
+          "p95_mib": 47.4,
+          "max_mib": 47.7
+        },
+        "tamtree-tamtree-1": {
+          "samples": 19,
+          "p50_mib": 1669.1,
+          "p95_mib": 1696.8,
+          "max_mib": 1702.9
+        },
+        "tamtree-temporal-1": {
+          "samples": 19,
+          "p50_mib": 1135.6,
+          "p95_mib": 1237.0,
+          "max_mib": 1258.5
+        }
+      }
+    }
+  ],
+  "p95_budget_ms": 1500.0,
+  "knee_users": null,
+  "after": {
+    "app_db_bytes": 118258711,
+    "temporal_db_bytes": 320453655,
+    "runs": 54075,
+    "run_steps": 13373,
+    "run_events": 46449,
+    "run_events_bytes": 31883264,
+    "object_store_bytes": 323582986
+  },
+  "runs_executed": 54075,
+  "per_1000_runs": {
+    "app_db_bytes": 1960020,
+    "temporal_db_bytes": 5755808,
+    "run_events_bytes": 587491,
+    "object_store_bytes": 5983891,
+    "run_steps_rows": 247,
+    "run_events_rows": 859
+  },
+  "peak": {
+    "users": 150,
+    "rps": 195.08,
+    "runs_per_min_per_vcpu": 1170.5,
+    "note": "webhook accepts per second; a run is one accept plus its async execution"
+  }
+}

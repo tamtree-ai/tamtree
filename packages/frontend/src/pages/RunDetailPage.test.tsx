@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { StepOut } from '../lib/flows';
-import { autoPickStep, proposalTarget, RunDetailPage } from './RunDetailPage';
+import { autoPickStep, proposalTarget, RunDetailPage, runUsage } from './RunDetailPage';
 
 const RUN_ID = '01980000-0000-7000-8000-00000000000a';
 
@@ -16,6 +16,13 @@ const step = (overrides: Partial<StepOut>): StepOut => ({
   output_ref: null,
   duration_ms: 12,
   error: null,
+  tokens_in: 0,
+  tokens_out: 0,
+  cost_usd: 0,
+  model: null,
+  provider: null,
+  started_at: null,
+  finished_at: null,
   ...overrides,
 });
 
@@ -47,6 +54,7 @@ const MANIFESTS = {
 /** fetch stub routed by path — one map covers run, steps, manifests, output.
  *  Returns the mock so tests can assert on recorded POST bodies. */
 function stubApi(routes: Record<string, unknown>) {
+  stubEventSource();
   const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
     async (input) => {
       const path = String(input).replace(/^https?:\/\/[^/]+/, '').split('?')[0];
@@ -82,6 +90,10 @@ function baseRoutes(overrides: Record<string, unknown> = {}) {
       flow_name: 'Support Assistant',
       trigger_type: 'api',
       step_count: 2,
+      tokens_in: 0,
+      tokens_out: 0,
+      total_cost_usd: 0,
+      trust_status: 'clean',
     },
     [`/api/runs/${RUN_ID}/steps`]: {
       items: [
@@ -96,6 +108,36 @@ function baseRoutes(overrides: Record<string, unknown> = {}) {
     },
     ...overrides,
   };
+}
+
+/**
+ * jsdom has no `EventSource`. This one records its listeners so a test can
+ * push a §17.4 frame and assert on what the page did with it.
+ */
+class FakeEventSource {
+  static last: FakeEventSource | null = null;
+  listeners = new Map<string, (event: MessageEvent<string>) => void>();
+  onerror: (() => void) | null = null;
+  closed = false;
+  constructor(readonly url: string) {
+    FakeEventSource.last = this;
+  }
+  addEventListener(name: string, handler: (event: MessageEvent<string>) => void) {
+    this.listeners.set(name, handler);
+  }
+  close() {
+    this.closed = true;
+  }
+  /** Deliver one named event, the way the server's SSE frames arrive. */
+  emit(name: string, payload: unknown) {
+    this.listeners.get(name)?.(new MessageEvent(name, { data: JSON.stringify(payload) }));
+  }
+}
+
+function stubEventSource() {
+  FakeEventSource.last = null;
+  vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+  return FakeEventSource;
 }
 
 function mount() {
@@ -138,6 +180,236 @@ describe('proposalTarget', () => {
       label: 'this step’s system prompt',
     });
     expect(proposalTarget(step({ node_type: 'tamtree.set' }))).toBeNull();
+  });
+});
+
+describe('runUsage', () => {
+  const run = (over: Partial<Parameters<typeof runUsage>[0]> = {}) => ({
+    status: 'succeeded',
+    tokens_in: 0,
+    tokens_out: 0,
+    total_cost_usd: 0,
+    ...over,
+  });
+
+  it('prefers the run row rollup once the run has ended', () => {
+    const steps = [step({ tokens_in: 1, tokens_out: 1, cost_usd: 0.5 })];
+    // The rollup disagrees with the steps on purpose: the server wins.
+    expect(runUsage(run({ tokens_in: 120, tokens_out: 45, total_cost_usd: 0.31 }), steps)).toEqual({
+      tokens: 165,
+      cost: 0.31,
+    });
+  });
+
+  it('sums the steps while the run is still going', () => {
+    // `record_run_status` only rolls up in the terminal transition, so a
+    // running run's row reads zero — trusting it would show "free" mid-flight.
+    const steps = [
+      step({ tokens_in: 100, tokens_out: 20, cost_usd: 0.02 }),
+      step({ step_index: 1, node_id: 'b', tokens_in: 30, tokens_out: 10, cost_usd: 0.01 }),
+    ];
+    expect(runUsage(run({ status: 'running' }), steps)).toEqual({ tokens: 160, cost: 0.03 });
+  });
+
+  it('falls back to the steps when a finished run never rolled up', () => {
+    const steps = [step({ tokens_in: 5, tokens_out: 5, cost_usd: 0.1 })];
+    expect(runUsage(run(), steps)).toEqual({ tokens: 10, cost: 0.1 });
+  });
+});
+
+describe('run detail usage and timeline', () => {
+  const timed = (over: Partial<StepOut>) =>
+    step({
+      started_at: '2026-07-06T10:00:01.000Z',
+      finished_at: '2026-07-06T10:00:01.500Z',
+      ...over,
+    });
+
+  it('shows each step’s model, tokens and cost', async () => {
+    stubApi(
+      baseRoutes({
+        [`/api/runs/${RUN_ID}/steps`]: {
+          items: [
+            timed({
+              node_id: 'greet',
+              node_type: 'tamtree.set',
+              tokens_in: 1200,
+              tokens_out: 300,
+              cost_usd: 0.0031,
+              model: 'gpt-4o',
+              provider: 'openai',
+            }),
+          ],
+        },
+      }),
+    );
+    mount();
+
+    // Scoped to the step list: the header stat legitimately shows the same
+    // totals for a one-step run, and this is about the per-step chips.
+    const list = await screen.findByTestId('step-list');
+    expect(within(list).getByText('gpt-4o')).toBeTruthy();
+    expect(within(list).getByText(/1\.5k/)).toBeTruthy();
+    expect(within(list).getByText('$0.0031')).toBeTruthy();
+  });
+
+  it('says nothing about usage for a step that never called a model', async () => {
+    stubApi(baseRoutes());
+    mount();
+
+    await screen.findByText('Set Fields');
+    const list = screen.getByTestId('step-list');
+    expect(within(list).queryByText(/tokens/)).toBeNull();
+    expect(within(list).queryByText('free')).toBeNull();
+    expect(within(list).queryByText('$0.00')).toBeNull();
+  });
+
+  it('orders and scales the timeline bars by when each step ran', async () => {
+    stubApi(
+      baseRoutes({
+        [`/api/runs/${RUN_ID}/steps`]: {
+          items: [
+            timed({
+              node_id: 'start',
+              started_at: '2026-07-06T10:00:00.000Z',
+              finished_at: '2026-07-06T10:00:01.000Z',
+            }),
+            timed({
+              step_index: 1,
+              node_id: 'greet',
+              node_type: 'tamtree.set',
+              started_at: '2026-07-06T10:00:03.000Z',
+              finished_at: '2026-07-06T10:00:04.000Z',
+            }),
+          ],
+        },
+      }),
+    );
+    mount();
+
+    const timeline = await screen.findByTestId('run-timeline');
+    const bars = timeline.querySelectorAll('span[style*="width"]');
+    expect(bars).toHaveLength(2);
+    // A 4 s span: the first second, then a second starting three in.
+    expect((bars[0] as HTMLElement).style.left).toBe('0%');
+    expect((bars[0] as HTMLElement).style.width).toBe('25%');
+    expect((bars[1] as HTMLElement).style.left).toBe('75%');
+  });
+
+  it('refetches the steps when the stream says one completed', async () => {
+    // The page reacts to the run rather than polling it: a `step_complete`
+    // frame is what pulls the new rows, with no 1 s tick involved.
+    const fetchMock = stubApi(
+      baseRoutes({
+        [`/api/runs/${RUN_ID}`]: { ...(baseRoutes()[`/api/runs/${RUN_ID}`] as object), status: 'running' },
+      }),
+    );
+    mount();
+    await screen.findByText('Set Fields');
+    const before = fetchMock.mock.calls.filter(([url]) =>
+      String(url).includes(`/api/runs/${RUN_ID}/steps`),
+    ).length;
+
+    FakeEventSource.last?.emit('step_complete', { event: 'step_complete', run_id: RUN_ID });
+
+    await vi.waitFor(() => {
+      const after = fetchMock.mock.calls.filter(([url]) =>
+        String(url).includes(`/api/runs/${RUN_ID}/steps`),
+      ).length;
+      expect(after).toBeGreaterThan(before);
+    });
+  });
+
+  it('opens no stream for a run that has already finished', async () => {
+    stubApi(baseRoutes()); // the base run is `succeeded`
+    mount();
+    await screen.findByText('Set Fields');
+
+    // It may have opened one before the run query resolved; it must not stay.
+    expect(FakeEventSource.last === null || FakeEventSource.last.closed).toBe(true);
+  });
+
+  it('badges what the checks did to the run, alongside how it ended (OB2-T8)', async () => {
+    // Independent questions: this run succeeded *and* something was blocked
+    // in it. A single badge would have to drop one of the two facts.
+    stubApi(
+      baseRoutes({
+        [`/api/runs/${RUN_ID}`]: {
+          ...(baseRoutes()[`/api/runs/${RUN_ID}`] as Record<string, unknown>),
+          trust_status: 'blocked',
+        },
+      }),
+    );
+    mount();
+
+    expect(await screen.findByText('Blocked')).toBeTruthy();
+    // Scoped to the header: "Succeeded" is also every step's badge below.
+    const header = screen.getByText('Support Assistant').closest('div');
+    expect(header?.textContent).toContain('Succeeded');
+    expect(header?.textContent).toContain('Blocked');
+  });
+
+  it('says nothing about checks on a clean run (OB2-T8)', async () => {
+    stubApi(baseRoutes());
+    mount();
+
+    await screen.findByText('Support Assistant');
+    expect(screen.queryByText('Clean')).toBeNull();
+    expect(screen.queryByText('Blocked')).toBeNull();
+  });
+
+  it('draws no timeline at all when the run recorded no steps', async () => {
+    // A crew chat run is the real case: it writes no `run_steps` rows, so
+    // there is no wall-clock to apportion and the strip must stay away.
+    stubApi(baseRoutes({ [`/api/runs/${RUN_ID}/steps`]: { items: [] } }));
+    mount();
+
+    await screen.findByText('No steps were recorded for this run.');
+    expect(screen.queryByTestId('run-timeline')).toBeNull();
+    expect(screen.queryByText('Where the time went')).toBeNull();
+  });
+
+  it('shows a stepless run’s agent trace at run level', async () => {
+    // A crew flow only runs through a conversation and records no steps, so
+    // there is no StepInspector to nest the trace inside. Without a run-level
+    // panel the agent's whole story would be unreachable for exactly the runs
+    // the panel was written for.
+    stubApi(
+      baseRoutes({
+        [`/api/runs/${RUN_ID}/steps`]: { items: [] },
+        [`/api/runs/${RUN_ID}/events`]: {
+          items: [
+            {
+              seq: 1,
+              event: 'act',
+              member: null,
+              iteration: 1,
+              step_id: 'crew',
+              created_at: '2026-07-06T10:00:01Z',
+              payload: { act_type: 'tool', target: 'send_refund' },
+            },
+            {
+              seq: 2,
+              event: 'observe',
+              member: null,
+              iteration: 1,
+              step_id: 'crew',
+              created_at: '2026-07-06T10:00:02Z',
+              payload: { summary: 'Refund sent.' },
+            },
+          ],
+          next_after_seq: null,
+        },
+      }),
+    );
+    mount();
+
+    expect(await screen.findByTestId('agent-trace')).toBeTruthy();
+    expect(screen.getByText('send_refund')).toBeTruthy();
+    expect(screen.getByText('Refund sent.')).toBeTruthy();
+    // ...and the step list explains itself rather than reading as a failure.
+    expect(screen.getByText(/worked as a single agent/)).toBeTruthy();
+    expect(screen.queryByText('No steps were recorded for this run.')).toBeNull();
   });
 });
 
@@ -251,5 +523,40 @@ describe('RunDetailPage', () => {
 
     expect(await screen.findByText('Step 2 · Set Fields')).toBeTruthy();
     expect(await screen.findByText('boom: bad expression')).toBeTruthy();
+  });
+
+  // --- OB2-T14: vendor deep links ---------------------------------------------
+
+  it('offers a link to each platform that can address this trace', async () => {
+    stubApi(
+      baseRoutes({
+        [`/api/observability/runs/${RUN_ID}/trace-links`]: [
+          {
+            connector_id: 'c1',
+            name: 'Our Langfuse',
+            preset: 'langfuse',
+            url: 'https://lf.example.com/project/p1/traces/abc123',
+          },
+        ],
+      }),
+    );
+    mount();
+
+    const link = await screen.findByRole('link', { name: 'Open in Our Langfuse' });
+    expect(link.getAttribute('href')).toBe('https://lf.example.com/project/p1/traces/abc123');
+    // A third-party tab, and never a referrer carrying our URL.
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toContain('noopener');
+  });
+
+  it('shows no link when the workspace exports nowhere addressable', async () => {
+    // The stub 404s unknown paths, which is exactly what an install without
+    // workspace export answers — and it must read as "no links", not an error.
+    stubApi(baseRoutes());
+    mount();
+
+    expect(await screen.findByText('Support Assistant')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /Open in/ })).toBeNull();
+    expect(screen.queryByText(/no stub for|not_found/)).toBeNull();
   });
 });

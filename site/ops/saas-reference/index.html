@@ -1,0 +1,2295 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Agent-first workflow orchestrator — self-host docs">
+      
+      
+      
+      
+        <link rel="prev" href="../costs/">
+      
+      
+        <link rel="next" href="../deployment-review/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+    
+    
+      
+        <title>SaaS reference architecture - Tamtree</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="green" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#saas-reference-architecture" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Tamtree" class="md-header__button md-logo" aria-label="Tamtree" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Tamtree
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              SaaS reference architecture
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="green" data-md-color-accent="indigo"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="green" data-md-color-accent="indigo"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/tamtree/tamtree" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Tamtree" class="md-nav__button md-logo" aria-label="Tamtree" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Tamtree
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/tamtree/tamtree" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quickstart (Compose)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../self-hosting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Self-host production guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../plugin-developer-guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How to build a plugin
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../authoring-nodes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Authoring nodes & tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../triggers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Triggers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../polling-triggers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Polling triggers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../observability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Watching your workflows run
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../plugins/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP (client & server)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../widgets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embeddable widget
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cloud-extensibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cloud extensibility (what runs where)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../building-a-package/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building a package (end to end)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../building-a-plugin/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building a plugin (both tiers)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operations
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Operations
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../single-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Running on one server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../free-hosting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hosting it for almost nothing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kubernetes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Running on Kubernetes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cloud-providers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Provisioning on a cloud provider
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../terraform/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Infrastructure as code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backup-restore/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backup and restore
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../monitoring/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Monitoring
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sizing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sizing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../costs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What it costs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SaaS reference architecture
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SaaS reference architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-split" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The split
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pooled-tenancy-is-built-from-primitives-that-already-ship" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pooled tenancy is built from primitives that already ship
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-this-document-actually-designs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What this document actually designs
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="What this document actually designs">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-per-tier-priorityclasses-and-keda-bounds" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Per-tier PriorityClasses and KEDA bounds
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-egress-networkpolicy-for-tenant-executing-workloads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Egress NetworkPolicy for tenant-executing workloads
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3-the-noisy-neighbour-story-including-what-it-does-not-solve" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. The noisy-neighbour story, including what it does not solve
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-dedicated-tier-is-specified-elsewhere-and-is-not-built" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The dedicated tier is specified elsewhere and is not built
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-hosted-profile-refuses" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the hosted profile refuses
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#scaling-seams" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scaling seams
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#data-plane-cell-layout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Data-plane cell layout
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-hosted-code-node-posture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The hosted Code-node posture
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The hosted Code-node posture">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#read-this-before-the-tier-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Read this before the tier table
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tier-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tier table
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-this-needs-before-it-can-exist" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What this needs before it can exist
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#unit-economics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Unit economics
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Unit economics">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#pooled-tenants" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pooled tenants
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#dedicated-tenants" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dedicated tenants
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-this-does-not-cover" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What this does not cover
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#related" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Related
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deployment-review/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment review
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api-reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-split" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The split
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pooled-tenancy-is-built-from-primitives-that-already-ship" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pooled tenancy is built from primitives that already ship
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-this-document-actually-designs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What this document actually designs
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="What this document actually designs">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-per-tier-priorityclasses-and-keda-bounds" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Per-tier PriorityClasses and KEDA bounds
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-egress-networkpolicy-for-tenant-executing-workloads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Egress NetworkPolicy for tenant-executing workloads
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3-the-noisy-neighbour-story-including-what-it-does-not-solve" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. The noisy-neighbour story, including what it does not solve
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-dedicated-tier-is-specified-elsewhere-and-is-not-built" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The dedicated tier is specified elsewhere and is not built
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-hosted-profile-refuses" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the hosted profile refuses
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#scaling-seams" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scaling seams
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#data-plane-cell-layout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Data-plane cell layout
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-hosted-code-node-posture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The hosted Code-node posture
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The hosted Code-node posture">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#read-this-before-the-tier-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Read this before the tier table
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tier-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tier table
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-this-needs-before-it-can-exist" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What this needs before it can exist
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#unit-economics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Unit economics
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Unit economics">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#pooled-tenants" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pooled tenants
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#dedicated-tenants" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dedicated tenants
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-this-does-not-cover" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What this does not cover
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#related" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Related
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="saas-reference-architecture">SaaS reference architecture<a class="headerlink" href="#saas-reference-architecture" title="Permanent link">&para;</a></h1>
+<div class="admonition danger">
+<p class="admonition-title">Reference architecture — not a supported product. Validate-only; never applied by CI.</p>
+<p>This describes the infrastructure a hosted Tamtree <strong>would</strong> run on. There is
+no hosted Tamtree to buy, and nothing here is operated by anyone. The
+companion stack (<code>deploy/tofu/stacks/saas-reference/</code>) exists to be read and
+validated, not applied.</p>
+<p>It designs <strong>infrastructure</strong>, not product. Billing, entitlements, org
+hierarchy and the admin console live behind the <code>ee/</code> boundary and are
+referenced here as interfaces, never designed.</p>
+</div>
+<h2 id="the-split">The split<a class="headerlink" href="#the-split" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Control plane</th>
+<th>Data plane</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>What it is</td>
+<td>The <code>ee/</code> boundary</td>
+<td>The OSS Helm chart, <strong>unmodified</strong></td>
+</tr>
+<tr>
+<td>Owns</td>
+<td>Billing, entitlements, org hierarchy, admin console, tenant lifecycle</td>
+<td>Running tenant workloads</td>
+</tr>
+<tr>
+<td>Designed here</td>
+<td><strong>No</strong> — interfaces only</td>
+<td>Yes, as configuration</td>
+</tr>
+<tr>
+<td>Source</td>
+<td>Not in this repository</td>
+<td><code>deploy/helm/tamtree</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>The reference must not require forking the chart.</strong> That is the load-bearing
+constraint of this whole document, and it is the one worth checking any future
+change against: everything the hosted posture needs is either a toggle the chart
+already has, or it is an upstream chart issue — not a private patch. A forked
+chart means the OSS deployment and the hosted one drift, and the hosted one
+stops being a test of the OSS one.</p>
+<p>Everything below is reachable from <code>values.yaml</code> today. Where it is not, it says
+so.</p>
+<h2 id="pooled-tenancy-is-built-from-primitives-that-already-ship">Pooled tenancy is built from primitives that already ship<a class="headerlink" href="#pooled-tenancy-is-built-from-primitives-that-already-ship" title="Permanent link">&para;</a></h2>
+<p>The hosted posture's default is <strong>pooled</strong>: many tenants share a cluster, a
+database and a worker pool. That is only defensible because the isolation is
+enforced at layers that already exist and are already tested.</p>
+<table>
+<thead>
+<tr>
+<th>Primitive</th>
+<th>Where it lives</th>
+<th>What it isolates</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Postgres RLS on <code>workspace_id</code></strong></td>
+<td>migration <code>0001</code>, every tenant table</td>
+<td>Rows. A query that forgets a filter returns nothing, not someone else's data.</td>
+</tr>
+<tr>
+<td><strong>Non-owner runtime roles</strong></td>
+<td><code>tamtree_app</code> / <code>tamtree_engine</code> / <code>tamtree_threads</code>, SEC-C1</td>
+<td>RLS itself. The app connects as a role <strong>without</strong> <code>BYPASSRLS</code>, so the policy cannot be sidestepped by the application. The prod boot refuses a superuser runtime role.</td>
+</tr>
+<tr>
+<td><strong>Object-store prefixes</strong></td>
+<td><code>ws/{workspace_id}/…</code></td>
+<td>Artefacts.</td>
+</tr>
+<tr>
+<td><strong>Per-workspace run quotas</strong></td>
+<td><code>RuntimeContext</code> concurrency semaphore, §6.5 / MS4</td>
+<td>Fairness. An over-cap activity fails fast with a retryable <code>WorkspaceBusyError</code>.</td>
+</tr>
+<tr>
+<td><strong>Per-workspace rate limits</strong></td>
+<td><code>TAMTREE_CODE_RUN_RATE_PER_MIN</code>, <code>TAMTREE_CODE_GEN_RATE_PER_MIN</code></td>
+<td>The in-editor endpoints, which spend CPU and provider money respectively.</td>
+</tr>
+</tbody>
+</table>
+<p>Note the shape of that list: <strong>four of the five are software fairness, not
+hardware separation.</strong> Every tenant shares a process, its memory, its CPU and its
+connection slots. That is the honest description of pooled tenancy here, and it
+is why the sections below exist.</p>
+<h2 id="what-this-document-actually-designs">What this document actually designs<a class="headerlink" href="#what-this-document-actually-designs" title="Permanent link">&para;</a></h2>
+<p>Three things, which are the delta between "the chart" and "the chart running a
+multi-tenant service".</p>
+<h3 id="1-per-tier-priorityclasses-and-keda-bounds">1. Per-tier PriorityClasses and KEDA bounds<a class="headerlink" href="#1-per-tier-priorityclasses-and-keda-bounds" title="Permanent link">&para;</a></h3>
+<p>Pooled tenants share worker pools, so when the cluster is full, something has to
+lose. Without PriorityClasses that decision is arbitrary — the kubelet evicts
+whatever is convenient.</p>
+<table>
+<thead>
+<tr>
+<th>Class</th>
+<th>Value</th>
+<th>Applied to</th>
+<th>Rationale</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tamtree-system</code></td>
+<td>1000</td>
+<td><code>api</code>, <code>webhook</code>, system workers</td>
+<td>The control path. If these lose, every tenant is down, not one.</td>
+</tr>
+<tr>
+<td><code>tamtree-dedicated</code></td>
+<td>500</td>
+<td>Dedicated-tier worker pools</td>
+<td>A tenant paying for its own pool should not be evicted for a pooled one.</td>
+</tr>
+<tr>
+<td><code>tamtree-pooled</code></td>
+<td>100</td>
+<td>Shared worker pools</td>
+<td>The elastic layer.</td>
+</tr>
+</tbody>
+</table>
+<p>KEDA bounds follow the same logic: pooled pools scale to a non-zero floor so
+there is always capacity to accept work, dedicated pools scale <strong>to zero</strong> so an
+idle paying tenant consumes no pod resources. Note <em>pod</em> resources — on this
+stack that is not the same as consuming no money; see
+<a href="#unit-economics">the scale-to-zero warning</a>.</p>
+<h3 id="2-egress-networkpolicy-for-tenant-executing-workloads">2. Egress NetworkPolicy for tenant-executing workloads<a class="headerlink" href="#2-egress-networkpolicy-for-tenant-executing-workloads" title="Permanent link">&para;</a></h3>
+<p>The chart ships a default-deny NetworkPolicy (P5.2). The hosted posture tightens
+what is allowed out of it, with one correction that is easy to get wrong:</p>
+<div class="admonition warning">
+<p class="admonition-title">The api pod needs egress too</p>
+<p>It is tempting to allow egress only from worker pods, on the theory that
+workers are where tenant work runs. That is wrong here. <strong>H4/H5 run
+author-supplied HTTP specs in-process in the <code>api</code> pod</strong> — a connector
+definition supplied by a tenant results in an outbound request from the API,
+not from a worker. An egress policy that forgets this breaks connectors with
+a timeout rather than a clear error.</p>
+</div>
+<p><code>TAMTREE_EGRESS_BLOCK_PRIVATE</code> stays <strong>on</strong>, which is what stops a tenant's
+flow reaching the cluster's own internal addresses — the metadata service, the
+database, another tenant's pod IP. On the hosted posture this is not optional
+and there is no per-tenant override.</p>
+<h3 id="3-the-noisy-neighbour-story-including-what-it-does-not-solve">3. The noisy-neighbour story, including what it does not solve<a class="headerlink" href="#3-the-noisy-neighbour-story-including-what-it-does-not-solve" title="Permanent link">&para;</a></h3>
+<p>Queue concurrency caps bound how much work one tenant can have in flight. They
+do <strong>not</strong> bound the resources that work consumes once admitted, and there is
+one shared resource they cannot touch at all:</p>
+<p><strong>Postgres contention is not addressed by any worker-level control.</strong> A tenant
+running expensive queries consumes connection slots, buffer cache and IO on an
+instance every other tenant shares. Worker-pool partitioning moves <em>compute</em>
+apart; it leaves the database exactly as shared as it was. That is the signal
+that triggers the first scaling seam below, and it is the one to instrument
+first.</p>
+<h2 id="the-dedicated-tier-is-specified-elsewhere-and-is-not-built">The dedicated tier is specified elsewhere and is not built<a class="headerlink" href="#the-dedicated-tier-is-specified-elsewhere-and-is-not-built" title="Permanent link">&para;</a></h2>
+<p>The paid isolation tier — a tenant with its own worker pool and its own task
+queues — is designed in <strong>DP-T</strong> (<code>changes/2026-07-26-tenant-scoped-pools/</code>):
+<code>workspaces.queue_prefix</code>, queues shaped <code>tq-ws-{prefix}-{base}</code>,
+operator-declared pools via <code>TAMTREE_DEDICATED_QUEUE_PREFIXES</code>, the application
+routing to pools it never creates, and tenant pools scaling to zero.</p>
+<p><strong>As of 2026-07-29 that subproject is planned and unstarted. Nothing of it
+exists in the product.</strong> This document depends on that design rather than
+inventing a parallel one, and describes it in the future tense on purpose.</p>
+<div class="admonition danger">
+<p class="admonition-title">What a dedicated pool does and does not buy</p>
+<p>DP-T commits to publishing this in <code>docs/cloud-extensibility.md</code>, and it is
+repeated here because a tier table is exactly where the mistake gets made:</p>
+<blockquote>
+<p>A dedicated pool isolates a workspace's <strong>execution</strong> — its runs occupy
+pods nobody else shares. It does <strong>not</strong> change what code can run: a
+dedicated pool runs the same image as the shared pool, with the same
+grants.</p>
+</blockquote>
+<p>So a dedicated pool is a <strong>noisy-neighbour and resource-isolation</strong> answer.
+It is <strong>not a compromise-isolation</strong> answer. An operator or customer who
+reads it as the latter will make a bad decision, and no tier table in this
+document may imply a security boundary the runtime does not provide.</p>
+</div>
+<p>Two things in the architecture describe a <strong>flow-scoped</strong> version of this
+(<code>isolation: dedicated</code>, <code>tq-flow-{id}</code>, §6.11). That form exists nowhere in
+<code>packages/</code> and should be read as unimplemented; DP-T's amendment corrects the
+spec to the workspace-scoped shape it actually builds.</p>
+<h2 id="what-the-hosted-profile-refuses">What the hosted profile refuses<a class="headerlink" href="#what-the-hosted-profile-refuses" title="Permanent link">&para;</a></h2>
+<p>This is shipped machinery, not a future idea. <code>TAMTREE_DEPLOYMENT_PROFILE=hosted</code>
+already refuses, today:</p>
+<table>
+<thead>
+<tr>
+<th>Refused</th>
+<th>Where</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Code-node execution</td>
+<td><code>packages/nodes/tamtree_nodes/code.py</code></td>
+<td>SEC-D3: the subprocess sandbox is a within-workspace boundary, not a between-tenant one. Multi-tenant Code nodes need the per-tool pod runtime. <strong>Intended to be relaxed for the dedicated tier — see <a href="#the-hosted-code-node-posture">the posture below</a>; the gate is process-wide today, so this is the shipped behaviour for every tier.</strong></td>
+</tr>
+<tr>
+<td>The in-editor Run Code endpoint</td>
+<td><code>packages/server/tamtree_server/studio.py</code></td>
+<td>Same boundary, reached interactively.</td>
+</tr>
+<tr>
+<td>Curated Media / ffmpeg</td>
+<td><code>packages/nodes/tamtree_nodes/curated.py</code></td>
+<td>Shells out to a binary the image does not install, and would run tenant-supplied input through it.</td>
+</tr>
+<tr>
+<td>The whole <code>/api/admin/plugin-set</code> surface</td>
+<td>admin API</td>
+<td>See below.</td>
+</tr>
+</tbody>
+</table>
+<p>That last row is the tenancy statement worth spelling out. <strong>The plugin set is
+an operator mechanism and is never tenant-facing on shared Cloud.</strong> A plugin
+runs in-process with the kernel and holds its grants; the set of loadable code
+has to be part of the artefact that gets reviewed, signed and rolled back
+(SEC-G1). On a shared cluster there is no coherent meaning for "this tenant's
+plugin" — it would be everyone's.</p>
+<p>The tenant extension lane on hosted is the <strong>declarative tier</strong>.
+<a href="../../cloud-extensibility/">Cloud extensibility</a> has the full ladder and its
+matrix; this page does not restate it.</p>
+<h2 id="scaling-seams">Scaling seams<a class="headerlink" href="#scaling-seams" title="Permanent link">&para;</a></h2>
+<p>Each of these is deferred, and each has an infrastructure signal that says when
+deferring it stops being reasonable. They are listed in the order the signals
+usually arrive.</p>
+<table>
+<thead>
+<tr>
+<th>Seam</th>
+<th>Trigger</th>
+<th>What changes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Dedicated worker pool per tenant</strong></td>
+<td>One tenant's runs visibly delay others' despite queue caps</td>
+<td>DP-T's design. Compute separates; the database does not.</td>
+</tr>
+<tr>
+<td><strong>Schema-per-tenant</strong></td>
+<td>Postgres contention that pool partitioning did not fix — connection slots, buffer cache, lock waits</td>
+<td>RLS stops being the only boundary. A migration story per tenant appears, which is the real cost.</td>
+</tr>
+<tr>
+<td><strong>Database-per-tenant</strong></td>
+<td>A compliance ask, or one tenant large enough to size an instance around</td>
+<td>Backup, restore and migration all become per-tenant operations.</td>
+</tr>
+<tr>
+<td><strong>Regional residency</strong></td>
+<td>A residency requirement in a contract</td>
+<td>A cell per region, and tenant routing that knows where a tenant lives.</td>
+</tr>
+<tr>
+<td><strong>Cell (cluster) sharding</strong></td>
+<td>A cluster large enough that its blast radius is unacceptable</td>
+<td>See below.</td>
+</tr>
+</tbody>
+</table>
+<p>The order matters: the first two are triggered by <em>your metrics</em>, the next two
+by <em>someone else's contract</em>. Instrument for the first two.</p>
+<h2 id="data-plane-cell-layout">Data-plane cell layout<a class="headerlink" href="#data-plane-cell-layout" title="Permanent link">&para;</a></h2>
+<p><strong>v1 posture: one shared cluster per region.</strong> One EKS or GKE cluster, one
+managed Postgres, one Redis, one object store, all tenants pooled. This is what
+<code>deploy/tofu/stacks/saas-reference/</code> builds, and it is the right starting shape
+because it is the one the OSS chart already runs.</p>
+<p><strong>Growth path: cells.</strong> A cell is one complete data plane — cluster, database,
+cache, bucket — holding a subset of tenants. Cells are the answer to blast
+radius: a bad migration, a bad deploy or a cluster-level failure reaches one
+cell's tenants rather than all of them. The control plane knows which cell a
+tenant lives in; nothing in the data plane does, which is what keeps the chart
+unforked.</p>
+<p><strong>What moves a tenant between cells:</strong></p>
+<table>
+<thead>
+<tr>
+<th>Reason</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Size</td>
+<td>A tenant whose load distorts a cell's capacity planning</td>
+</tr>
+<tr>
+<td>Dedicated tier</td>
+<td>Buying isolation may mean buying a cell, not just a pool</td>
+</tr>
+<tr>
+<td>Residency</td>
+<td>The only reason that is not negotiable</td>
+</tr>
+</tbody>
+</table>
+<p>A tenant move is a data migration — database rows, object-store prefixes, and
+in-flight Temporal workflows that cannot be moved mid-run. <strong>Nothing in this
+repository implements it</strong>, and the honest thing to say about cell sharding is
+that the layout is easy and the migration is the whole problem.</p>
+<h2 id="the-hosted-code-node-posture">The hosted Code-node posture<a class="headerlink" href="#the-hosted-code-node-posture" title="Permanent link">&para;</a></h2>
+<p><strong>Decision, 2026-07-29 (D-DI13): Code nodes are a dedicated-tier capability on
+hosted.</strong> Pooled tenants do not get them. Tenants on their own worker pool do.</p>
+<h3 id="read-this-before-the-tier-table">Read this before the tier table<a class="headerlink" href="#read-this-before-the-tier-table" title="Permanent link">&para;</a></h3>
+<p>The reasoning that would make this decision comfortable is <strong>wrong</strong>, and it is
+worth naming so nobody reconstructs it later:</p>
+<blockquote>
+<p>~~"The subprocess sandbox is a within-workspace trust boundary, which is
+acceptable on a dedicated pool because the pool is single-tenant."~~</p>
+</blockquote>
+<p>That reads as though a dedicated pool makes the sandbox stronger. It does not. A
+dedicated pool runs <strong>the same image, with the same grants, through the same
+code paths</strong> as the shared pool. Nothing about the runtime's resistance to a
+malicious tenant changes when the pod stops being shared.</p>
+<p><strong>The rationale that actually holds is blast radius, and only that.</strong> On a
+dedicated pool, "within-workspace" and "within-pod" describe the same set of
+tenants — a set of one. So the consequence of a sandbox escape is bounded to a
+single tenant, who bought the tier and accepted the posture. That is a real
+property and it is a much narrower claim than isolation.</p>
+<p>What would make multi-tenant Code nodes safe is unchanged and unbuilt:
+<strong><code>K8sPodToolRuntime</code> + gVisor</strong> (SEC-D3), post-v1. This decision does not
+substitute for it and does not shorten the path to it.</p>
+<h3 id="tier-table">Tier table<a class="headerlink" href="#tier-table" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Capability</th>
+<th style="text-align: center;">Free</th>
+<th style="text-align: center;">Pro</th>
+<th style="text-align: center;">Dedicated</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Declarative nodes</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">✓</td>
+</tr>
+<tr>
+<td>Connectors (H4/H5 author-supplied HTTP specs)</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">✓</td>
+</tr>
+<tr>
+<td>Curated Media / ffmpeg</td>
+<td style="text-align: center;">✗</td>
+<td style="text-align: center;">✗</td>
+<td style="text-align: center;">✗</td>
+</tr>
+<tr>
+<td>Plugin-set API</td>
+<td style="text-align: center;">✗</td>
+<td style="text-align: center;">✗</td>
+<td style="text-align: center;">✗</td>
+</tr>
+<tr>
+<td>Own worker pool</td>
+<td style="text-align: center;">✗</td>
+<td style="text-align: center;">✗</td>
+<td style="text-align: center;">✓</td>
+</tr>
+<tr>
+<td><strong>Code nodes</strong></td>
+<td style="text-align: center;">✗</td>
+<td style="text-align: center;">✗</td>
+<td style="text-align: center;"><strong>✓ ¹</strong></td>
+</tr>
+<tr>
+<td><strong>In-editor Run Code</strong></td>
+<td style="text-align: center;">✗</td>
+<td style="text-align: center;">✗</td>
+<td style="text-align: center;"><strong>✓ ¹</strong></td>
+</tr>
+</tbody>
+</table>
+<p>¹ <strong>Not a security boundary.</strong> Same image, same grants, same sandbox as the
+shared pool. What the dedicated tier bounds is the blast radius of a failure —
+to one tenant, who accepted it. Do not sell this as isolation, and do not let a
+pricing page imply the runtime provides something it does not.</p>
+<p>The plugin-set row stays ✗ at every tier, including dedicated: the plugin set is
+an operator mechanism and the artefact it belongs to is signed and rolled back
+as a unit (SEC-G1). Buying a pool does not buy a private kernel.</p>
+<h3 id="what-this-needs-before-it-can-exist">What this needs before it can exist<a class="headerlink" href="#what-this-needs-before-it-can-exist" title="Permanent link">&para;</a></h3>
+<p>Neither piece is built, and both are outside this subproject:</p>
+<ol>
+<li><strong>DP-T</strong> (<code>changes/2026-07-26-tenant-scoped-pools/</code>) — dedicated pools have
+   no mechanism until it ships. It is <strong>planned and unstarted</strong>.</li>
+<li><strong>A per-workspace entitlement</strong>, resolved through the
+   <code>check_compute_entitlements</code> seam that multitenancy-hardening shipped, so the
+   <code>hosted</code> profile's refusal can be relaxed for one workspace rather than
+   globally. Today the gate is process-wide: <code>is_hosted_profile()</code> is a settings
+   read, not a per-tenant question.</li>
+</ol>
+<p>Until both land, <strong>the shipped behaviour is option (a)</strong> — Code nodes refused on
+hosted for everyone. That is not a fallback position, it is simply what is true;
+this section records the intended destination.</p>
+<h2 id="unit-economics">Unit economics<a class="headerlink" href="#unit-economics" title="Permanent link">&para;</a></h2>
+<p>Method as P8: date-stamped list prices, formulas rather than verdicts. Compute
+rates verified <strong>2026-07-28</strong>; the fixed floor is P8's verified EKS bill
+(<a href="../costs/">costs.md</a>), which excludes storage, load balancer and egress.</p>
+<h3 id="pooled-tenants">Pooled tenants<a class="headerlink" href="#pooled-tenants" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>cost_per_pooled_tenant = fixed_cluster_cost / tenant_count
+                       + storage_growth_per_tenant
+                       + marginal_compute        # ≈ 0 until the cluster saturates
+</code></pre></div>
+<p>Pooling means the marginal tenant is nearly free until capacity binds — that is
+the entire economic argument for it, and it shows up as a curve that falls fast:</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;">Tenants per cluster</th>
+<th style="text-align: right;">Fixed cost each</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">10</td>
+<td style="text-align: right;"><strong>$28.84</strong></td>
+</tr>
+<tr>
+<td style="text-align: right;">50</td>
+<td style="text-align: right;"><strong>$5.77</strong></td>
+</tr>
+<tr>
+<td style="text-align: right;">200</td>
+<td style="text-align: right;"><strong>$1.44</strong></td>
+</tr>
+<tr>
+<td style="text-align: right;">1,000</td>
+<td style="text-align: right;"><strong>$0.29</strong></td>
+</tr>
+</tbody>
+</table>
+<p>Storage is not what moves this. At 13.7 MB per 1,000 runs, a tenant doing 1,000
+runs a month accumulates <strong>0.16 GB/year</strong>; at 10,000 runs a month, 1.61 GB/year.
+Even a thousand busy tenants is low-hundreds of GB.</p>
+<p><strong>What binds first is not on this table.</strong> P1 measured saturation at ~150
+concurrent users on one Docker host, and the org band is explicitly
+extrapolated — so the tenant count at which a cluster stops absorbing more is
+<em>unmeasured</em>. Treat these rows as the cost of a cluster divided by tenants, not
+as a capacity claim.</p>
+<h3 id="dedicated-tenants">Dedicated tenants<a class="headerlink" href="#dedicated-tenants" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>cost_per_dedicated_tenant = nodes × 59.86           # m7g.large, verified 2026-07-28
+                          + fixed_cluster_cost / tenant_count
+                          + storage_growth_per_tenant
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Pool size</th>
+<th style="text-align: right;">Compute alone</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1 × <code>m7g.large</code></td>
+<td style="text-align: right;"><strong>$59.86</strong></td>
+</tr>
+<tr>
+<td>2 × <code>m7g.large</code></td>
+<td style="text-align: right;"><strong>$119.72</strong></td>
+</tr>
+<tr>
+<td>3 × <code>m7g.large</code></td>
+<td style="text-align: right;"><strong>$179.58</strong></td>
+</tr>
+</tbody>
+</table>
+<p><strong>Break-even — what the dedicated tier must price above to not lose money:</strong></p>
+<table>
+<thead>
+<tr>
+<th>Cluster has</th>
+<th style="text-align: right;">Node cost</th>
+<th style="text-align: right;">+ fixed share</th>
+<th style="text-align: right;"><strong>Floor</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>50 pooled tenants</td>
+<td style="text-align: right;">$59.86</td>
+<td style="text-align: right;">$5.77</td>
+<td style="text-align: right;"><strong>$65.63</strong></td>
+</tr>
+<tr>
+<td>200 pooled tenants</td>
+<td style="text-align: right;">$59.86</td>
+<td style="text-align: right;">$1.44</td>
+<td style="text-align: right;"><strong>$61.30</strong></td>
+</tr>
+</tbody>
+</table>
+<p>So a dedicated tenant costs roughly <strong>40× a pooled one</strong> at 200 tenants, before
+anyone's margin. That is the number that makes Code nodes a paid feature rather
+than a checkbox — and it is a floor, not a price.</p>
+<div class="admonition warning">
+<p class="admonition-title">"Tenant pools scale to zero" does not mean the bill does</p>
+<p>DP-T's design has dedicated pools scaling to zero pods when idle, and KEDA
+delivers that. But <strong>nothing in <code>aws-eks</code> scales <em>nodes</em></strong> — there is no
+Karpenter and no cluster autoscaler, by design, because <code>node_max_size</code> is a
+bound rather than a policy.</p>
+<p>So on the stack as built, an idle dedicated pool releases its pod resources
+and <strong>keeps paying $59.86/month for the node</strong>. Scale-to-zero saves capacity
+for other workloads; it does not save money until something removes the
+node. Any dedicated-tier pricing that assumes otherwise is wrong by the full
+node cost.</p>
+</div>
+<h2 id="what-this-does-not-cover">What this does not cover<a class="headerlink" href="#what-this-does-not-cover" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Billing, entitlements, SSO, the admin console</strong> — <code>ee/</code>, by design. The
+  <code>check_compute_entitlements</code> seam that multitenancy-hardening shipped is where
+  the data plane asks the control plane a question; what answers it is not
+  designed here.</li>
+<li><strong>Tenant onboarding and lifecycle</strong> — control plane.</li>
+<li><strong>The unit economics and the Code-node tier policy</strong> — see the sections that
+  follow, which are P9.2's deliverables.</li>
+</ul>
+<h2 id="related">Related<a class="headerlink" href="#related" title="Permanent link">&para;</a></h2>
+<p><a href="../kubernetes/">Running on Kubernetes</a> · <a href="../terraform/">Infrastructure as code</a> ·
+<a href="../costs/">What it costs</a> · <a href="../../cloud-extensibility/">Cloud extensibility</a></p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.sections", "navigation.top", "content.code.copy"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      
+    
+  </body>
+</html>

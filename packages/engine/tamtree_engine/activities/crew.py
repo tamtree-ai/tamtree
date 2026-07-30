@@ -157,10 +157,20 @@ class CrewActivities:
         on final answer, interrupt, or budget. Retry-safe: the harness
         resumes from the last `TenantCheckpointer` checkpoint (§6.4.1)."""
         workspace_id = inp.run.workspace_id
+        # OB-T2: resolve prompt capture here, in the activity — never in a
+        # workflow body (§19), and never at boot, so a workspace that toggles
+        # it on sees it from the next segment. Simulate runs (eval fan-out,
+        # editor preview) are excluded: a suite can fan out to hundreds of them
+        # and their prompts are reproducible from the case, so capturing them
+        # would only bloat storage.
+        capture = False
+        if self._ctx.traces is not None and not inp.run.simulate:
+            capture = await self._ctx.traces.capture_prompts_enabled(workspace_id)
+        traced = inp.model_copy(update={"capture_prompts": capture})
         self._limiter.acquire(workspace_id)
         try:
             result = await self._runner().run_segment(
-                inp.model_dump(mode="json"), heartbeat=activity.heartbeat
+                traced.model_dump(mode="json"), heartbeat=activity.heartbeat
             )
         finally:
             self._limiter.release(workspace_id)

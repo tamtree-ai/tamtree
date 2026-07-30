@@ -54,6 +54,8 @@ from tamtree_server.keys_api import keys_router
 from tamtree_server.knowledge_api import knowledge_router
 from tamtree_server.memories_api import memories_router
 from tamtree_server.oauth_api import oauth_router
+from tamtree_server.observability_api import observability_router
+from tamtree_server.observability_connectors_api import observability_connectors_router
 from tamtree_server.organization_api import organization_router
 from tamtree_server.personas_api import personas_router
 from tamtree_server.plugin_boot import build_registry
@@ -221,7 +223,6 @@ async def _kernel_mcp_lifespan(_app: FastAPI) -> AsyncIterator[None]:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = Settings()
-    configure_telemetry(settings, component="api")  # P9.5 OTel exporter (D7: off by default)
     # SEC-C1 (§10.1): two engines. `admin_engine` owns the schema and creates
     # the default workspace on first boot; `engine` (the runtime engine) is the
     # non-owner `tamtree_app` login every request path runs on, so RLS enforces.
@@ -251,6 +252,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         s3_region=settings.s3_region,
     )
     registry = build_registry(settings, engine=engine, object_store=object_store)
+    # P9.5 OTel exporter (D7: off by default). After the registry, because
+    # OB-D3 lets a plugin supply the exporter `OTEL_TRACES_EXPORTER` names.
+    configure_telemetry(settings, component="api", registry=registry)
+    # OB2-T12: when the operator allows workspace export, keep each process's
+    # connector routing table fresh. Guarded by the same flag the CRUD surface
+    # reads, so a flag left off costs one boolean and no polling.
+    if settings.workspace_export_enabled:
+        from tamtree_server.credentials import EnvelopeEncryptionProvider
+        from tamtree_server.telemetry_connectors import start_connector_refresh
+
+        start_connector_refresh(
+            engine,
+            credentials=EnvelopeEncryptionProvider(engine, crypto),
+            block_private=settings.egress_block_private_effective(),
+        )
     # Session auth replaces the OSS default hooks (P2.2, §17.7).
     registry.register_hook("auth_provider", SessionAuthProvider())
     registry.register_hook("workspace_resolver", SessionWorkspaceResolver())
@@ -287,6 +303,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             from tamtree_engine.temporal import connect
 
             from tamtree_server.events import RedisRunEventStream
+            from tamtree_server.runevents import PersistentRunEventSink
 
             try:
                 temporal = await connect(
@@ -307,7 +324,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             if temporal_system is not None:
                 from tamtree_server.system_schedules import (
                     ensure_binary_gc_schedule,
+                    ensure_guardrail_drift_schedule,
                     ensure_online_eval_schedule,
+                    ensure_partition_maintenance_schedule,
+                    ensure_trace_retention_schedule,
                 )
 
                 try:
@@ -320,6 +340,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     )
                 except Exception as exc:  # best-effort like the connect above
                     logger.warning("binary-gc schedule bootstrap failed: %s", exc)
+                try:
+                    await ensure_trace_retention_schedule(temporal_system)
+                except Exception as exc:  # best-effort like the connect above
+                    logger.warning("trace-retention schedule bootstrap failed: %s", exc)
+                try:
+                    await ensure_partition_maintenance_schedule(temporal_system)
+                except Exception as exc:  # best-effort like the connect above
+                    logger.warning("partition-maintenance schedule bootstrap failed: %s", exc)
+                try:
+                    await ensure_guardrail_drift_schedule(temporal_system)
+                except Exception as exc:  # best-effort like the connect above
+                    logger.warning("guardrail-drift schedule bootstrap failed: %s", exc)
 
             app.state.v1 = V1Deps(
                 db=engine,
@@ -327,7 +359,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 workspace_id=str(workspace_id),
                 temporal=temporal,
                 temporal_system=temporal_system,
-                events=RedisRunEventStream(Redis.from_url(settings.redis_url)),
+                # OB-T1: Redis stays the live transport; the sink also persists
+                # each lifecycle event to `run_events`, so a finished run's
+                # trace outlives the stream's 24 h TTL. The API's own publish is
+                # the `human_message` reply, which belongs in that trace too.
+                events=PersistentRunEventSink(
+                    RedisRunEventStream(Redis.from_url(settings.redis_url)),
+                    engine,
+                    object_store=object_store,
+                ),
                 object_store=object_store,
                 crypto=crypto,
             )
@@ -402,6 +442,8 @@ def create_app(
         guardrails_router,  # guardrail rule overrides + judge profile (P7.1)
         guardrail_events_router,  # guardrail decision log feed (P7.1)
         insights_router,  # spend/quality/activity dashboard rollup (P9.5)
+        observability_router,  # trace export status + capture/retention config (OB-T4)
+        observability_connectors_router,  # per-workspace vendor connectors (OB2-T11)
         change_proposals_router,  # trace-to-fix instruction edits (P7.7)
         vector_stores_router,  # vector store inventory (P6.3) — superseded by extensions_router
         extensions_router,  # generic extension inventory + probe (G9, §17.8)

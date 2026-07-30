@@ -22,7 +22,16 @@ keywords:
   - llm
 maintainers:
   - name: Tamtree
-# No subchart dependencies: bundled infra ships as first-class templates so the
-# chart lints and templates offline, and production points at managed services
-# (incl. the official Temporal chart) via the external-service switches in
-# values.yaml. See values.yaml `postgresql`/`redis`/`temporal`/`minio`.
+# No subchart dependencies — a decision, ratified 2026-07-28, not an unfinished
+# migration. Adopting the Bitnami sub-charts was planned (D-DI15) and then
+# **retracted**: they now default to unpinned `bitnami/*:latest`, and the
+# documented escape hatch (override the image to a maintained upstream one) does
+# not work, because the charts are contracts against the Bitnami *filesystem*
+# (`/opt/bitnami/scripts/...`, uid 1001) rather than against the software.
+# See docs/ops/kubernetes.md and docs/ops/deployment-review.md §8.
+#
+# So bundled infra ships as first-class templates: the chart lints and templates
+# offline, with no `helm dependency build` and no third-party catalog policy in
+# our supply chain. Production points at managed services (incl. the official
+# Temporal chart) via the external-service switches in values.yaml. See
+# values.yaml `postgresql`/`redis`/`temporal`/`minio`.

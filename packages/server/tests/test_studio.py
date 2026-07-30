@@ -8,6 +8,7 @@ import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -788,6 +789,98 @@ async def test_run_from_unknown_node_is_422(api: httpx.AsyncClient) -> None:
     assert response.status_code == 422
 
 
+async def test_steps_carry_the_usage_and_timings_the_timeline_draws(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """OB-T5: the run-detail timeline and usage chips read this payload.
+
+    `run_steps` stores neither a start nor a finish — `record_step` writes the
+    row once, when the step is already over — so the server derives the pair
+    from `updated_at` and `duration_ms` rather than making every client repeat
+    the trick. `model`/`provider` are not on `run_steps` either (the column is
+    never written); `usage_ledger` is where they actually live.
+    """
+    flow = await _create_flow(api)
+    started = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    finished = await _wait_terminal(api, started["id"])
+
+    async with admin_engine.begin() as conn:
+        workspace_id = (
+            await conn.execute(
+                text("SELECT workspace_id FROM runs WHERE id = :id"), {"id": finished["id"]}
+            )
+        ).scalar_one()
+        await conn.execute(
+            text(
+                "UPDATE run_steps SET tokens_in = 120, tokens_out = 45,"
+                " cost_usd = 0.0031, duration_ms = 250"
+                " WHERE run_id = :run AND node_id = 'greet'"
+            ),
+            {"run": finished["id"]},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO usage_ledger (workspace_id, run_id, node_id, provider,"
+                " model, tokens_in, tokens_out, cost_usd)"
+                " VALUES (:ws, :run, 'greet', 'openai', 'gpt-4o', 120, 45, 0.0031)"
+            ),
+            {"ws": str(workspace_id), "run": finished["id"]},
+        )
+
+    steps = (await api.get(f"/api/runs/{finished['id']}/steps")).json()["items"]
+    greet = next(step for step in steps if step["node_id"] == "greet")
+
+    assert greet["tokens_in"] == 120
+    assert greet["tokens_out"] == 45
+    assert float(greet["cost_usd"]) == pytest.approx(0.0031)
+    assert greet["model"] == "gpt-4o"
+    assert greet["provider"] == "openai"
+
+    # The derived window: finish - duration = start, to the millisecond.
+    started_at = datetime.fromisoformat(greet["started_at"])
+    finished_at = datetime.fromisoformat(greet["finished_at"])
+    assert (finished_at - started_at).total_seconds() == pytest.approx(0.250, abs=0.001)
+
+
+async def test_a_step_with_no_duration_reports_no_window(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """A running (or never-timed) step has no width to draw. Inventing one
+    would put a bar on the timeline that claims a duration nobody measured."""
+    flow = await _create_flow(api)
+    started = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    finished = await _wait_terminal(api, started["id"])
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE run_steps SET duration_ms = NULL WHERE run_id = :run AND node_id = 'greet'"
+            ),
+            {"run": finished["id"]},
+        )
+
+    steps = (await api.get(f"/api/runs/{finished['id']}/steps")).json()["items"]
+    greet = next(step for step in steps if step["node_id"] == "greet")
+
+    assert greet["duration_ms"] is None
+    assert greet["started_at"] is None
+    assert greet["finished_at"] is not None  # it did finish; we just can't say when it began
+
+
+async def test_a_run_carries_its_usage_rollup(api: httpx.AsyncClient) -> None:
+    """The run header's totals come from the run row, not a client-side sum:
+    `record_run_status` rolls them up in the terminal transition, so the server
+    already holds the truth (and it stays right when steps are paginated)."""
+    flow = await _create_flow(api)
+    started = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    finished = await _wait_terminal(api, started["id"])
+
+    detail = (await api.get(f"/api/runs/{finished['id']}")).json()
+
+    assert detail["tokens_in"] == 0  # a Set-node flow spends nothing...
+    assert detail["tokens_out"] == 0
+    assert float(detail["total_cost_usd"]) == 0.0  # ...but the fields are there to read
+
+
 # -- executions list (P2.7) -------------------------------------------------------
 
 
@@ -808,6 +901,137 @@ async def test_runs_list_newest_first_with_flow_filter(api: httpx.AsyncClient) -
     only_a = (await api.get(f"/api/runs?flow_id={flow_a['id']}")).json()
     assert [item["id"] for item in only_a["items"]] == [run_a["id"]]
     assert only_a["next_cursor"] is None
+
+
+async def test_runs_list_filters_by_status(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """OB-T7: the explorer's status filter. `status` takes a comma list so
+    "only with failures" is one request, not one per status."""
+    flow = await _create_flow(api)
+    ok = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    await asyncio.sleep(0.002)
+    bad = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    await _wait_terminal(api, ok["id"])
+    await _wait_terminal(api, bad["id"])
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE runs SET status = 'failed' WHERE id = :id"), {"id": bad["id"]}
+        )
+
+    failed = (await api.get("/api/runs?status=failed")).json()
+    assert [item["id"] for item in failed["items"]] == [bad["id"]]
+
+    both = (await api.get("/api/runs?status=failed,succeeded")).json()
+    assert {item["id"] for item in both["items"]} == {ok["id"], bad["id"]}
+
+
+async def test_runs_list_filters_by_a_date_window(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """`since`/`until` bound `created_at`, which is what the workspace index is
+    keyed on — so a date-ranged explorer query stays on the index."""
+    flow = await _create_flow(api)
+    recent = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    await asyncio.sleep(0.002)
+    old = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE runs SET created_at = now() - interval '40 days' WHERE id = :id"),
+            {"id": old["id"]},
+        )
+
+    last_week = (await api.get("/api/runs?since=7")).json()
+    assert [item["id"] for item in last_week["items"]] == [recent["id"]]
+
+    last_quarter = (await api.get("/api/runs?since=90")).json()
+    assert {item["id"] for item in last_quarter["items"]} == {recent["id"], old["id"]}
+
+
+async def test_runs_list_filters_combine_and_stay_scoped_to_the_workspace(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """Filters narrow; they never widen past the tenant. A status filter that
+    matched another workspace's run would be a leak, not a feature."""
+    flow = await _create_flow(api)
+    mine = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    await _wait_terminal(api, mine["id"])
+
+    async with admin_engine.begin() as conn:
+        other_ws = str(uuid.uuid4())
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, 'other', :slug)"),
+            {"id": other_ws, "slug": f"other-{other_ws[:8]}"},
+        )
+        other_flow, other_run = str(uuid.uuid4()), str(uuid.uuid4())
+        await conn.execute(
+            text("INSERT INTO flows (id, workspace_id, name) VALUES (:id, :ws, 'theirs')"),
+            {"id": other_flow, "ws": other_ws},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
+                " trigger_type) VALUES (:id, :ws, :flow, 1, 'succeeded', 'api')"
+            ),
+            {"id": other_run, "ws": other_ws, "flow": other_flow},
+        )
+
+    listed = (await api.get("/api/runs?status=succeeded&since=90&flow_id=" + flow["id"])).json()
+
+    assert [item["id"] for item in listed["items"]] == [mine["id"]]
+
+
+async def test_runs_list_filters_by_what_the_checks_did(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """OB2-T8: `trust_status` is a second, independent axis — a run that
+    succeeded can still have been blocked, so filtering on one must not be
+    answerable from the other."""
+    flow = await _create_flow(api)
+    clean = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    await asyncio.sleep(0.002)
+    blocked = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    await _wait_terminal(api, clean["id"])
+    await _wait_terminal(api, blocked["id"])
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE runs SET trust_status = 'blocked' WHERE id = :id"), {"id": blocked["id"]}
+        )
+
+    # Every run defaults to clean, and the field is on the list, not just detail.
+    listed = (await api.get("/api/runs")).json()
+    assert {item["id"]: item["trust_status"] for item in listed["items"]} == {
+        clean["id"]: "clean",
+        blocked["id"]: "blocked",
+    }
+
+    only_blocked = (await api.get("/api/runs?trust_status=blocked")).json()
+    assert [item["id"] for item in only_blocked["items"]] == [blocked["id"]]
+
+    # "Anything the checks did" is one request over the comma list.
+    acted = (
+        await api.get("/api/runs?trust_status=flagged,redacted,regenerated,escalated,blocked")
+    ).json()
+    assert [item["id"] for item in acted["items"]] == [blocked["id"]]
+
+    # ...and it is independent of how the run ended: both succeeded.
+    assert {item["status"] for item in listed["items"]} == {"succeeded"}
+
+
+async def test_runs_list_rejects_an_unknown_trust_status(api: httpx.AsyncClient) -> None:
+    """A rung that does not exist must not read as "no filter" — that would
+    quietly answer "which runs were tampered with?" with "all of them"."""
+    response = await api.get("/api/runs?trust_status=singed")
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "validation_error"
+    assert "singed" in response.json()["error"]["message"]
+
+
+async def test_runs_list_rejects_an_unknown_status(api: httpx.AsyncClient) -> None:
+    """A typo'd status must not silently return everything."""
+    response = await api.get("/api/runs?status=explod")
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "validation_error"
 
 
 async def test_runs_list_paginates_and_counts_steps(api: httpx.AsyncClient) -> None:

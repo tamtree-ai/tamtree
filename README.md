@@ -16,8 +16,11 @@ See [docs/architecture.md](docs/architecture.md) §12. In short:
   is `packages/engine` + `packages/sdk`; everything else is an extension
   loaded through the plugin registry (§17.8).
 - `ee/` — commercial license (see `ee/LICENSE`), control-plane extensions.
-- `deploy/` — Docker Compose and Helm.
+- `deploy/` — Docker Compose and Helm; `deploy/observability/` connects a trace
+  backend.
 - `docs/architecture.md` — the authoritative spec (behavior).
+- `docs/observability.md` — seeing what a run did: timeline, agent trace,
+  prompts, and exporting traces to an external platform.
 - `ROADMAP.md` — the authoritative task tracker (sequencing + progress).
 
 ## Status

@@ -56,6 +56,8 @@ from tamtree_engine.models import (
     FinalizeRunInput,
     NodeRole,
     NodeStepInput,
+    PartitionMaintenanceInput,
+    PartitionMaintenanceResult,
     PersistCrewNodeOutputInput,
     PersistErrorOutputInput,
     PersistSubflowNodeOutputInput,
@@ -72,6 +74,8 @@ from tamtree_engine.models import (
     StepRecord,
     StepResult,
     SubflowStage,
+    TraceRetentionInput,
+    TraceRetentionResult,
     TriggeredRun,
     WorkflowPlan,
 )
@@ -267,6 +271,34 @@ class PipelineActivities:
         )
         return BinaryGcResult(deleted=deleted)
 
+    @activity.defn
+    async def purge_expired_traces(self, inp: TraceRetentionInput) -> TraceRetentionResult:
+        """OB-T1: drop `run_events` rows (and the LLM payloads they reference)
+        past each workspace's `trace_retention_days` window. A worker booted
+        without the trace seam — the CLI local runner, the kernel smoke — has
+        nothing to sweep and reports zero rather than failing the schedule."""
+        if self._ctx.traces is None:
+            return TraceRetentionResult(deleted=0)
+        deleted = await self._ctx.traces.purge_expired_events(
+            now=datetime.now(UTC),
+            max_deletes_per_workspace=inp.max_deletes_per_workspace,
+        )
+        return TraceRetentionResult(deleted=deleted)
+
+    @activity.defn
+    async def ensure_partitions(self, inp: PartitionMaintenanceInput) -> PartitionMaintenanceResult:
+        """OB2-T6 (§10.4): create the monthly partitions the append-heavy
+        tables are missing, so no insert ever meets "no partition of relation
+        ... found for row". A worker booted without the seam — the CLI local
+        runner, the kernel smoke — has no database to maintain and reports
+        zero, exactly like the retention sweep above."""
+        if self._ctx.partitions is None:
+            return PartitionMaintenanceResult(created=0)
+        created = await self._ctx.partitions.ensure_partitions(
+            now=datetime.now(UTC), months_ahead=inp.months_ahead
+        )
+        return PartitionMaintenanceResult(created=created)
+
     def _flows(self) -> FlowProvider:
         if self._ctx.flows is None:
             raise ApplicationError("worker booted without a flow provider", non_retryable=True)
@@ -402,16 +434,27 @@ class PipelineActivities:
                 )
         return usage
 
-    async def _publish(self, event: "RunEvent") -> None:
+    async def _publish(self, event: "RunEvent", *, workspace_id: str) -> None:
         """§6.10 delivery split: token deltas ride the best-effort channel,
         every other event the replayable lifecycle stream (seq stamped by
-        the publisher)."""
+        the publisher). `workspace_id` is the run's: the persisting sink
+        (OB-T1) writes an RLS-scoped row and cannot derive it from the event,
+        which carries only `run_id`."""
         if self._ctx.events is None:
             return
         if isinstance(event, TokenEvent):
             await self._ctx.events.publish_token(event)
         else:
-            await self._ctx.events.publish(event)
+            await self._ctx.events.publish(event, workspace_id=workspace_id)
+
+    def _run_publisher(self, run: "RunInput") -> Callable[["RunEvent"], Awaitable[None]]:
+        """`_publish` with the run's workspace already bound, for the seams
+        that take a bare publish callable (the step guard, the node context)."""
+
+        async def publish(event: "RunEvent") -> None:
+            await self._publish(event, workspace_id=run.workspace_id)
+
+        return publish
 
     # -- §6.5 catalog -------------------------------------------------------
 
@@ -453,7 +496,8 @@ class PipelineActivities:
             )
         )
         await self._publish(
-            _step_complete_event(run.run_id, node.id, "succeeded", 0, output_ref=ref)
+            _step_complete_event(run.run_id, node.id, "succeeded", 0, output_ref=ref),
+            workspace_id=run.workspace_id,
         )
         return StepResult(
             step_id=node.id,
@@ -609,7 +653,7 @@ class PipelineActivities:
         regenerate-once-then-block on the outputs); no gateway or no
         detectors installed ⇒ the pre-P7.1 path, unchanged."""
         guard = await build_step_guard(
-            self._ctx, publish=self._publish, run=inp.run, step_id=inp.node_id
+            self._ctx, publish=self._run_publisher(inp.run), run=inp.run, step_id=inp.node_id
         )
         return await self._execute_step(inp, guard=guard)
 
@@ -671,7 +715,7 @@ class PipelineActivities:
             node_items=node_items,
             store=ws_store,
             models=self._ctx.models,
-            publish=self._publish,
+            publish=self._run_publisher(inp.run),
             credential_provider=self._credential_provider(),
             # P14 Phase 1: the workspace Asset Library seam (`ctx.assets`).
             # `Save Asset` graduates run bytes into a durable library object;
@@ -702,7 +746,8 @@ class PipelineActivities:
                 node_id=inp.node_id,
                 node_type=node.type,
                 iteration=None,
-            )
+            ),
+            workspace_id=inp.run.workspace_id,
         )
         try:
             if guard is not None:
@@ -747,7 +792,8 @@ class PipelineActivities:
                     tokens_in=usage.tokens_in,
                     tokens_out=usage.tokens_out,
                     cost_usd=float(usage.cost_usd),
-                )
+                ),
+                workspace_id=inp.run.workspace_id,
             )
             # A node raising is a handled domain event, not a worker fault: the
             # on_error matrix, the bounded retries, the failed StepRecord above,
@@ -806,7 +852,8 @@ class PipelineActivities:
                 tokens_in=usage.tokens_in,
                 tokens_out=usage.tokens_out,
                 cost_usd=float(usage.cost_usd),
-            )
+            ),
+            workspace_id=inp.run.workspace_id,
         )
         return StepResult(
             step_id=inp.node_id,
@@ -1328,7 +1375,8 @@ class PipelineActivities:
                     ts=datetime.now(UTC),
                     error_code="NODE_ERROR",
                     message=inp.error or "",
-                )
+                ),
+                workspace_id=inp.run.workspace_id,
             )
         else:
             total_cost = 0.0
@@ -1344,7 +1392,8 @@ class PipelineActivities:
                     output_ref=None,  # run-level output assembly lands at P1.8
                     duration_ms=0,
                     total_cost_usd=total_cost,
-                )
+                ),
+                workspace_id=inp.run.workspace_id,
             )
         if self._ctx.events is not None:
             await self._ctx.events.close_run(inp.run.run_id)

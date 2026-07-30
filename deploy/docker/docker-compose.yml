@@ -42,9 +42,18 @@ x-app-env: &app-env
   TAMTREE_TEMPORAL_ADDRESS: temporal:7233
   TAMTREE_TEMPORAL_NAMESPACE_RUNS: tamtree-runs
   TAMTREE_TEMPORAL_NAMESPACE_SYSTEM: tamtree-system
-  # Single-node object store: a shared host volume. (Cross-host multi-node needs
-  # an S3 backend — not yet implemented, so no S3/MULTI_NODE knobs here.)
-  TAMTREE_OBJECT_STORE: file:///data/objects
+  # Single-node object store: a shared host volume. Overridable, because the
+  # `minio` profile (and any BYO S3-compatible bucket) is switched on from .env
+  # rather than by editing this file:
+  #   TAMTREE_OBJECT_STORE=s3://tamtree
+  #   TAMTREE_S3_ENDPOINT_URL=http://minio:9000
+  # Multi-node still refuses file:// at boot (A5) — that check is untouched.
+  TAMTREE_OBJECT_STORE: ${TAMTREE_OBJECT_STORE:-file:///data/objects}
+  TAMTREE_S3_ENDPOINT_URL: ${TAMTREE_S3_ENDPOINT_URL:-}
+  TAMTREE_S3_REGION: ${TAMTREE_S3_REGION:-}
+  # Standard AWS chain, read by boto3 for any s3:// store (MinIO included).
+  AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+  AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
   # Empty ⇒ KBs use built-in pgvector. Set to http://qdrant:6333 with --profile qdrant.
   TAMTREE_QDRANT_URL: ${TAMTREE_QDRANT_URL:-}
   TAMTREE_PUBLIC_URL: ${TAMTREE_PUBLIC_URL:-http://localhost:8000}
@@ -52,6 +61,61 @@ x-app-env: &app-env
   TAMTREE_ROOT_KEY: ${TAMTREE_ROOT_KEY:?set TAMTREE_ROOT_KEY in deploy/docker/.env (see .env.example)}
   TAMTREE_JWT_SECRET: ${TAMTREE_JWT_SECRET:?set TAMTREE_JWT_SECRET in deploy/docker/.env (see .env.example)}
   TAMTREE_EGRESS_BLOCK_PRIVATE: ${TAMTREE_EGRESS_BLOCK_PRIVATE:-true}
+
+  # ---- settings that exist in code and used to exist in no deploy artifact --
+  # Each default below is the one the application already applies, so listing
+  # them here changes no behaviour — it makes them discoverable and settable
+  # from .env instead of requiring a code read to find out they exist.
+  #
+  # Plugin set (SEC-G1). Loading is boot-only and doubly gated: a plugin must be
+  # installed in the image AND named here. **Empty means allow-all**, which is
+  # why any shared install must set it. An installed-but-unlisted plugin refuses
+  # the boot rather than loading quietly.
+  TAMTREE_PLUGINS_ALLOWED: ${TAMTREE_PLUGINS_ALLOWED:-}
+  # self_host | hosted. Under `hosted` the platform refuses subprocess Code-node
+  # execution, the in-editor Run Code endpoint, curated Media, and the whole
+  # plugin-set surface.
+  TAMTREE_DEPLOYMENT_PROFILE: ${TAMTREE_DEPLOYMENT_PROFILE:-self_host}
+  # Code-node package cache. Sized per node, not per workspace: up to
+  # TAMTREE_CODE_PKG_SET_MAX_MB per package set (docs/ops/sizing.md).
+  TAMTREE_PKG_CACHE: ${TAMTREE_PKG_CACHE:-/tmp/tamtree-packages}
+  TAMTREE_CODE_PKG_SET_MAX_MB: ${TAMTREE_CODE_PKG_SET_MAX_MB:-250}
+  TAMTREE_CODE_INSTALL_TIMEOUT_S: ${TAMTREE_CODE_INSTALL_TIMEOUT_S:-60}
+  # Age (days) an orphaned binary must exceed before the daily GC sweep takes
+  # it. Keep well above the longest run/conversation lifetime.
+  TAMTREE_BINARY_GC_TTL_DAYS: ${TAMTREE_BINARY_GC_TTL_DAYS:-30}
+  # Presigned asset URLs: only meaningful on an s3:// store.
+  TAMTREE_ASSET_PRESIGN: ${TAMTREE_ASSET_PRESIGN:-false}
+  TAMTREE_ASSET_URL_TTL_S: ${TAMTREE_ASSET_URL_TTL_S:-300}
+  # Polling-trigger caps. One Temporal Schedule exists per polling trigger, so
+  # the per-workspace cap is also a capacity dimension for the namespace.
+  TAMTREE_MIN_POLL_INTERVAL_MINUTES: ${TAMTREE_MIN_POLL_INTERVAL_MINUTES:-1}
+  TAMTREE_MAX_POLLING_TRIGGERS_PER_WORKSPACE: ${TAMTREE_MAX_POLLING_TRIGGERS_PER_WORKSPACE:-50}
+  TAMTREE_MAX_POLL_RESPONSE_BYTES: ${TAMTREE_MAX_POLL_RESPONSE_BYTES:-10485760}
+  # Set false once your users exist, so a self-registration cannot create a new
+  # workspace on a shared install.
+  TAMTREE_ALLOW_WORKSPACE_CREATE: ${TAMTREE_ALLOW_WORKSPACE_CREATE:-true}
+  TAMTREE_LOG_LEVEL: ${TAMTREE_LOG_LEVEL:-info}
+  # 0 = off. The api serves /metrics on its own port regardless; this is what
+  # makes the worker serve them, and it has no HTTP server otherwise.
+  TAMTREE_METRICS_PORT: ${TAMTREE_METRICS_PORT:-0}
+  # SEC-B2: during `tamtree keys rotate-root`, the previous root key so DEKs
+  # still wrapped under it stay decryptable until re-wrapped. Empty otherwise.
+  TAMTREE_ROOT_KEY_PREVIOUS: ${TAMTREE_ROOT_KEY_PREVIOUS:-}
+  # Trace export (see docs/observability.md). Off unless an exporter is named:
+  # nothing leaves the machine by default (D7).
+  OTEL_TRACES_EXPORTER: ${OTEL_TRACES_EXPORTER:-}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+  OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-tamtree}
+  # Attaches prompt and completion TEXT to exported spans. A second, separate
+  # opt-in from enabling export at all — it sends user content off the box.
+  TAMTREE_OTEL_CONTENT: ${TAMTREE_OTEL_CONTENT:-}
+  #
+  # Per-plugin settings are not listed here and cannot be: a plugin declares its
+  # own `TAMTREE_PLUGIN_<SLUG>_*` names in its manifest, and they are read from
+  # the process environment rather than through Settings. Add the ones your
+  # plugin set needs to this anchor — they must reach api and worker alike, and
+  # the anchor is what guarantees that.
 
 x-app-build: &app-build
   build:
@@ -83,7 +147,10 @@ services:
       retries: 12
 
   temporal:
-    image: temporalio/auto-setup:latest
+    # Pinned (D-DI14). NB: `:latest` on this repo is badly stale — it points at
+    # 1.15.12 (Feb 2026) while the current line is 1.29.x, so following `latest`
+    # gets an operator an *old* server, not a new one.
+    image: temporalio/auto-setup:1.29.7
     depends_on:
       postgres:
         condition: service_healthy
@@ -109,7 +176,8 @@ services:
 
   # One-shot: create the two Temporal namespaces the workers poll, then exit.
   temporal-namespaces:
-    image: temporalio/admin-tools:latest
+    # Pinned to the tag matching the server version above.
+    image: temporalio/admin-tools:1.29.7-tctl-1.18.4-cli-1.7.2
     depends_on:
       temporal:
         condition: service_healthy
@@ -182,25 +250,79 @@ services:
   # After `up`, add a model profile (provider=ollama, base_url http://ollama:11434)
   # in the studio, or seed it in a dev deployment.
   ollama:
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.32.5
     profiles: ["local-ai"]
     volumes:
       - ollama:/root/.ollama
     ports:
       - "11434:11434"
 
+  # ---- profile: minio — S3-compatible object store (D-DI10) -----------------
+  # The base shape keeps objects on a local volume (`file:///data/objects`),
+  # which is correct for one host and refused outright in any multi-node shape
+  # (A5 — with TAMTREE_MULTI_NODE=true the boot rejects file://). This profile
+  # is the answer for multi-host, and the local stand-in for S3 when you want to
+  # rehearse that shape first.
+  #
+  #   docker compose --profile minio up -d
+  #
+  # then point the app at it in .env:
+  #
+  #   TAMTREE_OBJECT_STORE=s3://tamtree
+  #   TAMTREE_S3_ENDPOINT_URL=http://minio:9000
+  #   AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY   (the values in the two files)
+  #
+  # Credentials come from files rather than a default password written into the
+  # compose file — see secrets/README.md. MinIO is AGPL-3.0 and runs as a
+  # separate process; the app links only Apache-2.0 S3 client code.
+  minio:
+    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+    profiles: ["minio"]
+    command: ["server", "/data"] # no --console-address: the console stays off
+    environment:
+      MINIO_ROOT_USER_FILE: /run/secrets/minio_root_user
+      MINIO_ROOT_PASSWORD_FILE: /run/secrets/minio_root_password
+    secrets:
+      - minio_root_user
+      - minio_root_password
+    volumes:
+      - minio:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
   # ---- profile: qdrant — external vector store (else KBs use pgvector) -------
   # Set TAMTREE_QDRANT_URL=http://qdrant:6333 on the app (see .env.example).
+  #
+  # NB (2026-07-27): the production image cannot reach Qdrant. The adapter was
+  # extracted to plugins/tamtree-vectorstore-qdrant/ as a dev-only dependency,
+  # and the image installs neither. Starting this profile gives you a healthy
+  # Qdrant that nothing talks to — knowledge bases keep using pgvector. To use
+  # it in production, declare the plugin in your plugin set, run `tamtree plugin
+  # export-requirements`, and rebuild the image. See docs/ops/deployment-review.md.
   qdrant:
-    image: qdrant/qdrant:latest
+    image: qdrant/qdrant:v1.18.3
     profiles: ["qdrant"]
     volumes:
       - qdrant:/qdrant/storage
     ports:
       - "6333:6333"
 
+# File-backed secrets. Docker mounts each at /run/secrets/<name> inside the
+# containers that ask for it, so the value never appears in `docker inspect`.
+# The files are gitignored; secrets/README.md says how to create them.
+secrets:
+  minio_root_user:
+    file: ./secrets/minio_root_user.txt
+  minio_root_password:
+    file: ./secrets/minio_root_password.txt
+
 volumes:
   pgdata:
   objects:
   ollama:
   qdrant:
+  minio:

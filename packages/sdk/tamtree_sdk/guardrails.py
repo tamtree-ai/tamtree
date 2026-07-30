@@ -95,6 +95,11 @@ class GuardrailEventRecord(BaseModel):
     workspace_id: str
     run_id: str | None = None
     step_id: str | None = None
+    # OB2-T7: which flow, and which version of it, produced the decision.
+    # Optional for the same reason `run_id` is — a verdict can fire outside a
+    # run — and a reader treats None as "unattributed", never as a flow.
+    flow_id: str | None = None
+    flow_version: int | None = None
     detector: str
     direction: Literal["in", "out"]
     tier: Tier
@@ -111,11 +116,15 @@ class GuardrailEventRecord(BaseModel):
         workspace_id: str,
         run_id: str | None = None,
         step_id: str | None = None,
+        flow_id: str | None = None,
+        flow_version: int | None = None,
     ) -> "GuardrailEventRecord":
         return cls(
             workspace_id=workspace_id,
             run_id=run_id,
             step_id=step_id,
+            flow_id=flow_id,
+            flow_version=flow_version,
             detector=decision.detector,
             direction=decision.direction,
             tier=decision.tier,

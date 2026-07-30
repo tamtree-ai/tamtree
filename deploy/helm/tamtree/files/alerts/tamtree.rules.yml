@@ -1,0 +1,127 @@
+# Alert rules for the single-server shape (P4.2).
+#
+# Validated by `promtool check rules` in CI. Every rule carries a `summary` and
+# a `runbook` annotation — an alert without a next action is a notification.
+#
+# Thresholds are starting points, not truth. The queue-backlog and latency
+# numbers come from P1's measurements on one machine (docs/ops/sizing.md);
+# adjust them to your own once you have a week of data.
+
+groups:
+  - name: tamtree-availability
+    rules:
+      - alert: TamtreeApiDown
+        expr: up{job="tamtree"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Tamtree API has been unreachable for 2 minutes"
+          runbook: "docs/ops/single-server.md — check `docker compose ps` and the app logs."
+
+      - alert: TamtreeRunFailureRatioHigh
+        # Ratio rather than a count: ten failures matter at 20 runs/min and are
+        # noise at 2000.
+        expr: |
+          sum(rate(tamtree_runs_total{status="failed"}[10m]))
+            / clamp_min(sum(rate(tamtree_runs_total[10m])), 0.001) > 0.25
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "More than 25% of runs have failed for 10 minutes"
+          runbook: "Open the runs explorer, filter to failed, and read the step that failed."
+
+      - alert: TamtreeRunLatencyDegraded
+        expr: histogram_quantile(0.95, sum(rate(tamtree_run_duration_seconds_bucket[10m])) by (le)) > 300
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "p95 run duration above 5 minutes for 15 minutes"
+          runbook: "docs/ops/sizing.md — check whether the box is at its measured knee."
+
+  - name: tamtree-trace-pipeline
+    rules:
+      # Export failures are recorded and never raised, so without this an
+      # operator learns their OTLP backend went away from its emptiness.
+      - alert: TamtreeTraceExportFailing
+        expr: |
+          sum(rate(tamtree_trace_export_total{outcome="error"}[10m]))
+            / clamp_min(sum(rate(tamtree_trace_export_total[10m])), 0.001) > 0.1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "More than 10% of span-export batches are failing"
+          runbook: "docs/observability.md — check OTEL_EXPORTER_OTLP_ENDPOINT and the backend."
+
+      # REMOVED, deliberately: TamtreePartitionRunwayShort.
+      #
+      # The rule was written and the SQL behind it works (verified live: 35.0
+      # days of runway on a fresh instance — see
+      # deploy/monitoring/postgres-queries.yaml). What is missing is a way to
+      # get that number INTO Prometheus: postgres_exporter v0.20 no longer
+      # loads the queries.yaml this depended on, and no other shipped component
+      # exposes it.
+      #
+      # It is left out rather than left in-and-inert, because an alert that
+      # cannot fire is worse than an absent one — it reads as coverage. The
+      # partition-coverage check in docs/ops/single-server.md is the manual
+      # stand-in until this has a real source. Tracked as a P4 follow-up.
+
+  - name: tamtree-infrastructure
+    rules:
+      # Absolute size rather than percent-full: percent-full needs
+      # node_exporter's filesystem metrics, and this profile deliberately does
+      # not ship node_exporter (see README — it is a host agent, not a
+      # container concern). Set POSTGRES_SIZE_ALERT_BYTES to roughly 70% of the
+      # volume you gave it; at ~13.7 MB per 1000 runs the trend is slow enough
+      # that an absolute threshold gives plenty of warning.
+      - alert: PostgresDatabaseLarge
+        expr: sum(pg_database_size_bytes) > 20e9
+        for: 30m
+        labels: { severity: warning }
+        annotations:
+          summary: "Postgres databases total more than 20 GB"
+          runbook: >-
+            docs/ops/sizing.md — growth is ~13.7 MB per 1000 runs and
+            Temporal's database is the largest share. Check disk headroom and
+            trace retention (trace_retention_days) before it becomes urgent.
+
+      - alert: PostgresConnectionsNearMax
+        expr: sum(pg_stat_activity_count) / max(pg_settings_max_connections) > 0.8
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Postgres is above 80% of max_connections"
+          runbook: "Check for a leaked pool; the app's pool sizes are per-service."
+
+      - alert: RedisMemoryNearLimit
+        expr: redis_memory_used_bytes / clamp_min(redis_memory_max_bytes, 1) > 0.85
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Redis is above 85% of its memory limit"
+          runbook: >-
+            Redis is transport, never system-of-record (docs/ops/backup-restore.md).
+            Eviction costs live-tail continuity, not data — but check stream
+            trimming before raising the limit.
+
+      - alert: TemporalDown
+        expr: up{job="temporal"} == 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Temporal has been unreachable for 5 minutes"
+          runbook: >-
+            No workflows are progressing. Check `docker compose logs temporal`.
+            NB queue-backlog alerting is NOT covered here: this server version
+            does not expose schedule_to_start latency under the name the plan
+            assumed, and guessing at a metric name produces an alert that never
+            fires. Tracked as a P4 follow-up.
+
+  # REMOVED, deliberately: the tamtree-backup group and its BackupStale rule.
+  #
+  # backup.sh writes a last_success marker file, but nothing turns that file
+  # into a metric — that needs node_exporter's textfile collector, which this
+  # profile does not ship. Same reasoning as the partition rule above: an alert
+  # that can never fire is worse than an absent one, and backup freshness is
+  # exactly the signal an operator would wrongly assume they had.
+  # Tracked as a P4 follow-up.

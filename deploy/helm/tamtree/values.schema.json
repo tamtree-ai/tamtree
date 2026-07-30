@@ -2,80 +2,783 @@
   "$schema": "https://json-schema.org/draft-07/schema#",
   "title": "Tamtree Helm values",
   "type": "object",
+  "comment": [
+    "P5.5: brought current 2026-07-28. Before that this file had not been touched since",
+    "2026-07-13 and the root object was open, so every key added in between passed",
+    "validation silently \u2014 the opposite of what a schema is for.",
+    "",
+    "The root IS closed (additionalProperties: false). The usual argument against closing",
+    "it is that operators pass extra values through to sub-charts; that argument does not",
+    "apply here, because D-DI15 was retracted and this chart has no sub-chart dependencies",
+    "(see Chart.yaml). With nothing downstream to forward to, an unrecognised top-level key",
+    "is always a typo, and catching it at `helm install` beats discovering it as a setting",
+    "that silently never applied. `global` stays allowed because Helm itself defines it.",
+    "",
+    "Deliberately NOT closed one level down: `config`, `workers` pools and the bundled-infra",
+    "blocks stay open, so adding a setting is a one-file change in values.yaml rather than",
+    "two. The root is where typos actually cost you."
+  ],
   "properties": {
+    "global": {
+      "type": "object"
+    },
+    "nameOverride": {
+      "type": "string"
+    },
+    "fullnameOverride": {
+      "type": "string"
+    },
+    "imagePullSecrets": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "podAnnotations": {
+      "type": "object"
+    },
+    "podSecurityContext": {
+      "type": "object"
+    },
+    "securityContext": {
+      "type": "object"
+    },
     "image": {
       "type": "object",
       "properties": {
-        "repository": { "type": "string", "minLength": 1 },
-        "tag": { "type": "string" },
-        "pullPolicy": { "type": "string", "enum": ["Always", "IfNotPresent", "Never"] }
+        "repository": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tag": {
+          "type": "string"
+        },
+        "pullPolicy": {
+          "type": "string",
+          "enum": [
+            "Always",
+            "IfNotPresent",
+            "Never"
+          ]
+        }
       },
-      "required": ["repository"]
+      "required": [
+        "repository"
+      ]
+    },
+    "serviceAccount": {
+      "type": "object",
+      "properties": {
+        "create": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "annotations": {
+          "type": "object"
+        }
+      }
+    },
+    "plugins": {
+      "type": "object",
+      "properties": {
+        "setHash": {
+          "type": "string"
+        }
+      }
+    },
+    "secrets": {
+      "type": "object",
+      "properties": {
+        "existingSecret": {
+          "type": "string"
+        },
+        "rootKey": {
+          "type": "string"
+        },
+        "jwtSecret": {
+          "type": "string"
+        },
+        "databaseUrl": {
+          "type": "string"
+        },
+        "runtimeDatabaseUrl": {
+          "type": "string"
+        },
+        "engineDatabaseUrl": {
+          "type": "string"
+        },
+        "threadsDatabaseUrl": {
+          "type": "string"
+        },
+        "awsAccessKeyId": {
+          "type": "string"
+        },
+        "awsSecretAccessKey": {
+          "type": "string"
+        }
+      }
     },
     "config": {
       "type": "object",
       "properties": {
-        "env": { "type": "string" },
-        "multiNode": { "type": "boolean" },
+        "env": {
+          "type": "string"
+        },
+        "multiNode": {
+          "type": "boolean"
+        },
+        "publicUrl": {
+          "type": "string"
+        },
+        "egressBlockPrivate": {
+          "type": "boolean"
+        },
+        "pluginsAllowed": {
+          "type": "string"
+        },
+        "deploymentProfile": {
+          "comment": "SEC: `hosted` refuses subprocess Code execution and the plugin-set surface. A typo here silently leaves a hosted install running self_host semantics.",
+          "type": "string",
+          "enum": [
+            "self_host",
+            "hosted"
+          ]
+        },
+        "logLevel": {
+          "type": "string",
+          "enum": [
+            "critical",
+            "error",
+            "warning",
+            "info",
+            "debug",
+            "trace"
+          ]
+        },
+        "metricsPort": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "allowWorkspaceCreate": {
+          "type": "boolean"
+        },
+        "binaryGcTtlDays": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "qdrantUrl": {
+          "type": "string"
+        },
         "objectStore": {
           "type": "object",
-          "properties": { "bucket": { "type": "string", "minLength": 1 } },
-          "required": ["bucket"]
+          "properties": {
+            "bucket": {
+              "type": "string",
+              "minLength": 1
+            },
+            "prefix": {
+              "type": "string"
+            },
+            "endpointUrl": {
+              "type": "string"
+            },
+            "region": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "bucket"
+          ]
+        },
+        "temporal": {
+          "type": "object",
+          "properties": {
+            "address": {
+              "type": "string"
+            },
+            "namespaceRuns": {
+              "type": "string",
+              "minLength": 1
+            },
+            "namespaceSystem": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "codePackages": {
+          "type": "object",
+          "properties": {
+            "cacheDir": {
+              "type": "string",
+              "minLength": 1
+            },
+            "setMaxMb": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "assets": {
+          "type": "object",
+          "properties": {
+            "presign": {
+              "type": "boolean"
+            },
+            "urlTtlSeconds": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "polling": {
+          "type": "object",
+          "properties": {
+            "minIntervalMinutes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxTriggersPerWorkspace": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "maxResponseBytes": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "otel": {
+          "type": "object",
+          "properties": {
+            "tracesExporter": {
+              "type": "string",
+              "enum": [
+                "",
+                "otlp",
+                "console"
+              ]
+            },
+            "endpoint": {
+              "type": "string"
+            },
+            "serviceName": {
+              "type": "string"
+            },
+            "captureContent": {
+              "type": "string"
+            }
+          }
         }
       },
-      "required": ["multiNode", "objectStore"]
+      "required": [
+        "multiNode",
+        "objectStore"
+      ]
+    },
+    "extraEnv": {
+      "comment": "Literal env on every role. Credentials belong in extraEnvFrom.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    },
+    "extraEnvFrom": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "properties": {
+        "serviceMonitor": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "interval": {
+              "type": "string"
+            },
+            "scrapeTimeout": {
+              "type": "string"
+            },
+            "labels": {
+              "type": "object"
+            }
+          }
+        },
+        "prometheusRule": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "labels": {
+              "type": "object"
+            }
+          }
+        }
+      }
+    },
+    "externalDatabase": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        },
+        "runtimeUrl": {
+          "type": "string"
+        },
+        "engineUrl": {
+          "type": "string"
+        },
+        "threadsUrl": {
+          "type": "string"
+        }
+      }
+    },
+    "externalRedis": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        }
+      }
+    },
+    "ephemeral": {
+      "type": "object",
+      "properties": {
+        "tmpSizeLimit": {
+          "type": "string",
+          "pattern": "^[0-9]+(Mi|Gi|M|G)$"
+        },
+        "sandboxSizeLimit": {
+          "type": "string",
+          "pattern": "^[0-9]+(Mi|Gi|M|G)$"
+        }
+      }
+    },
+    "podDisruptionBudget": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "maxUnavailable": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        }
+      }
+    },
+    "topologySpread": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "topologyKey": {
+          "type": "string",
+          "minLength": 1
+        },
+        "maxSkew": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "whenUnsatisfiable": {
+          "comment": "DoNotSchedule on a single-zone cluster leaves pods Pending rather than merely unbalanced.",
+          "type": "string",
+          "enum": [
+            "ScheduleAnyway",
+            "DoNotSchedule"
+          ]
+        }
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "ingressControllerNamespace": {
+          "type": "string"
+        },
+        "monitoringNamespace": {
+          "type": "string"
+        },
+        "apiInternetEgress": {
+          "type": "boolean"
+        },
+        "privateCidrs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "externalInfra": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "cidr": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ports": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              }
+            },
+            "required": [
+              "cidr"
+            ]
+          }
+        }
+      }
+    },
+    "api": {
+      "$ref": "#/definitions/httpRole"
+    },
+    "webhook": {
+      "$ref": "#/definitions/httpRole"
+    },
+    "workers": {
+      "comment": [
+        "The pool map. Shape agreed with the tenant-scoped-pools subproject (DP-T) 2026-07-28:",
+        "additional pools are added as extra keys, each carrying its own queues/namespace/",
+        "resources and a per-pool `keda` block. `minReplicas: 0` is legal \u2014 tenant pools use it \u2014",
+        "so the constraint that latency-sensitive pools stay warm is enforced by test, not schema."
+      ],
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "queues": {
+            "type": "string",
+            "minLength": 1
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "replicas": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "resources": {
+            "type": "object"
+          },
+          "nodeSelector": {
+            "type": "object"
+          },
+          "tolerations": {
+            "type": "array"
+          },
+          "affinity": {
+            "type": "object"
+          },
+          "keda": {
+            "type": "object",
+            "properties": {
+              "minReplicas": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "maxReplicas": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "targetQueueSize": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "scaleQueues": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "minReplicas",
+              "maxReplicas",
+              "scaleQueues"
+            ]
+          }
+        },
+        "required": [
+          "queues",
+          "keda"
+        ]
+      }
+    },
+    "keda": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "pollingInterval": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "cooldownPeriod": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "queueTypes": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
     },
     "ingress": {
       "type": "object",
       "properties": {
-        "enabled": { "type": "boolean" },
-        "host": { "type": "string" },
+        "enabled": {
+          "type": "boolean"
+        },
+        "className": {
+          "type": "string"
+        },
+        "annotations": {
+          "type": "object"
+        },
+        "host": {
+          "type": "string"
+        },
+        "apiPath": {
+          "type": "string"
+        },
+        "webhookPath": {
+          "type": "string"
+        },
         "tls": {
           "type": "object",
           "properties": {
-            "enabled": { "type": "boolean" },
-            "secretName": { "type": "string" }
+            "enabled": {
+              "type": "boolean"
+            },
+            "secretName": {
+              "type": "string"
+            }
           }
         }
       },
       "if": {
-        "properties": { "enabled": { "const": true } }
+        "properties": {
+          "enabled": {
+            "const": true
+          }
+        }
       },
       "then": {
         "comment": "SEC-H3: TLS is required whenever ingress is enabled.",
         "properties": {
           "tls": {
-            "properties": { "enabled": { "const": true } },
-            "required": ["enabled", "secretName"]
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            },
+            "required": [
+              "enabled",
+              "secretName"
+            ]
           }
         },
-        "required": ["tls"]
+        "required": [
+          "tls"
+        ]
       }
     },
-    "keda": {
+    "postgresql": {
       "type": "object",
-      "properties": { "enabled": { "type": "boolean" } }
-    },
-    "workers": {
-      "type": "object",
-      "additionalProperties": {
-        "type": "object",
-        "properties": {
-          "queues": { "type": "string", "minLength": 1 },
-          "namespace": { "type": "string" },
-          "keda": {
-            "type": "object",
-            "properties": {
-              "minReplicas": { "type": "integer", "minimum": 0 },
-              "maxReplicas": { "type": "integer", "minimum": 1 },
-              "scaleQueues": { "type": "array", "items": { "type": "string" } }
-            },
-            "required": ["minReplicas", "maxReplicas", "scaleQueues"]
-          }
+      "properties": {
+        "enabled": {
+          "type": "boolean"
         },
-        "required": ["queues", "keda"]
+        "image": {
+          "type": "string",
+          "minLength": 1
+        },
+        "storage": {
+          "type": "string"
+        },
+        "resources": {
+          "type": "object"
+        },
+        "auth": {
+          "type": "object",
+          "properties": {
+            "username": {
+              "type": "string",
+              "minLength": 1
+            },
+            "password": {
+              "type": "string"
+            },
+            "database": {
+              "type": "string",
+              "minLength": 1
+            },
+            "appPassword": {
+              "type": "string"
+            },
+            "enginePassword": {
+              "type": "string"
+            },
+            "threadsPassword": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "redis": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "image": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resources": {
+          "type": "object"
+        }
+      }
+    },
+    "temporal": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "image": {
+          "type": "string",
+          "minLength": 1
+        },
+        "adminToolsImage": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resources": {
+          "type": "object"
+        },
+        "adminToolsRunAsUser": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "minio": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "image": {
+          "type": "string",
+          "minLength": 1
+        },
+        "clientImage": {
+          "type": "string",
+          "minLength": 1
+        },
+        "storage": {
+          "type": "string"
+        },
+        "resources": {
+          "type": "object"
+        },
+        "auth": {
+          "type": "object",
+          "properties": {
+            "rootUser": {
+              "type": "string",
+              "minLength": 1
+            },
+            "rootPassword": {
+              "comment": "Empty is valid and is the default: the chart generates one into the release Secret.",
+              "type": "string"
+            }
+          }
+        }
       }
     }
   },
-  "required": ["image", "config", "workers"]
+  "additionalProperties": false,
+  "required": [
+    "image",
+    "config",
+    "workers"
+  ],
+  "definitions": {
+    "httpRole": {
+      "type": "object",
+      "properties": {
+        "replicas": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "resources": {
+          "type": "object"
+        },
+        "nodeSelector": {
+          "type": "object"
+        },
+        "tolerations": {
+          "type": "array"
+        },
+        "affinity": {
+          "type": "object"
+        },
+        "service": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "ClusterIP",
+                "NodePort",
+                "LoadBalancer",
+                "ExternalName"
+              ]
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            }
+          }
+        }
+      }
+    }
+  }
 }

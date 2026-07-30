@@ -134,6 +134,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.runstore import PostgresPluginGate, PostgresRunStore
     from tamtree_server.settings import Settings
     from tamtree_server.skillresolver import PostgresSkillResolver
+    from tamtree_server.telemetry import configure_telemetry
 
     settings = Settings()
     # SEC-C1 (§10.1): the worker's run/flow/eval/knowledge stores and the crew
@@ -163,6 +164,20 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     # SEC-G1 allowlisted discovery + TAMTREE_DEV_PLUGINS_DIR dev installs
     # (prod boot refuses the dev dir) — same secure boot path as the API.
     registry = build_registry(settings, engine=db_engine, object_store=object_store)
+    # P9.5 OTel (D7: off by default). After the registry, because OB-D3 lets a
+    # plugin supply the exporter `OTEL_TRACES_EXPORTER` names.
+    configure_telemetry(settings, component="worker", registry=registry)
+    # OB2-T12: the worker emits spans too (step, gen_ai.chat, guardrail, tool),
+    # so it needs the same routing table the API has — loaded on its own loop.
+    if settings.workspace_export_enabled:
+        from tamtree_server.credentials import EnvelopeEncryptionProvider
+        from tamtree_server.telemetry_connectors import start_connector_refresh
+
+        start_connector_refresh(
+            db_engine,
+            credentials=EnvelopeEncryptionProvider(db_engine, crypto),
+            block_private=settings.egress_block_private_effective(),
+        )
     # Hook-recorded audit entries (budget.kill_switch, …) land in audit_log
     # instead of the sdk logging default (P9.5, SEC-H1).
     from tamtree_server.audit_sink import PgAuditSink
@@ -177,14 +192,32 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     # static import here would drag langchain/langgraph into the server
     # (§20.2 rule 3), so the boot factory resolves dynamically and the
     # runner lazy-loads the harness stack on the first crew segment.
-    events = RedisRunEventStream(Redis.from_url(settings.redis_url))
+    # OB-T1: the worker publishes nearly every lifecycle event, so this is the
+    # composition point that turns the ephemeral §6.10 stream into a persisted
+    # trace. Redis first (the live surface never waits on Postgres), then a
+    # buffered, fail-soft write to `run_events`.
+    from tamtree_server.runevents import PersistentRunEventSink, PgTraceStore
+
+    events = PersistentRunEventSink(
+        RedisRunEventStream(Redis.from_url(settings.redis_url)),
+        db_engine,
+        object_store=object_store,
+    )
+    traces = PgTraceStore(db_engine, object_store)
+    # OB2-T6: the other end of the same lifecycle — retention deletes rows out
+    # of the month partitions, this creates the months to come (§10.4).
+    from tamtree_server.partitions import PgPartitionMaintainer
+
+    partitions = PgPartitionMaintainer(db_engine)
     from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor
     from tamtree_server.tool_runtime_wiring import build_tool_runtime
 
     tool_runtime = build_tool_runtime(
         db_engine=db_engine, registry=registry, crypto=crypto, models=models
     )
-    guardrails = PgGuardrailGateway(db_engine, models=models)
+    # OB2-T10: the object store is the seeding path's reader (the caught
+    # run's input and the response it produced).
+    guardrails = PgGuardrailGateway(db_engine, models=models, object_store=object_store)
     from tamtree_server.evalgateway import PgEvalGateway
 
     evals = PgEvalGateway(db_engine, registry=registry, object_store=object_store, models=models)
@@ -242,6 +275,8 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         # on the side of §20.2 rule 4 where `tamtree_nodes` may be imported.
         declarative_nodes=PostgresDeclarativeNodeGate(db_engine, registry=registry),
         events=events,
+        traces=traces,  # OB-T1: the daily `run_events` retention sweep
+        partitions=partitions,  # OB2-T6: the daily §10.4 partition roll
         # Same root key as the API (§7): the worker decrypts model credentials
         # sealed by /api/models. With an ephemeral dev key both processes must
         # share TAMTREE_ROOT_KEY for stored keys to resolve.
@@ -291,12 +326,10 @@ def _run_worker(queues: list[str], namespace: str | None, debug: bool = False) -
     from tamtree_server.audit_sink import record_plugin_inventory
     from tamtree_server.plugin_set import record_plugin_set_boot
     from tamtree_server.settings import Settings
-    from tamtree_server.telemetry import configure_telemetry
 
     settings = Settings()
     if debug:
         _start_debugpy(settings.env)
-    configure_telemetry(settings, component="worker")  # P9.5 OTel (D7: off by default)
     if settings.metrics_port > 0:
         # The worker has no HTTP server of its own; expose its Prometheus
         # registry (run/step metrics land here for engine-driven runs) so it

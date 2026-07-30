@@ -18,8 +18,8 @@ UPDATE` — needs `SELECT` to detect the conflict per the 0058 precedent), and
 
 from alembic import op
 
-revision = "0059"
-down_revision = "0058"
+revision = "0068"
+down_revision = "0067"
 branch_labels = None
 depends_on = None
 

@@ -27,6 +27,16 @@ Temporal:     {{ include "tamtree.temporalAddress" . }}
 ⚠  Bundled MinIO is ENABLED — demo only. For production set `minio.enabled=false`
    and point `config.objectStore` at real S3/GCS/R2 with credentials via
    `secrets.existingSecret`.
+{{- if not (or .Values.minio.auth.rootPassword .Values.secrets.awsSecretAccessKey) }}
+
+   Its root password was GENERATED — there is no default one any more. It is
+   also the S3 secret key the application uses. Read it with:
+
+     kubectl get secret {{ include "tamtree.secretName" . }} -n {{ .Release.Namespace }} \
+       -o jsonpath='{.data.AWS_SECRET_ACCESS_KEY}' | base64 -d
+
+   It stays the same across `helm upgrade`.
+{{- end }}
 {{- end }}
 {{- if not .Values.secrets.existingSecret }}
 ⚠  Secrets are chart-created from values (unencrypted in the release). For

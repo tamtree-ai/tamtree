@@ -1,0 +1,515 @@
+"""OB-T1 (WS7): the §17.4 lifecycle stream, persisted.
+
+Redis is the live transport and stays that way (§6.10) — but its stream
+expires 24 h after the run's terminal event, and with it every think / act /
+observe / guardrail the agent produced. `PersistentRunEventSink` composes with
+`RedisRunEventStream` at the point the worker (and the API) wires its
+`EventPublisher`: publish to Redis first — the live surface must not wait on
+Postgres — then buffer the row and flush it to the month-partitioned
+`run_events` table (OB-D1).
+
+**Fail-soft, always.** Observability never fails a run: a Postgres hiccup logs
+and drops the buffered rows, exactly the philosophy `telemetry.py` documents.
+The live stream and the run itself are unaffected.
+
+**Replay-safe (§19).** Every `publish` call site is inside a Temporal activity
+or an HTTP handler — never a workflow body — so nothing here touches workflow
+history. Verified against `activities/pipeline.py`, `activities/guardrails.py`
+and `v1.py`; `workflows.py` never publishes.
+
+**Token deltas are never persisted** (OB-D1/TD3): they are best-effort pub/sub
+frames excluded from replay, and the assembled text is already in the step
+output.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from collections.abc import AsyncIterator, Iterable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any, Protocol
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine import ObjectStore
+from tamtree_sdk.events import RunEvent, TokenEvent
+
+from tamtree_server.events import TERMINAL_EVENTS, RedisRunEventStream
+from tamtree_server.telemetry import content_wanted, record_llm_call, record_tool_call
+
+__all__ = [
+    "CAPTURE_SETTING",
+    "DEFAULT_RETENTION_DAYS",
+    "MAX_RETENTION_DAYS",
+    "MIN_RETENTION_DAYS",
+    "PERSISTED_COLUMNS",
+    "RETENTION_SETTING",
+    "CaptureReader",
+    "PersistentRunEventSink",
+    "PgTraceStore",
+]
+
+logger = logging.getLogger("tamtree.runevents")
+
+RETENTION_SETTING = "trace_retention_days"
+CAPTURE_SETTING = "trace_capture_prompts"
+DEFAULT_RETENTION_DAYS = 30
+MIN_RETENTION_DAYS = 1
+MAX_RETENTION_DAYS = 365
+
+# Promoted out of `payload` so the read API can filter without a jsonb scan.
+PERSISTED_COLUMNS = ("member", "iteration", "step_id")
+
+_INSERT = (
+    "INSERT INTO run_events"
+    " (workspace_id, run_id, seq, event, member, iteration, step_id, payload)"
+    " VALUES (:workspace_id, :run_id, :seq, :event, :member, :iteration, :step_id,"
+    " CAST(:payload AS jsonb))"
+)
+
+
+def _ts_ns(value: Any) -> int:
+    """An event's ISO `ts` as epoch nanoseconds — the span clock for tool calls,
+    which are timed by the events themselves rather than by when the sink got
+    round to flushing them. Falls back to now for an unparseable stamp, so a bad
+    timestamp costs a duration, not the span."""
+    if isinstance(value, str):
+        try:
+            return int(datetime.fromisoformat(value).timestamp() * 1_000_000_000)
+        except ValueError:
+            pass
+    return time.time_ns()
+
+
+@dataclass(slots=True)
+class _PendingAct:
+    """OB2-T5: an `act` waiting for the `observe` that ends its tool call.
+
+    Held on the sink rather than resolved within one flush, because the two
+    events routinely land in different batches — the buffer flushes every 32
+    rows or 2 s, and a tool call takes as long as it takes. Pairing per flush
+    would report almost every call as unobserved, which is the one thing that
+    signal must not say when it isn't true.
+    """
+
+    run_id: str
+    workspace_id: str
+    seq: int
+    iteration: int
+    target: str
+    act_type: str
+    start_ns: int
+
+
+def _row(event: RunEvent, workspace_id: str) -> dict[str, Any]:
+    """One `run_events` row from a seq-stamped event."""
+    return {
+        "workspace_id": workspace_id,
+        "run_id": event.run_id,
+        "seq": event.seq,
+        "event": event.event,
+        "member": getattr(event, "member", None),
+        "iteration": getattr(event, "iteration", None),
+        "step_id": getattr(event, "step_id", None),
+        "payload": event.model_dump_json(),
+    }
+
+
+class CaptureReader(Protocol):
+    """The one thing the sink needs from the object store: read a body by key.
+
+    Narrower than `ObjectStore` on purpose — the sink never writes, lists or
+    deletes, and saying so keeps the export path's reach obvious.
+    """
+
+    async def get_bytes(self, key: str) -> bytes | None: ...
+
+
+class PersistentRunEventSink:
+    """`EventPublisher` that publishes live *and* persists (OB-D1).
+
+    Buffered: rows flush when the buffer fills, when `flush_interval_s` has
+    elapsed since the last flush, or immediately on an event the user is
+    waiting to see survive — a terminal event or an `awaiting_human` pause,
+    which can park a run for hours with rows still in memory. `close_run`
+    flushes too, so nothing is stranded when a run ends.
+    """
+
+    def __init__(
+        self,
+        inner: RedisRunEventStream,
+        engine: AsyncEngine,
+        *,
+        object_store: CaptureReader | None = None,
+        batch_size: int = 32,
+        flush_interval_s: float = 2.0,
+    ) -> None:
+        self._inner = inner
+        self._engine = engine
+        # Only read from when the operator turned prompt *export* on (D7) — the
+        # captured bodies live here, not on the slim event.
+        self._object_store = object_store
+        self._batch_size = batch_size
+        self._flush_interval_s = flush_interval_s
+        self._buffer: list[dict[str, Any]] = []
+        self._last_flush = time.monotonic()
+        self._lock: asyncio.Lock | None = None
+        # OB2-T5: acts awaiting their observe, per run. Mutated only under the
+        # flush lock. Emptied at `close_run`, which is where a run's unpaired
+        # acts become spans — so the map cannot grow past the tool calls
+        # currently in flight on this worker.
+        self._pending_acts: dict[str, list[_PendingAct]] = {}
+
+    def _get_lock(self) -> asyncio.Lock:
+        # Built lazily: the sink is constructed at boot, before the worker's
+        # event loop exists.
+        if self._lock is None:
+            self._lock = asyncio.Lock()
+        return self._lock
+
+    async def publish(self, event: RunEvent, *, workspace_id: str) -> str:
+        entry_id, stamped = await self._inner.publish_stamped(event, workspace_id=workspace_id)
+        if stamped.event == "token":  # TD3: deltas are never persisted
+            return entry_id
+        async with self._get_lock():
+            self._buffer.append(_row(stamped, workspace_id))
+            due = (
+                len(self._buffer) >= self._batch_size
+                or stamped.event in TERMINAL_EVENTS
+                or stamped.event == "awaiting_human"
+                or (time.monotonic() - self._last_flush) >= self._flush_interval_s
+            )
+            if due:
+                await self._flush_locked()
+        return entry_id
+
+    async def publish_token(self, event: TokenEvent) -> None:
+        await self._inner.publish_token(event)
+
+    async def close_run(self, run_id: str) -> None:
+        async with self._get_lock():
+            await self._flush_locked()
+            self._flush_pending_acts(run_id)
+        await self._inner.close_run(run_id)
+
+    async def flush(self) -> None:
+        """Drain the buffer now (tests, shutdown)."""
+        async with self._get_lock():
+            await self._flush_locked()
+
+    # -- reader side: pure delegation, so the sink is substitutable wherever
+    # the API holds a `RunEventStream` (the SSE route).
+
+    def subscribe(
+        self, run_id: str, last_event_id: str | None = None, *, block_ms: int = 1_000
+    ) -> AsyncIterator[tuple[str, RunEvent]]:
+        return self._inner.subscribe(run_id, last_event_id, block_ms=block_ms)
+
+    def subscribe_with_tokens(
+        self, run_id: str, last_event_id: str | None = None, *, block_ms: int = 1_000
+    ) -> AsyncIterator[tuple[str, RunEvent]]:
+        return self._inner.subscribe_with_tokens(run_id, last_event_id, block_ms=block_ms)
+
+    async def _flush_locked(self) -> None:
+        """Write and clear the buffer. Never raises: the rows are dropped and
+        the failure logged, because a trace row must not fail a run."""
+        if not self._buffer:
+            return
+        pending, self._buffer = self._buffer, []
+        self._last_flush = time.monotonic()
+        by_workspace: dict[str, list[dict[str, Any]]] = {}
+        for row in pending:
+            by_workspace.setdefault(row["workspace_id"], []).append(row)
+        try:
+            async with self._engine.begin() as conn:
+                for workspace_id, rows in by_workspace.items():
+                    # RLS: the policy column is checked on INSERT too, so the
+                    # setting is set inside the writing transaction (§7).
+                    await conn.execute(
+                        text("SELECT set_config('app.workspace_id', :ws, true)"),
+                        {"ws": workspace_id},
+                    )
+                    await conn.execute(text(_INSERT), rows)
+        except Exception:
+            logger.warning(
+                "run_events flush failed; dropped %d trace row(s)", len(pending), exc_info=True
+            )
+        await self._emit_llm_spans(pending)
+        self._emit_tool_spans(pending)
+
+    async def _emit_llm_spans(self, rows: list[dict[str, Any]]) -> None:
+        """OB-T3: each captured model call as a `gen_ai.chat` span under its step.
+
+        Emitted here rather than from `PostgresRunStore` because `llm_call` data
+        reaches the server on the event stream, not through the run store — and
+        this flush is activity-side, so the §19 replay-safety rule still holds.
+        Runs after the DB write and independently of it: a Postgres hiccup must
+        not also cost the operator their trace export.
+
+        The prompt and completion are *not* on the event — OB-T2 puts the body
+        in the object store and leaves a `payload_ref` — so exporting the words
+        means reading them back. That read happens only when some destination
+        may actually receive the text — the operator's `TAMTREE_OTEL_CONTENT`,
+        or a workspace connector with `export_content` (OB2-T12): with neither,
+        the body is never even fetched. When it *is*
+        on, the read runs inside the flush lock and so adds an object-store
+        round trip per captured call to the publish path — the accepted price of
+        a debugging posture nobody runs by default.
+        """
+        for row in rows:
+            if row["event"] != "llm_call":
+                continue
+            try:
+                payload = json.loads(row["payload"])
+                messages, completion = await self._export_content(
+                    payload, workspace_id=str(row["workspace_id"])
+                )
+                record_llm_call(
+                    run_id=row["run_id"],
+                    workspace_id=row["workspace_id"],
+                    step_id=str(payload.get("step_id") or ""),
+                    seq=int(row["seq"]),
+                    model=str(payload.get("model") or ""),
+                    provider=str(payload.get("provider") or ""),
+                    tokens_in=int(payload.get("tokens_in") or 0),
+                    tokens_out=int(payload.get("tokens_out") or 0),
+                    cost_usd=float(payload.get("cost_usd") or 0.0),
+                    duration_ms=int(payload.get("duration_ms") or 0),
+                    messages=messages,
+                    completion=completion,
+                )
+            except Exception:  # pragma: no cover - defensive: telemetry is never fatal
+                logger.debug("llm_call span emission failed", exc_info=True)
+
+    def _emit_tool_spans(self, rows: list[dict[str, Any]]) -> None:
+        """OB2-T5: each tool call as an `execute_tool` span, from the act/observe
+        pair that brackets it.
+
+        The events carry no call id, so the pairing is positional within an
+        iteration: one AI message can request several tools at once, and the
+        results come back in the order they were requested. That is the only
+        correlation the §17.4 vocabulary offers — widening it would mean adding
+        a field to a frozen event, which this task is not the place for.
+
+        An `observe` with no pending act is dropped rather than guessed at: the
+        `write_todos` tool reports as a `think` event but still produces a tool
+        message, so orphan observes are normal, and the event carries no tool
+        name to build a span from anyway.
+        """
+        for row in rows:
+            if row["event"] not in ("act", "observe"):
+                continue
+            try:
+                payload = json.loads(row["payload"])
+                if row["event"] == "act":
+                    self._pending_acts.setdefault(row["run_id"], []).append(
+                        _PendingAct(
+                            run_id=row["run_id"],
+                            workspace_id=row["workspace_id"],
+                            seq=int(row["seq"]),
+                            iteration=int(payload.get("iteration") or 0),
+                            target=str(payload.get("target") or ""),
+                            act_type=str(payload.get("act_type") or "tool"),
+                            start_ns=_ts_ns(payload.get("ts")),
+                        )
+                    )
+                    continue
+                act = self._take_pending_act(row["run_id"], int(payload.get("iteration") or 0))
+                if act is None:
+                    continue
+                record_tool_call(
+                    run_id=act.run_id,
+                    workspace_id=act.workspace_id,
+                    step_id=str(row["step_id"] or ""),
+                    seq=act.seq,
+                    tool_name=act.target,
+                    act_type=act.act_type,
+                    member=payload.get("member"),
+                    start_ns=act.start_ns,
+                    end_ns=max(_ts_ns(payload.get("ts")), act.start_ns),
+                    summary=payload.get("summary"),
+                )
+            except Exception:  # pragma: no cover - defensive: telemetry is never fatal
+                logger.debug("tool span emission failed", exc_info=True)
+
+    def _take_pending_act(self, run_id: str, iteration: int) -> _PendingAct | None:
+        """The oldest unobserved act of this iteration, removed from the queue."""
+        pending = self._pending_acts.get(run_id)
+        if not pending:
+            return None
+        for index, act in enumerate(pending):
+            if act.iteration == iteration:
+                return pending.pop(index)
+        return None
+
+    def _flush_pending_acts(self, run_id: str) -> None:
+        """The run is over: whatever act never got an observe never will.
+
+        Emitted as zero-duration spans marked unobserved rather than dropped —
+        "the last thing this run did was call X and never come back" is the
+        diagnosis, and a missing span looks like a tool that was never called.
+        """
+        for act in self._pending_acts.pop(run_id, []):
+            try:
+                record_tool_call(
+                    run_id=act.run_id,
+                    workspace_id=act.workspace_id,
+                    step_id="",
+                    seq=act.seq,
+                    tool_name=act.target,
+                    act_type=act.act_type,
+                    start_ns=act.start_ns,
+                    end_ns=act.start_ns,
+                    observed=False,
+                )
+            except Exception:  # pragma: no cover - defensive
+                logger.debug("dangling tool span emission failed", exc_info=True)
+
+    async def _export_content(
+        self, payload: dict[str, Any], *, workspace_id: str
+    ) -> tuple[list[dict[str, Any]] | None, Any | None]:
+        """The captured body, but only when it may leave the box.
+
+        `content_wanted` is the OB2-T12 widening of `otel_content_enabled`: the
+        body is fetched when the operator's exporter may see it **or** when one
+        of this workspace's own connectors asked for it. Who actually receives
+        it is still decided per consumer, at export.
+
+        Fail-soft in both directions: capture writes are best-effort, so the
+        object may not exist, and a span carrying only tokens and timings is
+        still worth exporting.
+        """
+        ref = payload.get("payload_ref")
+        if not ref or self._object_store is None or not content_wanted(workspace_id):
+            return None, None
+        try:
+            raw = await self._object_store.get_bytes(str(ref))
+        except Exception:
+            logger.debug("llm capture read-back failed; exporting timings only", exc_info=True)
+            return None, None
+        if raw is None:
+            return None, None
+        body = json.loads(raw)
+        messages = body.get("messages")
+        return (messages if isinstance(messages, list) else None), body.get("completion")
+
+
+def clamp_retention_days(value: int) -> int:
+    return max(MIN_RETENTION_DAYS, min(MAX_RETENTION_DAYS, value))
+
+
+class PgTraceStore:
+    """`TraceStore` seam (§6.2 style): the retention sweep `TraceRetentionWorkflow`
+    runs, on the worker's `tamtree_engine` login.
+
+    Deletes are row-level, not partition drops: only the table's owner may
+    detach or drop a partition, and the worker role is deliberately a
+    non-owner (§10.1). The §10.4 partition workflow (OB2-T6, `partitions.py`)
+    owns the DDL in the other direction — creating months ahead — by borrowing
+    exactly that one verb from the owner through a SECURITY DEFINER function;
+    whole-partition reclamation would need the same treatment for DROP and
+    still has no owner.
+    """
+
+    def __init__(self, engine: AsyncEngine, object_store: ObjectStore | None = None) -> None:
+        self._engine = engine
+        self._object_store = object_store
+
+    async def capture_prompts_enabled(self, workspace_id: str) -> bool:
+        """OB-T2/OB-D2: opt-in per workspace, off by default. Read per segment
+        so a toggle needs no restart; `workspaces` is the tenant root and
+        carries no RLS, the same read the retention sweep makes."""
+        async with self._engine.begin() as conn:
+            enabled = (
+                await conn.execute(
+                    text(
+                        f"SELECT COALESCE((settings->>'{CAPTURE_SETTING}')::boolean, false)"
+                        " FROM workspaces WHERE id = :ws"
+                    ),
+                    {"ws": workspace_id},
+                )
+            ).scalar_one_or_none()
+        return bool(enabled)
+
+    async def purge_expired_events(self, *, now: datetime, max_deletes_per_workspace: int) -> int:
+        """Delete every `run_events` row past its workspace's retention window
+        and reclaim the captured LLM payloads those rows referenced (OB-T2).
+        Returns the number of rows deleted."""
+        targets = await self._retention_targets()
+        deleted = 0
+        for workspace_id, retention_days in targets:
+            cutoff = now - timedelta(days=retention_days)
+            payload_refs: list[str] = []
+            async with self._engine.begin() as conn:
+                await conn.execute(
+                    text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+                )
+                # OB-T2: the bodies live in the object store; collect their keys
+                # before the referencing rows go away. A no-op until capture
+                # writes its first `llm_call` row.
+                payload_refs = [
+                    str(row.payload_ref)
+                    for row in (
+                        await conn.execute(
+                            text(
+                                "SELECT payload->>'payload_ref' AS payload_ref FROM run_events"
+                                " WHERE workspace_id = :ws AND created_at < :cutoff"
+                                " AND event = 'llm_call' AND payload->>'payload_ref' IS NOT NULL"
+                                " LIMIT :limit"
+                            ),
+                            {
+                                "ws": workspace_id,
+                                "cutoff": cutoff,
+                                "limit": max_deletes_per_workspace,
+                            },
+                        )
+                    ).all()
+                ]
+                # Keyed on the primary key, not `ctid`: on a partitioned table
+                # `ctid` is only unique *within* a partition, so a ctid-based
+                # delete could match a row in the wrong month.
+                result = await conn.execute(
+                    text(
+                        "DELETE FROM run_events WHERE (id, created_at) IN ("
+                        " SELECT id, created_at FROM run_events"
+                        " WHERE workspace_id = :ws AND created_at < :cutoff"
+                        " LIMIT :limit)"
+                    ),
+                    {"ws": workspace_id, "cutoff": cutoff, "limit": max_deletes_per_workspace},
+                )
+                deleted += result.rowcount or 0
+            await self._delete_payloads(payload_refs)
+        return deleted
+
+    async def _retention_targets(self) -> list[tuple[str, int]]:
+        """(workspace_id, retention_days) for every workspace. `workspaces` is
+        the tenant root (no RLS — the policy column *is* its id), the same
+        deliberately cross-workspace read `list_online_targets` makes."""
+        async with self._engine.begin() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT id,"
+                        f" COALESCE((settings->>'{RETENTION_SETTING}')::int,"
+                        f" {DEFAULT_RETENTION_DAYS}) AS retention_days"
+                        " FROM workspaces"
+                    )
+                )
+            ).all()
+        return [(str(row.id), clamp_retention_days(int(row.retention_days))) for row in rows]
+
+    async def _delete_payloads(self, refs: Iterable[str]) -> None:
+        """Reclaim captured prompt/response bodies. Row-before-object ordering
+        means a failure here leaves an orphaned object, never a row pointing at
+        absent bytes (T9.2 GC reclaims it)."""
+        if self._object_store is None:
+            return
+        for ref in refs:
+            try:
+                await self._object_store.delete(ref)
+            except Exception:  # pragma: no cover - defensive: never fail the sweep
+                logger.debug("trace payload delete failed for %s", ref, exc_info=True)

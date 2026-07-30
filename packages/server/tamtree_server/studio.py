@@ -33,7 +33,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Literal, cast
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -77,7 +77,9 @@ from tamtree_server.events import run_sse_frames
 from tamtree_server.publishing import dispatch_promotion, stage_publish
 from tamtree_server.ratelimit import KeyLimits, RateLimited
 from tamtree_server.settings import Settings
+from tamtree_server.telemetry import run_trace_id_hex
 from tamtree_server.triggers import deregister_flow_triggers, register_flow_triggers
+from tamtree_server.trust import TRUST_STATUSES
 from tamtree_server.v1 import (
     DEFAULT_PAGE_LIMIT,
     ApiError,
@@ -286,17 +288,96 @@ class StudioFlowPage(BaseModel):
     items: list[StudioFlowOut]
 
 
+class StudioStepOut(StepOut):
+    """A step as the run-detail timeline needs it (OB-T5).
+
+    Extends the `/v1` `StepOut` rather than widening it: the public contract is
+    frozen, and everything added here is studio chrome.
+
+    Two of these fields are derived, because `run_steps` does not store what the
+    UI wants:
+
+    * **`started_at`/`finished_at`** — the table keeps `duration_ms` and no
+      timestamps of its own (`record_step` writes the row once, after the step
+      is over, so `updated_at` *is* the finish). The start is that finish minus
+      the duration, and is `None` when the duration is — a bar whose width was
+      never measured must not be drawn.
+    * **`model`/`provider`** — `run_steps.model` exists but `record_step` never
+      writes it; `usage_ledger` is the row that actually carries both, keyed by
+      the same `(run_id, node_id)`.
+    """
+
+    tokens_in: int
+    tokens_out: int
+    cost_usd: float
+    model: str | None
+    provider: str | None
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
 class StudioStepPage(BaseModel):
-    items: list[StepOut]
+    items: list[StudioStepOut]
+
+
+class RunEventOut(BaseModel):
+    """One persisted §17.4 trace event (OB-T1). `payload` is the whole stored
+    event exactly as it went out on the live stream, so the trace panel renders
+    a replayed run and a live one through the same code."""
+
+    seq: int
+    event: str
+    member: str | None
+    iteration: int | None
+    step_id: str | None
+    created_at: datetime
+    payload: dict[str, Any]
+
+
+class RunEventPage(BaseModel):
+    items: list[RunEventOut]
+    next_after_seq: int | None
+
+
+class RunEventPayloadOut(BaseModel):
+    """OB-T2: the captured prompt and response behind one `llm_call` event —
+    the ground truth when you are debugging why an agent said something
+    strange. `truncated` marks a body that exceeded the capture size cap."""
+
+    seq: int
+    model: str
+    provider: str
+    truncated: bool
+    messages: list[dict[str, Any]]
+    completion: dict[str, Any]
 
 
 class StudioRunOut(RunOut):
     """A run as the executions list sees it: `RunOut` plus the flow's name,
-    how the run started, and how many steps have been recorded so far."""
+    how the run started, and how many steps have been recorded so far.
+
+    The usage rollup (OB-T5) is the run row's own, written by
+    `record_run_status` in the terminal transition — server truth beats summing
+    steps on the client, which would drift the moment steps are paginated. It
+    reads zero until the run ends, which is why the header falls back to the
+    step sum while a run is still going.
+    """
 
     flow_name: str
     trigger_type: str
     step_count: int
+    tokens_in: int
+    tokens_out: int
+    total_cost_usd: float
+    # OB2-T8: the worst thing the guardrails did to this run. On the Studio
+    # model, not `RunOut` — the /v1 run contract is frozen, and this is a
+    # trust-surface field, not part of what an API client was promised.
+    trust_status: str
+    # OB2-T14: the run's OTel trace id, so a vendor deep link can be built
+    # without the browser re-deriving sha256(run_id) — one implementation of
+    # the id scheme, on the server that mints it. Studio-only for the same
+    # reason as `trust_status`: /v1 is frozen.
+    trace_id: str
 
 
 class StudioRunPage(BaseModel):
@@ -372,7 +453,8 @@ async def _fetch_flow(conn: AsyncConnection, workspace_id: str, flow_id: str) ->
 
 _STUDIO_RUN_SELECT = (
     "SELECT r.id, r.flow_id, r.flow_version, r.status, r.error, r.trigger_type,"
-    " r.created_at, r.started_at, r.completed_at, f.name AS flow_name,"
+    " r.created_at, r.started_at, r.completed_at, r.tokens_in, r.tokens_out,"
+    " r.total_cost_usd, r.trust_status, f.name AS flow_name,"
     " (SELECT count(*) FROM run_steps s WHERE s.run_id = r.id) AS step_count"
     " FROM runs r JOIN flows f ON f.id = r.flow_id"
 )
@@ -384,6 +466,11 @@ def _studio_run_out(row: Any) -> StudioRunOut:
         flow_name=row.flow_name,
         trigger_type=row.trigger_type,
         step_count=row.step_count,
+        tokens_in=int(row.tokens_in or 0),
+        tokens_out=int(row.tokens_out or 0),
+        total_cost_usd=float(row.total_cost_usd or 0),
+        trust_status=str(row.trust_status),
+        trace_id=run_trace_id_hex(str(row.id)),
     )
 
 
@@ -1656,17 +1743,53 @@ async def generate_code(
 
 # -- run progress ---------------------------------------------------------------
 
+# OB-T1 trace reads: a page the panel can render at once, and a ceiling that
+# keeps one request from pulling a whole chatty crew run into memory.
+_EVENTS_DEFAULT_LIMIT = 200
+_EVENTS_MAX_LIMIT = 500
+
+# OB-T7 explorer filters. The `run_status` enum's members — a value outside
+# this set would fail the cast anyway; checking here turns a 500 into a 422
+# that names the typo.
+_RUN_STATUSES = frozenset(
+    {"queued", "running", "succeeded", "failed", "cancelled", "awaiting_human"}
+)
+_MAX_FILTER_DAYS = 3650
+
+
+def _clamp_days(value: int, field: str) -> int:
+    if value < 0:
+        raise ApiError(422, "validation_error", f"{field} must not be negative")
+    return min(value, _MAX_FILTER_DAYS)
+
 
 @studio_flows_router.get("/runs")
 async def list_runs(
     ctx: WorkspaceDep,
     deps: DepsDep,
     flow_id: str | None = None,
+    status: str | None = None,
+    trust_status: str | None = None,
+    since: int | None = None,
+    until: int | None = None,
     limit: int = DEFAULT_PAGE_LIMIT,
     cursor: str | None = None,
 ) -> StudioRunPage:
     """The executions list (P2.7): the workspace's runs newest first (uuid7
-    run ids are time-ordered), optionally narrowed to one flow."""
+    run ids are time-ordered), optionally narrowed.
+
+    The OB-T7 filters are all `AND`ed and all narrowing — none of them can
+    widen the query past the tenant, which stays pinned by `workspace_id` plus
+    RLS. `status` is a comma list so "only the failures" is one request;
+    an unknown value is a 422 rather than a silently unfiltered list.
+    `trust_status` (OB2-T8) has the same shape over a different question —
+    what the guardrails did to the run, which is independent of how it ended.
+
+    `since`/`until` are **days ago**, bounding `created_at` — the column
+    `runs_workspace_id_created_at_idx` is keyed on, so a date-ranged query
+    stays on the index. (`runs` is not partitioned, so there is no pruning
+    requirement here, unlike `run_events`.)
+    """
     limit, cursor = _page_query(limit, cursor)
     if flow_id is not None:
         try:
@@ -1678,6 +1801,33 @@ async def list_runs(
     if flow_id is not None:
         where.append("r.flow_id = :flow_id")
         params["flow_id"] = flow_id
+    if status is not None:
+        wanted = [value.strip() for value in status.split(",") if value.strip()]
+        unknown = sorted(set(wanted) - _RUN_STATUSES)
+        if unknown:
+            raise ApiError(422, "validation_error", f"unknown status: {', '.join(unknown)}")
+        if wanted:
+            where.append("r.status = ANY(CAST(:statuses AS run_status[]))")
+            params["statuses"] = wanted
+    if trust_status is not None:
+        # OB2-T8: same comma-list shape as `status` — "show me every run the
+        # guardrails acted on" is `blocked,escalated,regenerated,redacted,flagged`,
+        # and an unknown rung is a 422 rather than a silently empty list.
+        wanted_trust = [value.strip() for value in trust_status.split(",") if value.strip()]
+        unknown_trust = sorted(set(wanted_trust) - TRUST_STATUSES)
+        if unknown_trust:
+            raise ApiError(
+                422, "validation_error", f"unknown trust_status: {', '.join(unknown_trust)}"
+            )
+        if wanted_trust:
+            where.append("r.trust_status = ANY(CAST(:trust_statuses AS text[]))")
+            params["trust_statuses"] = wanted_trust
+    if since is not None:
+        where.append("r.created_at >= now() - make_interval(days => :since)")
+        params["since"] = _clamp_days(since, "since")
+    if until is not None:
+        where.append("r.created_at <= now() - make_interval(days => :until)")
+        params["until"] = _clamp_days(until, "until")
     if cursor is not None:
         where.append("r.id < :cursor")
         params["cursor"] = cursor
@@ -1706,19 +1856,166 @@ async def get_run(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> StudioRunOut
 
 @studio_flows_router.get("/runs/{run_id}/steps")
 async def get_run_steps(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> StudioStepPage:
+    """The run's steps with the usage and timings OB-T5's timeline draws.
+
+    The `usage_ledger` join is a LEFT one on purpose: only steps that spent
+    tokens have a ledger row, and a Set node is still a step worth showing.
+    """
     async with _tx(deps, ctx.workspace_id) as conn:
         await _fetch_run(conn, ctx.workspace_id, run_id)
         rows = (
             await conn.execute(
                 text(
-                    "SELECT step_index, node_id, node_type, status, output_ref,"
-                    " duration_ms, error FROM run_steps"
-                    " WHERE run_id = :id AND workspace_id = :ws ORDER BY step_index"
+                    "SELECT s.step_index, s.node_id, s.node_type, s.status, s.output_ref,"
+                    " s.duration_ms, s.error, s.tokens_in, s.tokens_out, s.cost_usd,"
+                    " s.updated_at AS finished_at, u.model, u.provider FROM run_steps s"
+                    " LEFT JOIN usage_ledger u"
+                    "   ON u.run_id = s.run_id AND u.node_id = s.node_id"
+                    " WHERE s.run_id = :id AND s.workspace_id = :ws ORDER BY s.step_index"
                 ),
                 {"id": run_id, "ws": ctx.workspace_id},
             )
         ).all()
-    return StudioStepPage(items=[StepOut(**dict(row._mapping)) for row in rows])
+    return StudioStepPage(items=[_studio_step_out(row) for row in rows])
+
+
+def _studio_step_out(row: Any) -> StudioStepOut:
+    finished_at = row.finished_at
+    duration_ms = row.duration_ms
+    return StudioStepOut(
+        step_index=row.step_index,
+        node_id=row.node_id,
+        node_type=row.node_type,
+        status=row.status,
+        output_ref=row.output_ref,
+        duration_ms=duration_ms,
+        error=row.error,
+        tokens_in=int(row.tokens_in or 0),
+        tokens_out=int(row.tokens_out or 0),
+        cost_usd=float(row.cost_usd or 0),
+        model=row.model,
+        provider=row.provider,
+        # Derived, not stored — see `StudioStepOut`. No duration, no window.
+        started_at=(
+            finished_at - timedelta(milliseconds=duration_ms)
+            if finished_at is not None and duration_ms is not None
+            else None
+        ),
+        finished_at=finished_at,
+    )
+
+
+@studio_flows_router.get("/runs/{run_id}/events")
+async def get_run_events(
+    run_id: str,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    after_seq: int = 0,
+    types: str | None = None,
+    limit: int = _EVENTS_DEFAULT_LIMIT,
+) -> RunEventPage:
+    """OB-T1: the run's persisted trace, in `seq` order.
+
+    This is what makes a finished run's story survive — the live Redis stream
+    (`…/stream`) expires 24 h after the run ends, this does not (until the
+    workspace's retention window). `types` is a comma-separated filter over the
+    §17.4 discriminator; `after_seq` is the cursor.
+
+    Every query carries the `created_at >=` bound partition pruning needs: the
+    run's own `created_at`, minus a day of slack for a run that crossed
+    midnight on a month boundary.
+    """
+    limit = max(1, min(limit, _EVENTS_MAX_LIMIT))
+    wanted = [kind for kind in (types or "").split(",") if kind.strip()]
+    params: dict[str, Any] = {
+        "id": run_id,
+        "ws": ctx.workspace_id,
+        "after_seq": after_seq,
+        "limit": limit,
+    }
+    where = [
+        "run_id = :id",
+        "workspace_id = :ws",
+        "created_at >= :floor",
+        "seq > :after_seq",
+    ]
+    if wanted:
+        where.append("event = ANY(:types)")
+        params["types"] = [kind.strip() for kind in wanted]
+    async with _tx(deps, ctx.workspace_id) as conn:
+        run = await _fetch_run(conn, ctx.workspace_id, run_id)
+        params["floor"] = run.created_at - timedelta(days=1)
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT seq, event, member, iteration, step_id, created_at, payload"
+                    f" FROM run_events WHERE {' AND '.join(where)}"
+                    " ORDER BY seq LIMIT :limit"
+                ),
+                params,
+            )
+        ).all()
+    items = [RunEventOut(**dict(row._mapping)) for row in rows]
+    return RunEventPage(
+        items=items,
+        next_after_seq=items[-1].seq if len(items) == limit else None,
+    )
+
+
+@studio_flows_router.get("/runs/{run_id}/events/{seq}/payload")
+async def get_run_event_payload(
+    run_id: str, seq: int, ctx: WorkspaceDep, deps: DepsDep
+) -> RunEventPayloadOut:
+    """OB-T2: the captured prompt and response behind one `llm_call` event.
+
+    Addressed by `(run_id, seq)` — never by a client-supplied object key. The
+    stored event row is what resolves the key, so a caller cannot walk out of
+    this run's prefix into another run's (or another tenant's) objects; RLS
+    scopes the row lookup to the caller's workspace on top of that.
+
+    Visibility equals step-output visibility (OB-D2): anyone who can read this
+    run's outputs can read its prompts, which is exactly what turning capture
+    on means for a workspace.
+    """
+    if deps.object_store is None:
+        raise ApiError(500, "internal", "object store is unavailable")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        run = await _fetch_run(conn, ctx.workspace_id, run_id)
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT payload FROM run_events"
+                    " WHERE run_id = :id AND workspace_id = :ws AND seq = :seq"
+                    " AND created_at >= :floor"
+                ),
+                {
+                    "id": run_id,
+                    "ws": ctx.workspace_id,
+                    "seq": seq,
+                    "floor": run.created_at - timedelta(days=1),
+                },
+            )
+        ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"run {run_id} has no trace event {seq}")
+    payload = row.payload if isinstance(row.payload, dict) else {}
+    ref = payload.get("payload_ref")
+    if not isinstance(ref, str) or not ref:
+        raise ApiError(404, "not_found", f"trace event {seq} captured no payload")
+    body = await deps.object_store.get_bytes(ref)
+    if body is None:
+        # Retention or a GDPR erase reclaimed the body while the slim event row
+        # is still inside its own window — a gap, not an error.
+        raise ApiError(404, "not_found", "the captured payload is no longer stored")
+    document = json.loads(body)
+    return RunEventPayloadOut(
+        seq=seq,
+        model=str(payload.get("model") or ""),
+        provider=str(payload.get("provider") or ""),
+        truncated=bool(document.get("truncated", False)),
+        messages=document.get("messages") or [],
+        completion=document.get("completion") or {},
+    )
 
 
 @studio_flows_router.get("/runs/{run_id}/nodes/{node_id}/output")

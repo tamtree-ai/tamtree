@@ -17,8 +17,8 @@ policy-preview judge call), so only `tamtree_app` gets a grant.
 
 from alembic import op
 
-revision = "0056"
-down_revision = "0055"
+revision = "0058"
+down_revision = "0057"
 branch_labels = None
 depends_on = None
 

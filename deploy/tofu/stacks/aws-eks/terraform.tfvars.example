@@ -1,0 +1,85 @@
+# Copy to terraform.tfvars and fill in. `.gitignore` keeps *.tfvars out of the
+# repo; this example is the exception and must never gain a real value.
+#
+# There is no AWS credential variable on purpose. Authenticate the way you
+# already do — an SSO profile, an assumed role, an instance profile:
+#
+#   export AWS_PROFILE=my-profile
+#   aws sso login --profile my-profile
+
+domain = "tamtree.example.com"
+region = "eu-central-1"
+
+# -- Cluster ------------------------------------------------------------------
+
+# m7g.large is Graviton (arm64) and ~20% cheaper than the x86 equivalent for the
+# same 2 vCPU / 8 GB. The published image is multi-arch, so this works — but if
+# you switch to x86 you must change BOTH of these or nodes come up unable to run
+# it.
+# node_instance_types = ["m6i.large"]
+# node_ami_type       = "AL2023_x86_64_STANDARD"
+
+# Narrow the Kubernetes API to your office or VPN. The default is everywhere,
+# which is EKS's own default and worth changing.
+# cluster_public_access_cidrs = ["203.0.113.4/32"]
+
+# One NAT gateway per AZ instead of one shared. +~$33/mo each.
+# ha_nat = true
+
+# -- Database -----------------------------------------------------------------
+
+# Leave postgres_version at the major-only "16" unless you have a reason: the
+# app needs pgvector >= 0.7 and older 16.x minors ship 0.5.
+# db_instance_class = "db.m7g.large"
+
+# Synchronous standby with automatic failover. Roughly doubles the instance
+# bill; turns an AZ failure from a restore into a failover.
+# db_multi_az = true
+
+# -- Temporal -----------------------------------------------------------------
+
+# self_hosted (default) runs the official Temporal chart against the RDS
+# instance this stack builds. "bundled" is the chart's demo container — fine for
+# an afternoon, wrong for anything else.
+#
+# "cloud" is REFUSED at plan time: Temporal Cloud requires mTLS or an API key on
+# every connection and the application's Temporal client supports neither.
+# temporal_mode = "bundled"
+
+# -- Ingress, TLS, DNS --------------------------------------------------------
+
+# cert-manager plus a Let's Encrypt ClusterIssuer. Off by default — many people
+# already run cert-manager cluster-wide or terminate TLS at an ACM certificate.
+# With it off you must create the TLS Secret yourself.
+# install_cert_manager = true
+# acme_email           = "ops@example.com"
+
+# external-dns writing records into Route 53. Off by default because it needs
+# write access to your zone.
+# install_external_dns = true
+# route53_zone_id      = "Z0123456789ABCDEFGHIJ"
+
+# -- Application --------------------------------------------------------------
+
+# Pin the chart. An unpinned chart means the next apply can roll out a different
+# application than the one you reviewed.
+# chart_version = "0.1.0"
+# image_tag     = "v0.1.0"
+
+# Generate these and keep them somewhere other than the state file. Left empty
+# the stack generates them — fine for a first install, wrong for anything you
+# intend to restore from backup, because losing the root key makes every stored
+# credential unreadable.
+#   openssl rand -base64 32
+# root_key   = "..."
+# jwt_secret = "..."
+
+# Which sizing preset to layer under the generated values (docs/ops/sizing.md).
+# preset = "large"
+
+# Anything this stack does not model, merged last:
+# extra_values = <<-EOT
+#   workers:
+#     default:
+#       replicas: 4
+# EOT

@@ -18,6 +18,42 @@ data:
   TAMTREE_S3_ENDPOINT_URL: {{ include "tamtree.s3EndpointUrl" . | quote }}
   TAMTREE_S3_REGION: {{ .Values.config.objectStore.region | quote }}
   TAMTREE_QDRANT_URL: {{ .Values.config.qdrantUrl | quote }}
+  # Plugin set (SEC-G1): loading is boot-only and doubly gated — installed in
+  # the image AND named here. Empty means allow-all, so any shared install
+  # should set it.
+  TAMTREE_PLUGINS_ALLOWED: {{ .Values.config.pluginsAllowed | quote }}
+  # self_host | hosted. `hosted` refuses subprocess Code nodes, the in-editor
+  # Run Code endpoint, curated Media, and the plugin-set surface.
+  TAMTREE_DEPLOYMENT_PROFILE: {{ .Values.config.deploymentProfile | quote }}
+  TAMTREE_LOG_LEVEL: {{ .Values.config.logLevel | quote }}
+  # 0 = off. The worker has no HTTP server of its own, so this is what makes it
+  # serve /metrics at all; the api serves them regardless.
+  TAMTREE_METRICS_PORT: {{ .Values.config.metricsPort | quote }}
+  TAMTREE_ALLOW_WORKSPACE_CREATE: {{ .Values.config.allowWorkspaceCreate | quote }}
+  # Code-node package cache: up to this many MB per package set, under an
+  # unsized /tmp emptyDir. Size the node's ephemeral disk accordingly
+  # (docs/ops/sizing.md).
+  TAMTREE_PKG_CACHE: {{ .Values.config.codePackages.cacheDir | quote }}
+  TAMTREE_CODE_PKG_SET_MAX_MB: {{ .Values.config.codePackages.setMaxMb | quote }}
+  TAMTREE_BINARY_GC_TTL_DAYS: {{ .Values.config.binaryGcTtlDays | quote }}
+  TAMTREE_ASSET_PRESIGN: {{ .Values.config.assets.presign | quote }}
+  TAMTREE_ASSET_URL_TTL_S: {{ .Values.config.assets.urlTtlSeconds | quote }}
+  TAMTREE_MIN_POLL_INTERVAL_MINUTES: {{ .Values.config.polling.minIntervalMinutes | quote }}
+  TAMTREE_MAX_POLLING_TRIGGERS_PER_WORKSPACE: {{ .Values.config.polling.maxTriggersPerWorkspace | quote }}
+  # `int64` before `quote`, and it is load-bearing. Helm parses YAML numbers as
+  # float64, so a value this large renders as "1.048576e+07"; pydantic then
+  # refuses it as an int and the migrate Job plus every app pod dies at boot —
+  # i.e. the whole chart fails to install. Any integer above ~1e6 added to this
+  # ConfigMap needs the same treatment.
+  TAMTREE_MAX_POLL_RESPONSE_BYTES: {{ .Values.config.polling.maxResponseBytes | int64 | quote }}
+  # Trace export. Nothing leaves the cluster unless an exporter is named (D7).
+  # Credentials belong in OTEL_EXPORTER_OTLP_HEADERS via extraEnvFrom, never
+  # here — a ConfigMap is not a Secret.
+  OTEL_TRACES_EXPORTER: {{ .Values.config.otel.tracesExporter | quote }}
+  OTEL_EXPORTER_OTLP_ENDPOINT: {{ .Values.config.otel.endpoint | quote }}
+  OTEL_SERVICE_NAME: {{ .Values.config.otel.serviceName | quote }}
+  # Sends prompt and completion TEXT to the exporter. Separate opt-in.
+  TAMTREE_OTEL_CONTENT: {{ .Values.config.otel.captureContent | quote }}
   # readOnlyRootFilesystem (SEC-D2): route temp + library caches to the writable
   # /tmp emptyDir instead of the read-only image home (/app).
   TMPDIR: /tmp

@@ -25,11 +25,13 @@ from tamtree_engine.stores import (
     ModelResolver,
     ObjectStore,
     OutputDeliverer,
+    PartitionMaintainer,
     PluginGate,
     PromotionGateway,
     RunStore,
     SegmentRunner,
     SkillScanGateway,
+    TraceStore,
 )
 
 NAMESPACE_RUNS = "tamtree-runs"
@@ -73,6 +75,8 @@ class RuntimeContext:
     deliverer: OutputDeliverer | None = None
     runs: RunStore | None = None  # §6.2 lifecycle writer (worker = single writer)
     events: EventPublisher | None = None  # §6.10 lifecycle stream + token channel
+    traces: TraceStore | None = None  # OB-T1 persisted-trace retention sweep
+    partitions: PartitionMaintainer | None = None  # OB2-T6 §10.4 monthly partition roll
     models: ModelResolver | None = None  # model-profile source for AI nodes (P4.2)
     crew: SegmentRunner | None = None  # deepagents harness seam (P4.3, §6.4)
     plugins: PluginGate | None = None  # §17.8 per-workspace plugin enablement (P5.7)

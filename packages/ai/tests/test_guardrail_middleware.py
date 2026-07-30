@@ -171,7 +171,7 @@ class RecordingEvents:
     def __init__(self) -> None:
         self.lifecycle: list[RunEvent] = []
 
-    async def publish(self, event: RunEvent) -> str:
+    async def publish(self, event: RunEvent, *, workspace_id: str = "ws") -> str:
         self.lifecycle.append(event)
         return f"1-{len(self.lifecycle)}"
 
@@ -245,6 +245,11 @@ async def test_input_block_short_circuits_the_model() -> None:
     assert model.calls == []  # the injected input never reached the model
     assert [(e.detector, e.direction, e.action) for e in source.events] == [("inj", "in", "block")]
     assert [e.rule for e in events.guardrail()] == ["inj"]
+    # OB2-T7: a crew segment records no step, so the flow pair is the only
+    # dimension its verdicts can ever be grouped by.
+    assert [(e.step_id, e.flow_id, e.flow_version) for e in source.events] == [
+        ("crew", "flow-crew", 1)
+    ]
 
 
 async def test_output_redaction_rewrites_the_reply() -> None:

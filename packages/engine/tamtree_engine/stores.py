@@ -30,6 +30,7 @@ if TYPE_CHECKING:
         CodePackageResolveResult,
         EvalCaseOutcome,
         EvalPlan,
+        GuardrailDriftTarget,
         IngestPlan,
         IngestResult,
         OnlineEvalTarget,
@@ -61,10 +62,12 @@ __all__ = [
     "ObjectStore",
     "ObjectStoreTenantError",
     "OutputDeliverer",
+    "PartitionMaintainer",
     "PluginGate",
     "RunStore",
     "SegmentRunner",
     "SkillScanGateway",
+    "TraceStore",
     "WorkspaceObjectStore",
     "draft_definition_key",
     "nested_trigger_input_key",
@@ -537,6 +540,16 @@ class GuardrailGateway(Protocol):
 
     async def record_event(self, record: "GuardrailEventRecord") -> None: ...
 
+    async def drift_targets(self) -> list["GuardrailDriftTarget"]:
+        """OB2-T9: the workspaces this drift tick should visit, with their
+        thresholds. The one cross-tenant read in the guardrail path — it asks
+        *which* tenants to visit and reads nothing about a decision."""
+        ...
+
+    async def detect_drift(self, target: "GuardrailDriftTarget") -> list[str]:
+        """One workspace's drift pass; returns the alerts that rose."""
+        ...
+
     async def chunk_texts(self, workspace_id: str, chunk_ids: list[str]) -> list[str]: ...
 
     async def policy_docs(self, workspace_id: str) -> list[dict[str, Any]]:
@@ -711,13 +724,52 @@ class EventPublisher(Protocol):
     """§6.10 event fan-out. Lifecycle events ride the replayable Redis
     Stream (`run:{id}:events`); implementations assign the per-run monotonic
     `seq` and return the stream position (the SSE `id:`). Token deltas ride
-    best-effort pub/sub, excluded from replay."""
+    best-effort pub/sub, excluded from replay.
 
-    async def publish(self, event: "RunEvent") -> str: ...
+    `workspace_id` is required on `publish` (OB-T1): a `RunEvent` carries only
+    its `run_id`, but the implementation that also *persists* the event writes
+    an RLS-scoped row, and no non-owner role can look the workspace up from
+    the run without already knowing it. Every publish site is inside an
+    activity or HTTP handler that has the run in scope, so the caller passes
+    what it already holds rather than the sink re-deriving it."""
+
+    async def publish(self, event: "RunEvent", *, workspace_id: str) -> str: ...
 
     async def publish_token(self, event: "TokenEvent") -> None: ...
 
     async def close_run(self, run_id: str) -> None: ...  # start the 24 h post-terminal TTL
+
+
+@runtime_checkable
+class TraceStore(Protocol):
+    """OB-T1 (WS7) trace lifecycle seam: the persisted `run_events` trace has a
+    per-workspace retention window, swept by the daily `TraceRetentionWorkflow`
+    tick. Row-level deletes, not partition drops — the worker's login is
+    deliberately a non-owner (§10.1) and only the owner may drop a partition."""
+
+    async def purge_expired_events(
+        self, *, now: "datetime", max_deletes_per_workspace: int
+    ) -> int: ...
+
+    async def capture_prompts_enabled(self, workspace_id: str) -> bool:
+        """OB-T2: whether this workspace stores each model call's prompt and
+        response. Read per segment, not at boot, so a toggle takes effect on
+        the next run without restarting a worker."""
+        ...
+
+
+@runtime_checkable
+class PartitionMaintainer(Protocol):
+    """OB2-T6 (§10.4) partition maintenance seam: keep the monthly partitions
+    of the append-heavy tables ahead of the clock, swept by the daily
+    `PartitionMaintenanceWorkflow` tick.
+
+    The mirror image of `TraceStore`'s constraint — the worker may not own the
+    DDL either way, so the implementation borrows the privilege from the table
+    owner rather than holding it. Returns the number of partitions this call
+    created, so a steady-state tick reports 0."""
+
+    async def ensure_partitions(self, *, now: "datetime", months_ahead: int) -> int: ...
 
 
 class InMemoryFlowProvider:

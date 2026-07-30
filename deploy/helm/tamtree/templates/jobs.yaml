@@ -129,11 +129,20 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       securityContext:
-        {{- include "tamtree.podSecurityContext" . | nindent 8 }}
+        {{- include "tamtree.thirdPartyPodSecurityContext" (dict "root" . "uid" .Values.temporal.adminToolsRunAsUser) | nindent 8 }}
       containers:
         - name: temporal-namespaces
           image: {{ .Values.temporal.adminToolsImage }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # NO `imagePullPolicy: .Values.image.pullPolicy` here. That value
+          # describes the *Tamtree* image; this is a third-party one that always
+          # comes from a registry. Local and kind workflows side-load the app
+          # image and set `image.pullPolicy=Never`, which made Kubernetes refuse
+          # to pull admin-tools (`ErrImageNeverPull`), so the namespaces were
+          # never created and every worker crash-looped on "Namespace
+          # tamtree-runs is not found" — a failure that reads as a Temporal
+          # problem and is really a pull-policy one. Same class as the uid bug
+          # P5.2 fixed two lines up: app settings applied to someone else's
+          # image. Default (IfNotPresent) is correct.
           env:
             - name: TEMPORAL_ADDRESS
               value: {{ include "tamtree.temporalAddress" . | quote }}

@@ -1,29 +1,76 @@
 /**
  * /runs/:id — the run detail (P2.7): what happened, step by step, from
- * `run_steps` — per-node status, durations, and the persisted output items
- * for any selected step. Polls while the run is still moving; long-finished
- * runs read the same endpoints, so no event stream is needed (§6.10 row ⑥).
+ * `run_steps` — per-node status, durations, token/cost usage, and the
+ * persisted output items for any selected step, over a timeline showing where
+ * the run's wall-clock actually went (OB-T5).
+ *
+ * **Live runs follow the §17.4 stream** rather than polling every second: a
+ * `step_start`/`step_complete` refetches the step rows, so the page reacts to
+ * the run instead of asking after it. Polling stays as the fallback — if the
+ * stream errors, or the browser never opened one, the original 1 s cadence
+ * takes over — and a finished run reads the same endpoints with neither
+ * (§6.10 row ⑥).
  */
 
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 
+import { AgentTracePanel, hasAgentTrace } from '../components/AgentTracePanel';
 import { RunStatusBadge, startedByLabel } from '../components/RunStatusBadge';
+import { TrustStatusBadge } from '../components/TrustStatusBadge';
+import { RunTimeline } from '../components/RunTimeline';
 import { Button } from '../components/ui/button';
 import { fieldClass } from '../components/ui/input';
 import { Modal } from '../components/ui/modal';
 import { KIND_TILE } from '../editor/tiles';
 import type { NodeManifest } from '../editor/types';
+import { useRunStream } from '../hooks/useRunStream';
 import { api } from '../lib/api';
 import { listEvalSuites, seedCaseFromRun } from '../lib/evals';
-import { getNodeOutput, getRun, getRunSteps, type StepOut } from '../lib/flows';
-import { formatDuration, formatTimestamp, runDurationMs } from '../lib/format';
+import { listRunTraceLinks } from '../lib/observability';
+import {
+  getNodeOutput,
+  getRun,
+  getRunEvents,
+  getRunSteps,
+  type RunEventOut,
+  type StepOut,
+  type StudioRun,
+} from '../lib/flows';
+import {
+  formatDuration,
+  formatTimestamp,
+  formatTokens,
+  formatUsd,
+  runDurationMs,
+} from '../lib/format';
 import { createProposal, type CreateProposalBody } from '../lib/proposals';
 import { cn } from '../lib/utils';
 
 const TERMINAL_RUN = new Set(['succeeded', 'failed', 'cancelled']);
 const POLL_MS = 1000;
+
+/** Stream frames that mean the step rows have changed underneath us. */
+const STEP_EVENTS = new Set(['step_start', 'step_complete', 'run_complete', 'run_failed']);
+
+/**
+ * The run's usage. The run row's rollup is server truth, but it is only
+ * written in the terminal transition — so while a run is still going we sum
+ * the steps we have, and switch to the authoritative total once it lands.
+ */
+export function runUsage(
+  run: Pick<StudioRun, 'tokens_in' | 'tokens_out' | 'total_cost_usd' | 'status'>,
+  steps: StepOut[],
+): { tokens: number; cost: number } {
+  if (TERMINAL_RUN.has(run.status) && (run.tokens_in || run.tokens_out || run.total_cost_usd)) {
+    return { tokens: run.tokens_in + run.tokens_out, cost: run.total_cost_usd };
+  }
+  return {
+    tokens: steps.reduce((sum, step) => sum + step.tokens_in + step.tokens_out, 0),
+    cost: steps.reduce((sum, step) => sum + step.cost_usd, 0),
+  };
+}
 
 /** The step worth opening first: the failure if there is one, else the last. */
 export function autoPickStep(steps: StepOut[]): StepOut | null {
@@ -243,16 +290,38 @@ function Stat({ k, v, d }: { k: string; v: string; d: string }) {
   );
 }
 
+/**
+ * What a step spent (OB-T5). Silent for steps that never called a model —
+ * a data node showing "0 tokens · free" is noise, not information.
+ */
+function StepUsage({ step }: { step: StepOut }) {
+  const tokens = step.tokens_in + step.tokens_out;
+  if (tokens === 0 && step.cost_usd === 0 && !step.model) return null;
+  return (
+    <span className="mt-1 flex flex-wrap items-center gap-1.5 text-[11.5px] text-ink-3">
+      {step.model && (
+        <span className="rounded bg-surface-2 px-1.5 py-0.5 font-mono">{step.model}</span>
+      )}
+      {tokens > 0 && <span className="tabular-nums">{formatTokens(tokens)} tokens</span>}
+      {step.cost_usd > 0 && <span className="tabular-nums">{formatUsd(step.cost_usd)}</span>}
+    </span>
+  );
+}
+
 function StepInspector({
   runId,
   step,
   index,
   displayName,
+  traceEvents,
+  traceLoading,
 }: {
   runId: string;
   step: StepOut;
   index: number;
   displayName: string;
+  traceEvents: RunEventOut[];
+  traceLoading: boolean;
 }) {
   const finished = step.status === 'succeeded' || step.status === 'failed';
   const output = useQuery({
@@ -314,6 +383,14 @@ function StepInspector({
             ))}
           </>
         )}
+        {hasAgentTrace(step) && (
+          <AgentTracePanel
+            runId={runId}
+            step={step}
+            events={traceEvents}
+            loading={traceLoading}
+          />
+        )}
         {finished && (
           <div className="mt-3 flex items-center gap-2 border-t border-hairline pt-3">
             <Button variant="ghost" size="sm" onClick={() => setAction('case')}>
@@ -348,6 +425,9 @@ function StepInspector({
 export function RunDetailPage() {
   const { id = '' } = useParams();
   const [picked, setPicked] = useState<string | null>(null);
+  // Flips on any stream error, and never back: once we have fallen back to
+  // polling, staying there is cheaper than flapping between the two.
+  const [streamFailed, setStreamFailed] = useState(false);
 
   const runQuery = useQuery({
     queryKey: ['run', id],
@@ -362,13 +442,61 @@ export function RunDetailPage() {
   const stepsQuery = useQuery({
     queryKey: ['run-steps', id],
     queryFn: () => getRunSteps(id),
-    refetchInterval: terminal ? false : POLL_MS,
+    // The stream drives refetches while it is healthy; polling is the fallback.
+    refetchInterval: terminal || !streamFailed ? false : POLL_MS,
   });
   // The run can flip terminal between two step polls; fetch the final rows.
   const refetchSteps = stepsQuery.refetch;
+  const refetchRun = runQuery.refetch;
   useEffect(() => {
     if (terminal) void refetchSteps();
   }, [terminal, refetchSteps]);
+
+  const onStreamEvent = useCallback(
+    (data: unknown) => {
+      const name =
+        typeof data === 'object' && data !== null && 'event' in data
+          ? (data as { event?: unknown }).event
+          : undefined;
+      if (typeof name !== 'string') return;
+      // Token deltas are the chat surface's business, not this page's.
+      if (STEP_EVENTS.has(name)) {
+        void refetchSteps();
+        if (name === 'run_complete' || name === 'run_failed') void refetchRun();
+      } else if (name === 'usage') {
+        void refetchRun();
+      }
+    },
+    [refetchSteps, refetchRun],
+  );
+
+  useRunStream(terminal ? null : id, {
+    onEvent: onStreamEvent,
+    onTerminal: () => {
+      void refetchRun();
+      void refetchSteps();
+    },
+    onError: () => setStreamFailed(true),
+    enabled: !terminal && !streamFailed,
+  });
+
+  // OB-T6: one fetch per run, sliced per step in the panel. Pre-feature runs
+  // and runs with no agent steps simply come back empty — never an error.
+  const traceQuery = useQuery({
+    queryKey: ['run-events', id],
+    queryFn: () => getRunEvents(id),
+    refetchInterval: terminal ? false : POLL_MS * 3,
+  });
+
+  // OB2-T14: empty unless this workspace exports to a platform whose trace page
+  // can be addressed. `retry: false` because the common non-answer is a 404
+  // (the operator never enabled workspace export) and retrying it is noise.
+  const traceLinksQuery = useQuery({
+    queryKey: ['run-trace-links', id],
+    queryFn: () => listRunTraceLinks(id),
+    retry: false,
+    staleTime: 60_000,
+  });
 
   const manifestsQuery = useQuery({
     queryKey: ['node-types'],
@@ -392,6 +520,11 @@ export function RunDetailPage() {
 
   const run = runQuery.data;
   const steps = stepsQuery.data?.items ?? [];
+  const usage = runUsage(run, steps);
+  const traceEvents = traceQuery.data?.items ?? [];
+  const traceLinks = Array.isArray(traceLinksQuery.data) ? traceLinksQuery.data : [];
+  const stepLabel = (step: StepOut) =>
+    manifests.get(step.node_type)?.display_name ?? step.node_type;
   const selected = (picked && steps.find((step) => step.node_id === picked)) || autoPickStep(steps);
   const failedIndex = steps.findIndex((step) => step.status === 'failed');
   const progressDetail =
@@ -411,29 +544,91 @@ export function RunDetailPage() {
           <div className="flex items-center gap-2.5">
             <h1 className="font-display text-xl font-semibold text-ink">{run.flow_name}</h1>
             <RunStatusBadge status={run.status} />
+            {/* OB2-T8: what the checks did to this run, next to how it ended —
+                the two are independent, and a blocked run that still succeeded
+                is exactly the case a single badge would misreport. */}
+            <TrustStatusBadge status={run.trust_status} />
           </div>
           <p className="mt-1 text-sm text-ink-3">
             Started by {startedByLabel(run)} · {formatTimestamp(run.created_at)} ·{' '}
             <span className="font-mono text-[12.5px]">run_{run.id.slice(0, 8)}</span>
           </p>
         </div>
-        <Link
-          to={`/flows/${run.flow_id}/edit`}
-          className="rounded border border-hairline bg-surface px-3 py-1.5 text-[13px] font-semibold text-ink-2 hover:bg-surface-2"
-        >
-          Open workflow
-        </Link>
+        <div className="flex items-center gap-2">
+          {/* OB2-T14: only the platforms this workspace actually exports to,
+              and only where the vendor's trace page can be addressed — the
+              server answers with an empty list otherwise, and nothing renders. */}
+          {traceLinks.map((link) => (
+            <a
+              key={link.connector_id}
+              href={link.url}
+              target="_blank"
+              rel="noreferrer noopener"
+              className="rounded border border-hairline bg-surface px-3 py-1.5 text-[13px] font-semibold text-ink-2 hover:bg-surface-2"
+            >
+              Open in {link.name}
+            </a>
+          ))}
+          <Link
+            to={`/flows/${run.flow_id}/edit`}
+            className="rounded border border-hairline bg-surface px-3 py-1.5 text-[13px] font-semibold text-ink-2 hover:bg-surface-2"
+          >
+            Open workflow
+          </Link>
+        </div>
       </div>
 
-      <div className="mt-6 grid gap-4 sm:grid-cols-3">
+      <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Stat k="Progress" v={`${steps.length} step${steps.length === 1 ? '' : 's'}`} d={progressDetail} />
         <Stat
           k="Duration"
           v={formatDuration(runDurationMs(run))}
           d={run.status === 'running' ? 'and counting' : 'from start to finish'}
         />
+        <Stat
+          k="Usage"
+          v={formatUsd(usage.cost)}
+          d={usage.tokens > 0 ? `${formatTokens(usage.tokens)} tokens` : 'no model calls'}
+        />
         <Stat k="Version" v={run.flow_version === 0 ? 'Draft' : `v${run.flow_version}`} d="what this run executed" />
       </div>
+
+      {steps.length > 0 && (
+        <div className="mt-6 rounded border border-hairline bg-surface shadow-card">
+          <div className="flex items-center justify-between border-b border-hairline px-4.5 py-3">
+            <h2 className="text-[14.5px] font-[650] text-ink">Where the time went</h2>
+            <span className="text-[12px] text-ink-3">each bar is one step, to scale</span>
+          </div>
+          <RunTimeline
+            steps={steps}
+            label={stepLabel}
+            selectedNodeId={selected?.node_id ?? null}
+            onSelect={setPicked}
+          />
+        </div>
+      )}
+
+      {/* A crew run records no steps — a crew flow only runs through a
+          conversation, and a crew segment writes no StepRecord — so its trace
+          has no step to hang off. Without this the agent's whole story would
+          be unreachable for exactly the runs it was written for. */}
+      {steps.length === 0 && traceEvents.length > 0 && (
+        <div className="mt-6 rounded border border-hairline bg-surface shadow-card">
+          <div className="flex items-center justify-between border-b border-hairline px-4.5 py-3">
+            <h2 className="text-[14.5px] font-[650] text-ink">What the agent did</h2>
+            <span className="text-[12px] text-ink-3">this run worked as one agent, not steps</span>
+          </div>
+          <div className="p-4.5">
+            <AgentTracePanel
+              runId={run.id}
+              step={null}
+              events={traceEvents}
+              loading={traceQuery.isLoading}
+              standalone
+            />
+          </div>
+        </div>
+      )}
 
       <div className="mt-6 grid items-start gap-4 lg:grid-cols-[1.1fr_0.9fr]">
         <div className="rounded border border-hairline bg-surface shadow-card">
@@ -443,10 +638,16 @@ export function RunDetailPage() {
           </div>
           {steps.length === 0 && (
             <p className="px-4.5 py-6 text-[12.5px] text-ink-3">
-              {terminal ? 'No steps were recorded for this run.' : 'Waiting for the first step…'}
+              {!terminal
+                ? 'Waiting for the first step…'
+                : traceEvents.length > 0
+                  ? // Not an absence to explain away: this run genuinely had no
+                    // steps, and its story is in the panel above.
+                    'This run worked as a single agent — see what it did above.'
+                  : 'No steps were recorded for this run.'}
             </p>
           )}
-          <div>
+          <div data-testid="step-list">
             {steps.map((step, index) => {
               const manifest = manifests.get(step.node_type);
               const tile = KIND_TILE[manifest?.kind ?? 'action'];
@@ -476,6 +677,7 @@ export function RunDetailPage() {
                     <span className="block truncate font-mono text-[12px] text-ink-3">
                       {step.node_id ?? '—'}
                     </span>
+                    <StepUsage step={step} />
                   </span>
                   <span className="flex shrink-0 items-center gap-2.5">
                     <span className="tabular-nums text-[12px] text-ink-3">
@@ -495,6 +697,8 @@ export function RunDetailPage() {
             step={selected}
             index={steps.indexOf(selected)}
             displayName={manifests.get(selected.node_type)?.display_name ?? selected.node_type}
+            traceEvents={traceEvents}
+            traceLoading={traceQuery.isLoading}
           />
         ) : (
           <div className="rounded border border-dashed border-hairline-2 bg-surface p-6 text-center text-[12.5px] text-ink-3">

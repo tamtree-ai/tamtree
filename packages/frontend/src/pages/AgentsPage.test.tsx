@@ -181,11 +181,71 @@ describe('AgentsPage', () => {
     expect(screen.getByText('v3')).toBeTruthy();
   });
 
-  it('shows the empty state before any agent exists', async () => {
+  it('shows the empty state before any agent exists, with a secondary templates link (D-AI20)', async () => {
     stubApi({ items: [] });
     mount();
     expect(await screen.findByText('No agents yet.')).toBeTruthy();
     expect(screen.getByText('Create your first agent')).toBeTruthy();
+    expect(screen.getByRole('link', { name: /browse agent templates/i })).toHaveAttribute(
+      'href',
+      '/templates',
+    );
+  });
+
+  it('shows skeleton cards and a non-zero-looking stat strip while the agent list is still loading', async () => {
+    let resolveAgents!: (response: Response) => void;
+    const pendingAgents = new Promise<Response>((resolve) => {
+      resolveAgents = resolve;
+    });
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('/api/agents/rollup')) {
+        return Promise.resolve(
+          new Response(JSON.stringify(rollup([])), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return pendingAgents;
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { container } = mount();
+
+    // Still pending: skeleton cards render (never a bare "Loading…" line, never a real
+    // agent name, never a zeroed stat strip — the strip's own skeletons cover that).
+    expect(container.querySelectorAll('.skeleton').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Support Lead')).toBeNull();
+    expect(screen.queryByText('0')).toBeNull();
+
+    resolveAgents(
+      new Response(JSON.stringify({ items: [agent({})] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    expect(await screen.findByText('Support Lead')).toBeTruthy();
+  });
+
+  it('degrades to — in the stat strip when the rollup fetch fails, without blanking the agent list', async () => {
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('/api/agents/rollup')) {
+        return Promise.resolve(new Response(null, { status: 500 }));
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ items: [agent({})] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    mount();
+
+    expect(await screen.findByText('Support Lead')).toBeTruthy();
+    expect(screen.getAllByText('—').length).toBeGreaterThan(0);
   });
 
   it('shows "No description yet" for an agent with no description, and omits the sparkline/workflow chip with no runs', async () => {
@@ -286,6 +346,20 @@ describe('AgentsPage', () => {
 
     expect(screen.getByText('Default Agent')).toBeTruthy();
     expect(screen.queryByText('Sonnet Agent')).toBeNull();
+  });
+
+  it('shows a distinct empty-filter state with a Clear filters action that restores the list', async () => {
+    stubApi({ items: [agent({ name: 'Support Lead' })] });
+    mount();
+    await screen.findByText('Support Lead');
+
+    fireEvent.change(screen.getByLabelText('Search agents'), { target: { value: 'no-such-agent' } });
+    expect(await screen.findByText('No agents match these filters.')).toBeTruthy();
+    expect(screen.queryByText('No agents yet.')).toBeNull(); // distinct copy, not the empty-workspace state
+
+    fireEvent.click(screen.getByText('Clear filters'));
+    expect(await screen.findByText('Support Lead')).toBeTruthy();
+    expect(screen.getByLabelText('Search agents')).toHaveValue('');
   });
 
   it('sorts by name, then by most used', async () => {

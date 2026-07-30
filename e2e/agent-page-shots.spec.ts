@@ -89,7 +89,7 @@ async function shootSequence(page: Page, scheme: 'light' | 'dark') {
   // 2 — the picker in browse mode: one row per source, nothing loaded until a
   //     group is expanded. This is the shot that shows what 40 servers look like.
   const tools = page
-    .locator('div.scroll-mt-20', {
+    .locator('section.scroll-mt-20', {
       has: page.getByRole('heading', { name: /^Tools\b/ }),
     })
     .first();

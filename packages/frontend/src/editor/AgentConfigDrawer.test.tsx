@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { AGENT_SECTION_ANCHORS } from '../components/attachments/agent-anchors';
 import type { Agent } from '../lib/agents';
 import { AgentConfigDrawer } from './AgentConfigDrawer';
 import { AgentReadthrough } from './AgentReadthrough';
@@ -131,6 +132,20 @@ describe('AgentConfigDrawer', () => {
     expect(scrollIntoView.mock.instances[0]).toBe(container.ownerDocument.getElementById(
       'agent-guardrails',
     ));
+  });
+
+  it('resolves every AGENT_SECTION_ANCHORS id in the drawer variant (task 5.8)', async () => {
+    // No `facet` at all — every section renders regardless of which tile was
+    // clicked, so this proves the ids exist in the compact-density DOM, not
+    // just that the one requested facet scrolls correctly (the two tests
+    // below cover scrolling for `guardrails` and `model`).
+    stubApi();
+    const { container } = mount(<AgentConfigDrawer agentId="agent_1" onClose={vi.fn()} />);
+
+    await screen.findByRole('textbox', { name: 'Instructions' });
+    for (const id of Object.values(AGENT_SECTION_ANCHORS)) {
+      expect(container.ownerDocument.getElementById(id)).not.toBeNull();
+    }
   });
 
   it('opens the Advanced-settings disclosure before scrolling to a facet inside it', async () => {

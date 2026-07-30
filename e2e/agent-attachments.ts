@@ -11,7 +11,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 
 /** The card for one capability section inside a page or drawer. */
 export function attachmentSection(scope: Locator, page: Page, title: string): Locator {
-  return scope.locator('div.scroll-mt-20', {
+  return scope.locator('section.scroll-mt-20', {
     has: page.getByRole('heading', { name: title, exact: true }),
   });
 }

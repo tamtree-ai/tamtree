@@ -1,7 +1,8 @@
 /**
  * WS5 route map: /login /dashboard /flows /flows/{id}/edit /runs /runs/{id}
- * /agents /agents/{id} /tools /models /skills /personas /trust /trust/policies/{id}
- * /knowledge /evals /budgets /settings/* — everything except /login and /register
+ * /agents /agents/{id} /tools /models /skills /skills/{id} /personas /trust
+ * /trust/policies/{id} /knowledge /evals /budgets /settings/* — everything
+ * except /login and /register
  * sits behind the session gate inside the studio shell. `/policies`,
  * `/policies/{id}` and `/guardrails` permanently redirect into `/trust`
  * (TC-D1 — one page for policies and guardrails together).
@@ -37,6 +38,7 @@ import { RoutingPage } from './pages/RoutingPage';
 import { RunDetailPage } from './pages/RunDetailPage';
 import { RunsPage } from './pages/RunsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { SkillDetailPage } from './pages/SkillDetailPage';
 import { SkillsPage } from './pages/SkillsPage';
 import { TemplatesPage } from './pages/TemplatesPage';
 import { ToolsPage } from './pages/ToolsPage';
@@ -64,6 +66,7 @@ export function App() {
           <Route path="/models" element={<ModelsPage />} />
           <Route path="/routing" element={<RoutingPage />} />
           <Route path="/skills" element={<SkillsPage />} />
+          <Route path="/skills/:id" element={<SkillDetailPage />} />
           <Route path="/personas" element={<PersonasPage />} />
           <Route path="/trust" element={<TrustPage />} />
           <Route path="/trust/policies/:id" element={<PolicyDetailPage />} />

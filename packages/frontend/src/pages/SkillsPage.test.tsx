@@ -83,6 +83,25 @@ describe('SkillsPage', () => {
     ).toBeTruthy();
   });
 
+  it('links each skill card to its detail page', async () => {
+    stubApi([skill({})]);
+    mount();
+    const link = await screen.findByRole('link', { name: 'Code review' });
+    expect(link).toHaveAttribute('href', '/skills/01980000-0000-7000-8000-000000000001');
+  });
+
+  it('removes a skill from its card action, without following the card link', async () => {
+    const fetchMock = stubApi([skill({})]);
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
+    await vi.waitFor(() => {
+      const del = fetchMock.mock.calls.find(
+        ([, init]) => (init as RequestInit | undefined)?.method === 'DELETE',
+      );
+      expect(del).toBeDefined();
+    });
+  });
+
   it('shows the empty state before any skill exists', async () => {
     stubApi([]);
     mount();

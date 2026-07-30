@@ -452,6 +452,138 @@
         "title": "AgentPage",
         "type": "object"
       },
+      "AgentRollup": {
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/AgentRollupEntry"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/AgentRollupTotals"
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "window_days",
+          "totals",
+          "agents"
+        ],
+        "title": "AgentRollup",
+        "type": "object"
+      },
+      "AgentRollupEntry": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "referenced_by_flows": {
+            "title": "Referenced By Flows",
+            "type": "integer"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          },
+          "runs_by_day": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Runs By Day",
+            "type": "array"
+          },
+          "spend_usd": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Spend Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "referenced_by_flows",
+          "runs",
+          "runs_by_day",
+          "last_run_at",
+          "spend_usd"
+        ],
+        "title": "AgentRollupEntry",
+        "type": "object"
+      },
+      "AgentRollupTotals": {
+        "properties": {
+          "added_this_month": {
+            "title": "Added This Month",
+            "type": "integer"
+          },
+          "agents_total": {
+            "title": "Agents Total",
+            "type": "integer"
+          },
+          "avg_run_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Run Ms"
+          },
+          "distinct_flows": {
+            "title": "Distinct Flows",
+            "type": "integer"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          },
+          "runs_prev": {
+            "title": "Runs Prev",
+            "type": "integer"
+          },
+          "spend_prev": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Spend Prev",
+            "type": "string"
+          },
+          "spend_usd": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Spend Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agents_total",
+          "added_this_month",
+          "runs",
+          "runs_prev",
+          "avg_run_ms",
+          "spend_usd",
+          "spend_prev",
+          "distinct_flows"
+        ],
+        "title": "AgentRollupTotals",
+        "type": "object"
+      },
       "AgentSkillSummary": {
         "properties": {
           "name": {

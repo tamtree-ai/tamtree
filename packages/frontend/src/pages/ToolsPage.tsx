@@ -10,8 +10,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 
 import { Button } from '../components/ui/button';
+import { FilterChipGroup } from '../components/ui/filter-chip';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
+import { ListToolbar } from '../components/ui/list-toolbar';
+import { TabCount, Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { useSession } from '../lib/session';
 import { comesFrom, toolSource, type ToolSourceKey } from '../lib/tool-display';
 import {
@@ -349,57 +352,37 @@ export function ToolsPage() {
       )}
 
       {/* Search + risk facet */}
-      <div className="mt-6 flex flex-wrap items-center gap-3">
-        <Input
-          className="max-w-xs"
-          placeholder="Search tools…"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          aria-label="Search tools"
+      <ListToolbar
+        className="mt-6"
+        search={{
+          value: search,
+          onChange: setSearch,
+          placeholder: 'Search tools…',
+          label: 'Search tools',
+        }}
+      >
+        <FilterChipGroup
+          aria-label="Risk level"
+          items={RISK_FILTERS.map((entry) => ({ value: entry.key, label: entry.label }))}
+          value={risk}
+          onChange={setRisk}
         />
-        <div className="flex gap-1">
-          {RISK_FILTERS.map((entry) => {
-            const active = risk === entry.key;
-            return (
-              <button
-                key={entry.key}
-                type="button"
-                onClick={() => setRisk(entry.key)}
-                className={
-                  active
-                    ? 'rounded-full bg-brand-soft px-3 py-1 text-[12px] font-semibold text-brand-ink'
-                    : 'rounded-full px-3 py-1 text-[12px] font-medium text-ink-3 hover:text-ink-2'
-                }
-              >
-                {entry.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      </ListToolbar>
 
       {/* Source tabs */}
-      <div className="mt-3 flex flex-wrap gap-1 border-b border-hairline" role="tablist">
-        {SOURCE_FILTERS.map((entry) => {
-          const active = source === entry.key;
-          return (
-            <button
-              key={entry.key}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setSource(entry.key)}
-              className={
-                active
-                  ? 'border-b-2 border-brand px-3 py-2 text-[13px] font-semibold text-ink'
-                  : 'border-b-2 border-transparent px-3 py-2 text-[13px] font-medium text-ink-3 hover:text-ink-2'
-              }
-            >
-              {entry.label} <span className="text-ink-3">{counts[entry.key]}</span>
-            </button>
-          );
-        })}
-      </div>
+      <Tabs
+        className="mt-3"
+        value={source}
+        onValueChange={(value) => setSource(value as SourceFilter)}
+      >
+        <TabsList aria-label="Tool source" variant="underline">
+          {SOURCE_FILTERS.map((entry) => (
+            <TabsTrigger key={entry.key} value={entry.key}>
+              {entry.label} <TabCount count={counts[entry.key]} active={source === entry.key} />
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
 
       {tools.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
       {tools.isError && (

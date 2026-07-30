@@ -14,6 +14,7 @@ import { Button } from '../components/ui/button';
 import { fieldClass, Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Modal } from '../components/ui/modal';
+import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { ApiError } from '../lib/api';
 import {
   clearCodeEgressPolicy,
@@ -1074,24 +1075,15 @@ export function SettingsPage() {
         </p>
       </div>
 
-      <div className="mt-5 flex gap-1 border-b border-hairline" role="tablist">
-        {TABS.map((entry) => (
-          <button
-            key={entry.id}
-            type="button"
-            role="tab"
-            aria-selected={tab === entry.id}
-            className={`-mb-px border-b-2 px-3.5 py-2 text-[13.5px] font-semibold ${
-              tab === entry.id
-                ? 'border-brand text-brand-ink'
-                : 'border-transparent text-ink-3 hover:text-ink'
-            }`}
-            onClick={() => setTab(entry.id)}
-          >
-            {entry.label}
-          </button>
-        ))}
-      </div>
+      <Tabs className="mt-5" value={tab} onValueChange={(value) => setTab(value as TabId)}>
+        <TabsList aria-label="Settings" variant="underline">
+          {TABS.map((entry) => (
+            <TabsTrigger key={entry.id} value={entry.id}>
+              {entry.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
 
       <div className="mt-6 max-w-4xl">
         {tab === 'workspace' && <WorkspaceTab />}

@@ -7,9 +7,12 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { useNavigate } from 'react-router';
 
 import { Button } from '../components/ui/button';
+import { CardGrid } from '../components/ui/card-grid';
+import { CountChip } from '../components/ui/count-chip';
+import { EntityCard } from '../components/ui/entity-card';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Modal } from '../components/ui/modal';
@@ -162,25 +165,22 @@ export function KnowledgePage() {
       )}
 
       {items.length > 0 && (
-        <ul className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <CardGrid className="mt-6">
           {items.map((kb) => (
-            <li key={kb.id}>
-              <Link
-                to={`/knowledge/${kb.id}`}
-                className="block rounded border border-hairline bg-surface px-4 py-3 shadow-card transition hover:border-hairline-2"
-              >
-                <div className="font-medium text-ink">{kb.name}</div>
-                {kb.description && (
-                  <div className="mt-0.5 line-clamp-2 text-xs text-ink-3">{kb.description}</div>
-                )}
-                <div className="mt-2 text-xs text-ink-3">
-                  {kb.document_count} document{kb.document_count === 1 ? '' : 's'} ·{' '}
-                  {kb.chunk_count} chunk{kb.chunk_count === 1 ? '' : 's'}
-                </div>
-              </Link>
-            </li>
+            <EntityCard
+              key={kb.id}
+              to={`/knowledge/${kb.id}`}
+              title={kb.name}
+              description={kb.description || undefined}
+              chips={
+                <>
+                  <CountChip count={kb.document_count} label={kb.document_count === 1 ? 'document' : 'documents'} />
+                  <CountChip count={kb.chunk_count} label={kb.chunk_count === 1 ? 'chunk' : 'chunks'} />
+                </>
+              }
+            />
           ))}
-        </ul>
+        </CardGrid>
       )}
     </div>
   );

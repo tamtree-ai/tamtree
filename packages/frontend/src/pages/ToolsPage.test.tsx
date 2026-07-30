@@ -63,6 +63,14 @@ function stubApi(tools: Tool[], servers: McpServer[] = [], role?: string) {
   return fetchMock;
 }
 
+// Radix Tabs (task 6.1) switches on mousedown, not click — a bare
+// fireEvent.click never dispatches mousedown.
+function selectTab(name: RegExp) {
+  const tab = screen.getByRole('tab', { name });
+  fireEvent.mouseDown(tab, { button: 0 });
+  fireEvent.click(tab);
+}
+
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -215,11 +223,11 @@ describe('ToolsPage', () => {
     ]);
     mount();
     expect(await screen.findByText('search_crm')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: /From MCP servers/ }));
+    selectTab(/From MCP servers/);
     expect(screen.getByText('search_crm')).toBeInTheDocument();
     // The workflow tool leaves the catalog table but stays in the share card.
     expect(screen.getAllByText('weekly_digest')).toHaveLength(1);
-    fireEvent.click(screen.getByRole('tab', { name: /Workflows as tools/ }));
+    selectTab(/Workflows as tools/);
     expect(screen.queryByText('search_crm')).not.toBeInTheDocument();
     expect(screen.getAllByText('weekly_digest')).toHaveLength(2);
   });

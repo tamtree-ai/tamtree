@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { AGENT_SECTION_ANCHORS } from '../components/attachments/agent-anchors';
 import type { Agent, AgentInsights } from '../lib/agents';
 import { AgentDetailPage } from './AgentDetailPage';
 
@@ -175,6 +176,18 @@ describe('AgentDetailPage', () => {
     expect(await screen.findByRole('heading', { name: 'Support Lead' })).toBeTruthy();
     expect(screen.getByText('v2')).toBeTruthy();
     expect(instructionsField()).toHaveTextContent('Help customers.');
+  });
+
+  it('resolves every AGENT_SECTION_ANCHORS id in the page variant (task 5.8)', async () => {
+    // model/memory sit inside the collapsed Advanced-settings `<details>` since
+    // 5.6 — closed details still keep their content in the DOM, so a plain
+    // `getElementById` finds them without needing `revealAgentAnchor`.
+    stubApi();
+    const { container } = mount();
+    await screen.findByRole('heading', { name: 'Support Lead' });
+    for (const id of Object.values(AGENT_SECTION_ANCHORS)) {
+      expect(container.ownerDocument.getElementById(id)).not.toBeNull();
+    }
   });
 
   it('renders what is attached as rows, from the payload’s own summaries (AD2)', async () => {

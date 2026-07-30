@@ -3,27 +3,359 @@
  * (instructions), a model, and the tools/knowledge/skills it may use; build one
  * once and reference it from any crew. This page lists them and creates new
  * ones; full configuration (attachments) happens on the detail page.
+ *
+ * Task 6.7: rebuilt onto the shared listing primitives (IA11 — nothing here
+ * is hand-rolled). Two rollup fetches, not one: `rollup7` (`days=7`) backs the
+ * stat strip and every card's run count/spend/sparkline/"in N workflows" chip;
+ * `rollup30` backs only the "Not used in 30 days" tab, whose definition is
+ * pinned to a 30-day window independent of the page's 7-day figures. Neither
+ * is O(agents) — both are the one batched `/api/agents/rollup` call (task 6.5).
+ *
+ * Task 6.8: table view shares the exact same `visibleAgents` array the card
+ * view renders — one `useMemo`, two renderers, so the two views can never
+ * disagree about which agents match the current filters. The Cards/Table
+ * choice persists to `localStorage` (`tamtree.agents.view`), guarded the same
+ * way `lib/theme.ts` guards its own read — a corrupt or absent value falls
+ * back to Cards rather than throwing.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { Bot, LayoutGrid, MoreVertical, Table2 } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { Button } from '../components/ui/button';
+import { CardGrid } from '../components/ui/card-grid';
+import { CountChip } from '../components/ui/count-chip';
+import { EmptyState } from '../components/ui/empty-state';
+import { EntityCard } from '../components/ui/entity-card';
+import { FilterChip } from '../components/ui/filter-chip';
+import { Identifier } from '../components/ui/identifier';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
+import { ListToolbar } from '../components/ui/list-toolbar';
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '../components/ui/menu';
+import { Skeleton } from '../components/ui/skeleton';
+import { Sparkline } from '../components/ui/sparkline';
+import { StatStrip } from '../components/ui/stat-strip';
+import { StatTile } from '../components/ui/stat-tile';
+import { TabCount, Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
+import { ViewToggle } from '../components/ui/view-toggle';
+import { agentAttentionTone, agentCapabilityChips, agentInitial } from '../lib/agent-card';
+import { getAgentsRollup, type AgentRollupEntry } from '../lib/agent-rollup';
 import { type Agent, createAgent, deleteAgent, listAgents } from '../lib/agents';
 import { formatTimestamp } from '../lib/format';
+import { usePageHeader } from '../layouts/AppShell';
 import { cn } from '../lib/utils';
 
+type ViewMode = 'cards' | 'table';
+
+const VIEW_KEY = 'tamtree.agents.view';
+
+function storedView(): ViewMode {
+  try {
+    const value = localStorage.getItem(VIEW_KEY);
+    return value === 'cards' || value === 'table' ? value : 'cards';
+  } catch {
+    return 'cards';
+  }
+}
+
+function persistView(view: ViewMode) {
+  try {
+    localStorage.setItem(VIEW_KEY, view);
+  } catch {
+    // storage unavailable: the choice still applies for this page view
+  }
+}
+
+const VIEW_OPTIONS: { value: ViewMode; label: string; icon: typeof LayoutGrid }[] = [
+  { value: 'cards', label: 'Cards', icon: LayoutGrid },
+  { value: 'table', label: 'Table', icon: Table2 },
+];
+
 const EMPTY_FORM = { name: '', instructions: '' };
+
+const nf = new Intl.NumberFormat('en-US');
+const money = (value: string | number) => `$${Number(value).toFixed(2)}`;
+const formatRunTime = (ms: number | null): string => (ms == null ? '—' : `${(ms / 1000).toFixed(1)}s`);
+
+type Delta = { label: string; direction: 'up' | 'down' | 'flat' };
+
+function countDelta(current: number, prev: number): Delta {
+  const diff = current - prev;
+  if (diff === 0) return { label: '0', direction: 'flat' };
+  return { label: `${diff > 0 ? '+' : ''}${nf.format(diff)}`, direction: diff > 0 ? 'up' : 'down' };
+}
+
+function spendDelta(current: number, prev: number): Delta {
+  const diff = current - prev;
+  if (Math.abs(diff) < 0.005) return { label: '$0.00', direction: 'flat' };
+  return { label: `${diff > 0 ? '+' : '-'}$${Math.abs(diff).toFixed(2)}`, direction: diff > 0 ? 'up' : 'down' };
+}
+
+type TabKey = 'all' | 'recent' | 'updated' | 'stale';
+
+const TABS: { key: TabKey; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'recent', label: 'Recently used' },
+  { key: 'updated', label: 'Recently updated' },
+  { key: 'stale', label: 'Not used in 30 days' },
+];
+
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+
+type CapabilityFilter = 'all' | 'tools' | 'skills' | 'knowledge' | 'persona' | 'review';
+
+const CAPABILITY_OPTIONS: { value: CapabilityFilter; label: string }[] = [
+  { value: 'all', label: 'Any capability' },
+  { value: 'tools', label: 'Has tools' },
+  { value: 'skills', label: 'Has skills' },
+  { value: 'knowledge', label: 'Has knowledge' },
+  { value: 'persona', label: 'Has persona' },
+  { value: 'review', label: 'Needs review' },
+];
+
+function matchesCapability(agent: Agent, capability: CapabilityFilter): boolean {
+  switch (capability) {
+    case 'all':
+      return true;
+    case 'tools':
+      return agent.tool_ids.length > 0;
+    case 'skills':
+      return agent.skill_version_ids.length > 0;
+    case 'knowledge':
+      return agent.knowledge_base_ids.length > 0;
+    case 'persona':
+      return Boolean(agent.persona_name);
+    case 'review':
+      return agentAttentionTone(agent) === 'warning';
+  }
+}
+
+const ANY_MODEL = '';
+const WORKSPACE_DEFAULT_MODEL = '__workspace_default__';
+
+function matchesModel(agent: Agent, model: string): boolean {
+  if (model === ANY_MODEL) return true;
+  if (model === WORKSPACE_DEFAULT_MODEL) return !agent.model_profile_name;
+  return agent.model_profile_name === model;
+}
+
+function matchesSearch(agent: Agent, needle: string): boolean {
+  if (!needle) return true;
+  const hay = `${agent.name} ${agent.description ?? ''}`.toLowerCase();
+  return hay.includes(needle);
+}
+
+type SortKey = 'name' | 'updated' | 'used' | 'spend';
+
+const SORT_OPTIONS: { value: SortKey; label: string }[] = [
+  { value: 'name', label: 'Name' },
+  { value: 'updated', label: 'Recently updated' },
+  { value: 'used', label: 'Most used' },
+  { value: 'spend', label: 'Highest spend' },
+];
+
+/** Leading tile: a neutral initial, not a per-agent gradient or model dot —
+ *  tone shifts to `warning` only when something true needs attention
+ *  (D-AI23). Not `IconChip` itself since this renders a letter, not a lucide
+ *  icon, but matches its rounded-wash shape. */
+function AgentInitialTile({ agent }: { agent: Agent }) {
+  const tone = agentAttentionTone(agent);
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        'grid h-10 w-10 shrink-0 place-items-center rounded-[10px] text-[15px] font-semibold',
+        tone === 'warning' ? 'bg-warning-soft text-warning-ink' : 'bg-neutral-soft text-ink-2',
+      )}
+    >
+      {agentInitial(agent)}
+    </span>
+  );
+}
+
+function AgentCardActions({
+  agent,
+  onOpen,
+  onRemove,
+  removing,
+}: {
+  agent: Agent;
+  onOpen: () => void;
+  onRemove: () => void;
+  removing: boolean;
+}) {
+  return (
+    <Menu>
+      <MenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={`Actions for ${agent.name}`}
+          className="rounded-[8px] bg-surface p-1.5 text-ink-3 shadow-card hover:bg-hover hover:text-ink"
+        >
+          <MoreVertical size={15} aria-hidden />
+        </button>
+      </MenuTrigger>
+      <MenuContent align="end">
+        <MenuItem onSelect={onOpen}>Open</MenuItem>
+        <MenuItem
+          danger
+          disabled={removing}
+          onSelect={() => {
+            if (window.confirm(`Delete “${agent.name}”? This can’t be undone.`)) onRemove();
+          }}
+        >
+          Remove
+        </MenuItem>
+      </MenuContent>
+    </Menu>
+  );
+}
+
+function AgentCard({
+  agent,
+  entry,
+  onRemove,
+  removing,
+}: {
+  agent: Agent;
+  entry: AgentRollupEntry | undefined;
+  onRemove: () => void;
+  removing: boolean;
+}) {
+  const navigate = useNavigate();
+  const tone = agentAttentionTone(agent);
+  const runs = entry?.runs ?? 0;
+  const hasRuns = (entry?.runs_by_day ?? []).some((v) => v > 0);
+
+  return (
+    <EntityCard
+      to={`/agents/${agent.id}`}
+      leading={<AgentInitialTile agent={agent} />}
+      title={agent.name}
+      badge={<Identifier>v{agent.version}</Identifier>}
+      description={
+        agent.description ? agent.description : <span className="italic">No description yet</span>
+      }
+      chips={
+        <>
+          {agentCapabilityChips(agent, entry?.referenced_by_flows).map((chip) => (
+            <CountChip key={chip.label} count={chip.count} label={chip.label} tone={chip.tone} />
+          ))}
+          {tone === 'warning' && <CountChip count="!" label="needs review" tone="warning" />}
+        </>
+      }
+      footer={
+        <>
+          <span className="truncate">{agent.model_profile_name ?? 'Workspace default'}</span>
+          {hasRuns && (
+            <div className="mx-2 w-14 shrink-0">
+              <Sparkline
+                values={entry?.runs_by_day ?? []}
+                ariaLabel={`${runs} run${runs === 1 ? '' : 's'} over the last 7 days`}
+                formatValue={(v) => `${v} run${v === 1 ? '' : 's'}`}
+              />
+            </div>
+          )}
+          <span className="shrink-0 tabular-nums">
+            {runs} run{runs === 1 ? '' : 's'}
+          </span>
+        </>
+      }
+      actions={
+        <AgentCardActions
+          agent={agent}
+          onOpen={() => navigate(`/agents/${agent.id}`)}
+          onRemove={onRemove}
+          removing={removing}
+        />
+      }
+    />
+  );
+}
+
+/** Task 6.8: the same table this page shipped before 6.7, plus a Description
+ *  column, reading the identical `visibleAgents` array the card view does —
+ *  the two views can never disagree about which agents match the filters. */
+function AgentsTable({
+  agents,
+  onRemove,
+  removingId,
+}: {
+  agents: Agent[];
+  onRemove: (id: string) => void;
+  removingId: string | undefined;
+}) {
+  const navigate = useNavigate();
+  return (
+    <div className="mt-4 overflow-hidden rounded border border-hairline bg-surface shadow-card">
+      <table className="w-full text-left text-[13.5px]">
+        <thead>
+          <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
+            <th className="px-4.5 py-2.5 font-semibold">Name</th>
+            <th className="px-4.5 py-2.5 font-semibold">Description</th>
+            <th className="px-4.5 py-2.5 font-semibold">Model</th>
+            <th className="px-4.5 py-2.5 font-semibold">Version</th>
+            <th className="px-4.5 py-2.5 font-semibold">Updated</th>
+            <th className="px-4.5 py-2.5" />
+          </tr>
+        </thead>
+        <tbody>
+          {agents.map((agent) => (
+            <tr
+              key={agent.id}
+              className="cursor-pointer border-b border-hairline last:border-b-0 hover:bg-surface-2"
+              onClick={() => navigate(`/agents/${agent.id}`)}
+            >
+              <td className="px-4.5 py-3 font-medium text-ink">{agent.name}</td>
+              <td className="max-w-xs truncate px-4.5 py-3 text-ink-3">
+                {agent.description || <span className="italic">No description yet</span>}
+              </td>
+              <td className="px-4.5 py-3 text-ink-2">
+                {agent.model_profile_name ?? 'Workspace default'}
+              </td>
+              <td className="px-4.5 py-3 text-ink-2">v{agent.version}</td>
+              <td className="px-4.5 py-3 text-ink-2">{formatTimestamp(agent.updated_at)}</td>
+              <td className="px-4.5 py-3 text-right">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={removingId === agent.id}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    if (window.confirm(`Delete “${agent.name}”? This can’t be undone.`)) {
+                      onRemove(agent.id);
+                    }
+                  }}
+                >
+                  Remove
+                </Button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
 export function AgentsPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const agents = useQuery({ queryKey: ['agents'], queryFn: listAgents });
+  const rollup7 = useQuery({ queryKey: ['agents-rollup', 7], queryFn: () => getAgentsRollup(7) });
+  const rollup30 = useQuery({ queryKey: ['agents-rollup', 30], queryFn: () => getAgentsRollup(30) });
+
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [search, setSearch] = useState('');
+  const [model, setModel] = useState(ANY_MODEL);
+  const [capability, setCapability] = useState<CapabilityFilter>('all');
+  const [tab, setTab] = useState<TabKey>('all');
+  const [sort, setSort] = useState<SortKey>('name');
+  const [view, setView] = useState<ViewMode>(storedView);
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['agents'] });
 
@@ -48,20 +380,104 @@ export function AgentsPage() {
 
   const canSave = form.name.trim() !== '';
 
+  const headerAction = useMemo(
+    () => (
+      <Button onClick={() => setAdding((open) => !open)}>{adding ? 'Cancel' : 'New agent'}</Button>
+    ),
+    [adding],
+  );
+  usePageHeader({ title: 'Agents', icon: Bot, action: headerAction });
+
+  const allAgents = useMemo(() => agents.data?.items ?? [], [agents.data]);
+
+  const rollup7ById = useMemo(
+    () => new Map((rollup7.data?.agents ?? []).map((entry) => [entry.agent_id, entry])),
+    [rollup7.data],
+  );
+  const rollup30ById = useMemo(
+    () => new Map((rollup30.data?.agents ?? []).map((entry) => [entry.agent_id, entry])),
+    [rollup30.data],
+  );
+
+  const matchesTab = useMemo(
+    () =>
+      (agent: Agent, key: TabKey): boolean => {
+        switch (key) {
+          case 'all':
+            return true;
+          case 'recent':
+            return rollup7ById.get(agent.id)?.last_run_at != null;
+          case 'updated':
+            return Date.now() - new Date(agent.updated_at).getTime() <= SEVEN_DAYS_MS;
+          case 'stale': {
+            const entry = rollup30ById.get(agent.id);
+            return entry != null && entry.last_run_at == null;
+          }
+        }
+      },
+    [rollup7ById, rollup30ById],
+  );
+
+  const tabCounts = useMemo(
+    () => ({
+      all: allAgents.length,
+      recent: allAgents.filter((a) => matchesTab(a, 'recent')).length,
+      updated: allAgents.filter((a) => matchesTab(a, 'updated')).length,
+      stale: allAgents.filter((a) => matchesTab(a, 'stale')).length,
+    }),
+    [allAgents, matchesTab],
+  );
+
+  const modelOptions = useMemo(() => {
+    const names = new Set<string>();
+    let hasDefault = false;
+    for (const agent of allAgents) {
+      if (agent.model_profile_name) names.add(agent.model_profile_name);
+      else hasDefault = true;
+    }
+    const options = Array.from(names)
+      .sort()
+      .map((name) => ({ value: name, label: name }));
+    if (hasDefault) options.push({ value: WORKSPACE_DEFAULT_MODEL, label: 'Workspace default' });
+    return options;
+  }, [allAgents]);
+
+  function compareAgents(a: Agent, b: Agent): number {
+    switch (sort) {
+      case 'name':
+        return a.name.localeCompare(b.name);
+      case 'updated':
+        return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
+      case 'used':
+        return (rollup7ById.get(b.id)?.runs ?? 0) - (rollup7ById.get(a.id)?.runs ?? 0);
+      case 'spend':
+        return Number(rollup7ById.get(b.id)?.spend_usd ?? 0) - Number(rollup7ById.get(a.id)?.spend_usd ?? 0);
+    }
+  }
+
+  const needle = search.trim().toLowerCase();
+  const visibleAgents = useMemo(
+    () =>
+      allAgents
+        .filter(
+          (agent) =>
+            matchesSearch(agent, needle) &&
+            matchesModel(agent, model) &&
+            matchesCapability(agent, capability) &&
+            matchesTab(agent, tab),
+        )
+        .sort(compareAgents),
+    [allAgents, needle, model, capability, tab, sort, matchesTab, rollup7ById],
+  );
+
+  const totals = rollup7.data?.totals;
+
   return (
     <div className="p-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="font-display text-xl font-semibold text-ink">Agents</h1>
-          <p className="mt-1 text-sm text-ink-3">
-            Your reusable AI teammates — a job description, a model, and the tools and knowledge
-            each may use. Build one once and reference it from any crew.
-          </p>
-        </div>
-        <Button onClick={() => setAdding((open) => !open)}>
-          {adding ? 'Cancel' : 'New agent'}
-        </Button>
-      </div>
+      <p className="max-w-2xl text-sm text-ink-3">
+        Your reusable AI teammates — a job description, a model, and the tools and knowledge each
+        may use. Build one once and reference it from any crew.
+      </p>
 
       {adding && (
         <form
@@ -116,61 +532,150 @@ export function AgentsPage() {
         </p>
       )}
 
-      {agents.data && agents.data.items.length === 0 && !adding && (
-        <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-hairline-2 bg-surface px-6 py-16 text-center">
-          <p className="text-sm text-ink-2">No agents yet.</p>
-          <p className="mt-1 text-xs text-ink-3">
-            Create an agent, then reference it from a crew’s lead.
-          </p>
-          <Button className="mt-4" variant="soft" onClick={() => setAdding(true)}>
-            Create your first agent
-          </Button>
-        </div>
+      {agents.data && allAgents.length === 0 && !adding && (
+        <EmptyState
+          className="mt-6"
+          title="No agents yet."
+          detail="Create an agent, then reference it from a crew’s lead."
+          action={
+            <Button className="mt-4" variant="soft" onClick={() => setAdding(true)}>
+              Create your first agent
+            </Button>
+          }
+        />
       )}
 
-      {agents.data && agents.data.items.length > 0 && (
-        <div className="mt-6 overflow-hidden rounded border border-hairline bg-surface shadow-card">
-          <table className="w-full text-left text-[13.5px]">
-            <thead>
-              <tr className="border-b border-hairline text-[12px] uppercase tracking-wide text-ink-3">
-                <th className="px-4.5 py-2.5 font-semibold">Name</th>
-                <th className="px-4.5 py-2.5 font-semibold">Model</th>
-                <th className="px-4.5 py-2.5 font-semibold">Version</th>
-                <th className="px-4.5 py-2.5 font-semibold">Updated</th>
-                <th className="px-4.5 py-2.5" />
-              </tr>
-            </thead>
-            <tbody>
-              {agents.data.items.map((agent: Agent) => (
-                <tr
-                  key={agent.id}
-                  className="cursor-pointer border-b border-hairline last:border-b-0 hover:bg-surface-2"
-                  onClick={() => navigate(`/agents/${agent.id}`)}
-                >
-                  <td className="px-4.5 py-3 font-medium text-ink">{agent.name}</td>
-                  <td className="px-4.5 py-3 text-ink-2">
-                    {agent.model_profile_name ?? 'Workspace default'}
-                  </td>
-                  <td className="px-4.5 py-3 text-ink-2">v{agent.version}</td>
-                  <td className="px-4.5 py-3 text-ink-2">{formatTimestamp(agent.updated_at)}</td>
-                  <td className="px-4.5 py-3 text-right">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={remove.isPending}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        remove.mutate(agent.id);
-                      }}
-                    >
-                      Remove
-                    </Button>
-                  </td>
-                </tr>
+      {agents.data && allAgents.length > 0 && (
+        <>
+          <StatStrip className="mt-6">
+            <StatTile
+              label="Agents"
+              value={totals ? nf.format(totals.agents_total) : <Skeleton className="h-[26px] w-10" />}
+              detail={
+                totals ? (
+                  `${nf.format(totals.added_this_month)} added this month`
+                ) : (
+                  <Skeleton className="h-3 w-24" />
+                )
+              }
+            />
+            <StatTile
+              label="Runs · last 7 days"
+              value={totals ? nf.format(totals.runs) : <Skeleton className="h-[26px] w-10" />}
+              delta={totals ? countDelta(totals.runs, totals.runs_prev) : undefined}
+              detail={
+                totals ? (
+                  `${nf.format(totals.runs_prev)} in the previous 7 days`
+                ) : (
+                  <Skeleton className="h-3 w-24" />
+                )
+              }
+            />
+            <StatTile
+              label="Avg run time"
+              value={totals ? formatRunTime(totals.avg_run_ms) : <Skeleton className="h-[26px] w-10" />}
+              detail={
+                !totals ? (
+                  <Skeleton className="h-3 w-24" />
+                ) : totals.avg_run_ms == null ? (
+                  'No completed runs in the last 7 days'
+                ) : (
+                  `Across ${nf.format(totals.runs)} runs`
+                )
+              }
+            />
+            <StatTile
+              label="Spend · last 7 days"
+              value={totals ? money(totals.spend_usd) : <Skeleton className="h-[26px] w-10" />}
+              delta={totals ? spendDelta(Number(totals.spend_usd), Number(totals.spend_prev)) : undefined}
+              detail={
+                totals ? (
+                  `${money(totals.spend_prev)} in the previous 7 days`
+                ) : (
+                  <Skeleton className="h-3 w-24" />
+                )
+              }
+            />
+          </StatStrip>
+
+          <ListToolbar
+            className="mt-6"
+            search={{
+              value: search,
+              onChange: setSearch,
+              placeholder: 'Search agents…',
+              label: 'Search agents',
+            }}
+            trailing={
+              <>
+                <ViewToggle
+                  value={view}
+                  onChange={(value) => {
+                    setView(value);
+                    persistView(value);
+                  }}
+                  options={VIEW_OPTIONS}
+                  aria-label="Agents view"
+                />
+                <FilterChip
+                  label={`Sort: ${SORT_OPTIONS.find((o) => o.value === sort)?.label}`}
+                  options={SORT_OPTIONS}
+                  selected={sort}
+                  onSelect={(value) => setSort(value as SortKey)}
+                />
+              </>
+            }
+          >
+            <FilterChip
+              label="Model"
+              options={[{ value: ANY_MODEL, label: 'Any model' }, ...modelOptions]}
+              selected={model || undefined}
+              onSelect={setModel}
+            />
+            <FilterChip
+              label="Capabilities"
+              options={CAPABILITY_OPTIONS}
+              selected={capability === 'all' ? undefined : capability}
+              onSelect={(value) => setCapability(value as CapabilityFilter)}
+            />
+          </ListToolbar>
+
+          <Tabs className="mt-3" value={tab} onValueChange={(value) => setTab(value as TabKey)}>
+            <TabsList aria-label="Agent activity" variant="underline">
+              {TABS.map((entry) => (
+                <TabsTrigger key={entry.key} value={entry.key}>
+                  {entry.label} <TabCount count={tabCounts[entry.key]} active={tab === entry.key} />
+                </TabsTrigger>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </TabsList>
+          </Tabs>
+
+          {visibleAgents.length === 0 ? (
+            <EmptyState
+              className="mt-6"
+              title="No agents match your filters."
+              detail="Try a different search, tab, or filter."
+            />
+          ) : view === 'cards' ? (
+            <CardGrid className="mt-4">
+              {visibleAgents.map((agent) => (
+                <AgentCard
+                  key={agent.id}
+                  agent={agent}
+                  entry={rollup7ById.get(agent.id)}
+                  onRemove={() => remove.mutate(agent.id)}
+                  removing={remove.isPending && remove.variables === agent.id}
+                />
+              ))}
+            </CardGrid>
+          ) : (
+            <AgentsTable
+              agents={visibleAgents}
+              onRemove={(id) => remove.mutate(id)}
+              removingId={remove.isPending ? remove.variables : undefined}
+            />
+          )}
+        </>
       )}
     </div>
   );

@@ -18,6 +18,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../components/ui/select';
+import { StatStrip } from '../components/ui/stat-strip';
 import { StatTile } from '../components/ui/stat-tile';
 import { detectorCopy, listDriftAlerts } from '../lib/guardrails';
 import { getInsightsSummary, type InsightsSummary, type QualityRow } from '../lib/insights';
@@ -194,7 +195,7 @@ function DashboardBody({ data }: { data: InsightsSummary }) {
   return (
     <>
       {/* stat tiles */}
-      <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <StatStrip className="mt-6">
         <StatTile
           label="Runs"
           value={nf.format(totals.runs)}
@@ -232,7 +233,7 @@ function DashboardBody({ data }: { data: InsightsSummary }) {
           value={q ? `${q.pct.toFixed(0)}%` : '—'}
           detail={q ? `Weighted across ${nf.format(q.samples)} samples` : 'No samples yet'}
         />
-      </div>
+      </StatStrip>
 
       {/* charts */}
       <div className="mt-4 grid gap-4 lg:grid-cols-2">

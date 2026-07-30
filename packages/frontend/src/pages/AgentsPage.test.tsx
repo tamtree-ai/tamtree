@@ -9,6 +9,7 @@ import { AgentsPage } from './AgentsPage';
 const agent = (overrides: Partial<Agent>): Agent => ({
   id: '01980000-0000-7000-8000-000000000001',
   name: 'Support Lead',
+  description: null,
   version: 1,
   instructions: 'Help customers.',
   model_profile_id: null,
@@ -22,6 +23,9 @@ const agent = (overrides: Partial<Agent>): Agent => ({
   skill_version_ids: [],
   tool_ids: [],
   knowledge_base_ids: [],
+  tools: [],
+  skills: [],
+  knowledge: [],
   created_at: '2026-07-08T10:00:00',
   updated_at: '2026-07-08T10:00:00',
   ...overrides,

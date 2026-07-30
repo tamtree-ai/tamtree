@@ -7,9 +7,9 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -171,6 +171,10 @@ class ToolOut(BaseModel):
 
 class ToolPage(BaseModel):
     items: list[ToolOut]
+    # D-AI3: how many tools match the filters ignoring limit/offset, so a picker
+    # can say "showing the first 50 of 612 — keep typing". Additive; callers that
+    # only read `items` are unaffected.
+    total: int = 0
 
 
 # One projection for every place that returns a ToolOut (list + patch).
@@ -226,29 +230,106 @@ def _tool_out(row: Any) -> ToolOut:
 _TOOL_STATUSES = {"approved", "pending_review", "suspended"}
 
 
+_TOOL_LIMIT_MAX = 200
+# `?mcp_server_id=none` — the tools with no MCP server behind them. The picker's
+# "Built-in" group needs this as a server-side filter: at 40 servers of 15 tools,
+# filtering a capped page client-side would show an empty group whenever the
+# first page happens to be all MCP tools.
+_NO_MCP_SERVER = "none"
+
+
+def _split_ids(ids: list[str] | None) -> list[str]:
+    """`ids` accepts either repeated params (`?ids=a&ids=b`) or one CSV value —
+    `URLSearchParams` produces the first, hand-written links the second."""
+    if not ids:
+        return []
+    values = [part.strip() for value in ids for part in value.split(",")]
+    return [value for value in values if value]
+
+
 @tools_router.get("/tools")
-async def list_tools(ctx: WorkspaceDep, deps: DepsDep, status: str = "approved") -> ToolPage:
+async def list_tools(
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    status: str = "approved",
+    q: str | None = None,
+    mcp_server_id: str | None = None,
+    ids: Annotated[list[str] | None, Query()] = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> ToolPage:
     """Tools the workspace can use. Defaults to `approved` (what agents attach);
-    `?status=all` also returns drifted/suspended tools for the review queue."""
+    `?status=all` also returns drifted/suspended tools for the review queue.
+
+    The D-AI3 picker filters narrow this server-side so a workspace with 100 MCP
+    servers never ships its whole catalog to the browser: `q` substring-matches
+    name + description, `mcp_server_id` scopes to one source (the picker's lazy
+    group expansion — `none` selects the tools with no server behind them, the
+    "Built-in" group), `ids` bulk-hydrates a known set, and `limit`/`offset`
+    window the result with `total` reporting the unwindowed match count.
+    **A call with no new params behaves exactly as before** (every tool, ordered
+    by name, unlimited) — ToolsPage and the catalog hooks are untouched.
+    """
     if status != "all" and status not in _TOOL_STATUSES:
         raise ApiError(422, "validation_error", "invalid status filter")
+    if limit is not None and not 1 <= limit <= _TOOL_LIMIT_MAX:
+        raise ApiError(422, "validation_error", f"limit must be 1..{_TOOL_LIMIT_MAX}")
+    if offset < 0:
+        raise ApiError(422, "validation_error", "offset must be >= 0")
+
     where = " WHERE t.workspace_id = :workspace_id"
     params: dict[str, Any] = {"workspace_id": ctx.workspace_id}
     if status != "all":
         where += " AND t.review_status = CAST(:status AS tool_review_status)"
         params["status"] = status
+    if q:
+        where += " AND (t.name ILIKE :q OR t.description ILIKE :q)"
+        params["q"] = f"%{q}%"
+    if mcp_server_id == _NO_MCP_SERVER:
+        where += " AND t.mcp_server_id IS NULL"
+    elif mcp_server_id:
+        _check_uuid(mcp_server_id, "mcp_server_id")
+        where += " AND t.mcp_server_id = :mcp_server_id"
+        params["mcp_server_id"] = mcp_server_id
+    id_list = _split_ids(ids)
+    if id_list:
+        for value in id_list:
+            _check_uuid(value, "tool id")
+        where += " AND t.id = ANY(CAST(:ids AS uuid[]))"
+        params["ids"] = id_list
+
+    window = ""
+    if limit is not None:
+        window = " LIMIT :limit OFFSET :offset"
+        params["limit"] = limit
+        params["offset"] = offset
+    elif offset:
+        window = " OFFSET :offset"
+        params["offset"] = offset
+
     async with _tx(deps, ctx.workspace_id) as conn:
         rows = (
             (
                 await conn.execute(
-                    text("SELECT " + _TOOL_COLUMNS + _TOOL_FROM + where + " ORDER BY t.name"),
+                    text(
+                        "SELECT " + _TOOL_COLUMNS + _TOOL_FROM + where + " ORDER BY t.name" + window
+                    ),
                     params,
                 )
             )
             .mappings()
             .all()
         )
-    return ToolPage(items=[_tool_out(row) for row in rows])
+        # Only a windowed request can have more matches than rows; otherwise the
+        # count is free.
+        total = len(rows)
+        if window:
+            total = int(
+                (
+                    await conn.execute(text("SELECT count(*)" + _TOOL_FROM + where), params)
+                ).scalar_one()
+            )
+    return ToolPage(items=[_tool_out(row) for row in rows], total=total)
 
 
 class ToolPatch(BaseModel):

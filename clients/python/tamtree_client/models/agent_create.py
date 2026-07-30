@@ -17,6 +17,7 @@ class AgentCreate:
     Attributes:
         name (str):
         allow_general_subagents (Union[Unset, bool]):  Default: False.
+        description (Union[None, Unset, str]):
         instructions (Union[Unset, str]):  Default: 'You are the lead agent of this crew.'.
         knowledge_base_ids (Union[Unset, list[str]]):
         memory_mode (Union[Unset, AgentCreateMemoryMode]):  Default: AgentCreateMemoryMode.LONG_TERM.
@@ -30,6 +31,7 @@ class AgentCreate:
 
     name: str
     allow_general_subagents: Union[Unset, bool] = False
+    description: Union[None, Unset, str] = UNSET
     instructions: Union[Unset, str] = "You are the lead agent of this crew."
     knowledge_base_ids: Union[Unset, list[str]] = UNSET
     memory_mode: Union[Unset, AgentCreateMemoryMode] = AgentCreateMemoryMode.LONG_TERM
@@ -45,6 +47,12 @@ class AgentCreate:
         name = self.name
 
         allow_general_subagents = self.allow_general_subagents
+
+        description: Union[None, Unset, str]
+        if isinstance(self.description, Unset):
+            description = UNSET
+        else:
+            description = self.description
 
         instructions = self.instructions
 
@@ -97,6 +105,8 @@ class AgentCreate:
         )
         if allow_general_subagents is not UNSET:
             field_dict["allow_general_subagents"] = allow_general_subagents
+        if description is not UNSET:
+            field_dict["description"] = description
         if instructions is not UNSET:
             field_dict["instructions"] = instructions
         if knowledge_base_ids is not UNSET:
@@ -124,6 +134,15 @@ class AgentCreate:
         name = d.pop("name")
 
         allow_general_subagents = d.pop("allow_general_subagents", UNSET)
+
+        def _parse_description(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        description = _parse_description(d.pop("description", UNSET))
 
         instructions = d.pop("instructions", UNSET)
 
@@ -180,6 +199,7 @@ class AgentCreate:
         agent_create = cls(
             name=name,
             allow_general_subagents=allow_general_subagents,
+            description=description,
             instructions=instructions,
             knowledge_base_ids=knowledge_base_ids,
             memory_mode=memory_mode,

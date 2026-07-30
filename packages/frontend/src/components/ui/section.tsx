@@ -1,0 +1,93 @@
+/**
+ * A titled section of a page or a drawer, in two densities.
+ *
+ * Task 5.1 (C3). Replaces `components/attachments/Section.tsx`, which put a
+ * 14px title *inside* a card with a four-word hint — so every section carried
+ * the same visual weight and none of them explained itself.
+ *
+ * - `density="page"` — the mock's shape: a 22px heading **outside** the
+ *   container, an optional count beside it, a teaching sentence under it, and
+ *   the children in an unadorned bordered box. This is what gives a page real
+ *   hierarchy and lets the copy do the teaching.
+ * - `density="compact"` — the previous in-card look, kept for the canvas config
+ *   drawer's narrow column, where a 22px heading per section would be absurd.
+ *
+ * `anchorId` must keep resolving in **both** densities: the crew canvas drawer
+ * scrolls to these ids (`AGENT_SECTION_ANCHORS`), and `scroll-mt` clears the
+ * sticky page header.
+ */
+
+import type { ReactNode } from 'react';
+
+import { cn } from '../../lib/utils';
+
+export interface SectionProps {
+  title: ReactNode;
+  /** A plain-language sentence under the title. Page density only — the
+   *  drawer has no room for it. */
+  description?: ReactNode;
+  /** Rendered after the title in muted weight, e.g. "· 8 selected". */
+  count?: ReactNode;
+  /** Right-aligned controls beside the heading, e.g. "Browse all 112". */
+  actions?: ReactNode;
+  /** Scroll target for the read-through tiles and the config drawer. */
+  anchorId?: string;
+  density?: 'page' | 'compact';
+  /** Small print under the container. */
+  footnote?: ReactNode;
+  className?: string;
+  children: ReactNode;
+}
+
+export function Section({
+  title,
+  description,
+  count,
+  actions,
+  anchorId,
+  density = 'page',
+  footnote,
+  className,
+  children,
+}: SectionProps) {
+  if (density === 'compact') {
+    return (
+      <section
+        id={anchorId}
+        className={cn(
+          'scroll-mt-20 rounded border border-hairline bg-surface p-5 shadow-card',
+          className,
+        )}
+      >
+        <div className="mb-3 flex items-baseline justify-between gap-3">
+          <h2 className="text-[14px] font-semibold text-ink">
+            {title}
+            {count && <span className="ml-1 font-medium text-ink-3">{count}</span>}
+          </h2>
+          {actions ?? (description && <span className="text-[12px] text-ink-3">{description}</span>)}
+        </div>
+        {children}
+        {footnote && <p className="mt-3 text-[12px] text-ink-3">{footnote}</p>}
+      </section>
+    );
+  }
+
+  return (
+    <section id={anchorId} className={cn('scroll-mt-20', className)}>
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-xl font-semibold tracking-tight text-ink">
+            {title}
+            {count && <span className="ml-1.5 font-medium text-ink-3">{count}</span>}
+          </h2>
+          {description && (
+            <p className="mt-1.5 max-w-[600px] text-sm text-ink-2">{description}</p>
+          )}
+        </div>
+        {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+      </div>
+      <div className="rounded border border-hairline-2 bg-surface">{children}</div>
+      {footnote && <p className="mt-2 text-[12px] text-ink-3">{footnote}</p>}
+    </section>
+  );
+}

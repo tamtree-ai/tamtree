@@ -21,9 +21,10 @@
 
 import { useQuery } from '@tanstack/react-query';
 
+import { useAttachedTools } from '../components/attachments/useAttachedTools';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
 import { getAgent } from '../lib/agents';
-import { memberAgentId } from './member-capabilities';
+import { memberAgentId, memberToolIds } from './member-capabilities';
 import {
   MEMBER_READTHROUGH_EMPTY_MESSAGE,
   memberIsBare,
@@ -46,7 +47,10 @@ export function MemberReadthrough({
   onFocusFacet,
   onOpenAgentFacet,
 }: MemberReadthroughProps) {
-  const { personas, tools } = useAttachmentCatalogs();
+  const { personas } = useAttachmentCatalogs();
+  // Only the member's own tool ids, not the workspace catalog: the tile needs
+  // `side_effecting` for the handful it has attached, nothing more.
+  const { tools } = useAttachedTools(memberToolIds(member));
   const agentId = memberAgentId(member);
   const agentQuery = useQuery({
     queryKey: ['agent', agentId],
@@ -65,11 +69,7 @@ export function MemberReadthrough({
     return <ReadthroughNotice>{MEMBER_READTHROUGH_EMPTY_MESSAGE}</ReadthroughNotice>;
   }
 
-  const tiles = memberReadthrough(
-    member,
-    { tools: tools.data?.items, personas: personas.data?.items },
-    agent,
-  );
+  const tiles = memberReadthrough(member, { tools, personas: personas.data?.items }, agent);
 
   return (
     <ReadthroughStrip

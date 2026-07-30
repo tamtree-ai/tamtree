@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from ..models.guardrail_bucket_out import GuardrailBucketOut
     from ..models.guardrail_stats_out_by_action import GuardrailStatsOutByAction
     from ..models.guardrail_stats_out_by_detector import GuardrailStatsOutByDetector
+    from ..models.guardrail_stats_out_by_detector_errors import GuardrailStatsOutByDetectorErrors
 
 
 T = TypeVar("T", bound="GuardrailStatsOut")
@@ -32,6 +33,7 @@ class GuardrailStatsOut:
             days (int):
             detector_errors (int):
             by_bucket (Union[Unset, list['GuardrailBucketOut']]):
+            by_detector_errors (Union[Unset, GuardrailStatsOutByDetectorErrors]):
     """
 
     actions_taken: int
@@ -40,6 +42,7 @@ class GuardrailStatsOut:
     days: int
     detector_errors: int
     by_bucket: Union[Unset, list["GuardrailBucketOut"]] = UNSET
+    by_detector_errors: Union[Unset, "GuardrailStatsOutByDetectorErrors"] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -60,6 +63,10 @@ class GuardrailStatsOut:
                 by_bucket_item = by_bucket_item_data.to_dict()
                 by_bucket.append(by_bucket_item)
 
+        by_detector_errors: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.by_detector_errors, Unset):
+            by_detector_errors = self.by_detector_errors.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -73,6 +80,8 @@ class GuardrailStatsOut:
         )
         if by_bucket is not UNSET:
             field_dict["by_bucket"] = by_bucket
+        if by_detector_errors is not UNSET:
+            field_dict["by_detector_errors"] = by_detector_errors
 
         return field_dict
 
@@ -81,6 +90,7 @@ class GuardrailStatsOut:
         from ..models.guardrail_bucket_out import GuardrailBucketOut
         from ..models.guardrail_stats_out_by_action import GuardrailStatsOutByAction
         from ..models.guardrail_stats_out_by_detector import GuardrailStatsOutByDetector
+        from ..models.guardrail_stats_out_by_detector_errors import GuardrailStatsOutByDetectorErrors
 
         d = dict(src_dict)
         actions_taken = d.pop("actions_taken")
@@ -100,6 +110,13 @@ class GuardrailStatsOut:
 
             by_bucket.append(by_bucket_item)
 
+        _by_detector_errors = d.pop("by_detector_errors", UNSET)
+        by_detector_errors: Union[Unset, GuardrailStatsOutByDetectorErrors]
+        if isinstance(_by_detector_errors, Unset):
+            by_detector_errors = UNSET
+        else:
+            by_detector_errors = GuardrailStatsOutByDetectorErrors.from_dict(_by_detector_errors)
+
         guardrail_stats_out = cls(
             actions_taken=actions_taken,
             by_action=by_action,
@@ -107,6 +124,7 @@ class GuardrailStatsOut:
             days=days,
             detector_errors=detector_errors,
             by_bucket=by_bucket,
+            by_detector_errors=by_detector_errors,
         )
 
         guardrail_stats_out.additional_properties = d

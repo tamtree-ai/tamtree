@@ -16,6 +16,7 @@ class AgentUpdate:
     """
     Attributes:
         allow_general_subagents (Union[None, Unset, bool]):
+        description (Union[None, Unset, str]):
         instructions (Union[None, Unset, str]):
         knowledge_base_ids (Union[None, Unset, list[str]]):
         memory_mode (Union[AgentUpdateMemoryModeType0, None, Unset]):
@@ -29,6 +30,7 @@ class AgentUpdate:
     """
 
     allow_general_subagents: Union[None, Unset, bool] = UNSET
+    description: Union[None, Unset, str] = UNSET
     instructions: Union[None, Unset, str] = UNSET
     knowledge_base_ids: Union[None, Unset, list[str]] = UNSET
     memory_mode: Union[AgentUpdateMemoryModeType0, None, Unset] = UNSET
@@ -47,6 +49,12 @@ class AgentUpdate:
             allow_general_subagents = UNSET
         else:
             allow_general_subagents = self.allow_general_subagents
+
+        description: Union[None, Unset, str]
+        if isinstance(self.description, Unset):
+            description = UNSET
+        else:
+            description = self.description
 
         instructions: Union[None, Unset, str]
         if isinstance(self.instructions, Unset):
@@ -129,6 +137,8 @@ class AgentUpdate:
         field_dict.update({})
         if allow_general_subagents is not UNSET:
             field_dict["allow_general_subagents"] = allow_general_subagents
+        if description is not UNSET:
+            field_dict["description"] = description
         if instructions is not UNSET:
             field_dict["instructions"] = instructions
         if knowledge_base_ids is not UNSET:
@@ -164,6 +174,15 @@ class AgentUpdate:
             return cast(Union[None, Unset, bool], data)
 
         allow_general_subagents = _parse_allow_general_subagents(d.pop("allow_general_subagents", UNSET))
+
+        def _parse_description(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        description = _parse_description(d.pop("description", UNSET))
 
         def _parse_instructions(data: object) -> Union[None, Unset, str]:
             if data is None:
@@ -305,6 +324,7 @@ class AgentUpdate:
 
         agent_update = cls(
             allow_general_subagents=allow_general_subagents,
+            description=description,
             instructions=instructions,
             knowledge_base_ids=knowledge_base_ids,
             memory_mode=memory_mode,

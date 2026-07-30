@@ -65,8 +65,36 @@ export interface SyncResult {
 
 export type ToolStatusFilter = 'all' | 'approved' | 'pending_review' | 'suspended';
 
-export const listTools = (status?: ToolStatusFilter) =>
-  api<{ items: Tool[] }>(status ? `/api/tools?status=${status}` : '/api/tools');
+/** The D-AI3 picker filters. All optional — omit them all for the old behaviour. */
+export interface ToolQuery {
+  /** Case-insensitive substring over name + description. */
+  q?: string;
+  /** Scope to one MCP server (the picker's lazy group expansion). */
+  mcpServerId?: string;
+  /** Bulk-hydrate a known set of tools in one call. */
+  ids?: string[];
+  /** 1..200. Omit for an unwindowed list. */
+  limit?: number;
+  offset?: number;
+}
+
+/** Matches before `limit`/`offset` — drives "showing the first 50 of N". */
+export interface ToolPage {
+  items: Tool[];
+  total: number;
+}
+
+export const listTools = (status?: ToolStatusFilter, query: ToolQuery = {}) => {
+  const params = new URLSearchParams();
+  if (status) params.set('status', status);
+  if (query.q) params.set('q', query.q);
+  if (query.mcpServerId) params.set('mcp_server_id', query.mcpServerId);
+  for (const id of query.ids ?? []) params.append('ids', id);
+  if (query.limit !== undefined) params.set('limit', String(query.limit));
+  if (query.offset) params.set('offset', String(query.offset));
+  const search = params.toString();
+  return api<ToolPage>(search ? `/api/tools?${search}` : '/api/tools');
+};
 
 export const testTool = (id: string, input: Record<string, unknown>, confirmSideEffects = false) =>
   api<ToolTestResult>(`/api/tools/${id}/test`, {

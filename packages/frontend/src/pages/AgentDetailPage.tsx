@@ -3,74 +3,209 @@
  * persona, policies, and skill/tool/knowledge attachments. Every save publishes
  * a new agent version; crews referencing this agent pick up the change.
  *
- * Since Task 3.1 this page is a header over the shared `AgentConfigSections` +
- * `useAgentEditor`; the canvas config drawer renders the same pair, so the two
- * surfaces cannot drift.
+ * Task 5.6 re-laid the page onto the shared primitives (C1–C9): a `PageHeader`
+ * hero with a click-to-edit description (D-AI11), a two-column grid of the
+ * config sections and a read-only insights rail (task 5.7), and a plain
+ * `StickyActionBar` `[Discard] [Save]` with **no version chrome** (D-AI10) —
+ * History (phase 3) is now the only surface that says a save publishes an
+ * immutable version.
+ *
+ * Unsaved-work guard unchanged from task 1.5: `beforeunload` covers reload and
+ * tab close, and the back link confirms first. In-app navigation *elsewhere*
+ * (the sidebar) is not blocked — `useBlocker` needs a data router (§7, CP-A1).
  */
 
-import { Link, useParams } from 'react-router';
+import { useQuery } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router';
 
-import { Button } from '../components/ui/button';
 import { AgentConfigSections } from '../components/attachments/AgentConfigSections';
 import { useAgentEditor } from '../components/attachments/useAgentEditor';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
+import { Button } from '../components/ui/button';
+import { MetaBar } from '../components/ui/meta-bar';
+import { PageHeader } from '../components/ui/page-header';
+import { StickyActionBar } from '../components/ui/sticky-action-bar';
+import { getAgentInsights } from '../lib/agents';
+import { AgentInsightsRail } from './AgentInsightsRail';
 
-export function AgentDetailPage() {
-  const { id = '' } = useParams<{ id: string }>();
-  const { form, set, toggle, save, agentQuery } = useAgentEditor(id);
-  const catalogs = useAttachmentCatalogs();
+/**
+ * The hero's description, click-to-edit inline (D-AI11) — never a modal. Local
+ * `draft` so keystrokes don't dirty the form until the field commits (blur or
+ * Enter); Escape reverts without touching form state at all.
+ */
+function DescriptionLede({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value);
 
-  if (agentQuery.isLoading || !form || !agentQuery.data) {
-    return <p className="p-8 text-sm text-ink-3">Loading…</p>;
-  }
-  const agent = agentQuery.data;
-  if (agentQuery.isError) {
+  useEffect(() => {
+    if (!editing) setDraft(value);
+  }, [value, editing]);
+
+  const commit = () => {
+    onChange(draft.trim());
+    setEditing(false);
+  };
+
+  if (editing) {
     return (
-      <div className="p-8">
-        <Link to="/agents" className="text-sm text-brand hover:underline">
-          ← Agents
-        </Link>
-        <p className="mt-4 text-sm text-critical-ink">Couldn’t load this agent.</p>
-      </div>
+      <input
+        autoFocus
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            commit();
+          }
+          if (e.key === 'Escape') {
+            setDraft(value);
+            setEditing(false);
+          }
+        }}
+        placeholder="What this agent is for"
+        aria-label="Description"
+        className="w-full max-w-[640px] rounded border border-hairline bg-surface px-2 py-1 text-lg text-ink-2 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+      />
     );
   }
 
   return (
-    <div className="p-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <Link to="/agents" className="text-sm text-brand hover:underline">
-            ← Agents
-          </Link>
-          <h1 className="mt-1 text-xl font-semibold text-ink">{agent.name}</h1>
-          <p className="mt-1 text-sm text-ink-3">
-            Version {agent.version} · edits apply to every crew that references this agent.
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          {save.isError && (
-            <span className="text-sm text-critical-ink">
-              {save.error instanceof Error ? save.error.message : 'Save failed.'}
-            </span>
-          )}
-          {save.isSuccess && !save.isPending && (
-            <span className="text-sm text-good-ink">Saved</span>
-          )}
-          <Button disabled={save.isPending || form.name.trim() === ''} onClick={() => save.mutate()}>
-            Save changes
-          </Button>
+    <button
+      type="button"
+      onClick={() => setEditing(true)}
+      className="-mx-2 -my-1 rounded px-2 py-1 text-left hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+    >
+      {value || <span className="text-ink-3 italic">Add a description…</span>}
+    </button>
+  );
+}
+
+export function AgentDetailPage() {
+  const { id = '' } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  const { form, set, toggle, attach, picked, discard, save, agentQuery, dirty } =
+    useAgentEditor(id);
+  const catalogs = useAttachmentCatalogs();
+  const insightsQuery = useQuery({
+    queryKey: ['agent', id, 'insights'],
+    queryFn: () => getAgentInsights(id),
+    enabled: Boolean(id),
+  });
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
+  if (agentQuery.isError) {
+    return (
+      <div className="p-8">
+        <button
+          type="button"
+          onClick={() => void navigate('/agents')}
+          className="text-sm text-brand hover:underline"
+        >
+          ← Agents
+        </button>
+        <p className="mt-4 text-sm text-critical-ink">Couldn’t load this agent.</p>
+      </div>
+    );
+  }
+  if (agentQuery.isLoading || !form || !agentQuery.data) {
+    return <p className="p-8 text-sm text-ink-3">Loading…</p>;
+  }
+  const agent = agentQuery.data;
+
+  const leave = (event: React.MouseEvent) => {
+    if (dirty && !window.confirm('Discard unsaved changes?')) event.preventDefault();
+  };
+
+  return (
+    <div className="p-8 pb-28">
+      <div className="mx-auto flex max-w-[1080px] flex-col gap-6">
+        <PageHeader
+          back={{ to: '/agents', label: 'Agents', onClick: leave }}
+          eyebrow={
+            <MetaBar
+              items={[
+                `v${agent.version}`,
+                insightsQuery.data &&
+                  `Used by ${insightsQuery.data.used_by.length} workflow${
+                    insightsQuery.data.used_by.length === 1 ? '' : 's'
+                  }`,
+              ]}
+            />
+          }
+          title={agent.name}
+          lede={
+            <DescriptionLede
+              value={form.description}
+              onChange={(value) => set('description', value)}
+            />
+          }
+        />
+
+        {/* `minmax(0, …)` on both tracks, not a bare `fr`: a bare `fr` track
+            takes its minimum from an attachment row's `nowrap` description and
+            blew this layout to ~7700px at a 1440px viewport once already
+            (handover §4). */}
+        <div className="grid gap-6" style={{ gridTemplateColumns: 'minmax(0, 1fr) 320px' }}>
+          <AgentConfigSections
+            form={form}
+            set={set}
+            toggle={toggle}
+            attach={attach}
+            picked={picked}
+            agent={agent}
+            catalogs={catalogs}
+            variant="page"
+          />
+          <div className="sticky top-20 self-start">
+            <AgentInsightsRail
+              agent={agent}
+              insights={insightsQuery.data}
+              isLoading={insightsQuery.isLoading}
+              isError={insightsQuery.isError}
+            />
+          </div>
         </div>
       </div>
 
-      <div className="mt-6">
-        <AgentConfigSections
-          form={form}
-          set={set}
-          toggle={toggle}
-          catalogs={catalogs}
-          variant="page"
-        />
-      </div>
+      <StickyActionBar
+        visible={dirty}
+        left={
+          save.isError ? (
+            <span className="text-critical-ink">
+              {save.error instanceof Error ? save.error.message : 'Save failed.'}
+            </span>
+          ) : (
+            <span>You have unsaved changes.</span>
+          )
+        }
+        actions={
+          <>
+            <Button variant="ghost" onClick={discard} disabled={save.isPending}>
+              Discard
+            </Button>
+            <Button
+              disabled={save.isPending || form.name.trim() === ''}
+              onClick={() => save.mutate()}
+            >
+              {save.isPending ? 'Saving…' : 'Save'}
+            </Button>
+          </>
+        }
+      />
     </div>
   );
 }

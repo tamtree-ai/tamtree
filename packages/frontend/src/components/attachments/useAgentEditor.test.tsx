@@ -9,6 +9,7 @@ import { useAgentEditor } from './useAgentEditor';
 const AGENT: Agent = {
   id: 'a1',
   name: 'Support Lead',
+  description: null,
   version: 2,
   instructions: 'Help customers.',
   model_profile_id: 'mp1',
@@ -22,6 +23,9 @@ const AGENT: Agent = {
   skill_version_ids: [],
   tool_ids: ['t1'],
   knowledge_base_ids: [],
+  tools: [],
+  skills: [],
+  knowledge: [],
   created_at: '',
   updated_at: '',
 };
@@ -93,6 +97,48 @@ describe('useAgentEditor', () => {
     const keys = invalidate.mock.calls.map(([arg]) => JSON.stringify(arg?.queryKey));
     expect(keys).toContain(JSON.stringify(['agent', 'a1']));
     expect(keys).toContain(JSON.stringify(['agents']));
+  });
+
+  it('attaches a picker’s options, remembering their names for the new rows', async () => {
+    stubApi();
+    const { result } = mount();
+    await waitFor(() => expect(result.current.form).toBeTruthy());
+
+    act(() =>
+      result.current.attach('tool_ids', [
+        { id: 't2', name: 'Issue refunds', detail: 'Refund a charge.' },
+      ]),
+    );
+    expect(result.current.form!.tool_ids).toEqual(['t1', 't2']);
+    // The name comes with the pick — the server summary for it only arrives on
+    // the next load, and the row has to render now.
+    expect(result.current.picked.get('t2')).toMatchObject({ id: 't2', name: 'Issue refunds' });
+    expect(result.current.dirty).toBe(true);
+  });
+
+  it('never attaches the same id twice', async () => {
+    stubApi();
+    const { result } = mount();
+    await waitFor(() => expect(result.current.form).toBeTruthy());
+
+    act(() => result.current.attach('tool_ids', [{ id: 't1', name: 'Look up orders' }]));
+    expect(result.current.form!.tool_ids).toEqual(['t1']);
+    expect(result.current.dirty).toBe(false);
+  });
+
+  it('discards edits back to the loaded agent', async () => {
+    stubApi();
+    const { result } = mount();
+    await waitFor(() => expect(result.current.form).toBeTruthy());
+
+    act(() => result.current.set('instructions', 'Be brief.'));
+    act(() => result.current.toggle('tool_ids')('t1'));
+    expect(result.current.dirty).toBe(true);
+
+    act(() => result.current.discard());
+    expect(result.current.form!.instructions).toBe('Help customers.');
+    expect(result.current.form!.tool_ids).toEqual(['t1']);
+    expect(result.current.dirty).toBe(false);
   });
 
   it('does not fetch when disabled', () => {

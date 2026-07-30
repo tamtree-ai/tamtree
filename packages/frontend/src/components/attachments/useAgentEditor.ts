@@ -17,6 +17,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 
 import { getAgent, updateAgent } from '../../lib/agents';
+import type { PickerOption } from './PickerDialog';
+import type { AttachmentItem } from './attachment-items';
 import {
   type AgentFormListKey,
   type AgentFormState,
@@ -32,6 +34,19 @@ export interface AgentEditor {
   set: <K extends keyof AgentFormState>(key: K, value: AgentFormState[K]) => void;
   /** Curried for the pickers: `onToggle={toggle('tool_ids')}`. */
   toggle: (key: AgentFormListKey) => (value: string) => void;
+  /**
+   * Commit a picker's staged options into form state (Task 1.5). Takes whole
+   * options, not ids, so the new row can be named right away — the server
+   * summaries that name the rest only arrive with the next load.
+   */
+  attach: (key: AgentFormListKey, picked: PickerOption[]) => void;
+  /**
+   * Names for attachments this session's pickers introduced, keyed by id. Merged
+   * over the loaded agent's summaries when building rows.
+   */
+  picked: ReadonlyMap<string, AttachmentItem>;
+  /** Throw the edits away and go back to the loaded agent (the Discard button). */
+  discard: () => void;
   save: ReturnType<typeof useMutation<Awaited<ReturnType<typeof updateAgent>>, Error, void>>;
   agentQuery: ReturnType<typeof useQuery<Awaited<ReturnType<typeof getAgent>>, Error>>;
   /** The form differs from the loaded agent (drives the drawer's close guard). */
@@ -47,6 +62,7 @@ export function useAgentEditor(agentId: string, enabled = true): AgentEditor {
   });
 
   const [form, setForm] = useState<AgentFormState | null>(null);
+  const [picked, setPicked] = useState<Map<string, AttachmentItem>>(new Map());
   useEffect(() => {
     if (agentQuery.data) setForm(toForm(agentQuery.data));
   }, [agentQuery.data]);
@@ -59,17 +75,40 @@ export function useAgentEditor(agentId: string, enabled = true): AgentEditor {
     },
   });
 
-  const { set, toggle } = useMemo(
+  const { set, toggle, attach } = useMemo(
     () => ({
       set: <K extends keyof AgentFormState>(key: K, value: AgentFormState[K]) =>
         setForm((prev) => (prev ? { ...prev, [key]: value } : prev)),
       toggle: (key: AgentFormListKey) => (value: string) =>
         setForm((prev) => (prev ? toggleFormId(prev, key, value) : prev)),
+      attach: (key: AgentFormListKey, options: PickerOption[]) => {
+        setPicked((prev) => {
+          const next = new Map(prev);
+          for (const option of options) {
+            next.set(option.id, {
+              id: option.id,
+              name: option.name,
+              detail: option.detail,
+              badge: option.badge,
+            });
+          }
+          return next;
+        });
+        setForm((prev) => {
+          if (!prev) return prev;
+          const fresh = options.map((option) => option.id).filter((id) => !prev[key].includes(id));
+          return fresh.length === 0 ? prev : { ...prev, [key]: [...prev[key], ...fresh] };
+        });
+      },
     }),
     [],
   );
 
+  const discard = () => {
+    if (agentQuery.data) setForm(toForm(agentQuery.data));
+  };
+
   const dirty = Boolean(form && agentQuery.data && isAgentFormDirty(form, agentQuery.data));
 
-  return { form, set, toggle, save, agentQuery, dirty };
+  return { form, set, toggle, attach, picked, discard, save, agentQuery, dirty };
 }

@@ -6,6 +6,7 @@ import { NONE, isAgentFormDirty, toForm, toUpdate, toggleFormId } from './agent-
 const AGENT: Agent = {
   id: 'a1',
   name: 'Support Lead',
+  description: null,
   version: 2,
   instructions: 'Help customers.',
   model_profile_id: 'mp1',
@@ -19,6 +20,9 @@ const AGENT: Agent = {
   skill_version_ids: [],
   tool_ids: ['t1', 't2'],
   knowledge_base_ids: [],
+  tools: [],
+  skills: [],
+  knowledge: [],
   created_at: '',
   updated_at: '',
 };

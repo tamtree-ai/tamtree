@@ -14,9 +14,10 @@ from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -78,6 +79,9 @@ async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]
 
 class AgentCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
+    # D-AI11: identity, not behaviour -- lives on `agents` beside `name`, so it
+    # does not publish a version (see 0057_agent_description).
+    description: str | None = Field(default=None, max_length=500)
     instructions: str = _DEFAULT_INSTRUCTIONS
     model_profile_id: str | None = None
     persona_id: str | None = None
@@ -92,6 +96,7 @@ class AgentCreate(BaseModel):
 
 class AgentUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=500)
     instructions: str | None = None
     model_profile_id: str | None = None
     persona_id: str | None = None
@@ -104,9 +109,34 @@ class AgentUpdate(BaseModel):
     knowledge_base_ids: list[str] | None = None
 
 
+class AgentToolSummary(BaseModel):
+    id: str
+    name: str
+    description: str
+    side_effecting: bool
+    review_status: str
+    mcp_server_id: str | None
+    mcp_server_name: str | None
+    kind: str
+
+
+class AgentSkillSummary(BaseModel):
+    skill_version_id: str
+    skill_id: str
+    name: str
+    version: int
+    scan_status: str
+
+
+class AgentKnowledgeSummary(BaseModel):
+    id: str
+    name: str
+
+
 class AgentOut(BaseModel):
     id: str
     name: str
+    description: str | None
     version: int
     instructions: str
     model_profile_id: str | None
@@ -120,12 +150,47 @@ class AgentOut(BaseModel):
     skill_version_ids: list[str]
     tool_ids: list[str]
     knowledge_base_ids: list[str]
+    # D-AI4 resolved attachment summaries, in `attach_order`: one fetch renders
+    # the agent's whole capability surface, including status that decayed after
+    # attach (a suspended tool, a quarantined skill). Additive — the id arrays
+    # above stay the authoritative reference set.
+    tools: list[AgentToolSummary] = Field(default_factory=list)
+    skills: list[AgentSkillSummary] = Field(default_factory=list)
+    knowledge: list[AgentKnowledgeSummary] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
 
 class AgentPage(BaseModel):
     items: list[AgentOut]
+
+
+class AgentUsedByFlow(BaseModel):
+    flow_id: str
+    name: str
+    runs: int
+    last_run_at: datetime | None
+
+
+class AgentModelUsage(BaseModel):
+    provider: str
+    model: str
+    calls: int
+
+
+class AgentInsights(BaseModel):
+    window_days: int
+    used_by: list[AgentUsedByFlow]
+    runs: int
+    avg_run_ms: float | None  # None when no completed run in the window
+    avg_cost_per_run_usd: Decimal | None  # None when `runs` is 0 (IA10: never a fabricated 0)
+    avg_tokens_in_per_turn: int | None
+    avg_tokens_out_per_turn: int | None
+    total_tokens_in: int
+    total_tokens_out: int
+    total_cost_usd: Decimal
+    spend_today_usd: Decimal
+    models: list[AgentModelUsage]
 
 
 @dataclass(frozen=True)
@@ -153,6 +218,7 @@ def _agent_out(row: object) -> AgentOut:
     return AgentOut(
         id=str(row.id),  # type: ignore[attr-defined]
         name=str(row.name),  # type: ignore[attr-defined]
+        description=row.description,  # type: ignore[attr-defined]
         version=int(row.version or 0),  # type: ignore[attr-defined]
         instructions=str(row.instructions or ""),  # type: ignore[attr-defined]
         model_profile_id=str(row.model_profile_id) if row.model_profile_id else None,  # type: ignore[attr-defined]
@@ -172,7 +238,7 @@ def _agent_out(row: object) -> AgentOut:
 
 
 _SELECT = (
-    "SELECT a.id, a.name, a.created_at, a.updated_at,"
+    "SELECT a.id, a.name, a.description, a.created_at, a.updated_at,"
     " COALESCE(v.version, 0) AS version,"
     " COALESCE(v.instructions, '') AS instructions,"
     " v.model_profile_id, mp.name AS model_profile_name,"
@@ -194,11 +260,195 @@ _SELECT = (
 )
 
 
+_TOOL_SUMMARY_SQL = (
+    "SELECT t.id, t.name, t.description, t.kind::text AS kind, t.side_effecting,"
+    " t.review_status::text AS review_status, t.mcp_server_id,"
+    " s.name AS mcp_server_name"
+    " FROM tools t LEFT JOIN mcp_servers s ON s.id = t.mcp_server_id"
+    " WHERE t.id = ANY(CAST(:ids AS uuid[]))"
+)
+_SKILL_SUMMARY_SQL = (
+    "SELECT v.id, v.skill_id, s.name, v.version, v.scan_status::text AS scan_status"
+    " FROM skill_versions v JOIN skills s ON s.id = v.skill_id"
+    " WHERE v.id = ANY(CAST(:ids AS uuid[]))"
+)
+_KNOWLEDGE_SUMMARY_SQL = "SELECT id, name FROM knowledge_bases WHERE id = ANY(CAST(:ids AS uuid[]))"
+
+
+async def _summaries(conn: AsyncConnection, sql: str, ids: set[str]) -> dict[str, object]:
+    """Map id → row for one attachment kind. RLS keeps this workspace-scoped, so
+    a foreign-workspace id simply resolves to nothing (IA5)."""
+    if not ids:
+        return {}
+    rows = (await conn.execute(text(sql), {"ids": sorted(ids)})).all()
+    return {str(row.id): row for row in rows}
+
+
+async def _hydrate(conn: AsyncConnection, agents: Sequence[AgentOut]) -> None:
+    """Fill the D-AI4 summaries on already-projected agents. Three queries for
+    the whole batch (so the list endpoint stays O(1) in agents, not N+1); the
+    per-agent mapping then replays each agent's own `attach_order`. A reference
+    whose row is gone is skipped here but kept in the id array — the UI shows it
+    as "unavailable" rather than silently dropping it.
+    """
+    if not agents:
+        return
+    tools = await _summaries(
+        conn, _TOOL_SUMMARY_SQL, {tid for agent in agents for tid in agent.tool_ids}
+    )
+    skills = await _summaries(
+        conn, _SKILL_SUMMARY_SQL, {sid for agent in agents for sid in agent.skill_version_ids}
+    )
+    knowledge = await _summaries(
+        conn,
+        _KNOWLEDGE_SUMMARY_SQL,
+        {kid for agent in agents for kid in agent.knowledge_base_ids},
+    )
+    for agent in agents:
+        agent.tools = [
+            AgentToolSummary(
+                id=str(row.id),  # type: ignore[attr-defined]
+                name=str(row.name),  # type: ignore[attr-defined]
+                description=str(row.description or ""),  # type: ignore[attr-defined]
+                side_effecting=bool(row.side_effecting),  # type: ignore[attr-defined]
+                review_status=str(row.review_status),  # type: ignore[attr-defined]
+                mcp_server_id=str(row.mcp_server_id) if row.mcp_server_id else None,  # type: ignore[attr-defined]
+                mcp_server_name=row.mcp_server_name,  # type: ignore[attr-defined]
+                kind=str(row.kind),  # type: ignore[attr-defined]
+            )
+            for row in (tools.get(tool_id) for tool_id in agent.tool_ids)
+            if row is not None
+        ]
+        agent.skills = [
+            AgentSkillSummary(
+                skill_version_id=str(row.id),  # type: ignore[attr-defined]
+                skill_id=str(row.skill_id),  # type: ignore[attr-defined]
+                name=str(row.name),  # type: ignore[attr-defined]
+                version=int(row.version),  # type: ignore[attr-defined]
+                scan_status=str(row.scan_status),  # type: ignore[attr-defined]
+            )
+            for row in (skills.get(version_id) for version_id in agent.skill_version_ids)
+            if row is not None
+        ]
+        agent.knowledge = [
+            AgentKnowledgeSummary(id=str(row.id), name=str(row.name))  # type: ignore[attr-defined]
+            for row in (knowledge.get(kb_id) for kb_id in agent.knowledge_base_ids)
+            if row is not None
+        ]
+
+
 async def _load(conn: AsyncConnection, agent_id: str) -> AgentOut:
     row = (await conn.execute(text(f"{_SELECT} WHERE a.id = :id"), {"id": agent_id})).first()
     if row is None:
         raise ApiError(404, "not_found", f"agent {agent_id} not found")
-    return _agent_out(row)
+    agent = _agent_out(row)
+    await _hydrate(conn, [agent])
+    return agent
+
+
+# -- insights (task 5.4) -------------------------------------------------
+#
+# Attribution is per RUN, not per node. `usage_ledger.node_id` is not the
+# flow-graph node id for a crew: the harness (`tamtree_ai/harness.py`) writes
+# one aggregated row per *segment* (up to `segment_max_turns`, default 10,
+# turns) keyed `crew-usage:{segment_seq}`, and members are priced at the
+# lead's rate with no per-member split (`events.py: CrewEventEmitter`) — so a
+# multi-member crew's tokens cannot be carved up by which agent produced
+# them. What *is* knowable is which RUNS executed a graph that referenced
+# this agent at all. So: join each run to the exact `flow_versions` row it
+# ran (`runs.flow_version`, not `flows.active_version_id` — this also makes
+# the count exact for the executed graph, not just "as it reads now"), scan
+# that version's node params for `agent_id` (crew root) or any
+# `members[].agent_id` (crew member) match, and attribute the run's *whole*
+# usage_ledger total to this agent. For a single-member (root-only) crew —
+# the common case — that total is this agent's own spend. For a crew with
+# other members, it also includes their turns; there is no honest way to
+# narrow it further with the data the harness records today.
+#
+# "Per turn" in `avg_tokens_in_per_turn`/`avg_tokens_out_per_turn` means per
+# usage_ledger row, i.e. per execution segment (up to `segment_max_turns`
+# turns), not per single model call — the harness has no finer-grained
+# record. See `05a-phase5-visual-relayout.md` §5.4 for the full note.
+_CANDIDATE_RUNS = (
+    "candidate_runs AS ("
+    "  SELECT r.id AS run_id, r.flow_id, r.created_at, r.started_at, r.completed_at"
+    "  FROM runs r"
+    "  JOIN flow_versions fv ON fv.flow_id = r.flow_id AND fv.version = r.flow_version"
+    "  WHERE r.workspace_id = :ws"
+    "    AND r.created_at >= now() - make_interval(days => :days)"
+    "    AND jsonb_typeof(fv.definition -> 'nodes') = 'array'"
+    "    AND EXISTS ("
+    "      SELECT 1 FROM jsonb_array_elements(fv.definition -> 'nodes') AS node"
+    "      WHERE node -> 'params' ->> 'agent_id' = :agent_id"
+    "         OR ("
+    "           jsonb_typeof(node -> 'params' -> 'members') = 'array'"
+    "           AND EXISTS ("
+    "             SELECT 1 FROM jsonb_array_elements(node -> 'params' -> 'members') AS member"
+    "             WHERE member ->> 'agent_id' = :agent_id"
+    "           )"
+    "         )"
+    "    )"
+    ")"
+)
+
+_INSIGHTS_DURATION_MS = (
+    "avg(extract(epoch from (r.completed_at - r.started_at)) * 1000)"
+    " filter (where r.completed_at is not null and r.started_at is not null)"
+)
+
+_INSIGHTS_RUN_TOTALS = (
+    f"WITH {_CANDIDATE_RUNS}"
+    f" SELECT count(*) AS runs, {_INSIGHTS_DURATION_MS} AS avg_ms FROM candidate_runs r"
+)
+
+_INSIGHTS_USED_BY = (
+    f"WITH {_CANDIDATE_RUNS}"
+    " SELECT cr.flow_id::text AS flow_id, f.name,"
+    " count(*) AS runs, max(cr.created_at) AS last_run_at"
+    " FROM candidate_runs cr JOIN flows f ON f.id = cr.flow_id"
+    " GROUP BY cr.flow_id, f.name"
+    " ORDER BY runs DESC, f.name ASC"
+    " LIMIT 50"
+)
+
+# Bounding `u.created_at` directly (not just via the `candidate_runs` join) is
+# what lets the planner prune `usage_ledger`'s monthly RANGE partitions.
+_INSIGHTS_USAGE_TOTALS = (
+    f"WITH {_CANDIDATE_RUNS}"
+    " SELECT COALESCE(SUM(u.tokens_in), 0) AS total_tokens_in,"
+    " COALESCE(SUM(u.tokens_out), 0) AS total_tokens_out,"
+    " COALESCE(SUM(u.cost_usd), 0) AS total_cost_usd,"
+    " AVG(u.tokens_in) AS avg_tokens_in, AVG(u.tokens_out) AS avg_tokens_out"
+    " FROM usage_ledger u JOIN candidate_runs cr ON cr.run_id = u.run_id"
+    " WHERE u.workspace_id = :ws AND u.created_at >= now() - make_interval(days => :days)"
+)
+
+# Independent of `days` (any days>=1 window already covers all of today), so
+# this reuses `candidate_runs` rather than a second unbounded scan.
+_INSIGHTS_SPEND_TODAY = (
+    f"WITH {_CANDIDATE_RUNS}"
+    " SELECT COALESCE(SUM(u.cost_usd), 0) AS spend_today_usd"
+    " FROM usage_ledger u JOIN candidate_runs cr ON cr.run_id = u.run_id"
+    " WHERE u.workspace_id = :ws AND u.created_at >= date_trunc('day', now())"
+)
+
+_INSIGHTS_MODELS = (
+    f"WITH {_CANDIDATE_RUNS}"
+    " SELECT u.provider, u.model, count(*) AS calls"
+    " FROM usage_ledger u JOIN candidate_runs cr ON cr.run_id = u.run_id"
+    " WHERE u.workspace_id = :ws AND u.created_at >= now() - make_interval(days => :days)"
+    " GROUP BY u.provider, u.model"
+    " ORDER BY calls DESC, u.provider ASC, u.model ASC"
+    " LIMIT 10"
+)
+
+
+def _insights_avg_ms(value: float | None) -> float | None:
+    return None if value is None else float(value)
+
+
+def _insights_avg_tokens(value: float | None) -> int | None:
+    return None if value is None else round(value)
 
 
 async def _validate_attachments(conn: AsyncConnection, fields: _VersionFields) -> None:
@@ -282,13 +532,61 @@ async def _insert_join(
 async def list_agents(ctx: WorkspaceDep, deps: DepsDep) -> AgentPage:
     async with _tx(deps, ctx.workspace_id) as conn:
         rows = (await conn.execute(text(f"{_SELECT} ORDER BY a.name"))).all()
-    return AgentPage(items=[_agent_out(row) for row in rows])
+        items = [_agent_out(row) for row in rows]
+        await _hydrate(conn, items)
+    return AgentPage(items=items)
 
 
 @agents_router.get("/{agent_id}")
 async def get_agent(agent_id: str, ctx: WorkspaceDep, deps: DepsDep) -> AgentOut:
     async with _tx(deps, ctx.workspace_id) as conn:
         return await _load(conn, agent_id)
+
+
+@agents_router.get("/{agent_id}/insights")
+async def get_agent_insights(
+    agent_id: str, ctx: WorkspaceDep, deps: DepsDep, days: int = Query(7, ge=1, le=90)
+) -> AgentInsights:
+    params = {"ws": ctx.workspace_id, "days": days, "agent_id": agent_id}
+    async with _tx(deps, ctx.workspace_id) as conn:
+        exists = (
+            await conn.execute(text("SELECT 1 FROM agents WHERE id = :id"), {"id": agent_id})
+        ).first()
+        if exists is None:
+            raise ApiError(404, "not_found", f"agent {agent_id} not found")
+        run_totals = (await conn.execute(text(_INSIGHTS_RUN_TOTALS), params)).one()
+        used_by = (await conn.execute(text(_INSIGHTS_USED_BY), params)).all()
+        usage_totals = (await conn.execute(text(_INSIGHTS_USAGE_TOTALS), params)).one()
+        spend_today = (await conn.execute(text(_INSIGHTS_SPEND_TODAY), params)).scalar_one()
+        models = (await conn.execute(text(_INSIGHTS_MODELS), params)).all()
+
+    runs = int(run_totals.runs)
+    total_cost_usd: Decimal = usage_totals.total_cost_usd
+    return AgentInsights(
+        window_days=days,
+        used_by=[
+            AgentUsedByFlow(
+                flow_id=row.flow_id,
+                name=row.name,
+                runs=int(row.runs),
+                last_run_at=row.last_run_at,
+            )
+            for row in used_by
+        ],
+        runs=runs,
+        avg_run_ms=_insights_avg_ms(run_totals.avg_ms),
+        avg_cost_per_run_usd=(total_cost_usd / runs) if runs else None,
+        avg_tokens_in_per_turn=_insights_avg_tokens(usage_totals.avg_tokens_in),
+        avg_tokens_out_per_turn=_insights_avg_tokens(usage_totals.avg_tokens_out),
+        total_tokens_in=int(usage_totals.total_tokens_in),
+        total_tokens_out=int(usage_totals.total_tokens_out),
+        total_cost_usd=total_cost_usd,
+        spend_today_usd=spend_today,
+        models=[
+            AgentModelUsage(provider=row.provider, model=row.model, calls=int(row.calls))
+            for row in models
+        ],
+    )
 
 
 @agents_router.post("", status_code=201)
@@ -310,8 +608,16 @@ async def create_agent(body: AgentCreate, ctx: WorkspaceDep, deps: DepsDep) -> A
         await _validate_attachments(conn, fields)
         try:
             await conn.execute(
-                text("INSERT INTO agents (id, workspace_id, name) VALUES (:id, :ws, :name)"),
-                {"id": agent_id, "ws": ctx.workspace_id, "name": body.name},
+                text(
+                    "INSERT INTO agents (id, workspace_id, name, description)"
+                    " VALUES (:id, :ws, :name, :description)"
+                ),
+                {
+                    "id": agent_id,
+                    "ws": ctx.workspace_id,
+                    "name": body.name,
+                    "description": body.description,
+                },
             )
         except IntegrityError as error:
             raise ApiError(
@@ -346,6 +652,18 @@ async def update_agent(
                 raise ApiError(
                     409, "conflict", f"an agent named {body.name!r} already exists"
                 ) from error
+
+        # Keyed on `model_fields_set`, not `is not None`: an explicit `null`
+        # clears the description, while omitting the key leaves it alone. The
+        # `name` branch above cannot make that distinction and does not need to
+        # (min_length=1 forbids clearing a name). Deliberately outside the
+        # `_VERSION_FIELDS` check -- editing a description must not publish an
+        # immutable version, because nothing at run time reads it (D-AI11).
+        if "description" in body.model_fields_set:
+            await conn.execute(
+                text("UPDATE agents SET description = :d, updated_at = now() WHERE id = :id"),
+                {"d": body.description, "id": agent_id},
+            )
 
         if _VERSION_FIELDS & body.model_fields_set:
             fields = _merge_version(body, base)

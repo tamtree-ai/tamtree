@@ -593,6 +593,8 @@ export interface components {
              * @default false
              */
             allow_general_subagents: boolean;
+            /** Description */
+            description?: string | null;
             /**
              * Instructions
              * @default You are the lead agent of this crew.
@@ -621,6 +623,49 @@ export interface components {
             /** Tool Ids */
             tool_ids?: string[];
         };
+        /** AgentInsights */
+        AgentInsights: {
+            /** Avg Cost Per Run Usd */
+            avg_cost_per_run_usd: string | null;
+            /** Avg Run Ms */
+            avg_run_ms: number | null;
+            /** Avg Tokens In Per Turn */
+            avg_tokens_in_per_turn: number | null;
+            /** Avg Tokens Out Per Turn */
+            avg_tokens_out_per_turn: number | null;
+            /** Models */
+            models: components["schemas"]["AgentModelUsage"][];
+            /** Runs */
+            runs: number;
+            /** Spend Today Usd */
+            spend_today_usd: string;
+            /** Total Cost Usd */
+            total_cost_usd: string;
+            /** Total Tokens In */
+            total_tokens_in: number;
+            /** Total Tokens Out */
+            total_tokens_out: number;
+            /** Used By */
+            used_by: components["schemas"]["AgentUsedByFlow"][];
+            /** Window Days */
+            window_days: number;
+        };
+        /** AgentKnowledgeSummary */
+        AgentKnowledgeSummary: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** AgentModelUsage */
+        AgentModelUsage: {
+            /** Calls */
+            calls: number;
+            /** Model */
+            model: string;
+            /** Provider */
+            provider: string;
+        };
         /** AgentOut */
         AgentOut: {
             /** Allow General Subagents */
@@ -630,10 +675,14 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Description */
+            description: string | null;
             /** Id */
             id: string;
             /** Instructions */
             instructions: string;
+            /** Knowledge */
+            knowledge?: components["schemas"]["AgentKnowledgeSummary"][];
             /** Knowledge Base Ids */
             knowledge_base_ids: string[];
             /** Memory Mode */
@@ -654,8 +703,12 @@ export interface components {
             policy_ids: string[];
             /** Skill Version Ids */
             skill_version_ids: string[];
+            /** Skills */
+            skills?: components["schemas"]["AgentSkillSummary"][];
             /** Tool Ids */
             tool_ids: string[];
+            /** Tools */
+            tools?: components["schemas"]["AgentToolSummary"][];
             /**
              * Updated At
              * Format: date-time
@@ -669,10 +722,44 @@ export interface components {
             /** Items */
             items: components["schemas"]["AgentOut"][];
         };
+        /** AgentSkillSummary */
+        AgentSkillSummary: {
+            /** Name */
+            name: string;
+            /** Scan Status */
+            scan_status: string;
+            /** Skill Id */
+            skill_id: string;
+            /** Skill Version Id */
+            skill_version_id: string;
+            /** Version */
+            version: number;
+        };
+        /** AgentToolSummary */
+        AgentToolSummary: {
+            /** Description */
+            description: string;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Mcp Server Id */
+            mcp_server_id: string | null;
+            /** Mcp Server Name */
+            mcp_server_name: string | null;
+            /** Name */
+            name: string;
+            /** Review Status */
+            review_status: string;
+            /** Side Effecting */
+            side_effecting: boolean;
+        };
         /** AgentUpdate */
         AgentUpdate: {
             /** Allow General Subagents */
             allow_general_subagents?: boolean | null;
+            /** Description */
+            description?: string | null;
             /** Instructions */
             instructions?: string | null;
             /** Knowledge Base Ids */
@@ -693,6 +780,17 @@ export interface components {
             skill_version_ids?: string[] | null;
             /** Tool Ids */
             tool_ids?: string[] | null;
+        };
+        /** AgentUsedByFlow */
+        AgentUsedByFlow: {
+            /** Flow Id */
+            flow_id: string;
+            /** Last Run At */
+            last_run_at: string | null;
+            /** Name */
+            name: string;
+            /** Runs */
+            runs: number;
         };
         /** ApplyProposal */
         ApplyProposal: {
@@ -1918,13 +2016,15 @@ export interface components {
         /**
          * GuardrailBucketOut
          * @description One point on the Trust Centre timeline (TC-D13): a fixed-width slice
-         *     of the window, gap-filled to zero so the line never has holes.
+         *     of the window, gap-filled to zero so the chart never has holes.
          */
         GuardrailBucketOut: {
             /** Blocked */
             blocked: number;
             /** Errored */
             errored: number;
+            /** Redacted */
+            redacted: number;
             /**
              * Start
              * Format: date-time
@@ -2051,10 +2151,37 @@ export interface components {
             by_detector: {
                 [key: string]: number;
             };
+            /** By Detector Errors */
+            by_detector_errors?: {
+                [key: string]: number;
+            };
             /** Days */
             days: number;
             /** Detector Errors */
             detector_errors: number;
+        };
+        /**
+         * GuardrailSummaryOut
+         * @description The Trust page's cached AI summary (D1). All fields are `None` when no
+         *     summary has ever been generated — GET never generates one (that costs a
+         *     model call), so an empty response is a valid, expected state, not an
+         *     error. `fingerprint` is opaque to the client beyond D3's staleness
+         *     comparison; `model_profile` rides alongside it so a reviewer change is a
+         *     plain string comparison rather than a fingerprint decode.
+         */
+        GuardrailSummaryOut: {
+            /** Created At */
+            created_at?: string | null;
+            /** Days */
+            days?: number | null;
+            /** Fingerprint */
+            fingerprint?: {
+                [key: string]: unknown;
+            } | null;
+            /** Model Profile */
+            model_profile?: string | null;
+            /** Summary */
+            summary?: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -4040,6 +4167,11 @@ export interface components {
         ToolPage: {
             /** Items */
             items: components["schemas"]["ToolOut"][];
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
         };
         /** ToolPatch */
         ToolPatch: {

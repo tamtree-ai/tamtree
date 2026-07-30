@@ -14,6 +14,8 @@
 
 import { expect, test, type Page } from '@playwright/test';
 
+import { attachFirstMemberTool, attachFirstTool, detachTool } from './agent-attachments';
+
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
 
@@ -63,15 +65,10 @@ test('a read-through tile configures the lead in place, and the tiles update', a
   await expect(drawer.getByRole('link', { name: 'Open full editor' })).toBeVisible();
   expect(page.url()).toBe(url); // DoD-3, literally
 
-  // Toggle a tool *in the Tools section* — the facet the tile reads. (Toggling
-  // any checkbox in the drawer would edit whichever section happened to come
-  // first, and the tools tile would rightly not move.)
-  const toolBox = drawer
-    .locator('div.scroll-mt-20', { has: page.getByRole('heading', { name: 'Tools', exact: true }) })
-    .locator('input[type=checkbox]')
-    .first();
-  const wasAttached = await toolBox.isChecked();
-  await toolBox.setChecked(!wasAttached);
+  // Attach a tool *in the Tools section* — the facet the tile reads. Since Task
+  // 1.5 that means the section's own "+ Add tool" picker, so this also covers
+  // the picker's lazy per-source browse against real data.
+  const attached = await attachFirstTool(drawer, page);
   await drawer.getByRole('button', { name: 'Save changes' }).click();
   await expect(drawer.getByText('Saved')).toBeVisible();
 
@@ -83,11 +80,7 @@ test('a read-through tile configures the lead in place, and the tiles update', a
   // also proves the round trip a second time, in the other direction.
   await tools.click();
   const reopened = page.getByRole('dialog');
-  await reopened
-    .locator('div.scroll-mt-20', { has: page.getByRole('heading', { name: 'Tools', exact: true }) })
-    .locator('input[type=checkbox]')
-    .first()
-    .setChecked(wasAttached);
+  await detachTool(reopened, page, attached);
   await reopened.getByRole('button', { name: 'Save changes' }).click();
   await expect(reopened.getByText('Saved')).toBeVisible();
   await reopened.getByRole('button', { name: 'Close' }).click();
@@ -108,12 +101,16 @@ test('closing the drawer with unsaved edits asks first', async ({ page }) => {
 
   await page.getByRole('link', { name: /^Skills:/ }).click();
   const drawer = page.getByRole('dialog');
-  await drawer.getByLabel('Instructions').fill('Edited but not saved.');
+  // Instructions are a WYSIWYG since task 2.2 — a contenteditable, so it holds
+  // text rather than a value. `getByRole` is what excludes the hidden half of
+  // the field; `getByLabel` would match both editors and go strict-mode.
+  const instructions = drawer.getByRole('textbox', { name: 'Instructions' });
+  await instructions.fill('Edited but not saved.');
 
   page.once('dialog', (d) => void d.dismiss());
   await drawer.getByRole('button', { name: 'Close' }).click();
   await expect(drawer).toBeVisible(); // dismissed → still open, edit intact
-  await expect(drawer.getByLabel('Instructions')).toHaveValue('Edited but not saved.');
+  await expect(instructions).toHaveText('Edited but not saved.');
 
   page.once('dialog', (d) => void d.accept());
   await drawer.getByRole('button', { name: 'Close' }).click();
@@ -158,9 +155,7 @@ test('selecting a member shows its own capability strip (DoD-4)', async ({ page 
   await expect(page.getByRole('link', { name: /^Memory:/ })).toHaveCount(0);
 
   // Equip it, and the strip replaces the sentence with the member's own facets.
-  const rows = inspectorOf(page).locator('label:has(input[type=checkbox])');
-  await expect(rows.first()).toBeVisible();
-  await rows.first().locator('input').check();
+  await attachFirstMemberTool(inspectorOf(page), page);
 
   const tools = page.getByRole('button', { name: /^Tools: 1 tool/ });
   await expect(tools).toBeVisible();
@@ -181,17 +176,21 @@ test('a member tile leads to the control that edits it, without leaving the flow
   await page.getByRole('button', { name: 'Add member' }).click();
   await page.locator('.react-flow__node-member').first().click();
   const inspector = inspectorOf(page);
-  await inspector.locator('label:has(input[type=checkbox])').first().locator('input').check();
+  await attachFirstMemberTool(inspector, page);
 
   // An inline facet is a button, not a link — there is no agent page behind it.
   const skills = page.getByRole('button', { name: /^Skills:/ });
   await expect(skills).toBeVisible();
   await skills.click();
 
-  // It scrolls the inspector to that control and flashes it (3.3).
+  // It scrolls the inspector to that control and flashes it (3.3). The ring goes
+  // on synchronously with the click and comes off after FACET_FLASH_MS, so check
+  // it before the smooth scroll settles: on a large catalog the inspector takes
+  // longer than the flash to come to rest, and waiting for the viewport first
+  // turns a flash the user did see into a failure.
   const skillsField = page.locator('#member-skills');
-  await expect(skillsField).toBeInViewport();
   await expect(skillsField).toHaveClass(/ring-/);
+  await expect(skillsField).toBeInViewport();
   expect(page.url()).toBe(url); // DoD-3 holds for members too
 });
 
@@ -254,7 +253,7 @@ test('every member tile is reachable on a standard viewport', async ({ page }) =
   await crewWithLead(page);
   await page.getByRole('button', { name: 'Add member' }).click();
   await page.locator('.react-flow__node-member').first().click();
-  await inspectorOf(page).locator('label:has(input[type=checkbox])').first().locator('input').check();
+  await attachFirstMemberTool(inspectorOf(page), page);
 
   for (const facet of ['Model', 'Tools', 'Skills', 'Persona', 'Guardrails']) {
     await expect(page.getByRole('button', { name: new RegExp(`^${facet}:`) })).toBeInViewport({

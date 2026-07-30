@@ -722,6 +722,48 @@ export interface components {
             /** Items */
             items: components["schemas"]["AgentOut"][];
         };
+        /** AgentRollup */
+        AgentRollup: {
+            /** Agents */
+            agents: components["schemas"]["AgentRollupEntry"][];
+            totals: components["schemas"]["AgentRollupTotals"];
+            /** Window Days */
+            window_days: number;
+        };
+        /** AgentRollupEntry */
+        AgentRollupEntry: {
+            /** Agent Id */
+            agent_id: string;
+            /** Last Run At */
+            last_run_at: string | null;
+            /** Referenced By Flows */
+            referenced_by_flows: number;
+            /** Runs */
+            runs: number;
+            /** Runs By Day */
+            runs_by_day: number[];
+            /** Spend Usd */
+            spend_usd: string;
+        };
+        /** AgentRollupTotals */
+        AgentRollupTotals: {
+            /** Added This Month */
+            added_this_month: number;
+            /** Agents Total */
+            agents_total: number;
+            /** Avg Run Ms */
+            avg_run_ms: number | null;
+            /** Distinct Flows */
+            distinct_flows: number;
+            /** Runs */
+            runs: number;
+            /** Runs Prev */
+            runs_prev: number;
+            /** Spend Prev */
+            spend_prev: string;
+            /** Spend Usd */
+            spend_usd: string;
+        };
         /** AgentSkillSummary */
         AgentSkillSummary: {
             /** Name */

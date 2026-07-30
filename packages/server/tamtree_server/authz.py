@@ -105,6 +105,9 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # -- agents (P-AGENTS) ----------------------------------------------------
     ("GET", "/api/agents"): _VIEWER,
     ("POST", "/api/agents"): _EDITOR,
+    # one batched query set for the whole listing (task 6.5) — same footing
+    # as the per-agent insights read below
+    ("GET", "/api/agents/rollup"): _VIEWER,
     ("DELETE", "/api/agents/{agent_id}"): _EDITOR,
     ("GET", "/api/agents/{agent_id}"): _VIEWER,
     ("PATCH", "/api/agents/{agent_id}"): _EDITOR,

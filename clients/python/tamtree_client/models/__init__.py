@@ -8,6 +8,9 @@ from .agent_knowledge_summary import AgentKnowledgeSummary
 from .agent_model_usage import AgentModelUsage
 from .agent_out import AgentOut
 from .agent_page import AgentPage
+from .agent_rollup import AgentRollup
+from .agent_rollup_entry import AgentRollupEntry
+from .agent_rollup_totals import AgentRollupTotals
 from .agent_skill_summary import AgentSkillSummary
 from .agent_tool_summary import AgentToolSummary
 from .agent_update import AgentUpdate
@@ -383,6 +386,9 @@ __all__ = (
     "AgentModelUsage",
     "AgentOut",
     "AgentPage",
+    "AgentRollup",
+    "AgentRollupEntry",
+    "AgentRollupTotals",
     "AgentSkillSummary",
     "AgentToolSummary",
     "AgentUpdate",

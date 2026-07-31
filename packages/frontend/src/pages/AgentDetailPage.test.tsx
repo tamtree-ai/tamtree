@@ -182,6 +182,16 @@ describe('AgentDetailPage', () => {
     expect(instructionsField()).toHaveTextContent('Help customers.');
   });
 
+  it('scans as "Instructions (System Prompt)" with a leading icon, aria-hidden (task 7.7)', async () => {
+    stubApi();
+    mount();
+    const heading = await screen.findByRole('heading', { name: 'Instructions (System Prompt)' });
+    expect(heading.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+    // Tools/Skills/Knowledge get the same heading-icon treatment.
+    const tools = screen.getByRole('heading', { name: /^Tools/ });
+    expect(tools.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+  });
+
   it('resolves every AGENT_SECTION_ANCHORS id in the page variant (task 5.8)', async () => {
     // model/memory sit inside the collapsed Advanced-settings `<details>` since
     // 5.6 — closed details still keep their content in the DOM, so a plain

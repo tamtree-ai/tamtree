@@ -18,11 +18,17 @@
  */
 
 import { useId, type ReactNode } from 'react';
+import type { LucideIcon } from 'lucide-react';
 
 import { cn } from '../../lib/utils';
 
 export interface SectionProps {
   title: ReactNode;
+  /** Task 7.7: rendered before the title at the same optical size as the
+   *  heading, in both densities — decoration only, `aria-hidden`; the title
+   *  text alone stays the accessible name. A prop rather than callers passing
+   *  a `<span>` into `title`, so every section's icon sits the same way. */
+  icon?: LucideIcon;
   /** A plain-language sentence under the title. Page density only — the
    *  drawer has no room for it. */
   description?: ReactNode;
@@ -41,6 +47,7 @@ export interface SectionProps {
 
 export function Section({
   title,
+  icon: Icon,
   description,
   count,
   actions,
@@ -68,7 +75,8 @@ export function Section({
         )}
       >
         <div className="mb-3 flex items-baseline justify-between gap-3">
-          <h2 id={headingId} className="text-[14px] font-semibold text-ink">
+          <h2 id={headingId} className="flex items-center gap-1.5 text-[14px] font-semibold text-ink">
+            {Icon && <Icon size={14} aria-hidden className="shrink-0 text-ink-3" />}
             {title}
             {count && <span className="ml-1 font-medium text-ink-3">{count}</span>}
           </h2>
@@ -84,7 +92,8 @@ export function Section({
     <section id={anchorId} aria-labelledby={headingId} className={cn('scroll-mt-20', className)}>
       <div className="mb-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
         <div className="min-w-0 flex-1">
-          <h2 id={headingId} className="text-xl font-semibold tracking-tight text-ink">
+          <h2 id={headingId} className="flex items-center gap-2 text-xl font-semibold tracking-tight text-ink">
+            {Icon && <Icon size={20} aria-hidden className="shrink-0 text-ink-3" />}
             {title}
             {count && <span className="ml-1.5 font-medium text-ink-3">{count}</span>}
           </h2>

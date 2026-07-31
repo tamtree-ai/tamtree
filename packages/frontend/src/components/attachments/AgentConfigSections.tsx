@@ -18,7 +18,7 @@
  * `revealAgentAnchor` in `agent-anchors.ts`.
  */
 
-import { BookOpen, Database, ScrollText, Settings2, Wrench } from 'lucide-react';
+import { BookOpen, Database, FileText, ScrollText, Settings2, Wrench } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
@@ -215,7 +215,8 @@ export function AgentConfigSections({
         />
       )}
       <Section
-        title="Instructions"
+        title="Instructions (System Prompt)"
+        icon={FileText}
         description="The system prompt your agent reads before every reply. Write it like you'd brief a new hire."
         density={density}
       >
@@ -243,6 +244,7 @@ export function AgentConfigSections({
         onAdd={() => setOpen('tool_ids')}
         onRemove={toggle('tool_ids')}
         icon={toolIcon}
+        headingIcon={Wrench}
       />
 
       <AttachmentSection
@@ -256,6 +258,7 @@ export function AgentConfigSections({
         onAdd={() => setOpen('skill_version_ids')}
         onRemove={toggle('skill_version_ids')}
         icon={skillIcon}
+        headingIcon={BookOpen}
         available={skills.data?.items.length}
         footnote={
           <span>
@@ -279,6 +282,7 @@ export function AgentConfigSections({
         onAdd={() => setOpen('knowledge_base_ids')}
         onRemove={toggle('knowledge_base_ids')}
         icon={knowledgeIcon}
+        headingIcon={Database}
         available={kbs.data?.items.length}
       />
 

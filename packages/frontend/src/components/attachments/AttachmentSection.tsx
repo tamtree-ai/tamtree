@@ -8,7 +8,7 @@
  * rather than implying an immediate write.
  */
 
-import { Plus } from 'lucide-react';
+import { Plus, type LucideIcon } from 'lucide-react';
 
 import { Button } from '../ui/button';
 import { RowAddButton, RowList } from '../ui/row-list';
@@ -34,6 +34,9 @@ export interface AttachmentSectionProps {
   onRemove: (id: string) => void;
   /** Leading glyph per row; a function so a row can vary it by item. */
   icon?: (item: AttachmentItem) => React.ReactNode;
+  /** Task 7.7: the section heading's own leading icon (distinct from `icon`
+   *  above, which is per-row) — passed straight through to `Section`. */
+  headingIcon?: LucideIcon;
   /** Rendered under the rows — a link out, a caveat, a groundedness note. */
   footnote?: React.ReactNode;
   /** Catalog size for the page-density `RowAddButton`. Omit when it isn't
@@ -52,6 +55,7 @@ export function AttachmentSection({
   onAdd,
   onRemove,
   icon,
+  headingIcon,
   footnote,
   available,
 }: AttachmentSectionProps) {
@@ -59,6 +63,7 @@ export function AttachmentSection({
     return (
       <Section
         title={title}
+        icon={headingIcon}
         description={hint}
         count={items.length > 0 ? `· ${items.length} selected` : undefined}
         anchorId={anchorId}
@@ -86,7 +91,13 @@ export function AttachmentSection({
   }
 
   return (
-    <Section title={title} description={hint} anchorId={anchorId} density="compact">
+    <Section
+      title={title}
+      icon={headingIcon}
+      description={hint}
+      anchorId={anchorId}
+      density="compact"
+    >
       <div className="-mt-1 mb-2 flex items-center justify-between gap-3">
         <span className="text-[12px] text-ink-3">
           {items.length === 0

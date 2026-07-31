@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import { Wrench } from 'lucide-react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { AttachmentSection } from './AttachmentSection';
@@ -88,6 +89,12 @@ describe('AttachmentSection', () => {
     renderSection({ icon: () => '🔎', footnote: <span>Answers cite their sources.</span> });
     expect(screen.getAllByText('🔎')).toHaveLength(2);
     expect(screen.getByText('Answers cite their sources.')).toBeTruthy();
+  });
+
+  it('passes a heading icon through to the Section title, aria-hidden (task 7.7)', () => {
+    renderSection({ headingIcon: Wrench });
+    const heading = screen.getByRole('heading', { name: /^Tools/ });
+    expect(heading.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
   });
 
   describe('density="page" (task 5.6)', () => {

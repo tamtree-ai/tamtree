@@ -843,6 +843,51 @@
         "title": "AgentUpdate",
         "type": "object"
       },
+      "AgentUsageFlow": {
+        "properties": {
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "flow_type": {
+            "title": "Flow Type",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "flow_id",
+          "name",
+          "flow_type",
+          "updated_at"
+        ],
+        "title": "AgentUsageFlow",
+        "type": "object"
+      },
+      "AgentUsagePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentUsageFlow"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AgentUsagePage",
+        "type": "object"
+      },
       "AgentUsedByFlow": {
         "properties": {
           "flow_id": {
@@ -877,6 +922,260 @@
           "last_run_at"
         ],
         "title": "AgentUsedByFlow",
+        "type": "object"
+      },
+      "AgentVersionDetail": {
+        "description": "The task-3.1 history-panel row detail \u2014 same `_VERSION_FIELDS` shape as\n`AgentOut`, resolved for one historical version rather than the active one\n(reuses `_hydrate` via `_Hydratable`, task-1.1's summary builders).",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "allow_general_subagents": {
+            "title": "Allow General Subagents",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "instructions": {
+            "title": "Instructions",
+            "type": "string"
+          },
+          "knowledge": {
+            "items": {
+              "$ref": "#/components/schemas/AgentKnowledgeSummary"
+            },
+            "title": "Knowledge",
+            "type": "array"
+          },
+          "knowledge_base_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Knowledge Base Ids",
+            "type": "array"
+          },
+          "memory_mode": {
+            "title": "Memory Mode",
+            "type": "string"
+          },
+          "model_profile_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Profile Id"
+          },
+          "model_profile_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Profile Name"
+          },
+          "model_tier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Tier"
+          },
+          "persona_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Persona Id"
+          },
+          "persona_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Persona Name"
+          },
+          "policy_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Policy Ids",
+            "type": "array"
+          },
+          "skill_version_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skill Version Ids",
+            "type": "array"
+          },
+          "skills": {
+            "items": {
+              "$ref": "#/components/schemas/AgentSkillSummary"
+            },
+            "title": "Skills",
+            "type": "array"
+          },
+          "tool_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tool Ids",
+            "type": "array"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/AgentToolSummary"
+            },
+            "title": "Tools",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "agent_id",
+          "version",
+          "created_at",
+          "instructions",
+          "model_profile_id",
+          "model_profile_name",
+          "persona_id",
+          "persona_name",
+          "policy_ids",
+          "allow_general_subagents",
+          "memory_mode",
+          "model_tier",
+          "skill_version_ids",
+          "tool_ids",
+          "knowledge_base_ids"
+        ],
+        "title": "AgentVersionDetail",
+        "type": "object"
+      },
+      "AgentVersionPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentVersionSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "default": 0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AgentVersionPage",
+        "type": "object"
+      },
+      "AgentVersionSummary": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "instructions_preview": {
+            "title": "Instructions Preview",
+            "type": "string"
+          },
+          "knowledge_count": {
+            "title": "Knowledge Count",
+            "type": "integer"
+          },
+          "memory_mode": {
+            "title": "Memory Mode",
+            "type": "string"
+          },
+          "model_profile_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Profile Name"
+          },
+          "model_tier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Tier"
+          },
+          "persona_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Persona Name"
+          },
+          "skill_count": {
+            "title": "Skill Count",
+            "type": "integer"
+          },
+          "tool_count": {
+            "title": "Tool Count",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "created_at",
+          "instructions_preview",
+          "model_profile_name",
+          "persona_name",
+          "memory_mode",
+          "model_tier",
+          "tool_count",
+          "skill_count",
+          "knowledge_count"
+        ],
+        "title": "AgentVersionSummary",
         "type": "object"
       },
       "ApplyProposal": {

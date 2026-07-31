@@ -114,6 +114,14 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # read-only spend/activity rollup, same footing as /api/insights/summary
     # and /api/usage/summary (task 5.4; absorbs D-AI9's separate usage endpoint)
     ("GET", "/api/agents/{agent_id}/insights"): _VIEWER,
+    # version history + restore-source read (task 3.1) — read-only, same
+    # footing as insights; the actual restore write goes through the
+    # existing PATCH above (IA3, one write path)
+    ("GET", "/api/agents/{agent_id}/versions"): _VIEWER,
+    ("GET", "/api/agents/{agent_id}/versions/{version}"): _VIEWER,
+    # active-graph usage scan for the header subtitle/delete-confirm copy
+    # (task 3.2)
+    ("GET", "/api/agents/{agent_id}/usage"): _VIEWER,
     # -- embeddable widgets (P8.4, WS6) — content CRUD, so editor --
     ("GET", "/api/widgets"): _VIEWER,
     ("POST", "/api/widgets"): _EDITOR,

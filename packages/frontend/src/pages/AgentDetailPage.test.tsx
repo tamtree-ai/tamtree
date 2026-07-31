@@ -212,14 +212,17 @@ describe('AgentDetailPage', () => {
 
   it('sizes the config/rail grid with a zero minimum, so a long row cannot push the rail off', async () => {
     // jsdom does not lay out grids, so this guards the declaration rather than
-    // the pixels: a bare `fr` track takes its minimum from the item's
+    // the pixels: a bare length track takes its minimum from the item's
     // min-content, and an attachment row's `nowrap` description made a track
-    // thousands of pixels wide once already (handover §4).
+    // thousands of pixels wide once already (handover §4). Task 7.5 widened
+    // the page cap and capped the editor column instead of the rail, so the
+    // extra width goes to the rail's now-flexible track — the editor track
+    // keeps `minmax(0, …)`, the fix this test guards.
     stubApi();
     const { container } = mount();
     await screen.findByRole('heading', { name: 'Support Lead' });
     const grid = container.querySelector<HTMLElement>('div.grid');
-    expect(grid?.style.gridTemplateColumns).toBe('minmax(0, 1fr) 320px');
+    expect(grid?.style.gridTemplateColumns).toBe('minmax(0, 760px) minmax(320px, 1fr)');
   });
 
   it('shows the save bar only once something changed, with no version chrome (D-AI10)', async () => {

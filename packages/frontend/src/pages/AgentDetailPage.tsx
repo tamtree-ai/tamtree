@@ -95,6 +95,27 @@ function DescriptionLede({
 }
 
 /**
+ * Task 7.5: the page centres its content but caps it — issue 12 was that the
+ * cap (1080px) left a wide monitor mostly empty. Raised to 1280px, shared by
+ * both branches below (skeleton and loaded) so they can't drift apart.
+ */
+const DETAIL_PAGE_WRAPPER = 'mx-auto flex max-w-[1280px] flex-col gap-6';
+
+/**
+ * Task 7.5: the extra width goes to the rail, not the editor column — long
+ * prose lines hurt readability, so the instructions measure shouldn't grow
+ * much past its old effective width. The editor track's max (760px) is a
+ * fixed length, so the grid "maximizes" it first, up to that cap; only once
+ * it's maxed does the leftover free space reach the rail's `1fr` track.
+ * `minmax(0, …)` stays on the editor track, not a bare length — a bare
+ * length still forces min-content sizing from an attachment row's `nowrap`
+ * description and blew this layout to ~7700px at a 1440px viewport once
+ * already (handover §4); `minmax(0, 760px)` keeps that fix while adding the
+ * cap.
+ */
+const DETAIL_GRID_COLUMNS = 'minmax(0, 760px) minmax(320px, 1fr)';
+
+/**
  * Task 3.4 — a loading placeholder shaped like the real two-column layout
  * (config sections | rail), not a bare "Loading…" line — the page's
  * proportions are then stable the moment real content swaps in, instead of
@@ -103,12 +124,12 @@ function DescriptionLede({
 function AgentDetailPageSkeleton() {
   return (
     <div className="p-8 pb-28">
-      <div className="mx-auto flex max-w-[1080px] flex-col gap-6">
+      <div className={DETAIL_PAGE_WRAPPER}>
         <div className="flex flex-col gap-3">
           <Skeleton className="h-4 w-16" />
           <Skeleton className="h-8 w-64" />
         </div>
-        <div className="grid gap-6" style={{ gridTemplateColumns: 'minmax(0, 1fr) 320px' }}>
+        <div className="grid gap-6" style={{ gridTemplateColumns: DETAIL_GRID_COLUMNS }}>
           <div className="flex flex-col gap-5">
             <Skeleton className="h-48 rounded" />
             <Skeleton className="h-32 rounded" />
@@ -177,7 +198,7 @@ export function AgentDetailPage() {
 
   return (
     <div className="p-8 pb-28">
-      <div className="mx-auto flex max-w-[1080px] flex-col gap-6">
+      <div className={DETAIL_PAGE_WRAPPER}>
         <PageHeader
           back={{ to: '/agents', label: 'Agents', onClick: leave }}
           eyebrow={
@@ -198,11 +219,7 @@ export function AgentDetailPage() {
           actions={<AgentHeaderActions agentId={id} form={form} />}
         />
 
-        {/* `minmax(0, …)` on both tracks, not a bare `fr`: a bare `fr` track
-            takes its minimum from an attachment row's `nowrap` description and
-            blew this layout to ~7700px at a 1440px viewport once already
-            (handover §4). */}
-        <div className="grid gap-6" style={{ gridTemplateColumns: 'minmax(0, 1fr) 320px' }}>
+        <div className="grid gap-6" style={{ gridTemplateColumns: DETAIL_GRID_COLUMNS }}>
           <AgentConfigSections
             form={form}
             set={set}

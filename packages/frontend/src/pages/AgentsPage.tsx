@@ -20,7 +20,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bot, LayoutGrid, MoreVertical, Pin, Table2 } from 'lucide-react';
+import { Bot, LayoutGrid, MoreVertical, Pin, Plus, Table2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
@@ -364,6 +364,12 @@ function AgentsTable({
                 <div className="flex items-center gap-2.5">
                   <AgentInitialTile agent={agent} className="h-7 w-7 rounded-[7px] text-[12px]" />
                   <span className="truncate">{agent.name}</span>
+                  {pinned.has(agent.id) && (
+                    <>
+                      <Pin size={13} aria-hidden fill="currentColor" className="shrink-0 text-brand" />
+                      <span className="sr-only">Pinned</span>
+                    </>
+                  )}
                 </div>
               </td>
               <td className="max-w-xs truncate px-4.5 py-3 text-ink-3">
@@ -529,7 +535,12 @@ export function AgentsPage() {
 
   const headerAction = useMemo(
     () => (
-      <Button onClick={() => setAdding((open) => !open)}>{adding ? 'Cancel' : 'New agent'}</Button>
+      <Button
+        onClick={() => setAdding((open) => !open)}
+        icon={adding ? <X className="h-4 w-4" aria-hidden /> : <Plus className="h-4 w-4" aria-hidden />}
+      >
+        {adding ? 'Cancel' : 'New agent'}
+      </Button>
     ),
     [adding],
   );

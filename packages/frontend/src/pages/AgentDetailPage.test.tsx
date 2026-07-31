@@ -1,12 +1,41 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { useRef, useState, type ReactNode } from 'react';
+import { Link, MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AGENT_SECTION_ANCHORS } from '../components/attachments/agent-anchors';
 import { ToastProvider } from '../components/ui/toast';
+import { LeaveGuardContext, PageHeaderContext } from '../layouts/AppShell';
 import type { Agent, AgentInsights, AgentUsageFlow } from '../lib/agents';
 import { AgentDetailPage } from './AgentDetailPage';
+
+// Same harness style as AgentsPage.test.tsx/TrustPage.test.tsx: AgentDetailPage
+// hands its title + back link to the shell header via `usePageHeader`/
+// `useLeaveGuard` (task 7.9 follow-up), so a bare mount renders neither —
+// mirror just enough of `AppShell`'s header to exercise the back link and its
+// unsaved-changes guard the way a real click would.
+function HeaderHarness({ children }: { children: ReactNode }) {
+  const [header, setHeader] = useState<{ title: string; back?: string } | null>(null);
+  const leaveGuardRef = useRef<((e: React.MouseEvent) => void) | null>(null);
+  const setLeaveGuard = (guard: ((e: React.MouseEvent) => void) | null) => {
+    leaveGuardRef.current = guard;
+  };
+  return (
+    <PageHeaderContext.Provider value={setHeader}>
+      <LeaveGuardContext.Provider value={setLeaveGuard}>
+        <header>
+          {header?.back && (
+            <Link to={header.back} onClick={(e) => leaveGuardRef.current?.(e)}>
+              {header.title}
+            </Link>
+          )}
+        </header>
+        {children}
+      </LeaveGuardContext.Provider>
+    </PageHeaderContext.Provider>
+  );
+}
 
 const AGENT: Agent = {
   id: 'a1',
@@ -138,10 +167,12 @@ function mount() {
     <QueryClientProvider client={client}>
       <ToastProvider>
         <MemoryRouter initialEntries={['/agents/a1']}>
-          <Routes>
-            <Route path="/agents/:id" element={<AgentDetailPage />} />
-            <Route path="/agents" element={<p>Agents list</p>} />
-          </Routes>
+          <HeaderHarness>
+            <Routes>
+              <Route path="/agents/:id" element={<AgentDetailPage />} />
+              <Route path="/agents" element={<p>Agents list</p>} />
+            </Routes>
+          </HeaderHarness>
         </MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>,
@@ -171,7 +202,7 @@ async function editInstructions(value: string) {
 }
 
 const instructionsField = () => screen.getByRole('textbox', { name: 'Instructions' });
-const backLink = () => screen.getByRole('link', { name: 'Agents' });
+const backLink = () => screen.getByRole('link', { name: 'Agent Details' });
 
 describe('AgentDetailPage', () => {
   it('loads the agent into the edit form', async () => {

@@ -24,21 +24,21 @@ export function agentHue(id: string): number {
 // Literal class names, one per bucket — Tailwind's build-time scanner only
 // picks up class names it can see as text, so these can't be assembled from
 // a template string (`bg-identity-${n}-soft`) at runtime.
-const IDENTITY_CLASSES: readonly { bg: string; text: string }[] = [
-  { bg: 'bg-identity-0-soft', text: 'text-identity-0-ink' },
-  { bg: 'bg-identity-1-soft', text: 'text-identity-1-ink' },
-  { bg: 'bg-identity-2-soft', text: 'text-identity-2-ink' },
-  { bg: 'bg-identity-3-soft', text: 'text-identity-3-ink' },
-  { bg: 'bg-identity-4-soft', text: 'text-identity-4-ink' },
-  { bg: 'bg-identity-5-soft', text: 'text-identity-5-ink' },
-  { bg: 'bg-identity-6-soft', text: 'text-identity-6-ink' },
-  { bg: 'bg-identity-7-soft', text: 'text-identity-7-ink' },
-  { bg: 'bg-identity-8-soft', text: 'text-identity-8-ink' },
-  { bg: 'bg-identity-9-soft', text: 'text-identity-9-ink' },
-  { bg: 'bg-identity-10-soft', text: 'text-identity-10-ink' },
-  { bg: 'bg-identity-11-soft', text: 'text-identity-11-ink' },
+const IDENTITY_CLASSES: readonly { bg: string; text: string; border: string }[] = [
+  { bg: 'bg-identity-0-soft', text: 'text-identity-0-ink', border: 'border-identity-0-ink/35' },
+  { bg: 'bg-identity-1-soft', text: 'text-identity-1-ink', border: 'border-identity-1-ink/35' },
+  { bg: 'bg-identity-2-soft', text: 'text-identity-2-ink', border: 'border-identity-2-ink/35' },
+  { bg: 'bg-identity-3-soft', text: 'text-identity-3-ink', border: 'border-identity-3-ink/35' },
+  { bg: 'bg-identity-4-soft', text: 'text-identity-4-ink', border: 'border-identity-4-ink/35' },
+  { bg: 'bg-identity-5-soft', text: 'text-identity-5-ink', border: 'border-identity-5-ink/35' },
+  { bg: 'bg-identity-6-soft', text: 'text-identity-6-ink', border: 'border-identity-6-ink/35' },
+  { bg: 'bg-identity-7-soft', text: 'text-identity-7-ink', border: 'border-identity-7-ink/35' },
+  { bg: 'bg-identity-8-soft', text: 'text-identity-8-ink', border: 'border-identity-8-ink/35' },
+  { bg: 'bg-identity-9-soft', text: 'text-identity-9-ink', border: 'border-identity-9-ink/35' },
+  { bg: 'bg-identity-10-soft', text: 'text-identity-10-ink', border: 'border-identity-10-ink/35' },
+  { bg: 'bg-identity-11-soft', text: 'text-identity-11-ink', border: 'border-identity-11-ink/35' },
 ];
 
-export function agentIdentityClasses(id: string): { bg: string; text: string } {
+export function agentIdentityClasses(id: string): { bg: string; text: string; border: string } {
   return IDENTITY_CLASSES[agentHue(id)];
 }

@@ -18,7 +18,7 @@
  * `revealAgentAnchor` in `agent-anchors.ts`.
  */
 
-import { BookOpen, Database, FileText, ScrollText, Settings2, Wrench } from 'lucide-react';
+import { BookOpen, Database, FileText, Mic2, ScrollText, Settings2, Wrench } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
@@ -292,6 +292,7 @@ export function AgentConfigSections({
 
       <Section
         title="Voice & rules"
+        icon={Mic2}
         description="How it sounds, and the rules it must always follow."
         anchorId={AGENT_SECTION_ANCHORS.guardrails}
         density={density}

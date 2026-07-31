@@ -58,6 +58,7 @@ describe('agentIdentityClasses', () => {
     expect(agentIdentityClasses(id)).toEqual({
       bg: `bg-identity-${bucket}-soft`,
       text: `text-identity-${bucket}-ink`,
+      border: `border-identity-${bucket}-ink/35`,
     });
   });
 });

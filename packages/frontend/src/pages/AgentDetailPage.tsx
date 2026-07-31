@@ -11,13 +11,18 @@
  * immutable version.
  *
  * Unsaved-work guard unchanged from task 1.5: `beforeunload` covers reload and
- * tab close, and the back link confirms first. In-app navigation *elsewhere*
- * (the sidebar) is not blocked — `useBlocker` needs a data router (§7, CP-A1).
+ * tab close, and the back link confirms first — it moved into the shell
+ * header bar (task 7.9 follow-up) but keeps the guard via `useLeaveGuard`,
+ * read by `AppShell`'s click handler at click time so an unstable guard
+ * reference (it closes over `dirty`) can't loop the shell into re-rendering.
+ * In-app navigation *elsewhere* (the sidebar) is still not blocked —
+ * `useBlocker` needs a data router (§7, CP-A1).
  */
 
 import { useQuery } from '@tanstack/react-query';
+import { Bot } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { useParams } from 'react-router';
 
 import { AgentInitialTile } from '../components/agents/AgentInitialTile';
 import { AgentConfigSections } from '../components/attachments/AgentConfigSections';
@@ -29,6 +34,7 @@ import { PageHeader } from '../components/ui/page-header';
 import { Skeleton } from '../components/ui/skeleton';
 import { StickyActionBar } from '../components/ui/sticky-action-bar';
 import { useToast } from '../components/ui/toast';
+import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { getAgentInsights } from '../lib/agents';
 import { AgentHeaderActions } from './AgentHeaderActions';
 import { AgentInsightsRail } from './AgentInsightsRail';
@@ -152,7 +158,6 @@ function AgentDetailPageSkeleton() {
 
 export function AgentDetailPage() {
   const { id = '' } = useParams<{ id: string }>();
-  const navigate = useNavigate();
   const { toast } = useToast();
   const { form, set, toggle, attach, picked, discard, save, restore, agentQuery, dirty } =
     useAgentEditor(id);
@@ -170,17 +175,22 @@ export function AgentDetailPage() {
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
 
+  // Task 7.9 follow-up: same icon + style as the Agents list's shell title
+  // (`AgentsPage`'s `usePageHeader`), turned into a "← back" link via `back` —
+  // the record's own name is the in-page hero's `<h1>` below, not this one.
+  usePageHeader({ title: 'Agent Details', icon: Bot, back: '/agents' });
+  useLeaveGuard(
+    dirty
+      ? (event) => {
+          if (!window.confirm('Discard unsaved changes?')) event.preventDefault();
+        }
+      : null,
+  );
+
   if (agentQuery.isError) {
     return (
       <div className="p-8">
-        <button
-          type="button"
-          onClick={() => void navigate('/agents')}
-          className="text-sm text-brand hover:underline"
-        >
-          ← Agents
-        </button>
-        <p className="mt-4 text-sm text-critical-ink">Couldn’t load this agent.</p>
+        <p className="text-sm text-critical-ink">Couldn’t load this agent.</p>
         <Button variant="ghost" className="mt-3" onClick={() => void agentQuery.refetch()}>
           Retry
         </Button>
@@ -192,15 +202,10 @@ export function AgentDetailPage() {
   }
   const agent = agentQuery.data;
 
-  const leave = (event: React.MouseEvent) => {
-    if (dirty && !window.confirm('Discard unsaved changes?')) event.preventDefault();
-  };
-
   return (
     <div className="p-8 pb-28">
       <div className={DETAIL_PAGE_WRAPPER}>
         <PageHeader
-          back={{ to: '/agents', label: 'Agents', onClick: leave }}
           eyebrow={
             <MetaBar items={[`v${agent.version}`, <AgentUsagePopover key="usage" agentId={id} />]} />
           }

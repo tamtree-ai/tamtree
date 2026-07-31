@@ -20,8 +20,10 @@ export function AgentInitialTile({ agent, className }: { agent: Agent; className
     <span
       aria-hidden
       className={cn(
-        'grid h-10 w-10 shrink-0 place-items-center rounded-[10px] text-[15px] font-semibold',
-        tone === 'warning' ? 'bg-warning-soft text-warning-ink' : `${identity.bg} ${identity.text}`,
+        'grid h-10 w-10 shrink-0 place-items-center rounded-[10px] border text-[15px] font-semibold',
+        tone === 'warning'
+          ? 'border-warning-ink/35 bg-warning-soft text-warning-ink'
+          : `${identity.bg} ${identity.text} ${identity.border}`,
         className,
       )}
     >

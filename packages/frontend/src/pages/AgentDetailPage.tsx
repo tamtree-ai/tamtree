@@ -28,6 +28,8 @@ import { PageHeader } from '../components/ui/page-header';
 import { StickyActionBar } from '../components/ui/sticky-action-bar';
 import { getAgentInsights } from '../lib/agents';
 import { AgentInsightsRail } from './AgentInsightsRail';
+import { AgentUsagePopover } from './AgentUsagePopover';
+import { AgentVersionHistoryWidget } from './AgentVersionHistory';
 
 /**
  * The hero's description, click-to-edit inline (D-AI11) — never a modal. Local
@@ -91,7 +93,7 @@ function DescriptionLede({
 export function AgentDetailPage() {
   const { id = '' } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { form, set, toggle, attach, picked, discard, save, agentQuery, dirty } =
+  const { form, set, toggle, attach, picked, discard, save, restore, agentQuery, dirty } =
     useAgentEditor(id);
   const catalogs = useAttachmentCatalogs();
   const insightsQuery = useQuery({
@@ -136,15 +138,7 @@ export function AgentDetailPage() {
         <PageHeader
           back={{ to: '/agents', label: 'Agents', onClick: leave }}
           eyebrow={
-            <MetaBar
-              items={[
-                `v${agent.version}`,
-                insightsQuery.data &&
-                  `Used by ${insightsQuery.data.used_by.length} workflow${
-                    insightsQuery.data.used_by.length === 1 ? '' : 's'
-                  }`,
-              ]}
-            />
+            <MetaBar items={[`v${agent.version}`, <AgentUsagePopover key="usage" agentId={id} />]} />
           }
           title={agent.name}
           lede={
@@ -170,12 +164,17 @@ export function AgentDetailPage() {
             catalogs={catalogs}
             variant="page"
           />
-          <div className="sticky top-20 self-start">
+          <div className="sticky top-20 flex flex-col gap-4 self-start">
             <AgentInsightsRail
               agent={agent}
               insights={insightsQuery.data}
               isLoading={insightsQuery.isLoading}
               isError={insightsQuery.isError}
+            />
+            <AgentVersionHistoryWidget
+              agentId={id}
+              currentVersion={agent.version}
+              editor={{ restore }}
             />
           </div>
         </div>

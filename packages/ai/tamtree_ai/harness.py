@@ -101,7 +101,7 @@ from tamtree_ai.guardrail_middleware import GuardrailMiddleware
 from tamtree_ai.models import ModelProfile
 from tamtree_ai.prompt import ContextBudgeter, PromptAssemblyInput, assemble_system_prompt
 from tamtree_ai.providers import CascadingChatModel, get_chat_model
-from tamtree_ai.skillmd import parse_skill_markdown
+from tamtree_ai.skillmd import skill_bodies
 from tamtree_ai.tool_runtime import SimulatedToolRuntime
 
 __all__ = [
@@ -878,31 +878,15 @@ class CrewSegmentRunner:
         return await self._resolve_skill_bodies(workspace_id, config.skills)
 
     async def _resolve_skill_bodies(self, workspace_id: str, skills: list[str]) -> list[str]:
-        """Resolve pinned skill versions to slot-④ bodies, attachment order
-        preserved (WS3/D6) — shared by the lead and every member (CW3).
-        Non-clean content never reaches the prompt: the CRUD layer already
-        rejects attaching it (409), so a non-clean row here means the scan
-        flipped after pinning — fail the segment loudly instead of injecting
-        the content."""
+        """Resolve pinned skill versions to slot-④ bodies — shared by the lead
+        and every member (CW3), and with the pipeline Agent step through
+        `skill_bodies`, so a skill composes identically wherever it is
+        attached."""
         if not skills:
             return []
         if self._skills is None:
             raise ValueError("crew has skills attached but no SkillStore is wired")
-        versions = await self._skills.resolve_skills(workspace_id, list(skills))
-        by_id = {str(version["id"]): version for version in versions}
-        bodies: list[str] = []
-        for version_id in skills:
-            version = by_id.get(version_id)
-            if version is None:
-                raise ValueError(f"skill version {version_id!r} not found")
-            if version.get("scan_status") != "clean":
-                name = str(version.get("name") or version_id)
-                status = str(version.get("scan_status"))
-                raise ValueError(
-                    f"skill {name!r} is {status}, not clean — refusing to attach (WS3)"
-                )
-            bodies.append(parse_skill_markdown(str(version["content_md"])).body)
-        return bodies
+        return skill_bodies(list(skills), await self._skills.resolve_skills(workspace_id, skills))
 
     async def _member_prompt(self, workspace_id: str, member: MemberConfig) -> str:
         """A member's system prompt: policies and persona (slots ①②, CW-MC 2.3),

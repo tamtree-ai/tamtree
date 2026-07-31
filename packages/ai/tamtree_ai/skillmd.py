@@ -11,10 +11,11 @@ for forward compatibility (Git-synced SKILL.md files may carry more).
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from pydantic import BaseModel, Field
 
-__all__ = ["ParsedSkill", "SkillMarkdownError", "parse_skill_markdown"]
+__all__ = ["ParsedSkill", "SkillMarkdownError", "parse_skill_markdown", "skill_bodies"]
 
 _DELIMITER = "---"
 _KEY_VALUE = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*)\s*:\s*(.*)$")
@@ -67,3 +68,29 @@ def parse_skill_markdown(content_md: str) -> ParsedSkill:
         description=fields.get("description", "").strip(),
         body="\n".join(lines[body_start:]).strip(),
     )
+
+
+def skill_bodies(skill_version_ids: list[str], versions: list[dict[str, Any]]) -> list[str]:
+    """Slot-④ bodies for the pinned versions, in attachment order (WS3/D6) —
+    shared by the crew harness and the pipeline Agent step, so both ends
+    compose the same prompt from the same pins.
+
+    `versions` are the rows a `SkillStore`/`ctx.skill_versions` returned, in
+    whatever order the store yielded them. Non-clean content never reaches a
+    prompt: the CRUD layer already rejects attaching it (409), so a non-clean
+    row here means the scan flipped after pinning — fail loudly instead of
+    injecting the content."""
+    if not skill_version_ids:
+        return []
+    by_id = {str(version["id"]): version for version in versions}
+    bodies: list[str] = []
+    for version_id in skill_version_ids:
+        version = by_id.get(version_id)
+        if version is None:
+            raise ValueError(f"skill version {version_id!r} not found")
+        if version.get("scan_status") != "clean":
+            name = str(version.get("name") or version_id)
+            status = str(version.get("scan_status"))
+            raise ValueError(f"skill {name!r} is {status}, not clean — refusing to attach (WS3)")
+        bodies.append(parse_skill_markdown(str(version["content_md"])).body)
+    return bodies

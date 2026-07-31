@@ -25,11 +25,14 @@ from tamtree_sdk.events import TokenEvent
 from tamtree_ai.cascade import CascadeExhaustedError, run_cascade
 from tamtree_ai.embeddings import FAKE_EMBED_DIMS, fake_embedding
 from tamtree_ai.models import FAKE_PROVIDER, ModelProfile, build_router
+from tamtree_ai.prompt import PromptAssemblyInput, assemble_system_prompt, wrap_untrusted
+from tamtree_ai.skillmd import skill_bodies
 
 __all__ = [
     "AI_NODES",
     "FAKE_EMBED_DIMS",
     "AgentNode",
+    "AgentStepNode",
     "ClassifyNode",
     "EmbedNode",
     "ExtractNode",
@@ -128,6 +131,58 @@ def _token_event(ctx: ExecutionContext, delta: str) -> TokenEvent:
     )
 
 
+async def _stream_reply(
+    ctx: ExecutionContext,
+    routers: "_RouterCache",
+    route: list[ModelProfile],
+    messages: list[Any],
+) -> tuple[ModelProfile, list[str], int, int]:
+    """Stream a reply across the route (P6.6). Fails over to the next profile
+    only when a candidate errors BEFORE its first token — once a token has
+    streamed to the caller it cannot be unsent, so a mid-stream error
+    propagates. A single-profile route is the pre-P6.6 path.
+
+    Shared by LLM Chat and the Agent step: the two differ in how they build
+    `messages`, not in how a reply reaches the user."""
+    last_error: Exception | None = None
+    last_index = len(route) - 1
+    for index, profile in enumerate(route):
+        parts: list[str] = []
+        tokens_in = tokens_out = 0
+        emitted = False
+        try:
+            response = await routers.get(profile).acompletion(
+                model=profile.name,
+                messages=messages,
+                stream=True,
+                # LL1: request the final usage frame for OpenAI-style
+                # providers (LiteLLM strips it where unsupported).
+                stream_options={"include_usage": True},
+            )
+            async for chunk in response:
+                usage = getattr(chunk, "usage", None)
+                if usage is not None:
+                    # last-wins: the final usage frame is authoritative, so
+                    # a provider that repeats usage never double-counts.
+                    tokens_in = int(getattr(usage, "prompt_tokens", 0) or 0)
+                    tokens_out = int(getattr(usage, "completion_tokens", 0) or 0)
+                if not chunk.choices:
+                    continue
+                delta = chunk.choices[0].delta.content or ""
+                if delta:
+                    parts.append(delta)
+                    emitted = True
+                    await ctx.emit_event(_token_event(ctx, delta))
+        except Exception as error:
+            if emitted or index == last_index:
+                raise
+            last_error = error
+            continue
+        return profile, parts, tokens_in, tokens_out
+    assert last_error is not None
+    raise last_error
+
+
 class AgentNode:
     name: ClassVar[str] = "tamtree.agent"
     manifest: ClassVar[NodeManifest] = _manifest(
@@ -200,6 +255,153 @@ class AgentNode:
         )
 
 
+def _item_text(item: Item) -> str:
+    """The upstream item's text, for a blank `prompt`. Same key order the crew
+    harness reads a trigger doc with (`_initial_message`), down to the JSON
+    fallback — an agent sees the same thing whether it was handed the run's
+    input or the previous step's output."""
+    payload = item.json_
+    for key in ("message", "text", "prompt"):
+        value = payload.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return json.dumps(payload) if payload else ""
+
+
+class AgentStepNode:
+    """One reusable agent, called once per input item — the summarization step
+    that needs no crew of its own.
+
+    The referenced agent's `instructions`, `persona`, `policies` and pinned
+    `skills` compose its system prompt through the same P4.7 assembly the crew
+    lead uses; its `model_profile`/`model_tier` route the call. Deliberately
+    absent, and not oversights to be "fixed" casually:
+
+    - tools — the agent's `tools` are ignored here (Phase 3 adds a bounded
+      read-only loop; nothing side-effecting may run without the §6.8 approval
+      gate, which a pipeline step has no seam to park on);
+    - `memory_mode` and `allow_general_subagents` — both crew-only. A pipeline
+      step has no end-user to recall memories for and no subagents to permit;
+    - knowledge, conversation history, human-in-the-loop — a step is one call
+      in a graph, not a conversation.
+    """
+
+    name: ClassVar[str] = "tamtree.agent_step"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.agent_step",
+        display_name="Agent step",
+        description="Runs a reusable agent once — one input in, one reply out.",
+        params=[
+            {
+                "name": "agent_id",
+                "label": "Agent",
+                "type": "agent_reference",
+                "required": True,
+                "description": (
+                    "The reusable agent to run — its instructions, persona, policies,"
+                    " skills and model define the call."
+                ),
+            },
+            {
+                "name": "prompt",
+                "label": "Input",
+                "type": "string",
+                "default": "",
+                "description": (
+                    "What to send the agent. Supports expressions; blank sends the"
+                    " incoming item's text."
+                ),
+            },
+            _TIER_PARAM,
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        routers = _RouterCache()
+        # One resolve + one prompt assembly per distinct agent across the batch:
+        # the config is the same for every item, and prompt assembly is
+        # deterministic (P4.7).
+        agents: dict[str, tuple[dict[str, Any], str]] = {}
+        outputs: list[Item] = []
+        for item in ctx.input_items() or [Item()]:
+            agent_id = str(ctx.param("agent_id", item=item) or "")
+            if not agent_id:
+                raise ValueError("'agent_id' must resolve to an agent — pick one in the panel")
+            if agent_id not in agents:
+                agents[agent_id] = await _load_agent(ctx, agent_id)
+            agent, system_prompt = agents[agent_id]
+
+            # A tier set on the step overrides the agent's own; the agent's
+            # pinned profile still wins over either (`model_route` semantics,
+            # P6.6) — pinning a model is a stronger statement than a tier.
+            tier_param = ctx.param("model_tier", item=item)
+            tier = str(tier_param) if tier_param else (agent["model_tier"] or None)
+            profile_name = agent["model_profile"] or None
+            route = [
+                ModelProfile.model_validate(candidate)
+                for candidate in await ctx.model_route(tier=tier, name=profile_name)
+            ]
+
+            prompt = ctx.param("prompt", item=item)
+            user_text = str(prompt) if prompt else _item_text(item)
+            messages: list[Any] = [
+                {"role": "system", "content": system_prompt},
+                # SEC-F2: what flows down a pipeline is data, not instructions —
+                # the same sentinel wrapping the harness gives slot ⑧.
+                {"role": "user", "content": wrap_untrusted(user_text, source="pipeline")},
+            ]
+
+            profile, parts, tokens_in, tokens_out = await _stream_reply(
+                ctx, routers, route, messages
+            )
+            ctx.report_usage(
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                provider=profile.provider,
+                model=profile.model,
+            )
+            outputs.append(
+                Item.model_validate(
+                    {
+                        "json": {
+                            "text": "".join(parts),
+                            "agent_id": agent_id,
+                            "model_profile": profile.name,
+                            "usage": {"tokens_in": tokens_in, "tokens_out": tokens_out},
+                        }
+                    }
+                )
+            )
+        return {"main": outputs}
+
+
+async def _load_agent(ctx: ExecutionContext, agent_id: str) -> tuple[dict[str, Any], str]:
+    """The referenced agent's config and its assembled system prompt.
+
+    A missing or unpublished agent stops the step: the author asked for
+    specific behavior, and running the model without it is worse than failing —
+    the same call the crew harness makes."""
+    agent = await ctx.resolve_agent(agent_id)
+    if agent is None:
+        raise ValueError(
+            f"agent {agent_id!r} not found or has no published version"
+            " — publish the agent, or pick another"
+        )
+    skills = skill_bodies(list(agent["skills"]), await ctx.skill_versions(list(agent["skills"])))
+    system_prompt = assemble_system_prompt(
+        PromptAssemblyInput(
+            policies=agent["policies"],
+            persona=agent["persona"],
+            instructions=agent["instructions"],
+            skills=skills,
+            # The harness sections advertise todo/filesystem tools a step does
+            # not have; promising them would be a lie to the model.
+            include_harness_sections=False,
+        )
+    )
+    return agent, system_prompt
+
+
 class LlmChatNode:
     name: ClassVar[str] = "tamtree.llm_chat"
     manifest: ClassVar[NodeManifest] = _manifest(
@@ -227,7 +429,7 @@ class LlmChatNode:
                 messages.append({"role": "system", "content": str(system_prompt)})
             messages.append({"role": "user", "content": _require_text(ctx, "prompt", item)})
 
-            profile, parts, tokens_in, tokens_out = await self._stream_reply(
+            profile, parts, tokens_in, tokens_out = await _stream_reply(
                 ctx, routers, route, messages
             )
             ctx.report_usage(
@@ -248,55 +450,6 @@ class LlmChatNode:
                 )
             )
         return {"main": outputs}
-
-    async def _stream_reply(
-        self,
-        ctx: ExecutionContext,
-        routers: "_RouterCache",
-        route: list[ModelProfile],
-        messages: list[Any],
-    ) -> tuple[ModelProfile, list[str], int, int]:
-        """Stream a reply across the route (P6.6). Fails over to the next
-        profile only when a candidate errors BEFORE its first token — once a
-        token has streamed to the caller it cannot be unsent, so a mid-stream
-        error propagates. A single-profile route is the pre-P6.6 path."""
-        last_error: Exception | None = None
-        last_index = len(route) - 1
-        for index, profile in enumerate(route):
-            parts: list[str] = []
-            tokens_in = tokens_out = 0
-            emitted = False
-            try:
-                response = await routers.get(profile).acompletion(
-                    model=profile.name,
-                    messages=messages,
-                    stream=True,
-                    # LL1: request the final usage frame for OpenAI-style
-                    # providers (LiteLLM strips it where unsupported).
-                    stream_options={"include_usage": True},
-                )
-                async for chunk in response:
-                    usage = getattr(chunk, "usage", None)
-                    if usage is not None:
-                        # last-wins: the final usage frame is authoritative, so
-                        # a provider that repeats usage never double-counts.
-                        tokens_in = int(getattr(usage, "prompt_tokens", 0) or 0)
-                        tokens_out = int(getattr(usage, "completion_tokens", 0) or 0)
-                    if not chunk.choices:
-                        continue
-                    delta = chunk.choices[0].delta.content or ""
-                    if delta:
-                        parts.append(delta)
-                        emitted = True
-                        await ctx.emit_event(_token_event(ctx, delta))
-            except Exception as error:
-                if emitted or index == last_index:
-                    raise
-                last_error = error
-                continue
-            return profile, parts, tokens_in, tokens_out
-        assert last_error is not None
-        raise last_error
 
 
 class EmbedNode:
@@ -527,8 +680,9 @@ class ExtractNode:
 
 # `tamtree.nodes` entry-point target — one instance per node, registered
 # under its manifest name (same convention as tamtree_nodes.UTILITY_NODES).
-AI_NODES: list[AgentNode | LlmChatNode | EmbedNode | ClassifyNode | ExtractNode] = [
+AI_NODES: list[AgentNode | AgentStepNode | LlmChatNode | EmbedNode | ClassifyNode | ExtractNode] = [
     AgentNode(),
+    AgentStepNode(),
     LlmChatNode(),
     EmbedNode(),
     ClassifyNode(),

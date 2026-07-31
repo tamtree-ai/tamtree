@@ -37,3 +37,26 @@ async def test_fake_context_satisfies_execution_context_protocol() -> None:
 
 def test_echo_node_satisfies_node_protocol() -> None:
     assert isinstance(EchoNode(), Node)
+
+
+async def test_fake_context_resolves_agents_and_skill_versions() -> None:
+    """§17.3: the Agent step's two reads. `resolve_agent` yields None for an
+    agent that is gone or unpublished; `skill_versions` yields the stored rows
+    for the ids it knows, in the store's order — matching ids to rows and
+    reading `scan_status` belong to the caller (SKILL.md is the AI layer's
+    format, not this seam's)."""
+    ctx = FakeExecutionContext(
+        agents={"a1": {"instructions": "Summarize.", "skills": ["s2", "s1"], "tools": []}},
+        skills={
+            "s1": {"id": "s1", "name": "one", "content_md": "# one", "scan_status": "clean"},
+            "s2": {"id": "s2", "name": "two", "content_md": "# two", "scan_status": "quarantined"},
+        },
+    )
+    agent = await ctx.resolve_agent("a1")
+    assert agent is not None and agent["instructions"] == "Summarize."
+    assert await ctx.resolve_agent("gone") is None
+
+    versions = await ctx.skill_versions(agent["skills"])
+    assert [version["id"] for version in versions] == ["s1", "s2"]  # store order, not attach order
+    assert [version["scan_status"] for version in versions] == ["clean", "quarantined"]
+    assert await ctx.skill_versions(["unknown"]) == []

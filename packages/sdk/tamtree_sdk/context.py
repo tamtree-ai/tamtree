@@ -79,6 +79,25 @@ class ExecutionContext(Protocol):
     # routing rule's ordered list; neither ⇒ the workspace default. Same dict
     # shape as `model_profile`. Raises if the resolver yields no candidate.
 
+    async def resolve_agent(self, agent_id: str) -> dict[str, Any] | None: ...
+
+    # One published reusable agent's config as a plain dict — instructions /
+    # model_profile / model_tier / persona (content) / policies (contents, with
+    # the P7.2 mandatory ones auto-attached) / skills (skill_version_ids in
+    # attachment order) / tools (ToolSpec-shaped dicts), plus the crew-only
+    # `allow_general_subagents` and `memory_mode`. None = the agent is gone or
+    # has no published version. Workspace-bound by the engine: a node can never
+    # name another tenant's agent. A dict (not a typed model) for the same
+    # reason `model_profile` is one — the sdk stays free of the AI layer.
+
+    async def skill_versions(self, skill_version_ids: list[str]) -> list[dict[str, Any]]: ...
+
+    # P4.8 slot ④: the pinned skill versions behind those ids, each
+    # `{"id", "name", "content_md", "scan_status"}`. Unordered and possibly
+    # short (a missing id yields no row) — the caller matches ids to rows, gates
+    # on `scan_status` and parses the SKILL.md body, because the document format
+    # belongs to the AI layer, not to this seam.
+
 
 @runtime_checkable
 class Node(Protocol):

@@ -238,6 +238,11 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
 
     skill_scans = PgSkillScanGateway(db_engine, registry=registry)
     code_packages = PgCodePackageGateway(db_engine)
+    # Shared by the crew harness and the pipeline worker's node context: the
+    # Agent step reads the same published agents and pinned skills a crew lead
+    # does, so both ends resolve through one pair of resolvers.
+    agent_source = PostgresAgentResolver(db_engine)
+    skill_source = PostgresSkillResolver(db_engine)
     crew = importlib.import_module("tamtree_ai.worker").build_crew_runner(
         registry=registry,
         flows=flows,
@@ -250,8 +255,8 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         .set(drivername="postgresql")
         .render_as_string(hide_password=False),
         events=events,
-        skills=PostgresSkillResolver(db_engine),
-        agents=PostgresAgentResolver(db_engine),
+        skills=skill_source,
+        agents=agent_source,
         tool_runtime=tool_runtime,
         guardrails=guardrails,
     )
@@ -282,6 +287,9 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         # share TAMTREE_ROOT_KEY for stored keys to resolve.
         models=models,
         crew=crew,
+        # `ctx.resolve_agent` / `ctx.skill_versions` for the Agent step (§17.3).
+        agents=agent_source,
+        skills=skill_source,
         knowledge=PostgresKbStore(db_engine),
         ingestor=ServerIngestor(
             engine=db_engine,

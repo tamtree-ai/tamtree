@@ -87,10 +87,12 @@ from tamtree_engine.models import (
 from tamtree_engine.polling import PER_ITEM_RUN_CAP, FeedTooLargeError, diff_poll_items
 from tamtree_engine.runtime import TQ_DEFAULT, RuntimeContext
 from tamtree_engine.stores import (
+    AgentSource,
     DeclarativeNodeGate,
     FlowProvider,
     ModelResolver,
     ObjectStore,
+    SkillSource,
     WorkspaceObjectStore,
     draft_definition_key,
     gc_orphan_binaries,
@@ -735,6 +737,11 @@ class PipelineActivities:
             node_items=node_items,
             store=ws_store,
             models=self._ctx.models,
+            # The Agent step's reads (`ctx.resolve_agent` / `ctx.skill_versions`):
+            # the same published-agent and pinned-skill sources the crew harness
+            # runs on, bound below to this run's workspace.
+            agents=self._ctx.agents,
+            skills=self._ctx.skills,
             publish=self._run_publisher(inp.run),
             credential_provider=self._credential_provider(),
             # P14 Phase 1: the workspace Asset Library seam (`ctx.assets`).
@@ -1557,6 +1564,8 @@ class _NodeExecutionContext:
         node_items: dict[str, list[Item]],
         store: ObjectStore,
         models: ModelResolver | None = None,
+        agents: AgentSource | None = None,
+        skills: SkillSource | None = None,
         publish: Callable[["RunEvent"], Awaitable[None]] | None = None,
         credential_provider: CredentialProvider | None = None,
         assets: AssetStore | None = None,
@@ -1575,6 +1584,8 @@ class _NodeExecutionContext:
         self._node_items = node_items
         self._store = store
         self._models = models
+        self._agents = agents
+        self._skills = skills
         self._publish = publish
         self._credential_provider = credential_provider
         self._assets = assets
@@ -1712,3 +1723,23 @@ class _NodeExecutionContext:
             what = f"model profile {name!r}" if name else "a default model profile"
             raise KeyError(f"workspace has no {what}")
         return profiles
+
+    async def resolve_agent(self, agent_id: str) -> dict[str, Any] | None:
+        """The Agent step's published-agent read. Bound to this run's
+        workspace, so a node can never name another tenant's agent. Unavailable
+        on workers booted without a DB handle (in-memory/dev) — fail loudly
+        there, like `ctx.assets`, rather than pretend the agent is missing."""
+        if self._agents is None:
+            raise RuntimeError("agent source is not configured on this worker")
+        return await self._agents.resolve_agent(self.workspace_id, agent_id)
+
+    async def skill_versions(self, skill_version_ids: list[str]) -> list[dict[str, Any]]:
+        """P4.8 slot ④: the pinned skill versions, workspace-bound like
+        `resolve_agent`. Rows come back as stored — matching ids to rows,
+        gating on `scan_status` and parsing the SKILL.md body are the caller's,
+        because that format lives in the AI layer."""
+        if not skill_version_ids:
+            return []
+        if self._skills is None:
+            raise RuntimeError("skill source is not configured on this worker")
+        return await self._skills.resolve_skills(self.workspace_id, list(skill_version_ids))

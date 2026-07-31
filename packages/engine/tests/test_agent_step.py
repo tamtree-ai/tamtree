@@ -82,6 +82,75 @@ class AiEchoNode:
         }
 
 
+class AiAgentReaderNode:
+    """Minimal ai_root node exercising the Agent step's two reads: the
+    published-agent config and the pinned skill versions behind it."""
+
+    manifest: ClassVar[NodeManifest] = _manifest(name="test.ai_agent_reader", kind="ai_root")
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        agent = await ctx.resolve_agent("agent-1")
+        assert agent is not None
+        versions = await ctx.skill_versions(agent["skills"])
+        return {
+            "main": [
+                Item.model_validate(
+                    {
+                        "json": {
+                            "instructions": agent["instructions"],
+                            "skills": [version["content_md"] for version in versions],
+                            "missing": await ctx.resolve_agent("agent-gone"),
+                            "no_ids": await ctx.skill_versions([]),
+                        }
+                    }
+                )
+            ]
+        }
+
+
+class SpyAgentSource:
+    """Records the workspace it was asked for: the engine binds the seam to the
+    run's workspace, so a node can never name another tenant's agent."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+
+    async def resolve_agent(self, workspace_id: str, agent_id: str) -> dict[str, Any] | None:
+        self.calls.append((workspace_id, agent_id))
+        if agent_id != "agent-1":
+            return None
+        return {
+            "instructions": "Summarize the input.",
+            "model_profile": None,
+            "model_tier": None,
+            "persona": "",
+            "policies": [],
+            "allow_general_subagents": False,
+            "memory_mode": "off",
+            "skills": ["skill-v1"],
+            "tools": [],
+        }
+
+
+class SpySkillSource:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, list[str]]] = []
+
+    async def resolve_skills(
+        self, workspace_id: str, skill_version_ids: list[str]
+    ) -> list[dict[str, Any]]:
+        self.calls.append((workspace_id, list(skill_version_ids)))
+        return [
+            {
+                "id": sid,
+                "name": "summarizing",
+                "content_md": f"---\nname: summarizing\n---\nbody of {sid}",
+                "scan_status": "clean",
+            }
+            for sid in skill_version_ids
+        ]
+
+
 class FixedResolver:
     async def resolve_profile(
         self, workspace_id: str, name: str | None = None
@@ -134,17 +203,38 @@ AI_FLOW = FlowDefinition.model_validate(
 )
 
 
+AGENT_FLOW = FlowDefinition.model_validate(
+    {
+        "flow_type": "pipeline",
+        "nodes": [
+            {"id": "start", "type": "test.start", "position": (0.0, 0.0)},
+            {"id": "chat", "type": "test.ai_agent_reader", "position": (1.0, 0.0)},
+        ],
+        "connections": [{"from_node": "start", "to_node": "chat"}],
+        "nodes_in_order": ["start", "chat"],
+    }
+)
+
+
 class StaticFlowProvider:
+    def __init__(self, flow: FlowDefinition = AI_FLOW) -> None:
+        self._flow = flow
+
     async def load(self, workspace_id: str, flow_id: str, flow_version: int) -> FlowDefinition:
-        return AI_FLOW
+        return self._flow
 
     async def resolve_published(self, workspace_id: str, flow_id: str) -> Any | None:
         return None  # no nesting in these tests
 
 
-def _runtime() -> tuple[RuntimeContext, InMemoryObjectStore, SpyEvents]:
+def _runtime(
+    flow: FlowDefinition = AI_FLOW,
+    *,
+    agents: Any = None,
+    skills: Any = None,
+) -> tuple[RuntimeContext, InMemoryObjectStore, SpyEvents]:
     registry = PluginRegistry()
-    for impl in (StartNode(), AiEchoNode()):
+    for impl in (StartNode(), AiEchoNode(), AiAgentReaderNode()):
         registry.register(GROUP_NODES, impl.manifest.name, impl, plugin="test-plugin")
     store = InMemoryObjectStore()
     events = SpyEvents()
@@ -152,9 +242,11 @@ def _runtime() -> tuple[RuntimeContext, InMemoryObjectStore, SpyEvents]:
         registry=registry,
         settings=EngineSettings(),
         object_store=store,
-        flows=StaticFlowProvider(),
+        flows=StaticFlowProvider(flow),
         events=events,
         models=FixedResolver(),
+        agents=agents,
+        skills=skills,
     )
     return ctx, store, events
 
@@ -204,3 +296,53 @@ async def test_agent_step_runs_with_profile_and_streams_tokens(client: Client) -
     assert "".join(token.delta for token in events.tokens) == "hello"
     assert all(token.step_id == "chat" for token in events.tokens)
     assert not any(isinstance(event, TokenEvent) for event in events.lifecycle)
+
+
+async def test_agent_and_skill_seams_are_bound_to_the_runs_workspace(client: Client) -> None:
+    """The Agent step's two reads reach the wired sources through the node
+    context, scoped to the run's workspace — the node names an agent id, never
+    a tenant. A missing agent resolves to None rather than raising, so the node
+    owns the "publish it or pick another" copy."""
+    agents, skills = SpyAgentSource(), SpySkillSource()
+    ctx, store, _ = _runtime(AGENT_FLOW, agents=agents, skills=skills)
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        output: RunOutput = await client.execute_workflow(
+            PipelineWorkflow.run,
+            RUN,
+            id="wf-run-ai-agent-1",
+            task_queue=TQ_DEFAULT,
+        )
+    assert output.status == "succeeded"
+
+    doc = await store.get_json(step_output_key("ws-1", "run-ai-1", "chat"))
+    assert doc is not None
+    assert doc["main"][0]["json"] == {
+        "instructions": "Summarize the input.",
+        "skills": ["---\nname: summarizing\n---\nbody of skill-v1"],
+        "missing": None,
+        "no_ids": [],
+    }
+    assert agents.calls == [("ws-1", "agent-1"), ("ws-1", "agent-gone")]
+    # An empty id list short-circuits in the context — no store round trip.
+    assert skills.calls == [("ws-1", ["skill-v1"])]
+
+
+async def test_agent_seams_fail_loudly_when_the_worker_has_none() -> None:
+    """In-memory/dev boots wire no DB-backed sources. Fail like `ctx.assets`
+    does rather than report the agent as missing — "not configured" and "not
+    published" are different problems with different fixes."""
+    from tamtree_engine.activities.pipeline import _NodeExecutionContext
+
+    ctx, _, _ = _runtime(AGENT_FLOW)
+    exec_ctx = _NodeExecutionContext(
+        run=RUN,
+        node=AGENT_FLOW.nodes[1],
+        inputs={},
+        node_items={},
+        store=ctx.object_store,  # type: ignore[arg-type]
+    )
+    with pytest.raises(RuntimeError, match="agent source is not configured"):
+        await exec_ctx.resolve_agent("agent-1")
+    with pytest.raises(RuntimeError, match="skill source is not configured"):
+        await exec_ctx.skill_versions(["skill-v1"])
+    assert await exec_ctx.skill_versions([]) == []  # nothing asked, nothing needed

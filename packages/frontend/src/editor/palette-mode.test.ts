@@ -29,6 +29,12 @@ const AGENT = manifest({
   category: 'AI',
   kind: 'ai_root',
 });
+const LLM_CHAT = manifest({
+  name: 'tamtree.llm_chat',
+  display_name: 'LLM Chat',
+  category: 'AI',
+  kind: 'ai_root',
+});
 const CATALOG = [
   manifest({ name: 'tamtree.http_request', display_name: 'HTTP Request', category: 'Apps' }),
   manifest({ name: 'tamtree.if', display_name: 'If', category: 'Logic' }),
@@ -40,6 +46,7 @@ const CATALOG = [
     kind: 'trigger',
   }),
   AGENT,
+  LLM_CHAT,
 ];
 const MANIFESTS = new Map(CATALOG.map((entry) => [entry.name, entry]));
 
@@ -71,13 +78,25 @@ const actionItems = (items: PaletteItem[]) =>
   items.filter((i): i is PaletteActionItem => i.itemKind === 'action');
 
 describe('paletteEntries — pipeline parity (IC3)', () => {
-  it('reproduces groupByCategory exactly, item for item', () => {
+  it('reproduces groupByCategory exactly, item for item, minus the crew lead', () => {
     const sections = paletteEntries('pipeline', MANIFESTS, def({ flow_type: 'pipeline' }));
     const asGroups = sections.map((section) => [
       section.title,
       nodeItems(section.items).map((item) => item.manifest),
     ]);
-    expect(asGroups).toEqual(groupByCategory(MANIFESTS.values()));
+    const offered = CATALOG.filter((entry) => entry.name !== 'tamtree.agent');
+    expect(asGroups).toEqual(groupByCategory(offered));
+  });
+
+  it('never offers the crew lead — it only runs inside a crew', () => {
+    const sections = paletteEntries('pipeline', MANIFESTS, def({ flow_type: 'pipeline' }));
+    const offered = sections.flatMap((section) =>
+      nodeItems(section.items).map((item) => item.manifest.name),
+    );
+    expect(offered).not.toContain('tamtree.agent');
+    // Other single-call ai_root tiles are untouched — the filter keys on the
+    // lead *type*, not on the kind.
+    expect(offered).toContain('tamtree.llm_chat');
   });
 
   it('threads the search query through, same as the grouping', () => {

@@ -22,7 +22,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bot, LayoutGrid, MoreVertical, Table2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 
 import { Button } from '../components/ui/button';
 import { CardGrid } from '../components/ui/card-grid';
@@ -42,7 +42,7 @@ import { StatTile } from '../components/ui/stat-tile';
 import { TabCount, Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { ViewToggle } from '../components/ui/view-toggle';
 import { agentAttentionTone, agentCapabilityChips, agentInitial } from '../lib/agent-card';
-import { getAgentsRollup, type AgentRollupEntry } from '../lib/agent-rollup';
+import { getAgentsRollup, type AgentRollupEntry, type AgentRollupTotals } from '../lib/agent-rollup';
 import { type Agent, createAgent, deleteAgent, listAgents } from '../lib/agents';
 import { formatTimestamp } from '../lib/format';
 import { usePageHeader } from '../layouts/AppShell';
@@ -341,6 +341,87 @@ function AgentsTable({
   );
 }
 
+/** Task 6.9: shared by the loading state (totals always `undefined`, never
+ *  errored) and the loaded state (totals may be pending or errored behind
+ *  the agents list itself, since it's a second, independent fetch). A
+ *  rollup failure degrades this strip to `—`, never a blank page and never a
+ *  fabricated `0` (IA10) — the agent list itself stays fully usable. */
+function AgentsStatStrip({
+  totals,
+  rollupFailed,
+}: {
+  totals: AgentRollupTotals | undefined;
+  rollupFailed: boolean;
+}) {
+  const pending = <Skeleton className="h-[26px] w-10" />;
+  const pendingDetail = <Skeleton className="h-3 w-24" />;
+  const fallback = rollupFailed ? '—' : pending;
+  const fallbackDetail = rollupFailed ? '—' : pendingDetail;
+
+  return (
+    <StatStrip className="mt-6">
+      <StatTile
+        label="Agents"
+        value={totals ? nf.format(totals.agents_total) : fallback}
+        detail={totals ? `${nf.format(totals.added_this_month)} added this month` : fallbackDetail}
+      />
+      <StatTile
+        label="Runs · last 7 days"
+        value={totals ? nf.format(totals.runs) : fallback}
+        delta={totals ? countDelta(totals.runs, totals.runs_prev) : undefined}
+        detail={totals ? `${nf.format(totals.runs_prev)} in the previous 7 days` : fallbackDetail}
+      />
+      <StatTile
+        label="Avg run time"
+        value={totals ? formatRunTime(totals.avg_run_ms) : fallback}
+        detail={
+          !totals
+            ? fallbackDetail
+            : totals.avg_run_ms == null
+              ? 'No completed runs in the last 7 days'
+              : `Across ${nf.format(totals.runs)} runs`
+        }
+      />
+      <StatTile
+        label="Spend · last 7 days"
+        value={totals ? money(totals.spend_usd) : fallback}
+        delta={totals ? spendDelta(Number(totals.spend_usd), Number(totals.spend_prev)) : undefined}
+        detail={totals ? `${money(totals.spend_prev)} in the previous 7 days` : fallbackDetail}
+      />
+    </StatStrip>
+  );
+}
+
+/** Task 6.9: one placeholder card, shape-matched to `EntityCard` so the
+ *  loading→loaded swap doesn't jump the layout. Six is a plausible first
+ *  page at the card grid's default 19rem min-width in a normal viewport. */
+function AgentCardSkeleton() {
+  return (
+    <div
+      aria-hidden
+      className="flex min-h-[128px] flex-col gap-3 rounded border border-hairline bg-surface p-4 shadow-card"
+    >
+      <div className="flex items-start gap-3">
+        <Skeleton className="h-10 w-10 shrink-0 rounded-[10px]" />
+        <div className="min-w-0 flex-1 space-y-1.5 pt-0.5">
+          <Skeleton className="h-3.5 w-2/3" />
+          <Skeleton className="h-3 w-full" />
+        </div>
+      </div>
+      <div className="flex gap-1.5">
+        <Skeleton className="h-5 w-16 rounded-full" />
+        <Skeleton className="h-5 w-14 rounded-full" />
+      </div>
+      <div className="mt-auto flex items-center justify-between gap-2">
+        <Skeleton className="h-3 w-20" />
+        <Skeleton className="h-3 w-10" />
+      </div>
+    </div>
+  );
+}
+
+const LOADING_CARD_COUNT = 6;
+
 export function AgentsPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -455,6 +536,17 @@ export function AgentsPage() {
     }
   }
 
+  /** Task 6.9: the filter-empty state's "Clear filters" action. Leaves
+   *  `sort` alone — an ordering choice never causes an empty result, so
+   *  resetting it would be a surprising no-op action from the user's
+   *  perspective. */
+  function clearFilters() {
+    setSearch('');
+    setModel(ANY_MODEL);
+    setCapability('all');
+    setTab('all');
+  }
+
   const needle = search.trim().toLowerCase();
   const visibleAgents = useMemo(
     () =>
@@ -525,7 +617,16 @@ export function AgentsPage() {
         </form>
       )}
 
-      {agents.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}
+      {agents.isLoading && (
+        <>
+          <AgentsStatStrip totals={undefined} rollupFailed={false} />
+          <CardGrid className="mt-6">
+            {Array.from({ length: LOADING_CARD_COUNT }).map((_, index) => (
+              <AgentCardSkeleton key={index} />
+            ))}
+          </CardGrid>
+        </>
+      )}
       {agents.isError && (
         <p className="mt-6 text-sm text-critical-ink">
           Couldn’t load your agents — refresh to try again.
@@ -536,67 +637,23 @@ export function AgentsPage() {
         <EmptyState
           className="mt-6"
           title="No agents yet."
-          detail="Create an agent, then reference it from a crew’s lead."
+          detail="An agent is a reusable job description — build one once, then reference it from any crew or workflow."
           action={
-            <Button className="mt-4" variant="soft" onClick={() => setAdding(true)}>
-              Create your first agent
-            </Button>
+            <div className="mt-4 flex flex-col items-center gap-2">
+              <Button variant="soft" onClick={() => setAdding(true)}>
+                Create your first agent
+              </Button>
+              <Link to="/templates" className="text-xs text-ink-3 underline hover:text-ink-2">
+                Or browse agent templates
+              </Link>
+            </div>
           }
         />
       )}
 
       {agents.data && allAgents.length > 0 && (
         <>
-          <StatStrip className="mt-6">
-            <StatTile
-              label="Agents"
-              value={totals ? nf.format(totals.agents_total) : <Skeleton className="h-[26px] w-10" />}
-              detail={
-                totals ? (
-                  `${nf.format(totals.added_this_month)} added this month`
-                ) : (
-                  <Skeleton className="h-3 w-24" />
-                )
-              }
-            />
-            <StatTile
-              label="Runs · last 7 days"
-              value={totals ? nf.format(totals.runs) : <Skeleton className="h-[26px] w-10" />}
-              delta={totals ? countDelta(totals.runs, totals.runs_prev) : undefined}
-              detail={
-                totals ? (
-                  `${nf.format(totals.runs_prev)} in the previous 7 days`
-                ) : (
-                  <Skeleton className="h-3 w-24" />
-                )
-              }
-            />
-            <StatTile
-              label="Avg run time"
-              value={totals ? formatRunTime(totals.avg_run_ms) : <Skeleton className="h-[26px] w-10" />}
-              detail={
-                !totals ? (
-                  <Skeleton className="h-3 w-24" />
-                ) : totals.avg_run_ms == null ? (
-                  'No completed runs in the last 7 days'
-                ) : (
-                  `Across ${nf.format(totals.runs)} runs`
-                )
-              }
-            />
-            <StatTile
-              label="Spend · last 7 days"
-              value={totals ? money(totals.spend_usd) : <Skeleton className="h-[26px] w-10" />}
-              delta={totals ? spendDelta(Number(totals.spend_usd), Number(totals.spend_prev)) : undefined}
-              detail={
-                totals ? (
-                  `${money(totals.spend_prev)} in the previous 7 days`
-                ) : (
-                  <Skeleton className="h-3 w-24" />
-                )
-              }
-            />
-          </StatStrip>
+          <AgentsStatStrip totals={totals} rollupFailed={rollup7.isError} />
 
           <ListToolbar
             className="mt-6"
@@ -653,8 +710,13 @@ export function AgentsPage() {
           {visibleAgents.length === 0 ? (
             <EmptyState
               className="mt-6"
-              title="No agents match your filters."
+              title="No agents match these filters."
               detail="Try a different search, tab, or filter."
+              action={
+                <Button className="mt-4" variant="soft" onClick={clearFilters}>
+                  Clear filters
+                </Button>
+              }
             />
           ) : view === 'cards' ? (
             <CardGrid className="mt-4">

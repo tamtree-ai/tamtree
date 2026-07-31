@@ -34,6 +34,12 @@ provider's consent screen in a new tab (never navigating your agent edit
 away) and syncs once you finish signing in and click **Sync**. See
 [MCP](mcp.md) for the protocol details and the rug-pull re-approval rule.
 
+## The agent list
+
+Pin an agent (from its card or row menu) to keep it at the top of the list,
+above every sort order — pins are stored per browser, not synced across
+devices or teammates.
+
 ## Versions
 
 Every save that changes a capability or the instructions publishes a new,

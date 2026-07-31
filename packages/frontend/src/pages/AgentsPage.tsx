@@ -20,8 +20,8 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bot, LayoutGrid, MoreVertical, Table2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Bot, LayoutGrid, MoreVertical, Pin, Table2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { AgentInitialTile } from '../components/agents/AgentInitialTile';
@@ -35,7 +35,7 @@ import { Identifier } from '../components/ui/identifier';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { ListToolbar } from '../components/ui/list-toolbar';
-import { Menu, MenuContent, MenuItem, MenuTrigger } from '../components/ui/menu';
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../components/ui/menu';
 import { Skeleton } from '../components/ui/skeleton';
 import { Sparkline } from '../components/ui/sparkline';
 import { StatStrip } from '../components/ui/stat-strip';
@@ -48,6 +48,7 @@ import { getAgentsRollup, type AgentRollupEntry, type AgentRollupTotals } from '
 import { type Agent, createAgent, deleteAgent, listAgents } from '../lib/agents';
 import { formatTimestamp } from '../lib/format';
 import { usePageHeader } from '../layouts/AppShell';
+import { usePinned } from '../lib/pinned';
 import { cn } from '../lib/utils';
 
 type ViewMode = 'cards' | 'table';
@@ -165,13 +166,17 @@ const SORT_OPTIONS: { value: SortKey; label: string }[] = [
  *  table trigger sits inside a cell that already has a row background). */
 function AgentActionsMenu({
   agent,
+  pinned,
   onOpen,
+  onTogglePin,
   onRemove,
   removing,
   triggerClassName,
 }: {
   agent: Agent;
+  pinned: boolean;
   onOpen: () => void;
+  onTogglePin: () => void;
   onRemove: () => void;
   removing: boolean;
   triggerClassName?: string;
@@ -192,6 +197,8 @@ function AgentActionsMenu({
       </MenuTrigger>
       <MenuContent align="end">
         <MenuItem onSelect={onOpen}>Open</MenuItem>
+        <MenuItem onSelect={onTogglePin}>{pinned ? 'Unpin' : 'Pin'}</MenuItem>
+        <MenuSeparator />
         <MenuItem
           danger
           disabled={removing}
@@ -206,14 +213,53 @@ function AgentActionsMenu({
   );
 }
 
+/** Task 7.4: the extra card-only affordance — visible on hover/focus like
+ *  `AgentActionsMenu`, but stays visible once pinned so a pinned agent's
+ *  status reads at a glance, not only on hover. The `Pin`/`Unpin` menu item
+ *  above is the same action; this is a faster path for the common case. */
+function PinToggle({
+  agent,
+  pinned,
+  onToggle,
+}: {
+  agent: Agent;
+  pinned: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pinned}
+      aria-label={pinned ? `Unpin ${agent.name}` : `Pin ${agent.name}`}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onToggle();
+      }}
+      className={cn(
+        'rounded-[8px] bg-surface p-1.5 shadow-card transition-opacity hover:bg-hover',
+        pinned
+          ? 'text-brand opacity-100'
+          : 'text-ink-3 opacity-0 hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100',
+      )}
+    >
+      <Pin size={15} aria-hidden fill={pinned ? 'currentColor' : 'none'} />
+    </button>
+  );
+}
+
 function AgentCard({
   agent,
   entry,
+  pinned,
+  onTogglePin,
   onRemove,
   removing,
 }: {
   agent: Agent;
   entry: AgentRollupEntry | undefined;
+  pinned: boolean;
+  onTogglePin: () => void;
   onRemove: () => void;
   removing: boolean;
 }) {
@@ -256,10 +302,13 @@ function AgentCard({
           </span>
         </>
       }
+      pin={<PinToggle agent={agent} pinned={pinned} onToggle={onTogglePin} />}
       actions={
         <AgentActionsMenu
           agent={agent}
+          pinned={pinned}
           onOpen={() => navigate(`/agents/${agent.id}`)}
+          onTogglePin={onTogglePin}
           onRemove={onRemove}
           removing={removing}
         />
@@ -273,10 +322,14 @@ function AgentCard({
  *  the two views can never disagree about which agents match the filters. */
 function AgentsTable({
   agents,
+  pinned,
+  onTogglePin,
   onRemove,
   removingId,
 }: {
   agents: Agent[];
+  pinned: Set<string>;
+  onTogglePin: (id: string) => void;
   onRemove: (id: string) => void;
   removingId: string | undefined;
 }) {
@@ -318,7 +371,9 @@ function AgentsTable({
               <td className="px-4.5 py-3 text-right" onClick={(event) => event.stopPropagation()}>
                 <AgentActionsMenu
                   agent={agent}
+                  pinned={pinned.has(agent.id)}
                   onOpen={() => navigate(`/agents/${agent.id}`)}
+                  onTogglePin={() => onTogglePin(agent.id)}
                   onRemove={() => onRemove(agent.id)}
                   removing={removingId === agent.id}
                   triggerClassName="rounded-[8px] p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
@@ -429,6 +484,7 @@ export function AgentsPage() {
   const [tab, setTab] = useState<TabKey>('all');
   const [sort, setSort] = useState<SortKey>('name');
   const [view, setView] = useState<ViewMode>(storedView);
+  const { pinned, toggle: togglePin, prune: prunePinned } = usePinned('agents');
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['agents'] });
 
@@ -468,6 +524,12 @@ export function AgentsPage() {
   usePageHeader({ title: 'Agents', icon: Bot, action: headerAction });
 
   const allAgents = useMemo(() => agents.data?.items ?? [], [agents.data]);
+
+  // Task 7.4: a pin surviving the agent it points to is harmless (it just
+  // never matches), but worth sweeping once the real roster is known.
+  useEffect(() => {
+    if (agents.data) prunePinned(allAgents.map((agent) => agent.id));
+  }, [agents.data, allAgents, prunePinned]);
 
   const rollup7ById = useMemo(
     () => new Map((rollup7.data?.agents ?? []).map((entry) => [entry.agent_id, entry])),
@@ -546,19 +608,21 @@ export function AgentsPage() {
   }
 
   const needle = search.trim().toLowerCase();
-  const visibleAgents = useMemo(
-    () =>
-      allAgents
-        .filter(
-          (agent) =>
-            matchesSearch(agent, needle) &&
-            matchesModel(agent, model) &&
-            matchesCapability(agent, capability) &&
-            matchesTab(agent, tab),
-        )
-        .sort(compareAgents),
-    [allAgents, needle, model, capability, tab, sort, matchesTab, rollup7ById],
-  );
+  const visibleAgents = useMemo(() => {
+    const filtered = allAgents.filter(
+      (agent) =>
+        matchesSearch(agent, needle) &&
+        matchesModel(agent, model) &&
+        matchesCapability(agent, capability) &&
+        matchesTab(agent, tab),
+    );
+    // Task 7.4: pinned agents sort above everything else within the current
+    // sort, never instead of it — partition, sort each half, concatenate.
+    // Filters still apply first, so a filtered-out pinned agent stays hidden.
+    const pinnedAgents = filtered.filter((agent) => pinned.has(agent.id)).sort(compareAgents);
+    const unpinnedAgents = filtered.filter((agent) => !pinned.has(agent.id)).sort(compareAgents);
+    return [...pinnedAgents, ...unpinnedAgents];
+  }, [allAgents, needle, model, capability, tab, sort, matchesTab, rollup7ById, pinned]);
 
   const totals = rollup7.data?.totals;
 
@@ -723,6 +787,8 @@ export function AgentsPage() {
                   key={agent.id}
                   agent={agent}
                   entry={rollup7ById.get(agent.id)}
+                  pinned={pinned.has(agent.id)}
+                  onTogglePin={() => togglePin(agent.id)}
                   onRemove={() => remove.mutate(agent.id)}
                   removing={remove.isPending && remove.variables === agent.id}
                 />
@@ -731,6 +797,8 @@ export function AgentsPage() {
           ) : (
             <AgentsTable
               agents={visibleAgents}
+              pinned={pinned}
+              onTogglePin={togglePin}
               onRemove={(id) => remove.mutate(id)}
               removingId={remove.isPending ? remove.variables : undefined}
             />

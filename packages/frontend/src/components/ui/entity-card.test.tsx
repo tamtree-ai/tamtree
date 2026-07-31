@@ -60,6 +60,21 @@ describe('EntityCard', () => {
     expect(actionsWrapper?.className).toContain('group-focus-within:opacity-100');
   });
 
+  it('renders `pin` alongside `actions`, independent of the hover-reveal wrapper (task 7.4)', () => {
+    renderCard({
+      pin: <button type="button">Pin</button>,
+      actions: (
+        <button type="button" onClick={() => {}}>
+          Remove
+        </button>
+      ),
+    });
+    const pinButton = screen.getByRole('button', { name: 'Pin' });
+    // Unlike `actions`, `pin` sits outside the opacity-0/group-hover wrapper —
+    // the caller (not EntityCard) controls whether it stays visible.
+    expect(pinButton.parentElement?.className ?? '').not.toContain('opacity-0');
+  });
+
   it('clamps description to two lines and omits it when absent', () => {
     const { rerender } = renderCard({ description: 'A long description' });
     expect(screen.getByText('A long description').className).toContain('line-clamp-2');

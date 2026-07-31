@@ -121,6 +121,21 @@ function stubApi({
       if (init?.method === 'DELETE') {
         return Promise.resolve(new Response(null, { status: 204 }));
       }
+      if (url.startsWith('/api/auth/me')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: 'u1',
+              email: 'a@example.com',
+              name: 'A',
+              workspace_id: 'ws-1',
+              workspace_name: 'Acme',
+              role: 'admin',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
       if (url.startsWith('/api/agents/rollup?days=30')) {
         return Promise.resolve(
           new Response(JSON.stringify(rollup30 ?? rollup([], 30)), {
@@ -504,5 +519,90 @@ describe('AgentsPage', () => {
 
     expect(await screen.findByText('Support Lead')).toBeTruthy();
     expect(screen.getByRole('radio', { name: 'Cards' })).toHaveAttribute('aria-checked', 'true');
+  });
+
+  describe('pinning (task 7.4)', () => {
+    it('sorts a pinned agent above everything else, under every sort mode', async () => {
+      stubApi({
+        items: [
+          agent({ id: '1', name: 'Zeta' }),
+          agent({ id: '2', name: 'Alpha' }),
+        ],
+        rollup7: rollup([
+          rollupEntry({ agent_id: '1', runs: 9 }), // Zeta
+          rollupEntry({ agent_id: '2', runs: 1 }), // Alpha
+        ]),
+      });
+      mount();
+      await screen.findByText('Zeta');
+
+      const namesInOrder = () =>
+        screen.getAllByRole('link').map((el) => el.textContent).filter(Boolean);
+      expect(namesInOrder()).toEqual(['Alpha', 'Zeta']); // default sort: Name
+
+      fireEvent.click(screen.getByRole('button', { name: 'Pin Zeta' }));
+      await vi.waitFor(() => expect(namesInOrder()).toEqual(['Zeta', 'Alpha']));
+
+      openMenu(screen.getByRole('button', { name: /^Sort/ }));
+      fireEvent.click(await screen.findByText('Most used'));
+      // Zeta already sorts first on "Most used" (9 runs); pinning must not
+      // itself have been undone by the sort change.
+      expect(namesInOrder()).toEqual(['Zeta', 'Alpha']);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Unpin Zeta' }));
+      await vi.waitFor(() => expect(namesInOrder()).toEqual(['Zeta', 'Alpha'])); // now by runs alone
+    });
+
+    it('hides a pinned agent once a filter excludes it — pinning changes order, never membership', async () => {
+      stubApi({
+        items: [
+          agent({ name: 'Tooled', tool_ids: ['t1'] }),
+          agent({ id: '2', name: 'Bare', tool_ids: [] }),
+        ],
+      });
+      mount();
+      await screen.findByText('Bare');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Pin Bare' }));
+      await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Unpin Bare' })).toBeTruthy());
+
+      openMenu(screen.getByRole('button', { name: /Capabilities/ }));
+      fireEvent.click(await screen.findByText('Has tools'));
+
+      expect(screen.getByText('Tooled')).toBeTruthy();
+      expect(screen.queryByText('Bare')).toBeNull();
+    });
+
+    it('renders the list fine when localStorage throws on read or write', async () => {
+      const getItemSpy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+        throw new Error('unavailable');
+      });
+      const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new Error('unavailable');
+      });
+      stubApi({ items: [agent({})] });
+      mount();
+
+      expect(await screen.findByText('Support Lead')).toBeTruthy();
+      expect(() =>
+        fireEvent.click(screen.getByRole('button', { name: 'Pin Support Lead' })),
+      ).not.toThrow();
+
+      getItemSpy.mockRestore();
+      setItemSpy.mockRestore();
+    });
+
+    it('also exposes Pin/Unpin from the actions menu, shared with the table view', async () => {
+      stubApi({ items: [agent({})] });
+      mount();
+      await screen.findByText('Support Lead');
+
+      openMenu(screen.getByRole('button', { name: 'Actions for Support Lead' }));
+      fireEvent.click(await screen.findByText('Pin'));
+
+      await vi.waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Unpin Support Lead' })).toBeTruthy(),
+      );
+    });
   });
 });

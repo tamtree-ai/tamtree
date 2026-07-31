@@ -20,6 +20,7 @@ class PrivacyEraseResult:
         runs_deleted (int):
         thread_erase_dispatched (bool):
         threads_dispatched (int):
+        trace_events_deleted (int):
     """
 
     assets_deleted: int
@@ -31,6 +32,7 @@ class PrivacyEraseResult:
     runs_deleted: int
     thread_erase_dispatched: bool
     threads_dispatched: int
+    trace_events_deleted: int
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -52,6 +54,8 @@ class PrivacyEraseResult:
 
         threads_dispatched = self.threads_dispatched
 
+        trace_events_deleted = self.trace_events_deleted
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -65,6 +69,7 @@ class PrivacyEraseResult:
                 "runs_deleted": runs_deleted,
                 "thread_erase_dispatched": thread_erase_dispatched,
                 "threads_dispatched": threads_dispatched,
+                "trace_events_deleted": trace_events_deleted,
             }
         )
 
@@ -91,6 +96,8 @@ class PrivacyEraseResult:
 
         threads_dispatched = d.pop("threads_dispatched")
 
+        trace_events_deleted = d.pop("trace_events_deleted")
+
         privacy_erase_result = cls(
             assets_deleted=assets_deleted,
             conversations_deleted=conversations_deleted,
@@ -101,6 +108,7 @@ class PrivacyEraseResult:
             runs_deleted=runs_deleted,
             thread_erase_dispatched=thread_erase_dispatched,
             threads_dispatched=threads_dispatched,
+            trace_events_deleted=trace_events_deleted,
         )
 
         privacy_erase_result.additional_properties = d

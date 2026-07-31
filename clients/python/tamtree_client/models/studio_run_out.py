@@ -18,6 +18,12 @@ class StudioRunOut:
     """A run as the executions list sees it: `RunOut` plus the flow's name,
     how the run started, and how many steps have been recorded so far.
 
+    The usage rollup (OB-T5) is the run row's own, written by
+    `record_run_status` in the terminal transition — server truth beats summing
+    steps on the client, which would drift the moment steps are paginated. It
+    reads zero until the run ends, which is why the header falls back to the
+    step sum while a run is still going.
+
         Attributes:
             completed_at (Union[None, datetime.datetime]):
             created_at (datetime.datetime):
@@ -29,7 +35,12 @@ class StudioRunOut:
             started_at (Union[None, datetime.datetime]):
             status (str):
             step_count (int):
+            tokens_in (int):
+            tokens_out (int):
+            total_cost_usd (float):
+            trace_id (str):
             trigger_type (str):
+            trust_status (str):
     """
 
     completed_at: Union[None, datetime.datetime]
@@ -42,7 +53,12 @@ class StudioRunOut:
     started_at: Union[None, datetime.datetime]
     status: str
     step_count: int
+    tokens_in: int
+    tokens_out: int
+    total_cost_usd: float
+    trace_id: str
     trigger_type: str
+    trust_status: str
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -80,7 +96,17 @@ class StudioRunOut:
 
         step_count = self.step_count
 
+        tokens_in = self.tokens_in
+
+        tokens_out = self.tokens_out
+
+        total_cost_usd = self.total_cost_usd
+
+        trace_id = self.trace_id
+
         trigger_type = self.trigger_type
+
+        trust_status = self.trust_status
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -96,7 +122,12 @@ class StudioRunOut:
                 "started_at": started_at,
                 "status": status,
                 "step_count": step_count,
+                "tokens_in": tokens_in,
+                "tokens_out": tokens_out,
+                "total_cost_usd": total_cost_usd,
+                "trace_id": trace_id,
                 "trigger_type": trigger_type,
+                "trust_status": trust_status,
             }
         )
 
@@ -167,7 +198,17 @@ class StudioRunOut:
 
         step_count = d.pop("step_count")
 
+        tokens_in = d.pop("tokens_in")
+
+        tokens_out = d.pop("tokens_out")
+
+        total_cost_usd = d.pop("total_cost_usd")
+
+        trace_id = d.pop("trace_id")
+
         trigger_type = d.pop("trigger_type")
+
+        trust_status = d.pop("trust_status")
 
         studio_run_out = cls(
             completed_at=completed_at,
@@ -180,7 +221,12 @@ class StudioRunOut:
             started_at=started_at,
             status=status,
             step_count=step_count,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            total_cost_usd=total_cost_usd,
+            trace_id=trace_id,
             trigger_type=trigger_type,
+            trust_status=trust_status,
         )
 
         studio_run_out.additional_properties = d

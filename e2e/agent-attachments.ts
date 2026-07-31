@@ -9,10 +9,22 @@
 
 import { expect, type Locator, type Page } from '@playwright/test';
 
-/** The card for one capability section inside a page or drawer. */
+/**
+ * The card for one capability section inside a page or drawer.
+ *
+ * Not an exact-name match: `AttachmentSection` appends "· N selected" to its
+ * own heading the moment it holds anything (`count={items.length > 0 ? …}`),
+ * so a locator built with `exact: true` before the section's first
+ * attachment permanently stops matching after it — Locators are lazy and
+ * re-run their selector on every action, so this doesn't throw, it hangs
+ * (found empirically: a spec that captures this locator once and attaches
+ * to the same section twice waited out the full timeout on the second call,
+ * `boundingBox()` included — no element ever matched again). A prefix match
+ * tolerates the suffix in either state.
+ */
 export function attachmentSection(scope: Locator, page: Page, title: string): Locator {
   return scope.locator('section.scroll-mt-20', {
-    has: page.getByRole('heading', { name: title, exact: true }),
+    has: page.getByRole('heading', { name: new RegExp(`^${title}`) }),
   });
 }
 

@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AGENT_SECTION_ANCHORS } from '../components/attachments/agent-anchors';
+import { ToastProvider } from '../components/ui/toast';
 import type { Agent, AgentInsights, AgentUsageFlow } from '../lib/agents';
 import { AgentDetailPage } from './AgentDetailPage';
 
@@ -135,12 +136,14 @@ function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/agents/a1']}>
-        <Routes>
-          <Route path="/agents/:id" element={<AgentDetailPage />} />
-          <Route path="/agents" element={<p>Agents list</p>} />
-        </Routes>
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={['/agents/a1']}>
+          <Routes>
+            <Route path="/agents/:id" element={<AgentDetailPage />} />
+            <Route path="/agents" element={<p>Agents list</p>} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }

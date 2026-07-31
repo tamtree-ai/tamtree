@@ -27,6 +27,7 @@ import { MetaBar } from '../components/ui/meta-bar';
 import { PageHeader } from '../components/ui/page-header';
 import { StickyActionBar } from '../components/ui/sticky-action-bar';
 import { getAgentInsights } from '../lib/agents';
+import { AgentHeaderActions } from './AgentHeaderActions';
 import { AgentInsightsRail } from './AgentInsightsRail';
 import { AgentUsagePopover } from './AgentUsagePopover';
 import { AgentVersionHistoryWidget } from './AgentVersionHistory';
@@ -147,6 +148,7 @@ export function AgentDetailPage() {
               onChange={(value) => set('description', value)}
             />
           }
+          actions={<AgentHeaderActions agentId={id} form={form} />}
         />
 
         {/* `minmax(0, …)` on both tracks, not a bare `fr`: a bare `fr` track

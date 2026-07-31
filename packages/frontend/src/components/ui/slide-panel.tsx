@@ -7,6 +7,7 @@
 import { X } from 'lucide-react';
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 
+import { useDialogStack } from '../../lib/dialog-stack';
 import { useFocusTrap } from '../../lib/focus-trap';
 import { useBodyScrollLock } from '../../lib/scroll-lock';
 
@@ -35,14 +36,7 @@ export function SlidePanel({
   const panelRef = useRef<HTMLDivElement>(null);
   useBodyScrollLock(isOpen);
   useFocusTrap(isOpen, panelRef);
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
+  const depth = useDialogStack(isOpen, onClose);
   // Return focus to whatever opened the panel when it closes.
   useEffect(() => {
     if (!isOpen) return;
@@ -54,7 +48,8 @@ export function SlidePanel({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/35 animate-[fadeIn_150ms_ease_forwards]"
+      style={{ zIndex: 50 + depth }}
+      className="fixed inset-0 bg-black/35 animate-[fadeIn_150ms_ease_forwards]"
       role="presentation"
       onClick={onClose}
     >

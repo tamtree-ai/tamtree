@@ -18,18 +18,23 @@
  * `revealAgentAnchor` in `agent-anchors.ts`.
  */
 
-import { BookOpen, Database, Settings2, Wrench } from 'lucide-react';
+import { BookOpen, Database, ScrollText, Settings2, Wrench } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { AttachmentPicker } from './AttachmentPicker';
+import { ConnectMcpServerDrawer } from '../create/ConnectMcpServerDrawer';
+import { NewKnowledgeBaseDrawer } from '../create/NewKnowledgeBaseDrawer';
+import { NewModelProfileDrawer } from '../create/NewModelProfileDrawer';
+import { NewPersonaDrawer } from '../create/NewPersonaDrawer';
 import { AttachmentSection } from './AttachmentSection';
+import { AttachmentRow } from './AttachmentRow';
 import { PickerDialog, type PickerOption } from './PickerDialog';
 import { AGENT_SECTION_ANCHORS } from './agent-anchors';
 import {
   buildAttachmentItems,
   itemLookup,
   knowledgeItem,
+  policyItem,
   skillBadge,
   skillItem,
   toolItem,
@@ -44,6 +49,7 @@ import type { Agent } from '../../lib/agents';
 import { InstructionsEditor } from '../editor/InstructionsEditor';
 import { Disclosure } from '../ui/disclosure';
 import { IconChip } from '../ui/icon-chip';
+import { RowAddButton, RowList } from '../ui/row-list';
 import { Section } from '../ui/section';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
@@ -58,7 +64,13 @@ import {
 import { MODEL_TIERS, MODEL_TIER_HINT, MODEL_TIER_LABEL } from '../../lib/routing';
 
 /** Which picker is open, if any — one at a time, by the field it fills. */
-type OpenPicker = 'tool_ids' | 'skill_version_ids' | 'knowledge_base_ids' | null;
+type OpenPicker = 'tool_ids' | 'skill_version_ids' | 'knowledge_base_ids' | 'policy_ids' | null;
+
+/** Task 2.3/2.4: sentinels for the two Selects' trailing "＋ New …" item — a
+ *  value Radix Select can dispatch through `onValueChange` without it ever
+ *  becoming the form's actual selection (the handler intercepts it). */
+const NEW_PERSONA = '__new_persona__';
+const NEW_MODEL_PROFILE = '__new_model_profile__';
 
 export interface AgentConfigSectionsProps {
   form: AgentFormState;
@@ -86,6 +98,17 @@ export function AgentConfigSections({
 }: AgentConfigSectionsProps) {
   const { models, personas, policies, skills, knowledgeBases: kbs } = catalogs;
   const [open, setOpen] = useState<OpenPicker>(null);
+  // Task 2.3/2.4: the four create-in-place drawers, each independent of
+  // `open` — a drawer stacks *over* whichever picker/select triggered it
+  // (dialog-stack.ts gives it the right z-order and Escape behaviour).
+  const [personaDrawerOpen, setPersonaDrawerOpen] = useState(false);
+  const [modelDrawerOpen, setModelDrawerOpen] = useState(false);
+  const [knowledgeDrawerOpen, setKnowledgeDrawerOpen] = useState(false);
+  const [mcpDrawerOpen, setMcpDrawerOpen] = useState(false);
+  // Seeds for the still-open picker once its drawer creates something — see
+  // `PickerDialog`'s `autoStageOption`/`autoExpandGroupId` (task 2.4).
+  const [autoStageKnowledge, setAutoStageKnowledge] = useState<PickerOption | null>(null);
+  const [autoExpandServerId, setAutoExpandServerId] = useState<string | null>(null);
   const density = variant === 'drawer' ? 'compact' : 'page';
   // `Section` density="page" renders a borderless box (rows supply their own
   // padding); density="compact" already carries `p-5` on the box itself. Plain
@@ -111,6 +134,14 @@ export function AgentConfigSections({
     form.knowledge_base_ids,
     lookup((agent?.knowledge ?? []).map(knowledgeItem)),
   );
+  // Advisory policies aren't on the loaded agent's D-AI4 summaries the way
+  // tools/skills/knowledge are (policies were never part of that payload) —
+  // the catalog itself is the only source of names, so the lookup skips the
+  // `agent?...` half the other three rows build from.
+  const policyRows = buildAttachmentItems(
+    form.policy_ids.filter((id) => advisoryPolicies.some((policy) => policy.id === id)),
+    lookup(advisoryPolicies.map(policyItem)),
+  );
 
   const commit = (key: Exclude<OpenPicker, null>) => (options: PickerOption[]) =>
     attach(key, options);
@@ -135,11 +166,18 @@ export function AgentConfigSections({
     detail: kb.description || `${kb.document_count} documents`,
   }));
 
+  const policyOptions: PickerOption[] = advisoryPolicies.map((policy) => ({
+    id: policy.id,
+    name: policy.name,
+    detail: `v${policy.version}`,
+  }));
+
   // D-AI13: tone comes from the item's own status, never a decorative colour —
   // the mock's eight arbitrary row-icon hues are exactly what this replaces.
   const toolIcon = (item: AttachmentItem) => (
     <IconChip icon={Wrench} tone={item.badge?.tone ?? 'neutral'} size={30} />
   );
+  const policyIcon = () => <IconChip icon={ScrollText} tone="neutral" size={30} />;
   const skillIcon = (item: AttachmentItem) => (
     <IconChip icon={BookOpen} tone={item.badge?.tone ?? 'neutral'} size={30} />
   );
@@ -224,7 +262,16 @@ export function AgentConfigSections({
         <div className={`flex flex-col gap-4 ${formPad}`}>
           <div id={AGENT_SECTION_ANCHORS.persona} className="flex scroll-mt-20 flex-col gap-1.5">
             <Label htmlFor="persona">How it sounds</Label>
-            <Select value={form.persona_id} onValueChange={(v) => set('persona_id', v)}>
+            <Select
+              value={form.persona_id}
+              onValueChange={(v) => {
+                if (v === NEW_PERSONA) {
+                  setPersonaDrawerOpen(true);
+                  return;
+                }
+                set('persona_id', v);
+              }}
+            >
               <SelectTrigger id="persona" aria-label="Persona">
                 <SelectValue placeholder="None" />
               </SelectTrigger>
@@ -235,6 +282,7 @@ export function AgentConfigSections({
                     {persona.name}
                   </SelectItem>
                 ))}
+                <SelectItem value={NEW_PERSONA}>＋ New persona…</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -256,14 +304,30 @@ export function AgentConfigSections({
               </ul>
             </div>
           )}
-          <AttachmentPicker
-            choices={advisoryPolicies.map((policy) => ({ value: policy.id, label: policy.name }))}
-            selected={form.policy_ids.filter((pid) =>
-              advisoryPolicies.some((policy) => policy.id === pid),
+
+          <div className="flex flex-col gap-1.5">
+            <Label>Optional policies</Label>
+            {policyRows.length === 0 ? (
+              <p className="text-[13px] text-ink-3">No optional policies attached.</p>
+            ) : (
+              <RowList>
+                {policyRows.map((item) => (
+                  <AttachmentRow
+                    key={item.id}
+                    item={item}
+                    icon={policyIcon()}
+                    onRemove={toggle('policy_ids')}
+                    density="page"
+                  />
+                ))}
+              </RowList>
             )}
-            onToggle={toggle('policy_ids')}
-            empty="No optional policies to attach."
-          />
+            <RowAddButton
+              label="Add policy"
+              onClick={() => setOpen('policy_ids')}
+              available={advisoryPolicies.length}
+            />
+          </div>
         </div>
       </Section>
 
@@ -275,7 +339,16 @@ export function AgentConfigSections({
         <div className="flex flex-col gap-4">
           <div id={AGENT_SECTION_ANCHORS.model} className="flex scroll-mt-20 flex-col gap-1.5">
             <Label htmlFor="model-profile">Which model it thinks with</Label>
-            <Select value={form.model_profile_id} onValueChange={(v) => set('model_profile_id', v)}>
+            <Select
+              value={form.model_profile_id}
+              onValueChange={(v) => {
+                if (v === NEW_MODEL_PROFILE) {
+                  setModelDrawerOpen(true);
+                  return;
+                }
+                set('model_profile_id', v);
+              }}
+            >
               <SelectTrigger id="model-profile" aria-label="Model">
                 <SelectValue placeholder="Workspace default" />
               </SelectTrigger>
@@ -286,6 +359,7 @@ export function AgentConfigSections({
                     {profile.name}
                   </SelectItem>
                 ))}
+                <SelectItem value={NEW_MODEL_PROFILE}>＋ New model profile…</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -362,12 +436,17 @@ export function AgentConfigSections({
         attached={form.tool_ids}
         onCommit={commit('tool_ids')}
         description="Only approved tools can be attached. Search, or browse by where they come from."
+        autoExpandGroupId={autoExpandServerId}
         footerLeft={
           <span>
             Can’t find it?{' '}
-            <Link to="/tools" className="text-brand hover:underline">
+            <button
+              type="button"
+              className="text-brand hover:underline"
+              onClick={() => setMcpDrawerOpen(true)}
+            >
               Connect an MCP server
-            </Link>{' '}
+            </button>{' '}
             — your edits stay here.
           </span>
         }
@@ -395,6 +474,70 @@ export function AgentConfigSections({
         })}
         attached={form.knowledge_base_ids}
         onCommit={commit('knowledge_base_ids')}
+        autoStageOption={autoStageKnowledge}
+        footerLeft={
+          <span>
+            Don’t see it?{' '}
+            <button
+              type="button"
+              className="text-brand hover:underline"
+              onClick={() => setKnowledgeDrawerOpen(true)}
+            >
+              Create a new knowledge base
+            </button>
+          </span>
+        }
+      />
+      <PickerDialog
+        isOpen={open === 'policy_ids'}
+        onClose={() => setOpen(null)}
+        adapter={catalogPickerAdapter({
+          noun: 'policy',
+          plural: 'policies',
+          keyPrefix: 'policies',
+          options: policyOptions,
+        })}
+        attached={form.policy_ids}
+        onCommit={commit('policy_ids')}
+        title="Add policies"
+        description="Optional guidance this agent follows — mandatory policies always apply and aren’t listed here."
+      />
+    </>
+  );
+
+  const drawers = (
+    <>
+      <NewPersonaDrawer
+        isOpen={personaDrawerOpen}
+        onClose={() => setPersonaDrawerOpen(false)}
+        onCreated={(persona) => {
+          set('persona_id', persona.id);
+          setPersonaDrawerOpen(false);
+        }}
+      />
+      <NewModelProfileDrawer
+        isOpen={modelDrawerOpen}
+        onClose={() => setModelDrawerOpen(false)}
+        onCreated={(profile) => {
+          set('model_profile_id', profile.id);
+          setModelDrawerOpen(false);
+        }}
+      />
+      <NewKnowledgeBaseDrawer
+        isOpen={knowledgeDrawerOpen}
+        onClose={() => setKnowledgeDrawerOpen(false)}
+        onCreated={(kb) => {
+          setAutoStageKnowledge({ id: kb.id, name: kb.name, detail: kb.description || undefined });
+          setKnowledgeDrawerOpen(false);
+        }}
+      />
+      <ConnectMcpServerDrawer
+        isOpen={mcpDrawerOpen}
+        onClose={() => setMcpDrawerOpen(false)}
+        onConnected={(serverId) => {
+          setAutoExpandServerId(serverId);
+          setMcpDrawerOpen(false);
+        }}
       />
     </>
   );
@@ -403,6 +546,7 @@ export function AgentConfigSections({
     <>
       {sections}
       {pickers}
+      {drawers}
     </>
   );
 }

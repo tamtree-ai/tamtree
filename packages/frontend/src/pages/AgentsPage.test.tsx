@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { useState, type ReactNode } from 'react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui/toast';
@@ -456,6 +456,32 @@ describe('AgentsPage', () => {
     expect(await screen.findByRole('columnheader', { name: 'Description' })).toBeTruthy();
     expect(screen.getByText('Billing Bot')).toBeTruthy();
     expect(screen.queryByText('Support Lead')).toBeNull();
+  });
+
+  it('table view exposes the actions menu by accessible name, and opening it does not navigate', async () => {
+    stubApi({ items: [agent({})] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/agents']}>
+            <HeaderHarness>
+              <Routes>
+                <Route path="/agents" element={<AgentsPage />} />
+                <Route path="/agents/:id" element={<div>Agent detail page</div>} />
+              </Routes>
+            </HeaderHarness>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    await screen.findByText('Support Lead');
+    fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
+    await screen.findByRole('columnheader', { name: 'Description' });
+
+    openMenu(screen.getByRole('button', { name: 'Actions for Support Lead' }));
+    expect(await screen.findByText('Open')).toBeTruthy();
+    expect(screen.queryByText('Agent detail page')).toBeNull();
   });
 
   it('persists the Cards/Table choice across a remount', async () => {

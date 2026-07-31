@@ -177,16 +177,22 @@ function AgentInitialTile({ agent }: { agent: Agent }) {
   );
 }
 
-function AgentCardActions({
+/** Task 7.2: the one action-menu surface for both the card and table views,
+ *  so they can't drift. `triggerClassName` differs by context (the card
+ *  trigger floats over card content and needs its own surface/shadow; the
+ *  table trigger sits inside a cell that already has a row background). */
+function AgentActionsMenu({
   agent,
   onOpen,
   onRemove,
   removing,
+  triggerClassName,
 }: {
   agent: Agent;
   onOpen: () => void;
   onRemove: () => void;
   removing: boolean;
+  triggerClassName?: string;
 }) {
   return (
     <Menu>
@@ -194,7 +200,10 @@ function AgentCardActions({
         <button
           type="button"
           aria-label={`Actions for ${agent.name}`}
-          className="rounded-[8px] bg-surface p-1.5 text-ink-3 shadow-card hover:bg-hover hover:text-ink"
+          className={
+            triggerClassName ??
+            'rounded-[8px] bg-surface p-1.5 text-ink-3 shadow-card hover:bg-hover hover:text-ink'
+          }
         >
           <MoreVertical size={15} aria-hidden />
         </button>
@@ -266,7 +275,7 @@ function AgentCard({
         </>
       }
       actions={
-        <AgentCardActions
+        <AgentActionsMenu
           agent={agent}
           onOpen={() => navigate(`/agents/${agent.id}`)}
           onRemove={onRemove}
@@ -319,20 +328,14 @@ function AgentsTable({
               </td>
               <td className="px-4.5 py-3 text-ink-2">v{agent.version}</td>
               <td className="px-4.5 py-3 text-ink-2">{formatTimestamp(agent.updated_at)}</td>
-              <td className="px-4.5 py-3 text-right">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={removingId === agent.id}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    if (window.confirm(`Delete “${agent.name}”? This can’t be undone.`)) {
-                      onRemove(agent.id);
-                    }
-                  }}
-                >
-                  Remove
-                </Button>
+              <td className="px-4.5 py-3 text-right" onClick={(event) => event.stopPropagation()}>
+                <AgentActionsMenu
+                  agent={agent}
+                  onOpen={() => navigate(`/agents/${agent.id}`)}
+                  onRemove={() => onRemove(agent.id)}
+                  removing={removingId === agent.id}
+                  triggerClassName="rounded-[8px] p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+                />
               </td>
             </tr>
           ))}

@@ -46,9 +46,19 @@ function renderSection(props: Partial<React.ComponentProps<typeof AttachmentSect
   return { onAdd, onRemove };
 }
 
+/** Every grouped section starts collapsed (issue 8 follow-up) — expand every
+ *  group header so a test can see the rows underneath. */
+function expandAllGroups() {
+  screen
+    .getAllByRole('button')
+    .filter((button) => button.hasAttribute('aria-expanded'))
+    .forEach((button) => fireEvent.click(button));
+}
+
 describe('AttachmentSection', () => {
   it('renders only what is attached, with its source and risk (AD2)', () => {
     renderSection();
+    expandAllGroups();
     expect(screen.getByText('Look up orders')).toBeTruthy();
     expect(screen.getByText('Read-only')).toBeTruthy();
     expect(screen.getByText('✋ Approval required')).toBeTruthy();
@@ -68,6 +78,7 @@ describe('AttachmentSection', () => {
 
   it('reports removals by id so the caller can update form state', () => {
     const { onRemove } = renderSection();
+    expandAllGroups();
     fireEvent.click(screen.getByRole('button', { name: 'Remove Issue refunds' }));
     expect(onRemove).toHaveBeenCalledWith('t2');
   });
@@ -87,6 +98,7 @@ describe('AttachmentSection', () => {
 
   it('renders a per-item icon and a footnote when given them', () => {
     renderSection({ icon: () => '🔎', footnote: <span>Answers cite their sources.</span> });
+    expandAllGroups();
     expect(screen.getAllByText('🔎')).toHaveLength(2);
     expect(screen.getByText('Answers cite their sources.')).toBeTruthy();
   });
@@ -97,9 +109,131 @@ describe('AttachmentSection', () => {
     expect(heading.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
   });
 
+  describe('grouping by MCP server (issue 8 follow-up)', () => {
+    const GROUPED_ITEMS = [
+      toolItem({
+        id: 't1',
+        name: 'Archive ticket',
+        description: '',
+        side_effecting: true,
+        review_status: 'approved',
+        mcp_server_id: 'm1',
+        mcp_server_name: 'Asana MCP',
+        kind: 'mcp_external',
+      }),
+      toolItem({
+        id: 't2',
+        name: 'Get label',
+        description: '',
+        side_effecting: false,
+        review_status: 'approved',
+        mcp_server_id: 'm1',
+        mcp_server_name: 'Asana MCP',
+        kind: 'mcp_external',
+      }),
+      toolItem({
+        id: 't3',
+        name: 'Archive attachment',
+        description: '',
+        side_effecting: true,
+        review_status: 'approved',
+        mcp_server_id: 'm2',
+        mcp_server_name: 'Auth0 MCP',
+        kind: 'mcp_external',
+      }),
+      toolItem({
+        id: 't4',
+        name: 'Local echo',
+        description: '',
+        side_effecting: false,
+        review_status: 'approved',
+        mcp_server_id: null,
+        mcp_server_name: null,
+        kind: 'native',
+      }),
+    ];
+
+    it('clusters attached tools under a header row per MCP server, alphabetically with Built-in last', () => {
+      renderSection({ items: GROUPED_ITEMS, density: 'page' });
+      const headings = screen.getAllByText(/ tools? attached$/).map((el) => el.textContent);
+      expect(headings).toEqual(['2 tools attached', '1 tool attached', '1 tool attached']);
+      const names = ['Asana MCP', 'Auth0 MCP', 'Built-in'].map(
+        (label) => screen.getByRole('button', { name: new RegExp(`^${label}`) }).textContent,
+      );
+      expect(names).toEqual([
+        'Asana MCP2 tools attached',
+        'Auth0 MCP1 tool attached',
+        'Built-in1 tool attached',
+      ]);
+    });
+
+    it('does not add a group header row when nothing carries a groupId', () => {
+      // Skills/knowledge/policies never set groupId — flat rendering, no headers.
+      renderSection({
+        items: [
+          { id: 'p1', name: 'Refund policy', detail: 'v1' },
+          { id: 'p2', name: 'Escalation policy', detail: 'v2' },
+        ],
+      });
+      expect(screen.queryByText(/ tools? attached$/)).toBeNull();
+    });
+
+    it('still lets each grouped row be removed by id', () => {
+      const { onRemove } = renderSection({ items: GROUPED_ITEMS, density: 'page' });
+      expandAllGroups();
+      fireEvent.click(screen.getByRole('button', { name: 'Remove Get label' }));
+      expect(onRemove).toHaveBeenCalledWith('t2');
+    });
+
+    it('starts every group collapsed — a dozen-plus tools across servers is the unscannable list this fixes', () => {
+      renderSection({ items: GROUPED_ITEMS, density: 'page' });
+      const asanaHeader = screen.getByRole('button', { name: /^Asana MCP/ });
+      expect(asanaHeader).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByText('Archive ticket')).toBeNull();
+      expect(screen.queryByText('Archive attachment')).toBeNull();
+    });
+
+    it('expands and re-collapses a group, showing and hiding only its own rows', () => {
+      renderSection({ items: GROUPED_ITEMS, density: 'page' });
+      const asanaHeader = screen.getByRole('button', { name: /^Asana MCP/ });
+
+      fireEvent.click(asanaHeader);
+      expect(asanaHeader).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByText('Archive ticket')).toBeTruthy();
+      expect(screen.getByText('Get label')).toBeTruthy();
+      // Expanding one group doesn't reveal a sibling group's still-collapsed rows.
+      expect(screen.queryByText('Archive attachment')).toBeNull();
+
+      fireEvent.click(asanaHeader);
+      expect(asanaHeader).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByText('Archive ticket')).toBeNull();
+    });
+
+    it('opens the picker pre-expanded to a group via its own "Add" shortcut', () => {
+      const onAddToGroup = vi.fn();
+      renderSection({ items: GROUPED_ITEMS, density: 'page', onAddToGroup });
+      fireEvent.click(screen.getByRole('button', { name: 'Add another Asana MCP tool' }));
+      expect(onAddToGroup).toHaveBeenCalledWith('m1');
+    });
+
+    it('does not offer a group-level "Add" shortcut when the caller has no group-aware picker', () => {
+      renderSection({ items: GROUPED_ITEMS, density: 'page' });
+      expect(screen.queryByRole('button', { name: /^Add another/ })).toBeNull();
+    });
+
+    it('removes every row in a group at once via "Remove all"', () => {
+      const { onRemove } = renderSection({ items: GROUPED_ITEMS, density: 'page' });
+      fireEvent.click(screen.getByRole('button', { name: 'Remove all Asana MCP tools' }));
+      expect(onRemove).toHaveBeenCalledWith('t1');
+      expect(onRemove).toHaveBeenCalledWith('t2');
+      expect(onRemove).not.toHaveBeenCalledWith('t3');
+    });
+  });
+
   describe('density="page" (task 5.6)', () => {
     it('lists rows in a RowList with a RowAddButton footer, not the compact header button', () => {
       renderSection({ density: 'page' });
+      expandAllGroups();
       expect(screen.getByText('Look up orders')).toBeTruthy();
       // The compact header's own "N attached" caption is gone in page mode --
       // the count moves onto the Section heading instead.

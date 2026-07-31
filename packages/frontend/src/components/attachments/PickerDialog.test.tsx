@@ -551,4 +551,39 @@ describe('PickerDialog auto-stage / auto-expand (task 2.4)', () => {
     expect(await screen.findByText('m2 tool')).toBeTruthy();
     expect(calls.group).toEqual(['m2']);
   });
+
+  it('re-expands the same group on a second open — a caller (the attached list\'s own "Add" shortcut) can name the same group twice in a row', async () => {
+    const { adapter, calls } = makeAdapter({
+      groups: () =>
+        Promise.resolve([
+          { id: 'm1', label: 'GitHub', detail: '15 tools' },
+          { id: 'm2', label: 'Stripe', detail: '8 tools' },
+        ]),
+      groupContents: (id) =>
+        Promise.resolve({ options: [option(`${id}-t1`, `${id} tool`)], total: 1 }),
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = (open: boolean) => (
+      <QueryClientProvider client={client}>
+        <PickerDialog
+          isOpen={open}
+          onClose={() => {}}
+          adapter={adapter}
+          attached={[]}
+          onCommit={() => {}}
+          debounceMs={0}
+          autoExpandGroupId="m1"
+        />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view(true));
+    expect(await screen.findByText('m1 tool')).toBeTruthy();
+
+    // Close, then reopen with the *same* autoExpandGroupId — the prop never
+    // changes identity, only isOpen does.
+    rerender(view(false));
+    rerender(view(true));
+    expect(await screen.findByText('m1 tool')).toBeTruthy();
+    expect(calls.group).toEqual(['m1', 'm1']);
+  });
 });

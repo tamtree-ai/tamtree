@@ -212,8 +212,13 @@ export function PickerDialog({
   }, [autoStageOption]);
 
   useEffect(() => {
-    if (autoExpandGroupId) setExpanded(autoExpandGroupId);
-  }, [autoExpandGroupId]);
+    // Depends on `isOpen` too, not just `autoExpandGroupId`: a caller that
+    // opens the same group twice in a row (the attached-rows list's own
+    // "Add" shortcut, issue 8 follow-up) passes an unchanged id the second
+    // time — without `isOpen` here, this effect wouldn't re-fire, and the
+    // "every open starts clean" effect above would leave `expanded` at null.
+    if (isOpen && autoExpandGroupId) setExpanded(autoExpandGroupId);
+  }, [autoExpandGroupId, isOpen]);
 
   const attachedSet = useMemo(() => new Set(attached), [attached]);
 

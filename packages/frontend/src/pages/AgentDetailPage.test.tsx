@@ -207,6 +207,9 @@ describe('AgentDetailPage', () => {
   it('renders what is attached as rows, from the payload’s own summaries (AD2)', async () => {
     stubApi();
     mount();
+    // Tool rows sit under their MCP server's own collapsed-by-default group
+    // header (issue 8 follow-up) — expand it before reading row content.
+    fireEvent.click(await screen.findByRole('button', { name: /^Stripe/ }));
     // Named, sourced and risk-badged without fetching the tools catalog.
     expect(await screen.findByText('Issue refunds')).toBeTruthy();
     expect(screen.getByText(/via Stripe/)).toBeTruthy();
@@ -294,6 +297,7 @@ describe('AgentDetailPage', () => {
   it('removes an attachment locally, taking effect on save (IA3)', async () => {
     const fetchMock = stubApi();
     mount();
+    fireEvent.click(await screen.findByRole('button', { name: /^Stripe/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Remove Issue refunds' }));
     expect(screen.queryByText('Issue refunds')).toBeNull();
 

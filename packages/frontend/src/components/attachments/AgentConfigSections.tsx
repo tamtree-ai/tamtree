@@ -242,6 +242,10 @@ export function AgentConfigSections({
         empty="No tools yet — this agent can only read and write text."
         addLabel="Add tool"
         onAdd={() => setOpen('tool_ids')}
+        onAddToGroup={(groupId) => {
+          setAutoExpandServerId(groupId);
+          setOpen('tool_ids');
+        }}
         onRemove={toggle('tool_ids')}
         icon={toolIcon}
         headingIcon={Wrench}

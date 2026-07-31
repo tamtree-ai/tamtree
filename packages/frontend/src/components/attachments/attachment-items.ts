@@ -36,7 +36,30 @@ export interface AttachmentItem {
   badge?: AttachmentBadge;
   /** Read-only key/value rows for the detail popover. */
   facts?: { label: string; value: string }[];
+  /**
+   * The attached-rows list's own grouping key (issue 8 follow-up — the
+   * attached list reads as one cluster per MCP server, the same taxonomy the
+   * picker's browse mode already uses). Omit for kinds with no natural group
+   * (skills, knowledge, policies) — `AttachmentSection` renders a flat list
+   * when nothing in it carries a `groupId`.
+   */
+  groupId?: string;
+  /** Label for `groupId`'s cluster heading, e.g. a server's name or "Built-in". */
+  groupLabel?: string;
 }
+
+/**
+ * The attached-rows list's own "no server behind it" bucket. Deliberately the
+ * same literal as `tool-picker.ts`'s `BUILT_IN_GROUP_ID` (both ultimately
+ * mirror the server's own `?mcp_server_id=none` filter sentinel) rather than
+ * importing it — that file already imports from this one, and a real MCP
+ * server's id is a uuid, so it can never collide with the literal `'none'`.
+ * Keeping the two in sync matters: `AttachmentSection`'s "Add" shortcut on
+ * the Built-in group passes this id straight to `PickerDialog`'s
+ * `autoExpandGroupId`, which only matches a group whose `PickerGroup.id` is
+ * the picker's own sentinel.
+ */
+export const BUILT_IN_ITEM_GROUP = 'none';
 
 const KIND_SOURCE: Record<string, string> = {
   native: 'Built-in',
@@ -85,6 +108,8 @@ export function toolItem(tool: AgentToolSummary | Tool): AttachmentItem {
     detail: tool.description || (tool.side_effecting ? 'Acts on your systems' : 'Reads only'),
     source: toolSource(tool),
     badge: toolBadge(tool),
+    groupId: tool.mcp_server_id ?? BUILT_IN_ITEM_GROUP,
+    groupLabel: tool.mcp_server_name ?? 'Built-in',
     facts: [
       { label: 'Source', value: toolSource(tool) },
       {

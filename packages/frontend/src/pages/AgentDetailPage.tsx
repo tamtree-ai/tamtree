@@ -25,9 +25,14 @@ import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCa
 import { Button } from '../components/ui/button';
 import { MetaBar } from '../components/ui/meta-bar';
 import { PageHeader } from '../components/ui/page-header';
+import { Skeleton } from '../components/ui/skeleton';
 import { StickyActionBar } from '../components/ui/sticky-action-bar';
+import { useToast } from '../components/ui/toast';
 import { getAgentInsights } from '../lib/agents';
+import { AgentHeaderActions } from './AgentHeaderActions';
 import { AgentInsightsRail } from './AgentInsightsRail';
+import { AgentUsagePopover } from './AgentUsagePopover';
+import { AgentVersionHistoryWidget } from './AgentVersionHistory';
 
 /**
  * The hero's description, click-to-edit inline (D-AI11) — never a modal. Local
@@ -88,10 +93,46 @@ function DescriptionLede({
   );
 }
 
+/**
+ * Task 3.4 — a loading placeholder shaped like the real two-column layout
+ * (config sections | rail), not a bare "Loading…" line — the page's
+ * proportions are then stable the moment real content swaps in, instead of
+ * the whole viewport reflowing.
+ */
+function AgentDetailPageSkeleton() {
+  return (
+    <div className="p-8 pb-28">
+      <div className="mx-auto flex max-w-[1080px] flex-col gap-6">
+        <div className="flex flex-col gap-3">
+          <Skeleton className="h-4 w-16" />
+          <Skeleton className="h-8 w-64" />
+        </div>
+        <div className="grid gap-6" style={{ gridTemplateColumns: 'minmax(0, 1fr) 320px' }}>
+          <div className="flex flex-col gap-5">
+            <Skeleton className="h-48 rounded" />
+            <Skeleton className="h-32 rounded" />
+            <Skeleton className="h-32 rounded" />
+            <Skeleton className="h-32 rounded" />
+            <Skeleton className="h-40 rounded" />
+          </div>
+          <div className="flex flex-col gap-4">
+            <Skeleton className="h-32 rounded" />
+            <Skeleton className="h-24 rounded" />
+            <Skeleton className="h-32 rounded" />
+            <Skeleton className="h-24 rounded" />
+            <Skeleton className="h-24 rounded" />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function AgentDetailPage() {
   const { id = '' } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { form, set, toggle, attach, picked, discard, save, agentQuery, dirty } =
+  const { toast } = useToast();
+  const { form, set, toggle, attach, picked, discard, save, restore, agentQuery, dirty } =
     useAgentEditor(id);
   const catalogs = useAttachmentCatalogs();
   const insightsQuery = useQuery({
@@ -118,11 +159,14 @@ export function AgentDetailPage() {
           ← Agents
         </button>
         <p className="mt-4 text-sm text-critical-ink">Couldn’t load this agent.</p>
+        <Button variant="ghost" className="mt-3" onClick={() => void agentQuery.refetch()}>
+          Retry
+        </Button>
       </div>
     );
   }
   if (agentQuery.isLoading || !form || !agentQuery.data) {
-    return <p className="p-8 text-sm text-ink-3">Loading…</p>;
+    return <AgentDetailPageSkeleton />;
   }
   const agent = agentQuery.data;
 
@@ -136,15 +180,7 @@ export function AgentDetailPage() {
         <PageHeader
           back={{ to: '/agents', label: 'Agents', onClick: leave }}
           eyebrow={
-            <MetaBar
-              items={[
-                `v${agent.version}`,
-                insightsQuery.data &&
-                  `Used by ${insightsQuery.data.used_by.length} workflow${
-                    insightsQuery.data.used_by.length === 1 ? '' : 's'
-                  }`,
-              ]}
-            />
+            <MetaBar items={[`v${agent.version}`, <AgentUsagePopover key="usage" agentId={id} />]} />
           }
           title={agent.name}
           lede={
@@ -153,6 +189,7 @@ export function AgentDetailPage() {
               onChange={(value) => set('description', value)}
             />
           }
+          actions={<AgentHeaderActions agentId={id} form={form} />}
         />
 
         {/* `minmax(0, …)` on both tracks, not a bare `fr`: a bare `fr` track
@@ -170,12 +207,17 @@ export function AgentDetailPage() {
             catalogs={catalogs}
             variant="page"
           />
-          <div className="sticky top-20 self-start">
+          <div className="sticky top-20 flex flex-col gap-4 self-start">
             <AgentInsightsRail
               agent={agent}
               insights={insightsQuery.data}
               isLoading={insightsQuery.isLoading}
               isError={insightsQuery.isError}
+            />
+            <AgentVersionHistoryWidget
+              agentId={id}
+              currentVersion={agent.version}
+              editor={{ restore }}
             />
           </div>
         </div>
@@ -199,7 +241,12 @@ export function AgentDetailPage() {
             </Button>
             <Button
               disabled={save.isPending || form.name.trim() === ''}
-              onClick={() => save.mutate()}
+              onClick={() =>
+                save.mutate(undefined, {
+                  onSuccess: () => toast('Saved.', 'success'),
+                  onError: () => toast('Could not save. Try again.', 'error'),
+                })
+              }
             >
               {save.isPending ? 'Saving…' : 'Save'}
             </Button>

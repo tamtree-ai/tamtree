@@ -49,6 +49,7 @@ import type { Agent } from '../../lib/agents';
 import { InstructionsEditor } from '../editor/InstructionsEditor';
 import { Disclosure } from '../ui/disclosure';
 import { IconChip } from '../ui/icon-chip';
+import { Notice } from '../ui/notice';
 import { RowAddButton, RowList } from '../ui/row-list';
 import { Section } from '../ui/section';
 import { Input } from '../ui/input';
@@ -97,6 +98,19 @@ export function AgentConfigSections({
   variant = 'page',
 }: AgentConfigSectionsProps) {
   const { models, personas, policies, skills, knowledgeBases: kbs } = catalogs;
+  // Task 3.4: a failed catalog fetch degrades to an empty picker/Select
+  // today (every read below already falls back to `?? []`) — silently, with
+  // no sign anything went wrong. This surfaces it without blocking the rest
+  // of the page (a down knowledge-bases service must not also hide tools).
+  const failedCatalogs = (
+    [
+      { label: 'models', query: models },
+      { label: 'personas', query: personas },
+      { label: 'policies', query: policies },
+      { label: 'skills', query: skills },
+      { label: 'knowledge bases', query: kbs },
+    ] as const
+  ).filter((entry) => entry.query.isError);
   const [open, setOpen] = useState<OpenPicker>(null);
   // Task 2.3/2.4: the four create-in-place drawers, each independent of
   // `open` — a drawer stacks *over* whichever picker/select triggered it
@@ -185,6 +199,21 @@ export function AgentConfigSections({
 
   const sections = (
     <div className="flex flex-col gap-5">
+      {failedCatalogs.length > 0 && (
+        <Notice
+          tone="warning"
+          title={`Couldn't load ${failedCatalogs.map((entry) => entry.label).join(', ')} — some options may be missing.`}
+          actions={
+            <button
+              type="button"
+              className="text-[13px] font-semibold text-brand hover:underline"
+              onClick={() => failedCatalogs.forEach((entry) => void entry.query.refetch())}
+            >
+              Retry
+            </button>
+          }
+        />
+      )}
       <Section
         title="Instructions"
         description="The system prompt your agent reads before every reply. Write it like you'd brief a new hire."

@@ -40,6 +40,7 @@ import { Sparkline } from '../components/ui/sparkline';
 import { StatStrip } from '../components/ui/stat-strip';
 import { StatTile } from '../components/ui/stat-tile';
 import { TabCount, Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
+import { useToast } from '../components/ui/toast';
 import { ViewToggle } from '../components/ui/view-toggle';
 import { agentAttentionTone, agentCapabilityChips, agentInitial } from '../lib/agent-card';
 import { getAgentsRollup, type AgentRollupEntry, type AgentRollupTotals } from '../lib/agent-rollup';
@@ -425,6 +426,7 @@ const LOADING_CARD_COUNT = 6;
 export function AgentsPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const agents = useQuery({ queryKey: ['agents'], queryFn: listAgents });
   const rollup7 = useQuery({ queryKey: ['agents-rollup', 7], queryFn: () => getAgentsRollup(7) });
   const rollup30 = useQuery({ queryKey: ['agents-rollup', 30], queryFn: () => getAgentsRollup(30) });
@@ -450,13 +452,19 @@ export function AgentsPage() {
       setForm(EMPTY_FORM);
       setAdding(false);
       invalidate();
+      toast(`Created “${agent.name}”.`, 'success');
       navigate(`/agents/${agent.id}`); // land on the detail page to configure it
     },
+    onError: () => toast('Could not create this agent.', 'error'),
   });
 
   const remove = useMutation({
     mutationFn: (id: string) => deleteAgent(id),
-    onSuccess: invalidate,
+    onSuccess: () => {
+      invalidate();
+      toast('Agent deleted.', 'success');
+    },
+    onError: () => toast('Could not delete this agent.', 'error'),
   });
 
   const canSave = form.name.trim() !== '';

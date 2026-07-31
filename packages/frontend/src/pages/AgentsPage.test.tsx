@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ToastProvider } from '../components/ui/toast';
 import { PageHeaderContext } from '../layouts/AppShell';
 import type { AgentRollup, AgentRollupEntry } from '../lib/agent-rollup';
 import type { Agent } from '../lib/agents';
@@ -151,11 +152,13 @@ function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/agents']}>
-        <HeaderHarness>
-          <AgentsPage />
-        </HeaderHarness>
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={['/agents']}>
+          <HeaderHarness>
+            <AgentsPage />
+          </HeaderHarness>
+        </MemoryRouter>
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }

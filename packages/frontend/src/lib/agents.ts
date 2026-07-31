@@ -147,3 +147,74 @@ export interface AgentInsights {
 
 export const getAgentInsights = (id: string, days = 7) =>
   api<AgentInsights>(`/api/agents/${id}/insights?days=${days}`);
+
+/**
+ * Task 3.1 — the version history feed. `instructions_preview` is already
+ * markdown-stripped server-side; the client never re-parses raw instructions
+ * just to summarize them.
+ */
+export interface AgentVersionSummary {
+  version: number;
+  created_at: string;
+  instructions_preview: string;
+  model_profile_name: string | null;
+  persona_name: string | null;
+  memory_mode: MemoryMode;
+  model_tier: ModelTier | null;
+  tool_count: number;
+  skill_count: number;
+  knowledge_count: number;
+}
+
+export interface AgentVersionPage {
+  items: AgentVersionSummary[];
+  total: number;
+}
+
+/** One historical version, fully resolved — the same `_VERSION_FIELDS` shape
+ *  `Agent` carries, minus the unversioned `id`/`name`/`description` (D-AI11).
+ *  What "Restore this version" reads before building its PATCH body. */
+export interface AgentVersionDetail {
+  agent_id: string;
+  version: number;
+  created_at: string;
+  instructions: string;
+  model_profile_id: string | null;
+  model_profile_name: string | null;
+  persona_id: string | null;
+  persona_name: string | null;
+  policy_ids: string[];
+  allow_general_subagents: boolean;
+  memory_mode: MemoryMode;
+  model_tier: ModelTier | null;
+  skill_version_ids: string[];
+  tool_ids: string[];
+  knowledge_base_ids: string[];
+  tools: AgentToolSummary[];
+  skills: AgentSkillSummary[];
+  knowledge: AgentKnowledgeSummary[];
+}
+
+export const getAgentVersions = (id: string, limit = 20, offset = 0) =>
+  api<AgentVersionPage>(`/api/agents/${id}/versions?limit=${limit}&offset=${offset}`);
+
+export const getAgentVersion = (id: string, version: number) =>
+  api<AgentVersionDetail>(`/api/agents/${id}/versions/${version}`);
+
+/**
+ * Task 3.2 — the active-graph reference scan behind the header subtitle and
+ * the delete-confirm copy. Active flow version only; a flow whose *draft*
+ * references this agent does not count (stated in the endpoint docstring).
+ */
+export interface AgentUsageFlow {
+  flow_id: string;
+  name: string;
+  flow_type: string;
+  updated_at: string;
+}
+
+export interface AgentUsagePage {
+  items: AgentUsageFlow[];
+}
+
+export const getAgentUsage = (id: string) => api<AgentUsagePage>(`/api/agents/${id}/usage`);

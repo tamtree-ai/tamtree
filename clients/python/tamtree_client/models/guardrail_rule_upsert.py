@@ -19,6 +19,7 @@ class GuardrailRuleUpsert:
     """
     Attributes:
         action (Union[None, Unset, str]):
+        auto_seed (Union[Unset, bool]):  Default: False.
         config (Union[Unset, GuardrailRuleUpsertConfig]):
         enabled (Union[Unset, bool]):  Default: True.
         fail_closed (Union[Unset, bool]):  Default: False.
@@ -26,6 +27,7 @@ class GuardrailRuleUpsert:
     """
 
     action: Union[None, Unset, str] = UNSET
+    auto_seed: Union[Unset, bool] = False
     config: Union[Unset, "GuardrailRuleUpsertConfig"] = UNSET
     enabled: Union[Unset, bool] = True
     fail_closed: Union[Unset, bool] = False
@@ -38,6 +40,8 @@ class GuardrailRuleUpsert:
             action = UNSET
         else:
             action = self.action
+
+        auto_seed = self.auto_seed
 
         config: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.config, Unset):
@@ -60,6 +64,8 @@ class GuardrailRuleUpsert:
         field_dict.update({})
         if action is not UNSET:
             field_dict["action"] = action
+        if auto_seed is not UNSET:
+            field_dict["auto_seed"] = auto_seed
         if config is not UNSET:
             field_dict["config"] = config
         if enabled is not UNSET:
@@ -85,6 +91,8 @@ class GuardrailRuleUpsert:
             return cast(Union[None, Unset, str], data)
 
         action = _parse_action(d.pop("action", UNSET))
+
+        auto_seed = d.pop("auto_seed", UNSET)
 
         _config = d.pop("config", UNSET)
         config: Union[Unset, GuardrailRuleUpsertConfig]
@@ -116,6 +124,7 @@ class GuardrailRuleUpsert:
 
         guardrail_rule_upsert = cls(
             action=action,
+            auto_seed=auto_seed,
             config=config,
             enabled=enabled,
             fail_closed=fail_closed,

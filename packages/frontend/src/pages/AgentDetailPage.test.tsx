@@ -4,7 +4,8 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AGENT_SECTION_ANCHORS } from '../components/attachments/agent-anchors';
-import type { Agent, AgentInsights } from '../lib/agents';
+import { ToastProvider } from '../components/ui/toast';
+import type { Agent, AgentInsights, AgentUsageFlow } from '../lib/agents';
 import { AgentDetailPage } from './AgentDetailPage';
 
 const AGENT: Agent = {
@@ -95,11 +96,12 @@ const skill = (id: string, name: string, version: number) => ({
   updated_at: '',
 });
 
-function stubApi(insights: AgentInsights = EMPTY_INSIGHTS) {
+function stubApi(insights: AgentInsights = EMPTY_INSIGHTS, usage: AgentUsageFlow[] = []) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (init?.method === 'PATCH') return Promise.resolve(body(AGENT));
     if (url.startsWith('/api/agents/a1/insights')) return Promise.resolve(body(insights));
+    if (url === '/api/agents/a1/usage') return Promise.resolve(body({ items: usage }));
     if (url === '/api/agents/a1') return Promise.resolve(body(AGENT));
     if (url === '/api/models')
       return Promise.resolve(
@@ -134,12 +136,14 @@ function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/agents/a1']}>
-        <Routes>
-          <Route path="/agents/:id" element={<AgentDetailPage />} />
-          <Route path="/agents" element={<p>Agents list</p>} />
-        </Routes>
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={['/agents/a1']}>
+          <Routes>
+            <Route path="/agents/:id" element={<AgentDetailPage />} />
+            <Route path="/agents" element={<p>Agents list</p>} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }
@@ -239,7 +243,7 @@ describe('AgentDetailPage', () => {
     expect(screen.queryByRole('region', { name: 'Unsaved changes' })).toBeNull();
   });
 
-  it('saves changes as a PATCH with the current selection', async () => {
+  it('saves changes as a PATCH with the current selection, and toasts (task 3.4)', async () => {
     const fetchMock = stubApi();
     mount();
     await editInstructions('Be brief.');
@@ -252,6 +256,7 @@ describe('AgentDetailPage', () => {
     expect(sent.model_tier).toBeNull(); // no tier selected -> routing off
     expect(sent.skill_version_ids).toEqual(['sv1']);
     expect(sent.tool_ids).toEqual(['t1']);
+    expect(await screen.findByText('Saved.')).toBeTruthy();
   });
 
   it('attaches through the picker and shows the new row before saving', async () => {
@@ -339,13 +344,72 @@ describe('AgentDetailPage', () => {
     it('renders measured activity, tokens, model and used-by from the one insights call', async () => {
       stubApi(ACTIVE_INSIGHTS);
       mount();
-      expect(await screen.findByText('Used by 1 workflow')).toBeTruthy();
+      // The rail's own "Used by" widget is run-attributed (task 5.4) — its
+      // count comes from `insights.used_by`, independent of the header's
+      // reference-based usage popover (task 3.2, tested separately below).
+      expect(await screen.findByText('1 workflow')).toBeTruthy();
       expect(screen.getByText('0.9s')).toBeTruthy(); // avg run time
       expect(screen.getByText('$0.04')).toBeTruthy(); // avg / run
       expect(screen.getByText('2.4k')).toBeTruthy(); // avg tokens in
       expect(screen.getByText('$5.20')).toBeTruthy(); // spend today
       expect(screen.getByText('Support triage')).toBeTruthy();
       expect(screen.getByText('claude-sonnet-4-5')).toBeTruthy();
+    });
+  });
+
+  describe('usage popover (task 3.2)', () => {
+    it('shows the zero-usage copy when no crew references this agent', async () => {
+      stubApi(EMPTY_INSIGHTS, []);
+      mount();
+      expect(await screen.findByText('Not used by any crew yet.')).toBeTruthy();
+    });
+
+    it('lists referencing crews in a popover, independent of the insights used-by count', async () => {
+      // Deliberately EMPTY_INSIGHTS (zero runs) with non-empty usage: the
+      // popover is reference-based (task 3.2), not run-attributed — a crew
+      // that references this agent but has never run must still show here.
+      stubApi(EMPTY_INSIGHTS, [
+        { flow_id: 'f1', name: 'Support triage', flow_type: 'crew', updated_at: '2026-07-29T00:00:00' },
+      ]);
+      mount();
+      const trigger = await screen.findByText(
+        'Used by 1 crew · edits apply everywhere after you save',
+      );
+      fireEvent.click(trigger);
+      expect(await screen.findByRole('link', { name: /Support triage/ })).toHaveAttribute(
+        'href',
+        '/flows/f1/edit',
+      );
+    });
+  });
+
+  describe('catalog error handling (task 3.4)', () => {
+    it('surfaces a failed catalog fetch with Retry, without blanking the rest of the page', async () => {
+      let skillsCalls = 0;
+      const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method === 'PATCH') return Promise.resolve(body(AGENT));
+        if (url.startsWith('/api/agents/a1/insights')) return Promise.resolve(body(EMPTY_INSIGHTS));
+        if (url === '/api/agents/a1/usage') return Promise.resolve(body({ items: [] }));
+        if (url === '/api/agents/a1') return Promise.resolve(body(AGENT));
+        if (url === '/api/skills') {
+          skillsCalls += 1;
+          if (skillsCalls === 1) return Promise.resolve(body({ code: 'internal', message: 'x' }, 500));
+          return Promise.resolve(body({ items: [skill('sv1', 'Refunds', 1)] }));
+        }
+        return Promise.resolve(body({ items: [], total: 0 }));
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      mount();
+
+      // A down skills catalog must not blank the page — the agent's own
+      // name/instructions still render.
+      expect(await screen.findByRole('heading', { name: 'Support Lead' })).toBeTruthy();
+      expect(await screen.findByText(/Couldn.t load skills/)).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      await waitFor(() => expect(skillsCalls).toBe(2));
+      expect(screen.queryByText(/Couldn.t load skills/)).toBeNull();
     });
   });
 

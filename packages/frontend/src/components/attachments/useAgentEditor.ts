@@ -16,7 +16,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 
-import { getAgent, updateAgent } from '../../lib/agents';
+import { getAgent, type AgentUpdate, updateAgent } from '../../lib/agents';
 import type { PickerOption } from './PickerDialog';
 import type { AttachmentItem } from './attachment-items';
 import {
@@ -48,6 +48,20 @@ export interface AgentEditor {
   /** Throw the edits away and go back to the loaded agent (the Discard button). */
   discard: () => void;
   save: ReturnType<typeof useMutation<Awaited<ReturnType<typeof updateAgent>>, Error, void>>;
+  /**
+   * Task 3.1 restore — a separate mutation over the *same* `updateAgent`
+   * PATCH `save` uses (IA3, one write path), not a bespoke restore endpoint.
+   * Split from `save` rather than given an optional override parameter: a
+   * `set(...)` call followed synchronously by `save.mutate()` would still
+   * close over the *previous* render's `form` (React batches the state
+   * update), so restoring through `save` would race and PATCH stale data.
+   * `restore.mutate(update)` sidesteps that entirely — no form state is
+   * involved, `useAgentEditor`'s existing effect re-syncs `form` from the
+   * refetched agent once the invalidation lands.
+   */
+  restore: ReturnType<
+    typeof useMutation<Awaited<ReturnType<typeof updateAgent>>, Error, AgentUpdate>
+  >;
   agentQuery: ReturnType<typeof useQuery<Awaited<ReturnType<typeof getAgent>>, Error>>;
   /** The form differs from the loaded agent (drives the drawer's close guard). */
   dirty: boolean;
@@ -67,12 +81,19 @@ export function useAgentEditor(agentId: string, enabled = true): AgentEditor {
     if (agentQuery.data) setForm(toForm(agentQuery.data));
   }, [agentQuery.data]);
 
+  const invalidateAgent = () => {
+    void queryClient.invalidateQueries({ queryKey: ['agent', agentId] });
+    void queryClient.invalidateQueries({ queryKey: ['agents'] });
+  };
+
   const save = useMutation({
     mutationFn: () => updateAgent(agentId, form ? toUpdate(form) : {}),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['agent', agentId] });
-      void queryClient.invalidateQueries({ queryKey: ['agents'] });
-    },
+    onSuccess: invalidateAgent,
+  });
+
+  const restore = useMutation({
+    mutationFn: (update: AgentUpdate) => updateAgent(agentId, update),
+    onSuccess: invalidateAgent,
   });
 
   const { set, toggle, attach } = useMemo(
@@ -110,5 +131,5 @@ export function useAgentEditor(agentId: string, enabled = true): AgentEditor {
 
   const dirty = Boolean(form && agentQuery.data && isAgentFormDirty(form, agentQuery.data));
 
-  return { form, set, toggle, attach, picked, discard, save, agentQuery, dirty };
+  return { form, set, toggle, attach, picked, discard, save, restore, agentQuery, dirty };
 }

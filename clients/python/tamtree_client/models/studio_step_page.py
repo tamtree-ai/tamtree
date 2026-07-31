@@ -5,7 +5,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 if TYPE_CHECKING:
-    from ..models.step_out import StepOut
+    from ..models.studio_step_out import StudioStepOut
 
 
 T = TypeVar("T", bound="StudioStepPage")
@@ -15,10 +15,10 @@ T = TypeVar("T", bound="StudioStepPage")
 class StudioStepPage:
     """
     Attributes:
-        items (list['StepOut']):
+        items (list['StudioStepOut']):
     """
 
-    items: list["StepOut"]
+    items: list["StudioStepOut"]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -39,13 +39,13 @@ class StudioStepPage:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.step_out import StepOut
+        from ..models.studio_step_out import StudioStepOut
 
         d = dict(src_dict)
         items = []
         _items = d.pop("items")
         for items_item_data in _items:
-            items_item = StepOut.from_dict(items_item_data)
+            items_item = StudioStepOut.from_dict(items_item_data)
 
             items.append(items_item)
 

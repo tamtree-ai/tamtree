@@ -24,6 +24,8 @@ class GuardrailEventOut:
         id (str):
         tier (str):
         detail (Union[None, Unset, str]):
+        flow_id (Union[None, Unset, str]):
+        flow_version (Union[None, Unset, int]):
         run_id (Union[None, Unset, str]):
         step_id (Union[None, Unset, str]):
     """
@@ -37,6 +39,8 @@ class GuardrailEventOut:
     id: str
     tier: str
     detail: Union[None, Unset, str] = UNSET
+    flow_id: Union[None, Unset, str] = UNSET
+    flow_version: Union[None, Unset, int] = UNSET
     run_id: Union[None, Unset, str] = UNSET
     step_id: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -63,6 +67,18 @@ class GuardrailEventOut:
             detail = UNSET
         else:
             detail = self.detail
+
+        flow_id: Union[None, Unset, str]
+        if isinstance(self.flow_id, Unset):
+            flow_id = UNSET
+        else:
+            flow_id = self.flow_id
+
+        flow_version: Union[None, Unset, int]
+        if isinstance(self.flow_version, Unset):
+            flow_version = UNSET
+        else:
+            flow_version = self.flow_version
 
         run_id: Union[None, Unset, str]
         if isinstance(self.run_id, Unset):
@@ -92,6 +108,10 @@ class GuardrailEventOut:
         )
         if detail is not UNSET:
             field_dict["detail"] = detail
+        if flow_id is not UNSET:
+            field_dict["flow_id"] = flow_id
+        if flow_version is not UNSET:
+            field_dict["flow_version"] = flow_version
         if run_id is not UNSET:
             field_dict["run_id"] = run_id
         if step_id is not UNSET:
@@ -127,6 +147,24 @@ class GuardrailEventOut:
 
         detail = _parse_detail(d.pop("detail", UNSET))
 
+        def _parse_flow_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        flow_id = _parse_flow_id(d.pop("flow_id", UNSET))
+
+        def _parse_flow_version(data: object) -> Union[None, Unset, int]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, int], data)
+
+        flow_version = _parse_flow_version(d.pop("flow_version", UNSET))
+
         def _parse_run_id(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
@@ -155,6 +193,8 @@ class GuardrailEventOut:
             id=id,
             tier=tier,
             detail=detail,
+            flow_id=flow_id,
+            flow_version=flow_version,
             run_id=run_id,
             step_id=step_id,
         )

@@ -46,6 +46,7 @@ nav:
   - Quickstart (Compose): quickstart.md
   - Self-host production guide: self-hosting.md
   - Guides:
+      - Agents: agents.md
       - How to build a plugin: plugin-developer-guide.md
       - Authoring nodes & tools: authoring-nodes.md
       - Triggers: triggers.md

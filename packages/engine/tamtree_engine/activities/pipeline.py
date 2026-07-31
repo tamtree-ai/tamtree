@@ -47,7 +47,12 @@ from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 from tamtree_engine.activities.guardrails import StepGuard, build_step_guard
 from tamtree_engine.assets import DbAssetStore
 from tamtree_engine.expressions import ExpressionScope, resolve
-from tamtree_engine.graph import ExecutionPlan, data_edges, partial_run_nodes
+from tamtree_engine.graph import (
+    DEFAULT_CREW_LEAD_TYPES,
+    ExecutionPlan,
+    data_edges,
+    partial_run_nodes,
+)
 from tamtree_engine.models import (
     BinaryGcInput,
     BinaryGcResult,
@@ -586,6 +591,21 @@ class PipelineActivities:
         and its §6.11 queue here, so the workflow starts the child
         `CrewWorkflow` from history alone — no further activity round-trip."""
         role = _node_role(node, manifest)
+        # A crew lead only runs through the harness (`CrewWorkflow`), never as a
+        # pipeline activity — dispatching one here dies in `AgentNode.execute`
+        # with a generic error the step envelope treats as retryable, burning the
+        # whole budget on a defect that can never succeed. Refuse at plan time
+        # (the first activity of the run): one attempt, one plain-language error,
+        # zero step records. Keyed on node *type* (the crew-lead policy), not on
+        # `kind == "ai_root"` — LLM Chat/Classify/Extract/Embed and the Agent step
+        # are all `ai_root` and stay legal in a pipeline.
+        if role == "agent" and node.type in DEFAULT_CREW_LEAD_TYPES:
+            raise ApplicationError(
+                f"step {node.id!r} is a crew lead Agent, which only runs inside a crew"
+                " workflow. In a pipeline, use the Agent step node for a single agent"
+                " call, or the Crew step to run a whole crew.",
+                non_retryable=True,
+            )
         crew_flow_id = crew_flow_version = crew_task_queue = None
         subflow_flow_id = subflow_flow_version = subflow_task_queue = None
         if role == "crew":

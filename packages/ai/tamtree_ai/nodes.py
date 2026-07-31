@@ -187,7 +187,17 @@ class AgentNode:
     )
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
-        raise NotImplementedError("crew roots run through the harness, not execute()")
+        # Defense in depth: `plan_workflow` already refuses a crew lead planned
+        # into a pipeline (non-retryable, same copy), and `CrewWorkflow` runs the
+        # lead through the harness rather than dispatching it as an activity — so
+        # this is unreachable in practice. `packages/ai` must not import
+        # `temporalio` (§20.2), hence a plain exception rather than a
+        # non-retryable `ApplicationError`.
+        raise NotImplementedError(
+            "this is a crew lead Agent, which only runs inside a crew workflow."
+            " In a pipeline, use the Agent step node for a single agent call, or"
+            " the Crew step to run a whole crew."
+        )
 
 
 class LlmChatNode:

@@ -92,7 +92,10 @@ def test_agent_manifest_matches_crew_config_and_spec() -> None:
 
 
 async def test_agent_execute_raises_not_implemented() -> None:
-    with pytest.raises(NotImplementedError, match="crew roots run through the harness"):
+    """Defense in depth behind the plan-time refusal, and the same plain-language
+    copy: the author reads it in the editor lint, the run error, or (never, in
+    practice) here."""
+    with pytest.raises(NotImplementedError, match="only runs inside a crew workflow"):
         await AgentNode().execute(FakeExecutionContext(params={}))
 
 

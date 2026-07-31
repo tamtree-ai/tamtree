@@ -151,16 +151,28 @@ describe('agentAttentionTone', () => {
 });
 
 describe('agentInitial', () => {
-  it('uppercases the first letter of an ordinary name', () => {
-    expect(agentInitial(makeAgent({ name: 'refund agent' }))).toBe('R');
+  it('takes the first letter of each of the first two words', () => {
+    expect(agentInitial(makeAgent({ name: 'refund agent' }))).toBe('RA');
   });
 
-  it('does not crash on an emoji first character', () => {
-    expect(agentInitial(makeAgent({ name: '🤖 Support bot' }))).toBe('🤖');
+  it('takes the first two graphemes of a single-word name', () => {
+    expect(agentInitial(makeAgent({ name: 'Refundbot' }))).toBe('RE');
   });
 
-  it('does not crash on a non-Latin first character', () => {
-    expect(agentInitial(makeAgent({ name: '日本語エージェント' }))).toBe('日');
+  it('does not split words on punctuation embedded in a word', () => {
+    expect(agentInitial(makeAgent({ name: "Ops, Inc." }))).toBe('OI');
+  });
+
+  it('does not crash on an emoji-leading name and does not split the emoji', () => {
+    expect(agentInitial(makeAgent({ name: '🤖 Support bot' }))).toBe('🤖S');
+  });
+
+  it('does not crash on a non-Latin single-word name', () => {
+    expect(agentInitial(makeAgent({ name: '日本語エージェント' }))).toBe('日本');
+  });
+
+  it('returns the single grapheme when only one is available', () => {
+    expect(agentInitial(makeAgent({ name: '🤖' }))).toBe('🤖');
   });
 
   it('falls back for an empty or whitespace-only name', () => {

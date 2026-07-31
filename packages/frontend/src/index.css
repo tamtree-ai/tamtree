@@ -50,6 +50,39 @@
   --series-3: #eda100;
   --series-5: #4a3aa7;
 
+  /* Agent identity ramp (task 7.3, revises D-AI23) — 12 hues evenly spaced
+     30° apart, restrained chroma so none out-shouts --brand. Bucket index
+     comes from `agentHue()` (lib/agent-identity.ts), a stable hash mod 12.
+     Every -soft/-ink pair clears 4.5:1 letter-on-wash contrast in both
+     themes (checked with the WCAG relative-luminance formula, margin
+     recorded in the phase-7 handover) — keep both dark blocks below
+     identical to this ramp's light values' dark counterparts (copy-paste,
+     never retype, same rule as every other token in this file). */
+  --identity-0-soft: #f4e6e1;
+  --identity-0-ink: #b3431d;
+  --identity-1-soft: #f4efe1;
+  --identity-1-ink: #846815;
+  --identity-2-soft: #eff4e1;
+  --identity-2-ink: #5d7513;
+  --identity-3-soft: #e6f4e1;
+  --identity-3-ink: #2e7b14;
+  --identity-4-soft: #e1f4e6;
+  --identity-4-ink: #147c2e;
+  --identity-5-soft: #e1f4ef;
+  --identity-5-ink: #147a61;
+  --identity-6-soft: #e1eff4;
+  --identity-6-ink: #187291;
+  --identity-7-soft: #e1e6f4;
+  --identity-7-ink: #2f5add;
+  --identity-8-soft: #e6e1f4;
+  --identity-8-ink: #6b44e1;
+  --identity-9-soft: #efe1f4;
+  --identity-9-ink: #a221cd;
+  --identity-10-soft: #f4e1ef;
+  --identity-10-ink: #b91e92;
+  --identity-11-soft: #f4e1e6;
+  --identity-11-ink: #c32049;
+
   /* Status (reserved — never series colors) */
   /* --good and --warning below are darkened from the original #0ca30c /
      #fab219 (F3 contrast audit, 2026-07-27): both are used bare (not the
@@ -143,6 +176,30 @@
     --running-soft: #152741;
     --running-ink: #77aef0;
     --neutral-soft: #2a2a27;
+    --identity-0-soft: #3e261e;
+    --identity-0-ink: #dc7958;
+    --identity-1-soft: #3e361e;
+    --identity-1-ink: #c29c29;
+    --identity-2-soft: #363e1e;
+    --identity-2-ink: #90b326;
+    --identity-3-soft: #263e1e;
+    --identity-3-ink: #4cb927;
+    --identity-4-soft: #1e3e26;
+    --identity-4-ink: #27ba4c;
+    --identity-5-soft: #1e3e36;
+    --identity-5-ink: #27b793;
+    --identity-6-soft: #1e363e;
+    --identity-6-ink: #2ca8d1;
+    --identity-7-soft: #1e263e;
+    --identity-7-ink: #708ce1;
+    --identity-8-soft: #261e3e;
+    --identity-8-ink: #957ae3;
+    --identity-9-soft: #361e3e;
+    --identity-9-ink: #c36be0;
+    --identity-10-soft: #3e1e36;
+    --identity-10-ink: #de63bf;
+    --identity-11-soft: #3e1e26;
+    --identity-11-ink: #df6a87;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
     --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
     --shadow-lg: 0 8px 30px rgba(0, 0, 0, 0.5);
@@ -187,6 +244,30 @@
   --running-soft: #152741;
   --running-ink: #77aef0;
   --neutral-soft: #2a2a27;
+  --identity-0-soft: #3e261e;
+  --identity-0-ink: #dc7958;
+  --identity-1-soft: #3e361e;
+  --identity-1-ink: #c29c29;
+  --identity-2-soft: #363e1e;
+  --identity-2-ink: #90b326;
+  --identity-3-soft: #263e1e;
+  --identity-3-ink: #4cb927;
+  --identity-4-soft: #1e3e26;
+  --identity-4-ink: #27ba4c;
+  --identity-5-soft: #1e3e36;
+  --identity-5-ink: #27b793;
+  --identity-6-soft: #1e363e;
+  --identity-6-ink: #2ca8d1;
+  --identity-7-soft: #1e263e;
+  --identity-7-ink: #708ce1;
+  --identity-8-soft: #261e3e;
+  --identity-8-ink: #957ae3;
+  --identity-9-soft: #361e3e;
+  --identity-9-ink: #c36be0;
+  --identity-10-soft: #3e1e36;
+  --identity-10-ink: #de63bf;
+  --identity-11-soft: #3e1e26;
+  --identity-11-ink: #df6a87;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
   --shadow-lg: 0 8px 30px rgba(0, 0, 0, 0.5);
@@ -234,6 +315,30 @@
   --color-running-soft: var(--running-soft);
   --color-running-ink: var(--running-ink);
   --color-neutral-soft: var(--neutral-soft);
+  --color-identity-0-soft: var(--identity-0-soft);
+  --color-identity-0-ink: var(--identity-0-ink);
+  --color-identity-1-soft: var(--identity-1-soft);
+  --color-identity-1-ink: var(--identity-1-ink);
+  --color-identity-2-soft: var(--identity-2-soft);
+  --color-identity-2-ink: var(--identity-2-ink);
+  --color-identity-3-soft: var(--identity-3-soft);
+  --color-identity-3-ink: var(--identity-3-ink);
+  --color-identity-4-soft: var(--identity-4-soft);
+  --color-identity-4-ink: var(--identity-4-ink);
+  --color-identity-5-soft: var(--identity-5-soft);
+  --color-identity-5-ink: var(--identity-5-ink);
+  --color-identity-6-soft: var(--identity-6-soft);
+  --color-identity-6-ink: var(--identity-6-ink);
+  --color-identity-7-soft: var(--identity-7-soft);
+  --color-identity-7-ink: var(--identity-7-ink);
+  --color-identity-8-soft: var(--identity-8-soft);
+  --color-identity-8-ink: var(--identity-8-ink);
+  --color-identity-9-soft: var(--identity-9-soft);
+  --color-identity-9-ink: var(--identity-9-ink);
+  --color-identity-10-soft: var(--identity-10-soft);
+  --color-identity-10-ink: var(--identity-10-ink);
+  --color-identity-11-soft: var(--identity-11-soft);
+  --color-identity-11-ink: var(--identity-11-ink);
 
   /* Tailwind v4 maps the bare `rounded` utility to `--radius` — `--radius-DEFAULT`
      isn't a real token name in v4 (that was v3's JS `borderRadius.DEFAULT`), so

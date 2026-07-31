@@ -113,6 +113,48 @@ async function pickFirstTool(page: Page): Promise<string> {
   return name;
 }
 
+/**
+ * Task 7.10: attach every tool from one whole MCP server via the browse-mode
+ * group header's own checkbox, rather than ticking each tool one at a time.
+ * Returns how many tools it staged, read off the footer's own count rather
+ * than parsed from the header row (tool/server names aren't unique across the
+ * scale seed anyway — see `agent-detail.spec.ts`'s own note on this).
+ *
+ * `scope` is the Tools section itself (`attachToolMatching`'s convention),
+ * not a broader page/drawer scope needing its own `attachmentSection` wrap
+ * (`attachFirstTool`'s convention) — callers already hold the scoped locator.
+ */
+export async function attachWholeServer(scope: Locator, page: Page): Promise<number> {
+  await scope.getByRole('button', { name: /Add tool/ }).click();
+  const picker = page.getByRole('dialog', { name: 'Add tools' });
+  await expect(picker).toBeVisible();
+
+  // Both the group list and (once fetched) a group's contents start as
+  // "Looking…" — wait it out before reading anything, same trap `pickFirstTool`
+  // documents.
+  const looking = picker.getByText('Looking…');
+  await expect(looking).toHaveCount(0);
+
+  // Skip "Built-in" (no server behind it, task 7.10 doesn't touch that
+  // group) — take the first real MCP-backed group's own checkbox instead.
+  const headerCheckbox = picker
+    .getByRole('checkbox', { name: /^Select all(?!.*Built-in)/ })
+    .first();
+  await headerCheckbox.check();
+
+  // Selecting a collapsed group fetches its contents first (7.10's own
+  // lazy-load requirement) before staging — wait that fetch out, then read
+  // the count off the footer button.
+  await expect(looking).toHaveCount(0);
+  const addButton = picker.getByRole('button', { name: /^Add \d+ tools?$/ });
+  await expect(addButton).toBeEnabled();
+  const count = Number(((await addButton.textContent()) ?? '').match(/Add (\d+)/)?.[1] ?? '0');
+
+  await addButton.click();
+  await expect(picker).toBeHidden();
+  return count;
+}
+
 /** Detach one attached row by the name its remove control carries. */
 export async function detachTool(scope: Locator, page: Page, name: string): Promise<void> {
   await attachmentSection(scope, page, 'Tools')

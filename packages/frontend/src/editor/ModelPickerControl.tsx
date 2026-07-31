@@ -26,6 +26,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../components/ui/select';
+import { ModelChip } from '../components/ui/model-chip';
 import { cn } from '../lib/utils';
 import { listModelProfiles } from '../lib/models';
 import { listRoutingRules, MODEL_TIER_HINT, MODEL_TIER_LABEL, MODEL_TIERS } from '../lib/routing';
@@ -189,8 +190,8 @@ export function ModelPickerControl({
               Workspace default
             </SelectItem>
             {items.map((profile) => (
-              <SelectItem key={profile.id} value={`profile:${profile.name}`} hint={profile.provider}>
-                {profile.name}
+              <SelectItem key={profile.id} value={`profile:${profile.name}`}>
+                <ModelChip provider={profile.provider} model={profile.name} />
               </SelectItem>
             ))}
             {unknownProfile && (

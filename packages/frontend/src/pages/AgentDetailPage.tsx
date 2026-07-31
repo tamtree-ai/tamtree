@@ -11,14 +11,20 @@
  * immutable version.
  *
  * Unsaved-work guard unchanged from task 1.5: `beforeunload` covers reload and
- * tab close, and the back link confirms first. In-app navigation *elsewhere*
- * (the sidebar) is not blocked — `useBlocker` needs a data router (§7, CP-A1).
+ * tab close, and the back link confirms first — it moved into the shell
+ * header bar (task 7.9 follow-up) but keeps the guard via `useLeaveGuard`,
+ * read by `AppShell`'s click handler at click time so an unstable guard
+ * reference (it closes over `dirty`) can't loop the shell into re-rendering.
+ * In-app navigation *elsewhere* (the sidebar) is still not blocked —
+ * `useBlocker` needs a data router (§7, CP-A1).
  */
 
 import { useQuery } from '@tanstack/react-query';
+import { Bot } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { useParams } from 'react-router';
 
+import { AgentInitialTile } from '../components/agents/AgentInitialTile';
 import { AgentConfigSections } from '../components/attachments/AgentConfigSections';
 import { useAgentEditor } from '../components/attachments/useAgentEditor';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
@@ -28,6 +34,7 @@ import { PageHeader } from '../components/ui/page-header';
 import { Skeleton } from '../components/ui/skeleton';
 import { StickyActionBar } from '../components/ui/sticky-action-bar';
 import { useToast } from '../components/ui/toast';
+import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { getAgentInsights } from '../lib/agents';
 import { AgentHeaderActions } from './AgentHeaderActions';
 import { AgentInsightsRail } from './AgentInsightsRail';
@@ -94,6 +101,27 @@ function DescriptionLede({
 }
 
 /**
+ * Task 7.5: the page centres its content but caps it — issue 12 was that the
+ * cap (1080px) left a wide monitor mostly empty. Raised to 1280px, shared by
+ * both branches below (skeleton and loaded) so they can't drift apart.
+ */
+const DETAIL_PAGE_WRAPPER = 'mx-auto flex max-w-[1280px] flex-col gap-6';
+
+/**
+ * Task 7.5: the extra width goes to the rail, not the editor column — long
+ * prose lines hurt readability, so the instructions measure shouldn't grow
+ * much past its old effective width. The editor track's max (760px) is a
+ * fixed length, so the grid "maximizes" it first, up to that cap; only once
+ * it's maxed does the leftover free space reach the rail's `1fr` track.
+ * `minmax(0, …)` stays on the editor track, not a bare length — a bare
+ * length still forces min-content sizing from an attachment row's `nowrap`
+ * description and blew this layout to ~7700px at a 1440px viewport once
+ * already (handover §4); `minmax(0, 760px)` keeps that fix while adding the
+ * cap.
+ */
+const DETAIL_GRID_COLUMNS = 'minmax(0, 760px) minmax(320px, 1fr)';
+
+/**
  * Task 3.4 — a loading placeholder shaped like the real two-column layout
  * (config sections | rail), not a bare "Loading…" line — the page's
  * proportions are then stable the moment real content swaps in, instead of
@@ -102,12 +130,12 @@ function DescriptionLede({
 function AgentDetailPageSkeleton() {
   return (
     <div className="p-8 pb-28">
-      <div className="mx-auto flex max-w-[1080px] flex-col gap-6">
+      <div className={DETAIL_PAGE_WRAPPER}>
         <div className="flex flex-col gap-3">
           <Skeleton className="h-4 w-16" />
           <Skeleton className="h-8 w-64" />
         </div>
-        <div className="grid gap-6" style={{ gridTemplateColumns: 'minmax(0, 1fr) 320px' }}>
+        <div className="grid gap-6" style={{ gridTemplateColumns: DETAIL_GRID_COLUMNS }}>
           <div className="flex flex-col gap-5">
             <Skeleton className="h-48 rounded" />
             <Skeleton className="h-32 rounded" />
@@ -130,7 +158,6 @@ function AgentDetailPageSkeleton() {
 
 export function AgentDetailPage() {
   const { id = '' } = useParams<{ id: string }>();
-  const navigate = useNavigate();
   const { toast } = useToast();
   const { form, set, toggle, attach, picked, discard, save, restore, agentQuery, dirty } =
     useAgentEditor(id);
@@ -148,17 +175,22 @@ export function AgentDetailPage() {
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
 
+  // Task 7.9 follow-up: same icon + style as the Agents list's shell title
+  // (`AgentsPage`'s `usePageHeader`), turned into a "← back" link via `back` —
+  // the record's own name is the in-page hero's `<h1>` below, not this one.
+  usePageHeader({ title: 'Agent Details', icon: Bot, back: '/agents' });
+  useLeaveGuard(
+    dirty
+      ? (event) => {
+          if (!window.confirm('Discard unsaved changes?')) event.preventDefault();
+        }
+      : null,
+  );
+
   if (agentQuery.isError) {
     return (
       <div className="p-8">
-        <button
-          type="button"
-          onClick={() => void navigate('/agents')}
-          className="text-sm text-brand hover:underline"
-        >
-          ← Agents
-        </button>
-        <p className="mt-4 text-sm text-critical-ink">Couldn’t load this agent.</p>
+        <p className="text-sm text-critical-ink">Couldn’t load this agent.</p>
         <Button variant="ghost" className="mt-3" onClick={() => void agentQuery.refetch()}>
           Retry
         </Button>
@@ -170,19 +202,19 @@ export function AgentDetailPage() {
   }
   const agent = agentQuery.data;
 
-  const leave = (event: React.MouseEvent) => {
-    if (dirty && !window.confirm('Discard unsaved changes?')) event.preventDefault();
-  };
-
   return (
     <div className="p-8 pb-28">
-      <div className="mx-auto flex max-w-[1080px] flex-col gap-6">
+      <div className={DETAIL_PAGE_WRAPPER}>
         <PageHeader
-          back={{ to: '/agents', label: 'Agents', onClick: leave }}
           eyebrow={
             <MetaBar items={[`v${agent.version}`, <AgentUsagePopover key="usage" agentId={id} />]} />
           }
-          title={agent.name}
+          title={
+            <span className="flex items-center gap-3">
+              <AgentInitialTile agent={agent} />
+              {agent.name}
+            </span>
+          }
           lede={
             <DescriptionLede
               value={form.description}
@@ -192,11 +224,7 @@ export function AgentDetailPage() {
           actions={<AgentHeaderActions agentId={id} form={form} />}
         />
 
-        {/* `minmax(0, …)` on both tracks, not a bare `fr`: a bare `fr` track
-            takes its minimum from an attachment row's `nowrap` description and
-            blew this layout to ~7700px at a 1440px viewport once already
-            (handover §4). */}
-        <div className="grid gap-6" style={{ gridTemplateColumns: 'minmax(0, 1fr) 320px' }}>
+        <div className="grid gap-6" style={{ gridTemplateColumns: DETAIL_GRID_COLUMNS }}>
           <AgentConfigSections
             form={form}
             set={set}
@@ -213,6 +241,7 @@ export function AgentDetailPage() {
               insights={insightsQuery.data}
               isLoading={insightsQuery.isLoading}
               isError={insightsQuery.isError}
+              modelProfiles={catalogs.models.data?.items}
             />
             <AgentVersionHistoryWidget
               agentId={id}

@@ -1,12 +1,41 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { useRef, useState, type ReactNode } from 'react';
+import { Link, MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AGENT_SECTION_ANCHORS } from '../components/attachments/agent-anchors';
 import { ToastProvider } from '../components/ui/toast';
+import { LeaveGuardContext, PageHeaderContext } from '../layouts/AppShell';
 import type { Agent, AgentInsights, AgentUsageFlow } from '../lib/agents';
 import { AgentDetailPage } from './AgentDetailPage';
+
+// Same harness style as AgentsPage.test.tsx/TrustPage.test.tsx: AgentDetailPage
+// hands its title + back link to the shell header via `usePageHeader`/
+// `useLeaveGuard` (task 7.9 follow-up), so a bare mount renders neither —
+// mirror just enough of `AppShell`'s header to exercise the back link and its
+// unsaved-changes guard the way a real click would.
+function HeaderHarness({ children }: { children: ReactNode }) {
+  const [header, setHeader] = useState<{ title: string; back?: string } | null>(null);
+  const leaveGuardRef = useRef<((e: React.MouseEvent) => void) | null>(null);
+  const setLeaveGuard = (guard: ((e: React.MouseEvent) => void) | null) => {
+    leaveGuardRef.current = guard;
+  };
+  return (
+    <PageHeaderContext.Provider value={setHeader}>
+      <LeaveGuardContext.Provider value={setLeaveGuard}>
+        <header>
+          {header?.back && (
+            <Link to={header.back} onClick={(e) => leaveGuardRef.current?.(e)}>
+              {header.title}
+            </Link>
+          )}
+        </header>
+        {children}
+      </LeaveGuardContext.Provider>
+    </PageHeaderContext.Provider>
+  );
+}
 
 const AGENT: Agent = {
   id: 'a1',
@@ -138,10 +167,12 @@ function mount() {
     <QueryClientProvider client={client}>
       <ToastProvider>
         <MemoryRouter initialEntries={['/agents/a1']}>
-          <Routes>
-            <Route path="/agents/:id" element={<AgentDetailPage />} />
-            <Route path="/agents" element={<p>Agents list</p>} />
-          </Routes>
+          <HeaderHarness>
+            <Routes>
+              <Route path="/agents/:id" element={<AgentDetailPage />} />
+              <Route path="/agents" element={<p>Agents list</p>} />
+            </Routes>
+          </HeaderHarness>
         </MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>,
@@ -171,7 +202,7 @@ async function editInstructions(value: string) {
 }
 
 const instructionsField = () => screen.getByRole('textbox', { name: 'Instructions' });
-const backLink = () => screen.getByRole('link', { name: 'Agents' });
+const backLink = () => screen.getByRole('link', { name: 'Agent Details' });
 
 describe('AgentDetailPage', () => {
   it('loads the agent into the edit form', async () => {
@@ -180,6 +211,16 @@ describe('AgentDetailPage', () => {
     expect(await screen.findByRole('heading', { name: 'Support Lead' })).toBeTruthy();
     expect(screen.getByText('v2')).toBeTruthy();
     expect(instructionsField()).toHaveTextContent('Help customers.');
+  });
+
+  it('scans as "Instructions (System Prompt)" with a leading icon, aria-hidden (task 7.7)', async () => {
+    stubApi();
+    mount();
+    const heading = await screen.findByRole('heading', { name: 'Instructions (System Prompt)' });
+    expect(heading.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+    // Tools/Skills/Knowledge get the same heading-icon treatment.
+    const tools = screen.getByRole('heading', { name: /^Tools/ });
+    expect(tools.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
   });
 
   it('resolves every AGENT_SECTION_ANCHORS id in the page variant (task 5.8)', async () => {
@@ -197,6 +238,9 @@ describe('AgentDetailPage', () => {
   it('renders what is attached as rows, from the payload’s own summaries (AD2)', async () => {
     stubApi();
     mount();
+    // Tool rows sit under their MCP server's own collapsed-by-default group
+    // header (issue 8 follow-up) — expand it before reading row content.
+    fireEvent.click(await screen.findByRole('button', { name: /^Stripe/ }));
     // Named, sourced and risk-badged without fetching the tools catalog.
     expect(await screen.findByText('Issue refunds')).toBeTruthy();
     expect(screen.getByText(/via Stripe/)).toBeTruthy();
@@ -212,14 +256,17 @@ describe('AgentDetailPage', () => {
 
   it('sizes the config/rail grid with a zero minimum, so a long row cannot push the rail off', async () => {
     // jsdom does not lay out grids, so this guards the declaration rather than
-    // the pixels: a bare `fr` track takes its minimum from the item's
+    // the pixels: a bare length track takes its minimum from the item's
     // min-content, and an attachment row's `nowrap` description made a track
-    // thousands of pixels wide once already (handover §4).
+    // thousands of pixels wide once already (handover §4). Task 7.5 widened
+    // the page cap and capped the editor column instead of the rail, so the
+    // extra width goes to the rail's now-flexible track — the editor track
+    // keeps `minmax(0, …)`, the fix this test guards.
     stubApi();
     const { container } = mount();
     await screen.findByRole('heading', { name: 'Support Lead' });
     const grid = container.querySelector<HTMLElement>('div.grid');
-    expect(grid?.style.gridTemplateColumns).toBe('minmax(0, 1fr) 320px');
+    expect(grid?.style.gridTemplateColumns).toBe('minmax(0, 760px) minmax(320px, 1fr)');
   });
 
   it('shows the save bar only once something changed, with no version chrome (D-AI10)', async () => {
@@ -281,6 +328,7 @@ describe('AgentDetailPage', () => {
   it('removes an attachment locally, taking effect on save (IA3)', async () => {
     const fetchMock = stubApi();
     mount();
+    fireEvent.click(await screen.findByRole('button', { name: /^Stripe/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Remove Issue refunds' }));
     expect(screen.queryByText('Issue refunds')).toBeNull();
 

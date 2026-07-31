@@ -14,7 +14,7 @@
  */
 
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { MoreHorizontal } from 'lucide-react';
+import { Copy, MoreHorizontal } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 
@@ -81,7 +81,12 @@ export function AgentHeaderActions({ agentId, form }: AgentHeaderActionsProps) {
 
   return (
     <>
-      <Button variant="ghost" onClick={() => duplicate.mutate()} disabled={duplicate.isPending}>
+      <Button
+        variant="ghost"
+        onClick={() => duplicate.mutate()}
+        disabled={duplicate.isPending}
+        icon={<Copy className="h-4 w-4" aria-hidden />}
+      >
         {duplicate.isPending ? 'Duplicating…' : 'Duplicate'}
       </Button>
       <Menu>

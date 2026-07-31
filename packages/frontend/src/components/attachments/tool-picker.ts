@@ -42,6 +42,10 @@ function toOption(tool: Tool) {
     name: tool.name,
     detail: [tool.description, toolSource(tool)].filter(Boolean).join(' · ') || undefined,
     badge: toolBadge(tool),
+    // Task 7.10: lets the group header's select-all/"N of M added" work for
+    // this option regardless of whether it was found via search, browse, or
+    // an expanded group.
+    groupId: tool.mcp_server_id ?? BUILT_IN_GROUP_ID,
   };
 }
 
@@ -51,7 +55,19 @@ function toResult(page: { items: Tool[]; total: number }): PickerResult {
 
 const countLabel = (count: number) => `${count} ${count === 1 ? 'tool' : 'tools'}`;
 
-export function toolPickerAdapter(): PickerAdapter {
+/**
+ * `attachedServerIds` (task 7.10): the `mcp_server_id` of every tool already
+ * attached to the agent — `null` for a Built-in one — so each group's header
+ * can show "N of M added" from data the caller already has (the loaded
+ * agent's own tool summaries), never a new fetch just to count.
+ */
+export function toolPickerAdapter(attachedServerIds: Array<string | null> = []): PickerAdapter {
+  const attachedCounts = new Map<string, number>();
+  for (const serverId of attachedServerIds) {
+    const key = serverId ?? BUILT_IN_GROUP_ID;
+    attachedCounts.set(key, (attachedCounts.get(key) ?? 0) + 1);
+  }
+
   return {
     noun: 'tool',
     search: (query) => ({
@@ -78,12 +94,16 @@ export function toolPickerAdapter(): PickerAdapter {
           label: server.name,
           detail: countLabel(server.tool_count),
           status: SERVER_STATUS[server.status],
+          total: server.tool_count,
+          attachedCount: attachedCounts.get(server.id) ?? 0,
         }));
         if (builtIn.total > 0) {
           groups.push({
             id: BUILT_IN_GROUP_ID,
             label: 'Built-in',
             detail: countLabel(builtIn.total),
+            total: builtIn.total,
+            attachedCount: attachedCounts.get(BUILT_IN_GROUP_ID) ?? 0,
           });
         }
         return groups;

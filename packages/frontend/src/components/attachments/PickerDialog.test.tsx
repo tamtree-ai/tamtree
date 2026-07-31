@@ -6,6 +6,7 @@ import {
   PickerDialog,
   type PickerAdapter,
   type PickerGroup,
+  type PickerOption,
   type PickerResult,
 } from './PickerDialog';
 
@@ -335,6 +336,166 @@ describe('PickerDialog staging', () => {
   });
 });
 
+describe('PickerDialog whole-group attach (task 7.10)', () => {
+  const groupOption = (id: string, name: string, over: Partial<PickerOption> = {}) => ({
+    ...option(id, name),
+    groupId: 'm1',
+    ...over,
+  });
+
+  const groupsWithTotal = () =>
+    Promise.resolve([{ id: 'm1', label: 'GitHub', detail: '2 tools', total: 2 }]);
+
+  it('stages every attachable tool in an expanded group via the header checkbox', async () => {
+    const { adapter } = makeAdapter({
+      groups: groupsWithTotal,
+      groupContents: () =>
+        Promise.resolve({
+          options: [groupOption('t1', 'Look up orders'), groupOption('t2', 'Issue refunds')],
+          total: 2,
+        }),
+    });
+    renderPicker(adapter);
+    fireEvent.click(await screen.findByRole('button', { name: /GitHub/ }));
+    await screen.findByLabelText(/Look up orders/);
+
+    fireEvent.click(screen.getByLabelText('Select all GitHub tools'));
+
+    await waitFor(() => {
+      expect((screen.getByLabelText(/Look up orders/) as HTMLInputElement).checked).toBe(true);
+      expect((screen.getByLabelText(/Issue refunds/) as HTMLInputElement).checked).toBe(true);
+    });
+    expect(screen.getByRole('button', { name: 'Add 2 tools' })).toBeTruthy();
+  });
+
+  it('fetches a collapsed group before staging it', async () => {
+    const { adapter, calls } = makeAdapter({
+      groups: groupsWithTotal,
+      groupContents: () =>
+        Promise.resolve({
+          options: [groupOption('t1', 'Look up orders'), groupOption('t2', 'Issue refunds')],
+          total: 2,
+        }),
+    });
+    renderPicker(adapter);
+    await screen.findByText('GitHub');
+    expect(calls.group).toEqual([]);
+
+    fireEvent.click(screen.getByLabelText('Select all GitHub tools'));
+
+    await waitFor(() => expect(calls.group).toEqual(['m1']));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Add 2 tools' })).toBeTruthy(),
+    );
+  });
+
+  it('excludes an unattachable row from the group select-all and its header count', async () => {
+    const { adapter } = makeAdapter({
+      groups: groupsWithTotal,
+      groupContents: () =>
+        Promise.resolve({
+          options: [
+            groupOption('t1', 'Look up orders'),
+            groupOption('t2', 'Quarantined tool', { disabledReason: 'Quarantined — cannot be attached' }),
+          ],
+          total: 2,
+        }),
+    });
+    renderPicker(adapter);
+    await screen.findByText('GitHub');
+
+    // Group stays collapsed — the select-all fetches without expanding it, so
+    // assert through the always-visible header count and footer, not rows.
+    fireEvent.click(screen.getByLabelText('Select all GitHub tools'));
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Add 1 tool' })).toBeTruthy(),
+    );
+    // Only one of the two is attachable, so the header can never claim "2 of 2".
+    expect(await screen.findByText('1 of 2 added')).toBeTruthy();
+  });
+
+  it('tracks the header count live as individual rows are staged', async () => {
+    const { adapter } = makeAdapter({
+      groups: groupsWithTotal,
+      groupContents: () =>
+        Promise.resolve({
+          options: [groupOption('t1', 'Look up orders'), groupOption('t2', 'Issue refunds')],
+          total: 2,
+        }),
+    });
+    renderPicker(adapter);
+    fireEvent.click(await screen.findByRole('button', { name: /GitHub/ }));
+    await screen.findByLabelText(/Look up orders/);
+    expect(screen.getByText('0 of 2 added')).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText(/Look up orders/));
+    expect(await screen.findByText('1 of 2 added')).toBeTruthy();
+  });
+
+  it('shows indeterminate on a partial selection, checked once everything is staged', async () => {
+    const { adapter } = makeAdapter({
+      groups: groupsWithTotal,
+      groupContents: () =>
+        Promise.resolve({
+          options: [groupOption('t1', 'Look up orders'), groupOption('t2', 'Issue refunds')],
+          total: 2,
+        }),
+    });
+    renderPicker(adapter);
+    fireEvent.click(await screen.findByRole('button', { name: /GitHub/ }));
+    await screen.findByLabelText(/Look up orders/);
+    const headerBox = screen.getByLabelText('Select all GitHub tools') as HTMLInputElement;
+    expect(headerBox.indeterminate).toBe(false);
+    expect(headerBox.checked).toBe(false);
+
+    fireEvent.click(screen.getByLabelText(/Look up orders/));
+    await waitFor(() => expect(headerBox.indeterminate).toBe(true));
+    expect(headerBox.checked).toBe(false);
+
+    fireEvent.click(screen.getByLabelText(/Issue refunds/));
+    await waitFor(() => expect(headerBox.checked).toBe(true));
+    expect(headerBox.indeterminate).toBe(false);
+  });
+
+  it('unchecking the header unstages only that group’s tools', async () => {
+    const { adapter } = makeAdapter({
+      groups: () =>
+        Promise.resolve([
+          { id: 'm1', label: 'GitHub', detail: '2 tools', total: 2 },
+          { id: 'm2', label: 'Stripe', detail: '1 tool', total: 1 },
+        ]),
+      groupContents: (id) =>
+        id === 'm1'
+          ? Promise.resolve({
+              options: [groupOption('t1', 'Look up orders'), groupOption('t2', 'Issue refunds')],
+              total: 2,
+            })
+          : Promise.resolve({
+              options: [{ ...option('t3', 'Refund a charge'), groupId: 'm2' }],
+              total: 1,
+            }),
+    });
+    renderPicker(adapter);
+    fireEvent.click(await screen.findByRole('button', { name: /GitHub/ }));
+    await screen.findByLabelText(/Look up orders/);
+    fireEvent.click(screen.getByLabelText('Select all GitHub tools'));
+    await waitFor(() =>
+      expect((screen.getByLabelText(/Look up orders/) as HTMLInputElement).checked).toBe(true),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Stripe/ }));
+    fireEvent.click(await screen.findByLabelText(/Refund a charge/));
+    expect(screen.getByRole('button', { name: 'Add 3 tools' })).toBeTruthy();
+
+    // GitHub is now collapsed (Stripe took the single expand slot) — the
+    // header checkbox still works on a collapsed group, per its own click path.
+    fireEvent.click(screen.getByLabelText('Select all GitHub tools'));
+    // Stripe's manually-staged pick survives the GitHub group's own uncheck.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add 1 tool' })).toBeTruthy());
+  });
+});
+
 describe('PickerDialog auto-stage / auto-expand (task 2.4)', () => {
   it('stages a newly created item from autoStageOption without committing it', async () => {
     const { adapter } = makeAdapter({
@@ -389,5 +550,40 @@ describe('PickerDialog auto-stage / auto-expand (task 2.4)', () => {
 
     expect(await screen.findByText('m2 tool')).toBeTruthy();
     expect(calls.group).toEqual(['m2']);
+  });
+
+  it('re-expands the same group on a second open — a caller (the attached list\'s own "Add" shortcut) can name the same group twice in a row', async () => {
+    const { adapter, calls } = makeAdapter({
+      groups: () =>
+        Promise.resolve([
+          { id: 'm1', label: 'GitHub', detail: '15 tools' },
+          { id: 'm2', label: 'Stripe', detail: '8 tools' },
+        ]),
+      groupContents: (id) =>
+        Promise.resolve({ options: [option(`${id}-t1`, `${id} tool`)], total: 1 }),
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = (open: boolean) => (
+      <QueryClientProvider client={client}>
+        <PickerDialog
+          isOpen={open}
+          onClose={() => {}}
+          adapter={adapter}
+          attached={[]}
+          onCommit={() => {}}
+          debounceMs={0}
+          autoExpandGroupId="m1"
+        />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view(true));
+    expect(await screen.findByText('m1 tool')).toBeTruthy();
+
+    // Close, then reopen with the *same* autoExpandGroupId — the prop never
+    // changes identity, only isOpen does.
+    rerender(view(false));
+    rerender(view(true));
+    expect(await screen.findByText('m1 tool')).toBeTruthy();
+    expect(calls.group).toEqual(['m1', 'm1']);
   });
 });

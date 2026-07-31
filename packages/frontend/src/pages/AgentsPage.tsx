@@ -20,10 +20,11 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bot, LayoutGrid, MoreVertical, Table2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Bot, LayoutGrid, MoreVertical, Pin, Plus, Table2, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
+import { AgentInitialTile } from '../components/agents/AgentInitialTile';
 import { Button } from '../components/ui/button';
 import { CardGrid } from '../components/ui/card-grid';
 import { CountChip } from '../components/ui/count-chip';
@@ -34,7 +35,8 @@ import { Identifier } from '../components/ui/identifier';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { ListToolbar } from '../components/ui/list-toolbar';
-import { Menu, MenuContent, MenuItem, MenuTrigger } from '../components/ui/menu';
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../components/ui/menu';
+import { ModelChip } from '../components/ui/model-chip';
 import { Skeleton } from '../components/ui/skeleton';
 import { Sparkline } from '../components/ui/sparkline';
 import { StatStrip } from '../components/ui/stat-strip';
@@ -42,11 +44,13 @@ import { StatTile } from '../components/ui/stat-tile';
 import { TabCount, Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { useToast } from '../components/ui/toast';
 import { ViewToggle } from '../components/ui/view-toggle';
-import { agentAttentionTone, agentCapabilityChips, agentInitial } from '../lib/agent-card';
+import { agentAttentionTone, agentCapabilityChips } from '../lib/agent-card';
 import { getAgentsRollup, type AgentRollupEntry, type AgentRollupTotals } from '../lib/agent-rollup';
 import { type Agent, createAgent, deleteAgent, listAgents } from '../lib/agents';
 import { formatTimestamp } from '../lib/format';
+import { listModelProfiles, type ModelProfile } from '../lib/models';
 import { usePageHeader } from '../layouts/AppShell';
+import { usePinned } from '../lib/pinned';
 import { cn } from '../lib/utils';
 
 type ViewMode = 'cards' | 'table';
@@ -158,35 +162,26 @@ const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: 'spend', label: 'Highest spend' },
 ];
 
-/** Leading tile: a neutral initial, not a per-agent gradient or model dot —
- *  tone shifts to `warning` only when something true needs attention
- *  (D-AI23). Not `IconChip` itself since this renders a letter, not a lucide
- *  icon, but matches its rounded-wash shape. */
-function AgentInitialTile({ agent }: { agent: Agent }) {
-  const tone = agentAttentionTone(agent);
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        'grid h-10 w-10 shrink-0 place-items-center rounded-[10px] text-[15px] font-semibold',
-        tone === 'warning' ? 'bg-warning-soft text-warning-ink' : 'bg-neutral-soft text-ink-2',
-      )}
-    >
-      {agentInitial(agent)}
-    </span>
-  );
-}
-
-function AgentCardActions({
+/** Task 7.2: the one action-menu surface for both the card and table views,
+ *  so they can't drift. `triggerClassName` differs by context (the card
+ *  trigger floats over card content and needs its own surface/shadow; the
+ *  table trigger sits inside a cell that already has a row background). */
+function AgentActionsMenu({
   agent,
+  pinned,
   onOpen,
+  onTogglePin,
   onRemove,
   removing,
+  triggerClassName,
 }: {
   agent: Agent;
+  pinned: boolean;
   onOpen: () => void;
+  onTogglePin: () => void;
   onRemove: () => void;
   removing: boolean;
+  triggerClassName?: string;
 }) {
   return (
     <Menu>
@@ -194,13 +189,18 @@ function AgentCardActions({
         <button
           type="button"
           aria-label={`Actions for ${agent.name}`}
-          className="rounded-[8px] bg-surface p-1.5 text-ink-3 shadow-card hover:bg-hover hover:text-ink"
+          className={
+            triggerClassName ??
+            'rounded-[8px] bg-surface p-1.5 text-ink-3 shadow-card hover:bg-hover hover:text-ink'
+          }
         >
           <MoreVertical size={15} aria-hidden />
         </button>
       </MenuTrigger>
       <MenuContent align="end">
         <MenuItem onSelect={onOpen}>Open</MenuItem>
+        <MenuItem onSelect={onTogglePin}>{pinned ? 'Unpin' : 'Pin'}</MenuItem>
+        <MenuSeparator />
         <MenuItem
           danger
           disabled={removing}
@@ -215,14 +215,53 @@ function AgentCardActions({
   );
 }
 
+/** Task 7.4: the extra card-only affordance — visible on hover/focus like
+ *  `AgentActionsMenu`, but stays visible once pinned so a pinned agent's
+ *  status reads at a glance, not only on hover. The `Pin`/`Unpin` menu item
+ *  above is the same action; this is a faster path for the common case. */
+function PinToggle({
+  agent,
+  pinned,
+  onToggle,
+}: {
+  agent: Agent;
+  pinned: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pinned}
+      aria-label={pinned ? `Unpin ${agent.name}` : `Pin ${agent.name}`}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onToggle();
+      }}
+      className={cn(
+        'rounded-[8px] bg-surface p-1.5 shadow-card transition-opacity hover:bg-hover',
+        pinned
+          ? 'text-brand opacity-100'
+          : 'text-ink-3 opacity-0 hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100',
+      )}
+    >
+      <Pin size={15} aria-hidden fill={pinned ? 'currentColor' : 'none'} />
+    </button>
+  );
+}
+
 function AgentCard({
   agent,
   entry,
+  pinned,
+  onTogglePin,
   onRemove,
   removing,
 }: {
   agent: Agent;
   entry: AgentRollupEntry | undefined;
+  pinned: boolean;
+  onTogglePin: () => void;
   onRemove: () => void;
   removing: boolean;
 }) {
@@ -265,10 +304,13 @@ function AgentCard({
           </span>
         </>
       }
+      pin={<PinToggle agent={agent} pinned={pinned} onToggle={onTogglePin} />}
       actions={
-        <AgentCardActions
+        <AgentActionsMenu
           agent={agent}
+          pinned={pinned}
           onOpen={() => navigate(`/agents/${agent.id}`)}
+          onTogglePin={onTogglePin}
           onRemove={onRemove}
           removing={removing}
         />
@@ -282,10 +324,18 @@ function AgentCard({
  *  the two views can never disagree about which agents match the filters. */
 function AgentsTable({
   agents,
+  modelProfiles,
+  pinned,
+  onTogglePin,
   onRemove,
   removingId,
 }: {
   agents: Agent[];
+  /** Task 7.8: looked up by `agent.model_profile_id` for the Model column's
+   *  provider chip. */
+  modelProfiles: ModelProfile[] | undefined;
+  pinned: Set<string>;
+  onTogglePin: (id: string) => void;
   onRemove: (id: string) => void;
   removingId: string | undefined;
 }) {
@@ -310,29 +360,39 @@ function AgentsTable({
               className="cursor-pointer border-b border-hairline last:border-b-0 hover:bg-surface-2"
               onClick={() => navigate(`/agents/${agent.id}`)}
             >
-              <td className="px-4.5 py-3 font-medium text-ink">{agent.name}</td>
+              <td className="px-4.5 py-3 font-medium text-ink">
+                <div className="flex items-center gap-2.5">
+                  <AgentInitialTile agent={agent} className="h-7 w-7 rounded-[7px] text-[12px]" />
+                  <span className="truncate">{agent.name}</span>
+                  {pinned.has(agent.id) && (
+                    <>
+                      <Pin size={13} aria-hidden fill="currentColor" className="shrink-0 text-brand" />
+                      <span className="sr-only">Pinned</span>
+                    </>
+                  )}
+                </div>
+              </td>
               <td className="max-w-xs truncate px-4.5 py-3 text-ink-3">
                 {agent.description || <span className="italic">No description yet</span>}
               </td>
               <td className="px-4.5 py-3 text-ink-2">
-                {agent.model_profile_name ?? 'Workspace default'}
+                <ModelChip
+                  provider={modelProfiles?.find((p) => p.id === agent.model_profile_id)?.provider}
+                  model={agent.model_profile_name}
+                />
               </td>
               <td className="px-4.5 py-3 text-ink-2">v{agent.version}</td>
               <td className="px-4.5 py-3 text-ink-2">{formatTimestamp(agent.updated_at)}</td>
-              <td className="px-4.5 py-3 text-right">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={removingId === agent.id}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    if (window.confirm(`Delete “${agent.name}”? This can’t be undone.`)) {
-                      onRemove(agent.id);
-                    }
-                  }}
-                >
-                  Remove
-                </Button>
+              <td className="px-4.5 py-3 text-right" onClick={(event) => event.stopPropagation()}>
+                <AgentActionsMenu
+                  agent={agent}
+                  pinned={pinned.has(agent.id)}
+                  onOpen={() => navigate(`/agents/${agent.id}`)}
+                  onTogglePin={() => onTogglePin(agent.id)}
+                  onRemove={() => onRemove(agent.id)}
+                  removing={removingId === agent.id}
+                  triggerClassName="rounded-[8px] p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+                />
               </td>
             </tr>
           ))}
@@ -430,6 +490,9 @@ export function AgentsPage() {
   const agents = useQuery({ queryKey: ['agents'], queryFn: listAgents });
   const rollup7 = useQuery({ queryKey: ['agents-rollup', 7], queryFn: () => getAgentsRollup(7) });
   const rollup30 = useQuery({ queryKey: ['agents-rollup', 30], queryFn: () => getAgentsRollup(30) });
+  // Task 7.8: the table's Model column chip needs each profile's provider,
+  // which the agent payload itself doesn't carry (only its resolved name).
+  const models = useQuery({ queryKey: ['models'], queryFn: listModelProfiles });
 
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
@@ -439,6 +502,7 @@ export function AgentsPage() {
   const [tab, setTab] = useState<TabKey>('all');
   const [sort, setSort] = useState<SortKey>('name');
   const [view, setView] = useState<ViewMode>(storedView);
+  const { pinned, toggle: togglePin, prune: prunePinned } = usePinned('agents');
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['agents'] });
 
@@ -471,13 +535,24 @@ export function AgentsPage() {
 
   const headerAction = useMemo(
     () => (
-      <Button onClick={() => setAdding((open) => !open)}>{adding ? 'Cancel' : 'New agent'}</Button>
+      <Button
+        onClick={() => setAdding((open) => !open)}
+        icon={adding ? <X className="h-4 w-4" aria-hidden /> : <Plus className="h-4 w-4" aria-hidden />}
+      >
+        {adding ? 'Cancel' : 'New agent'}
+      </Button>
     ),
     [adding],
   );
   usePageHeader({ title: 'Agents', icon: Bot, action: headerAction });
 
   const allAgents = useMemo(() => agents.data?.items ?? [], [agents.data]);
+
+  // Task 7.4: a pin surviving the agent it points to is harmless (it just
+  // never matches), but worth sweeping once the real roster is known.
+  useEffect(() => {
+    if (agents.data) prunePinned(allAgents.map((agent) => agent.id));
+  }, [agents.data, allAgents, prunePinned]);
 
   const rollup7ById = useMemo(
     () => new Map((rollup7.data?.agents ?? []).map((entry) => [entry.agent_id, entry])),
@@ -556,19 +631,21 @@ export function AgentsPage() {
   }
 
   const needle = search.trim().toLowerCase();
-  const visibleAgents = useMemo(
-    () =>
-      allAgents
-        .filter(
-          (agent) =>
-            matchesSearch(agent, needle) &&
-            matchesModel(agent, model) &&
-            matchesCapability(agent, capability) &&
-            matchesTab(agent, tab),
-        )
-        .sort(compareAgents),
-    [allAgents, needle, model, capability, tab, sort, matchesTab, rollup7ById],
-  );
+  const visibleAgents = useMemo(() => {
+    const filtered = allAgents.filter(
+      (agent) =>
+        matchesSearch(agent, needle) &&
+        matchesModel(agent, model) &&
+        matchesCapability(agent, capability) &&
+        matchesTab(agent, tab),
+    );
+    // Task 7.4: pinned agents sort above everything else within the current
+    // sort, never instead of it — partition, sort each half, concatenate.
+    // Filters still apply first, so a filtered-out pinned agent stays hidden.
+    const pinnedAgents = filtered.filter((agent) => pinned.has(agent.id)).sort(compareAgents);
+    const unpinnedAgents = filtered.filter((agent) => !pinned.has(agent.id)).sort(compareAgents);
+    return [...pinnedAgents, ...unpinnedAgents];
+  }, [allAgents, needle, model, capability, tab, sort, matchesTab, rollup7ById, pinned]);
 
   const totals = rollup7.data?.totals;
 
@@ -733,6 +810,8 @@ export function AgentsPage() {
                   key={agent.id}
                   agent={agent}
                   entry={rollup7ById.get(agent.id)}
+                  pinned={pinned.has(agent.id)}
+                  onTogglePin={() => togglePin(agent.id)}
                   onRemove={() => remove.mutate(agent.id)}
                   removing={remove.isPending && remove.variables === agent.id}
                 />
@@ -741,6 +820,9 @@ export function AgentsPage() {
           ) : (
             <AgentsTable
               agents={visibleAgents}
+              modelProfiles={models.data?.items}
+              pinned={pinned}
+              onTogglePin={togglePin}
               onRemove={(id) => remove.mutate(id)}
               removingId={remove.isPending ? remove.variables : undefined}
             />

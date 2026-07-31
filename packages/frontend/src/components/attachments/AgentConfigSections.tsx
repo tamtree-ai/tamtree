@@ -18,7 +18,7 @@
  * `revealAgentAnchor` in `agent-anchors.ts`.
  */
 
-import { BookOpen, Database, ScrollText, Settings2, Wrench } from 'lucide-react';
+import { BookOpen, Database, FileText, Mic2, ScrollText, Settings2, Wrench } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
@@ -215,7 +215,8 @@ export function AgentConfigSections({
         />
       )}
       <Section
-        title="Instructions"
+        title="Instructions (System Prompt)"
+        icon={FileText}
         description="The system prompt your agent reads before every reply. Write it like you'd brief a new hire."
         density={density}
       >
@@ -241,8 +242,13 @@ export function AgentConfigSections({
         empty="No tools yet — this agent can only read and write text."
         addLabel="Add tool"
         onAdd={() => setOpen('tool_ids')}
+        onAddToGroup={(groupId) => {
+          setAutoExpandServerId(groupId);
+          setOpen('tool_ids');
+        }}
         onRemove={toggle('tool_ids')}
         icon={toolIcon}
+        headingIcon={Wrench}
       />
 
       <AttachmentSection
@@ -256,6 +262,7 @@ export function AgentConfigSections({
         onAdd={() => setOpen('skill_version_ids')}
         onRemove={toggle('skill_version_ids')}
         icon={skillIcon}
+        headingIcon={BookOpen}
         available={skills.data?.items.length}
         footnote={
           <span>
@@ -279,11 +286,13 @@ export function AgentConfigSections({
         onAdd={() => setOpen('knowledge_base_ids')}
         onRemove={toggle('knowledge_base_ids')}
         icon={knowledgeIcon}
+        headingIcon={Database}
         available={kbs.data?.items.length}
       />
 
       <Section
         title="Voice & rules"
+        icon={Mic2}
         description="How it sounds, and the rules it must always follow."
         anchorId={AGENT_SECTION_ANCHORS.guardrails}
         density={density}
@@ -461,7 +470,7 @@ export function AgentConfigSections({
       <PickerDialog
         isOpen={open === 'tool_ids'}
         onClose={() => setOpen(null)}
-        adapter={toolPickerAdapter()}
+        adapter={toolPickerAdapter((agent?.tools ?? []).map((tool) => tool.mcp_server_id))}
         attached={form.tool_ids}
         onCommit={commit('tool_ids')}
         description="Only approved tools can be attached. Search, or browse by where they come from."

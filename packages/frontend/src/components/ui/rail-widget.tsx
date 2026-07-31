@@ -11,23 +11,29 @@
  * updates (D-AI14).
  */
 
+import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { cn } from '../../lib/utils';
 
 export interface RailWidgetProps {
   label: string;
+  /** Task 7.6: rendered before the label at the same micro-label size, in the
+   *  brand tint — decoration only, `aria-hidden`; the heading text alone is
+   *  still the accessible name. */
+  icon?: LucideIcon;
   /** Small right-aligned text in the head — usually the window, e.g. "7 days". */
   right?: ReactNode;
   className?: string;
   children: ReactNode;
 }
 
-export function RailWidget({ label, right, className, children }: RailWidgetProps) {
+export function RailWidget({ label, icon: Icon, right, className, children }: RailWidgetProps) {
   return (
     <section className={cn('rounded border border-hairline-2 bg-surface p-4', className)}>
       <div className="mb-3 flex items-center gap-2">
-        <h3 className="flex-1 text-xs font-semibold tracking-[0.06em] text-ink-3 uppercase">
+        <h3 className="flex flex-1 items-center gap-1.5 text-xs font-semibold tracking-[0.06em] text-brand-ink uppercase">
+          {Icon && <Icon size={13} aria-hidden />}
           {label}
         </h3>
         {right && <span className="text-xs text-ink-3">{right}</span>}
@@ -57,8 +63,11 @@ export function RailStat({
 /**
  * The rail's empty state. Exists as its own export because IA10 makes this the
  * *common* case for a new agent, not an edge case: with no runs in the window
- * there is nothing measured, and a zero would read as a measurement.
+ * there is nothing measured, and a zero would read as a measurement. Task 7.6:
+ * italic and one step smaller than `RailStat`'s value text, so it reads as
+ * *absence*, not as data — this hits every rail empty state, which is the
+ * point.
  */
 export function RailEmpty({ children }: { children: ReactNode }) {
-  return <p className="text-[13px] text-ink-3">{children}</p>;
+  return <p className="text-[12px] text-ink-3 italic">{children}</p>;
 }

@@ -32,6 +32,10 @@ export interface EntityCardProps {
   footer?: ReactNode;
   /** Hover/focus-revealed controls — never the card's only way to act. */
   actions?: ReactNode;
+  /** Task 7.4: a leading affordance next to `actions` whose own visibility
+   *  the caller controls (e.g. a pin toggle that stays visible once pinned,
+   *  unlike `actions`, which is always hover/focus-only). */
+  pin?: ReactNode;
   className?: string;
 }
 
@@ -44,6 +48,7 @@ export function EntityCard({
   chips,
   footer,
   actions,
+  pin,
   className,
 }: EntityCardProps) {
   return (
@@ -79,9 +84,14 @@ export function EntityCard({
         </div>
       )}
 
-      {actions && (
-        <div className="absolute right-3 top-3 z-10 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-          {actions}
+      {(actions || pin) && (
+        <div className="absolute right-3 top-3 z-10 flex items-center gap-1">
+          {pin}
+          {actions && (
+            <div className="flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+              {actions}
+            </div>
+          )}
         </div>
       )}
     </div>

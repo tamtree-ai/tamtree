@@ -24,6 +24,7 @@ import { Bot, LayoutGrid, MoreVertical, Table2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
+import { AgentInitialTile } from '../components/agents/AgentInitialTile';
 import { Button } from '../components/ui/button';
 import { CardGrid } from '../components/ui/card-grid';
 import { CountChip } from '../components/ui/count-chip';
@@ -42,7 +43,7 @@ import { StatTile } from '../components/ui/stat-tile';
 import { TabCount, Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { useToast } from '../components/ui/toast';
 import { ViewToggle } from '../components/ui/view-toggle';
-import { agentAttentionTone, agentCapabilityChips, agentInitial } from '../lib/agent-card';
+import { agentAttentionTone, agentCapabilityChips } from '../lib/agent-card';
 import { getAgentsRollup, type AgentRollupEntry, type AgentRollupTotals } from '../lib/agent-rollup';
 import { type Agent, createAgent, deleteAgent, listAgents } from '../lib/agents';
 import { formatTimestamp } from '../lib/format';
@@ -157,25 +158,6 @@ const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: 'used', label: 'Most used' },
   { value: 'spend', label: 'Highest spend' },
 ];
-
-/** Leading tile: a neutral initial, not a per-agent gradient or model dot —
- *  tone shifts to `warning` only when something true needs attention
- *  (D-AI23). Not `IconChip` itself since this renders a letter, not a lucide
- *  icon, but matches its rounded-wash shape. */
-function AgentInitialTile({ agent }: { agent: Agent }) {
-  const tone = agentAttentionTone(agent);
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        'grid h-10 w-10 shrink-0 place-items-center rounded-[10px] text-[15px] font-semibold',
-        tone === 'warning' ? 'bg-warning-soft text-warning-ink' : 'bg-neutral-soft text-ink-2',
-      )}
-    >
-      {agentInitial(agent)}
-    </span>
-  );
-}
 
 /** Task 7.2: the one action-menu surface for both the card and table views,
  *  so they can't drift. `triggerClassName` differs by context (the card
@@ -319,7 +301,12 @@ function AgentsTable({
               className="cursor-pointer border-b border-hairline last:border-b-0 hover:bg-surface-2"
               onClick={() => navigate(`/agents/${agent.id}`)}
             >
-              <td className="px-4.5 py-3 font-medium text-ink">{agent.name}</td>
+              <td className="px-4.5 py-3 font-medium text-ink">
+                <div className="flex items-center gap-2.5">
+                  <AgentInitialTile agent={agent} className="h-7 w-7 rounded-[7px] text-[12px]" />
+                  <span className="truncate">{agent.name}</span>
+                </div>
+              </td>
               <td className="max-w-xs truncate px-4.5 py-3 text-ink-3">
                 {agent.description || <span className="italic">No description yet</span>}
               </td>

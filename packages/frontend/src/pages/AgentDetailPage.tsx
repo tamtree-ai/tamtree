@@ -19,6 +19,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 
+import { AgentInitialTile } from '../components/agents/AgentInitialTile';
 import { AgentConfigSections } from '../components/attachments/AgentConfigSections';
 import { useAgentEditor } from '../components/attachments/useAgentEditor';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
@@ -182,7 +183,12 @@ export function AgentDetailPage() {
           eyebrow={
             <MetaBar items={[`v${agent.version}`, <AgentUsagePopover key="usage" agentId={id} />]} />
           }
-          title={agent.name}
+          title={
+            <span className="flex items-center gap-3">
+              <AgentInitialTile agent={agent} />
+              {agent.name}
+            </span>
+          }
           lede={
             <DescriptionLede
               value={form.description}

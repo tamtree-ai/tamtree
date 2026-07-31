@@ -51,6 +51,7 @@ import {
 import {
   crewLint,
   memberCapabilityLint,
+  pipelineLint,
   CREW_LEAD_TYPES,
   type FlowLintIssue,
 } from './flow-lint';
@@ -478,18 +479,19 @@ function FlowCanvasInner({
   }, [definition.flow_type, nodes]);
   const { tools: referencedTools, resolved: toolRefsResolved } = useAttachedTools(memberToolRefs);
 
-  const topologyIssues = useMemo(
-    () =>
-      crewLint(
-        definition.flow_type,
-        nodes.map((node) => ({
-          id: node.id,
-          type: node.data.instance.type,
-          kind: node.data.manifest?.kind,
-        })),
-      ),
-    [definition.flow_type, nodes],
-  );
+  const topologyIssues = useMemo(() => {
+    const lintNodes = nodes.map((node) => ({
+      id: node.id,
+      type: node.data.instance.type,
+      kind: node.data.manifest?.kind,
+    }));
+    // Each returns [] for the other's flow type, so this is one rule set per
+    // flow: crew topology in a crew, the crew-lead-in-a-pipeline rule otherwise.
+    return [
+      ...crewLint(definition.flow_type, lintNodes),
+      ...pipelineLint(definition.flow_type, lintNodes),
+    ];
+  }, [definition.flow_type, nodes]);
 
   /* CW-MC 1.4: warning-severity lint for member `tool_ids`/`skills` that name a
      deleted catalog row. Anchored to the lead (members are its params, IC1) and

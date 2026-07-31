@@ -6,6 +6,8 @@ import {
   crewLint,
   memberCapabilityLint,
   MEMBER_LINT_COPY,
+  pipelineLint,
+  PIPELINE_LINT_COPY,
   type LintNode,
 } from './flow-lint';
 import type { MemberRecord } from './members-projection';
@@ -68,6 +70,35 @@ describe('crewLint (mirror of graph.py _check_crew)', () => {
 
   it('a pipeline gets no crew rules', () => {
     expect(crewLint('pipeline', [AGENT(), ACTION('s'), TRIGGER('t')])).toEqual([]);
+  });
+});
+
+/* The pipeline-side mirror: the run refuses a crew lead at plan time, so a
+   draft that still holds one must say so on the canvas, not at run time. */
+describe('pipelineLint (crew lead in a pipeline)', () => {
+  it('flags a crew lead as an error, anchored to the node', () => {
+    const issues = pipelineLint('pipeline', [ACTION('s'), AGENT('lead')]);
+    expect(issues).toEqual([
+      { nodeId: 'lead', message: PIPELINE_LINT_COPY.leadInPipeline },
+    ]);
+    expect(blockingLint(issues)).toEqual(issues); // error severity: blocks publish
+  });
+
+  it('leaves a pipeline without a lead clean — including other ai_root steps', () => {
+    expect(pipelineLint('pipeline', [TRIGGER('t'), LLM('chat'), ACTION('s')])).toEqual([]);
+  });
+
+  it('flags every lead when a draft somehow holds two', () => {
+    const issues = pipelineLint('pipeline', [AGENT('a'), AGENT('b')]);
+    expect(issues.map((issue) => issue.nodeId)).toEqual(['a', 'b']);
+  });
+
+  it('a node with an unknown manifest is left to the server', () => {
+    expect(pipelineLint('pipeline', [n('mystery', 'tamtree.agent', undefined)])).toEqual([]);
+  });
+
+  it('a crew gets no pipeline rules — crewLint owns those', () => {
+    expect(pipelineLint('crew', [AGENT()])).toEqual([]);
   });
 });
 

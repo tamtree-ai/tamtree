@@ -45,6 +45,12 @@ export const CREW_LINT_COPY = {
   deadStep: 'this step will never run — a crew runs its lead agent, not steps',
 } as const;
 
+/** Plain-language copy for the pipeline-side rules. */
+export const PIPELINE_LINT_COPY = {
+  leadInPipeline:
+    'a crew lead Agent only runs inside a crew — use Agent step or Crew step here',
+} as const;
+
 /** The node types that count as a crew lead. The editor only ever handles the
  *  real registry, so this is `tamtree.agent` — identical to graph.py's
  *  `crew_lead_types` default (the server injects the same). */
@@ -90,6 +96,26 @@ export function crewLint(
     }
   }
   return issues;
+}
+
+/**
+ * Pipeline topology lint: the mirror image of `crewLint`'s lead rules. A crew
+ * lead Agent placed in a pipeline can never run — the workflow refuses it at
+ * plan time (`_plan_node`) — so a draft that still holds one (placed before the
+ * palette stopped offering it, or arrived by import) shows the problem on the
+ * canvas rather than at run time. Error severity, not warning: this is a
+ * structural impossibility like the crew rules, not a dangling reference the
+ * run can skip. A crew flow returns [] — `crewLint` owns those.
+ */
+export function pipelineLint(
+  flowType: FlowDefinition['flow_type'],
+  nodes: LintNode[],
+  leadTypes: ReadonlySet<string> = CREW_LEAD_TYPES,
+): FlowLintIssue[] {
+  if (flowType !== 'pipeline') return [];
+  return nodes
+    .filter((node) => node.kind === 'ai_root' && leadTypes.has(node.type))
+    .map((node) => ({ nodeId: node.id, message: PIPELINE_LINT_COPY.leadInPipeline }));
 }
 
 /** Plain-language copy for the dangling-reference warnings (IM6). */

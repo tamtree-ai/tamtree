@@ -91,15 +91,42 @@ describe('toolPickerAdapter browse groups', () => {
         label: 'Stripe',
         detail: '8 tools',
         status: { label: 'Connected', tone: 'good' },
+        total: 8,
+        attachedCount: 0,
       },
       {
         id: 'm2',
         label: 'GitHub',
         detail: '1 tool',
         status: { label: 'Not connecting', tone: 'critical' },
+        total: 1,
+        attachedCount: 0,
       },
-      { id: BUILT_IN_GROUP_ID, label: 'Built-in', detail: '4 tools' },
+      { id: BUILT_IN_GROUP_ID, label: 'Built-in', detail: '4 tools', total: 4, attachedCount: 0 },
     ]);
+  });
+
+  it('carries the group id on every option, so staging survives search/browse/group boundaries', async () => {
+    mockListTools.mockResolvedValue({
+      items: [tool({ id: 't1', mcp_server_id: 'm1' }), tool({ id: 't2', mcp_server_id: null })],
+      total: 2,
+    });
+    const result = await toolPickerAdapter().groupContents!('m1').queryFn();
+    expect(result.options[0]).toMatchObject({ id: 't1', groupId: 'm1' });
+    expect(result.options[1]).toMatchObject({ id: 't2', groupId: BUILT_IN_GROUP_ID });
+  });
+
+  it('counts already-attached tools per group from data the caller already has, no fetch', async () => {
+    mockListMcpServers.mockResolvedValue({
+      items: [server(), server({ id: 'm2', name: 'GitHub', tool_count: 1, status: 'error' })],
+    });
+    mockListTools.mockResolvedValue({ items: [], total: 0 });
+
+    const groups = await toolPickerAdapter(['m1', 'm1', null]).groups!().queryFn();
+    expect(groups.find((g) => g.id === 'm1')?.attachedCount).toBe(2);
+    expect(groups.find((g) => g.id === 'm2')?.attachedCount).toBe(0);
+    // Called with mcp_server_id ids only — no extra request to compute this.
+    expect(mockListTools).toHaveBeenCalledTimes(1);
   });
 
   it('sorts connected servers before ones that need attention', async () => {

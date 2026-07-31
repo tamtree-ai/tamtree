@@ -29,7 +29,12 @@
 
 import { expect, test, type Page } from '@playwright/test';
 
-import { attachedNames, attachmentSection, attachToolMatching } from './agent-attachments';
+import {
+  attachedNames,
+  attachmentSection,
+  attachToolMatching,
+  attachWholeServer,
+} from './agent-attachments';
 
 const DEV = { email: 'dev@tamtree.local', password: 'tamtree dev sandbox' };
 const MCP_SEED_QUERY = 'MCP'; // matches every scripts/seed_agent_ui_scale.py tool's description
@@ -157,6 +162,12 @@ test('agent lifecycle: create, WYSIWYG, attach, save, version history, restore, 
   // -- "connect fake MCP server" substitution: attach a third seeded tool
   await attachToolMatching(toolsSection, page, MCP_SEED_QUERY);
   expect(await attachedNames(toolsSection)).toHaveLength(3);
+
+  // -- attach a whole MCP server via the group header (task 7.10) -------
+  const wholeServerCount = await attachWholeServer(toolsSection, page);
+  expect(wholeServerCount).toBeGreaterThan(0);
+  expect(await attachedNames(toolsSection)).toHaveLength(3 + wholeServerCount);
+
   await save(page);
   await expect(versionMeta(page)).toHaveText('v3');
 

@@ -18,7 +18,7 @@
  * throws the staging away (IA3 — the save is still one explicit publish).
  */
 
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -41,6 +41,14 @@ export interface PickerOption {
    * rather than disappearing and leaving the user hunting for it.
    */
   disabledReason?: string;
+  /**
+   * Task 7.10: the browse-mode group this option belongs to (an MCP server's
+   * id, or `BUILT_IN_GROUP_ID`). Set by adapters that offer `groups`, on every
+   * option regardless of how it was found (search, browse, or group
+   * expansion) — that's what lets the group header's "N of M added" count and
+   * its select-all/clear checkbox work without re-deriving membership.
+   */
+  groupId?: string;
 }
 
 export interface PickerResult {
@@ -59,6 +67,21 @@ export interface PickerGroup {
    *  this (connected first) so a long server list doesn't bury the ones that
    *  actually work at the bottom. */
   status?: { tone: StatusTone; label: string };
+  /**
+   * Task 7.10: attachable item count, for the header's select-all math and its
+   * "N of M added" label. Best-known count — an adapter without an exact
+   * approved-only count can pass its catalog total; once a group's contents
+   * are actually fetched (expand, or a select-all fetch), `PickerDialog`
+   * overrides this with the exact fetched total for that group.
+   */
+  total?: number;
+  /**
+   * Task 7.10: how many of this group's items are already attached to the
+   * entity being edited — computed by the adapter from data the caller
+   * already has in memory (e.g. the loaded agent's own tool summaries), never
+   * from a new fetch. Omit when unknown; the header then shows no count.
+   */
+  attachedCount?: number;
 }
 
 /** A TanStack Query descriptor: what to fetch and the key to cache it under. */
@@ -152,7 +175,16 @@ export function PickerDialog({
   // so the commit can name what it added.
   const [staged, setStaged] = useState<PickerOption[]>([]);
   const [expanded, setExpanded] = useState<string | null>(null);
+  // Task 7.10: a group's exact attachable total, once actually known (fetched
+  // via expand or a select-all fetch) — overrides the adapter's best-known
+  // `PickerGroup.total` once we have something better.
+  const [groupExactTotals, setGroupExactTotals] = useState<Record<string, number>>({});
+  // Task 7.10: groups currently fetching their contents for a select-all on a
+  // still-collapsed group — shown on that group's own header row, never as a
+  // dialog-wide loading state (the rest of the dialog stays interactive).
+  const [fetchingGroups, setFetchingGroups] = useState<Set<string>>(new Set());
   const listRef = useRef<HTMLDivElement>(null);
+  const queryClient = useQueryClient();
   const settledQuery = useDebouncedValue(query.trim(), debounceMs);
   const searching = settledQuery.length > 0;
 
@@ -163,6 +195,8 @@ export function PickerDialog({
       setQuery('');
       setStaged([]);
       setExpanded(null);
+      setGroupExactTotals({});
+      setFetchingGroups(new Set());
     }
   }, [isOpen]);
 
@@ -221,6 +255,55 @@ export function PickerDialog({
       const drop = new Set(options.map((option) => option.id));
       return current.filter((staged) => !drop.has(staged.id));
     });
+
+  /**
+   * Task 7.10: the group header's tri-state checkbox. A collapsed group's
+   * tool ids are unknown, so selecting it fetches contents first — via the
+   * same `groupContents` query a manual expand would use, so the cache
+   * dedupes rather than double-fetching. Unattachable rows (IA4) never enter
+   * `staged`, matching the individual-row behaviour in `OptionList`.
+   */
+  const toggleGroupAll = async (group: PickerGroup) => {
+    if (!adapter.groupContents) return;
+    const stagedInGroup = staged.filter((option) => option.groupId === group.id);
+    const effectiveTotal = groupExactTotals[group.id] ?? group.total;
+    const attachedInGroup = (group.attachedCount ?? 0) + stagedInGroup.length;
+    const isFullySelected =
+      effectiveTotal !== undefined && effectiveTotal > 0 && attachedInGroup >= effectiveTotal;
+
+    if (isFullySelected) {
+      setStaged((current) => current.filter((option) => option.groupId !== group.id));
+      return;
+    }
+
+    const groupQuery = adapter.groupContents(group.id);
+    let result = queryClient.getQueryData<PickerResult>(groupQuery.queryKey);
+    if (!result) {
+      setFetchingGroups((current) => new Set(current).add(group.id));
+      try {
+        result = await queryClient.fetchQuery({
+          queryKey: groupQuery.queryKey,
+          queryFn: groupQuery.queryFn,
+        });
+      } finally {
+        setFetchingGroups((current) => {
+          const next = new Set(current);
+          next.delete(group.id);
+          return next;
+        });
+      }
+    }
+
+    if (!result) return;
+    setGroupExactTotals((current) => ({ ...current, [group.id]: result.total }));
+    const attachable = result.options.filter(
+      (option) => !attachedSet.has(option.id) && !option.disabledReason,
+    );
+    setStaged((current) => {
+      const have = new Set(current.map((option) => option.id));
+      return [...current, ...attachable.filter((option) => !have.has(option.id))];
+    });
+  };
 
   /** ↑/↓ walk the rows; Space/Enter is the checkbox's own job. */
   const onListKeyDown = (event: React.KeyboardEvent) => {
@@ -312,47 +395,84 @@ export function PickerDialog({
                 Nothing to add yet — connect a source to get started.
               </p>
             )}
-            {(groups.data ?? []).map((group) => (
-              <div key={group.id} className="border-b border-hairline last:border-0">
-                <button
-                  type="button"
-                  aria-expanded={expanded === group.id}
-                  onClick={() => setExpanded((current) => (current === group.id ? null : group.id))}
-                  className="flex w-full items-center gap-2 py-2.5 text-left"
-                >
-                  {expanded === group.id ? (
-                    <ChevronDown className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
-                  ) : (
-                    <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
-                  )}
-                  <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">
-                    {group.label}
-                  </span>
-                  {group.detail && (
-                    <span className="shrink-0 text-[12px] text-ink-3">{group.detail}</span>
-                  )}
-                  {group.status && (
-                    <StatusDot
-                      tone={group.status.tone}
-                      label={group.status.label}
-                      className="shrink-0 text-[12px] font-normal"
-                    />
-                  )}
-                </button>
-                {expanded === group.id && adapter.groupContents && (
-                  <div className="pb-2 pl-6">
-                    <PickerGroupContents
-                      query={adapter.groupContents(group.id)}
-                      attached={attachedSet}
-                      staged={staged}
-                      onToggle={toggle}
-                      onToggleAll={toggleAll}
-                      plural={plural}
-                    />
+            {(groups.data ?? []).map((group) => {
+              const stagedInGroup = staged.filter((option) => option.groupId === group.id);
+              const effectiveTotal = groupExactTotals[group.id] ?? group.total;
+              const attachedInGroup = (group.attachedCount ?? 0) + stagedInGroup.length;
+              const isChecked =
+                effectiveTotal !== undefined && effectiveTotal > 0 && attachedInGroup >= effectiveTotal;
+              const isIndeterminate = !isChecked && attachedInGroup > 0;
+              const isFetchingGroup = fetchingGroups.has(group.id);
+              return (
+                <div key={group.id} className="border-b border-hairline last:border-0">
+                  <div className="flex items-center gap-2 py-2.5">
+                    {adapter.groupContents && (
+                      <input
+                        type="checkbox"
+                        data-picker-option
+                        aria-label={`Select all ${group.label} ${plural}`}
+                        className="accent-brand shrink-0"
+                        checked={isChecked}
+                        disabled={isFetchingGroup}
+                        ref={(el) => {
+                          if (el) el.indeterminate = isIndeterminate;
+                        }}
+                        onChange={() => void toggleGroupAll(group)}
+                      />
+                    )}
+                    <button
+                      type="button"
+                      aria-expanded={expanded === group.id}
+                      onClick={() =>
+                        setExpanded((current) => (current === group.id ? null : group.id))
+                      }
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    >
+                      {expanded === group.id ? (
+                        <ChevronDown className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
+                      ) : (
+                        <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
+                      )}
+                      <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">
+                        {group.label}
+                      </span>
+                      {group.detail && (
+                        <span className="shrink-0 text-[12px] text-ink-3">{group.detail}</span>
+                      )}
+                      {effectiveTotal !== undefined && (
+                        <span className="shrink-0 text-[12px] text-ink-3">
+                          {attachedInGroup} of {effectiveTotal} added
+                        </span>
+                      )}
+                      {isFetchingGroup && (
+                        <span className="shrink-0 text-[12px] text-ink-3">Adding…</span>
+                      )}
+                      {group.status && (
+                        <StatusDot
+                          tone={group.status.tone}
+                          label={group.status.label}
+                          className="shrink-0 text-[12px] font-normal"
+                        />
+                      )}
+                    </button>
                   </div>
-                )}
-              </div>
-            ))}
+                  {expanded === group.id && adapter.groupContents && (
+                    <div className="pb-2 pl-6">
+                      <PickerGroupContents
+                        groupId={group.id}
+                        query={adapter.groupContents(group.id)}
+                        attached={attachedSet}
+                        staged={staged}
+                        onToggle={toggle}
+                        onToggleAll={toggleAll}
+                        plural={plural}
+                        setGroupTotal={setGroupExactTotals}
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
 
@@ -380,21 +500,36 @@ export function PickerDialog({
 
 /** One group's contents, mounted only while expanded — that is the lazy fetch. */
 function PickerGroupContents({
+  groupId,
   query,
   attached,
   staged,
   onToggle,
   onToggleAll,
   plural,
+  setGroupTotal,
 }: {
+  groupId: string;
   query: PickerQuery<PickerResult>;
   attached: Set<string>;
   staged: PickerOption[];
   onToggle: (option: PickerOption) => void;
   onToggleAll: (options: PickerOption[], select: boolean) => void;
   plural: string;
+  /**
+   * Task 7.10: the raw `useState` dispatch from the parent, passed down
+   * directly rather than wrapped in an inline callback — its identity is
+   * stable across renders (React's own guarantee), so the effect below can
+   * depend on it without re-firing every time the parent re-renders.
+   */
+  setGroupTotal: React.Dispatch<React.SetStateAction<Record<string, number>>>;
 }) {
   const contents = useQuery({ queryKey: query.queryKey, queryFn: query.queryFn });
+  useEffect(() => {
+    if (!contents.data) return;
+    const total = contents.data.total;
+    setGroupTotal((current) => (current[groupId] === total ? current : { ...current, [groupId]: total }));
+  }, [contents.data, groupId, setGroupTotal]);
   if (contents.isLoading) {
     return <p className="py-3 text-[13px] text-ink-3">Looking…</p>;
   }

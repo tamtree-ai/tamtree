@@ -5,6 +5,9 @@ a persona, guardrail policies, and the tools/skills/knowledge it can use. A
 crew's lead (and any crew member) references an agent by id; editing the
 agent changes every crew that uses it, the next time each one runs.
 
+The agent page's **Instructions (System Prompt)** section is that system
+prompt — what the agent reads before every reply.
+
 ## The attach model
 
 An agent's capabilities are additive rows, not a single blob:
@@ -22,7 +25,11 @@ An agent's capabilities are additive rows, not a single blob:
 Each is added through a search-first picker (find by name, or browse by
 source) rather than a flat checkbox list — a workspace with hundreds of
 tools behind dozens of MCP servers stays searchable rather than becoming one
-long list to scroll.
+long list to scroll. Browsing groups tools by their MCP server; a server's
+own checkbox in its group header attaches every tool it offers in one move
+(a partial selection shows as indeterminate) rather than ticking each one —
+a collapsed, not-yet-expanded server fetches its tool list first, so nothing
+attaches sight-unseen.
 
 ### Connecting a new MCP server
 

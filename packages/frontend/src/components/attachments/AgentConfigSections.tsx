@@ -465,7 +465,7 @@ export function AgentConfigSections({
       <PickerDialog
         isOpen={open === 'tool_ids'}
         onClose={() => setOpen(null)}
-        adapter={toolPickerAdapter()}
+        adapter={toolPickerAdapter((agent?.tools ?? []).map((tool) => tool.mcp_server_id))}
         attached={form.tool_ids}
         onCommit={commit('tool_ids')}
         description="Only approved tools can be attached. Search, or browse by where they come from."

@@ -36,6 +36,7 @@ import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { ListToolbar } from '../components/ui/list-toolbar';
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../components/ui/menu';
+import { ModelChip } from '../components/ui/model-chip';
 import { Skeleton } from '../components/ui/skeleton';
 import { Sparkline } from '../components/ui/sparkline';
 import { StatStrip } from '../components/ui/stat-strip';
@@ -47,6 +48,7 @@ import { agentAttentionTone, agentCapabilityChips } from '../lib/agent-card';
 import { getAgentsRollup, type AgentRollupEntry, type AgentRollupTotals } from '../lib/agent-rollup';
 import { type Agent, createAgent, deleteAgent, listAgents } from '../lib/agents';
 import { formatTimestamp } from '../lib/format';
+import { listModelProfiles, type ModelProfile } from '../lib/models';
 import { usePageHeader } from '../layouts/AppShell';
 import { usePinned } from '../lib/pinned';
 import { cn } from '../lib/utils';
@@ -322,12 +324,16 @@ function AgentCard({
  *  the two views can never disagree about which agents match the filters. */
 function AgentsTable({
   agents,
+  modelProfiles,
   pinned,
   onTogglePin,
   onRemove,
   removingId,
 }: {
   agents: Agent[];
+  /** Task 7.8: looked up by `agent.model_profile_id` for the Model column's
+   *  provider chip. */
+  modelProfiles: ModelProfile[] | undefined;
   pinned: Set<string>;
   onTogglePin: (id: string) => void;
   onRemove: (id: string) => void;
@@ -364,7 +370,10 @@ function AgentsTable({
                 {agent.description || <span className="italic">No description yet</span>}
               </td>
               <td className="px-4.5 py-3 text-ink-2">
-                {agent.model_profile_name ?? 'Workspace default'}
+                <ModelChip
+                  provider={modelProfiles?.find((p) => p.id === agent.model_profile_id)?.provider}
+                  model={agent.model_profile_name}
+                />
               </td>
               <td className="px-4.5 py-3 text-ink-2">v{agent.version}</td>
               <td className="px-4.5 py-3 text-ink-2">{formatTimestamp(agent.updated_at)}</td>
@@ -475,6 +484,9 @@ export function AgentsPage() {
   const agents = useQuery({ queryKey: ['agents'], queryFn: listAgents });
   const rollup7 = useQuery({ queryKey: ['agents-rollup', 7], queryFn: () => getAgentsRollup(7) });
   const rollup30 = useQuery({ queryKey: ['agents-rollup', 30], queryFn: () => getAgentsRollup(30) });
+  // Task 7.8: the table's Model column chip needs each profile's provider,
+  // which the agent payload itself doesn't carry (only its resolved name).
+  const models = useQuery({ queryKey: ['models'], queryFn: listModelProfiles });
 
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
@@ -797,6 +809,7 @@ export function AgentsPage() {
           ) : (
             <AgentsTable
               agents={visibleAgents}
+              modelProfiles={models.data?.items}
               pinned={pinned}
               onTogglePin={togglePin}
               onRemove={(id) => remove.mutate(id)}

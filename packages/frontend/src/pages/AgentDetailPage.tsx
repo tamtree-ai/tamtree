@@ -236,6 +236,7 @@ export function AgentDetailPage() {
               insights={insightsQuery.data}
               isLoading={insightsQuery.isLoading}
               isError={insightsQuery.isError}
+              modelProfiles={catalogs.models.data?.items}
             />
             <AgentVersionHistoryWidget
               agentId={id}

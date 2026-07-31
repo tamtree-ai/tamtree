@@ -13,9 +13,11 @@ import { Activity, Coins, Cpu, Workflow } from 'lucide-react';
 import { Link } from 'react-router';
 
 import { AGENT_SECTION_ANCHORS, revealAgentAnchor } from '../components/attachments/agent-anchors';
+import { ModelChip } from '../components/ui/model-chip';
 import { RailEmpty, RailStat, RailWidget } from '../components/ui/rail-widget';
 import { Skeleton } from '../components/ui/skeleton';
 import type { Agent, AgentInsights } from '../lib/agents';
+import type { ModelProfile } from '../lib/models';
 
 const nf = new Intl.NumberFormat('en-US');
 
@@ -45,9 +47,19 @@ export interface AgentInsightsRailProps {
   insights?: AgentInsights;
   isLoading: boolean;
   isError?: boolean;
+  /** Task 7.8: looked up by `agent.model_profile_id` for the "Configured"
+   *  stat's provider mark — the insights payload itself only carries
+   *  provider for models actually *called*, not the one currently set. */
+  modelProfiles?: ModelProfile[];
 }
 
-export function AgentInsightsRail({ agent, insights, isLoading, isError }: AgentInsightsRailProps) {
+export function AgentInsightsRail({
+  agent,
+  insights,
+  isLoading,
+  isError,
+  modelProfiles,
+}: AgentInsightsRailProps) {
   if (isError) {
     return <p className="text-[13px] text-ink-3">Couldn’t load this agent’s activity.</p>;
   }
@@ -63,6 +75,7 @@ export function AgentInsightsRail({ agent, insights, isLoading, isError }: Agent
   }
 
   const { window_days: days } = insights;
+  const configuredProfile = modelProfiles?.find((p) => p.id === agent.model_profile_id);
 
   return (
     <div className="flex flex-col gap-4">
@@ -95,7 +108,10 @@ export function AgentInsightsRail({ agent, insights, isLoading, isError }: Agent
           </button>
         }
       >
-        <RailStat label="Configured" value={agent.model_profile_name ?? 'Workspace default'} />
+        <RailStat
+          label="Configured"
+          value={<ModelChip provider={configuredProfile?.provider} model={agent.model_profile_name} />}
+        />
         {insights.models.length === 0 ? (
           <RailEmpty>No model activity in the last {days} days</RailEmpty>
         ) : (

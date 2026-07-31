@@ -17,7 +17,7 @@
  * sticky page header.
  */
 
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 
 import { cn } from '../../lib/utils';
 
@@ -50,17 +50,25 @@ export function Section({
   className,
   children,
 }: SectionProps) {
+  // Task 3.4 a11y pass: every section names itself to assistive tech via
+  // `aria-labelledby`, not just a visual `<h2>` — `anchorId` doubles as a
+  // stable heading id where present (scroll targets are already unique
+  // page-wide), `useId()` covers the sections that render without one.
+  const fallbackId = useId();
+  const headingId = anchorId ? `${anchorId}-heading` : fallbackId;
+
   if (density === 'compact') {
     return (
       <section
         id={anchorId}
+        aria-labelledby={headingId}
         className={cn(
           'scroll-mt-20 rounded border border-hairline bg-surface p-5 shadow-card',
           className,
         )}
       >
         <div className="mb-3 flex items-baseline justify-between gap-3">
-          <h2 className="text-[14px] font-semibold text-ink">
+          <h2 id={headingId} className="text-[14px] font-semibold text-ink">
             {title}
             {count && <span className="ml-1 font-medium text-ink-3">{count}</span>}
           </h2>
@@ -73,10 +81,10 @@ export function Section({
   }
 
   return (
-    <section id={anchorId} className={cn('scroll-mt-20', className)}>
+    <section id={anchorId} aria-labelledby={headingId} className={cn('scroll-mt-20', className)}>
       <div className="mb-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
         <div className="min-w-0 flex-1">
-          <h2 className="text-xl font-semibold tracking-tight text-ink">
+          <h2 id={headingId} className="text-xl font-semibold tracking-tight text-ink">
             {title}
             {count && <span className="ml-1.5 font-medium text-ink-3">{count}</span>}
           </h2>

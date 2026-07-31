@@ -25,7 +25,9 @@ import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCa
 import { Button } from '../components/ui/button';
 import { MetaBar } from '../components/ui/meta-bar';
 import { PageHeader } from '../components/ui/page-header';
+import { Skeleton } from '../components/ui/skeleton';
 import { StickyActionBar } from '../components/ui/sticky-action-bar';
+import { useToast } from '../components/ui/toast';
 import { getAgentInsights } from '../lib/agents';
 import { AgentHeaderActions } from './AgentHeaderActions';
 import { AgentInsightsRail } from './AgentInsightsRail';
@@ -91,9 +93,45 @@ function DescriptionLede({
   );
 }
 
+/**
+ * Task 3.4 — a loading placeholder shaped like the real two-column layout
+ * (config sections | rail), not a bare "Loading…" line — the page's
+ * proportions are then stable the moment real content swaps in, instead of
+ * the whole viewport reflowing.
+ */
+function AgentDetailPageSkeleton() {
+  return (
+    <div className="p-8 pb-28">
+      <div className="mx-auto flex max-w-[1080px] flex-col gap-6">
+        <div className="flex flex-col gap-3">
+          <Skeleton className="h-4 w-16" />
+          <Skeleton className="h-8 w-64" />
+        </div>
+        <div className="grid gap-6" style={{ gridTemplateColumns: 'minmax(0, 1fr) 320px' }}>
+          <div className="flex flex-col gap-5">
+            <Skeleton className="h-48 rounded" />
+            <Skeleton className="h-32 rounded" />
+            <Skeleton className="h-32 rounded" />
+            <Skeleton className="h-32 rounded" />
+            <Skeleton className="h-40 rounded" />
+          </div>
+          <div className="flex flex-col gap-4">
+            <Skeleton className="h-32 rounded" />
+            <Skeleton className="h-24 rounded" />
+            <Skeleton className="h-32 rounded" />
+            <Skeleton className="h-24 rounded" />
+            <Skeleton className="h-24 rounded" />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function AgentDetailPage() {
   const { id = '' } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { toast } = useToast();
   const { form, set, toggle, attach, picked, discard, save, restore, agentQuery, dirty } =
     useAgentEditor(id);
   const catalogs = useAttachmentCatalogs();
@@ -121,11 +159,14 @@ export function AgentDetailPage() {
           ← Agents
         </button>
         <p className="mt-4 text-sm text-critical-ink">Couldn’t load this agent.</p>
+        <Button variant="ghost" className="mt-3" onClick={() => void agentQuery.refetch()}>
+          Retry
+        </Button>
       </div>
     );
   }
   if (agentQuery.isLoading || !form || !agentQuery.data) {
-    return <p className="p-8 text-sm text-ink-3">Loading…</p>;
+    return <AgentDetailPageSkeleton />;
   }
   const agent = agentQuery.data;
 
@@ -200,7 +241,12 @@ export function AgentDetailPage() {
             </Button>
             <Button
               disabled={save.isPending || form.name.trim() === ''}
-              onClick={() => save.mutate()}
+              onClick={() =>
+                save.mutate(undefined, {
+                  onSuccess: () => toast('Saved.', 'success'),
+                  onError: () => toast('Could not save. Try again.', 'error'),
+                })
+              }
             >
               {save.isPending ? 'Saving…' : 'Save'}
             </Button>

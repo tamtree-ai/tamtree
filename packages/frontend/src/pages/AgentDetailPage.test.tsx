@@ -243,7 +243,7 @@ describe('AgentDetailPage', () => {
     expect(screen.queryByRole('region', { name: 'Unsaved changes' })).toBeNull();
   });
 
-  it('saves changes as a PATCH with the current selection', async () => {
+  it('saves changes as a PATCH with the current selection, and toasts (task 3.4)', async () => {
     const fetchMock = stubApi();
     mount();
     await editInstructions('Be brief.');
@@ -256,6 +256,7 @@ describe('AgentDetailPage', () => {
     expect(sent.model_tier).toBeNull(); // no tier selected -> routing off
     expect(sent.skill_version_ids).toEqual(['sv1']);
     expect(sent.tool_ids).toEqual(['t1']);
+    expect(await screen.findByText('Saved.')).toBeTruthy();
   });
 
   it('attaches through the picker and shows the new row before saving', async () => {
@@ -379,6 +380,36 @@ describe('AgentDetailPage', () => {
         'href',
         '/flows/f1/edit',
       );
+    });
+  });
+
+  describe('catalog error handling (task 3.4)', () => {
+    it('surfaces a failed catalog fetch with Retry, without blanking the rest of the page', async () => {
+      let skillsCalls = 0;
+      const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method === 'PATCH') return Promise.resolve(body(AGENT));
+        if (url.startsWith('/api/agents/a1/insights')) return Promise.resolve(body(EMPTY_INSIGHTS));
+        if (url === '/api/agents/a1/usage') return Promise.resolve(body({ items: [] }));
+        if (url === '/api/agents/a1') return Promise.resolve(body(AGENT));
+        if (url === '/api/skills') {
+          skillsCalls += 1;
+          if (skillsCalls === 1) return Promise.resolve(body({ code: 'internal', message: 'x' }, 500));
+          return Promise.resolve(body({ items: [skill('sv1', 'Refunds', 1)] }));
+        }
+        return Promise.resolve(body({ items: [], total: 0 }));
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      mount();
+
+      // A down skills catalog must not blank the page — the agent's own
+      // name/instructions still render.
+      expect(await screen.findByRole('heading', { name: 'Support Lead' })).toBeTruthy();
+      expect(await screen.findByText(/Couldn.t load skills/)).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      await waitFor(() => expect(skillsCalls).toBe(2));
+      expect(screen.queryByText(/Couldn.t load skills/)).toBeNull();
     });
   });
 

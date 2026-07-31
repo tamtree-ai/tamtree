@@ -120,6 +120,38 @@ describe('Section', () => {
     expect(container.querySelector('#member-tools')).not.toBeNull();
   });
 
+  it('names itself to assistive tech via aria-labelledby, in both densities (task 3.4 a11y)', () => {
+    const { container, rerender } = render(
+      <Section title="Tools" anchorId="member-tools">
+        <p>rows</p>
+      </Section>,
+    );
+    const section = container.querySelector('section');
+    const heading = screen.getByRole('heading', { name: 'Tools' });
+    expect(section?.getAttribute('aria-labelledby')).toBe(heading.id);
+    expect(heading.id).toBeTruthy();
+
+    rerender(
+      <Section title="Tools" anchorId="member-tools" density="compact">
+        <p>rows</p>
+      </Section>,
+    );
+    const compactSection = container.querySelector('section');
+    const compactHeading = screen.getByRole('heading', { name: 'Tools' });
+    expect(compactSection?.getAttribute('aria-labelledby')).toBe(compactHeading.id);
+  });
+
+  it('still labels itself with no anchorId at all (useId fallback)', () => {
+    const { container } = render(
+      <Section title="Untitled section">
+        <p>rows</p>
+      </Section>,
+    );
+    const section = container.querySelector('section');
+    const heading = screen.getByRole('heading', { name: 'Untitled section' });
+    expect(section?.getAttribute('aria-labelledby')).toBe(heading.id);
+  });
+
   it('renders a footnote in both densities', () => {
     const { rerender } = render(
       <Section title="Skills" footnote="Pinned to the version you attach.">

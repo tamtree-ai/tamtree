@@ -276,15 +276,11 @@ async def test_app_role_attaches_reads_and_detaches_a_promotion_gate(
             {"id": flow_id, "ws": ws_id},
         )
         await session.execute(
-            text(
-                "INSERT INTO eval_suites (id, workspace_id, name) VALUES (:id, :ws, 'suite-a')"
-            ),
+            text("INSERT INTO eval_suites (id, workspace_id, name) VALUES (:id, :ws, 'suite-a')"),
             {"id": suite_id, "ws": ws_id},
         )
         await session.execute(
-            text(
-                "INSERT INTO eval_cases (id, workspace_id, suite_id) VALUES (:id, :ws, :suite)"
-            ),
+            text("INSERT INTO eval_cases (id, workspace_id, suite_id) VALUES (:id, :ws, :suite)"),
             {"id": case_id, "ws": ws_id, "suite": suite_id},
         )
         # upsert_gate: INSERT ... ON CONFLICT DO UPDATE (needs SELECT to

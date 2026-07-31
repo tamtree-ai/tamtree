@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AGENT_SECTION_ANCHORS } from '../components/attachments/agent-anchors';
 import type { Agent, AgentInsights } from '../lib/agents';
@@ -346,6 +346,304 @@ describe('AgentDetailPage', () => {
       expect(screen.getByText('$5.20')).toBeTruthy(); // spend today
       expect(screen.getByText('Support triage')).toBeTruthy();
       expect(screen.getByText('claude-sonnet-4-5')).toBeTruthy();
+    });
+  });
+
+  /**
+   * `AgentConfigSections`' own new wiring from tasks 2.3/2.4 — the two Select
+   * "＋ New …" branches, the two picker `footerLeft` create-in-place buttons,
+   * and the policy picker's integration. None of the suites above exercise
+   * these paths (no fixture attaches a policy or opens a drawer) — CP-A2
+   * evidence gap this closes.
+   */
+  describe('create-in-place wiring (tasks 2.3/2.4)', () => {
+    beforeEach(() => {
+      // Radix Select drives itself with pointer capture + scrollIntoView,
+      // neither of which jsdom implements — stub them so the dropdown can
+      // open (ModelsPage test precedent).
+      Element.prototype.hasPointerCapture = () => false;
+      Element.prototype.releasePointerCapture = () => {};
+      Element.prototype.scrollIntoView = vi.fn();
+    });
+
+    const openSelect = (label: string) =>
+      fireEvent.pointerDown(screen.getByLabelText(label), { button: 0, pointerType: 'mouse' });
+
+    /** Every catalog is mutable and reread on GET, so a create's cache
+     *  invalidation (`onCreated`'s `invalidateQueries`) has something new to
+     *  refetch — the same shape `AgentConfigDrawer.test.tsx`'s `current`
+     *  variable uses for the agent itself. */
+    function stubCreateInPlaceApi() {
+      let personas: Array<Record<string, unknown>> = [];
+      let models: Array<Record<string, unknown>> = [
+        {
+          id: 'mp1',
+          name: 'Claude Sonnet',
+          provider: 'anthropic',
+          model: 'x',
+          params: {},
+          is_default: true,
+          has_credential: true,
+          created_at: '',
+          updated_at: '',
+        },
+      ];
+      let knowledgeBases: Array<Record<string, unknown>> = [];
+      let mcpServers: Array<Record<string, unknown>> = [];
+      const policies = [
+        {
+          id: 'pol-mandatory',
+          name: 'No PII',
+          content_md: '',
+          enforcement: 'mandatory',
+          version: 1,
+          created_at: '',
+          updated_at: '',
+        },
+        {
+          id: 'pol-advisory',
+          name: 'Friendly tone',
+          content_md: '',
+          enforcement: 'advisory',
+          version: 1,
+          created_at: '',
+          updated_at: '',
+        },
+      ];
+
+      const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method;
+
+        if (method === 'PATCH') return Promise.resolve(body(AGENT));
+        if (url.startsWith('/api/agents/a1/insights')) return Promise.resolve(body(EMPTY_INSIGHTS));
+        if (url === '/api/agents/a1') return Promise.resolve(body(AGENT));
+
+        if (method === 'POST' && url === '/api/personas') {
+          const created = {
+            id: 'persona-new',
+            name: 'Warm & concise',
+            content_md: 'Be warm.',
+            version: 1,
+            created_at: '',
+            updated_at: '',
+          };
+          personas = [...personas, created];
+          return Promise.resolve(body(created));
+        }
+        if (url === '/api/personas') return Promise.resolve(body({ items: personas }));
+
+        if (method === 'POST' && url === '/api/models') {
+          const created = {
+            id: 'mp-new',
+            name: 'Fast drafts',
+            provider: 'anthropic',
+            model: 'claude-sonnet-5',
+            params: {},
+            is_default: false,
+            has_credential: true,
+            created_at: '',
+            updated_at: '',
+          };
+          models = [...models, created];
+          return Promise.resolve(body(created));
+        }
+        if (url === '/api/models') return Promise.resolve(body({ items: models }));
+
+        if (method === 'POST' && url === '/api/knowledge-bases') {
+          const created = {
+            id: 'kb-new',
+            name: 'Handbook',
+            description: '',
+            embed_profile: '',
+            embed_dim: 1536,
+            chunk_target_tokens: 400,
+            chunk_overlap_pct: 10,
+            retriever_mode: 'hybrid',
+            retriever_top_k: 5,
+            retriever_min_score: null,
+            retriever_filters: {},
+            vector_store: 'pgvector',
+            document_count: 0,
+            chunk_count: 0,
+            created_at: '',
+            updated_at: '',
+          };
+          knowledgeBases = [...knowledgeBases, created];
+          return Promise.resolve(body(created));
+        }
+        if (url.includes('vector-stores')) return Promise.resolve(body({ items: [{ name: 'pgvector' }] }));
+        if (url === '/api/knowledge-bases') return Promise.resolve(body({ items: knowledgeBases }));
+
+        if (method === 'POST' && url === '/api/mcp-servers') {
+          const created = {
+            id: 'srv-new',
+            name: 'CRM tools',
+            url: 'https://mcp.example.com/mcp',
+            status: 'healthy',
+            last_sync_at: null,
+            last_error: null,
+            tool_count: 1,
+            auth_type: 'none',
+            credential_id: null,
+            created_at: '',
+            updated_at: '',
+          };
+          mcpServers = [...mcpServers, created];
+          return Promise.resolve(body(created));
+        }
+        if (method === 'POST' && url.endsWith('/sync')) {
+          return Promise.resolve(body({ created: 1, updated: 0, pending_review: 0, total: 1 }));
+        }
+        if (url === '/api/mcp-servers') return Promise.resolve(body({ items: mcpServers }));
+        if (url.startsWith('/api/tools')) {
+          const params = new URLSearchParams(url.split('?')[1] ?? '');
+          if (params.get('mcp_server_id') === 'srv-new') {
+            return Promise.resolve(
+              body({
+                items: [
+                  {
+                    id: 't-new',
+                    name: 'Look up orders',
+                    description: '',
+                    side_effecting: false,
+                    review_status: 'approved',
+                    mcp_server_id: 'srv-new',
+                    mcp_server_name: 'CRM tools',
+                    kind: 'mcp_external',
+                  },
+                ],
+                total: 1,
+              }),
+            );
+          }
+          return Promise.resolve(body({ items: [], total: 0 }));
+        }
+
+        if (url === '/api/policies') return Promise.resolve(body({ items: policies }));
+        if (url === '/api/skills') return Promise.resolve(body({ items: [] }));
+
+        return Promise.resolve(body({ items: [], total: 0 }));
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      return fetchMock;
+    }
+
+    it('creates a persona from the Voice & rules Select’s "＋ New persona…" item and selects it', async () => {
+      stubCreateInPlaceApi();
+      mount();
+      await screen.findByRole('heading', { name: 'Support Lead' });
+
+      openSelect('Persona');
+      fireEvent.click(await screen.findByRole('option', { name: '＋ New persona…' }));
+
+      const drawer = within(await screen.findByRole('dialog', { name: 'New persona' }));
+      fireEvent.change(drawer.getByLabelText('Name'), { target: { value: 'Warm & concise' } });
+      fireEvent.change(drawer.getByLabelText('Persona text'), { target: { value: 'Be warm.' } });
+      fireEvent.click(drawer.getByRole('button', { name: 'Create persona' }));
+
+      // The drawer closes and the new persona is selected — no navigation,
+      // no re-finding it in the dropdown (AD3).
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New persona' })).toBeNull());
+      expect(screen.getByLabelText('Persona')).toHaveTextContent('Warm & concise');
+    });
+
+    it('creates a model profile from Advanced settings’ "＋ New model profile…" item, selects it, and fixes the query-key mismatch', async () => {
+      const fetchMock = stubCreateInPlaceApi();
+      mount();
+      await screen.findByRole('heading', { name: 'Support Lead' });
+
+      openSelect('Model');
+      fireEvent.click(await screen.findByRole('option', { name: '＋ New model profile…' }));
+
+      const drawer = within(await screen.findByRole('dialog', { name: 'New model profile' }));
+      fireEvent.change(drawer.getByLabelText('Name'), { target: { value: 'Fast drafts' } });
+      fireEvent.change(drawer.getByLabelText('Model'), { target: { value: 'claude-sonnet-5' } });
+      fireEvent.click(drawer.getByRole('button', { name: 'Create' }));
+
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog', { name: 'New model profile' })).toBeNull(),
+      );
+      // Selected in the Select the agent page actually reads (['models']),
+      // not just created — proves the drawer's dual-invalidation actually
+      // reaches this consumer, not only `ModelsPage`'s own key.
+      expect(screen.getByLabelText('Model')).toHaveTextContent('Fast drafts');
+
+      const post = fetchMock.mock.calls.find(
+        ([reqUrl, init]) => String(reqUrl) === '/api/models' && (init as RequestInit)?.method === 'POST',
+      );
+      expect(post).toBeTruthy();
+    });
+
+    it('creates a knowledge base from the picker’s footer link, auto-stages it (never auto-commits, IA3), then attaches on Add', async () => {
+      stubCreateInPlaceApi();
+      mount();
+      fireEvent.click(await screen.findByRole('button', { name: /Add knowledge/ }));
+
+      const picker = within(screen.getByRole('dialog', { name: 'Add knowledge bases' }));
+      fireEvent.click(picker.getByRole('button', { name: 'Create a new knowledge base' }));
+
+      const drawer = within(await screen.findByRole('dialog', { name: 'New knowledge base' }));
+      fireEvent.change(drawer.getByLabelText('Name'), { target: { value: 'Handbook' } });
+      fireEvent.click(drawer.getByRole('button', { name: 'Create' }));
+
+      // Drawer closes on its own; the picker (still open) now stages the new
+      // item rather than committing it outright.
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog', { name: 'New knowledge base' })).toBeNull(),
+      );
+      expect(await picker.findByRole('button', { name: 'Add 1 knowledge base' })).toBeTruthy();
+      expect((await picker.findByLabelText(/Handbook/)) as HTMLInputElement).toBeChecked();
+
+      fireEvent.click(picker.getByRole('button', { name: 'Add 1 knowledge base' }));
+      expect(await screen.findByText('Handbook')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+    });
+
+    it('connects an MCP server from the tools picker’s footer link and auto-expands its group, without auto-staging a tool', async () => {
+      stubCreateInPlaceApi();
+      mount();
+      fireEvent.click(await screen.findByRole('button', { name: /Add tool/ }));
+
+      const picker = within(screen.getByRole('dialog', { name: 'Add tools' }));
+      fireEvent.click(picker.getByRole('button', { name: 'Connect an MCP server' }));
+
+      const drawer = within(await screen.findByRole('dialog', { name: 'Connect an MCP server' }));
+      fireEvent.change(drawer.getByLabelText('Name'), { target: { value: 'CRM tools' } });
+      fireEvent.change(drawer.getByLabelText('Server URL'), {
+        target: { value: 'https://mcp.example.com/mcp' },
+      });
+      fireEvent.click(drawer.getByRole('button', { name: 'Connect & sync' }));
+
+      // The drawer auto-closes once sync succeeds (no OAuth here) — back at
+      // the still-open picker, the new server's group is auto-expanded.
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog', { name: 'Connect an MCP server' })).toBeNull(),
+      );
+      expect(await picker.findByRole('button', { name: /CRM tools/, expanded: true })).toBeTruthy();
+      const tool = (await picker.findByLabelText(/Look up orders/)) as HTMLInputElement;
+      // Connecting a server offers no single obvious tool to pre-check —
+      // unlike the KB case above, nothing is staged automatically.
+      expect(tool.checked).toBe(false);
+      expect(picker.getByRole('button', { name: 'Add tools' })).toBeDisabled();
+    });
+
+    it('attaches an advisory policy through the picker, leaving the mandatory list untouched', async () => {
+      stubCreateInPlaceApi();
+      mount();
+      await screen.findByText('No PII'); // mandatory policy, always shown
+      expect(screen.getByText('No optional policies attached.')).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('button', { name: /Add policy/ }));
+      const picker = within(screen.getByRole('dialog', { name: 'Add policies' }));
+      fireEvent.click(await picker.findByLabelText(/Friendly tone/));
+      // Mandatory policies are never offered in the advisory picker.
+      expect(picker.queryByText('No PII')).toBeNull();
+      fireEvent.click(picker.getByRole('button', { name: 'Add 1 policy' }));
+
+      expect(await screen.findByText('Friendly tone')).toBeTruthy();
+      expect(screen.getByText('No PII')).toBeTruthy(); // still applied, unaffected
+      expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
     });
   });
 });

@@ -13,6 +13,7 @@
 
 import type { AgentKnowledgeSummary, AgentSkillSummary, AgentToolSummary } from '../../lib/agents';
 import type { KnowledgeBase } from '../../lib/knowledge';
+import type { Policy } from '../../lib/policies';
 import type { Skill } from '../../lib/skills';
 import type { Tool } from '../../lib/tools';
 
@@ -125,6 +126,18 @@ export function knowledgeItem(kb: AgentKnowledgeSummary | KnowledgeBase): Attach
       documents === undefined
         ? 'Consulted when the agent needs facts'
         : `${documents} ${documents === 1 ? 'document' : 'documents'}`,
+  };
+}
+
+/** Task 2.3: advisory policies dropped the always-visible checkbox list for
+ *  the same attached-rows + picker pattern tools/skills/knowledge use.
+ *  Mandatory policies stay a separate render-only list (IA6) — this mapper
+ *  is only ever called on the advisory subset. */
+export function policyItem(policy: Policy): AttachmentItem {
+  return {
+    id: policy.id,
+    name: policy.name,
+    detail: `v${policy.version}`,
   };
 }
 

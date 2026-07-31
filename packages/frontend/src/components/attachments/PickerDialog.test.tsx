@@ -334,3 +334,60 @@ describe('PickerDialog staging', () => {
     );
   });
 });
+
+describe('PickerDialog auto-stage / auto-expand (task 2.4)', () => {
+  it('stages a newly created item from autoStageOption without committing it', async () => {
+    const { adapter } = makeAdapter({
+      browse: () => Promise.resolve({ options: [option('new-1', 'Just created')], total: 1 }),
+    });
+    const { onCommit } = renderPicker(adapter, {
+      autoStageOption: { id: 'new-1', name: 'Just created' },
+    });
+
+    const checkbox = (await screen.findByLabelText(/Just created/)) as HTMLInputElement;
+    expect(checkbox.checked).toBe(true);
+    expect(screen.getByRole('button', { name: 'Add 1 tool' })).toBeTruthy();
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it('re-passing the same autoStageOption id does not duplicate the staged pick', async () => {
+    const { adapter } = makeAdapter({
+      browse: () => Promise.resolve({ options: [option('new-1', 'Just created')], total: 1 }),
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onCommit = vi.fn();
+    const view = (opt: { id: string; name: string }) => (
+      <QueryClientProvider client={client}>
+        <PickerDialog
+          isOpen
+          onClose={() => {}}
+          adapter={adapter}
+          attached={[]}
+          onCommit={onCommit}
+          debounceMs={0}
+          autoStageOption={opt}
+        />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view({ id: 'new-1', name: 'Just created' }));
+    await screen.findByRole('button', { name: 'Add 1 tool' });
+    rerender(view({ id: 'new-1', name: 'Just created' }));
+    expect(screen.getByRole('button', { name: 'Add 1 tool' })).toBeTruthy();
+  });
+
+  it('auto-expands the group named by autoExpandGroupId in browse mode', async () => {
+    const { adapter, calls } = makeAdapter({
+      groups: () =>
+        Promise.resolve([
+          { id: 'm1', label: 'GitHub', detail: '15 tools' },
+          { id: 'm2', label: 'Just connected', detail: '3 tools' },
+        ]),
+      groupContents: (id) =>
+        Promise.resolve({ options: [option(`${id}-t1`, `${id} tool`)], total: 1 }),
+    });
+    renderPicker(adapter, { autoExpandGroupId: 'm2' });
+
+    expect(await screen.findByText('m2 tool')).toBeTruthy();
+    expect(calls.group).toEqual(['m2']);
+  });
+});

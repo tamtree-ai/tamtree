@@ -8,8 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
+import { EMPTY_PERSONA_FORM, PersonaFields, personaFormCanSave } from '../components/create/PersonaFields';
 import { formatTimestamp } from '../lib/format';
 import {
   createPersona,
@@ -17,15 +16,14 @@ import {
   listPersonas,
   type Persona,
 } from '../lib/personas';
-import { cn } from '../lib/utils';
 
-const EMPTY_FORM = { name: '', contentMd: '' };
+const FORM_ID = 'persona-form';
 
 export function PersonasPage() {
   const queryClient = useQueryClient();
   const personas = useQuery({ queryKey: ['personas'], queryFn: listPersonas });
   const [adding, setAdding] = useState(false);
-  const [form, setForm] = useState(EMPTY_FORM);
+  const [form, setForm] = useState(EMPTY_PERSONA_FORM);
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['personas'] });
 
@@ -36,7 +34,7 @@ export function PersonasPage() {
         content_md: form.contentMd.trim(),
       }),
     onSuccess: () => {
-      setForm(EMPTY_FORM);
+      setForm(EMPTY_PERSONA_FORM);
       setAdding(false);
       invalidate();
     },
@@ -47,7 +45,7 @@ export function PersonasPage() {
     onSuccess: invalidate,
   });
 
-  const canSave = form.name.trim() !== '' && form.contentMd.trim() !== '';
+  const canSave = personaFormCanSave(form);
 
   return (
     <div className="p-8">
@@ -64,49 +62,26 @@ export function PersonasPage() {
       </div>
 
       {adding && (
-        <form
-          className="mt-6 rounded border border-hairline bg-surface p-5 shadow-card"
-          onSubmit={(event) => {
-            event.preventDefault();
-            create.mutate();
-          }}
-        >
-          <div className="grid gap-4">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="persona-name">Name</Label>
-              <Input
-                id="persona-name"
-                placeholder="e.g. Support voice"
-                value={form.name}
-                onChange={(event) => setForm({ ...form, name: event.target.value })}
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="persona-content">Persona text</Label>
-              <textarea
-                id="persona-content"
-                rows={8}
-                placeholder="Describe tone, style, language, and examples in markdown…"
-                value={form.contentMd}
-                onChange={(event) => setForm({ ...form, contentMd: event.target.value })}
-                className={cn(
-                  'w-full rounded-[8px] border border-hairline-2 bg-surface px-[11px] py-[7px] text-[13px] text-ink',
-                  'placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand',
-                )}
-              />
-            </div>
-          </div>
-          {create.isError && (
-            <p className="mt-3 text-sm text-critical-ink">
-              {create.error instanceof Error ? create.error.message : 'Something went wrong.'}
-            </p>
-          )}
+        <div className="mt-6 rounded border border-hairline bg-surface p-5 shadow-card">
+          <PersonaFields
+            formId={FORM_ID}
+            form={form}
+            onChange={setForm}
+            onSubmit={() => create.mutate()}
+            error={
+              create.isError
+                ? create.error instanceof Error
+                  ? create.error.message
+                  : 'Something went wrong.'
+                : null
+            }
+          />
           <div className="mt-4 flex justify-end">
-            <Button type="submit" disabled={!canSave || create.isPending}>
+            <Button type="submit" form={FORM_ID} disabled={!canSave || create.isPending}>
               Save persona
             </Button>
           </div>
-        </form>
+        </div>
       )}
 
       {personas.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}

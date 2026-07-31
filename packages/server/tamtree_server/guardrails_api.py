@@ -956,7 +956,9 @@ def _config_snapshot(
             "enabled": bool(row.enabled) if row is not None else True,
             "action": str(row.action) if row is not None and row.action else None,
             "fail_closed": bool(row.fail_closed) if row is not None else False,
-            "tier_override": str(row.tier_override) if row is not None and row.tier_override else None,
+            "tier_override": (
+                str(row.tier_override) if row is not None and row.tier_override else None
+            ),
             "config": _row_config(row) if row is not None else {},
         }
 

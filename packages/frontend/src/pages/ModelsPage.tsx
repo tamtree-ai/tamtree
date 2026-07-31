@@ -10,15 +10,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../components/ui/select';
+  EMPTY_MODEL_PROFILE_FORM,
+  ModelProfileFields,
+  PROVIDERS,
+  composeModelProfileBody,
+  modelProfileFormCanSave,
+  modelProfileFormFromProfile,
+} from '../components/create/ModelProfileFields';
 import { Switch } from '../components/ui/switch';
 import {
   createModelProfile,
@@ -27,103 +26,31 @@ import {
   testModelProfile,
   updateModelProfile,
   type ModelProfile,
-  type ModelProfileCreate,
   type TestConnectionResult,
 } from '../lib/models';
 
-const PROVIDERS = [
-  { value: 'anthropic', label: 'Anthropic', needsKey: true },
-  { value: 'openai', label: 'OpenAI', needsKey: true },
-  { value: 'bedrock', label: 'Bedrock (AWS)', needsKey: false },
-  { value: 'ollama', label: 'Ollama (local)', needsKey: false },
-  { value: 'fake', label: 'FakeModel (dev)', needsKey: false },
-] as const;
-
-const EMPTY_FORM = {
-  name: '',
-  provider: 'anthropic',
-  model: '',
-  apiKey: '',
-  baseUrl: '',
-  region: '',
-  awsAccessKeyId: '',
-  awsSecretAccessKey: '',
-  awsSessionToken: '',
-};
-
-type ModelForm = typeof EMPTY_FORM;
-
-/**
- * Build the request body shared by create and update. A Bedrock profile with an
- * access key brings per-workspace SigV4 creds (stored encrypted); left empty it
- * falls back to the worker's AWS credential chain. Region is the only param that
- * ever rides in plaintext `params` — the secrets go in `aws_credential`. On an
- * update, blank credential fields simply aren't sent, so the stored key is kept.
- */
-function composeBody(form: ModelForm): ModelProfileCreate {
-  const isBedrock = form.provider === 'bedrock';
-  const awsCredential =
-    isBedrock && form.awsAccessKeyId.trim()
-      ? {
-          aws_access_key_id: form.awsAccessKeyId.trim(),
-          aws_secret_access_key: form.awsSecretAccessKey.trim(),
-          ...(form.awsSessionToken.trim() ? { aws_session_token: form.awsSessionToken.trim() } : {}),
-          ...(form.region.trim() ? { aws_region_name: form.region.trim() } : {}),
-        }
-      : null;
-  return {
-    name: form.name.trim(),
-    provider: form.provider,
-    model: form.model.trim(),
-    params: isBedrock
-      ? form.region.trim()
-        ? { aws_region_name: form.region.trim() }
-        : {}
-      : form.baseUrl.trim()
-        ? { base_url: form.baseUrl.trim() }
-        : {},
-    ...(awsCredential
-      ? { aws_credential: awsCredential }
-      : form.apiKey.trim()
-        ? { api_key: form.apiKey.trim() }
-        : {}),
-  };
-}
-
-/** Prefill the form from an existing profile. Credential fields stay blank —
- * the stored key is kept unless the user retypes one. */
-function formFromProfile(profile: ModelProfile): ModelForm {
-  const params = profile.params ?? {};
-  return {
-    name: profile.name,
-    provider: profile.provider,
-    model: profile.model,
-    apiKey: '',
-    baseUrl: typeof params.base_url === 'string' ? params.base_url : '',
-    region: typeof params.aws_region_name === 'string' ? params.aws_region_name : '',
-    awsAccessKeyId: '',
-    awsSecretAccessKey: '',
-    awsSessionToken: '',
-  };
-}
+const FORM_ID = 'model-form';
 
 export function ModelsPage() {
   const queryClient = useQueryClient();
   const profiles = useQuery({ queryKey: ['model-profiles'], queryFn: listModelProfiles });
   const [adding, setAdding] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [form, setForm] = useState<ModelForm>(EMPTY_FORM);
+  const [form, setForm] = useState(EMPTY_MODEL_PROFILE_FORM);
   const [testResults, setTestResults] = useState<Record<string, TestConnectionResult>>({});
 
-  const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['model-profiles'] });
+  const invalidate = () => {
+    void queryClient.invalidateQueries({ queryKey: ['model-profiles'] });
+    void queryClient.invalidateQueries({ queryKey: ['models'] });
+  };
   const isEditing = editingId !== null;
   const closeForm = () => {
-    setForm(EMPTY_FORM);
+    setForm(EMPTY_MODEL_PROFILE_FORM);
     setAdding(false);
     setEditingId(null);
   };
   const editProfile = (profile: ModelProfile) => {
-    setForm(formFromProfile(profile));
+    setForm(modelProfileFormFromProfile(profile));
     setEditingId(profile.id);
     setAdding(false);
   };
@@ -133,8 +60,8 @@ export function ModelsPage() {
   const save = useMutation({
     mutationFn: () =>
       editingId
-        ? updateModelProfile(editingId, composeBody(form))
-        : createModelProfile(composeBody(form)),
+        ? updateModelProfile(editingId, composeModelProfileBody(form))
+        : createModelProfile(composeModelProfileBody(form)),
     onSuccess: closeForm,
     onSettled: invalidate,
   });
@@ -155,12 +82,7 @@ export function ModelsPage() {
     onSuccess: (result, id) => setTestResults((prev) => ({ ...prev, [id]: result })),
   });
 
-  const provider = PROVIDERS.find((entry) => entry.value === form.provider);
-  const isBedrock = form.provider === 'bedrock';
-  const modelPlaceholder = isBedrock
-    ? 'e.g. us.anthropic.claude-sonnet-4-5-20250929-v1:0'
-    : 'e.g. claude-sonnet-5';
-  const canSave = form.name.trim() !== '' && form.model.trim() !== '';
+  const canSave = modelProfileFormCanSave(form);
 
   return (
     <div className="p-8">
@@ -178,141 +100,21 @@ export function ModelsPage() {
       </div>
 
       {(adding || isEditing) && (
-        <form
-          className="mt-6 rounded border border-hairline bg-surface p-5 shadow-card"
-          onSubmit={(event) => {
-            event.preventDefault();
-            save.mutate();
-          }}
-        >
-          {isEditing && (
-            <p className="mb-4 text-sm text-ink-2">
-              Editing <span className="font-medium text-ink">{form.name}</span>. Leave the
-              credential fields blank to keep the saved key.
-            </p>
-          )}
-          <div className="grid grid-cols-2 gap-4">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="model-name">Name</Label>
-              <Input
-                id="model-name"
-                placeholder="e.g. Fast drafts"
-                value={form.name}
-                onChange={(event) => setForm({ ...form, name: event.target.value })}
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="model-provider">Provider</Label>
-              <Select
-                value={form.provider}
-                onValueChange={(value) => setForm({ ...form, provider: value })}
-              >
-                <SelectTrigger id="model-provider">
-                  <SelectValue placeholder="Choose a provider" />
-                </SelectTrigger>
-                <SelectContent>
-                  {PROVIDERS.map((entry) => (
-                    <SelectItem key={entry.value} value={entry.value}>
-                      {entry.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="model-model">Model</Label>
-              <Input
-                id="model-model"
-                placeholder={modelPlaceholder}
-                value={form.model}
-                onChange={(event) => setForm({ ...form, model: event.target.value })}
-              />
-            </div>
-            {provider?.needsKey ? (
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="model-key">API key</Label>
-                <Input
-                  id="model-key"
-                  type="password"
-                  placeholder="Paste the provider's API key"
-                  value={form.apiKey}
-                  onChange={(event) => setForm({ ...form, apiKey: event.target.value })}
-                />
-              </div>
-            ) : isBedrock ? (
-              <>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="model-aws-key">AWS access key ID (optional)</Label>
-                  <Input
-                    id="model-aws-key"
-                    placeholder="AKIA…"
-                    value={form.awsAccessKeyId}
-                    onChange={(event) => setForm({ ...form, awsAccessKeyId: event.target.value })}
-                  />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="model-aws-secret">AWS secret access key</Label>
-                  <Input
-                    id="model-aws-secret"
-                    type="password"
-                    placeholder="Paste the secret access key"
-                    value={form.awsSecretAccessKey}
-                    onChange={(event) =>
-                      setForm({ ...form, awsSecretAccessKey: event.target.value })
-                    }
-                  />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="model-aws-token">AWS session token (optional)</Label>
-                  <Input
-                    id="model-aws-token"
-                    type="password"
-                    placeholder="For temporary credentials"
-                    value={form.awsSessionToken}
-                    onChange={(event) => setForm({ ...form, awsSessionToken: event.target.value })}
-                  />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="model-region">AWS region (optional)</Label>
-                  <Input
-                    id="model-region"
-                    placeholder="e.g. us-east-1"
-                    value={form.region}
-                    onChange={(event) => setForm({ ...form, region: event.target.value })}
-                  />
-                </div>
-              </>
-            ) : (
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="model-url">Server address (optional)</Label>
-                <Input
-                  id="model-url"
-                  placeholder="e.g. http://localhost:11434"
-                  value={form.baseUrl}
-                  onChange={(event) => setForm({ ...form, baseUrl: event.target.value })}
-                />
-              </div>
-            )}
-          </div>
-          {isBedrock && (
-            <p className="mt-3 text-xs text-ink-3">
-              Enter an access key to use this workspace’s own AWS credentials (stored encrypted).
-              Leave it blank to fall back to the AI worker’s credentials (IAM role or{' '}
-              <code>AWS_*</code> environment). Enable model access for the model in your Bedrock
-              console first.
-            </p>
-          )}
-          {save.isError && (
-            <p className="mt-3 text-sm text-critical-ink">
-              {save.error instanceof Error ? save.error.message : 'Something went wrong.'}
-            </p>
-          )}
+        <div className="mt-6 rounded border border-hairline bg-surface p-5 shadow-card">
+          <ModelProfileFields
+            formId={FORM_ID}
+            form={form}
+            onChange={setForm}
+            onSubmit={() => save.mutate()}
+            editingName={isEditing ? form.name : undefined}
+            error={save.isError ? (save.error instanceof Error ? save.error.message : 'Something went wrong.') : null}
+          />
           <div className="mt-4 flex justify-end">
-            <Button type="submit" disabled={!canSave || save.isPending}>
+            <Button type="submit" form={FORM_ID} disabled={!canSave || save.isPending}>
               {isEditing ? 'Save changes' : 'Save model'}
             </Button>
           </div>
-        </form>
+        </div>
       )}
 
       {profiles.isLoading && <p className="mt-6 text-sm text-ink-3">Loading…</p>}

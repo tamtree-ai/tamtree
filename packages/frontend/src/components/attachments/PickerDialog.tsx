@@ -115,6 +115,22 @@ export interface PickerDialogProps {
   footerLeft?: React.ReactNode;
   /** Test seam — 0 disables the debounce. */
   debounceMs?: number;
+  /**
+   * Task 2.4: right after a create-in-place drawer adds a single new item
+   * (a persona, a knowledge base — never ambiguous), seed it into the
+   * current staging so the user's next click is just "Add N" — this never
+   * silently attaches on its own (IA3 stays intact: staging, not commit).
+   * Re-passing the same option id is a no-op, so the caller doesn't need to
+   * clear this after consuming it.
+   */
+  autoStageOption?: PickerOption | null;
+  /**
+   * Task 2.4 (tools/MCP only): a newly connected server's group id to
+   * auto-expand in browse mode. Deliberately separate from
+   * `autoStageOption` — connecting a server offers no single obvious tool to
+   * pre-check, so nothing gets staged, only revealed.
+   */
+  autoExpandGroupId?: string | null;
 }
 
 export function PickerDialog({
@@ -127,6 +143,8 @@ export function PickerDialog({
   description,
   footerLeft,
   debounceMs = DEFAULT_DEBOUNCE_MS,
+  autoStageOption,
+  autoExpandGroupId,
 }: PickerDialogProps) {
   const plural = adapter.plural ?? `${adapter.noun}s`;
   const [query, setQuery] = useState('');
@@ -147,6 +165,21 @@ export function PickerDialog({
       setExpanded(null);
     }
   }, [isOpen]);
+
+  // Task 2.4: a create-in-place drawer stacked over this dialog just added an
+  // item — stage it (never commit outright, IA3) or reveal its group.
+  useEffect(() => {
+    if (!autoStageOption) return;
+    setStaged((current) =>
+      current.some((option) => option.id === autoStageOption.id)
+        ? current
+        : [...current, autoStageOption],
+    );
+  }, [autoStageOption]);
+
+  useEffect(() => {
+    if (autoExpandGroupId) setExpanded(autoExpandGroupId);
+  }, [autoExpandGroupId]);
 
   const attachedSet = useMemo(() => new Set(attached), [attached]);
 

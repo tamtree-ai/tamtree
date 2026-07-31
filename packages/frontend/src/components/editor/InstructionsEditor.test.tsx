@@ -155,6 +155,29 @@ describe('InstructionsEditor', () => {
     expect(stored()).toBe('## second');
   });
 
+  it('shows a two-position WYSIWYG/Markdown switch that reflects and flips raw (task 7.9)', () => {
+    render(<Harness initial="plain" />);
+    expect(screen.getByText('WYSIWYG')).toBeTruthy();
+    expect(screen.getByText('Markdown')).toBeTruthy();
+    expect(toggle()).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(toggle());
+    expect(toggle()).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(toggle());
+    expect(toggle()).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('switching preserves the document, not just the toggle state', () => {
+    const source = '## Refunds\n\n- check the order\n- then refund';
+    render(<Harness initial={source} />);
+
+    fireEvent.click(toggle());
+    expect(field()).toHaveValue(source);
+    fireEvent.click(toggle());
+    expect(stored()).toBe(source);
+  });
+
   it('offers only the D-AI1 subset — no images, tables or link dialog', () => {
     render(<Harness initial="plain" />);
     const labels = screen
@@ -162,6 +185,7 @@ describe('InstructionsEditor', () => {
       .map((b) => b.getAttribute('aria-label'))
       .filter(Boolean);
     expect(labels).toEqual([
+      'Raw markdown', // task 7.9's switch — an explicit aria-label now, not just text content
       'Bold',
       'Italic',
       'Heading',

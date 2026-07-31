@@ -152,18 +152,38 @@ export function InstructionsEditor({
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between gap-3">
         <Label>{label}</Label>
+        {/* Task 7.9: a control restyle only — same `raw` state, same
+            caret-restore effect above, same lossy behaviour. Kept as a
+            `button`/`aria-pressed` pair (not `role="switch"`) so this stays
+            the same accessible control existing callers already query by
+            name; the two-position look is decoration on top of it. Both
+            segment labels stay visible so the active one reads from its own
+            weight and wash, never colour alone. */}
         <button
           type="button"
           aria-pressed={raw}
+          aria-label="Raw markdown"
           onClick={() => setRaw((m) => !m)}
-          className={cn(
-            'rounded-[6px] border px-[7px] py-[1px] text-[11px] font-semibold',
-            raw
-              ? 'border-brand-soft-2 bg-brand-soft text-brand-ink'
-              : 'border-hairline-2 text-ink-3 hover:bg-surface-2',
-          )}
+          className="flex items-center gap-0.5 rounded-[7px] border border-hairline-2 bg-surface-2 p-0.5"
         >
-          Raw markdown
+          <span
+            aria-hidden
+            className={cn(
+              'rounded-[5px] px-2 py-[3px] text-[11px]',
+              raw ? 'text-ink-3' : 'bg-surface font-semibold text-ink shadow-card',
+            )}
+          >
+            WYSIWYG
+          </span>
+          <span
+            aria-hidden
+            className={cn(
+              'rounded-[5px] px-2 py-[3px] text-[11px]',
+              raw ? 'bg-brand-soft font-semibold text-brand-ink' : 'text-ink-3',
+            )}
+          >
+            Markdown
+          </span>
         </button>
       </div>
 

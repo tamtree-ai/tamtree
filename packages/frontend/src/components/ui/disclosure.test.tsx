@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react';
-import { Settings } from 'lucide-react';
+import { Activity, Settings } from 'lucide-react';
 import { describe, expect, it } from 'vitest';
 
 import { Disclosure } from './disclosure';
@@ -55,6 +55,27 @@ describe('RailWidget', () => {
     expect(heading.className).toContain('uppercase');
     expect(screen.getByText('last 7 days')).toBeInTheDocument();
     expect(screen.getByText('body')).toBeInTheDocument();
+  });
+
+  it('renders in the brand tint (task 7.6)', () => {
+    render(
+      <RailWidget label="Activity">
+        <p>body</p>
+      </RailWidget>,
+    );
+    expect(screen.getByRole('heading', { name: 'Activity' }).className).toContain('text-brand-ink');
+  });
+
+  it('renders an optional leading icon, aria-hidden, without changing the accessible name (task 7.6)', () => {
+    const { container } = render(
+      <RailWidget icon={Activity} label="Activity">
+        <p>body</p>
+      </RailWidget>,
+    );
+    expect(screen.getByRole('heading', { name: 'Activity' })).toBeInTheDocument();
+    const icon = container.querySelector('svg');
+    expect(icon).not.toBeNull();
+    expect(icon).toHaveAttribute('aria-hidden');
   });
 });
 

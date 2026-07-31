@@ -9,6 +9,7 @@
  * `05a-phase5-visual-relayout.md` §5.4 before tightening this label further.
  */
 
+import { Activity, Coins, Cpu, Workflow } from 'lucide-react';
 import { Link } from 'react-router';
 
 import { AGENT_SECTION_ANCHORS, revealAgentAnchor } from '../components/attachments/agent-anchors';
@@ -65,7 +66,7 @@ export function AgentInsightsRail({ agent, insights, isLoading, isError }: Agent
 
   return (
     <div className="flex flex-col gap-4">
-      <RailWidget label="Activity" right={`${days} days`}>
+      <RailWidget icon={Activity} label="Activity" right={`${days} days`}>
         {insights.runs === 0 ? (
           <RailEmpty>No runs in the last {days} days</RailEmpty>
         ) : (
@@ -86,6 +87,7 @@ export function AgentInsightsRail({ agent, insights, isLoading, isError }: Agent
       </RailWidget>
 
       <RailWidget
+        icon={Cpu}
         label="Model"
         right={
           <button type="button" onClick={changeModel} className="text-brand hover:underline">
@@ -107,7 +109,7 @@ export function AgentInsightsRail({ agent, insights, isLoading, isError }: Agent
         )}
       </RailWidget>
 
-      <RailWidget label="Tokens per turn" right={`${days} days`}>
+      <RailWidget icon={Coins} label="Tokens per turn" right={`${days} days`}>
         {insights.runs === 0 ? (
           <RailEmpty>No runs in the last {days} days</RailEmpty>
         ) : (
@@ -135,6 +137,7 @@ export function AgentInsightsRail({ agent, insights, isLoading, isError }: Agent
       </RailWidget>
 
       <RailWidget
+        icon={Workflow}
         label="Used by"
         right={`${insights.used_by.length} workflow${insights.used_by.length === 1 ? '' : 's'}`}
       >

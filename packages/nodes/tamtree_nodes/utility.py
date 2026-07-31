@@ -422,7 +422,7 @@ class CrewNode:
     manifest: ClassVar[NodeManifest] = _manifest(
         name="tamtree.crew",
         display_name="Crew",
-        description="Runs a crew as one pipeline step; its answer becomes this step's output.",
+        description="Runs a whole crew as one step; its final answer becomes this step's output.",
         params=[
             {
                 "name": "crew_flow_id",
